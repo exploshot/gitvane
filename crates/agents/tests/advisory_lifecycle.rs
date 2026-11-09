@@ -570,6 +570,12 @@ async fn live_publisher_refuses_another_daemon_for_the_same_worktree() {
     let second_handle = second_service
         .register_worktree(Arc::new(Authority::new(worktree, common, advisory)))
         .unwrap();
+    let lease_ids = |service: &LeaseService| {
+        service.snapshot().unwrap().into_iter().map(|lease| lease.lease_id).collect::<Vec<_>>()
+    };
+    let before_refusal = lease_ids(&second_service);
+    assert_eq!(before_refusal, lease_ids(&first_service));
+    assert!(!before_refusal.is_empty());
     let second = start_owned_worker(
         Arc::clone(&second_service),
         second_handle,
@@ -580,7 +586,7 @@ async fn live_publisher_refuses_another_daemon_for_the_same_worktree() {
     );
     assert!(second.is_err());
     assert_eq!(std::fs::read(&target).unwrap(), original);
-    assert!(second_service.snapshot().unwrap().is_empty());
+    assert_eq!(lease_ids(&second_service), before_refusal);
     release.send(()).unwrap();
     first.wait().await.unwrap();
 }

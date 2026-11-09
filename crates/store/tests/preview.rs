@@ -18,7 +18,6 @@ const AFTER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const REPLACEMENT_SECRET_REF: &str = "keychain:replacement";
-const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
 const PREVIEW_MAPPING_MIGRATION: &str = "00000000000114";
 const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
 const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";

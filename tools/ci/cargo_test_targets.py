@@ -56,7 +56,8 @@ def selected_targets(arguments):
 def declared_test_targets(package):
     root, _, _ = PACKAGES[package]
     manifest = tomllib.loads((Path(root) / 'Cargo.toml').read_text())
-    return {entry['name'] for entry in manifest.get('test', [])}
+    return {entry['name']: entry.get('required-features', [])
+            for entry in manifest.get('test', [])}
 
 
 def module_exists(package, module):
@@ -88,8 +89,10 @@ def commands(arguments):
             commands.append(['test', *before, '--lib',
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
-        elif target == consolidated or target in declared_test_targets(package):
+        elif target in declared_test_targets(package):
+            features = declared_test_targets(package)[target]
             commands.append(['test', *before, '--test', target,
+                             *(['--features', ','.join(features)] if features else []),
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
         else:

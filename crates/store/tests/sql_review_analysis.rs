@@ -13,8 +13,8 @@ use shared_types::{
 use store::{
     CommitOid, HeadReconciliation, ProviderAccountRecord, ProviderRepositoryRecord,
     PullRequestInboxBucket, PullRequestInboxObservation, PullRequestInboxPageOutcome,
-    PullRequestInboxSweep, PullRequestPage, PullRequestPageOutcome, PullRequestRecord,
-    PullRequestState, PullRequestSyncScope, PullRequestSyncState, RecordId,
+    PullRequestInboxSweep, PullRequestObservation, PullRequestPage, PullRequestPageOutcome,
+    PullRequestRecord, PullRequestState, PullRequestSyncScope, PullRequestSyncState, RecordId,
     RepositoryProviderLinkOutcome, RepositoryRecord, ReviewComparisonCapture,
     ReviewPublicationBaseline, ReviewPublicationSelector, SqlStore,
 };
@@ -633,7 +633,7 @@ async fn staged_stack_publication_exposes_chunks_only_after_completion() {
     );
     let pages = analysis
         .pages(&manifest.generation)
-        .collect::<Result<Vec<_>, _>>()
+        .collect::<std::result::Result<Vec<_>, _>>()
         .expect("validated pages");
     let first = publish_review_analysis_stack(&store, &scope(), &pages[0])
         .await
@@ -1243,7 +1243,7 @@ async fn reopened_store_reads_untouched_review_preferences() {
             .is_none()
     );
     store.close().await.expect("store closed");
-    let reopened = open_store(directory.path());
+    drop(open_store(directory.path()));
     assert_eq!(
         review_density(&store, &scope().provider_account_id)
             .await
@@ -1735,7 +1735,7 @@ async fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
         .expect("expansion saved");
     }
     store.close().await.expect("store closed");
-    let reopened = open_store(directory.path());
+    drop(open_store(directory.path()));
     assert_eq!(
         load_review_node_expansions(&store, &scope(), 0)
             .await

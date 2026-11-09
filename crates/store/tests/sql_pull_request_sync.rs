@@ -906,7 +906,7 @@ async fn existing_drafting_submitted_and_comment_reconciliation_under_refresh() 
     let drafting_draft = review_draft(&first_head, ReviewDraftState::Drafting);
     let comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &first_head)];
     store
-        .save_review_draft(drafting_draft.clone(), comments.clone())
+        .save_review_draft(drafting_draft.clone(), comments.to_vec())
         .await
         .expect("drafting review saved");
 
@@ -1188,7 +1188,7 @@ async fn all_or_nothing_rollback_on_validation_failure() {
     let initial_draft = review_draft(&head, ReviewDraftState::Drafting);
     let initial_comments = [draft_comment(DRAFT_COMMENT_ID_SEED, &head)];
     store
-        .save_review_draft(initial_draft.clone(), initial_comments.clone())
+        .save_review_draft(initial_draft.clone(), initial_comments.to_vec())
         .await
         .expect("rollback draft saved");
     let comments_before =

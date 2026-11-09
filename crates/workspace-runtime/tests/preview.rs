@@ -1300,6 +1300,7 @@ async fn preview_start_reports_a_vanished_granted_repository() {
 #[test]
 fn local_approval_is_bound_to_the_current_proposal_digest() {
     let data = tempfile::tempdir().expect("app data");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
     let identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),

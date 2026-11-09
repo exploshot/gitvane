@@ -387,6 +387,18 @@ pub fn stack_operation(
     }
 }
 
+pub mod catalog {
+    diesel::table! {
+        sqlite_master (name) {
+            #[sql_name = "type"]
+            object_type -> Text,
+            name -> Text,
+        }
+    }
+}
+
+pub const TABLE_OBJECT_TYPE: &str = "table";
+
 pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
     use diesel::prelude::*;
 

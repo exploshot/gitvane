@@ -304,5 +304,5 @@ fn a_page_with_an_invalid_timestamp_fails_typed_and_stops_loading() {
     assert!(matches!(model.apply(generation, Ok(broken)), PageEffect::Failed(_)));
     assert!(model.is_empty());
     assert!(model.request().unwrap().is_none());
-    assert_ne!(model.status(), GraphStatus::Loading);
+    assert_eq!(model.status(), GraphStatus::Failed);
 }

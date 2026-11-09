@@ -4,6 +4,10 @@ use shared_types::{
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
+use crate::sql::review_analysis_records::{
+    StoredReviewAnalysis, StoredReviewAnalysisChunk, StoredReviewAnalysisSection,
+    StoredReviewComparison, StoredReviewNodeExpansion, StoredReviewPublicationState,
+};
 use crate::{
     advisory::records::{AdvisoryPointerRecord, AdvisoryProvenanceRecord, StoredAdvisoryPackage},
     agent_records::{
@@ -585,6 +589,37 @@ pub const PULL_REQUEST_INBOX_ENTRIES: Keyspace<StoredPullRequestInboxEntry> =
 pub const PULL_REQUEST_INBOX_STATES: Keyspace<PullRequestInboxState> =
     Keyspace::new("durable.pull_request_inbox_states", &[0x70, 0x17], 1, DurabilityClass::Synced);
 
+pub const REVIEW_ANALYSES: Keyspace<StoredReviewAnalysis> =
+    Keyspace::new("durable.review_analyses", &[0x70, 0x18], 1, DurabilityClass::Synced);
+
+pub const REVIEW_ANALYSIS_CHUNKS: Keyspace<StoredReviewAnalysisChunk> =
+    Keyspace::new("durable.review_analysis_chunks", &[0x70, 0x19], 1, DurabilityClass::Synced);
+
+pub const REVIEW_ANALYSIS_FILE_INDEX: Keyspace<u32> =
+    Keyspace::new("durable.review_analysis_file_index", &[0x70, 0x1a], 1, DurabilityClass::Synced);
+
+pub const REVIEW_ANALYSIS_SECTIONS: Keyspace<StoredReviewAnalysisSection> =
+    Keyspace::new("durable.review_analysis_sections", &[0x70, 0x1b], 1, DurabilityClass::Synced);
+
+pub const REVIEW_ANALYSIS_TEAMMATES: Keyspace<String> =
+    Keyspace::new("durable.review_analysis_teammates", &[0x70, 0x1c], 1, DurabilityClass::Synced);
+
+pub const REVIEW_ANALYSIS_NODE_EXPANSIONS: Keyspace<StoredReviewNodeExpansion> = Keyspace::new(
+    "durable.review_analysis_node_expansions",
+    &[0x70, 0x1d],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const REVIEW_ANALYSIS_SETTINGS: Keyspace<String> =
+    Keyspace::new("durable.review_analysis_settings", &[0x70, 0x1e], 1, DurabilityClass::Synced);
+
+pub const REVIEW_COMPARISONS: Keyspace<StoredReviewComparison> =
+    Keyspace::new("durable.review_comparisons", &[0x70, 0x1f], 1, DurabilityClass::Synced);
+
+pub const REVIEW_PUBLICATION_STATES: Keyspace<StoredReviewPublicationState> =
+    Keyspace::new("durable.review_publication_states", &[0x70, 0x20], 1, DurabilityClass::Synced);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -741,6 +776,15 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_SYNC_STATES.descriptor(),
         PULL_REQUEST_INBOX_ENTRIES.descriptor(),
         PULL_REQUEST_INBOX_STATES.descriptor(),
+        REVIEW_ANALYSES.descriptor(),
+        REVIEW_ANALYSIS_CHUNKS.descriptor(),
+        REVIEW_ANALYSIS_FILE_INDEX.descriptor(),
+        REVIEW_ANALYSIS_SECTIONS.descriptor(),
+        REVIEW_ANALYSIS_TEAMMATES.descriptor(),
+        REVIEW_ANALYSIS_NODE_EXPANSIONS.descriptor(),
+        REVIEW_ANALYSIS_SETTINGS.descriptor(),
+        REVIEW_COMPARISONS.descriptor(),
+        REVIEW_PUBLICATION_STATES.descriptor(),
     ];
     [keyspaces, probe_keyspaces()].concat()
 }
@@ -908,6 +952,15 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PULL_REQUEST_SYNC_STATES.prefix(),
     PULL_REQUEST_INBOX_ENTRIES.prefix(),
     PULL_REQUEST_INBOX_STATES.prefix(),
+    REVIEW_ANALYSES.prefix(),
+    REVIEW_ANALYSIS_CHUNKS.prefix(),
+    REVIEW_ANALYSIS_FILE_INDEX.prefix(),
+    REVIEW_ANALYSIS_SECTIONS.prefix(),
+    REVIEW_ANALYSIS_TEAMMATES.prefix(),
+    REVIEW_ANALYSIS_NODE_EXPANSIONS.prefix(),
+    REVIEW_ANALYSIS_SETTINGS.prefix(),
+    REVIEW_COMPARISONS.prefix(),
+    REVIEW_PUBLICATION_STATES.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

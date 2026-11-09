@@ -42,6 +42,7 @@ pub mod pull_request_sync;
 pub(crate) mod recent_repositories;
 mod records;
 mod repositories;
+pub(crate) mod review_analysis_records;
 pub mod schema;
 mod sqlite_catalog;
 pub(crate) mod stack_group;

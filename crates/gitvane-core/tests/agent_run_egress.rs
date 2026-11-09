@@ -382,7 +382,7 @@ async fn selected_codex_guest_refresh_settles_rotated_token_on_host() {
     .expect("host credential");
     let effective: serde_json::Value = serde_json::from_slice(&effective).expect("host JSON");
     assert_eq!(effective["tokens"]["refresh_token"], "new-refresh");
-    assert_ne!(
+    assert_eq!(
         std::fs::read(fixture.directory.join("auth.json")).expect("base credential"),
         fixture.credential
     );

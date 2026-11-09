@@ -2578,7 +2578,7 @@ async fn remote_repository_settings_set_uses_the_mutation_lease() {
     assert!(
         workspace_runtime::repository_settings::read(&store, admission.common())
             .unwrap()
-            .structural_merge_enabled
+            .structural_merge()
     );
     drop(worker);
     let mut available = request(&session, grant, 2);
@@ -2588,12 +2588,12 @@ async fn remote_repository_settings_set_uses_the_mutation_lease() {
     );
     assert!(matches!(
         binding.execute(available, Cancellation::default()).await.unwrap(),
-        RepositoryResult::Settings(settings) if !settings.structural_merge_enabled
+        RepositoryResult::Settings(settings) if !settings.structural_merge()
     ));
     assert!(
         !workspace_runtime::repository_settings::read(&store, admission.common())
             .unwrap()
-            .structural_merge_enabled
+            .structural_merge()
     );
 }
 

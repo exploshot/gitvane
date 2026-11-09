@@ -145,8 +145,8 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
                 workspace_runtime::repository_settings::read(&fixture.host_store, common.common())
                     .expect("host repository settings");
             match key {
-                "repository.structuralMergeEnabled" => assert!(!stored.structural_merge_enabled),
-                "repository.osSandboxAgentsEnabled" => assert!(!stored.os_sandbox_agents_enabled),
+                "repository.structuralMergeEnabled" => assert!(!stored.structural_merge()),
+                "repository.osSandboxAgentsEnabled" => assert!(!stored.os_sandbox_agents()),
                 _ => panic!("repository key has no storage assertion: {key}"),
             }
             let set = call(&fixture, daemon, &["repo", "settings", "set", key, "true"]).await;

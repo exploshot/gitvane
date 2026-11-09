@@ -17,7 +17,7 @@ fn unknown_repository_uses_enabled_policy_until_a_setting_is_saved() {
 
     let disabled = workspace_runtime::repository_settings::set(&store, &common, false)
         .expect("disable structural merge");
-    assert!(!disabled.structural_merge_enabled);
+    assert!(!disabled.structural_merge());
     let loaded = workspace_runtime::repository_settings::read(&store, &common).expect("reload");
     assert_eq!(loaded, disabled);
     assert_eq!(

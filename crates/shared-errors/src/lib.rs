@@ -696,6 +696,9 @@ pub enum Error {
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("settings file {path} is invalid at line {line}: {reason}")]
+    SettingsFile { path: PathBuf, line: u32, reason: String },
+
     #[error("provider response field '{field_path}' is invalid")]
     ProviderResponseField { field_path: String },
 

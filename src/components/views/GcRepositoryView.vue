@@ -7,7 +7,6 @@ import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegratio
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
-import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
@@ -170,7 +169,6 @@ const stashTabs = computed(() => [
             <GcSearchInput v-if="tab === 'history'" v-model="search" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
             </template>
           </GcToolbar>
-          <GcCommitGraphPanel v-show="tab === 'history' && !(focused && showDiff)" :now="now" :query="search" :search-open="historySearchOpen" :reveal-target="graphReveal" :selected-worktree="inspectionPath ?? (selectedSha === null ? repoPath : null)" :compare-sha="compareSha" :selection-shas="selectedShas" @inspect-worktree="inspectWorktree" @toggle-selection="toggleCommitSha" @select-range="selectCommitRange" @range-unavailable="clearComparison" @close-search="historySearchOpen = false" @reveal="selectRef" @select="clearComparison(); acceptSelection(); graphReveal = null; inspection.close(); submodules.clearInspection(); diffClosed = false" />
           <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
             <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
           </div>

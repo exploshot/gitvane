@@ -17,6 +17,10 @@ name = "gitvane-gpui"
 path = "src/main.rs"
 
 [[test]]
+name = "commit_graph"
+path = "tests/commit_graph.rs"
+
+[[test]]
 name = "dashboard_flow"
 path = "tests/dashboard_flow.rs"
 

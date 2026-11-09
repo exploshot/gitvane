@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::{GraphPage, GraphPageRequest};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -15,7 +16,7 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 
-use crate::model::RepositoryData;
+use crate::model::{PageRequest, RepositoryData};
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -229,6 +230,19 @@ impl RepositoryRuntime {
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let request = GraphPageRequest {
+                seed_filter: None,
+                pinned_sha: None,
+                cursor: request.cursor,
+                limit: request.limit,
+            };
+            session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
         })
     }
 

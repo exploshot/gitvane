@@ -1,5 +1,6 @@
 mod attention;
 mod footer;
+mod graph;
 mod message_rows;
 mod pull_requests;
 mod repository;
@@ -18,6 +19,7 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use footer::{FooterBranch, FooterHead};
+pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,

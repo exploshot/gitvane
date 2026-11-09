@@ -1,0 +1,103 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{muted_text, ref_chip, scrolled_rows, virtual_list};
+use crate::element_ids::{
+    GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
+    GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
+};
+use crate::model::{CommitRowView, GraphModel};
+use crate::molecules::{CommitRowHandlers, commit_row, empty_state};
+use crate::theme;
+
+pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
+
+pub struct CommitGraph<'a> {
+    pub model: &'a GraphModel,
+    pub query: &'a str,
+    pub scroll: &'a ScrollHandle,
+    pub selected: Option<&'a str>,
+    pub menu: Option<&'a str>,
+}
+
+fn ref_menu(row: &CommitRowView) -> AnyElement {
+    div()
+        .id(GRAPH_MENU_ID)
+        .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_1()
+        .p_2()
+        .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+        .overflow_y_scroll()
+        .bg(rgb(theme::SURFACE_RAISED))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .children(row.refs.iter().map(|entry| {
+            ref_chip(SharedString::from(entry.label.clone()), entry.kind, entry.current)
+        }))
+        .into_any_element()
+}
+
+fn list(props: &CommitGraph, on_select: &CommitAction, on_menu: &CommitAction) -> Stateful<Div> {
+    let total = props.model.len();
+    let window = scrolled_rows(props.scroll, total);
+    let rails = props.model.rows().rails(window.clone());
+    let first = window.start;
+    virtual_list(GRAPH_LIST_ID, props.scroll, total, |index| {
+        let Some(view) = props.model.row(index, props.query) else {
+            return div().into_any_element();
+        };
+        let Some(rail) = rails.get(index - first).cloned() else {
+            return div().into_any_element();
+        };
+        let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view));
+        let select = Rc::clone(on_select);
+        let overflow = Rc::clone(on_menu);
+        let (select_sha, overflow_sha) = (view.sha.clone(), view.sha.clone());
+        commit_row(
+            &view,
+            rail,
+            props.selected == Some(view.sha.as_str()),
+            menu,
+            CommitRowHandlers {
+                select: Box::new(move |_, _, cx| select(&select_sha, cx)),
+                overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+            },
+        )
+        .into_any_element()
+    })
+    .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
+}
+
+pub fn commit_graph(
+    search: Div,
+    props: &CommitGraph,
+    on_select: &CommitAction,
+    on_menu: &CommitAction,
+) -> Div {
+    let body = if props.model.is_empty() {
+        empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
+            .p_3()
+            .into_any_element()
+    } else {
+        list(props, on_select, on_menu).into_any_element()
+    };
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .child(div().p_2().debug_selector(|| GRAPH_SEARCH_SELECTOR.to_owned()).child(search))
+        .child(body)
+        .child(
+            div()
+                .debug_selector(|| GRAPH_STATUS_SELECTOR.to_owned())
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .py_1()
+                .child(muted_text(props.model.status().line())),
+        )
+}

@@ -1,5 +1,6 @@
 mod attention_panel;
 mod background_jobs;
+mod commit_graph;
 mod consent_dialog;
 mod icon_rail;
 mod message_list;
@@ -13,6 +14,7 @@ mod tab_strip;
 
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use commit_graph::{CommitAction, CommitGraph, commit_graph};
 pub use consent_dialog::consent_dialog;
 pub use icon_rail::icon_rail;
 pub use message_list::message_list;

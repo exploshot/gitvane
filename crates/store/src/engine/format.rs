@@ -25,15 +25,32 @@ pub fn backup_path(path: &Path, from_format: u32) -> PathBuf {
 }
 
 pub(super) fn open_database(path: &Path, mode: ConcurrencyMode) -> Result<Database, Error> {
-    Database::builder().set_concurrency_mode(mode).create(path).map_err(|error| match error {
+    Database::builder().set_concurrency_mode(mode).create(path).map_err(open_error)
+}
+
+fn open_error(error: DatabaseError) -> Error {
+    match error {
         DatabaseError::DatabaseAlreadyOpen => {
             Error::StoreBusy { operation: "open", table: ENGINE_SUBJECT.to_owned() }
         }
         other => store_failure("open", ENGINE_SUBJECT, &other.to_string()),
-    })
+    }
 }
 
-pub(super) fn stored_format(database: &Database) -> Result<Option<u32>, Error> {
+pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error> {
+    if !path.exists() {
+        return Ok(());
+    }
+    let database = Database::builder().open_read_only(path).map_err(open_error)?;
+    match stored_format(&database)? {
+        Some(found) if found > target => {
+            Err(Error::Migration { version_found: found, version_expected: target })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
+pub(super) fn stored_format(database: &impl ReadableDatabase) -> Result<Option<u32>, Error> {
     let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
     match transaction.open_table(ENGINE_RECORDS) {
         Ok(table) => {

@@ -23,7 +23,7 @@ const CERT_END: &str = "-----END CERTIFICATE-----";
 
 const VALIDATION_OPERATION: &str = "provider_profile_validation";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StoredProviderProfile {
     pub connection_id: String,
     pub encoded: Vec<u8>,

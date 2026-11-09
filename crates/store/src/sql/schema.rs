@@ -268,22 +268,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    draft_comment (id) {
-        id -> Text,
-        review_draft_id -> Text,
-        path -> Text,
-        side -> Text,
-        line_start -> Integer,
-        line_end -> Integer,
-        context_hash -> Text,
-        body -> Text,
-        anchor_head_oid -> Text,
-        anchor_state -> Text,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
     provider_account (id) {
         id -> Text,
         provider_kind -> Text,
@@ -460,40 +444,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    review_draft (id) {
-        id -> Text,
-        pull_request_id -> Text,
-        local_repository_id -> Text,
-        worktree_id -> Nullable<Text>,
-        base_oid -> Text,
-        head_oid -> Text,
-        state -> Text,
-        verdict -> Text,
-        body -> Text,
-        updated_at -> BigInt,
-        submission_started_at -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    saved_pr_view (id) {
-        id -> Text,
-        provider_account_id -> Nullable<Text>,
-        name -> Text,
-        validated_filter_json -> Text,
-        sort_order -> Integer,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    saved_pr_view_preset_seed (provider_account_id) {
-        provider_account_id -> Text,
-        seeded_at -> BigInt,
-    }
-}
-
-diesel::table! {
     worktree (id) {
         id -> Text,
         repository_id -> Text,
@@ -503,7 +453,6 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
@@ -516,11 +465,6 @@ diesel::joinable!(pull_request_reviewer -> pull_request (pull_request_id));
 diesel::joinable!(pull_request_sync_state -> provider_repository (provider_repository_id));
 diesel::joinable!(repository_provider_link -> repository (local_repository_id));
 diesel::joinable!(repository_provider_link -> provider_repository (provider_repository_id));
-diesel::joinable!(review_draft -> pull_request (pull_request_id));
-diesel::joinable!(review_draft -> repository (local_repository_id));
-diesel::joinable!(review_draft -> worktree (worktree_id));
-diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
-diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
@@ -561,7 +505,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     durable_account_registry,
     durable_import_completion,
     durable_provider_profiles,
-    draft_comment,
     provider_account,
     provider_account_team,
     provider_account_team_refresh,
@@ -576,8 +519,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_provider_link,
     repository_command_options,
     repository_settings,
-    review_draft,
-    saved_pr_view,
-    saved_pr_view_preset_seed,
     worktree,
 );

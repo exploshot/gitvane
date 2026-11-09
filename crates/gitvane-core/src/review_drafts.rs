@@ -15,10 +15,8 @@ use shared_types::review_draft_ipc::{
     ReviewDraftReconciliationStatus, ReviewDraftStateDto, ReviewDraftVerdictDto,
     SaveReviewDraftRequest, SubmitReviewDraftReceipt, SubmitReviewDraftRequest,
 };
-use store::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE,
-    REVIEW_DRAFT_TABLE,
-};
+use store::engine::{DRAFT_COMMENTS, REVIEW_DRAFTS};
+use store::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE};
 
 pub struct ConnectedAccountIdentity {
     pub provider_kind: store::StoredProviderKind,
@@ -259,7 +257,7 @@ pub async fn save_review_draft_impl(
     store.save_review_draft(record, comments).await?;
     let persisted = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
-            REVIEW_DRAFT_TABLE,
+            REVIEW_DRAFTS.name(),
             format!("review draft {} not found after save", draft.id),
         )
     })?;
@@ -375,7 +373,7 @@ pub async fn submit_review_draft_within(
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
-            REVIEW_DRAFT_TABLE,
+            REVIEW_DRAFTS.name(),
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
@@ -502,7 +500,7 @@ pub async fn reconcile_review_draft_submission_impl(
     let draft_id = store::RecordId::parse(&request.review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
         missing_record(
-            REVIEW_DRAFT_TABLE,
+            REVIEW_DRAFTS.name(),
             format!("review draft {} not found", request.review_draft_id),
         )
     })?;
@@ -657,7 +655,7 @@ pub async fn plan_review_draft_anchors(
 ) -> Result<AnchorReconciliationPlan, Error> {
     let draft_id = store::RecordId::parse(&review_draft_id)?;
     let draft = store.find_review_draft(draft_id.clone()).await?.ok_or_else(|| {
-        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {review_draft_id} not found"))
+        missing_record(REVIEW_DRAFTS.name(), format!("review draft {review_draft_id} not found"))
     })?;
     let stored_comments = store.list_draft_comments(draft_id).await?;
 
@@ -747,7 +745,7 @@ pub async fn apply_review_draft_anchors(
                         .any(|current| current.comment.id == stored_comment.comment.id)
                     {
                         return Err(missing_record(
-                            DRAFT_COMMENT_TABLE,
+                            DRAFT_COMMENTS.name(),
                             format!("{DELETED_DURING_RELOCATION}: {comment_id}"),
                         ));
                     }
@@ -780,7 +778,7 @@ pub async fn ensure_review_draft_anchor_plan_current(
     plan: &AnchorReconciliationPlan,
 ) -> Result<(), Error> {
     let current_draft = store.find_review_draft(plan.draft.id.clone()).await?.ok_or_else(|| {
-        missing_record(REVIEW_DRAFT_TABLE, format!("review draft {} not found", plan.draft.id))
+        missing_record(REVIEW_DRAFTS.name(), format!("review draft {} not found", plan.draft.id))
     })?;
     if current_draft != plan.draft {
         return Err(Error::Validation { reason: STALE_ANCHOR_PLAN.to_string() });
@@ -793,7 +791,7 @@ pub async fn ensure_review_draft_anchor_plan_current(
                 .find(|current| current.comment.id == comment.comment.id)
                 .ok_or_else(|| {
                     missing_record(
-                        DRAFT_COMMENT_TABLE,
+                        DRAFT_COMMENTS.name(),
                         format!("{DELETED_DURING_RELOCATION}: {}", comment.comment.id),
                     )
                 })?;

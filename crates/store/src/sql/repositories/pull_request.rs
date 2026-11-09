@@ -10,6 +10,7 @@ use crate::sql::db_models::StoredPullRequest;
 use crate::sql::error::{bounded_value, list_limit_exceeded};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
+use crate::sql::repositories::review_draft::{self, DraftReconciliation};
 use crate::sql::tables::{PULL_REQUEST_CACHE_REVISION_TABLE, PULL_REQUEST_TABLE};
 use crate::sql::types::{CommitOid, PullRequestState, RecordId};
 
@@ -63,6 +64,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub head_changed: bool,
     pub data_changed: bool,
     pub previous_repository_id: Option<RecordId>,
+    pub drafts: DraftReconciliation,
 }
 
 #[derive(Default)]
@@ -443,10 +445,22 @@ fn stage_metadata(
         display_json: Some(display_json),
     };
     stage_store(snapshot, writes, revisions, previous, &next)?;
+    let head_changed = previous.is_some_and(|stored| stored.head_oid != record.head_oid);
+    let drafts = if head_changed {
+        review_draft::stage_reconcile_head(
+            snapshot,
+            writes,
+            &record.id,
+            &record.head_oid,
+            record.fetched_at,
+        )?
+    } else {
+        DraftReconciliation::default()
+    };
     let change = PullRequestMetadataChange {
         inserted: previous.is_none(),
         base_changed: previous.is_some_and(|stored| stored.base_oid != record.base_oid),
-        head_changed: previous.is_some_and(|stored| stored.head_oid != record.head_oid),
+        head_changed,
         data_changed: previous.is_none_or(|stored| {
             let mut comparable = stored.clone();
             comparable.fetched_at = next.fetched_at;
@@ -458,6 +472,7 @@ fn stage_metadata(
             (stored.provider_repository_id != record.provider_repository_id)
                 .then(|| stored.provider_repository_id.clone())
         }),
+        drafts,
     };
     Ok(change)
 }
@@ -504,7 +519,7 @@ pub(crate) fn stage_reconcile_head(
     pull_request_id: &RecordId,
     head_oid: &CommitOid,
     observed_at: i64,
-) -> Result<bool> {
+) -> Result<HeadReconciliation> {
     let previous = find_stored(snapshot, pull_request_id)?.ok_or_else(|| Error::Validation {
         reason: format!("{UNKNOWN_PULL_REQUEST}: {pull_request_id}"),
     })?;
@@ -513,7 +528,22 @@ pub(crate) fn stage_reconcile_head(
         StoredPullRequest { head_oid: head_oid.clone(), fetched_at: observed_at, ..previous };
     writes.put(&PULL_REQUESTS, &pull_request_key(pull_request_id), &updated)?;
     revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
-    Ok(head_changed)
+    let drafts = if head_changed {
+        review_draft::stage_reconcile_head(
+            snapshot,
+            writes,
+            pull_request_id,
+            head_oid,
+            observed_at,
+        )?
+    } else {
+        DraftReconciliation::default()
+    };
+    Ok(HeadReconciliation {
+        advanced_drafts: drafts.advanced_drafts,
+        staled_comments: drafts.staled_comments,
+        head_changed,
+    })
 }
 
 pub(crate) fn list_for_provider_repository(

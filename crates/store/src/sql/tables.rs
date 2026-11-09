@@ -26,10 +26,6 @@ pub const PULL_REQUEST_TABLE: &str = "pull_request";
 pub const PULL_REQUEST_CACHE_REVISION_TABLE: &str = "pull_request_cache_revision";
 pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
 pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
-pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
-pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
-pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
-pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
 pub const PULL_REQUEST_INBOX_ENTRY_TABLE: &str = "pull_request_inbox_entry";
 pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
@@ -46,7 +42,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 42] = [
+pub const SQL_TABLE_NAMES: [&str; 38] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -80,10 +76,6 @@ pub const SQL_TABLE_NAMES: [&str; 42] = [
     PULL_REQUEST_CACHE_REVISION_TABLE,
     PULL_REQUEST_REVIEWER_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE,
-    REVIEW_DRAFT_TABLE,
-    DRAFT_COMMENT_TABLE,
-    SAVED_PR_VIEW_TABLE,
-    SAVED_PR_VIEW_PRESET_SEED_TABLE,
     PULL_REQUEST_INBOX_ENTRY_TABLE,
     PULL_REQUEST_INBOX_STATE_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE,

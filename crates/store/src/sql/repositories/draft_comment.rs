@@ -1,236 +1,262 @@
-use diesel::prelude::*;
+use std::collections::BTreeSet;
+
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::DbDraftComment;
-use crate::sql::error::map_backend_error;
+use crate::engine::{DRAFT_COMMENT_OWNERS, DRAFT_COMMENTS, RecordKey, Snapshot, WriteSet};
+use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::{DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT};
-use crate::sql::records::{DraftCommentRecord, StoredDraftComment};
-use crate::sql::repositories::review_draft::ReviewDraftRepository;
-use crate::sql::tables::DRAFT_COMMENT_TABLE;
+use crate::sql::records::{DraftCommentRecord, ReviewDraftRecord, StoredDraftComment};
+use crate::sql::repositories::review_draft;
 use crate::sql::types::{AnchorState, CommitOid, RecordId};
 
-const INSERT_OPERATION: &str = "draft_comment_insert";
-const DELETE_OPERATION: &str = "draft_comment_delete";
 const LIST_OPERATION: &str = "draft_comment_list";
-const COUNT_OPERATION: &str = "draft_comment_count";
-const SAVE_OPERATION: &str = "draft_comment_save";
-const FIND_OPERATION: &str = "draft_comment_find";
 const CEILING_EXCEEDED: &str = "review draft holds more comments than its ceiling allows";
-const MISSING_DRAFT_ANCHOR_STATE: AnchorState = AnchorState::Stale;
+const DUPLICATE_COMMENT: &str = "draft comment id is already in use";
+const LIST_LIMIT_UNREPRESENTABLE: &str = "draft comment list limit is unrepresentable as usize";
+const CEILING_UNREPRESENTABLE: &str = "draft comment ceiling is unrepresentable as usize";
 
-pub(crate) struct DraftCommentRepository;
+fn draft_prefix(review_draft_id: &RecordId) -> RecordKey {
+    RecordKey::new().text(review_draft_id.as_str())
+}
 
-impl DraftCommentRepository {
-    pub(crate) fn append(
-        conn: &mut SqliteConnection,
-        comment: &DraftCommentRecord,
-    ) -> Result<AnchorState> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
+fn comment_key(review_draft_id: &RecordId, comment_id: &RecordId) -> RecordKey {
+    draft_prefix(review_draft_id).text(comment_id.as_str())
+}
 
+fn owner_key(comment_id: &RecordId) -> RecordKey {
+    RecordKey::new().text(comment_id.as_str())
+}
+
+fn ceiling() -> Result<usize> {
+    usize::try_from(MAX_DRAFT_COMMENTS_PER_DRAFT)
+        .map_err(|_| Error::Validation { reason: CEILING_UNREPRESENTABLE.to_string() })
+}
+
+fn enforce_ceiling(held: usize) -> Result<()> {
+    if held > ceiling()? {
+        return Err(Error::Validation {
+            reason: format!("{CEILING_EXCEEDED}: {held} exceeds {MAX_DRAFT_COMMENTS_PER_DRAFT}"),
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_put(
+    writes: &mut WriteSet,
+    stored: &StoredDraftComment,
+    indexed: bool,
+) -> Result<()> {
+    let comment = &stored.comment;
+    writes.put(&DRAFT_COMMENTS, &comment_key(&comment.review_draft_id, &comment.id), stored)?;
+    if indexed {
+        writes.put(&DRAFT_COMMENT_OWNERS, &owner_key(&comment.id), &comment.review_draft_id)?;
+    }
+    Ok(())
+}
+
+fn stage_delete(writes: &mut WriteSet, comment: &DraftCommentRecord) -> Result<()> {
+    writes.delete(&DRAFT_COMMENTS, &comment_key(&comment.review_draft_id, &comment.id))?;
+    writes.delete(&DRAFT_COMMENT_OWNERS, &owner_key(&comment.id))
+}
+
+pub(crate) fn stored_for_draft(
+    snapshot: &Snapshot,
+    review_draft_id: &RecordId,
+) -> Result<Vec<StoredDraftComment>> {
+    Ok(snapshot
+        .scan_prefix(&DRAFT_COMMENTS, &draft_prefix(review_draft_id))?
+        .into_iter()
+        .map(|(_, entry)| entry.value)
+        .collect())
+}
+
+fn owner_of(snapshot: &Snapshot, comment_id: &RecordId) -> Result<Option<RecordId>> {
+    Ok(snapshot.get(&DRAFT_COMMENT_OWNERS, &owner_key(comment_id))?.map(|record| record.value))
+}
+
+fn find_owned(snapshot: &Snapshot, comment_id: &RecordId) -> Result<Option<StoredDraftComment>> {
+    match owner_of(snapshot, comment_id)? {
+        Some(draft_id) => Ok(snapshot
+            .get(&DRAFT_COMMENTS, &comment_key(&draft_id, comment_id))?
+            .map(|record| record.value)),
+        None => Ok(None),
+    }
+}
+
+fn require_unused(snapshot: &Snapshot, comment_id: &RecordId) -> Result<()> {
+    if owner_of(snapshot, comment_id)?.is_some() {
+        return Err(Error::Validation { reason: format!("{DUPLICATE_COMMENT}: {comment_id}") });
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_append(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    comment: &DraftCommentRecord,
+) -> Result<AnchorState> {
+    comment.validated()?;
+    review_draft::ensure_content_mutable(snapshot, &comment.review_draft_id)?;
+    let draft = review_draft::require_stored(snapshot, &comment.review_draft_id)?;
+    require_unused(snapshot, &comment.id)?;
+    enforce_ceiling(stored_for_draft(snapshot, &comment.review_draft_id)?.len() + 1)?;
+    let anchor_state = comment.derived_anchor_state(&draft.record.head_oid);
+    stage_put(writes, &StoredDraftComment { comment: comment.clone(), anchor_state }, true)?;
+    Ok(anchor_state)
+}
+
+pub(crate) fn stage_delete_for_draft(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    review_draft_id: &RecordId,
+) -> Result<usize> {
+    let held = stored_for_draft(snapshot, review_draft_id)?;
+    for stored in &held {
+        stage_delete(writes, &stored.comment)?;
+    }
+    Ok(held.len())
+}
+
+pub(crate) fn stage_replace_for_draft(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    review_draft_id: &RecordId,
+    draft_head: &CommitOid,
+    comments: &[DraftCommentRecord],
+) -> Result<usize> {
+    enforce_ceiling(comments.len())?;
+    stage_delete_for_draft(snapshot, writes, review_draft_id)?;
+    let mut seen = BTreeSet::new();
+    for comment in comments {
         comment.validated()?;
-        ReviewDraftRepository::ensure_content_mutable(conn, &comment.review_draft_id)?;
-        let draft_head = ReviewDraftRepository::find_head(conn, &comment.review_draft_id)?;
-        let anchor_state = match &draft_head {
-            Some(head) => comment.derived_anchor_state(head),
-            None => MISSING_DRAFT_ANCHOR_STATE,
-        };
-        diesel::insert_into(draft_comment_dsl::draft_comment)
-            .values(DbDraftComment::from_record(comment, anchor_state))
-            .execute(conn)
-            .map_err(|error| map_backend_error(INSERT_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        Self::enforce_ceiling(conn, &comment.review_draft_id)?;
-        Ok(anchor_state)
-    }
-
-    pub(crate) fn replace_for_draft(
-        conn: &mut SqliteConnection,
-        review_draft_id: &RecordId,
-        draft_head: &CommitOid,
-        comments: &[DraftCommentRecord],
-    ) -> Result<usize> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        Self::delete_for_draft(conn, review_draft_id)?;
-        let mut written = 0usize;
-        for comment in comments {
-            comment.validated()?;
-            let anchor_state = comment.derived_anchor_state(draft_head);
-            written += diesel::insert_into(draft_comment_dsl::draft_comment)
-                .values(DbDraftComment::from_record(comment, anchor_state))
-                .execute(conn)
-                .map_err(|error| map_backend_error(INSERT_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        }
-        Self::enforce_ceiling(conn, review_draft_id)?;
-        Ok(written)
-    }
-
-    pub(crate) fn delete_for_draft(
-        conn: &mut SqliteConnection,
-        review_draft_id: &RecordId,
-    ) -> Result<usize> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        diesel::delete(
-            draft_comment_dsl::draft_comment
-                .filter(draft_comment_dsl::review_draft_id.eq(review_draft_id)),
-        )
-        .execute(conn)
-        .map_err(|error| map_backend_error(DELETE_OPERATION, DRAFT_COMMENT_TABLE, error))
-    }
-
-    pub(crate) fn delete_by_id(conn: &mut SqliteConnection, comment_id: &RecordId) -> Result<bool> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        if let Some(review_draft_id) = Self::review_draft_id_for(conn, comment_id)? {
-            ReviewDraftRepository::ensure_content_mutable(conn, &review_draft_id)?;
-        }
-        let deleted = diesel::delete(
-            draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
-        )
-        .execute(conn)
-        .map_err(|error| map_backend_error(DELETE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        Ok(deleted > 0)
-    }
-
-    pub(crate) fn relocate(
-        conn: &mut SqliteConnection,
-        comment_id: &RecordId,
-        line_start: i32,
-        line_end: i32,
-        anchor_head_oid: &CommitOid,
-        updated_at: i64,
-    ) -> Result<bool> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        if let Some(review_draft_id) = Self::review_draft_id_for(conn, comment_id)? {
-            ReviewDraftRepository::ensure_content_mutable(conn, &review_draft_id)?;
-        }
-        let updated = diesel::update(
-            draft_comment_dsl::draft_comment.filter(draft_comment_dsl::id.eq(comment_id)),
-        )
-        .set((
-            draft_comment_dsl::line_start.eq(line_start),
-            draft_comment_dsl::line_end.eq(line_end),
-            draft_comment_dsl::anchor_head_oid.eq(anchor_head_oid),
-            draft_comment_dsl::anchor_state.eq(AnchorState::Fresh),
-            draft_comment_dsl::updated_at.eq(updated_at),
-        ))
-        .execute(conn)
-        .map_err(|error| map_backend_error(SAVE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        Ok(updated > 0)
-    }
-
-    pub(crate) fn relocate_if_current(
-        conn: &mut SqliteConnection,
-        expected_draft: &crate::sql::records::ReviewDraftRecord,
-        expected_comment: &StoredDraftComment,
-        line_start: i32,
-        line_end: i32,
-        anchor_head_oid: &CommitOid,
-        updated_at: i64,
-    ) -> Result<bool> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-        use crate::sql::schema::review_draft::dsl as review_draft_dsl;
-
-        ReviewDraftRepository::ensure_content_mutable(conn, &expected_draft.id)?;
-        let matching_draft = review_draft_dsl::review_draft
-            .filter(review_draft_dsl::id.eq(&expected_draft.id))
-            .filter(review_draft_dsl::pull_request_id.eq(&expected_draft.pull_request_id))
-            .filter(review_draft_dsl::local_repository_id.eq(&expected_draft.local_repository_id))
-            .filter(review_draft_dsl::base_oid.eq(&expected_draft.base_oid))
-            .filter(review_draft_dsl::head_oid.eq(&expected_draft.head_oid))
-            .filter(review_draft_dsl::state.eq(expected_draft.state))
-            .filter(review_draft_dsl::verdict.eq(expected_draft.verdict))
-            .filter(review_draft_dsl::body.eq(&expected_draft.body))
-            .filter(review_draft_dsl::updated_at.eq(expected_draft.updated_at))
-            .into_boxed();
-        let matching_draft = match &expected_draft.worktree_id {
-            Some(worktree_id) => {
-                matching_draft.filter(review_draft_dsl::worktree_id.eq(worktree_id))
-            }
-            None => matching_draft.filter(review_draft_dsl::worktree_id.is_null()),
-        }
-        .select(review_draft_dsl::id);
-        let expected = &expected_comment.comment;
-        let updated = diesel::update(
-            draft_comment_dsl::draft_comment
-                .filter(draft_comment_dsl::id.eq(&expected.id))
-                .filter(draft_comment_dsl::review_draft_id.eq(&expected.review_draft_id))
-                .filter(draft_comment_dsl::path.eq(&expected.path))
-                .filter(draft_comment_dsl::side.eq(expected.side))
-                .filter(draft_comment_dsl::line_start.eq(expected.line_start))
-                .filter(draft_comment_dsl::line_end.eq(expected.line_end))
-                .filter(draft_comment_dsl::context_hash.eq(&expected.context_hash))
-                .filter(draft_comment_dsl::body.eq(&expected.body))
-                .filter(draft_comment_dsl::anchor_head_oid.eq(&expected.anchor_head_oid))
-                .filter(draft_comment_dsl::anchor_state.eq(expected_comment.anchor_state))
-                .filter(draft_comment_dsl::updated_at.eq(expected.updated_at))
-                .filter(diesel::dsl::exists(matching_draft)),
-        )
-        .set((
-            draft_comment_dsl::line_start.eq(line_start),
-            draft_comment_dsl::line_end.eq(line_end),
-            draft_comment_dsl::anchor_head_oid.eq(anchor_head_oid),
-            draft_comment_dsl::anchor_state.eq(AnchorState::Fresh),
-            draft_comment_dsl::updated_at.eq(updated_at),
-        ))
-        .execute(conn)
-        .map_err(|error| map_backend_error(SAVE_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        Ok(updated > 0)
-    }
-
-    fn review_draft_id_for(
-        conn: &mut SqliteConnection,
-        comment_id: &RecordId,
-    ) -> Result<Option<RecordId>> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        draft_comment_dsl::draft_comment
-            .find(comment_id)
-            .select(draft_comment_dsl::review_draft_id)
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(FIND_OPERATION, DRAFT_COMMENT_TABLE, error))
-    }
-
-    pub(crate) fn list_for_draft(
-        conn: &mut SqliteConnection,
-        review_draft_id: &RecordId,
-    ) -> Result<Vec<StoredDraftComment>> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        let rows: Vec<DbDraftComment> = draft_comment_dsl::draft_comment
-            .filter(draft_comment_dsl::review_draft_id.eq(review_draft_id))
-            .select(DbDraftComment::as_select())
-            .order((draft_comment_dsl::path.asc(), draft_comment_dsl::line_start.asc()))
-            .limit(DRAFT_COMMENT_LIST_LIMIT)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_OPERATION, DRAFT_COMMENT_TABLE, error))?;
-        Ok(rows.into_iter().map(DbDraftComment::into_record).collect())
-    }
-
-    pub(crate) fn count_for_draft(
-        conn: &mut SqliteConnection,
-        review_draft_id: &RecordId,
-    ) -> Result<i64> {
-        use crate::sql::schema::draft_comment::dsl as draft_comment_dsl;
-
-        draft_comment_dsl::draft_comment
-            .filter(draft_comment_dsl::review_draft_id.eq(review_draft_id))
-            .count()
-            .get_result(conn)
-            .map_err(|error| map_backend_error(COUNT_OPERATION, DRAFT_COMMENT_TABLE, error))
-    }
-
-    fn enforce_ceiling(conn: &mut SqliteConnection, review_draft_id: &RecordId) -> Result<()> {
-        let held = Self::count_for_draft(conn, review_draft_id)?;
-        if held > MAX_DRAFT_COMMENTS_PER_DRAFT {
+        if comment.review_draft_id != *review_draft_id {
             return Err(Error::Validation {
-                reason: format!(
-                    "{CEILING_EXCEEDED}: {held} exceeds {MAX_DRAFT_COMMENTS_PER_DRAFT}"
-                ),
+                reason: format!("{DUPLICATE_COMMENT}: {}", comment.id),
             });
         }
-        Ok(())
+        if !seen.insert(comment.id.clone()) {
+            return Err(Error::Validation {
+                reason: format!("{DUPLICATE_COMMENT}: {}", comment.id),
+            });
+        }
+        if owner_of(snapshot, &comment.id)?.is_some_and(|owner| owner != *review_draft_id) {
+            return Err(Error::Validation {
+                reason: format!("{DUPLICATE_COMMENT}: {}", comment.id),
+            });
+        }
+        let anchor_state = comment.derived_anchor_state(draft_head);
+        stage_put(writes, &StoredDraftComment { comment: comment.clone(), anchor_state }, true)?;
     }
+    Ok(comments.len())
+}
+
+pub(crate) fn stage_delete_by_id(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    comment_id: &RecordId,
+) -> Result<bool> {
+    let Some(stored) = find_owned(snapshot, comment_id)? else {
+        return Ok(false);
+    };
+    review_draft::ensure_content_mutable(snapshot, &stored.comment.review_draft_id)?;
+    stage_delete(writes, &stored.comment)?;
+    Ok(true)
+}
+
+fn relocated(
+    stored: StoredDraftComment,
+    line_start: i32,
+    line_end: i32,
+    anchor_head_oid: &CommitOid,
+    updated_at: i64,
+) -> StoredDraftComment {
+    StoredDraftComment {
+        comment: DraftCommentRecord {
+            line_start,
+            line_end,
+            anchor_head_oid: anchor_head_oid.clone(),
+            updated_at,
+            ..stored.comment
+        },
+        anchor_state: AnchorState::Fresh,
+    }
+}
+
+pub(crate) fn stage_relocate(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    comment_id: &RecordId,
+    line_start: i32,
+    line_end: i32,
+    anchor_head_oid: &CommitOid,
+    updated_at: i64,
+) -> Result<bool> {
+    let Some(stored) = find_owned(snapshot, comment_id)? else {
+        return Ok(false);
+    };
+    review_draft::ensure_content_mutable(snapshot, &stored.comment.review_draft_id)?;
+    stage_put(
+        writes,
+        &relocated(stored, line_start, line_end, anchor_head_oid, updated_at),
+        false,
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn stage_relocate_if_current(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    expected_draft: &ReviewDraftRecord,
+    expected_comment: &StoredDraftComment,
+    line_start: i32,
+    line_end: i32,
+    anchor_head_oid: &CommitOid,
+    updated_at: i64,
+) -> Result<bool> {
+    review_draft::ensure_content_mutable(snapshot, &expected_draft.id)?;
+    let draft_matches = review_draft::find(snapshot, &expected_draft.id)?
+        .is_some_and(|draft| draft == *expected_draft);
+    if !draft_matches {
+        return Ok(false);
+    }
+    let comment_matches = find_owned(snapshot, &expected_comment.comment.id)?
+        .is_some_and(|comment| comment == *expected_comment);
+    if !comment_matches {
+        return Ok(false);
+    }
+    stage_put(
+        writes,
+        &relocated(expected_comment.clone(), line_start, line_end, anchor_head_oid, updated_at),
+        false,
+    )?;
+    Ok(true)
+}
+
+pub(crate) fn list_for_draft(
+    snapshot: &Snapshot,
+    review_draft_id: &RecordId,
+) -> Result<Vec<StoredDraftComment>> {
+    let limit = usize::try_from(DRAFT_COMMENT_LIST_LIMIT)
+        .map_err(|_| Error::Validation { reason: LIST_LIMIT_UNREPRESENTABLE.to_string() })?;
+    let mut held = stored_for_draft(snapshot, review_draft_id)?;
+    if held.len() > limit {
+        return Err(list_limit_exceeded(
+            LIST_OPERATION,
+            DRAFT_COMMENTS.name(),
+            DRAFT_COMMENT_LIST_LIMIT,
+        ));
+    }
+    held.sort_by(|left, right| {
+        left.comment
+            .path
+            .cmp(&right.comment.path)
+            .then_with(|| left.comment.line_start.cmp(&right.comment.line_start))
+            .then_with(|| left.comment.id.cmp(&right.comment.id))
+    });
+    Ok(held)
+}
+
+pub(crate) fn count_for_draft(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
+    i64::try_from(stored_for_draft(snapshot, review_draft_id)?.len())
+        .map_err(|_| Error::Validation { reason: CEILING_UNREPRESENTABLE.to_string() })
 }

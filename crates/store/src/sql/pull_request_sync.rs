@@ -295,6 +295,8 @@ struct StagedPage {
     inserted: usize,
     updated: usize,
     head_changed: bool,
+    advanced_drafts: usize,
+    staled_comments: usize,
     reviewer_replacement: ReviewerReplacement,
     effects: Vec<ReviewAnalysisEffect>,
 }
@@ -308,6 +310,8 @@ fn stage_page(snapshot: &Snapshot, page: &PullRequestPage) -> Result<(WriteSet, 
         inserted: 0,
         updated: 0,
         head_changed: false,
+        advanced_drafts: 0,
+        staled_comments: 0,
         reviewer_replacement: ReviewerReplacement { removed: 0, inserted: 0 },
         effects: Vec::with_capacity(page.items.len()),
     };
@@ -353,6 +357,8 @@ fn stage_page(snapshot: &Snapshot, page: &PullRequestPage) -> Result<(WriteSet, 
             staged.updated += 1;
         }
         staged.head_changed |= change.head_changed;
+        staged.advanced_drafts += change.drafts.advanced_drafts;
+        staged.staled_comments += change.drafts.staled_comments;
     }
     staged.reviewer_replacement = pull_request_reviewer::stage_replace_for_page(
         snapshot,
@@ -412,8 +418,8 @@ pub(crate) fn ingest_page(
         inserted: staged.inserted,
         updated: staged.updated,
         reconciliation: HeadReconciliation {
-            advanced_drafts: 0,
-            staled_comments: 0,
+            advanced_drafts: staged.advanced_drafts,
+            staled_comments: staged.staled_comments,
             head_changed: staged.head_changed,
         },
         reviewer_replacement: staged.reviewer_replacement,

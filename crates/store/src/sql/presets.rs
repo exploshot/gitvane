@@ -1,16 +1,12 @@
-use diesel::prelude::*;
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{PrQuery, PrQueryState};
 
-use crate::sql::error::map_backend_error;
+use crate::engine::{Snapshot, WriteSet};
 use crate::sql::filter::SavedPrViewRecord;
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::records::ProviderAccountRecord;
-use crate::sql::repositories::preset_seed::PresetSeedRepository;
-use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
-use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
-use crate::sql::tables::SAVED_PR_VIEW_TABLE;
+use crate::sql::repositories::{preset_seed, saved_pr_view};
 use crate::sql::types::RecordId;
 
 pub const DEFAULT_PRESET_COUNT: usize = 4;
@@ -33,7 +29,6 @@ const PRESET_SORT_ORDER_REVIEW: i32 = 1;
 const PRESET_SORT_ORDER_FAILING_CI: i32 = 2;
 const PRESET_SORT_ORDER_STACKED: i32 = 3;
 const DEFAULT_PRESET_TIMESTAMP: i64 = 0;
-const FIND_OPERATION: &str = "saved_pr_view_find";
 const PRESET_LIMIT_UNREPRESENTABLE: &str = "saved view list limit is unrepresentable as usize";
 pub const PRESET_LOGIN_ABSENT: &str = "provider account has no stored login to seed presets from";
 pub const CURRENT_ACCOUNT_IDENTITY: &str = "@me";
@@ -125,32 +120,35 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
     Ok(vec![assigned, review, failing_ci, stacked])
 }
 
-pub fn seed_default_presets(
-    conn: &mut diesel::SqliteConnection,
+pub fn stage_seed_default_presets(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     account: &ProviderAccountRecord,
 ) -> Result<DefaultPresetSeed> {
-    let (seed, _) = seed_default_presets_within_limit(conn, account)?;
+    let (seed, _) = stage_seed_within_limit(snapshot, writes, account)?;
     Ok(seed)
 }
 
-pub fn seed_default_presets_once(
-    conn: &mut diesel::SqliteConnection,
+pub fn stage_seed_default_presets_once(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     account: &ProviderAccountRecord,
     seeded_at: i64,
 ) -> Result<PresetSeedOutcome> {
-    if PresetSeedRepository::is_recorded(conn, &account.id)? {
+    if preset_seed::is_recorded(snapshot, &account.id)? {
         return Ok(PresetSeedOutcome::AlreadySeeded);
     }
-    let (seed, deferred) = seed_default_presets_within_limit(conn, account)?;
+    let (seed, deferred) = stage_seed_within_limit(snapshot, writes, account)?;
     if deferred {
         return Ok(PresetSeedOutcome::Deferred);
     }
-    PresetSeedRepository::record(conn, &account.id, seeded_at)?;
+    preset_seed::stage_record(writes, &account.id, seeded_at)?;
     Ok(PresetSeedOutcome::Performed(seed))
 }
 
-fn seed_default_presets_within_limit(
-    conn: &mut diesel::SqliteConnection,
+fn stage_seed_within_limit(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     account: &ProviderAccountRecord,
 ) -> Result<(DefaultPresetSeed, bool)> {
     // see NGG-339: without a login the identity presets cannot match, so the
@@ -163,41 +161,26 @@ fn seed_default_presets_within_limit(
     let mut skipped = Vec::new();
     let mut pending = Vec::new();
     for record in records {
-        if let Some(stored) = SavedPrViewRepository::find_stored(conn, &record.id)? {
+        if let Some(stored) = saved_pr_view::find_stored(snapshot, &record.id)? {
             seeded.push(stored);
             continue;
         }
-        if preset_name_owned(conn, account, &record.name)? {
+        if saved_pr_view::name_owned(snapshot, &account.id, &record.name)? {
             skipped.push(record);
             continue;
         }
         pending.push(record);
     }
 
-    let owned = SavedPrViewRepository::count_owned(conn, &account.id)?;
+    let owned = saved_pr_view::count_owned(snapshot, &account.id)?;
     let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT)
         .map_err(|_| Error::Validation { reason: PRESET_LIMIT_UNREPRESENTABLE.to_string() })?;
     if pending.len() > limit.saturating_sub(owned) {
         return Ok((DefaultPresetSeed { seeded, skipped }, true));
     }
     for record in pending {
-        SavedPrViewRepository::upsert(conn, &record)?;
+        saved_pr_view::stage_upsert(snapshot, writes, &record)?;
         seeded.push(record);
     }
     Ok((DefaultPresetSeed { seeded, skipped }, false))
-}
-
-fn preset_name_owned(
-    conn: &mut diesel::SqliteConnection,
-    account: &ProviderAccountRecord,
-    name: &str,
-) -> Result<bool> {
-    let owner: Option<RecordId> = saved_pr_view_dsl::saved_pr_view
-        .filter(saved_pr_view_dsl::name.eq(name))
-        .filter(saved_pr_view_dsl::provider_account_id.eq(account.id.as_str()))
-        .select(saved_pr_view_dsl::id)
-        .first(conn)
-        .optional()
-        .map_err(|error| map_backend_error(FIND_OPERATION, SAVED_PR_VIEW_TABLE, error))?;
-    Ok(owner.is_some())
 }

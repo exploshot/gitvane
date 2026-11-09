@@ -307,7 +307,7 @@ pub async fn require_draft_for_checkout_impl(
     let draft = sql
         .find_review_draft(RecordId::parse(review_draft_id)?)
         .await?
-        .ok_or_else(|| missing(store::REVIEW_DRAFT_TABLE, DRAFT_NOT_FOUND))?;
+        .ok_or_else(|| missing(store::engine::REVIEW_DRAFTS.name(), DRAFT_NOT_FOUND))?;
     if draft.local_repository_id != repository_id {
         return Err(invalid(DRAFT_REPOSITORY_MISMATCH));
     }
@@ -339,7 +339,7 @@ pub async fn require_draft_comment_for_checkout_impl(
         .await?
         .into_iter()
         .find(|comment| comment.comment.id == comment_id)
-        .ok_or_else(|| missing(store::DRAFT_COMMENT_TABLE, DRAFT_COMMENT_NOT_FOUND))
+        .ok_or_else(|| missing(store::engine::DRAFT_COMMENTS.name(), DRAFT_COMMENT_NOT_FOUND))
 }
 
 pub async fn save_draft_for_checkout_impl(

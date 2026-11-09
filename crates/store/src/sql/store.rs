@@ -1,12 +1,10 @@
 use std::collections::HashSet;
 
-use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::PrQuery;
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
-use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transaction};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
@@ -23,7 +21,7 @@ use crate::sql::records::{
     RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
     WorktreeRecord,
 };
-use crate::sql::repositories::draft_comment::DraftCommentRepository;
+use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
@@ -32,12 +30,10 @@ use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis;
-use crate::sql::repositories::review_draft::ReviewDraftRepository;
-use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
+use crate::sql::repositories::review_draft;
+use crate::sql::repositories::saved_pr_view;
 use crate::sql::repositories::worktree;
-use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
-};
+use crate::sql::tables::REPOSITORY_PROVIDER_LINK_TABLE;
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,
@@ -47,24 +43,9 @@ const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_reposito
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
 const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
     "repository provider link changed during automatic relink";
-const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
-const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
-const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
-const DISCARD_REVIEW_DRAFT_OPERATION: &str = "store_discard_review_draft";
 const DISCARD_STATE_CONFLICT: &str = "only a drafting or unconfirmed review draft can be discarded";
-const BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION: &str = "store_begin_review_draft_submission";
 const SUBMISSION_PULL_REQUEST_CHANGED: &str = "review draft pull request changed during submission";
-const RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION: &str =
-    "store_recover_interrupted_review_draft_submissions";
-const DELETE_DRAFT_COMMENT_OPERATION: &str = "store_delete_draft_comment";
-const RELOCATE_DRAFT_COMMENT_OPERATION: &str = "store_relocate_draft_comment";
-const RELOCATE_DRAFT_COMMENT_IF_CURRENT_OPERATION: &str = "store_relocate_draft_comment_if_current";
-const UPSERT_SAVED_PR_VIEW_OPERATION: &str = "store_upsert_saved_pr_view";
-const SEED_DEFAULT_PRESETS_OPERATION: &str = "store_seed_default_presets";
-const SEED_DEFAULT_PRESETS_ONCE_OPERATION: &str = "store_seed_default_presets_once";
 const SAVED_PR_VIEW_NOT_FOUND: &str = "saved pr view was not found";
-const DELETE_SAVED_PR_VIEW_OPERATION: &str = "store_delete_saved_pr_view";
-const REORDER_SAVED_PR_VIEWS_OPERATION: &str = "store_reorder_saved_pr_views";
 const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
     "saved view account limit is unrepresentable as usize";
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
@@ -350,14 +331,12 @@ pub fn find_repository_provider_link_by_local_repository(
 
 pub(crate) fn persist_repository_provider_link(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
-        connection,
         repository,
         provider_repository,
         updated_at,
@@ -367,14 +346,12 @@ pub(crate) fn persist_repository_provider_link(
 
 pub(crate) fn relink_repository_provider_link(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
-        connection,
         repository,
         provider_repository,
         updated_at,
@@ -384,7 +361,6 @@ pub(crate) fn relink_repository_provider_link(
 
 pub(crate) fn relink_repository_provider_link_if_current(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
@@ -392,7 +368,6 @@ pub(crate) fn relink_repository_provider_link_if_current(
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
-        connection,
         repository,
         provider_repository,
         updated_at,
@@ -426,7 +401,6 @@ impl<'a> LinkWriteMode<'a> {
 
 fn write_repository_provider_link(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
@@ -439,7 +413,7 @@ fn write_repository_provider_link(
     } else {
         PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION
     };
-    let outcome = engine.commit_optimistic(|snapshot| {
+    engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         if let Some(expected) = mode.expected_link() {
             let current = repository_provider_link::find_by_provider_repository(
@@ -517,19 +491,14 @@ fn write_repository_provider_link(
             updated_at,
         };
         repository_provider_link::stage_upsert(snapshot, &mut writes, &record)?;
+        review_draft::stage_rebind_for_provider_repository(
+            snapshot,
+            &mut writes,
+            &record.provider_repository_id,
+            &record.local_repository_id,
+        )?;
         Ok((writes, RepositoryProviderLinkOutcome::Linked(record)))
-    })?;
-    if let RepositoryProviderLinkOutcome::Linked(link) = &outcome {
-        write_transaction(connection, operation, REVIEW_DRAFT_TABLE, |connection| {
-            ReviewDraftRepository::rebind_for_provider_repository(
-                connection,
-                &link.provider_repository_id,
-                &link.local_repository_id,
-            )
-            .map(|_| ())
-        })?;
-    }
-    Ok(outcome)
+    })
 }
 
 pub(crate) fn remove_repository_provider_link(
@@ -618,8 +587,8 @@ pub(crate) fn upsert_pull_request(
         record.fetched_at,
     )?;
     Ok(HeadReconciliation {
-        advanced_drafts: 0,
-        staled_comments: 0,
+        advanced_drafts: change.drafts.advanced_drafts,
+        staled_comments: change.drafts.staled_comments,
         head_changed: change.head_changed,
     })
 }
@@ -666,9 +635,9 @@ pub(crate) fn advance_pull_request_head(
     head_oid: &CommitOid,
     observed_at: i64,
 ) -> Result<HeadReconciliation> {
-    let head_changed = engine.commit_optimistic(|snapshot| {
+    let reconciliation = engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let head_changed = pull_request::stage_reconcile_head(
+        let reconciliation = pull_request::stage_reconcile_head(
             snapshot,
             &mut writes,
             &mut CacheRevisions::new(),
@@ -676,18 +645,18 @@ pub(crate) fn advance_pull_request_head(
             head_oid,
             observed_at,
         )?;
-        Ok((writes, head_changed))
+        Ok((writes, reconciliation))
     })?;
     review_analysis::apply_review_effects(
         engine,
         &[ReviewAnalysisEffect {
             pull_request_id: pull_request_id.clone(),
             inserted: false,
-            invalidates_comparison: head_changed,
+            invalidates_comparison: reconciliation.head_changed,
         }],
         observed_at,
     )?;
-    Ok(HeadReconciliation { advanced_drafts: 0, staled_comments: 0, head_changed })
+    Ok(reconciliation)
 }
 
 pub fn list_pull_requests(
@@ -744,201 +713,172 @@ pub fn find_pull_request_by_provider_repository_and_number(
 }
 
 pub fn save_review_draft(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
 ) -> Result<usize> {
-    unwrap_transaction(
-        SAVE_REVIEW_DRAFT_OPERATION,
-        REVIEW_DRAFT_TABLE,
-        connection.transaction::<usize, SqlTransactionError, _>(|connection| {
-            draft.validated()?;
-            for comment in comments {
-                comment.validated_for(draft)?;
-            }
-            ReviewDraftRepository::save_metadata(connection, draft)?;
-            let written = DraftCommentRepository::replace_for_draft(
-                connection,
-                &draft.id,
-                &draft.head_oid,
-                comments,
-            )?;
-            Ok(written)
-        }),
-    )
+    draft.validated()?;
+    for comment in comments {
+        comment.validated_for(draft)?;
+    }
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        review_draft::stage_save_metadata(snapshot, &mut writes, draft)?;
+        let written = draft_comment::stage_replace_for_draft(
+            snapshot,
+            &mut writes,
+            &draft.id,
+            &draft.head_oid,
+            comments,
+        )?;
+        Ok((writes, written))
+    })
 }
 
-pub fn find_review_draft(
-    connection: &mut SqliteConnection,
-    id: &RecordId,
-) -> Result<Option<ReviewDraftRecord>> {
-    ReviewDraftRepository::find(connection, id)
+pub fn find_review_draft(snapshot: &Snapshot, id: &RecordId) -> Result<Option<ReviewDraftRecord>> {
+    review_draft::find(snapshot, id)
 }
 
 pub fn find_review_draft_submission_started_at(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     id: &RecordId,
 ) -> Result<Option<i64>> {
-    ReviewDraftRepository::find_submission_started_at(connection, id)
+    review_draft::find_submission_started_at(snapshot, id)
 }
 
 pub fn list_review_drafts_for_pull_request(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     pull_request_id: &RecordId,
 ) -> Result<Vec<ReviewDraftRecord>> {
-    ReviewDraftRepository::list_for_pull_request(connection, pull_request_id)
+    review_draft::list_for_pull_request(snapshot, pull_request_id)
 }
 
 pub fn list_review_drafts_by_state(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     state: ReviewDraftState,
 ) -> Result<Vec<ReviewDraftRecord>> {
-    ReviewDraftRepository::list_by_state(connection, state)
+    review_draft::list_by_state(snapshot, state)
 }
 
 pub fn append_draft_comment(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     comment: &DraftCommentRecord,
 ) -> Result<AnchorState> {
-    unwrap_transaction(
-        APPEND_DRAFT_COMMENT_OPERATION,
-        DRAFT_COMMENT_TABLE,
-        connection.transaction::<AnchorState, SqlTransactionError, _>(|connection| {
-            let anchor_state = DraftCommentRepository::append(connection, comment)?;
-            Ok(anchor_state)
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let anchor_state = draft_comment::stage_append(snapshot, &mut writes, comment)?;
+        Ok((writes, anchor_state))
+    })
 }
 
 pub fn list_draft_comments(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     review_draft_id: &RecordId,
 ) -> Result<Vec<StoredDraftComment>> {
-    DraftCommentRepository::list_for_draft(connection, review_draft_id)
+    draft_comment::list_for_draft(snapshot, review_draft_id)
 }
 
-pub fn count_draft_comments(
-    connection: &mut SqliteConnection,
-    review_draft_id: &RecordId,
-) -> Result<i64> {
-    DraftCommentRepository::count_for_draft(connection, review_draft_id)
+pub fn count_draft_comments(snapshot: &Snapshot, review_draft_id: &RecordId) -> Result<i64> {
+    draft_comment::count_for_draft(snapshot, review_draft_id)
 }
 
 pub fn transition_review_draft_state(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     id: &RecordId,
     expected: ReviewDraftState,
     next: ReviewDraftState,
     updated_at: i64,
 ) -> Result<()> {
-    unwrap_transaction(
-        TRANSITION_REVIEW_DRAFT_STATE_OPERATION,
-        REVIEW_DRAFT_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            ReviewDraftRepository::transition_state(connection, id, expected, next, updated_at)?;
-            Ok(())
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        review_draft::stage_transition_state(
+            snapshot,
+            &mut writes,
+            id,
+            expected,
+            next,
+            updated_at,
+        )?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn begin_review_draft_submission(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     id: &RecordId,
     expected_pull_request_id: &RecordId,
     updated_at: i64,
     server_started_at: Option<i64>,
 ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>)> {
-    unwrap_transaction(
-        BEGIN_REVIEW_DRAFT_SUBMISSION_OPERATION,
-        REVIEW_DRAFT_TABLE,
-        connection.transaction::<_, SqlTransactionError, _>(|connection| {
-            ReviewDraftRepository::transition_state(
-                connection,
-                id,
-                ReviewDraftState::Drafting,
-                ReviewDraftState::Submitting,
-                updated_at,
-            )?;
-            ReviewDraftRepository::mark_submission_started(connection, id, server_started_at)?;
-            let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
-                Error::RecordNotFound {
-                    table: REVIEW_DRAFT_TABLE,
-                    detail: format!("review draft {id} not found after transition"),
-                }
-            })?;
-            if draft.pull_request_id != *expected_pull_request_id {
-                return Err(Error::Validation {
-                    reason: format!("{SUBMISSION_PULL_REQUEST_CHANGED}: {id}"),
-                }
-                .into());
-            }
-            let comments = DraftCommentRepository::list_for_draft(connection, id)?;
-            Ok((draft, comments))
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let started = review_draft::stage_begin_submission(
+            snapshot,
+            &mut writes,
+            id,
+            updated_at,
+            server_started_at,
+        )?;
+        if started.record.pull_request_id != *expected_pull_request_id {
+            return Err(Error::Validation {
+                reason: format!("{SUBMISSION_PULL_REQUEST_CHANGED}: {id}"),
+            });
+        }
+        let comments = draft_comment::list_for_draft(snapshot, id)?;
+        Ok((writes, (started.record, comments)))
+    })
 }
 
 // NGG-2256
-pub fn has_interrupted_review_draft_submissions(connection: &mut SqliteConnection) -> Result<bool> {
-    ReviewDraftRepository::has_interrupted_submissions(connection)
+pub fn has_interrupted_review_draft_submissions(snapshot: &Snapshot) -> Result<bool> {
+    review_draft::has_interrupted_submissions(snapshot)
 }
 
 // NGG-343: a stuck Submitting draft is swept to Unconfirmed and left to
 // the same deliberate confirm/reopen exits a provider uncertainty uses.
 pub fn recover_interrupted_review_draft_submissions(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     swept_at: i64,
 ) -> Result<usize> {
-    unwrap_transaction(
-        RECOVER_INTERRUPTED_REVIEW_DRAFT_SUBMISSIONS_OPERATION,
-        REVIEW_DRAFT_TABLE,
-        connection.transaction::<usize, SqlTransactionError, _>(|connection| {
-            Ok(ReviewDraftRepository::sweep_interrupted_submissions(connection, swept_at)?)
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let swept =
+            review_draft::stage_sweep_interrupted_submissions(snapshot, &mut writes, swept_at)?;
+        Ok((writes, swept))
+    })
 }
 
 pub fn discard_review_draft(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     id: &RecordId,
     discarded_at: i64,
 ) -> Result<()> {
-    unwrap_transaction(
-        DISCARD_REVIEW_DRAFT_OPERATION,
-        REVIEW_DRAFT_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            let draft = ReviewDraftRepository::find(connection, id)?.ok_or_else(|| {
-                Error::RecordNotFound {
-                    table: REVIEW_DRAFT_TABLE,
-                    detail: format!("review draft {id} not found"),
-                }
-            })?;
-            if !matches!(draft.state, ReviewDraftState::Drafting | ReviewDraftState::Unconfirmed) {
-                return Err(Error::Validation {
-                    reason: format!("{DISCARD_STATE_CONFLICT}: {id}"),
-                }
-                .into());
-            }
-            ReviewDraftRepository::transition_state(
-                connection,
-                id,
-                draft.state,
-                ReviewDraftState::Discarded,
-                discarded_at,
-            )?;
-            Ok(())
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let draft = review_draft::require_stored(snapshot, id)?.record;
+        if !matches!(draft.state, ReviewDraftState::Drafting | ReviewDraftState::Unconfirmed) {
+            return Err(Error::Validation { reason: format!("{DISCARD_STATE_CONFLICT}: {id}") });
+        }
+        let mut writes = WriteSet::new();
+        review_draft::stage_transition_state(
+            snapshot,
+            &mut writes,
+            id,
+            draft.state,
+            ReviewDraftState::Discarded,
+            discarded_at,
+        )?;
+        Ok((writes, ()))
+    })
 }
 
 // NGG-343: the only deliberate, user-driven exits from Unconfirmed.
 pub fn confirm_review_draft_submission(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     id: &RecordId,
     confirmed_at: i64,
 ) -> Result<()> {
     transition_review_draft_state(
-        connection,
+        engine,
         id,
         ReviewDraftState::Unconfirmed,
         ReviewDraftState::Submitted,
@@ -947,12 +887,12 @@ pub fn confirm_review_draft_submission(
 }
 
 pub fn reopen_unconfirmed_review_draft(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     id: &RecordId,
     reopened_at: i64,
 ) -> Result<()> {
     transition_review_draft_state(
-        connection,
+        engine,
         id,
         ReviewDraftState::Unconfirmed,
         ReviewDraftState::Drafting,
@@ -960,45 +900,39 @@ pub fn reopen_unconfirmed_review_draft(
     )
 }
 
-pub fn delete_draft_comment(
-    connection: &mut SqliteConnection,
-    comment_id: &RecordId,
-) -> Result<bool> {
-    unwrap_transaction(
-        DELETE_DRAFT_COMMENT_OPERATION,
-        DRAFT_COMMENT_TABLE,
-        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
-            Ok(DraftCommentRepository::delete_by_id(connection, comment_id)?)
-        }),
-    )
+pub fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Result<bool> {
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let deleted = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
+        Ok((writes, deleted))
+    })
 }
 
 pub fn relocate_draft_comment(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     comment_id: &RecordId,
     line_start: i32,
     line_end: i32,
     anchor_head_oid: &CommitOid,
     relocated_at: i64,
 ) -> Result<bool> {
-    unwrap_transaction(
-        RELOCATE_DRAFT_COMMENT_OPERATION,
-        DRAFT_COMMENT_TABLE,
-        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
-            Ok(DraftCommentRepository::relocate(
-                connection,
-                comment_id,
-                line_start,
-                line_end,
-                anchor_head_oid,
-                relocated_at,
-            )?)
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let relocated = draft_comment::stage_relocate(
+            snapshot,
+            &mut writes,
+            comment_id,
+            line_start,
+            line_end,
+            anchor_head_oid,
+            relocated_at,
+        )?;
+        Ok((writes, relocated))
+    })
 }
 
 pub fn relocate_draft_comment_if_current(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
     line_start: i32,
@@ -1006,109 +940,97 @@ pub fn relocate_draft_comment_if_current(
     anchor_head_oid: &CommitOid,
     relocated_at: i64,
 ) -> Result<bool> {
-    unwrap_transaction(
-        RELOCATE_DRAFT_COMMENT_IF_CURRENT_OPERATION,
-        DRAFT_COMMENT_TABLE,
-        connection.transaction::<bool, SqlTransactionError, _>(|connection| {
-            Ok(DraftCommentRepository::relocate_if_current(
-                connection,
-                expected_draft,
-                expected_comment,
-                line_start,
-                line_end,
-                anchor_head_oid,
-                relocated_at,
-            )?)
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let relocated = draft_comment::stage_relocate_if_current(
+            snapshot,
+            &mut writes,
+            expected_draft,
+            expected_comment,
+            line_start,
+            line_end,
+            anchor_head_oid,
+            relocated_at,
+        )?;
+        Ok((writes, relocated))
+    })
 }
 
-pub fn upsert_saved_pr_view(
-    connection: &mut SqliteConnection,
-    record: &SavedPrViewRecord,
-) -> Result<()> {
-    unwrap_transaction(
-        UPSERT_SAVED_PR_VIEW_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            SavedPrViewRepository::upsert(connection, record)?;
-            Ok(())
-        }),
-    )
+pub fn upsert_saved_pr_view(engine: &DurableEngine, record: &SavedPrViewRecord) -> Result<()> {
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        saved_pr_view::stage_upsert(snapshot, &mut writes, record)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn upsert_saved_pr_view_for_account(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     account_id: &RecordId,
     record: &SavedPrViewRecord,
 ) -> Result<()> {
-    unwrap_transaction(
-        UPSERT_SAVED_PR_VIEW_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            if record.provider_account_id.as_ref() != Some(account_id)
-                || SavedPrViewRepository::owned_elsewhere(connection, account_id, &record.id)?
-            {
-                return Err(SqlTransactionError::Domain(Error::SavedPrView {
-                    reason: SavedPrViewRejection::NotOwnedByAccount {
-                        view_id: record.id.as_str().to_string(),
-                    },
-                }));
+    engine.commit_optimistic(|snapshot| {
+        if record.provider_account_id.as_ref() != Some(account_id)
+            || saved_pr_view::owned_elsewhere(snapshot, account_id, &record.id)?
+        {
+            return Err(Error::SavedPrView {
+                reason: SavedPrViewRejection::NotOwnedByAccount {
+                    view_id: record.id.as_str().to_string(),
+                },
+            });
+        }
+        if !saved_pr_view::exists_owned(snapshot, account_id, &record.id)? {
+            let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| {
+                Error::Validation { reason: SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE.to_string() }
+            })?;
+            if saved_pr_view::count_owned(snapshot, account_id)? >= limit {
+                return Err(Error::SavedPrView {
+                    reason: SavedPrViewRejection::AccountLimitReached { limit },
+                });
             }
-            if !SavedPrViewRepository::exists_owned(connection, account_id, &record.id)? {
-                let limit = usize::try_from(SAVED_PR_VIEW_LIST_LIMIT).map_err(|_| {
-                    SqlTransactionError::Domain(Error::Validation {
-                        reason: SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE.to_string(),
-                    })
-                })?;
-                if SavedPrViewRepository::count_owned(connection, account_id)? >= limit {
-                    return Err(SqlTransactionError::Domain(Error::SavedPrView {
-                        reason: SavedPrViewRejection::AccountLimitReached { limit },
-                    }));
-                }
-            }
-            SavedPrViewRepository::upsert(connection, record)?;
-            Ok(())
-        }),
-    )
+        }
+        let mut writes = WriteSet::new();
+        saved_pr_view::stage_upsert(snapshot, &mut writes, record)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn delete_saved_pr_view(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     account_id: &RecordId,
     id: &RecordId,
 ) -> Result<()> {
-    unwrap_transaction(
-        DELETE_SAVED_PR_VIEW_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            SavedPrViewRepository::delete_owned(connection, account_id, id)?;
-            Ok(())
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        saved_pr_view::stage_delete_owned(snapshot, &mut writes, account_id, id)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn reorder_saved_pr_views(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     account_id: &RecordId,
     ordered_ids: &[RecordId],
     updated_at: i64,
 ) -> Result<()> {
-    unwrap_transaction(
-        REORDER_SAVED_PR_VIEWS_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            SavedPrViewRepository::reorder_owned(connection, account_id, ordered_ids, updated_at)?;
-            Ok(())
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        saved_pr_view::stage_reorder_owned(
+            snapshot,
+            &mut writes,
+            account_id,
+            ordered_ids,
+            updated_at,
+        )?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn load_saved_pr_views_owned_by_account(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     account_id: &RecordId,
 ) -> Result<SavedPrViewLoad> {
-    SavedPrViewRepository::load_owned(connection, account_id)
+    saved_pr_view::load_owned(snapshot, account_id)
 }
 
 pub fn count_pull_requests_matching_filter_for_accounts(
@@ -1119,40 +1041,36 @@ pub fn count_pull_requests_matching_filter_for_accounts(
     pr_query::count_matching_scoped(snapshot, Some(account_ids), filter)
 }
 
-pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
-    SavedPrViewRepository::load(connection, None)
+pub fn load_saved_pr_views(snapshot: &Snapshot) -> Result<SavedPrViewLoad> {
+    saved_pr_view::load(snapshot, None)
 }
 
 pub fn load_saved_pr_views_for_account(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     account_id: &RecordId,
 ) -> Result<SavedPrViewLoad> {
-    SavedPrViewRepository::load(connection, Some(account_id))
+    saved_pr_view::load(snapshot, Some(account_id))
 }
 
-pub fn find_saved_pr_view(
-    connection: &mut SqliteConnection,
-    id: &RecordId,
-) -> Result<Option<SavedPrViewRecord>> {
-    SavedPrViewRepository::find(connection, None, id)
+pub fn find_saved_pr_view(snapshot: &Snapshot, id: &RecordId) -> Result<Option<SavedPrViewRecord>> {
+    saved_pr_view::find(snapshot, None, id)
 }
 
 pub fn find_saved_pr_view_for_account(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     account_id: &RecordId,
     id: &RecordId,
 ) -> Result<Option<SavedPrViewRecord>> {
-    SavedPrViewRepository::find(connection, Some(account_id), id)
+    saved_pr_view::find(snapshot, Some(account_id), id)
 }
 
 pub fn list_pull_requests_matching_saved_view(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &RecordId,
     saved_view_id: &RecordId,
-    snapshot: &Snapshot,
 ) -> Result<SavedPrViewMatches> {
     let view =
-        find_saved_pr_view_for_account(connection, scope, saved_view_id)?.ok_or_else(|| {
+        find_saved_pr_view_for_account(snapshot, scope, saved_view_id)?.ok_or_else(|| {
             Error::Validation {
                 reason: format!("{SAVED_PR_VIEW_NOT_FOUND}: {}", saved_view_id.as_str()),
             }
@@ -1161,36 +1079,27 @@ pub fn list_pull_requests_matching_saved_view(
 }
 
 pub fn seed_default_presets_once(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     account: &ProviderAccountRecord,
     seeded_at: i64,
 ) -> Result<presets::PresetSeedOutcome> {
-    unwrap_transaction(
-        SEED_DEFAULT_PRESETS_ONCE_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<presets::PresetSeedOutcome, SqlTransactionError, _>(
-            |connection| {
-                let outcome = presets::seed_default_presets_once(connection, account, seeded_at)?;
-                Ok(outcome)
-            },
-        ),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let outcome =
+            presets::stage_seed_default_presets_once(snapshot, &mut writes, account, seeded_at)?;
+        Ok((writes, outcome))
+    })
 }
 
 pub fn seed_default_presets(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     account: &ProviderAccountRecord,
 ) -> Result<presets::DefaultPresetSeed> {
-    unwrap_transaction(
-        SEED_DEFAULT_PRESETS_OPERATION,
-        SAVED_PR_VIEW_TABLE,
-        connection.transaction::<presets::DefaultPresetSeed, SqlTransactionError, _>(
-            |connection| {
-                let seed = presets::seed_default_presets(connection, account)?;
-                Ok(seed)
-            },
-        ),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let seed = presets::stage_seed_default_presets(snapshot, &mut writes, account)?;
+        Ok((writes, seed))
+    })
 }
 
 pub(crate) fn begin_pull_request_refresh(

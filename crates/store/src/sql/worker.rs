@@ -988,28 +988,22 @@ fn restore_database_locked(state: &mut WorkerState, source: &Path) -> Result<()>
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (mut connection, witness, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
-    let deferred_recovery = match acquire_review_submission_lock(&path, true) {
+    let (connection, witness, path, gui_owner_lock) = open_app_connection(app_data_dir)?;
+    let mut sql_store = start_store(connection, witness, path, Some(gui_owner_lock), None)?;
+    let deferred_recovery = match acquire_review_submission_lock(&sql_store.path, true) {
         Ok(_submission_lock) => {
-            if store::has_interrupted_review_draft_submissions(&mut connection)? {
-                let _writer_lock = acquire_verified_writer_lock_until(
-                    &path,
-                    writer_lock_deadline(Instant::now()),
-                    &witness,
+            let durable = sql_store.durable_handle();
+            if store::has_interrupted_review_draft_submissions(&durable.snapshot()?)? {
+                store::recover_interrupted_review_draft_submissions(
+                    &durable,
+                    recovery_timestamp()?,
                 )?;
-                if store::has_interrupted_review_draft_submissions(&mut connection)? {
-                    store::recover_interrupted_review_draft_submissions(
-                        &mut connection,
-                        recovery_timestamp()?,
-                    )?;
-                }
             }
             false
         }
         Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy }) => true,
         Err(error) => return Err(error),
     };
-    let mut sql_store = start_store(connection, witness, path, Some(gui_owner_lock), None)?;
     if deferred_recovery {
         sql_store.recovery_watcher = Some(start_recovery_watcher(&sql_store)?);
     }
@@ -1032,6 +1026,7 @@ fn recovery_timestamp() -> Result<i64> {
 fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
     let writer_lanes = Arc::clone(&sql_store.writer_lanes);
     let path = sql_store.path.clone();
+    let durable = sql_store.durable_handle();
     let stopped = Arc::new(AtomicBool::new(false));
     let watcher_stopped = Arc::clone(&stopped);
     let (status_sender, status) = watch::channel(Ok(false));
@@ -1042,17 +1037,16 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                 match acquire_review_submission_lock(&path, true) {
                     Ok(lock) => {
                         let job_stopped = Arc::clone(&watcher_stopped);
+                        let job_durable = Arc::clone(&durable);
                         let (responder, response) = std::sync::mpsc::sync_channel(1);
                         let job: Job = Box::new(move |state| {
                             let result = if !job_stopped.load(Ordering::SeqCst) && !state.closed {
-                                state
-                                    .locked(|state| {
-                                        recovery_timestamp().and_then(|swept_at| {
-                                            store::recover_interrupted_review_draft_submissions(
-                                                state.connection()?,
-                                                swept_at,
-                                            )
-                                        })
+                                recovery_timestamp()
+                                    .and_then(|swept_at| {
+                                        store::recover_interrupted_review_draft_submissions(
+                                            &job_durable,
+                                            swept_at,
+                                        )
                                     })
                                     .map(|_| true)
                             } else {
@@ -2777,10 +2771,9 @@ impl SqlStore {
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
             store::persist_repository_provider_link(
                 &durable,
-                connection,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2796,10 +2789,9 @@ impl SqlStore {
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
             store::relink_repository_provider_link(
                 &durable,
-                connection,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2818,10 +2810,9 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&repository, &provider_repository, &expected_link))?,
-            move |connection| {
+            move |_| {
                 store::relink_repository_provider_link_if_current(
                     &durable,
-                    connection,
                     &repository,
                     &provider_repository,
                     updated_at,
@@ -2976,30 +2967,36 @@ impl SqlStore {
         draft: ReviewDraftRecord,
         comments: Vec<DraftCommentRecord>,
     ) -> Result<usize> {
-        self.write(payload_bytes_of(&(&draft, &comments))?, move |connection| {
-            store::save_review_draft(connection, &draft, &comments)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&draft, &comments))?, move |_| {
+            store::save_review_draft(&durable, &draft, &comments)
         })
         .await
     }
 
     pub async fn find_review_draft(&self, id: RecordId) -> Result<Option<ReviewDraftRecord>> {
-        self.read(move |connection| store::find_review_draft(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_review_draft(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_review_draft_submission_started_at(
         &self,
         id: RecordId,
     ) -> Result<Option<i64>> {
-        self.read(move |connection| store::find_review_draft_submission_started_at(connection, &id))
-            .await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::find_review_draft_submission_started_at(&durable.snapshot()?, &id)
+        })
+        .await
     }
 
     pub async fn list_review_drafts_for_pull_request(
         &self,
         pull_request_id: RecordId,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.read(move |connection| {
-            store::list_review_drafts_for_pull_request(connection, &pull_request_id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::list_review_drafts_for_pull_request(&durable.snapshot()?, &pull_request_id)
         })
         .await
     }
@@ -3008,12 +3005,14 @@ impl SqlStore {
         &self,
         state: ReviewDraftState,
     ) -> Result<Vec<ReviewDraftRecord>> {
-        self.read(move |connection| store::list_review_drafts_by_state(connection, state)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_review_drafts_by_state(&durable.snapshot()?, state)).await
     }
 
     pub async fn append_draft_comment(&self, comment: DraftCommentRecord) -> Result<AnchorState> {
-        self.write(payload_bytes_of(&comment)?, move |connection| {
-            store::append_draft_comment(connection, &comment)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&comment)?, move |_| {
+            store::append_draft_comment(&durable, &comment)
         })
         .await
     }
@@ -3022,11 +3021,14 @@ impl SqlStore {
         &self,
         review_draft_id: RecordId,
     ) -> Result<Vec<StoredDraftComment>> {
-        self.read(move |connection| store::list_draft_comments(connection, &review_draft_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_draft_comments(&durable.snapshot()?, &review_draft_id)).await
     }
 
     pub async fn count_draft_comments(&self, review_draft_id: RecordId) -> Result<i64> {
-        self.read(move |connection| store::count_draft_comments(connection, &review_draft_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::count_draft_comments(&durable.snapshot()?, &review_draft_id))
+            .await
     }
 
     pub async fn transition_review_draft_state(
@@ -3036,15 +3038,9 @@ impl SqlStore {
         next: ReviewDraftState,
         updated_at: i64,
     ) -> Result<()> {
-        self.with_writer_state(move |state| {
-            store::transition_review_draft_state(
-                state.connection()?,
-                &id,
-                expected,
-                next,
-                updated_at,
-            )?;
-            Ok(())
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &updated_at))?, move |_| {
+            store::transition_review_draft_state(&durable, &id, expected, next, updated_at)
         })
         .await
     }
@@ -3054,6 +3050,7 @@ impl SqlStore {
         id: RecordId,
         recovered_at: i64,
     ) -> Result<()> {
+        let durable = self.durable_handle();
         self.with_writer_state(move |state| {
             let _owner = if state.gui_owner_lock.is_some() {
                 None
@@ -3062,7 +3059,7 @@ impl SqlStore {
             };
             let _submission = acquire_review_submission_lock(&state.path, true)?;
             store::transition_review_draft_state(
-                state.connection()?,
+                &durable,
                 &id,
                 ReviewDraftState::Submitting,
                 ReviewDraftState::Unconfirmed,
@@ -3079,10 +3076,11 @@ impl SqlStore {
         updated_at: i64,
         server_started_at: Option<i64>,
     ) -> Result<(ReviewDraftRecord, Vec<StoredDraftComment>, ReviewSubmissionGuard)> {
+        let durable = self.durable_handle();
         self.with_writer_state(move |state| {
             let lock = acquire_review_submission_lock(&state.path, false)?;
             let result = store::begin_review_draft_submission(
-                state.connection()?,
+                &durable,
                 &id,
                 &expected_pull_request_id,
                 updated_at,
@@ -3094,8 +3092,9 @@ impl SqlStore {
     }
 
     pub async fn discard_review_draft(&self, id: RecordId, discarded_at: i64) -> Result<()> {
-        self.write(payload_bytes_of(&(&discarded_at, &id))?, move |connection| {
-            store::discard_review_draft(connection, &id, discarded_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&discarded_at, &id))?, move |_| {
+            store::discard_review_draft(&durable, &id, discarded_at)
         })
         .await
     }
@@ -3105,9 +3104,9 @@ impl SqlStore {
         id: RecordId,
         confirmed_at: i64,
     ) -> Result<()> {
-        self.with_writer_state(move |state| {
-            store::confirm_review_draft_submission(state.connection()?, &id, confirmed_at)?;
-            Ok(())
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &confirmed_at))?, move |_| {
+            store::confirm_review_draft_submission(&durable, &id, confirmed_at)
         })
         .await
     }
@@ -3117,15 +3116,17 @@ impl SqlStore {
         id: RecordId,
         reopened_at: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&id, &reopened_at))?, move |connection| {
-            store::reopen_unconfirmed_review_draft(connection, &id, reopened_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &reopened_at))?, move |_| {
+            store::reopen_unconfirmed_review_draft(&durable, &id, reopened_at)
         })
         .await
     }
 
     pub async fn delete_draft_comment(&self, comment_id: RecordId) -> Result<bool> {
-        self.write(payload_bytes_of(&comment_id)?, move |connection| {
-            store::delete_draft_comment(connection, &comment_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&comment_id)?, move |_| {
+            store::delete_draft_comment(&durable, &comment_id)
         })
         .await
     }
@@ -3138,6 +3139,7 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(
                 &anchor_head_oid,
@@ -3146,9 +3148,9 @@ impl SqlStore {
                 &line_start,
                 &relocated_at,
             ))?,
-            move |connection| {
+            move |_| {
                 store::relocate_draft_comment(
-                    connection,
+                    &durable,
                     &comment_id,
                     line_start,
                     line_end,
@@ -3169,9 +3171,10 @@ impl SqlStore {
         anchor_head_oid: CommitOid,
         relocated_at: i64,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&(&expected_draft, &expected_comment))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected_draft, &expected_comment))?, move |_| {
             store::relocate_draft_comment_if_current(
-                connection,
+                &durable,
                 &expected_draft,
                 &expected_comment,
                 line_start,
@@ -3184,8 +3187,9 @@ impl SqlStore {
     }
 
     pub async fn upsert_saved_pr_view(&self, record: SavedPrViewRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_saved_pr_view(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::upsert_saved_pr_view(&durable, &record)
         })
         .await
     }
@@ -3195,15 +3199,17 @@ impl SqlStore {
         account_id: RecordId,
         record: SavedPrViewRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_saved_pr_view_for_account(connection, &account_id, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::upsert_saved_pr_view_for_account(&durable, &account_id, &record)
         })
         .await
     }
 
     pub async fn delete_saved_pr_view(&self, account_id: RecordId, id: RecordId) -> Result<()> {
-        self.write(payload_bytes_of(&(&account_id, &id))?, move |connection| {
-            store::delete_saved_pr_view(connection, &account_id, &id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account_id, &id))?, move |_| {
+            store::delete_saved_pr_view(&durable, &account_id, &id)
         })
         .await
     }
@@ -3214,8 +3220,9 @@ impl SqlStore {
         ordered_ids: Vec<RecordId>,
         updated_at: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&ordered_ids)?, move |connection| {
-            store::reorder_saved_pr_views(connection, &account_id, &ordered_ids, updated_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&ordered_ids)?, move |_| {
+            store::reorder_saved_pr_views(&durable, &account_id, &ordered_ids, updated_at)
         })
         .await
     }
@@ -3224,8 +3231,9 @@ impl SqlStore {
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.read(move |connection| {
-            store::load_saved_pr_views_owned_by_account(connection, &account_id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::load_saved_pr_views_owned_by_account(&durable.snapshot()?, &account_id)
         })
         .await
     }
@@ -3247,19 +3255,24 @@ impl SqlStore {
     }
 
     pub async fn load_saved_pr_views(&self) -> Result<SavedPrViewLoad> {
-        self.read(store::load_saved_pr_views).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::load_saved_pr_views(&durable.snapshot()?)).await
     }
 
     pub async fn load_saved_pr_views_for_account(
         &self,
         account_id: RecordId,
     ) -> Result<SavedPrViewLoad> {
-        self.read(move |connection| store::load_saved_pr_views_for_account(connection, &account_id))
-            .await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::load_saved_pr_views_for_account(&durable.snapshot()?, &account_id)
+        })
+        .await
     }
 
     pub async fn find_saved_pr_view(&self, id: RecordId) -> Result<Option<SavedPrViewRecord>> {
-        self.read(move |connection| store::find_saved_pr_view(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_saved_pr_view(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_saved_pr_view_for_account(
@@ -3267,8 +3280,9 @@ impl SqlStore {
         account_id: RecordId,
         id: RecordId,
     ) -> Result<Option<SavedPrViewRecord>> {
-        self.read(move |connection| {
-            store::find_saved_pr_view_for_account(connection, &account_id, &id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::find_saved_pr_view_for_account(&durable.snapshot()?, &account_id, &id)
         })
         .await
     }
@@ -3279,12 +3293,11 @@ impl SqlStore {
         saved_view_id: RecordId,
     ) -> Result<SavedPrViewMatches> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
+        self.read(move |_| {
             store::list_pull_requests_matching_saved_view(
-                connection,
+                &durable.snapshot()?,
                 &scope,
                 &saved_view_id,
-                &durable.snapshot()?,
             )
         })
         .await
@@ -3295,8 +3308,9 @@ impl SqlStore {
         account: ProviderAccountRecord,
         seeded_at: i64,
     ) -> Result<PresetSeedOutcome> {
-        self.write(payload_bytes_of(&account)?, move |connection| {
-            store::seed_default_presets_once(connection, &account, seeded_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&account)?, move |_| {
+            store::seed_default_presets_once(&durable, &account, seeded_at)
         })
         .await
     }

@@ -1,4 +1,5 @@
 mod attention;
+mod diff;
 mod footer;
 mod graph;
 mod message_rows;
@@ -18,6 +19,10 @@ use workspace_runtime::dashboard_filter::{
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use diff::{
+    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImageNotice,
+    ImagePreview, flatten, image_preview,
+};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use message_rows::{MessageRow, group_messages, unread_rows};

@@ -17,6 +17,7 @@ pub mod branch_hygiene;
 pub mod branch_integration;
 pub mod changelog;
 pub mod ci_insights;
+pub mod commit_diff;
 pub mod conflict_agent;
 pub mod credential_settlement;
 pub mod daemon_runtime;

@@ -237,7 +237,7 @@ fn stage_stack_upsert(
                         &STACK_BRANCH_OWNERS,
                         &owner_key,
                         snapshot.version(&STACK_BRANCH_OWNERS, &owner_key)?,
-                    );
+                    )?;
                 }
             }
             existing.version
@@ -261,7 +261,7 @@ fn stage_import(
             writes.put(&STACK_GROUP_IMPORTS, &key, import)
         }
         None => {
-            writes.delete(&STACK_GROUP_IMPORTS, &key);
+            writes.delete(&STACK_GROUP_IMPORTS, &key)?;
             Ok(())
         }
     }
@@ -305,8 +305,8 @@ fn stage_prune(
         if overlay.is_some_and(|overlay| overlay.id.as_str() == id) {
             continue;
         }
-        writes.delete(&STACK_OPERATIONS, &key);
-        writes.delete(&STACK_OPERATION_RESTORE_EDGES, &key);
+        writes.delete(&STACK_OPERATIONS, &key)?;
+        writes.delete(&STACK_OPERATION_RESTORE_EDGES, &key)?;
     }
     Ok(())
 }
@@ -541,14 +541,14 @@ impl<'engine> StackGroup<'engine> {
             let Some(existing) = snapshot.get(&STACK_RECORDS, &stored_key)? else {
                 return Ok((writes, false));
             };
-            writes.delete_if(&STACK_RECORDS, &stored_key, existing.version);
-            writes.delete(&STACK_IDENTITIES, &RecordKey::new().text(id));
-            writes.delete(&STACK_GROUP_IMPORTS, &RecordKey::new().text(id));
+            writes.delete_if(&STACK_RECORDS, &stored_key, existing.version)?;
+            writes.delete(&STACK_IDENTITIES, &RecordKey::new().text(id))?;
+            writes.delete(&STACK_GROUP_IMPORTS, &RecordKey::new().text(id))?;
             for node in &existing.value.nodes {
                 writes.delete(
                     &STACK_BRANCH_OWNERS,
                     &scoped_key(repository_identity, &node.branch_name),
-                );
+                )?;
             }
             bump_counter(
                 snapshot,
@@ -988,7 +988,7 @@ impl<'engine> StackGroup<'engine> {
                 let branch_matches = branch_name.is_none_or(|branch| change.branch_name == branch);
                 if !record.value.committed && change.operation_id == operation_id && branch_matches
                 {
-                    writes.delete_if(&STACK_DROPPED_CHANGES, &key, record.version);
+                    writes.delete_if(&STACK_DROPPED_CHANGES, &key, record.version)?;
                 }
             }
             Ok((writes, ()))

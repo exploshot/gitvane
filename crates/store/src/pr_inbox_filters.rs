@@ -249,7 +249,7 @@ pub fn delete_saved_pr_inbox_filter(store: &SqlStore, id: &RecordId) -> Result<(
         return Err(not_found(id.as_str()));
     };
     let mut writes = WriteSet::new();
-    writes.delete_if(&SAVED_PR_INBOX_FILTERS, &key, saved.version);
+    writes.delete_if(&SAVED_PR_INBOX_FILTERS, &key, saved.version)?;
     let last_used_key = RecordKey::new();
     if let Some(last_used) = snapshot.get(&PR_INBOX_LAST_USED_FILTER, &last_used_key)?
         && last_used.value.saved_filter_id.as_deref() == Some(id.as_str())

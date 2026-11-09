@@ -336,7 +336,7 @@ impl SqlStore {
                     && mark.file_id == parts.file_id
                     && mark.section_id == parts.section_id
                 {
-                    retained.writes.delete(&REVIEW_MARKS, key);
+                    retained.writes.delete(&REVIEW_MARKS, key)?;
                 }
             }
             Ok((retained.writes, ()))

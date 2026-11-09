@@ -655,7 +655,7 @@ impl SqlStore {
             if let Some(record) = snapshot.get(&PREVIEW_MAPPINGS, &key)?
                 && record.value.generation == generation
             {
-                writes.delete_if(&PREVIEW_MAPPINGS, &key, record.version);
+                writes.delete_if(&PREVIEW_MAPPINGS, &key, record.version)?;
             }
             Ok((writes, ()))
         })
@@ -1090,7 +1090,7 @@ impl SqlStore {
             if let Some(record) = snapshot.get(&PREVIEW_VM_OWNERSHIP, &key)?
                 && record.value.generation == generation
             {
-                writes.delete_if(&PREVIEW_VM_OWNERSHIP, &key, record.version);
+                writes.delete_if(&PREVIEW_VM_OWNERSHIP, &key, record.version)?;
             }
             Ok((writes, ()))
         })

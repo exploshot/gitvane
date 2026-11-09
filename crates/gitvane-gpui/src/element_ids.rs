@@ -283,3 +283,8 @@ pub fn commit_row_id(sha: &str) -> SharedString {
 pub fn commit_overflow_id(sha: &str) -> SharedString {
     SharedString::from(format!("{COMMIT_OVERFLOW_PREFIX}{sha}"))
 }
+pub const DIFF_LIST_ID: &str = "diff-list";
+pub const DIFF_LIST_SELECTOR: &str = "diff-list";
+pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
+pub const DIFF_LAYOUT_TOGGLE_ID: &str = "diff-layout-toggle";
+pub const DIFF_HEADER_SELECTOR: &str = "diff-header";

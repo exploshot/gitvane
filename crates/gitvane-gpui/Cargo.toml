@@ -53,6 +53,10 @@ name = "quit_drain"
 path = "tests/quit_drain.rs"
 
 [[test]]
+name = "diff_viewer"
+path = "tests/diff_viewer.rs"
+
+[[test]]
 name = "repository_model"
 path = "tests/repository_model.rs"
 

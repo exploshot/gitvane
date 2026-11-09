@@ -226,6 +226,10 @@ impl GraphModel {
             && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
     }
 
+    pub fn parents(&self, sha: &str) -> Option<Vec<String>> {
+        self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
+    }
+
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
         let query = query.trim().to_lowercase();
         let nodes = self.rows.nodes();

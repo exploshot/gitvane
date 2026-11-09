@@ -1,5 +1,6 @@
 mod attention;
 mod consent;
+mod diff;
 mod footer;
 mod jobs;
 mod messages;
@@ -12,6 +13,7 @@ mod summary;
 
 pub use attention::*;
 pub use consent::*;
+pub use diff::*;
 pub use footer::*;
 pub use jobs::*;
 pub use messages::*;

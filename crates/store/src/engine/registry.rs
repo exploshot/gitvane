@@ -1,10 +1,11 @@
 use shared_types::{
-    RepositoryCommandOptions, RepositorySettings, agent_tooling::ToolApprovalScope,
-    repository_insights::HistorySizeReport,
+    LocalCheckDefinition, RepositoryCommandOptions, RepositorySettings,
+    agent_tooling::ToolApprovalScope, repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
+    advisory::AdvisoryCorpusPointer,
     lease_ledger::LeaseLedger,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
@@ -14,8 +15,10 @@ use crate::{
     provider_profiles::StoredProviderProfile,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
-        StackImportRecord, StackOperationRecord, StackRecord, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, multiplan::StoredMultiplan, stack_group::StoredDroppedChange,
+        StackImportRecord, StackOperationRecord, StackRecord,
+        conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
+        flows::StoredFlow, multiplan::StoredMultiplan, recent_repositories::StoredRecentRepository,
+        stack_group::StoredDroppedChange,
     },
 };
 
@@ -176,6 +179,25 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const RECENT_REPOSITORIES: Keyspace<StoredRecentRepository> =
+    Keyspace::new("durable.recent_repositories", &[0x60, 0x01], 1, DurabilityClass::Synced);
+
+pub const LOCAL_CHECK_DEFINITIONS: Keyspace<LocalCheckDefinition> =
+    Keyspace::new("durable.local_check_definitions", &[0x61, 0x01], 1, DurabilityClass::Synced);
+
+pub const LOCAL_CHECK_RUNS: Keyspace<String> =
+    Keyspace::new("durable.local_check_runs", &[0x61, 0x02], 1, DurabilityClass::Synced);
+
+pub const ADVISORY_CORPUS_POINTER: Keyspace<AdvisoryCorpusPointer> =
+    Keyspace::new("durable.advisory_corpus_pointer", &[0x62, 0x01], 1, DurabilityClass::Synced);
+
+pub const CONDITIONAL_REQUEST_VALIDATORS: Keyspace<StoredConditionalValidator> = Keyspace::new(
+    "durable.conditional_request_validators",
+    &[0x64, 0x01],
+    1,
+    DurabilityClass::Synced,
+);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -251,6 +273,11 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_OPERATION_RESTORE_EDGES.descriptor(),
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
+        RECENT_REPOSITORIES.descriptor(),
+        LOCAL_CHECK_DEFINITIONS.descriptor(),
+        LOCAL_CHECK_RUNS.descriptor(),
+        ADVISORY_CORPUS_POINTER.descriptor(),
+        CONDITIONAL_REQUEST_VALIDATORS.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -313,6 +340,11 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_OPERATION_RESTORE_EDGES.prefix(),
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
+    RECENT_REPOSITORIES.prefix(),
+    LOCAL_CHECK_DEFINITIONS.prefix(),
+    LOCAL_CHECK_RUNS.prefix(),
+    ADVISORY_CORPUS_POINTER.prefix(),
+    CONDITIONAL_REQUEST_VALIDATORS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

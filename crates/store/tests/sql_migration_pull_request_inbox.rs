@@ -131,10 +131,13 @@ fn the_validator_table_requires_at_least_one_validator() {
         insert_validator(&mut connection, THIRD_REQUEST_KEY, None, None).is_err(),
         "a row without any validator is outside the migrated check"
     );
-    assert_eq!(
-        store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE).expect("loaded").len(),
-        2
-    );
+    let stored: i64 = diesel::select(diesel::dsl::sql::<diesel::sql_types::BigInt>(&format!(
+        "(SELECT COUNT(*) FROM conditional_request_validator WHERE account_scope = \
+         '{ACCOUNT_SCOPE}')"
+    )))
+    .get_result(&mut connection)
+    .expect("validator count");
+    assert_eq!(stored, 2);
 }
 
 #[test]

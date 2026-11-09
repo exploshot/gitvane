@@ -66,7 +66,7 @@ impl DurableEngine {
         }
     }
 
-    fn handle(&self) -> Result<Arc<Engine>> {
+    pub(crate) fn handle(&self) -> Result<Arc<Engine>> {
         self.engine
             .lock()
             .map_err(|_| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine lock poisoned"))?

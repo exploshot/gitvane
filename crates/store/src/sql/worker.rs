@@ -423,6 +423,8 @@ pub struct SqlStore {
     dispatched_round_trips: AtomicU64,
     #[cfg(feature = "test-support")]
     review_analysis_loads: AtomicU64,
+    #[cfg(feature = "test-support")]
+    recent_repository_writes_refused: AtomicBool,
 }
 
 pub struct ReviewSubmissionGuard {
@@ -1233,6 +1235,8 @@ fn start_store(
         dispatched_round_trips: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
         review_analysis_loads: AtomicU64::new(0),
+        #[cfg(feature = "test-support")]
+        recent_repository_writes_refused: AtomicBool::new(false),
     })
 }
 
@@ -1791,6 +1795,16 @@ impl SqlStore {
     }
 
     #[cfg(feature = "test-support")]
+    pub fn refuse_recent_repository_writes_for_test(&self, refused: bool) {
+        self.recent_repository_writes_refused.store(refused, Ordering::SeqCst);
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn recent_repository_writes_are_refused(&self) -> bool {
+        self.recent_repository_writes_refused.load(Ordering::SeqCst)
+    }
+
+    #[cfg(feature = "test-support")]
     pub fn fail_next_profile_change_polls_for_test(&self, count: u32) {
         self.profile_changes.fail_next_polls_for_test(count);
     }
@@ -2044,8 +2058,9 @@ impl SqlStore {
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalCheckDefinition>> {
-        self.read(move |connection| {
-            local_checks::list_local_check_definitions(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            local_checks::list_local_check_definitions(&durable.handle()?, &repository_identity)
         })
         .await
     }
@@ -2055,8 +2070,13 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         definition: LocalCheckDefinition,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&definition)?, move |connection| {
-            local_checks::put_local_check_definition(connection, &repository_identity, &definition)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&definition)?, move |_| {
+            local_checks::put_local_check_definition(
+                &durable.handle()?,
+                &repository_identity,
+                &definition,
+            )
         })
         .await
     }
@@ -2066,8 +2086,13 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         name: String,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&name)?, move |connection| {
-            local_checks::remove_local_check_definition(connection, &repository_identity, &name)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&name)?, move |_| {
+            local_checks::remove_local_check_definition(
+                &durable.handle()?,
+                &repository_identity,
+                &name,
+            )
         })
         .await
     }
@@ -2078,9 +2103,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         run: LocalCheckRun,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&run)?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&run)?, move |_| {
             local_checks::record_local_check_run(
-                connection,
+                &durable.handle()?,
                 &repository_identity,
                 &pull_request_id,
                 &run,
@@ -2095,9 +2121,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<Option<LocalCheckRun>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             local_checks::latest_local_check_run(
-                connection,
+                &durable.handle()?,
                 &repository_identity,
                 &pull_request_id,
                 &head_oid,
@@ -2112,9 +2139,10 @@ impl SqlStore {
         pull_request_id: LocalPullRequestId,
         head_oid: LocalCommitOid,
     ) -> Result<LocalCheckVerdict> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             local_checks::latest_local_check_verdict(
-                connection,
+                &durable.handle()?,
                 &repository_identity,
                 &pull_request_id,
                 &head_oid,
@@ -3605,8 +3633,9 @@ impl SqlStore {
         &self,
         record: ConditionalValidatorRecord,
     ) -> Result<usize> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            conditional_validators::upsert_conditional_validator(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            conditional_validators::upsert_conditional_validator(&durable.handle()?, &record)
         })
         .await
     }
@@ -3615,8 +3644,9 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<Vec<ConditionalValidatorRecord>> {
-        self.read(move |connection| {
-            conditional_validators::load_conditional_validators(connection, &account_scope)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            conditional_validators::load_conditional_validators(&durable.handle()?, &account_scope)
         })
         .await
     }
@@ -3626,9 +3656,10 @@ impl SqlStore {
         account_scope: String,
         request_key: String,
     ) -> Result<usize> {
-        self.write(payload_bytes_of(&(&account_scope, &request_key))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account_scope, &request_key))?, move |_| {
             conditional_validators::delete_conditional_validator(
-                connection,
+                &durable.handle()?,
                 &account_scope,
                 &request_key,
             )
@@ -3640,9 +3671,10 @@ impl SqlStore {
         &self,
         account_scope: String,
     ) -> Result<usize> {
-        self.write(payload_bytes_of(&account_scope)?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&account_scope)?, move |_| {
             conditional_validators::delete_conditional_validators_for_scope(
-                connection,
+                &durable.handle()?,
                 &account_scope,
             )
         })

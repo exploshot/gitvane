@@ -10,12 +10,12 @@ use crate::sql::records::{
     StoredDraftComment, WorktreeRecord, deserialize_labels, fold_login, serialize_labels,
 };
 use crate::sql::schema::{
-    conditional_request_validator, draft_comment, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_reviewer, pull_request_sync_state, repository,
-    repository_provider_link, review_draft, saved_pr_view, stack, stack_edge, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, worktree,
+    draft_comment, provider_account, provider_account_team, provider_account_team_refresh,
+    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
+    review_draft, saved_pr_view, stack, stack_edge, stack_import, stack_native_chain_override,
+    stack_node, stack_operation, stack_operation_restore_edge, stack_operation_step,
+    stack_provider_binding, worktree,
 };
 use crate::sql::stack_records::{
     StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
@@ -295,17 +295,6 @@ pub(crate) struct DbProviderAccountTeam {
 pub(crate) struct DbProviderAccountTeamRefresh {
     pub(crate) provider_account_id: RecordId,
     pub(crate) refreshed_at: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Insertable)]
-#[diesel(table_name = conditional_request_validator)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbConditionalRequestValidator {
-    pub(crate) account_scope: String,
-    pub(crate) request_key: String,
-    pub(crate) etag: Option<String>,
-    pub(crate) last_modified: Option<String>,
-    pub(crate) stored_at: i64,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]

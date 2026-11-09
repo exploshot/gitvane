@@ -62,14 +62,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    recent_repository (profile, path) {
-        profile -> Text,
-        path -> Text,
-        opened_at -> BigInt,
-    }
-}
-
-diesel::table! {
     model_account_pool_state (record_key) {
         record_key -> Nullable<Integer>,
         state_json -> Text,
@@ -364,12 +356,6 @@ diesel::joinable!(agent_run_inbox_wakes -> agent_runs (run_id));
 diesel::joinable!(agent_run_inbox_wakes -> bus_deliveries (delivery_id));
 
 diesel::table! {
-    recent_repository_import (profile) {
-        profile -> Text,
-    }
-}
-
-diesel::table! {
     dropped_entity_change (id) {
         id -> BigInt,
         repository_identity -> Text,
@@ -386,41 +372,6 @@ diesel::table! {
         state -> Text,
         recorded_at_unix_ms -> BigInt,
         reviewed_at_unix_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    local_check_definitions (repository_identity, name) {
-        repository_identity -> Text,
-        name -> Text,
-        program -> Text,
-        args_json -> Text,
-        timeout_secs -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_check_runs (repository_identity, local_pull_request_id, head_oid, started_at) {
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        head_oid -> Text,
-        started_at -> BigInt,
-        finished_at -> BigInt,
-        run_json -> Text,
-    }
-}
-
-diesel::table! {
-    advisory_corpus_pointer (singleton) {
-        singleton -> Integer,
-        corpus_path -> Text,
-        advisory_source -> Text,
-        bundle_revision_sha256 -> Nullable<Text>,
-        fetched_at -> Nullable<BigInt>,
-        freshness -> Text,
-        occupied_bytes -> BigInt,
-        budget_bytes -> BigInt,
-        record_count -> BigInt,
     }
 }
 
@@ -525,16 +476,6 @@ diesel::table! {
     durable_worktree_view_state (record_key) {
         record_key -> Text,
         payload -> Binary,
-    }
-}
-
-diesel::table! {
-    conditional_request_validator (account_scope, request_key) {
-        account_scope -> Text,
-        request_key -> Text,
-        etag -> Nullable<Text>,
-        last_modified -> Nullable<Text>,
-        stored_at -> BigInt,
     }
 }
 
@@ -1149,12 +1090,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     microvm_sessions,
     agent_run_user_layers,
     microvm_residue,
-    recent_repository,
-    recent_repository_import,
     dropped_entity_change,
-    local_check_definitions,
-    local_check_runs,
-    advisory_corpus_pointer,
     dependency_analysis_provenance,
     durable_account_registry,
     durable_app_settings,
@@ -1168,7 +1104,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     durable_tracker_connections,
     durable_workspace_session,
     durable_worktree_view_state,
-    conditional_request_validator,
     draft_comment,
     pr_inbox_last_used_filter,
     provider_account,

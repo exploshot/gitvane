@@ -275,7 +275,6 @@ fn failed_ingest_preserves_previous_corpus() {
 
 #[test]
 fn pointer_records_bytes_and_conservative_coverage() {
-    use store::sql_schema::advisory_corpus_pointer as pointer;
     let dir = TempDir::new().expect("tempdir");
     let mut state =
         store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
@@ -290,15 +289,11 @@ fn pointer_records_bytes_and_conservative_coverage() {
         )
         .expect("ingest");
     corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
-    let mut inspection = store::open_migrated(&dir.path().join("state.sqlite3")).expect("inspect");
-    let (freshness, bytes, count): (String, i64, i64) = pointer::table
-        .select((pointer::freshness, pointer::occupied_bytes, pointer::record_count))
-        .first(&mut inspection)
-        .expect("pointer row");
-    assert_eq!(freshness, "absent");
-    assert!(count > 0);
+    let row = state.pointer().expect("pointer read").expect("pointer row");
+    assert_eq!(row.freshness, "absent");
+    assert!(row.record_count > 0);
     assert_eq!(
-        u64::try_from(bytes).expect("positive"),
+        u64::try_from(row.occupied_bytes).expect("positive"),
         corpus_store.occupied_bytes().expect("bytes")
     );
     corpus_store
@@ -311,11 +306,9 @@ fn pointer_records_bytes_and_conservative_coverage() {
         )
         .expect("ingest cargo");
     corpus_store.update_pointer(&mut state, FETCHED_AT).expect("pointer");
-    let (freshness, digest): (String, Option<String>) = pointer::table
-        .select((pointer::freshness, pointer::bundle_revision_sha256))
-        .first(&mut inspection)
-        .expect("pointer row");
-    assert_eq!(freshness, "fresh");
+    let row = state.pointer().expect("pointer read").expect("pointer row");
+    let digest = row.bundle_revision_sha256;
+    assert_eq!(row.freshness, "fresh");
     assert!(digest.is_some());
     assert_ne!(digest, Some(revision(FIRST_DIGEST_BYTE)));
     assert_ne!(digest, Some(revision(SECOND_DIGEST_BYTE)));
@@ -417,12 +410,9 @@ fn crash_between_corpus_commit_and_pointer_publication_refuses_lookup() {
         .expect("new lookup");
     assert!(!after.is_empty());
     assert_eq!(after[0], package(1, false).finding);
-    use store::sql_schema::advisory_corpus_pointer as pointer;
-    let mut inspection = store::open_migrated(&dir.path().join("state.sqlite3")).expect("inspect");
-    diesel::update(pointer::table)
-        .set(pointer::fetched_at.eq(FETCHED_AT + 2))
-        .execute(&mut inspection)
-        .expect("simulate timestamp disagreement");
+    let mut pointer = state.pointer().expect("pointer read").expect("pointer row");
+    pointer.fetched_at = Some(FETCHED_AT + 2);
+    state.put_pointer(&pointer).expect("simulate timestamp disagreement");
     store
         .lookup(&mut state, Ecosystem::Npm, &package(1, false).name, FETCHED_AT + 2)
         .expect_err("timestamp mismatch");

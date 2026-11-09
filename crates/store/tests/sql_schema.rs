@@ -1,32 +1,31 @@
 use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
-    advisory_corpus_pointer, agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
+    agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
     agent_egress_denial_overflow, agent_egress_denials, agent_run_inbox_wakes,
     agent_run_process_identity, agent_run_provenance, agent_run_steps, agent_run_unread_output,
     agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
-    bus_threads, conditional_request_validator, conflict_agent_drafts,
-    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
+    bus_threads, conflict_agent_drafts, dependency_analysis_provenance, draft_comment,
+    dropped_entity_change, durable_account_registry, durable_app_settings,
+    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
+    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
+    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
+    local_agent_review_reports, local_agent_review_suggestions, local_pull_request_projection,
     local_task_launch_profile, microvm_residue, microvm_sessions, model_account_pool_state,
     model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
     pr_inbox_last_used_filter, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_command_options,
-    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision, worktree,
+    repository, repository_command_options, repository_configuration_legacy_keys,
+    repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
+    stack_revision, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -711,35 +710,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(local_pull_request_projections.is_empty());
     covered += 1;
 
-    let local_check_definition_rows = local_check_definitions::table
-        .select((
-            local_check_definitions::repository_identity,
-            local_check_definitions::name,
-            local_check_definitions::program,
-            local_check_definitions::args_json,
-            local_check_definitions::timeout_secs,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i64)>(&mut connection)
-        .expect("local check definitions projection");
-    assert!(local_check_definition_rows.is_empty());
-    covered += 1;
-
-    let local_check_run_rows = local_check_runs::table
-        .select((
-            local_check_runs::repository_identity,
-            local_check_runs::local_pull_request_id,
-            local_check_runs::head_oid,
-            local_check_runs::started_at,
-            local_check_runs::finished_at,
-            local_check_runs::run_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, i64, i64, String)>(&mut connection)
-        .expect("local check runs projection");
-    assert!(local_check_run_rows.is_empty());
-    covered += 1;
-
     let agent_review_reports = local_agent_review_reports::table
         .select((
             local_agent_review_reports::run_id,
@@ -1063,20 +1033,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(last_used_filters.is_empty());
     covered += 1;
 
-    let validators = conditional_request_validator::table
-        .select((
-            conditional_request_validator::account_scope,
-            conditional_request_validator::request_key,
-            conditional_request_validator::etag,
-            conditional_request_validator::last_modified,
-            conditional_request_validator::stored_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Option<String>, Option<String>, i64)>(&mut connection)
-        .expect("conditional request validator projection");
-    assert!(validators.is_empty());
-    covered += 1;
-
     let account_teams = provider_account_team::table
         .select((
             provider_account_team::provider_account_id,
@@ -1243,26 +1199,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(stack_frozen_branches.is_empty());
     covered += 1;
 
-    let advisory_corpus_pointers = advisory_corpus_pointer::table
-        .select((
-            advisory_corpus_pointer::singleton,
-            advisory_corpus_pointer::corpus_path,
-            advisory_corpus_pointer::advisory_source,
-            advisory_corpus_pointer::bundle_revision_sha256,
-            advisory_corpus_pointer::fetched_at,
-            advisory_corpus_pointer::freshness,
-            advisory_corpus_pointer::occupied_bytes,
-            advisory_corpus_pointer::budget_bytes,
-            advisory_corpus_pointer::record_count,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i32, String, String, Option<String>, Option<i64>, String, i64, i64, i64)>(
-            &mut connection,
-        )
-        .expect("advisory corpus pointer projection");
-    assert!(advisory_corpus_pointers.is_empty());
-    covered += 1;
-
     let dependency_analysis_provenances = dependency_analysis_provenance::table
         .select((
             dependency_analysis_provenance::repository_identity,
@@ -1341,22 +1277,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64)>(&mut connection)
         .expect("pull request cache revision projection");
     assert!(cache_revision_rows.is_empty());
-    covered += 1;
-
-    let recent_rows = recent_repository::table
-        .select((recent_repository::profile, recent_repository::path, recent_repository::opened_at))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, i64)>(&mut connection)
-        .expect("recent repository projection");
-    assert!(recent_rows.is_empty());
-    covered += 1;
-
-    let imported_rows = recent_repository_import::table
-        .select(recent_repository_import::profile)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("recent repository import projection");
-    assert!(imported_rows.is_empty());
     covered += 1;
 
     let microvm_session_rows = microvm_sessions::table

@@ -21,6 +21,8 @@ use shared_types::{
     MIN_ADVISORY_CORPUS_BYTES,
 };
 
+use crate::durable_engine::DurableEngine;
+use crate::engine::ADVISORY_CORPUS_POINTER;
 use crate::secure_fs::create_private_file;
 use crate::sql::error::{sql_boxed_err, sql_err, transaction, write_transaction};
 use crate::sql::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
@@ -43,11 +45,24 @@ pub struct AdvisoryStore {
     budget_bytes: u64,
 }
 
-pub struct StateConnection(SqliteConnection);
+pub use pointer::AdvisoryCorpusPointer;
+
+pub struct StateConnection(DurableEngine);
 
 impl StateConnection {
     pub fn open(path: &Path) -> Result<Self> {
-        crate::open_migrated(path).map(Self)
+        DurableEngine::open(path).map(Self)
+    }
+
+    pub fn pointer(&self) -> Result<Option<AdvisoryCorpusPointer>> {
+        Ok(self
+            .0
+            .get(&ADVISORY_CORPUS_POINTER, &pointer::pointer_key())?
+            .map(|record| record.value))
+    }
+
+    pub fn put_pointer(&self, value: &AdvisoryCorpusPointer) -> Result<()> {
+        self.0.put(&ADVISORY_CORPUS_POINTER, &pointer::pointer_key(), value)
     }
 }
 
@@ -176,7 +191,7 @@ impl AdvisoryStore {
         records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
         let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
         transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
-            pointer::validate_pointer(connection, &mut state.0, path)?;
+            pointer::validate_pointer(connection, state, path)?;
             let provenance = read_provenance(connection, ecosystem, now_millis)?;
             if provenance.freshness != AdvisoryFreshness::Fresh {
                 return Err(invalid(INVALID_STATE));
@@ -221,7 +236,7 @@ impl AdvisoryStore {
         records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
         let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
         transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
-            pointer::validate_pointer(connection, &mut state.0, path)?;
+            pointer::validate_pointer(connection, state, path)?;
             let provenance = read_provenance(connection, ecosystem, now_millis)?;
             match provenance.freshness {
                 AdvisoryFreshness::Fresh => queries::lookup(connection, ecosystem, name),

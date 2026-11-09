@@ -316,15 +316,13 @@ pub use sql::{
 };
 pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
-    BUSY_TIMEOUT_MILLISECONDS, CONDITIONAL_REQUEST_VALIDATOR_TABLE, CONNECTION_CLOSED,
-    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, CredentialReference,
-    DATABASE_REPLACED, DEFAULT_PRESET_COUNT, DELETE_CONDITIONAL_VALIDATOR_OPERATION,
-    DELETE_SCOPE_CONDITIONAL_VALIDATORS_OPERATION, DIESEL_MIGRATION_TABLE,
-    DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
-    DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
-    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
+    BUSY_TIMEOUT_MILLISECONDS, CONNECTION_CLOSED, CREDENTIAL_REFERENCE_MAX_BYTES,
+    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY,
+    CommitOid, CredentialReference, DATABASE_REPLACED, DEFAULT_PRESET_COUNT,
+    DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE,
+    DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed, DiffSide, DraftCommentRecord,
+    FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION, FlowExecutionDecisionLock,
+    FlowExecutionDriverLock, GuiBusStore, HeadReconciliation, LIST_INBOX_OPERATION,
     LOCAL_PULL_REQUEST_PROJECTION_TABLE, LONG_OID_LENGTH, LocalDirectoryPath,
     LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
     MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
@@ -372,11 +370,11 @@ pub use sql::{
     SavedPrViewMatches, SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore,
     StoredDeployment, StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE,
     UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_PREDICATE_MESSAGE, UPSERT_CONDITIONAL_VALIDATOR_OPERATION, UnsupportedPredicate,
-    WAL_AUTOCHECKPOINT_PAGES, WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
-    WorktreePresence, WorktreeRecord, advance_pull_request_head, append_draft_comment,
-    apply_pull_request_inbox_page, begin_pull_request_full_refresh, begin_pull_request_inbox_sweep,
-    begin_pull_request_refresh, begin_review_analysis_publication, begin_review_draft_submission,
+    UNSUPPORTED_PREDICATE_MESSAGE, UnsupportedPredicate, WAL_AUTOCHECKPOINT_PAGES,
+    WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE, WorktreePresence, WorktreeRecord,
+    advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,
+    begin_pull_request_full_refresh, begin_pull_request_inbox_sweep, begin_pull_request_refresh,
+    begin_review_analysis_publication, begin_review_draft_submission,
     complete_review_analysis_publication, confirm_review_draft_submission, contain_job_panic,
     count_draft_comments, count_pull_requests_matching_filter_for_accounts,
     current_review_analysis_scope, default_presets, delete_conditional_validator,
@@ -435,8 +433,8 @@ pub use sql::{
     StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
 };
 pub use sql::{
-    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,
-    load_recent_repositories, replace_recent_repositories,
+    RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, StoredRecentRepository,
+    list_recent_repositories, replace_recent_repositories,
 };
 #[cfg(feature = "test-fixtures")]
 pub use sql::{

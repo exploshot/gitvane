@@ -27,8 +27,6 @@ pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
 pub const REPOSITORY_TABLE: &str = "repository";
 pub const REPOSITORY_SETTINGS_TABLE: &str = "repository_settings";
 pub const REPOSITORY_COMMAND_OPTIONS_TABLE: &str = "repository_command_options";
-pub const RECENT_REPOSITORY_TABLE: &str = "recent_repository";
-pub const RECENT_REPOSITORY_IMPORT_TABLE: &str = "recent_repository_import";
 pub const WORKTREE_TABLE: &str = "worktree";
 pub const PROVIDER_ACCOUNT_TABLE: &str = "provider_account";
 pub const PROVIDER_REPOSITORY_TABLE: &str = "provider_repository";
@@ -42,8 +40,6 @@ pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
 pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projection";
-pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
-pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const LOCAL_AGENT_REVIEW_REPORTS_TABLE: &str = "local_agent_review_reports";
 pub const LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE: &str = "local_agent_review_suggestions";
 pub const CONFLICT_AGENT_DRAFTS_TABLE: &str = "conflict_agent_drafts";
@@ -61,7 +57,6 @@ pub const PULL_REQUEST_INBOX_ENTRY_TABLE: &str = "pull_request_inbox_entry";
 pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
 pub const SAVED_PR_INBOX_FILTER_TABLE: &str = "saved_pr_inbox_filter";
 pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
-pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
 pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
 pub const STACK_TABLE: &str = "stack";
@@ -89,14 +84,13 @@ pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
-pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 94] = [
+pub const SQL_TABLE_NAMES: [&str; 88] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -125,8 +119,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     BUS_RETENTION_CURSOR_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
-    RECENT_REPOSITORY_TABLE,
-    RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
     LOCAL_TASK_LAUNCH_PROFILE_TABLE,
@@ -156,8 +148,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     PULL_REQUEST_SYNC_STATE_TABLE,
     REVIEW_DRAFT_TABLE,
     LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-    LOCAL_CHECK_DEFINITIONS_TABLE,
-    LOCAL_CHECK_RUNS_TABLE,
     LOCAL_AGENT_REVIEW_REPORTS_TABLE,
     LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE,
     CONFLICT_AGENT_DRAFTS_TABLE,
@@ -175,7 +165,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     PULL_REQUEST_INBOX_STATE_TABLE,
     SAVED_PR_INBOX_FILTER_TABLE,
     PR_INBOX_LAST_USED_FILTER_TABLE,
-    CONDITIONAL_REQUEST_VALIDATOR_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE,
     PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
     STACK_TABLE,
@@ -189,6 +178,5 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     STACK_OPERATION_STEP_TABLE,
     STACK_OPERATION_RESTORE_EDGE_TABLE,
     STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
-    ADVISORY_CORPUS_POINTER_TABLE,
     DEPENDENCY_ANALYSIS_PROVENANCE_TABLE,
 ];

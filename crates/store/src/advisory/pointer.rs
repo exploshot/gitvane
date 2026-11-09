@@ -1,4 +1,5 @@
 use diesel::prelude::*;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::{AdvisoryFreshness, AdvisorySourceKind, DEPENDENCY_ECOSYSTEMS, Ecosystem};
@@ -7,14 +8,29 @@ use super::{
     ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, StateConnection,
     database_error, invalid, queries,
 };
+use crate::engine::{ADVISORY_CORPUS_POINTER, RecordKey};
 use crate::sql::error::transaction;
-use crate::sql::schema::advisory_corpus_pointer as pointer;
 
-const POINTER_SINGLETON: i32 = 1;
 const FRESH: &str = "fresh";
 const STALE: &str = "stale";
 const ABSENT: &str = "absent";
 const INVALID: &str = "invalid";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdvisoryCorpusPointer {
+    pub corpus_path: String,
+    pub advisory_source: String,
+    pub bundle_revision_sha256: Option<String>,
+    pub fetched_at: Option<i64>,
+    pub freshness: String,
+    pub occupied_bytes: i64,
+    pub budget_bytes: i64,
+    pub record_count: i64,
+}
+
+pub(super) fn pointer_key() -> RecordKey {
+    RecordKey::new()
+}
 
 impl AdvisoryStore {
     pub fn update_pointer(&mut self, state: &mut StateConnection, now_millis: i64) -> Result<()> {
@@ -28,25 +44,16 @@ impl AdvisoryStore {
                 AdvisoryFreshness::Absent => ABSENT,
                 AdvisoryFreshness::Invalid => INVALID,
             };
-            let values = (
-                pointer::corpus_path.eq(path),
-                pointer::advisory_source.eq(AdvisorySourceKind::OsvBulkExport.name()),
-                pointer::bundle_revision_sha256.eq(snapshot.provenance.bundle_revision_sha256),
-                pointer::fetched_at.eq(snapshot.provenance.fetched_at_millis),
-                pointer::freshness.eq(freshness),
-                pointer::occupied_bytes
-                    .eq(i64::try_from(snapshot.occupied_bytes).map_err(database_error)?),
-                pointer::budget_bytes.eq(i64::try_from(budget).map_err(database_error)?),
-                pointer::record_count
-                    .eq(i64::try_from(snapshot.record_count).map_err(database_error)?),
-            );
-            diesel::insert_into(pointer::table)
-                .values((pointer::singleton.eq(POINTER_SINGLETON), values.clone()))
-                .on_conflict(pointer::singleton)
-                .do_update()
-                .set(values)
-                .execute(&mut state.0)
-                .map_err(database_error)?;
+            state.put_pointer(&AdvisoryCorpusPointer {
+                corpus_path: path.to_owned(),
+                advisory_source: AdvisorySourceKind::OsvBulkExport.name().to_owned(),
+                bundle_revision_sha256: snapshot.provenance.bundle_revision_sha256,
+                fetched_at: snapshot.provenance.fetched_at_millis,
+                freshness: freshness.to_owned(),
+                occupied_bytes: i64::try_from(snapshot.occupied_bytes).map_err(database_error)?,
+                budget_bytes: i64::try_from(budget).map_err(database_error)?,
+                record_count: i64::try_from(snapshot.record_count).map_err(database_error)?,
+            })?;
             Ok(())
         })
     }
@@ -90,25 +97,14 @@ pub(super) fn corpus_identity_for_ecosystems(
 
 pub(super) fn validate_pointer(
     connection: &mut SqliteConnection,
-    state: &mut SqliteConnection,
+    state: &StateConnection,
     path: &str,
 ) -> Result<()> {
-    let row = pointer::table
-        .filter(pointer::singleton.eq(POINTER_SINGLETON))
-        .select((
-            pointer::bundle_revision_sha256,
-            pointer::fetched_at,
-            pointer::corpus_path,
-            pointer::advisory_source,
-        ))
-        .first::<(Option<String>, Option<i64>, String, String)>(state)
-        .optional()
-        .map_err(database_error)?
-        .ok_or_else(|| invalid(POINTER_MISMATCH))?;
+    let row = state.pointer()?.ok_or_else(|| invalid(POINTER_MISMATCH))?;
     let expected = corpus_identity(connection)?;
-    if (row.0, row.1) != expected
-        || row.2 != path
-        || row.3 != AdvisorySourceKind::OsvBulkExport.name()
+    if (row.bundle_revision_sha256, row.fetched_at) != expected
+        || row.corpus_path != path
+        || row.advisory_source != AdvisorySourceKind::OsvBulkExport.name()
     {
         return Err(invalid(POINTER_MISMATCH));
     }

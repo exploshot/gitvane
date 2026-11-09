@@ -58,7 +58,8 @@ mod sql_error_tests;
 pub use bus::fixture::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
     StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding,
+    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredPoolHistoryRetention,
 };
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,

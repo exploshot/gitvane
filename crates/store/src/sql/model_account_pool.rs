@@ -402,6 +402,14 @@ fn prepare_pool_transition(
     })
 }
 
+pub(crate) fn capacity_sample_key(snapshot: &Snapshot, observed_at_ms: i64) -> Result<RecordKey> {
+    let same_instant = snapshot
+        .scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new().i64(observed_at_ms))?
+        .len();
+    let ordinal = u64::try_from(same_instant).map_err(|_| persistence())?;
+    Ok(RecordKey::new().i64(observed_at_ms).u64(ordinal))
+}
+
 fn configured_capacity_sample_limit(snapshot: &Snapshot, requested_limit: u32) -> Result<u32> {
     Ok(match pool_history_retention::load_optional(snapshot)? {
         Some(settings) => settings.capacity_sample_limit,
@@ -417,11 +425,7 @@ fn stage_capacity_sample(
 ) -> Result<()> {
     let mut keys: Vec<RecordKey> =
         capacity_samples(snapshot)?.into_iter().map(|(key, _)| key).collect();
-    let same_instant = snapshot
-        .scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new().i64(sample.observed_at_ms))?
-        .len();
-    let ordinal = u64::try_from(same_instant).map_err(|_| persistence())?;
-    let new_key = RecordKey::new().i64(sample.observed_at_ms).u64(ordinal);
+    let new_key = capacity_sample_key(snapshot, sample.observed_at_ms)?;
     writes.put(&MODEL_POOL_CAPACITY_SAMPLES, &new_key, sample)?;
     keys.push(new_key);
     keys.sort();

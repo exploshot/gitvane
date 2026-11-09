@@ -63,7 +63,9 @@ pub(crate) fn load_settings(snapshot: &Snapshot) -> Result<PoolHistoryRetentionS
     })
 }
 
-fn load_record(snapshot: &Snapshot) -> Result<Option<Record<StoredPoolHistoryRetention>>> {
+pub(crate) fn load_record(
+    snapshot: &Snapshot,
+) -> Result<Option<Record<StoredPoolHistoryRetention>>> {
     snapshot.get(&POOL_HISTORY_RETENTION, &record_key())
 }
 

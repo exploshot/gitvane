@@ -12,6 +12,7 @@ use super::{
 
 const FIXTURE_CHUNK: usize = 40;
 const BINDING_FIXTURE_CHUNK: usize = 1_000;
+const SAMPLE_FIXTURE_CHUNK: usize = 1_000;
 const NOTE_THREAD_KIND: &str = "note";
 const FIXTURE_RUN_GROUP: &str = "group";
 const FIXTURE_REPOSITORY: &str = "repo";
@@ -23,13 +24,14 @@ const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{
     StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
     StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread, StoredMicroVmSession,
-    StoredModelPoolBinding,
+    StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
 };
 use crate::durable_engine::DurableEngine;
-use crate::engine::MODEL_POOL_BINDINGS;
+use crate::engine::{MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES};
 use crate::sql::microvm::stage_session_insert;
-use crate::sql::model_account_pool::stage_binding_put;
+use crate::sql::model_account_pool::{capacity_sample_key, stage_binding_put};
 use crate::sql::open::sql_database_path;
+use crate::sql::pool_history_retention::load_record;
 
 pub struct BusFixture {
     durable: DurableEngine,
@@ -176,6 +178,41 @@ impl BusFixture {
 
     pub fn model_pool_bindings(&self) -> Result<Vec<StoredModelPoolBinding>> {
         Ok(self.durable.scan(&MODEL_POOL_BINDINGS)?.into_iter().map(|(_, r)| r.value).collect())
+    }
+
+    pub fn put_capacity_samples(&self, samples: &[StoredModelPoolCapacitySample]) -> Result<()> {
+        for chunk in samples.chunks(SAMPLE_FIXTURE_CHUNK) {
+            self.durable.commit_optimistic(|snapshot| {
+                let mut writes = WriteSet::new();
+                for sample in chunk {
+                    let key = capacity_sample_key(snapshot, sample.observed_at_ms)?;
+                    writes.put(&MODEL_POOL_CAPACITY_SAMPLES, &key, sample)?;
+                }
+                Ok((writes, ()))
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn capacity_samples(&self) -> Result<Vec<StoredModelPoolCapacitySample>> {
+        Ok(self
+            .durable
+            .scan(&MODEL_POOL_CAPACITY_SAMPLES)?
+            .into_iter()
+            .map(|(_, r)| r.value)
+            .collect())
+    }
+
+    pub fn clear_capacity_samples(&self) -> Result<()> {
+        self.durable.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            writes.delete_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new())?;
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn pool_history_retention(&self) -> Result<Option<StoredPoolHistoryRetention>> {
+        Ok(load_record(&self.durable.snapshot()?)?.map(|record| record.value))
     }
 
     pub fn put_microvm_session(&self, session: &StoredMicroVmSession) -> Result<()> {

@@ -413,7 +413,8 @@ pub use sql::{
 pub use sql::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
     StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding,
+    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

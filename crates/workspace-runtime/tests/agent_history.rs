@@ -1,13 +1,15 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentHistoryRejection, Error};
 use shared_types::agent_history::{PoolHistoryRetentionSettings, PoolHistoryRetentionSweepStatus};
-use store::{AGENT_RETENTION_BATCH_MAX, MAX_POOL_CAPACITY_SAMPLE_LIMIT};
+use shared_types::agent_runtime::AgentRunId;
+use store::{
+    AGENT_RETENTION_BATCH_MAX, BusFixture, MAX_POOL_CAPACITY_SAMPLE_LIMIT, StoredAgentRun,
+    StoredModelPoolCapacitySample,
+};
 use tokio::sync::{Barrier, watch};
 use workspace_runtime::agent_history::{
     AGENT_HISTORY_RETENTION_INTERVAL, AGENT_HISTORY_SWEEP_BATCHES_PER_TICK, AgentHistoryService,
@@ -27,6 +29,14 @@ const CONTINUATION_SAMPLE_COUNT: u32 =
     AGENT_RETENTION_BATCH_MAX * AGENT_HISTORY_SWEEP_BATCHES_PER_TICK + 2;
 const RETAINED_SAMPLE_COUNT: i64 = 1;
 const STATUS_WRITE_BARRIER_PARTICIPANTS: usize = 2;
+const FIRST_SAMPLE_MS: i64 = 1;
+const SAMPLE_ELIGIBLE_SLOTS: i64 = 1;
+const SAMPLE_COOLING_SLOTS: i64 = 0;
+const RUN_OWNER: &str = "owner";
+const RUN_FENCE: i64 = 0;
+const COMPLETED_STATE: &str = "completed";
+const DIRECT_PROCESS_ISOLATION: &str = "direct_process";
+const NO_DISPOSITION: &str = "none";
 
 #[tokio::test]
 async fn retention_setting_does_not_save_when_app_data_path_is_unavailable() {
@@ -86,46 +96,49 @@ async fn retention_setting_reports_completed_after_the_sweep_drains() {
     assert_eq!(store.load_pool_history_retention_outcome().expect("completed status"), outcome);
 }
 
-fn seed_capacity_samples(directory: &std::path::Path) {
-    let database = store::sql_database_path(directory);
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
-    diesel::sql_query(
-        "WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM samples WHERE id < ?) INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) SELECT id, 1, 0 FROM samples",
-    )
-    .bind::<BigInt, _>(i64::from(CONTINUATION_SAMPLE_COUNT))
-    .execute(&mut connection)
-    .expect("sample history");
-    let count: RunCount =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
-            .get_result(&mut connection)
-            .expect("seeded sample count");
-    assert_eq!(count.count, i64::from(CONTINUATION_SAMPLE_COUNT));
+fn durable_fixture(directory: &Path) -> BusFixture {
+    BusFixture::open(directory).expect("durable fixture")
 }
 
-fn clear_capacity_samples(directory: &std::path::Path) {
-    let database = store::sql_database_path(directory);
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
-    diesel::sql_query("DELETE FROM model_pool_capacity_samples")
-        .execute(&mut connection)
-        .expect("clear sample history");
+fn sample_count(fixture: &BusFixture) -> i64 {
+    fixture.capacity_samples().expect("sample population").len() as i64
 }
 
-async fn wait_for_sample_bound(directory: &std::path::Path) {
-    let database = store::sql_database_path(directory);
+fn run_count(fixture: &BusFixture) -> i64 {
+    fixture.runs().expect("run population").len() as i64
+}
+
+fn recorded_generation(directory: &Path) -> i64 {
+    durable_fixture(directory)
+        .pool_history_retention()
+        .expect("retention record")
+        .expect("recorded generation")
+        .sweep_generation
+}
+
+fn seed_capacity_samples(directory: &Path) {
+    let fixture = durable_fixture(directory);
+    let samples: Vec<StoredModelPoolCapacitySample> = (FIRST_SAMPLE_MS
+        ..=i64::from(CONTINUATION_SAMPLE_COUNT))
+        .map(|observed_at_ms| StoredModelPoolCapacitySample {
+            observed_at_ms,
+            eligible_slots: SAMPLE_ELIGIBLE_SLOTS,
+            cooling_slots: SAMPLE_COOLING_SLOTS,
+        })
+        .collect();
+    fixture.put_capacity_samples(&samples).expect("sample history");
+    assert_eq!(sample_count(&fixture), i64::from(CONTINUATION_SAMPLE_COUNT));
+}
+
+fn clear_capacity_samples(directory: &Path) {
+    durable_fixture(directory).clear_capacity_samples().expect("clear sample history");
+}
+
+async fn wait_for_sample_bound(directory: &Path) {
+    let fixture = durable_fixture(directory);
     tokio::time::timeout(CONTINUATION_DEADLINE, async {
         loop {
-            let mut connection =
-                diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-                    .expect("connection");
-            let count: RunCount =
-                diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
-                    .get_result(&mut connection)
-                    .expect("remaining samples");
-            if count.count == RETAINED_SAMPLE_COUNT {
+            if sample_count(&fixture) == RETAINED_SAMPLE_COUNT {
                 break;
             }
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -264,16 +277,10 @@ async fn retention_scheduler_completes_pending_generation_after_restart() {
         None
     );
 
-    let database = store::sql_database_path(directory.path());
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
-    let recorded: GenerationRow = diesel::sql_query(
-        "SELECT sweep_generation AS generation FROM pool_history_retention_settings",
-    )
-    .get_result(&mut connection)
-    .expect("recorded generation");
-    assert_eq!(recorded.generation, i64::try_from(generation).expect("generation bound"));
+    assert_eq!(
+        recorded_generation(directory.path()),
+        i64::try_from(generation).expect("generation bound")
+    );
 }
 
 #[tokio::test]
@@ -416,28 +423,10 @@ async fn retention_scheduler_records_pending_generation_failure_after_restart() 
         None
     );
 
-    let database = store::sql_database_path(directory.path());
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
-    let recorded: GenerationRow = diesel::sql_query(
-        "SELECT sweep_generation AS generation FROM pool_history_retention_settings",
-    )
-    .get_result(&mut connection)
-    .expect("recorded generation");
-    assert_eq!(recorded.generation, i64::try_from(generation).expect("generation bound"));
-}
-
-#[derive(QueryableByName)]
-struct RunCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
-#[derive(QueryableByName)]
-struct GenerationRow {
-    #[diesel(sql_type = BigInt)]
-    generation: i64,
+    assert_eq!(
+        recorded_generation(directory.path()),
+        i64::try_from(generation).expect("generation bound")
+    );
 }
 
 #[tokio::test]
@@ -467,19 +456,24 @@ async fn retention_scheduler_applies_changed_configured_policy() {
     let now_ms =
         i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_millis())
             .expect("timestamp");
-    let database = store::sql_database_path(directory.path());
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
+    let fixture = durable_fixture(directory.path());
     for (index, seed) in RUN_SEEDS.into_iter().enumerate() {
-        diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', ?, ?)")
-            .bind::<Text, _>(shared_types::agent_runtime::AgentRunId::from_bytes([seed; RUN_ID_BYTES]).to_hex())
-            .bind::<BigInt, _>(now_ms + index as i64)
-            .bind::<BigInt, _>(now_ms + index as i64)
-            .execute(&mut connection)
+        let run_id = AgentRunId::from_bytes([seed; RUN_ID_BYTES]).to_hex();
+        let updated_at_ms = now_ms + index as i64;
+        fixture
+            .put_run(&StoredAgentRun {
+                state: COMPLETED_STATE.to_owned(),
+                required_isolation: DIRECT_PROCESS_ISOLATION.to_owned(),
+                lease_id: None,
+                lease_fence: None,
+                owner_instance_id: None,
+                disposition: NO_DISPOSITION.to_owned(),
+                created_at_ms: updated_at_ms,
+                updated_at_ms,
+                ..StoredAgentRun::running(&run_id, RUN_OWNER, RUN_FENCE, None)
+            })
             .expect("terminal run");
     }
-    drop(connection);
     let service = AgentHistoryService::new(Arc::clone(&store), directory.path().to_path_buf());
     let (stop, stopped) = watch::channel(false);
     let task =
@@ -492,14 +486,7 @@ async fn retention_scheduler_applies_changed_configured_policy() {
     })
     .await
     .expect("default sweep");
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("connection");
-    let before: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
-        .get_result(&mut connection)
-        .expect("default retained runs");
-    assert_eq!(before.count, RUN_SEEDS.len() as i64);
-    drop(connection);
+    assert_eq!(run_count(&fixture), RUN_SEEDS.len() as i64);
     let default = store.load_pool_history_retention().expect("default policy");
     store
         .set_pool_history_retention(PoolHistoryRetentionSettings {
@@ -509,13 +496,7 @@ async fn retention_scheduler_applies_changed_configured_policy() {
         .expect("changed policy");
     tokio::time::timeout(STARTUP_DEADLINE, async {
         loop {
-            let mut connection =
-                diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-                    .expect("connection");
-            let count: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
-                .get_result(&mut connection)
-                .expect("remaining runs");
-            if count.count == EXPECTED_RETAINED_RUNS {
+            if run_count(&fixture) == EXPECTED_RETAINED_RUNS {
                 break;
             }
             tokio::time::sleep(POLL_INTERVAL).await;

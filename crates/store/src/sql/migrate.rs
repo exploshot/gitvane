@@ -8,7 +8,6 @@ use shared_errors::{Error, Result};
 
 use crate::sql::database_identity::DatabaseWitness;
 use crate::sql::error::{sql_boxed_err, sql_err, sql_failure};
-use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::review_analysis::{
     backfill_review_analysis_file_index, backfill_review_analysis_sections,
     review_analysis_file_index_backfill_pending, review_analysis_sections_backfill_pending,
@@ -101,8 +100,7 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
     }
     backfill_review_analysis_file_index(connection)?;
-    backfill_review_analysis_sections(connection)?;
-    ProviderAccountRepository::verify_host_conformance(connection)
+    backfill_review_analysis_sections(connection)
 }
 
 pub(crate) fn ensure_peer_schema_compatible(connection: &mut SqliteConnection) -> Result<()> {
@@ -144,7 +142,7 @@ pub(crate) fn apply_peer_migrations(
     if migration_table_present(connection)? {
         let (applied, embedded) = peer_schema_counts(connection)?;
         if applied == embedded {
-            return ProviderAccountRepository::verify_host_conformance(connection);
+            return Ok(());
         }
     }
     apply_migrations_under_writer_lock(connection, database_path, witness)

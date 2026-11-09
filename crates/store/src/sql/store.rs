@@ -8,6 +8,7 @@ use shared_types::{
     SetReviewNodesExpandedRequest,
 };
 
+use crate::engine::{DurableEngine, Snapshot, WriteSet};
 use crate::sql::error::{
     SqlTransactionError, immediate_transaction, unwrap_transaction, write_transaction,
 };
@@ -27,43 +28,30 @@ use crate::sql::repositories::draft_comment::DraftCommentRepository;
 use crate::sql::repositories::pr_query::{
     PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
 };
-use crate::sql::repositories::provider_account::ProviderAccountRepository;
-use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
+use crate::sql::repositories::provider_account;
+use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
-use crate::sql::repositories::repository::RepositoryRepository;
-use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
+use crate::sql::repositories::repository;
+use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis::{
     self, ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
-use crate::sql::repositories::worktree::WorktreeRepository;
-use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
-#[cfg(feature = "test-fixtures")]
-use crate::sql::tables::REPOSITORY_TABLE;
+use crate::sql::repositories::worktree;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
+    DRAFT_COMMENT_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
     REPOSITORY_PROVIDER_LINK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,
 };
 
-#[cfg(feature = "test-fixtures")]
-const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
-const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
-const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
-const CACHE_PROVIDER_REPOSITORY_OPERATION: &str = "store_cache_provider_repository";
-#[cfg(feature = "test-fixtures")]
-const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
-const RENAME_PROVIDER_REPOSITORY_OPERATION: &str = "store_rename_provider_repository";
-const SUPERSEDE_PROVIDER_REPOSITORY_OPERATION: &str = "store_supersede_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
-const REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_remove_repository_provider_link";
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
 const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
     "repository provider link changed during automatic relink";
@@ -192,6 +180,7 @@ pub fn publish_review_analysis_stack(
 
 pub fn complete_review_analysis_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     generation: &str,
     capture: &ReviewComparisonCapture,
@@ -203,8 +192,8 @@ pub fn complete_review_analysis_publication(
         REVIEW_ANALYSIS_TABLE,
         |connection| {
             if let Some(expected_link) = expected_link {
-                let current = RepositoryProviderLinkRepository::find_by_provider_repository(
-                    connection,
+                let current = repository_provider_link::find_by_provider_repository(
+                    snapshot,
                     &expected_link.provider_repository_id,
                 )?;
                 if expected_link.provider_repository_id.as_str()
@@ -345,259 +334,210 @@ pub fn set_review_nodes_expanded(
 }
 
 #[cfg(feature = "test-fixtures")]
-pub fn upsert_repository(
-    connection: &mut SqliteConnection,
-    record: &RepositoryRecord,
-) -> Result<()> {
-    unwrap_transaction(
-        UPSERT_REPOSITORY_OPERATION,
-        REPOSITORY_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            RepositoryRepository::upsert(connection, record)?;
-            Ok(())
-        }),
-    )
+pub fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        repository::stage_upsert(snapshot, &mut writes, record)?;
+        Ok((writes, ()))
+    })
 }
 
-pub fn list_repositories(connection: &mut SqliteConnection) -> Result<Vec<RepositoryRecord>> {
-    RepositoryRepository::list(connection)
+pub fn list_repositories(snapshot: &Snapshot) -> Result<Vec<RepositoryRecord>> {
+    repository::list(snapshot)
 }
 
-pub fn find_repository(
-    connection: &mut SqliteConnection,
-    id: &RecordId,
-) -> Result<Option<RepositoryRecord>> {
-    RepositoryRepository::find(connection, id)
+pub fn find_repository(snapshot: &Snapshot, id: &RecordId) -> Result<Option<RepositoryRecord>> {
+    repository::find(snapshot, id)
 }
 
 pub fn find_repository_by_canonical_git_dir(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     canonical_git_dir: &LocalDirectoryPath,
 ) -> Result<Option<RepositoryRecord>> {
-    RepositoryRepository::find_by_canonical_git_dir(connection, canonical_git_dir)
+    repository::find_by_canonical_git_dir(snapshot, canonical_git_dir)
 }
 
-pub fn upsert_worktree(connection: &mut SqliteConnection, record: &WorktreeRecord) -> Result<()> {
-    unwrap_transaction(
-        UPSERT_WORKTREE_OPERATION,
-        WORKTREE_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            WorktreeRepository::upsert(connection, record)?;
-            Ok(())
-        }),
-    )
+pub fn upsert_worktree(engine: &DurableEngine, record: &WorktreeRecord) -> Result<()> {
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        worktree::stage_upsert(snapshot, &mut writes, record)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn list_worktrees(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     repository_id: &RecordId,
 ) -> Result<Vec<WorktreeRecord>> {
-    WorktreeRepository::list_for_repository(connection, repository_id)
+    worktree::list_for_repository(snapshot, repository_id)
 }
 
-pub fn find_worktree(
-    connection: &mut SqliteConnection,
-    id: &RecordId,
-) -> Result<Option<WorktreeRecord>> {
-    WorktreeRepository::find(connection, id)
+pub fn find_worktree(snapshot: &Snapshot, id: &RecordId) -> Result<Option<WorktreeRecord>> {
+    worktree::find(snapshot, id)
 }
 
 pub fn upsert_provider_account(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     record: &ProviderAccountRecord,
 ) -> Result<()> {
-    write_transaction(
-        connection,
-        UPSERT_PROVIDER_ACCOUNT_OPERATION,
-        PROVIDER_ACCOUNT_TABLE,
-        |connection| ProviderAccountRepository::upsert(connection, record),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        provider_account::stage_upsert(snapshot, &mut writes, record)?;
+        Ok((writes, ()))
+    })
 }
 
-pub fn list_provider_accounts(
-    connection: &mut SqliteConnection,
-) -> Result<Vec<ProviderAccountRecord>> {
-    ProviderAccountRepository::list(connection)
+pub fn list_provider_accounts(snapshot: &Snapshot) -> Result<Vec<ProviderAccountRecord>> {
+    provider_account::list(snapshot)
 }
 
 pub fn find_provider_account(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     id: &RecordId,
 ) -> Result<Option<ProviderAccountRecord>> {
-    ProviderAccountRepository::find(connection, id)
+    provider_account::find(snapshot, id)
 }
 
 pub fn find_provider_account_by_natural_key(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_kind: StoredProviderKind,
     host: &ProviderHost,
     origin: &str,
     remote_account_id: &str,
 ) -> Result<Option<ProviderAccountRecord>> {
-    ProviderAccountRepository::find_by_natural_key(
-        connection,
-        provider_kind,
-        host,
-        origin,
-        remote_account_id,
-    )
+    provider_account::find_by_natural_key(snapshot, provider_kind, host, origin, remote_account_id)
 }
 
 #[cfg(feature = "test-fixtures")]
 pub fn upsert_provider_repository(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     record: &ProviderRepositoryRecord,
 ) -> Result<()> {
-    unwrap_transaction(
-        UPSERT_PROVIDER_REPOSITORY_OPERATION,
-        PROVIDER_REPOSITORY_TABLE,
-        immediate_transaction::<(), SqlTransactionError, _>(connection, |connection| {
-            ProviderRepositoryRepository::upsert(connection, record)?;
-            Ok(())
-        }),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        provider_repository::stage_upsert(snapshot, &mut writes, record, None)?;
+        Ok((writes, ()))
+    })
 }
 
 pub fn cache_provider_repository(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
     full_path: &str,
 ) -> Result<ProviderRepositoryRecord> {
-    unwrap_transaction(
-        CACHE_PROVIDER_REPOSITORY_OPERATION,
-        PROVIDER_REPOSITORY_TABLE,
-        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
-            connection,
-            |connection| {
-                if let Some(cached) =
-                    ProviderRepositoryRepository::find_by_account_and_remote_repository_id(
-                        connection,
-                        provider_account_id,
-                        remote_repository_id,
-                    )?
-                {
-                    if cached.full_path == full_path {
-                        return Ok(cached);
-                    }
-                    return Ok(ProviderRepositoryRepository::rename(
-                        connection,
-                        provider_account_id,
-                        remote_repository_id,
-                        full_path,
-                    )?);
-                }
-                let record = ProviderRepositoryRecord {
-                    id: RecordId::generate()?,
-                    provider_account_id: provider_account_id.clone(),
-                    remote_repository_id: remote_repository_id.to_owned(),
-                    display_name: full_path.to_owned(),
-                    full_path: full_path.to_owned(),
-                };
-                ProviderRepositoryRepository::upsert(connection, &record)?;
-                Ok(record)
-            },
-        ),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if let Some(cached) = provider_repository::find_by_account_and_remote_repository_id(
+            snapshot,
+            provider_account_id,
+            remote_repository_id,
+        )? {
+            if cached.full_path == full_path {
+                return Ok((writes, cached));
+            }
+            let renamed = provider_repository::stage_rename(
+                snapshot,
+                &mut writes,
+                provider_account_id,
+                remote_repository_id,
+                full_path,
+            )?;
+            return Ok((writes, renamed));
+        }
+        let record = ProviderRepositoryRecord {
+            id: RecordId::generate()?,
+            provider_account_id: provider_account_id.clone(),
+            remote_repository_id: remote_repository_id.to_owned(),
+            display_name: full_path.to_owned(),
+            full_path: full_path.to_owned(),
+        };
+        provider_repository::stage_upsert(snapshot, &mut writes, &record, None)?;
+        Ok((writes, record))
+    })
 }
 
 pub fn rename_provider_repository(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
     full_path: &str,
 ) -> Result<ProviderRepositoryRecord> {
-    unwrap_transaction(
-        RENAME_PROVIDER_REPOSITORY_OPERATION,
-        PROVIDER_REPOSITORY_TABLE,
-        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
-            connection,
-            |connection| {
-                Ok(ProviderRepositoryRepository::rename(
-                    connection,
-                    provider_account_id,
-                    remote_repository_id,
-                    full_path,
-                )?)
-            },
-        ),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let renamed = provider_repository::stage_rename(
+            snapshot,
+            &mut writes,
+            provider_account_id,
+            remote_repository_id,
+            full_path,
+        )?;
+        Ok((writes, renamed))
+    })
 }
 
 pub fn supersede_provider_repository_path(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     cached: &ProviderRepositoryRecord,
     remote_repository_id: &str,
     full_path: &str,
 ) -> Result<ProviderRepositoryRecord> {
-    unwrap_transaction(
-        SUPERSEDE_PROVIDER_REPOSITORY_OPERATION,
-        PROVIDER_REPOSITORY_TABLE,
-        immediate_transaction::<ProviderRepositoryRecord, SqlTransactionError, _>(
-            connection,
-            |connection| {
-                let current = ProviderRepositoryRepository::find(connection, &cached.id)?;
-                if current.as_ref() != Some(cached)
-                    || cached.remote_repository_id == remote_repository_id
-                    || !cached.full_path.eq_ignore_ascii_case(full_path)
-                {
-                    return Err(Error::ProviderRepositoryIdentityChanged {
-                        full_path: full_path.to_owned(),
-                    }
-                    .into());
-                }
-                ProviderRepositoryRepository::supersede(connection, &cached.id)?;
-                crate::sql::pull_request_cache::register_account_repository(
-                    connection,
-                    &cached.provider_account_id,
-                    remote_repository_id,
-                    full_path,
-                    full_path,
-                )
-            },
-        ),
-    )
+    engine.commit_optimistic(|snapshot| {
+        let current = provider_repository::find(snapshot, &cached.id)?;
+        if current.as_ref() != Some(cached)
+            || cached.remote_repository_id == remote_repository_id
+            || !cached.full_path.eq_ignore_ascii_case(full_path)
+        {
+            return Err(Error::ProviderRepositoryIdentityChanged {
+                full_path: full_path.to_owned(),
+            });
+        }
+        let mut writes = WriteSet::new();
+        provider_repository::stage_supersede(snapshot, &mut writes, &cached.id)?;
+        let registered = provider_repository::stage_register(
+            snapshot,
+            &mut writes,
+            &cached.provider_account_id,
+            remote_repository_id,
+            full_path,
+            full_path,
+            Some(&cached.id),
+        )?;
+        Ok((writes, registered))
+    })
 }
 
 pub fn list_provider_repositories(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &RecordId,
 ) -> Result<ProviderRepositoryListing> {
-    ProviderRepositoryRepository::list_for_account(connection, provider_account_id)
+    provider_repository::list_for_account(snapshot, provider_account_id)
 }
 
 pub fn find_provider_repository_by_full_path(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &RecordId,
     full_path: &str,
 ) -> Result<Option<ProviderRepositoryRecord>> {
-    ProviderRepositoryRepository::find_by_account_and_full_path(
-        connection,
-        provider_account_id,
-        full_path,
-    )
+    provider_repository::find_by_account_and_full_path(snapshot, provider_account_id, full_path)
 }
 
 pub fn find_provider_repositories_by_accounts_and_full_path(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_ids: &[RecordId],
     full_path: &str,
 ) -> Result<Vec<ProviderRepositoryRecord>> {
-    ProviderRepositoryRepository::find_by_accounts_and_full_path(
-        connection,
-        provider_account_ids,
-        full_path,
-    )
+    provider_repository::find_by_accounts_and_full_path(snapshot, provider_account_ids, full_path)
 }
 
 pub fn find_linked_repositories_by_accounts_and_full_path(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_ids: &[RecordId],
     full_path: &str,
 ) -> Result<Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>>
 {
     let provider_repositories = find_provider_repositories_by_accounts_and_full_path(
-        connection,
+        snapshot,
         provider_account_ids,
         full_path,
     )?;
@@ -612,76 +552,73 @@ pub fn find_linked_repositories_by_accounts_and_full_path(
     let mut linked = Vec::new();
     for provider_repository in provider_repositories {
         let Some(link) = find_repository_provider_link_by_provider_repository(
-            connection,
+            snapshot,
             &provider_repository.id,
         )?
         else {
             continue;
         };
-        let local_repository = find_repository(connection, &link.local_repository_id)?;
+        let local_repository = find_repository(snapshot, &link.local_repository_id)?;
         linked.push((provider_repository, link, local_repository));
     }
     Ok(linked)
 }
 
 pub fn find_provider_repository_by_remote_id(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
 ) -> Result<Option<ProviderRepositoryRecord>> {
-    ProviderRepositoryRepository::find_by_account_and_remote_repository_id(
-        connection,
+    provider_repository::find_by_account_and_remote_repository_id(
+        snapshot,
         provider_account_id,
         remote_repository_id,
     )
 }
 
 pub fn find_provider_repository(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     id: &RecordId,
 ) -> Result<Option<ProviderRepositoryRecord>> {
-    ProviderRepositoryRepository::find(connection, id)
+    provider_repository::find(snapshot, id)
 }
 
 pub fn find_provider_repository_history(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     id: &RecordId,
 ) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
-    ProviderRepositoryRepository::find_history(connection, id)
+    provider_repository::find_history(snapshot, id)
 }
 
 pub fn find_provider_accounts_by_host(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     host: &ProviderHost,
 ) -> Result<Vec<ProviderAccountRecord>> {
-    ProviderAccountRepository::find_all_by_host(connection, host)
+    provider_account::find_all_by_host(snapshot, host)
 }
 
 pub fn find_repository_provider_link_by_provider_repository(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Option<RepositoryProviderLinkRecord>> {
-    RepositoryProviderLinkRepository::find_by_provider_repository(
-        connection,
-        provider_repository_id,
-    )
+    repository_provider_link::find_by_provider_repository(snapshot, provider_repository_id)
 }
 
 pub fn find_repository_provider_link_by_local_repository(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     local_repository_id: &RecordId,
 ) -> Result<Option<RepositoryProviderLinkRecord>> {
-    RepositoryProviderLinkRepository::find_by_local_repository(connection, local_repository_id)
+    repository_provider_link::find_by_local_repository(snapshot, local_repository_id)
 }
 
 pub fn persist_repository_provider_link(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
-        connection,
+        engine,
         repository,
         provider_repository,
         updated_at,
@@ -692,13 +629,13 @@ pub fn persist_repository_provider_link(
 }
 
 pub fn relink_repository_provider_link(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
-        connection,
+        engine,
         repository,
         provider_repository,
         updated_at,
@@ -709,14 +646,14 @@ pub fn relink_repository_provider_link(
 }
 
 pub fn relink_repository_provider_link_if_current(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
     expected_link: &RepositoryProviderLinkRecord,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
-        connection,
+        engine,
         repository,
         provider_repository,
         updated_at,
@@ -727,7 +664,7 @@ pub fn relink_repository_provider_link_if_current(
 }
 
 fn write_repository_provider_link(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
@@ -740,141 +677,121 @@ fn write_repository_provider_link(
     } else {
         PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION
     };
-    unwrap_transaction(
-        operation,
-        REPOSITORY_PROVIDER_LINK_TABLE,
-        immediate_transaction::<RepositoryProviderLinkOutcome, SqlTransactionError, _>(
-            connection,
-            |connection| {
-                if let Some(expected) = expected_link {
-                    let current = RepositoryProviderLinkRepository::find_by_provider_repository(
-                        connection,
-                        &provider_repository.id,
-                    )?;
-                    if !current.is_some_and(|link| {
-                        link.id == expected.id
-                            && link.local_repository_id == expected.local_repository_id
-                    }) {
-                        return Err(Error::Store {
-                            operation,
-                            table: REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
-                            detail: EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED.to_string(),
-                        }
-                        .into());
-                    }
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        if let Some(expected) = expected_link {
+            let current = repository_provider_link::find_by_provider_repository(
+                snapshot,
+                &provider_repository.id,
+            )?;
+            if !current.is_some_and(|link| {
+                link.id == expected.id && link.local_repository_id == expected.local_repository_id
+            }) {
+                return Err(Error::Store {
+                    operation,
+                    table: REPOSITORY_PROVIDER_LINK_TABLE.to_string(),
+                    detail: EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED.to_string(),
+                });
+            }
+        }
+        let mut repository = repository.clone();
+        if let Some(existing) =
+            repository::find_by_canonical_git_dir(snapshot, &repository.canonical_git_dir)?
+        {
+            repository.id = existing.id;
+            repository.canonical_git_dir = existing.canonical_git_dir;
+            repository.last_opened_at = existing.last_opened_at;
+            repository.pinned_rank = existing.pinned_rank;
+        }
+        // see NGG-344: ownership is decided before any row is written,
+        // so a refused link leaves no repository behind.
+        let existing_link =
+            repository_provider_link::find_by_local_repository(snapshot, &repository.id)?;
+        let provider_owner = repository_provider_link::find_by_provider_repository(
+            snapshot,
+            &provider_repository.id,
+        )?;
+        let reused_link_id = match existing_link {
+            Some(existing)
+                if existing.provider_repository_id != provider_repository.id && !replace_local =>
+            {
+                return Ok((
+                    writes,
+                    RepositoryProviderLinkOutcome::AlreadyLinkedElsewhere(existing),
+                ));
+            }
+            Some(existing) => {
+                if let Some(owner) = provider_owner
+                    && owner.id != existing.id
+                {
+                    return Ok((
+                        writes,
+                        RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(owner),
+                    ));
                 }
-                let mut repository = repository.clone();
-                if let Some(existing) = RepositoryRepository::find_by_canonical_git_dir(
-                    connection,
-                    &repository.canonical_git_dir,
-                )? {
-                    repository.id = existing.id;
-                    repository.canonical_git_dir = existing.canonical_git_dir;
-                    repository.last_opened_at = existing.last_opened_at;
-                    repository.pinned_rank = existing.pinned_rank;
+                Some(existing.id)
+            }
+            None => match provider_owner {
+                Some(owner) if replace_existing => Some(owner.id),
+                Some(owner) => {
+                    return Ok((
+                        writes,
+                        RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(owner),
+                    ));
                 }
-                // see NGG-344: ownership is decided before any row is written,
-                // so a refused link leaves no repository behind.
-                let existing_link = RepositoryProviderLinkRepository::find_by_local_repository(
-                    connection,
-                    &repository.id,
-                )?;
-                let reused_link_id = match existing_link {
-                    Some(existing)
-                        if existing.provider_repository_id != provider_repository.id
-                            && !replace_local =>
-                    {
-                        return Ok(RepositoryProviderLinkOutcome::AlreadyLinkedElsewhere(existing));
-                    }
-                    Some(existing) => {
-                        let provider_owner =
-                            RepositoryProviderLinkRepository::find_by_provider_repository(
-                                connection,
-                                &provider_repository.id,
-                            )?;
-                        if let Some(owner) = provider_owner
-                            && owner.id != existing.id
-                        {
-                            return Ok(
-                                RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
-                                    owner,
-                                ),
-                            );
-                        }
-                        Some(existing.id)
-                    }
-                    None => {
-                        let provider_owner =
-                            RepositoryProviderLinkRepository::find_by_provider_repository(
-                                connection,
-                                &provider_repository.id,
-                            )?;
-                        match provider_owner {
-                            Some(owner) if replace_existing => Some(owner.id),
-                            Some(owner) => {
-                                return Ok(
-                                    RepositoryProviderLinkOutcome::ProviderRepositoryAlreadyLinked(
-                                        owner,
-                                    ),
-                                );
-                            }
-                            None => None,
-                        }
-                    }
-                };
-
-                RepositoryRepository::insert_if_absent(connection, &repository)?;
-                RepositoryRepository::upsert(connection, &repository)?;
-                ProviderRepositoryRepository::upsert(connection, provider_repository)?;
-                let id = match reused_link_id {
-                    Some(existing_id) => existing_id,
-                    None => RecordId::generate()?,
-                };
-                let record = RepositoryProviderLinkRecord {
-                    id,
-                    local_repository_id: repository.id.clone(),
-                    provider_repository_id: provider_repository.id.clone(),
-                    updated_at,
-                };
-                RepositoryProviderLinkRepository::upsert(connection, &record)?;
-                ReviewDraftRepository::rebind_for_provider_repository(
-                    connection,
-                    &provider_repository.id,
-                    &repository.id,
-                )?;
-                Ok(RepositoryProviderLinkOutcome::Linked(record))
+                None => None,
             },
-        ),
-    )
+        };
+        repository::stage_upsert(snapshot, &mut writes, &repository)?;
+        provider_repository::stage_upsert(snapshot, &mut writes, provider_repository, None)?;
+        let id = match reused_link_id {
+            Some(existing_id) => existing_id,
+            None => RecordId::generate()?,
+        };
+        let record = RepositoryProviderLinkRecord {
+            id,
+            local_repository_id: repository.id.clone(),
+            provider_repository_id: provider_repository.id.clone(),
+            updated_at,
+        };
+        repository_provider_link::stage_upsert(snapshot, &mut writes, &record)?;
+        Ok((writes, RepositoryProviderLinkOutcome::Linked(record)))
+    })
 }
 
 pub fn remove_repository_provider_link(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     provider_repository_id: &RecordId,
     link_id: &RecordId,
     local_repository_id: &RecordId,
 ) -> Result<usize> {
-    write_transaction(
-        connection,
-        REMOVE_REPOSITORY_PROVIDER_LINK_OPERATION,
-        REPOSITORY_PROVIDER_LINK_TABLE,
-        |connection| {
-            RepositoryProviderLinkRepository::delete_by_provider_repository(
-                connection,
-                provider_repository_id,
-                link_id,
-                local_repository_id,
-            )
-        },
-    )
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let removed = repository_provider_link::stage_delete_exact(
+            snapshot,
+            &mut writes,
+            provider_repository_id,
+            link_id,
+            local_repository_id,
+        )?;
+        Ok((writes, removed))
+    })
 }
 
 #[cfg(feature = "test-support")]
 pub fn test_delete_repository_provider_link(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     local_repository_id: &RecordId,
 ) -> Result<usize> {
-    RepositoryProviderLinkRepository::delete_by_local_repository(connection, local_repository_id)
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let removed = repository_provider_link::stage_delete_by_local_repository(
+            snapshot,
+            &mut writes,
+            local_repository_id,
+        )?;
+        Ok((writes, removed))
+    })
 }
 
 pub fn upsert_pull_request(

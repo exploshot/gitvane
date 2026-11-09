@@ -30,9 +30,11 @@ use crate::{
     provider_profiles::StoredProviderProfile,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
-        StackImportRecord, StackOperationRecord, StackRecord,
-        conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
+        ProviderAccountRecord, ProviderRepositoryHistoryRecord, RecordId,
+        RepositoryProviderLinkRecord, RepositoryRecord, StackImportRecord, StackOperationRecord,
+        StackRecord, WorktreeRecord, conditional_validators::StoredConditionalValidator,
+        flow_executions::StoredFlowExecution, flows::StoredFlow,
+        local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
     },
 };
@@ -485,6 +487,75 @@ pub const PROBE_INDEXED_SOURCE: Keyspace<String> =
 pub const PROBE_INDEX: Keyspace<()> =
     Keyspace::new("engine.probe_index", &[0x7F, 0x04], 1, DurabilityClass::Synced);
 
+pub const REPOSITORIES: Keyspace<RepositoryRecord> =
+    Keyspace::new("durable.repositories", &[0x70, 0x01], 1, DurabilityClass::Synced);
+
+pub const REPOSITORY_BY_GIT_DIR: Keyspace<RecordId> =
+    Keyspace::new("durable.repository_by_git_dir", &[0x70, 0x02], 1, DurabilityClass::Synced);
+
+pub const WORKTREES: Keyspace<WorktreeRecord> =
+    Keyspace::new("durable.worktrees", &[0x70, 0x03], 1, DurabilityClass::Synced);
+
+pub const WORKTREES_BY_REPOSITORY: Keyspace<RecordId> =
+    Keyspace::new("durable.worktrees_by_repository", &[0x70, 0x04], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_ACCOUNTS: Keyspace<ProviderAccountRecord> =
+    Keyspace::new("durable.provider_accounts", &[0x70, 0x05], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_ACCOUNTS_BY_NATURAL_KEY: Keyspace<RecordId> = Keyspace::new(
+    "durable.provider_accounts_by_natural_key",
+    &[0x70, 0x06],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PROVIDER_ACCOUNTS_BY_HOST: Keyspace<RecordId> =
+    Keyspace::new("durable.provider_accounts_by_host", &[0x70, 0x07], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_REPOSITORIES: Keyspace<ProviderRepositoryHistoryRecord> =
+    Keyspace::new("durable.provider_repositories", &[0x70, 0x08], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_REPOSITORIES_BY_REMOTE_ID: Keyspace<RecordId> = Keyspace::new(
+    "durable.provider_repositories_by_remote_id",
+    &[0x70, 0x09],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PROVIDER_REPOSITORIES_BY_FULL_PATH: Keyspace<RecordId> = Keyspace::new(
+    "durable.provider_repositories_by_full_path",
+    &[0x70, 0x0A],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const REPOSITORY_PROVIDER_LINKS: Keyspace<RepositoryProviderLinkRecord> =
+    Keyspace::new("durable.repository_provider_links", &[0x70, 0x0B], 1, DurabilityClass::Synced);
+
+pub const REPOSITORY_PROVIDER_LINKS_BY_LOCAL: Keyspace<RecordId> = Keyspace::new(
+    "durable.repository_provider_links_by_local",
+    &[0x70, 0x0C],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const REPOSITORY_PROVIDER_LINKS_BY_PROVIDER: Keyspace<RecordId> = Keyspace::new(
+    "durable.repository_provider_links_by_provider",
+    &[0x70, 0x0D],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PROVIDER_ACCOUNT_TEAMS: Keyspace<String> =
+    Keyspace::new("durable.provider_account_teams", &[0x70, 0x0E], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_ACCOUNT_TEAM_REFRESHES: Keyspace<i64> = Keyspace::new(
+    "durable.provider_account_team_refreshes",
+    &[0x70, 0x0F],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -618,6 +689,21 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MODEL_POOL_CAPACITY_SAMPLES.descriptor(),
         POOL_HISTORY_RETENTION.descriptor(),
         DURABLE_ACCOUNT_REGISTRY.descriptor(),
+        REPOSITORIES.descriptor(),
+        REPOSITORY_BY_GIT_DIR.descriptor(),
+        WORKTREES.descriptor(),
+        WORKTREES_BY_REPOSITORY.descriptor(),
+        PROVIDER_ACCOUNTS.descriptor(),
+        PROVIDER_ACCOUNTS_BY_NATURAL_KEY.descriptor(),
+        PROVIDER_ACCOUNTS_BY_HOST.descriptor(),
+        PROVIDER_REPOSITORIES.descriptor(),
+        PROVIDER_REPOSITORIES_BY_REMOTE_ID.descriptor(),
+        PROVIDER_REPOSITORIES_BY_FULL_PATH.descriptor(),
+        REPOSITORY_PROVIDER_LINKS.descriptor(),
+        REPOSITORY_PROVIDER_LINKS_BY_LOCAL.descriptor(),
+        REPOSITORY_PROVIDER_LINKS_BY_PROVIDER.descriptor(),
+        PROVIDER_ACCOUNT_TEAMS.descriptor(),
+        PROVIDER_ACCOUNT_TEAM_REFRESHES.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -754,6 +840,21 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MODEL_POOL_CAPACITY_SAMPLES.prefix(),
     POOL_HISTORY_RETENTION.prefix(),
     DURABLE_ACCOUNT_REGISTRY.prefix(),
+    REPOSITORIES.prefix(),
+    REPOSITORY_BY_GIT_DIR.prefix(),
+    WORKTREES.prefix(),
+    WORKTREES_BY_REPOSITORY.prefix(),
+    PROVIDER_ACCOUNTS.prefix(),
+    PROVIDER_ACCOUNTS_BY_NATURAL_KEY.prefix(),
+    PROVIDER_ACCOUNTS_BY_HOST.prefix(),
+    PROVIDER_REPOSITORIES.prefix(),
+    PROVIDER_REPOSITORIES_BY_REMOTE_ID.prefix(),
+    PROVIDER_REPOSITORIES_BY_FULL_PATH.prefix(),
+    REPOSITORY_PROVIDER_LINKS.prefix(),
+    REPOSITORY_PROVIDER_LINKS_BY_LOCAL.prefix(),
+    REPOSITORY_PROVIDER_LINKS_BY_PROVIDER.prefix(),
+    PROVIDER_ACCOUNT_TEAMS.prefix(),
+    PROVIDER_ACCOUNT_TEAM_REFRESHES.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

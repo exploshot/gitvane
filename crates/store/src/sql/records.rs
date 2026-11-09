@@ -166,7 +166,7 @@ pub(crate) fn validate_provider_origin(host: &ProviderHost, origin: &str) -> Res
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositoryRecord {
     pub id: RecordId,
     pub canonical_git_dir: LocalDirectoryPath,
@@ -182,7 +182,7 @@ pub struct LocalPullRequestProjectionRecord {
     pub generation: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorktreeRecord {
     pub id: RecordId,
     pub repository_id: RecordId,
@@ -191,7 +191,7 @@ pub struct WorktreeRecord {
     pub presence: WorktreePresence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderAccountRecord {
     pub id: RecordId,
     pub provider_kind: StoredProviderKind,
@@ -203,7 +203,7 @@ pub struct ProviderAccountRecord {
     pub login: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderRepositoryRecord {
     pub id: RecordId,
     pub provider_account_id: RecordId,
@@ -212,7 +212,7 @@ pub struct ProviderRepositoryRecord {
     pub full_path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProviderRepositoryHistoryRecord {
     pub repository: ProviderRepositoryRecord,
     pub superseded: bool,
@@ -224,7 +224,7 @@ pub struct ProviderRepositoryListing {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RepositoryProviderLinkRecord {
     pub id: RecordId,
     pub local_repository_id: RecordId,

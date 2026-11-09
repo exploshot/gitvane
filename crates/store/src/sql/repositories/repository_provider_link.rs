@@ -1,154 +1,132 @@
-use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::DbRepositoryProviderLink;
-use crate::sql::error::{bounded_value, map_backend_error};
+use crate::engine::{
+    REPOSITORY_PROVIDER_LINKS, REPOSITORY_PROVIDER_LINKS_BY_LOCAL,
+    REPOSITORY_PROVIDER_LINKS_BY_PROVIDER, RecordKey, Snapshot, WriteSet,
+};
+use crate::sql::error::bounded_value;
 use crate::sql::records::RepositoryProviderLinkRecord;
-use crate::sql::tables::REPOSITORY_PROVIDER_LINK_TABLE;
 use crate::sql::types::RecordId;
 
-const UPSERT_OPERATION: &str = "repository_provider_link_upsert";
-const FIND_OPERATION: &str = "repository_provider_link_find";
 const LOCAL_KEY_OWNED_ELSEWHERE: &str =
     "local repository is already linked to a different provider repository";
 const PROVIDER_KEY_OWNED_ELSEWHERE: &str =
     "provider repository is already linked to a different local repository";
-const DELETE_OPERATION: &str = "repository_provider_link_delete";
-#[cfg(feature = "test-support")]
-const TEST_DELETE_OPERATION: &str = "repository_provider_link_test_delete";
 
-pub(crate) struct RepositoryProviderLinkRepository;
+fn link_key(id: &RecordId) -> RecordKey {
+    RecordKey::new().text(id.as_str())
+}
 
-impl RepositoryProviderLinkRepository {
-    #[cfg(feature = "test-support")]
-    pub(crate) fn delete_by_local_repository(
-        conn: &mut SqliteConnection,
-        local_repository_id: &RecordId,
-    ) -> Result<usize> {
-        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
+fn side_key(id: &RecordId) -> RecordKey {
+    RecordKey::new().text(id.as_str())
+}
 
-        diesel::delete(
-            link_dsl::repository_provider_link
-                .filter(link_dsl::local_repository_id.eq(local_repository_id)),
-        )
-        .execute(conn)
-        .map_err(|error| {
-            map_backend_error(TEST_DELETE_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-        })
-    }
+pub(crate) fn stage_delete(
+    writes: &mut WriteSet,
+    record: &RepositoryProviderLinkRecord,
+) -> Result<()> {
+    writes.delete(&REPOSITORY_PROVIDER_LINKS, &link_key(&record.id))?;
+    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_LOCAL, &side_key(&record.local_repository_id))?;
+    writes.delete(&REPOSITORY_PROVIDER_LINKS_BY_PROVIDER, &side_key(&record.provider_repository_id))
+}
 
-    pub(crate) fn delete_by_provider_repository(
-        conn: &mut SqliteConnection,
-        provider_repository_id: &RecordId,
-        link_id: &RecordId,
-        local_repository_id: &RecordId,
-    ) -> Result<usize> {
-        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
-
-        diesel::delete(
-            link_dsl::repository_provider_link
-                .filter(link_dsl::provider_repository_id.eq(provider_repository_id))
-                .filter(link_dsl::id.eq(link_id))
-                .filter(link_dsl::local_repository_id.eq(local_repository_id)),
-        )
-        .execute(conn)
-        .map_err(|error| map_backend_error(DELETE_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error))
-    }
-
-    pub(crate) fn upsert(
-        conn: &mut SqliteConnection,
-        record: &RepositoryProviderLinkRecord,
-    ) -> Result<()> {
-        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
-
-        record.validated()?;
-
-        let local_owner: Option<RecordId> = link_dsl::repository_provider_link
-            .filter(link_dsl::local_repository_id.eq(&record.local_repository_id))
-            .select(link_dsl::id)
-            .first(conn)
-            .optional()
-            .map_err(|error| {
-                map_backend_error(UPSERT_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-            })?;
-        if local_owner.is_some_and(|existing| existing != record.id) {
-            return Err(Error::Validation {
-                reason: format!(
-                    "{LOCAL_KEY_OWNED_ELSEWHERE}: {}",
-                    bounded_value(record.local_repository_id.as_str())
-                ),
-            });
+pub(crate) fn stage_delete_exact(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    provider_repository_id: &RecordId,
+    link_id: &RecordId,
+    local_repository_id: &RecordId,
+) -> Result<usize> {
+    match find_by_provider_repository(snapshot, provider_repository_id)? {
+        Some(record)
+            if &record.id == link_id && &record.local_repository_id == local_repository_id =>
+        {
+            stage_delete(writes, &record)?;
+            Ok(1)
         }
+        Some(_) | None => Ok(0),
+    }
+}
 
-        let provider_owner: Option<RecordId> = link_dsl::repository_provider_link
-            .filter(link_dsl::provider_repository_id.eq(&record.provider_repository_id))
-            .select(link_dsl::id)
-            .first(conn)
-            .optional()
-            .map_err(|error| {
-                map_backend_error(UPSERT_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-            })?;
-        if provider_owner.is_some_and(|existing| existing != record.id) {
-            return Err(Error::Validation {
-                reason: format!(
-                    "{PROVIDER_KEY_OWNED_ELSEWHERE}: {}",
-                    bounded_value(record.provider_repository_id.as_str())
-                ),
-            });
+pub(crate) fn stage_delete_by_local_repository(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    local_repository_id: &RecordId,
+) -> Result<usize> {
+    match find_by_local_repository(snapshot, local_repository_id)? {
+        Some(record) => {
+            stage_delete(writes, &record)?;
+            Ok(1)
         }
+        None => Ok(0),
+    }
+}
 
-        let updated = diesel::update(link_dsl::repository_provider_link.find(&record.id))
-            .set((
-                link_dsl::local_repository_id.eq(&record.local_repository_id),
-                link_dsl::provider_repository_id.eq(&record.provider_repository_id),
-                link_dsl::updated_at.eq(record.updated_at),
-            ))
-            .execute(conn)
-            .map_err(|error| {
-                map_backend_error(UPSERT_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-            })?;
-        if updated == 0 {
-            diesel::insert_into(link_dsl::repository_provider_link)
-                .values(DbRepositoryProviderLink::from_record(record))
-                .execute(conn)
-                .map_err(|error| {
-                    map_backend_error(UPSERT_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-                })?;
+pub(crate) fn stage_upsert(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    record: &RepositoryProviderLinkRecord,
+) -> Result<()> {
+    record.validated()?;
+    if let Some(owner) = find_by_local_repository(snapshot, &record.local_repository_id)?
+        && owner.id != record.id
+    {
+        return Err(Error::Validation {
+            reason: format!(
+                "{LOCAL_KEY_OWNED_ELSEWHERE}: {}",
+                bounded_value(record.local_repository_id.as_str())
+            ),
+        });
+    }
+    if let Some(owner) = find_by_provider_repository(snapshot, &record.provider_repository_id)?
+        && owner.id != record.id
+    {
+        return Err(Error::Validation {
+            reason: format!(
+                "{PROVIDER_KEY_OWNED_ELSEWHERE}: {}",
+                bounded_value(record.provider_repository_id.as_str())
+            ),
+        });
+    }
+    if let Some(prior) = snapshot.get(&REPOSITORY_PROVIDER_LINKS, &link_key(&record.id))? {
+        stage_delete(writes, &prior.value)?;
+    }
+    writes.put(&REPOSITORY_PROVIDER_LINKS, &link_key(&record.id), record)?;
+    writes.put(
+        &REPOSITORY_PROVIDER_LINKS_BY_LOCAL,
+        &side_key(&record.local_repository_id),
+        &record.id,
+    )?;
+    writes.put(
+        &REPOSITORY_PROVIDER_LINKS_BY_PROVIDER,
+        &side_key(&record.provider_repository_id),
+        &record.id,
+    )
+}
+
+fn resolve(
+    snapshot: &Snapshot,
+    index: &crate::engine::Keyspace<RecordId>,
+    id: &RecordId,
+) -> Result<Option<RepositoryProviderLinkRecord>> {
+    match snapshot.get(index, &side_key(id))? {
+        Some(owner) => {
+            Ok(snapshot.get(&REPOSITORY_PROVIDER_LINKS, &link_key(&owner.value))?.map(|r| r.value))
         }
-        Ok(())
+        None => Ok(None),
     }
+}
 
-    pub(crate) fn find_by_local_repository(
-        conn: &mut SqliteConnection,
-        local_repository_id: &RecordId,
-    ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
+pub(crate) fn find_by_local_repository(
+    snapshot: &Snapshot,
+    local_repository_id: &RecordId,
+) -> Result<Option<RepositoryProviderLinkRecord>> {
+    resolve(snapshot, &REPOSITORY_PROVIDER_LINKS_BY_LOCAL, local_repository_id)
+}
 
-        let row: Option<DbRepositoryProviderLink> = link_dsl::repository_provider_link
-            .filter(link_dsl::local_repository_id.eq(local_repository_id))
-            .select(DbRepositoryProviderLink::as_select())
-            .first(conn)
-            .optional()
-            .map_err(|error| {
-                map_backend_error(FIND_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-            })?;
-        Ok(row.map(DbRepositoryProviderLink::into_record))
-    }
-
-    pub(crate) fn find_by_provider_repository(
-        conn: &mut SqliteConnection,
-        provider_repository_id: &RecordId,
-    ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
-
-        let row: Option<DbRepositoryProviderLink> = link_dsl::repository_provider_link
-            .filter(link_dsl::provider_repository_id.eq(provider_repository_id))
-            .select(DbRepositoryProviderLink::as_select())
-            .first(conn)
-            .optional()
-            .map_err(|error| {
-                map_backend_error(FIND_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error)
-            })?;
-        Ok(row.map(DbRepositoryProviderLink::into_record))
-    }
+pub(crate) fn find_by_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Option<RepositoryProviderLinkRecord>> {
+    resolve(snapshot, &REPOSITORY_PROVIDER_LINKS_BY_PROVIDER, provider_repository_id)
 }

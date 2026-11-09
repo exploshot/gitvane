@@ -1,72 +1,61 @@
-use diesel::prelude::*;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
-use crate::sql::db_models::DbWorktree;
-use crate::sql::error::{list_limit_exceeded, map_backend_error};
-use crate::sql::limits::{LIST_OVERFLOW_PROBE_ROWS, WORKTREE_LIST_LIMIT};
+use crate::engine::{RecordKey, Snapshot, WORKTREES, WORKTREES_BY_REPOSITORY, WriteSet};
+use crate::sql::limits::WORKTREE_LIST_LIMIT;
 use crate::sql::records::WorktreeRecord;
-use crate::sql::tables::WORKTREE_TABLE;
+use crate::sql::repositories::engine_limits::within_limit;
+use crate::sql::repositories::repository;
+use crate::sql::tables::{REPOSITORY_TABLE, WORKTREE_TABLE};
 use crate::sql::types::RecordId;
 
-const UPSERT_OPERATION: &str = "worktree_upsert";
 const LIST_OPERATION: &str = "worktree_list";
-const FIND_OPERATION: &str = "worktree_find";
+const REPOSITORY_NOT_RECORDED: &str = "worktree repository is not recorded";
 
-pub(crate) struct WorktreeRepository;
+fn worktree_key(id: &RecordId) -> RecordKey {
+    RecordKey::new().text(id.as_str())
+}
 
-impl WorktreeRepository {
-    pub(crate) fn upsert(conn: &mut SqliteConnection, record: &WorktreeRecord) -> Result<()> {
-        use crate::sql::schema::worktree::dsl as worktree_dsl;
+fn index_key(repository_id: &RecordId, id: &RecordId) -> RecordKey {
+    RecordKey::new().text(repository_id.as_str()).text(id.as_str())
+}
 
-        let updated = diesel::update(worktree_dsl::worktree.find(&record.id))
-            .set((
-                worktree_dsl::repository_id.eq(&record.repository_id),
-                worktree_dsl::last_known_path.eq(&record.last_known_path),
-                worktree_dsl::last_seen_at.eq(record.last_seen_at),
-                worktree_dsl::presence.eq(record.presence),
-            ))
-            .execute(conn)
-            .map_err(|error| map_backend_error(UPSERT_OPERATION, WORKTREE_TABLE, error))?;
-        if updated == 0 {
-            diesel::insert_into(worktree_dsl::worktree)
-                .values(DbWorktree::from_record(record))
-                .execute(conn)
-                .map_err(|error| map_backend_error(UPSERT_OPERATION, WORKTREE_TABLE, error))?;
-        }
-        Ok(())
+pub(crate) fn stage_upsert(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    record: &WorktreeRecord,
+) -> Result<()> {
+    if repository::find(snapshot, &record.repository_id)?.is_none() {
+        return Err(Error::RecordNotFound {
+            table: REPOSITORY_TABLE,
+            detail: REPOSITORY_NOT_RECORDED.to_owned(),
+        });
     }
-
-    pub(crate) fn list_for_repository(
-        conn: &mut SqliteConnection,
-        repository_id: &RecordId,
-    ) -> Result<Vec<WorktreeRecord>> {
-        use crate::sql::schema::worktree::dsl as worktree_dsl;
-
-        let rows: Vec<DbWorktree> = worktree_dsl::worktree
-            .filter(worktree_dsl::repository_id.eq(repository_id))
-            .select(DbWorktree::as_select())
-            .order(worktree_dsl::last_seen_at.desc())
-            .limit(WORKTREE_LIST_LIMIT + LIST_OVERFLOW_PROBE_ROWS)
-            .load(conn)
-            .map_err(|error| map_backend_error(LIST_OPERATION, WORKTREE_TABLE, error))?;
-        if rows.len() > WORKTREE_LIST_LIMIT as usize {
-            return Err(list_limit_exceeded(LIST_OPERATION, WORKTREE_TABLE, WORKTREE_LIST_LIMIT));
-        }
-        Ok(rows.into_iter().map(DbWorktree::into_record).collect())
+    if let Some(prior) = find(snapshot, &record.id)?
+        && prior.repository_id != record.repository_id
+    {
+        writes.delete(&WORKTREES_BY_REPOSITORY, &index_key(&prior.repository_id, &prior.id))?;
     }
+    writes.put(&WORKTREES, &worktree_key(&record.id), record)?;
+    writes.put(&WORKTREES_BY_REPOSITORY, &index_key(&record.repository_id, &record.id), &record.id)
+}
 
-    pub(crate) fn find(
-        conn: &mut SqliteConnection,
-        id: &RecordId,
-    ) -> Result<Option<WorktreeRecord>> {
-        use crate::sql::schema::worktree::dsl as worktree_dsl;
-
-        let row: Option<DbWorktree> = worktree_dsl::worktree
-            .find(id)
-            .select(DbWorktree::as_select())
-            .first(conn)
-            .optional()
-            .map_err(|error| map_backend_error(FIND_OPERATION, WORKTREE_TABLE, error))?;
-        Ok(row.map(DbWorktree::into_record))
+pub(crate) fn list_for_repository(
+    snapshot: &Snapshot,
+    repository_id: &RecordId,
+) -> Result<Vec<WorktreeRecord>> {
+    let entries = snapshot
+        .scan_prefix(&WORKTREES_BY_REPOSITORY, &RecordKey::new().text(repository_id.as_str()))?;
+    within_limit(entries.len(), WORKTREE_LIST_LIMIT, LIST_OPERATION, WORKTREE_TABLE)?;
+    let mut records = Vec::with_capacity(entries.len());
+    for (_, entry) in entries {
+        records.extend(find(snapshot, &entry.value)?);
     }
+    records.sort_by(|left, right| {
+        right.last_seen_at.cmp(&left.last_seen_at).then_with(|| left.id.cmp(&right.id))
+    });
+    Ok(records)
+}
+
+pub(crate) fn find(snapshot: &Snapshot, id: &RecordId) -> Result<Option<WorktreeRecord>> {
+    Ok(snapshot.get(&WORKTREES, &worktree_key(id))?.map(|record| record.value))
 }

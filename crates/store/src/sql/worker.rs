@@ -2291,9 +2291,11 @@ impl SqlStore {
         capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
         expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
+        let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&capture, &expected_link))?, move |connection| {
             store::complete_review_analysis_publication(
                 connection,
+                &durable.snapshot()?,
                 &scope,
                 &generation,
                 &capture,
@@ -2460,61 +2462,67 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_repository(connection, &record)
-        })
-        .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| store::upsert_repository(&durable, &record))
+            .await
     }
 
     pub async fn list_repositories(&self) -> Result<Vec<RepositoryRecord>> {
-        self.read(store::list_repositories).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_repositories(&durable.snapshot()?)).await
     }
 
     pub async fn find_repository(&self, id: RecordId) -> Result<Option<RepositoryRecord>> {
-        self.read(move |connection| store::find_repository(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_repository(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_repository_by_canonical_git_dir(
         &self,
         canonical_git_dir: LocalDirectoryPath,
     ) -> Result<Option<RepositoryRecord>> {
-        self.read(move |connection| {
-            store::find_repository_by_canonical_git_dir(connection, &canonical_git_dir)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::find_repository_by_canonical_git_dir(&durable.snapshot()?, &canonical_git_dir)
         })
         .await
     }
 
     pub async fn upsert_worktree(&self, record: WorktreeRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_worktree(connection, &record)
-        })
-        .await
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| store::upsert_worktree(&durable, &record))
+            .await
     }
 
     pub async fn list_worktrees(&self, repository_id: RecordId) -> Result<Vec<WorktreeRecord>> {
-        self.read(move |connection| store::list_worktrees(connection, &repository_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_worktrees(&durable.snapshot()?, &repository_id)).await
     }
 
     pub async fn find_worktree(&self, id: RecordId) -> Result<Option<WorktreeRecord>> {
-        self.read(move |connection| store::find_worktree(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_worktree(&durable.snapshot()?, &id)).await
     }
 
     pub async fn upsert_provider_account(&self, record: ProviderAccountRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_provider_account(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::upsert_provider_account(&durable, &record)
         })
         .await
     }
 
     pub async fn list_provider_accounts(&self) -> Result<Vec<ProviderAccountRecord>> {
-        self.read(store::list_provider_accounts).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_provider_accounts(&durable.snapshot()?)).await
     }
 
     pub async fn find_provider_account(
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.read(move |connection| store::find_provider_account(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_provider_account(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_provider_account_by_natural_key(
@@ -2524,9 +2532,10 @@ impl SqlStore {
         origin: String,
         remote_account_id: String,
     ) -> Result<Option<ProviderAccountRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_provider_account_by_natural_key(
-                connection,
+                &durable.snapshot()?,
                 provider_kind,
                 &host,
                 &origin,
@@ -2538,8 +2547,9 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_provider_repository(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::upsert_provider_repository(&durable, &record)
         })
         .await
     }
@@ -2548,8 +2558,9 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<ProviderRepositoryListing> {
-        self.read(move |connection| {
-            store::list_provider_repositories(connection, &provider_account_id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            store::list_provider_repositories(&durable.snapshot()?, &provider_account_id)
         })
         .await
     }
@@ -2559,9 +2570,10 @@ impl SqlStore {
         provider_account_id: RecordId,
         full_path: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_provider_repository_by_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
                 &full_path,
             )
@@ -2574,9 +2586,10 @@ impl SqlStore {
         provider_account_ids: Vec<RecordId>,
         full_path: String,
     ) -> Result<Vec<ProviderRepositoryRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_provider_repositories_by_accounts_and_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 &full_path,
             )
@@ -2591,9 +2604,10 @@ impl SqlStore {
     ) -> Result<
         Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
     > {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_linked_repositories_by_accounts_and_full_path(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 &full_path,
             )
@@ -2606,9 +2620,10 @@ impl SqlStore {
         provider_account_id: RecordId,
         remote_repository_id: String,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_provider_repository_by_remote_id(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
                 &remote_repository_id,
             )
@@ -2622,9 +2637,10 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move |_| {
             store::cache_provider_repository(
-                connection,
+                &durable,
                 &provider_account_id,
                 &remote_repository_id,
                 &full_path,
@@ -2639,9 +2655,10 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&remote_repository_id, &full_path))?, move |_| {
             store::rename_provider_repository(
-                connection,
+                &durable,
                 &provider_account_id,
                 &remote_repository_id,
                 &full_path,
@@ -2656,17 +2673,15 @@ impl SqlStore {
         remote_repository_id: String,
         full_path: String,
     ) -> Result<ProviderRepositoryRecord> {
-        self.write(
-            payload_bytes_of(&(&cached, &remote_repository_id, &full_path))?,
-            move |connection| {
-                store::supersede_provider_repository_path(
-                    connection,
-                    &cached,
-                    &remote_repository_id,
-                    &full_path,
-                )
-            },
-        )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&cached, &remote_repository_id, &full_path))?, move |_| {
+            store::supersede_provider_repository_path(
+                &durable,
+                &cached,
+                &remote_repository_id,
+                &full_path,
+            )
+        })
         .await
     }
 
@@ -2674,30 +2689,34 @@ impl SqlStore {
         &self,
         id: RecordId,
     ) -> Result<Option<ProviderRepositoryRecord>> {
-        self.read(move |connection| store::find_provider_repository(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_provider_repository(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_provider_repository_history(
         &self,
         id: RecordId,
     ) -> Result<Option<crate::sql::records::ProviderRepositoryHistoryRecord>> {
-        self.read(move |connection| store::find_provider_repository_history(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_provider_repository_history(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_provider_accounts_by_host(
         &self,
         host: ProviderHost,
     ) -> Result<Vec<ProviderAccountRecord>> {
-        self.read(move |connection| store::find_provider_accounts_by_host(connection, &host)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_provider_accounts_by_host(&durable.snapshot()?, &host)).await
     }
 
     pub async fn find_repository_provider_link_by_provider_repository(
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_repository_provider_link_by_provider_repository(
-                connection,
+                &durable.snapshot()?,
                 &provider_repository_id,
             )
         })
@@ -2708,9 +2727,10 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<Option<RepositoryProviderLinkRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_repository_provider_link_by_local_repository(
-                connection,
+                &durable.snapshot()?,
                 &local_repository_id,
             )
         })
@@ -2723,9 +2743,10 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
             store::persist_repository_provider_link(
-                connection,
+                &durable,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2740,9 +2761,10 @@ impl SqlStore {
         provider_repository: ProviderRepositoryRecord,
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
             store::relink_repository_provider_link(
-                connection,
+                &durable,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2758,11 +2780,12 @@ impl SqlStore {
         updated_at: i64,
         expected_link: RepositoryProviderLinkRecord,
     ) -> Result<RepositoryProviderLinkOutcome> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&repository, &provider_repository, &expected_link))?,
-            move |connection| {
+            move |_| {
                 store::relink_repository_provider_link_if_current(
-                    connection,
+                    &durable,
                     &repository,
                     &provider_repository,
                     updated_at,
@@ -2779,11 +2802,12 @@ impl SqlStore {
         link_id: RecordId,
         local_repository_id: RecordId,
     ) -> Result<usize> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&link_id, &local_repository_id, &provider_repository_id))?,
-            move |connection| {
+            move |_| {
                 store::remove_repository_provider_link(
-                    connection,
+                    &durable,
                     &provider_repository_id,
                     &link_id,
                     &local_repository_id,
@@ -2798,8 +2822,9 @@ impl SqlStore {
         &self,
         local_repository_id: RecordId,
     ) -> Result<usize> {
-        self.write(payload_bytes_of(&local_repository_id)?, move |connection| {
-            store::test_delete_repository_provider_link(connection, &local_repository_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&local_repository_id)?, move |_| {
+            store::test_delete_repository_provider_link(&durable, &local_repository_id)
         })
         .await
     }
@@ -3603,9 +3628,10 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&teams)?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&teams)?, move |_| {
             provider_account_teams::replace_provider_account_teams(
-                connection,
+                &durable,
                 &provider_account_id,
                 &teams,
                 refreshed_at,
@@ -3620,9 +3646,10 @@ impl SqlStore {
         teams: ViewerTeams,
         refreshed_at: i64,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&teams)?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&teams)?, move |_| {
             provider_account_teams::replace_provider_account_teams_if_newer(
-                connection,
+                &durable,
                 &provider_account_id,
                 &teams,
                 refreshed_at,
@@ -3636,9 +3663,10 @@ impl SqlStore {
         provider_account_id: RecordId,
         refreshed_at: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&provider_account_id, &refreshed_at))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&provider_account_id, &refreshed_at))?, move |_| {
             provider_account_teams::clear_provider_account_teams_if_refresh_matches(
-                connection,
+                &durable,
                 &provider_account_id,
                 refreshed_at,
             )
@@ -3650,9 +3678,10 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<ProviderAccountTeamRefresh>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             provider_account_teams::find_provider_account_team_refresh(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_id,
             )
         })

@@ -260,6 +260,10 @@ impl LoadGate {
         self.latest
     }
 
+    pub fn current(&self) -> u64 {
+        self.latest
+    }
+
     pub fn admits(&self, generation: u64) -> bool {
         generation == self.latest
     }

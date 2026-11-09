@@ -21,7 +21,7 @@ pub(super) fn trim_agent_log(engine: &Engine) -> Result<AgentLogTrim, Error> {
         if retained <= AGENT_LOG_MAX_RECORDS && retained_bytes <= AGENT_LOG_MAX_BYTES {
             break;
         }
-        removals.delete_if(&AGENT_LOG, key, record.version);
+        removals.delete_if(&AGENT_LOG, key, record.version)?;
         retained -= 1;
         retained_bytes = retained_bytes.saturating_sub(record.value.len());
         removed += 1;

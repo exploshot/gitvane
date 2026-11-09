@@ -170,6 +170,8 @@ mod stage_exact;
 mod stash;
 #[path = "../status.rs"]
 mod status;
+#[path = "../store_transfer.rs"]
+mod store_transfer;
 #[path = "../subprojects.rs"]
 mod subprojects;
 #[path = "../tag.rs"]

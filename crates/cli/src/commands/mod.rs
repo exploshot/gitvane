@@ -48,6 +48,7 @@ pub mod stack;
 pub mod stage;
 pub mod stash;
 pub mod status;
+pub mod store_transfer;
 pub mod submodule;
 pub mod subtree;
 pub mod tag;
@@ -140,6 +141,7 @@ const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
+const STORE_ABOUT: &str = "Export and import the storage engine";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";
@@ -204,6 +206,11 @@ pub enum Command {
     Issue {
         #[command(subcommand)]
         command: issue::IssueCommand,
+    },
+    #[command(about = STORE_ABOUT)]
+    Store {
+        #[command(subcommand)]
+        command: store_transfer::StoreCommand,
     },
     #[command(about = FEEDBACK_ABOUT)]
     Feedback {
@@ -684,6 +691,7 @@ where
         Command::Account { command } => return account::run(command).await,
         Command::Issue { command } => return issue::run(command, global).await,
         Command::Feedback { command } => return feedback::run(command).await,
+        Command::Store { command } => return store_transfer::run(command),
         Command::Insights { command: insights::InsightsCommand::Prs } => {
             return insights::prs(global).await;
         }
@@ -855,6 +863,7 @@ async fn dispatch(
         Command::Account { command } => account::run(command).await,
         Command::Issue { command } => issue::run(command, global).await,
         Command::Feedback { command } => feedback::run(command).await,
+        Command::Store { command } => store_transfer::run(command),
         Command::Mcp { .. } => {
             Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
         }

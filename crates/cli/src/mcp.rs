@@ -112,6 +112,8 @@ const OPERATOR_ONLY_TOOLS: &[&str] = &[
     "issue.tracker.browse",
     "issue.provider.browse",
     "feedback.submit",
+    "store.export",
+    "store.import",
     "review.submit",
     "review.provider.submit",
     "review.analysis.start",

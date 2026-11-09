@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, Snapshot, WriteSet,

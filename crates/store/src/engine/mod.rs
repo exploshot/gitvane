@@ -129,7 +129,13 @@ impl Engine {
     }
 
     pub fn close(mut self) -> Result<(), Error> {
-        self.shutdown()
+        self.shutdown()?;
+        let database = Arc::clone(&self.database);
+        drop(self);
+        Arc::into_inner(database)
+            .ok_or_else(|| store_failure("close", ENGINE_SUBJECT, "database still shared"))?
+            .close()
+            .map_err(store_err("close", ENGINE_SUBJECT))
     }
 
     fn shutdown(&mut self) -> Result<(), Error> {

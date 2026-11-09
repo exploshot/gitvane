@@ -12,6 +12,7 @@ use super::{
     keyspace::RecordKey,
     registry::FORMAT_VERSION,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_format_version},
+    transfer,
 };
 use crate::{
     error::{store_err, store_failure},
@@ -105,7 +106,7 @@ pub(super) fn migrate(
     database.close().map_err(store_err("close", ENGINE_SUBJECT))?;
     let exclusive = open_database(path, ConcurrencyMode::ExclusiveWriter)?;
     if let Some(from) = stored_format(&exclusive)?.filter(|stored| *stored < target) {
-        write_backup(path, &backup_path(path, from))?;
+        write_backup(&exclusive, &backup_path(path, from))?;
         let transaction = begin_immediate(&exclusive)?;
         for version in from..target {
             let index = version
@@ -129,13 +130,10 @@ pub(super) fn migrate(
     open_database(path, ConcurrencyMode::MultiWriter)
 }
 
-fn write_backup(path: &Path, backup: &Path) -> Result<(), Error> {
-    fs::copy(path, backup).map_err(store_err("backup", ENGINE_SUBJECT))?;
-    let directory = containing_directory(backup).map_err(store_err("backup", ENGINE_SUBJECT))?;
-    for written in [backup, directory.as_path()] {
-        File::open(written)
-            .and_then(|file| file.sync_all())
-            .map_err(store_err("backup", ENGINE_SUBJECT))?;
-    }
-    Ok(())
+fn write_backup(database: &Database, backup: &Path) -> Result<(), Error> {
+    transfer::backup(database, backup)?;
+    containing_directory(backup)
+        .and_then(File::open)
+        .and_then(|directory| directory.sync_all())
+        .map_err(store_err("backup", ENGINE_SUBJECT))
 }

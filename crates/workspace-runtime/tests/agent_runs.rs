@@ -4764,7 +4764,7 @@ async fn store_guest_mcp_configuration_with_definition(
     store::put_raw_durable_blob_for_test(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
-        &store::engine::RecordKey::new().text(&key),
+        &store::engine::RecordKey::new().text(repository_identity.as_str()).text(&key),
         &key,
         &payload,
     )
@@ -9504,7 +9504,7 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
     store::put_raw_durable_blob_for_test(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
-        &store::engine::RecordKey::new().text(&key),
+        &store::engine::RecordKey::new().text(identity.as_str()).text(&key),
         &key,
         &payload,
     )
@@ -9713,7 +9713,9 @@ async fn orphan_activation_remains_listed_and_can_be_deactivated() {
     store::delete_raw_durable_blob_for_test(
         &fixture.store,
         &store::engine::REPOSITORY_CONFIGURATION,
-        &store::engine::RecordKey::new().text(&repository_configuration_key(identity.as_str())),
+        &store::engine::RecordKey::new()
+            .text(identity.as_str())
+            .text(&repository_configuration_key(identity.as_str())),
     )
     .expect("removed configuration");
     let source = WorkspaceToolingSource::new(

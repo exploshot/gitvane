@@ -8,6 +8,7 @@ use crate::sql::DURABLE_RECORD_LIST_LIMIT;
 
 pub(crate) const MAX_KEY_BYTES: usize = 1024;
 pub(crate) const OVERSIZED_OPERATION: &str = "durable_oversized";
+const OVER_BUDGET_READ_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
 const LIST_OPERATION: &str = "durable_list";
 const LIST_LIMIT_OVERFLOW: &str = "durable list exceeds its row limit";
 const LIST_LIMIT_CONVERSION: &str = "durable list limit does not fit usize";
@@ -67,6 +68,39 @@ pub(crate) fn get(
             Ok(record.value.payload)
         })
         .transpose()
+}
+
+pub(crate) fn get_truncated(
+    snapshot: &Snapshot,
+    keyspace: &BlobKeyspace,
+    key: &RecordKey,
+) -> Result<Option<Vec<u8>>> {
+    Ok(snapshot.get(keyspace, key)?.map(|record| truncated(record.value.payload)))
+}
+
+pub(crate) fn list_truncated(
+    snapshot: &Snapshot,
+    keyspace: &BlobKeyspace,
+    prefix: &RecordKey,
+) -> Result<Vec<DurableBlob>> {
+    let limit = usize::try_from(DURABLE_RECORD_LIST_LIMIT)
+        .map_err(|_| store_failure(LIST_OPERATION, keyspace.name(), LIST_LIMIT_CONVERSION))?;
+    let records = snapshot.scan_prefix(keyspace, prefix)?;
+    if records.len() > limit {
+        return Err(store_failure(LIST_OPERATION, keyspace.name(), LIST_LIMIT_OVERFLOW));
+    }
+    records
+        .into_iter()
+        .map(|(_, record)| {
+            check_key(keyspace, &record.value.key, DURABLE_RECORD_BUDGET_BYTES)?;
+            Ok(DurableBlob { key: record.value.key, payload: truncated(record.value.payload) })
+        })
+        .collect()
+}
+
+fn truncated(mut payload: Vec<u8>) -> Vec<u8> {
+    payload.truncate(OVER_BUDGET_READ_BYTES);
+    payload
 }
 
 pub(crate) fn list(

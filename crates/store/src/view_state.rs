@@ -338,11 +338,11 @@ pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLo
 }
 
 fn read_view_state_row(snapshot: &Snapshot, key: &str) -> Result<Option<Vec<u8>>, Error> {
-    durable_blob::get(snapshot, &WORKTREE_VIEW_STATE, &plain_key(key), DURABLE_RECORD_BUDGET_BYTES)
+    durable_blob::get_truncated(snapshot, &WORKTREE_VIEW_STATE, &plain_key(key))
 }
 
 fn read_view_state_rows(snapshot: &Snapshot) -> Result<Vec<DurableBlob>, Error> {
-    durable_blob::list_plain(snapshot, &WORKTREE_VIEW_STATE, &RecordKey::new())
+    durable_blob::list_truncated(snapshot, &WORKTREE_VIEW_STATE, &RecordKey::new())
 }
 
 fn persist(

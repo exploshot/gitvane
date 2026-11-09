@@ -44,7 +44,7 @@ impl GraphStatus {
             Self::Empty => copy::HISTORY_EMPTY,
             Self::Complete => copy::HISTORY_COMPLETE,
             Self::Limited => copy::HISTORY_LIMITED,
-            Self::Failed => copy::HISTORY_FAILED,
+            Self::Failed => copy::HISTORY_LOAD_FAILED,
         }
     }
 }
@@ -127,10 +127,6 @@ fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
 }
 
 impl GraphModel {
-    pub fn rows(&self) -> &GraphRows {
-        &self.rows
-    }
-
     pub fn len(&self) -> usize {
         self.rows.nodes().len()
     }

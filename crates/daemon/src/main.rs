@@ -369,14 +369,20 @@ async fn serve_claimed(
         leases,
         repositories,
     ) {
-        Ok(binding) => binding
-            .with_worker_host(workers)
-            .with_transport_credentials(credentials)
-            .with_preview_mapping_opener(move || {
-                let data_dir = daemon_data_directory(&store_config_directory, owned)?;
-                store::open_peer_sql_store(&data_dir).map(Arc::new)
-            })
-            .with_agent_run_host(run_host),
+        Ok(binding) => {
+            let binding = binding
+                .with_worker_host(workers)
+                .with_transport_credentials(credentials)
+                .with_preview_mapping_opener(move || {
+                    let data_dir = daemon_data_directory(&store_config_directory, owned)?;
+                    store::open_peer_sql_store(&data_dir).map(Arc::new)
+                })
+                .with_agent_run_host(run_host);
+            match graph_cache.cache_engine() {
+                Some(engine) => binding.with_engine_commits(engine.subscribe()),
+                None => binding,
+            }
+        }
         Err(primary) => {
             run_host_task.abort();
             let stopped = join_history_index(&history_index).await;

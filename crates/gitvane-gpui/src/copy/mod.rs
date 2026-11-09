@@ -24,6 +24,9 @@ pub use summary::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";
+pub const LEGACY_STATE_DISCARDED: &str = "Records from an earlier profile were discarded";
+pub const LEGACY_STATE_NOTICE_FAILED: &str =
+    "Could not check for discarded earlier profile records";
 pub const WINDOW_BOUNDS_RESTORE_FAILED: &str = "Could not restore the window position";
 pub const WORKSPACE_TITLE: &str = "Workspace";
 pub const TAB_DASHBOARD: &str = "Dashboard";

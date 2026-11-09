@@ -422,8 +422,8 @@ impl SettingsKey {
 
     fn repository_value(&self, settings: &RepositorySettings) -> Result<serde_json::Value, Error> {
         match self {
-            Self::StructuralMergeEnabled => setting_value(&settings.structural_merge_enabled),
-            Self::OsSandboxAgentsEnabled => setting_value(&settings.os_sandbox_agents_enabled),
+            Self::StructuralMergeEnabled => setting_value(&settings.structural_merge()),
+            Self::OsSandboxAgentsEnabled => setting_value(&settings.os_sandbox_agents()),
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
@@ -454,12 +454,8 @@ impl SettingsKey {
 
     fn value(&self, settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
         match self {
-            Self::StructuralMergeEnabled => {
-                setting_value(&settings.repository.structural_merge_enabled)
-            }
-            Self::OsSandboxAgentsEnabled => {
-                setting_value(&settings.repository.os_sandbox_agents_enabled)
-            }
+            Self::StructuralMergeEnabled => setting_value(&settings.repository.structural_merge()),
+            Self::OsSandboxAgentsEnabled => setting_value(&settings.repository.os_sandbox_agents()),
             Self::RestoreSessionOnLaunch => {
                 setting_value(&settings.app.general.restore_session_on_launch)
             }
@@ -617,11 +613,11 @@ impl SettingsKey {
         match self {
             Self::StructuralMergeEnabled => {
                 settings.repository.structural_merge_enabled =
-                    value.parse().map_err(|_| invalid())?
+                    Some(value.parse().map_err(|_| invalid())?)
             }
             Self::OsSandboxAgentsEnabled => {
                 settings.repository.os_sandbox_agents_enabled =
-                    value.parse().map_err(|_| invalid())?
+                    Some(value.parse().map_err(|_| invalid())?)
             }
             Self::RestoreSessionOnLaunch => {
                 settings.app.general.restore_session_on_launch =
@@ -998,24 +994,16 @@ fn settings_text(settings: &SettingsScopes) -> String {
         settings.app.branch_integration.default_operation,
         settings.app.worktrees,
         settings.signing.global,
-        if settings.repository.structural_merge_enabled {
-            SETTINGS_ENABLED
-        } else {
-            SETTINGS_DISABLED
-        },
-        if settings.repository.os_sandbox_agents_enabled {
-            SETTINGS_ENABLED
-        } else {
-            SETTINGS_DISABLED
-        },
+        if settings.repository.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+        if settings.repository.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 
 fn repository_settings_text(settings: &RepositorySettings) -> String {
     format!(
         "{SETTINGS_REPOSITORY_LABEL}: {SETTINGS_STRUCTURAL_MERGE_LABEL} {}, {SETTINGS_OS_SANDBOX_AGENTS_LABEL} {}\n",
-        if settings.structural_merge_enabled { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
-        if settings.os_sandbox_agents_enabled { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+        if settings.structural_merge() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
+        if settings.os_sandbox_agents() { SETTINGS_ENABLED } else { SETTINGS_DISABLED },
     )
 }
 
@@ -1059,7 +1047,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                             settings.repository = workspace_runtime::repository_settings::set(
                                 &store,
                                 metadata.common(),
-                                settings.repository.structural_merge_enabled,
+                                settings.repository.structural_merge(),
                             )?;
                         }
                         SettingsKey::OsSandboxAgentsEnabled => {
@@ -1067,7 +1055,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                                 workspace_runtime::repository_settings::set_os_sandbox_agents(
                                     &store,
                                     metadata.common(),
-                                    settings.repository.os_sandbox_agents_enabled,
+                                    settings.repository.os_sandbox_agents(),
                                 )?;
                         }
                         signing if signing.signing_config_key().is_some() => {

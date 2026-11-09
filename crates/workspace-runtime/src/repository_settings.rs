@@ -28,7 +28,7 @@ pub fn set(
     structural_merge_enabled: bool,
 ) -> Result<RepositorySettings> {
     let mut settings = read(store, common_directory)?;
-    settings.structural_merge_enabled = structural_merge_enabled;
+    settings.structural_merge_enabled = Some(structural_merge_enabled);
     store::put_repository_settings(store, identity(common_directory)?, settings)
 }
 
@@ -38,7 +38,7 @@ pub fn set_os_sandbox_agents(
     enabled: bool,
 ) -> Result<RepositorySettings> {
     let mut settings = read(store, common_directory)?;
-    settings.os_sandbox_agents_enabled = enabled;
+    settings.os_sandbox_agents_enabled = Some(enabled);
     store::put_repository_settings(store, identity(common_directory)?, settings)
 }
 
@@ -102,7 +102,7 @@ where
 
 pub fn policy(store: &store::SqlStore, common_directory: &Path) -> Result<StructuralPolicy> {
     let settings = read(store, common_directory)?;
-    Ok(StructuralPolicy::from_enabled(settings.structural_merge_enabled))
+    Ok(StructuralPolicy::from_enabled(settings.structural_merge()))
 }
 
 pub fn policy_at(repository_path: &str) -> Result<StructuralPolicy> {

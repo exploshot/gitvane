@@ -854,10 +854,16 @@ function isRemoteEntryArray(value: unknown): value is RemoteEntry[] {
 }
 
 type RepositorySettingsFlags = { structuralMergeEnabled: boolean; osSandboxAgentsEnabled: boolean }
+type StoredRepositorySettingsFlags = {
+  structuralMergeEnabled: boolean | null; osSandboxAgentsEnabled: boolean | null }
 
-function isRepositorySettingsFlags(value: unknown): value is RepositorySettingsFlags {
-  return isRecord(value) && typeof value.structuralMergeEnabled === 'boolean'
-    && typeof value.osSandboxAgentsEnabled === 'boolean'
+function isOptionalFlag(value: unknown): value is boolean | null {
+  return value === null || typeof value === 'boolean'
+}
+
+function isRepositorySettingsFlags(value: unknown): value is StoredRepositorySettingsFlags {
+  return isRecord(value) && isOptionalFlag(value.structuralMergeEnabled)
+    && isOptionalFlag(value.osSandboxAgentsEnabled)
 }
 
 export const useRepositoryStore = defineStore('repository', {
@@ -1335,8 +1341,8 @@ export const useRepositoryStore = defineStore('repository', {
         if (!current() || this.repoPath !== path) { tasks.abandon(task); return null }
         if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
           tasks.settle(task)
-          return { structuralMergeEnabled: result.data.structuralMergeEnabled,
-            osSandboxAgentsEnabled: result.data.osSandboxAgentsEnabled }
+          return { structuralMergeEnabled: result.data.structuralMergeEnabled !== false,
+            osSandboxAgentsEnabled: result.data.osSandboxAgentsEnabled === true }
         }
         failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.structuralMergeFailed }
       } catch (reason: unknown) {
@@ -1358,7 +1364,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
           useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: path,
             subject: WORKBENCH_COPY.structuralMerge, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.structuralMerge })
-          return result.data.structuralMergeEnabled
+          return result.data.structuralMergeEnabled !== false
         }
         failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.structuralMergeFailed }
       } catch (reason: unknown) {
@@ -1381,7 +1387,7 @@ export const useRepositoryStore = defineStore('repository', {
         if (result.status === 'ok' && isRepositorySettingsFlags(result.data)) {
           useBackgroundTasksStore().resolveFailure({ kind: 'component-progress', repoPath: path,
             subject: WORKBENCH_COPY.agents, identityKey: REPOSITORY_SETTINGS_TASK_IDENTITY.osSandboxAgents })
-          return result.data.osSandboxAgentsEnabled
+          return result.data.osSandboxAgentsEnabled === true
         }
         failure = result.status === 'error' ? result.error : { code: 'ipc', message: WORKBENCH_COPY.osSandboxAgentsFailed }
       } catch (reason: unknown) {

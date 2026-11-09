@@ -3475,7 +3475,7 @@ impl RunServices {
     fn require_os_sandbox_opt_in(&self, common_directory: &Path) -> Result<()> {
         self.scope.require_granted_common_directory(common_directory)?;
         if !crate::repository_settings::read(self.store.as_ref(), common_directory)?
-            .os_sandbox_agents_enabled
+            .os_sandbox_agents()
         {
             return Err(isolation_unavailable());
         }

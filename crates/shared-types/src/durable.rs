@@ -447,7 +447,7 @@ pub struct WorktreeSettings {
 #[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
@@ -465,6 +465,76 @@ pub struct AppSettings {
     pub sandboxing: SandboxingSettings,
     #[serde(default)]
     pub worktrees: WorktreeSettings,
+}
+
+const INVALID_AGENT_LIMITS: &str = "agent settings exceed runtime limits";
+const INVALID_WORKTREE_SETTINGS: &str = "invalid worktree settings";
+const WORKTREE_PARENT_PLACEHOLDERS: [&str; 2] = ["{repo}", "{branch}"];
+
+fn invalid(reason: String) -> shared_errors::Error {
+    shared_errors::Error::Validation { reason }
+}
+
+impl AppearanceSettings {
+    fn validate(&self) -> shared_errors::Result<()> {
+        let scale = self.scale_percent;
+        if !(MIN_INTERFACE_SCALE_PERCENT..=MAX_INTERFACE_SCALE_PERCENT).contains(&scale)
+            || !(scale - MIN_INTERFACE_SCALE_PERCENT).is_multiple_of(INTERFACE_SCALE_STEP_PERCENT)
+        {
+            return Err(invalid(format!(
+                "interface scale must be between {MIN_INTERFACE_SCALE_PERCENT} and {MAX_INTERFACE_SCALE_PERCENT} percent in steps of {INTERFACE_SCALE_STEP_PERCENT}"
+            )));
+        }
+        if !(MIN_UI_FONT_SIZE_PX..=MAX_UI_FONT_SIZE_PX).contains(&self.font_size_px) {
+            return Err(invalid(format!(
+                "UI font size must be between {MIN_UI_FONT_SIZE_PX} and {MAX_UI_FONT_SIZE_PX} px"
+            )));
+        }
+        Ok(())
+    }
+}
+
+impl WorktreeSettings {
+    fn validate(&self) -> shared_errors::Result<()> {
+        let template = &self.default_parent_template;
+        let unplaced = WORKTREE_PARENT_PLACEHOLDERS
+            .iter()
+            .fold(template.clone(), |text, placeholder| text.replace(placeholder, ""));
+        if template.chars().any(char::is_control)
+            || !template.is_empty() && !std::path::Path::new(template).is_absolute()
+            || template.contains('{') && unplaced.contains(['{', '}'])
+            || self.branch_prefix.chars().any(char::is_control)
+            || self.branch_prefix.starts_with('/')
+            || self.branch_prefix.contains("..")
+        {
+            return Err(invalid(INVALID_WORKTREE_SETTINGS.to_owned()));
+        }
+        Ok(())
+    }
+}
+
+impl AppSettings {
+    pub fn validated(&self) -> shared_errors::Result<&Self> {
+        self.appearance.validate()?;
+        self.performance.validate()?;
+        self.keyboard.validate()?;
+        self.worktrees.validate()?;
+        if !(MIN_CONCURRENT_AGENTS..=MAX_CONCURRENT_AGENTS)
+            .contains(&self.agents.max_concurrent_agents)
+            || !(MIN_AGENT_VCPUS..=MAX_AGENT_VCPUS).contains(&self.sandboxing.cpu_count)
+            || !(MIN_AGENT_MEMORY_BYTES..=MAX_AGENT_MEMORY_BYTES)
+                .contains(&self.sandboxing.memory_bytes)
+            || !(MIN_AGENT_RUNTIME_SECONDS..=MAX_AGENT_RUNTIME_SECONDS)
+                .contains(&self.sandboxing.runtime_seconds)
+            || !(MIN_AGENT_OUTPUT_BYTES..=MAX_AGENT_OUTPUT_BYTES)
+                .contains(&self.sandboxing.output_bytes)
+        {
+            return Err(invalid(INVALID_AGENT_LIMITS.to_owned()));
+        }
+        self.review_order.validated()?;
+        self.dependency_insights.validated()?;
+        Ok(self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

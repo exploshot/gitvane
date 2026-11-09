@@ -48,6 +48,10 @@ fn add_marker(table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(),
     Ok(())
 }
 
+fn applied_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
+    Ok(())
+}
+
 fn refuse_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
     Err(Error::Migration { version_found: ENGINE_FORMAT, version_expected: NEXT_FORMAT })
 }
@@ -78,7 +82,7 @@ fn migration_backs_up_then_advances_the_format() {
     let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
     put(&engine, &key, "before");
     engine.close().expect("close");
-    let migrated = open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate");
+    let migrated = open_at(&path, NEXT_FORMAT, &[applied_step, add_marker]).expect("migrate");
     assert_eq!(read(&migrated, &key).as_deref(), Some("before"));
     migrated.close().expect("close");
     let backup = backup_path(&path, ENGINE_FORMAT);
@@ -97,7 +101,7 @@ fn failed_migration_keeps_the_old_format_and_the_backup() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
-    assert!(open_at(&path, NEXT_FORMAT, &[refuse_step]).is_err());
+    assert!(open_at(&path, NEXT_FORMAT, &[applied_step, refuse_step]).is_err());
     assert!(backup_path(&path, ENGINE_FORMAT).exists());
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("still v1").close().expect("close");
 }
@@ -178,11 +182,14 @@ fn migration_refuses_while_another_handle_is_open() {
     let holder = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
     let peer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("probe admits a peer");
     peer.close().expect("close peer");
-    let refused = open_at(&path, NEXT_FORMAT, &[add_marker]);
+    let refused = open_at(&path, NEXT_FORMAT, &[applied_step, add_marker]);
     assert!(matches!(refused, Err(Error::StoreBusy { .. })), "{:?}", refused.err());
     assert!(!backup_path(&path, ENGINE_FORMAT).exists());
     holder.close().expect("close");
-    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate once alone").close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
+        .expect("migrate once alone")
+        .close()
+        .expect("close");
 }
 
 #[test]
@@ -210,7 +217,10 @@ fn open_removes_a_partial_backup_staging_file() {
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("reopen").close().expect("close");
     assert!(!staging.exists());
     std::fs::write(&staging, STALE_BACKUP).expect("leave partial staging file");
-    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate").close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
+        .expect("migrate")
+        .close()
+        .expect("close");
     assert!(!staging.exists());
     assert!(backup_path(&path, ENGINE_FORMAT).exists());
 }
@@ -469,7 +479,10 @@ fn a_backup_replace_leaves_an_open_stale_backup_intact() {
     let backup = backup_path(&path, ENGINE_FORMAT);
     std::fs::write(&backup, STALE_BACKUP).expect("stale backup");
     let stale = File::open(&backup).expect("hold stale backup");
-    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate").close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
+        .expect("migrate")
+        .close()
+        .expect("close");
     assert_eq!(std::io::read_to_string(&stale).expect("read stale").as_bytes(), STALE_BACKUP);
     Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup opens").close().expect("close");
 }

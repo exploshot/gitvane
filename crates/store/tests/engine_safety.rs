@@ -13,8 +13,8 @@ use redb::{Database, ReadableDatabase, StorageBackend, Table, TableDefinition};
 use shared_errors::Error;
 use store::engine::{
     COMMIT_COUNTER, DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine,
-    FORMAT_VERSION, MAX_RECORD_BYTES, MigrationStep, PROBE_SYNCED, RecordKey, RecordVersion,
-    WriteSet, backup_path, backup_staging_path,
+    FORMAT_VERSION, MAX_RECORD_BYTES, MigrationBackup, MigrationStep, PROBE_SYNCED, RecordKey,
+    RecordVersion, WriteSet, backup_path, backup_staging_path,
 };
 
 const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
@@ -57,7 +57,20 @@ fn refuse_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(
 }
 
 fn open_at(path: &Path, format: u32, steps: &[MigrationStep]) -> Result<Engine, Error> {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, steps)
+    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, steps, MigrationBackup::Retain)
+}
+
+fn open_rebuildable_at(path: &Path, format: u32, steps: &[MigrationStep]) -> Result<Engine, Error> {
+    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, format, steps, MigrationBackup::Skip)
+}
+
+fn backup_files(directory: &tempfile::TempDir) -> usize {
+    std::fs::read_dir(directory.path())
+        .expect("read directory")
+        .filter(|entry| {
+            entry.as_ref().expect("entry").path().extension().is_some_and(|ext| ext == "bak")
+        })
+        .count()
 }
 
 #[test]
@@ -85,7 +98,7 @@ fn migration_backs_up_then_advances_the_format() {
     let migrated = open_at(&path, NEXT_FORMAT, &[applied_step, add_marker]).expect("migrate");
     assert_eq!(read(&migrated, &key).as_deref(), Some("before"));
     migrated.close().expect("close");
-    let backup = backup_path(&path, ENGINE_FORMAT);
+    let backup = backup_path(&path);
     assert!(backup.exists());
     let restored = Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup opens at v1");
     assert_eq!(read(&restored, &key).as_deref(), Some("before"));
@@ -97,12 +110,41 @@ fn migration_backs_up_then_advances_the_format() {
 }
 
 #[test]
+fn migrating_a_rebuildable_engine_writes_no_backup() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
+    open_rebuildable_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
+        .expect("migrate")
+        .close()
+        .expect("close");
+    assert_eq!(backup_files(&directory), 0);
+}
+
+#[test]
+fn successive_durable_migrations_keep_exactly_one_backup() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
+        .expect("first")
+        .close()
+        .expect("close");
+    assert_eq!(backup_files(&directory), 1);
+    open_at(&path, NEXT_FORMAT + 1, &[applied_step, add_marker, applied_step])
+        .expect("second")
+        .close()
+        .expect("close");
+    assert_eq!(backup_files(&directory), 1);
+}
+
+#[test]
 fn failed_migration_keeps_the_old_format_and_the_backup() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
     assert!(open_at(&path, NEXT_FORMAT, &[applied_step, refuse_step]).is_err());
-    assert!(backup_path(&path, ENGINE_FORMAT).exists());
+    assert!(backup_path(&path).exists());
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("still v1").close().expect("close");
 }
 
@@ -184,7 +226,7 @@ fn migration_refuses_while_another_handle_is_open() {
     peer.close().expect("close peer");
     let refused = open_at(&path, NEXT_FORMAT, &[applied_step, add_marker]);
     assert!(matches!(refused, Err(Error::StoreBusy { .. })), "{:?}", refused.err());
-    assert!(!backup_path(&path, ENGINE_FORMAT).exists());
+    assert!(!backup_path(&path).exists());
     holder.close().expect("close");
     open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])
         .expect("migrate once alone")
@@ -222,14 +264,14 @@ fn open_removes_a_partial_backup_staging_file() {
         .close()
         .expect("close");
     assert!(!staging.exists());
-    assert!(backup_path(&path, ENGINE_FORMAT).exists());
+    assert!(backup_path(&path).exists());
 }
 
 #[test]
 fn backup_names_are_unique_per_database_file() {
     let directory = tempfile::tempdir().expect("tempdir");
     let names = ["engine.redb", "engine.db"].map(|name| directory.path().join(name));
-    let backups = names.map(|name| backup_path(&name, ENGINE_FORMAT));
+    let backups = names.map(|name| backup_path(&name));
     assert_eq!(backups.len(), 2);
     assert_ne!(backups[0], backups[1]);
 }
@@ -476,7 +518,7 @@ fn a_backup_replace_leaves_an_open_stale_backup_intact() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
     Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
-    let backup = backup_path(&path, ENGINE_FORMAT);
+    let backup = backup_path(&path);
     std::fs::write(&backup, STALE_BACKUP).expect("stale backup");
     let stale = File::open(&backup).expect("hold stale backup");
     open_at(&path, NEXT_FORMAT, &[applied_step, add_marker])

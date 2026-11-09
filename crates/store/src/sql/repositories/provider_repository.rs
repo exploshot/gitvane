@@ -155,20 +155,37 @@ pub(crate) fn stage_supersede(
     )
 }
 
+pub(crate) fn all_for_account(
+    snapshot: &Snapshot,
+    provider_account_id: &RecordId,
+) -> Result<Vec<ProviderRepositoryRecord>> {
+    let mut repositories = Vec::new();
+    for (_, entry) in snapshot.scan_prefix(
+        &PROVIDER_REPOSITORIES_BY_REMOTE_ID,
+        &RecordKey::new().text(provider_account_id.as_str()),
+    )? {
+        repositories.extend(find(snapshot, &entry.value)?);
+    }
+    Ok(repositories)
+}
+
+pub(crate) fn list_active(snapshot: &Snapshot) -> Result<Vec<ProviderRepositoryRecord>> {
+    Ok(snapshot
+        .scan_prefix(&PROVIDER_REPOSITORIES, &RecordKey::new())?
+        .into_iter()
+        .map(|(_, entry)| entry.value)
+        .filter(|history| !history.superseded)
+        .map(|history| history.repository)
+        .collect())
+}
+
 pub(crate) fn list_for_account(
     snapshot: &Snapshot,
     provider_account_id: &RecordId,
 ) -> Result<ProviderRepositoryListing> {
     let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT)
         .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_owned() })?;
-    let entries = snapshot.scan_prefix(
-        &PROVIDER_REPOSITORIES_BY_REMOTE_ID,
-        &RecordKey::new().text(provider_account_id.as_str()),
-    )?;
-    let mut repositories = Vec::with_capacity(entries.len());
-    for (_, entry) in entries {
-        repositories.extend(find(snapshot, &entry.value)?);
-    }
+    let mut repositories = all_for_account(snapshot, provider_account_id)?;
     repositories.sort_by(|left, right| {
         (&left.display_name, &left.id).cmp(&(&right.display_name, &right.id))
     });

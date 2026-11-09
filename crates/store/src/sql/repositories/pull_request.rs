@@ -60,6 +60,7 @@ pub struct HeadReconciliation {
 pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
     pub base_changed: bool,
+    pub head_changed: bool,
     pub previous_repository_id: Option<RecordId>,
 }
 
@@ -79,26 +80,34 @@ impl CacheRevisions {
         writes: &mut WriteSet,
         provider_repository_id: &RecordId,
     ) -> Result<()> {
-        let key = repository_prefix(provider_repository_id);
         let current = match self.staged.get(provider_repository_id) {
             Some(staged) => *staged,
-            None => {
-                snapshot
-                    .get(&PULL_REQUEST_CACHE_REVISIONS, &key)?
-                    .ok_or_else(|| Error::RecordNotFound {
-                        table: PULL_REQUEST_CACHE_REVISION_TABLE,
-                        detail: MISSING_CACHE_REVISION.to_owned(),
-                    })?
-                    .value
-            }
+            None => cache_revision(snapshot, provider_repository_id)?,
         };
         let next = current
             .checked_add(1)
             .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_owned() })?;
-        writes.put(&PULL_REQUEST_CACHE_REVISIONS, &key, &next)?;
+        writes.put(
+            &PULL_REQUEST_CACHE_REVISIONS,
+            &repository_prefix(provider_repository_id),
+            &next,
+        )?;
         self.staged.insert(provider_repository_id.clone(), next);
         Ok(())
     }
+}
+
+pub(crate) fn cache_revision(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<i64> {
+    Ok(snapshot
+        .get(&PULL_REQUEST_CACHE_REVISIONS, &repository_prefix(provider_repository_id))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: PULL_REQUEST_CACHE_REVISION_TABLE,
+            detail: MISSING_CACHE_REVISION.to_owned(),
+        })?
+        .value)
 }
 
 fn stage_store(
@@ -140,6 +149,28 @@ fn indexed(snapshot: &Snapshot, id: &RecordId) -> Result<StoredPullRequest> {
 
 pub(crate) fn find_stored(snapshot: &Snapshot, id: &RecordId) -> Result<Option<StoredPullRequest>> {
     Ok(snapshot.get(&PULL_REQUESTS, &pull_request_key(id))?.map(|record| record.value))
+}
+
+pub(crate) fn find_stored_by_remote_id(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+    remote_pull_request_id: &str,
+) -> Result<Option<StoredPullRequest>> {
+    match owner_of(snapshot, provider_repository_id, remote_pull_request_id)? {
+        Some(owner) => indexed(snapshot, &owner).map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn stored_for_provider_repository(
+    snapshot: &Snapshot,
+    provider_repository_id: &RecordId,
+) -> Result<Vec<StoredPullRequest>> {
+    snapshot
+        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
+        .into_iter()
+        .map(|(_, entry)| indexed(snapshot, &entry.value))
+        .collect()
 }
 
 fn owner_of(
@@ -197,7 +228,7 @@ pub(crate) fn stage_upsert_metadata(
         });
     }
     let previous = find_stored(snapshot, &record.id)?;
-    stage_metadata(snapshot, writes, revisions, record, previous).map(|(change, _)| change)
+    stage_metadata(snapshot, writes, revisions, record, previous, false)
 }
 
 pub(crate) fn stage_page_metadata(
@@ -206,9 +237,9 @@ pub(crate) fn stage_page_metadata(
     revisions: &mut CacheRevisions,
     record: &PullRequestRecord,
     previous: Option<StoredPullRequest>,
-) -> Result<(PullRequestMetadataChange, Option<CommitOid>)> {
+) -> Result<PullRequestMetadataChange> {
     record.validated()?;
-    stage_metadata(snapshot, writes, revisions, record, previous)
+    stage_metadata(snapshot, writes, revisions, record, previous, true)
 }
 
 fn stage_metadata(
@@ -217,7 +248,8 @@ fn stage_metadata(
     revisions: &mut CacheRevisions,
     record: &PullRequestRecord,
     previous: Option<StoredPullRequest>,
-) -> Result<(PullRequestMetadataChange, Option<CommitOid>)> {
+    page_observation: bool,
+) -> Result<PullRequestMetadataChange> {
     let previous = previous.as_ref();
     let labels_json = match &record.labels {
         Some(labels) => Some(crate::sql::records::serialize_labels(labels)?),
@@ -365,6 +397,13 @@ fn stage_metadata(
     let first_review_at =
         record.facts.first_review_at.or(previous.and_then(|row| row.first_review_at));
     let review_rounds = record.facts.review_rounds.or(previous.and_then(|row| row.review_rounds));
+    let facts_refreshed_at = if page_observation {
+        let pending =
+            pending_conflict && conflict_attempt_head_oid.as_ref() != Some(&record.head_oid);
+        (!pending).then_some(record.fetched_at)
+    } else {
+        facts_refreshed_at
+    };
     let next = StoredPullRequest {
         id: record.id.clone(),
         provider_repository_id: record.provider_repository_id.clone(),
@@ -372,8 +411,7 @@ fn stage_metadata(
         number: record.number,
         title: record.title.clone(),
         state: record.state,
-        head_oid: previous
-            .map_or_else(|| record.head_oid.clone(), |stored| stored.head_oid.clone()),
+        head_oid: record.head_oid.clone(),
         fetched_at: record.fetched_at,
         base_oid: record.base_oid.clone(),
         author: record.author.clone(),
@@ -384,7 +422,7 @@ fn stage_metadata(
         ci_status,
         has_conflict,
         conflict_target_oid,
-        conflict_attempt_head_oid: conflict_attempt_head_oid.clone(),
+        conflict_attempt_head_oid,
         conflict_retry_after,
         is_stacked: provider_is_stacked,
         provider_is_stacked,
@@ -407,12 +445,13 @@ fn stage_metadata(
     let change = PullRequestMetadataChange {
         inserted: previous.is_none(),
         base_changed: previous.is_some_and(|stored| stored.base_oid != record.base_oid),
+        head_changed: previous.is_some_and(|stored| stored.head_oid != record.head_oid),
         previous_repository_id: previous.and_then(|stored| {
             (stored.provider_repository_id != record.provider_repository_id)
                 .then(|| stored.provider_repository_id.clone())
         }),
     };
-    Ok((change, conflict_attempt_head_oid))
+    Ok(change)
 }
 
 pub(crate) fn stage_recompute_stack_membership(
@@ -421,12 +460,7 @@ pub(crate) fn stage_recompute_stack_membership(
     revisions: &mut CacheRevisions,
     provider_repository_id: &RecordId,
 ) -> Result<()> {
-    let mut members = Vec::new();
-    for (_, entry) in snapshot
-        .scan_prefix(&PULL_REQUESTS_BY_REPOSITORY, &repository_prefix(provider_repository_id))?
-    {
-        members.push(indexed(snapshot, &entry.value)?);
-    }
+    let members = stored_for_provider_repository(snapshot, provider_repository_id)?;
     let open_heads: HashSet<(&RecordId, &str)> = members
         .iter()
         .filter(|member| member.state == PullRequestState::Open)

@@ -243,6 +243,7 @@ fn phase_name(
         BeforeRotationSlotWrite => "rotation-slot-written",
         BeforeRotationFileSync => "rotation-file-synced",
         BeforeRotationRename => "rotation-rename",
+        AfterRunLeaseCheck => "after-run-lease-check",
     }
 }
 
@@ -278,6 +279,7 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "rotation-slot-written" => BeforeRotationSlotWrite,
         "rotation-file-synced" => BeforeRotationFileSync,
         "rotation-rename" => BeforeRotationRename,
+        "after-run-lease-check" => AfterRunLeaseCheck,
         _ => panic!("unknown phase"),
     }
 }

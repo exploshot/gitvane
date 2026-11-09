@@ -1562,3 +1562,64 @@ async fn idle_runtime_admission_does_not_block_a_second_runtime_mutation() {
     assert!(ignore.contains(IGNORED_SECOND));
     assert!(ignore.contains(IGNORED_THIRD));
 }
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn run_lease_taken_between_check_and_acquire_is_refused() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck;
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    let plain_gate = LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+    );
+    let mut earlier_run = plain_gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .unwrap();
+    earlier_run.release_checkout_coordination().unwrap();
+    earlier_run.release().unwrap();
+    let (reached, wait) = std::sync::mpsc::channel();
+    let (resume, continue_acquire) = std::sync::mpsc::channel();
+    let hooked_gate = Arc::new(
+        LeaseMutationAdmission::new(
+            scope.clone(),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).unwrap()),
+        )
+        .with_test_hook(Arc::new(PauseAcquisition {
+            phase: AfterRunLeaseCheck,
+            reached,
+            resume: std::sync::Mutex::new(continue_acquire),
+        })),
+    );
+    let mutation_admission = Arc::clone(&admission);
+    let mutating = std::thread::spawn(move || {
+        hooked_gate.acquire_for_operation(mutation_admission, &MutationOperation::PruneWorktrees {})
+    });
+    wait.recv_timeout(Duration::from_secs(4)).unwrap();
+    let racing_run = plain_gate.acquire_run_lease(
+        Arc::clone(&admission),
+        REQUESTER_OWNER,
+        INCUMBENT_TASK,
+        &run_path,
+    );
+    resume.send(()).unwrap();
+    let mutation = mutating.join().unwrap();
+    assert!(
+        racing_run.is_err(),
+        "a run lease was granted after the live-run check and before the repository lease"
+    );
+    drop(mutation.unwrap());
+}

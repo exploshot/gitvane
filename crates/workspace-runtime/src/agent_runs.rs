@@ -6540,7 +6540,7 @@ impl RunServices {
         self.paused_proofs.lock().await.remove(&run_id);
         self.start_queue_worker();
         self.queue_notify.notify_one();
-        self.drain_queue_locked(Some(run_id)).await?;
+        Box::pin(self.drain_queue_locked(Some(run_id))).await?;
         Ok(self.store.get_agent_run(run_id).await?.run)
     }
 

@@ -1440,11 +1440,10 @@ impl SqlStore {
         output: TransitionOutputPolicy,
     ) -> Result<AgentRun> {
         let staged_next = next.clone();
-        let (run, current) = self
-            .commit_runs(payload, move |snapshot, writes| {
-                stage_transition(snapshot, writes, run_id, revision, &next, &step, output)
-            })
-            .await?;
+        let (run, current) = Box::pin(self.commit_runs(payload, move |snapshot, writes| {
+            stage_transition(snapshot, writes, run_id, revision, &next, &step, output)
+        }))
+        .await?;
         self.sync_bus_session(&current, &staged_next)?;
         if retires_bus_recipients(&current, &staged_next) {
             self.notify_bus_receipt_changes()?;

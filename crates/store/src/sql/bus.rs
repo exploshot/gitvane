@@ -815,8 +815,7 @@ fn clock_transaction<T>(
             Ok(value) => Ok((tx.finish()?, Ok(value))),
             Err(error) => Ok((Tx::clock_only(snapshot, advanced).finish()?, Err(error))),
         }
-    })?;
-    outcome
+    })?
 }
 
 pub(crate) fn register_gui_human(durable: &DurableEngine, now_ms: i64) -> Result<String> {

@@ -7,7 +7,9 @@ mod installed_guest_image;
 mod merge_recovery;
 #[path = "process/profile_writers.rs"]
 mod profile_writers;
+use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use futures_util::{SinkExt, StreamExt};
 use gitvane_cli::{
     Cli, commands,
     reply::{Failure, Reply},
@@ -23,14 +25,14 @@ use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
-use std::io::{BufReader, Read};
-use std::os::unix::fs::symlink;
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
 use workspace_runtime::agent_run_remote::AgentRunOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 

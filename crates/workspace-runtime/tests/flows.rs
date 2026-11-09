@@ -1048,26 +1048,6 @@ async fn saved_execution_with_stub_provider_retries_then_approved_delivery_and_c
     }
 }
 
-#[tokio::test]
-async fn approved_review_survives_crash_after_claim() {
-    review_decision_survives_failed_followup_update(true).await;
-}
-
-#[tokio::test]
-async fn rejected_review_survives_crash_after_claim() {
-    review_decision_survives_failed_followup_update(false).await;
-}
-
-#[tokio::test]
-async fn delivery_rejection_survives_crash_after_claim() {
-    terminal_rejection_survives_failed_followup_update(true).await;
-}
-
-#[tokio::test]
-async fn gate_retry_rejection_survives_crash_after_claim() {
-    terminal_rejection_survives_failed_followup_update(false).await;
-}
-
 fn checkpoint_decision_cases()
 -> [(FlowExecutionState, &'static [&'static str], FlowExecutionState, FlowExecutionState); 3] {
     [

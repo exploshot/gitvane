@@ -4,8 +4,8 @@ use std::time::Duration;
 use gitvane_core::provider_adapter::account_registration;
 use providers::contract::auth::ApiToken;
 use providers::contract::identity;
-use providers::transport::{HttpResponse, ResponseFuture};
-use reqwest::StatusCode;
+use providers::transport::{HttpResponse, ResponseFuture, origin::InstanceOrigin};
+use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::json;
 
 use super::*;

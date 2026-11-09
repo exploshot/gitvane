@@ -309,20 +309,6 @@ fn gitlab_merge_request(merge_status: &str, detailed_status: &str, has_conflicts
     })
 }
 
-struct UnusedTransport;
-
-impl HttpTransport for UnusedTransport {
-    fn send(&self, _: reqwest::Request) -> ResponseFuture<'_> {
-        Box::pin(async {
-            Ok(HttpResponse {
-                status: reqwest::StatusCode::OK,
-                headers: reqwest::header::HeaderMap::new(),
-                body: Vec::new(),
-            })
-        })
-    }
-}
-
 struct BlockingTransport {
     requests: AtomicUsize,
     entered: tokio::sync::Notify,

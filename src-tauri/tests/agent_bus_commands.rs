@@ -13,6 +13,7 @@ use store::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusMessage, StoredBusPrincipal,
     StoredBusThread,
 };
+use tauri::Manager;
 use tauri::ipc::Channel;
 use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
@@ -338,7 +339,6 @@ async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
     let principal_id = BusPrincipalId(run_id.to_hex());
     let seed = BusFixture::open(directory.path()).expect("bus fixture");
     seed_engine_run(
-        directory.path(),
         &seed,
         run_id,
         foreign_repository_id.to_str().expect("UTF-8 common directory"),

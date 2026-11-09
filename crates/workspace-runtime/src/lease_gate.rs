@@ -408,6 +408,24 @@ impl MutationAdmission for LeaseMutationAdmission {
         self.acquire_repository(admission, RepositoryReservation::Shared)
     }
 }
+const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
+const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
+
+fn run_worktree_paths(common: &Path) -> Result<Vec<String>, Error> {
+    let mut runs = Vec::new();
+    for entry in std::fs::read_dir(common).map_err(|_| Error::RepositoryLeaseStateUnavailable)? {
+        let entry = entry.map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let name = entry.file_name();
+        let run = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RUN_LOCK_FILE_PREFIX))
+            .and_then(|name| name.strip_suffix(RUN_LOCK_FILE_SUFFIX));
+        if let Some(run) = run {
+            runs.push(run.to_owned());
+        }
+    }
+    Ok(runs)
+}
 fn reservation_target(
     admission: &RepositoryAdmission,
     operation: &MutationOperation,
@@ -535,19 +553,71 @@ impl LeaseMutationAdmission {
         Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
     }
 
+    fn refuse_live_run_leases(
+        &self,
+        admission: &Arc<RepositoryAdmission>,
+        root: &RepositoryLocalLeaseBackend,
+        reservation: RepositoryReservation<'_>,
+    ) -> Result<(), Error> {
+        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let candidates = match reservation {
+            RepositoryReservation::Shared | RepositoryReservation::Cleanup(_) => Vec::new(),
+            RepositoryReservation::Targeted(path) => path
+                .strip_prefix(&run_directory)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|run| run_directory.join(run))
+                .into_iter()
+                .collect(),
+            RepositoryReservation::Exclusive => run_worktree_paths(admission.common())?
+                .into_iter()
+                .map(|run| run_directory.join(run))
+                .collect(),
+        };
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let barrier =
+            root.acquisition_barrier().map_err(|error| map_lease_error(admission, error))?;
+        let mut occupant = None;
+        for candidate in &candidates {
+            let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+                Arc::clone(&self.scope),
+                Arc::clone(admission),
+                candidate,
+            )?;
+            occupant = backend
+                .live_record_with_barrier(&barrier)
+                .map_err(|error| map_lease_error(admission, error))?;
+            if occupant.is_some() {
+                break;
+            }
+        }
+        barrier.release().map_err(|error| map_lease_error(admission, error))?;
+        match occupant {
+            Some(record) => Err(Error::WorktreeOccupiedByAgent {
+                worktree_path: record.worktree_path().display().to_string(),
+                owner: record.holder().owner().to_owned(),
+                task_id: record.holder().task_id().to_owned(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     fn acquire_repository(
         &self,
         admission: Arc<RepositoryAdmission>,
-        reservation: RepositoryReservation<'_>,
+        reservation_mode: RepositoryReservation<'_>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
         let reservation = self
             .leases
-            .reserve_repository_with(&worktree, reservation)
+            .reserve_repository_with(&worktree, reservation_mode)
             .map_err(|error| map_lease_error(&admission, error))?;
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        self.refuse_live_run_leases(&admission, &backend, reservation_mode)?;
         #[cfg(feature = "lease-test-support")]
         let backend = match &self.hook {
             Some(hook) => backend.with_test_hook(Arc::clone(hook)),

@@ -2,10 +2,7 @@ use shared_types::{
     RepositoryCommandOptions, RepositorySettings, repository_insights::HistorySizeReport,
 };
 
-use super::{
-    keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix},
-    metrics::MetricsSnapshot,
-};
+use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{lease_ledger::LeaseLedger, provider_profiles::StoredProviderProfile};
 
 pub const COMMIT_COUNTER: Keyspace<()> =
@@ -13,9 +10,6 @@ pub const COMMIT_COUNTER: Keyspace<()> =
 
 pub const FORMAT_VERSION: Keyspace<u32> =
     Keyspace::new("engine.format_version", &[0x00, 0x02], 1, DurabilityClass::Synced);
-
-pub const ENGINE_METRICS: Keyspace<MetricsSnapshot> =
-    Keyspace::new("engine.metrics", &[0x00, 0x03], 1, DurabilityClass::Relaxed);
 
 pub const AGENT_LOG: Keyspace<String> =
     Keyspace::new("durable.agent_log", &[0x3D, 0x01], 1, DurabilityClass::Synced);
@@ -65,7 +59,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     let mut keyspaces = vec![
         COMMIT_COUNTER.descriptor(),
         FORMAT_VERSION.descriptor(),
-        ENGINE_METRICS.descriptor(),
         LEASE_LEDGER.descriptor(),
         HISTORY_SIZE_REPORT.descriptor(),
         AGENT_LOG.descriptor(),
@@ -86,7 +79,6 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
 pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     COMMIT_COUNTER.prefix(),
     FORMAT_VERSION.prefix(),
-    ENGINE_METRICS.prefix(),
     LEASE_LEDGER.prefix(),
     HISTORY_SIZE_REPORT.prefix(),
     AGENT_LOG.prefix(),

@@ -14,10 +14,8 @@ use tokio::sync::watch;
 use super::{
     keyspace::{DurabilityClass, RecordVersion},
     metrics::EngineMetrics,
-    table::{
-        ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, remove_metrics, write_commit_counter,
-        write_metrics,
-    },
+    peer_metrics::PeerDirectory,
+    table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, write_commit_counter},
     write_set::WriteSet,
 };
 use crate::error::store_err;
@@ -65,10 +63,11 @@ pub(super) fn spawn(
     published: watch::Sender<RecordVersion>,
     limits: CommitLimits,
     metrics: Arc<EngineMetrics>,
-) -> Result<JoinHandle<()>, Error> {
+    peers: Option<PeerDirectory>,
+) -> Result<JoinHandle<Result<(), Error>>, Error> {
     thread::Builder::new()
         .name(COMMITTER_THREAD.to_owned())
-        .spawn(move || run(&database, &inbox, &published, limits, &metrics))
+        .spawn(move || run(&database, &inbox, &published, limits, &metrics, peers.as_ref()))
         .map_err(store_err("spawn_committer", ENGINE_SUBJECT))
 }
 
@@ -78,28 +77,19 @@ fn run(
     published: &watch::Sender<RecordVersion>,
     limits: CommitLimits,
     metrics: &EngineMetrics,
-) {
+    peers: Option<&PeerDirectory>,
+) -> Result<(), Error> {
+    let mut peer_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
         let batch = collect_batch(first, inbox, limits);
         batch.iter().for_each(|_| metrics.dequeued());
         let outcome = apply_batch(database, &batch, metrics);
         deliver(batch, outcome, published, metrics);
+        if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
+            peer_outcome = peer_outcome.and(peers.publish(&metrics.snapshot()));
+        }
     }
-    match retire_metrics(database) {
-        Ok(()) => {}
-        Err(_stale_record_remains) => {}
-    }
-}
-
-fn retire_metrics(database: &Database) -> Result<(), Error> {
-    let transaction = begin_immediate(database)?;
-    {
-        let mut table = transaction
-            .open_table(ENGINE_RECORDS)
-            .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        remove_metrics(&mut table)?;
-    }
-    transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))
+    peer_outcome.and(peers.map_or(Ok(()), PeerDirectory::retire))
 }
 
 fn collect_batch(
@@ -153,9 +143,6 @@ fn apply_batch(
             .map(|write| write.set.apply(&mut table, sequence))
             .collect::<Result<Vec<_>, Error>>()?;
         write_commit_counter(&mut table, sequence)?;
-        if metrics.publish_due() {
-            write_metrics(&mut table, &metrics.snapshot(), sequence)?;
-        }
         (sequence, outcomes)
     };
     transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))?;

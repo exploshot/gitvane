@@ -5,6 +5,7 @@ mod format;
 mod inspect;
 mod keyspace;
 mod metrics;
+mod peer_metrics;
 mod registry;
 mod retention;
 mod snapshot;
@@ -39,10 +40,10 @@ pub use self::{
         RecordKey, RecordVersion, prefix_collisions,
     },
     metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
+    peer_metrics::PeerDirectory,
     registry::{
-        AGENT_LOG, COMMIT_COUNTER, ENGINE_METRICS, FORMAT_VERSION, HISTORY_SIZE_REPORT,
-        LEASE_LEDGER, PROVIDER_PROFILES, REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS,
-        REPOSITORY_SETTINGS,
+        AGENT_LOG, COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
+        PROVIDER_PROFILES, REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS,
     },
     retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,
@@ -63,9 +64,10 @@ use crate::error::{store_err, store_failure};
 pub struct Engine {
     database: Arc<Database>,
     queue: mpsc::Sender<QueuedWrite>,
-    committer: JoinHandle<()>,
+    committer: JoinHandle<Result<(), Error>>,
     published: watch::Receiver<RecordVersion>,
     metrics: Arc<EngineMetrics>,
+    peers: Option<PeerDirectory>,
 }
 
 impl Engine {
@@ -86,7 +88,7 @@ impl Engine {
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;
         }
-        Self::start(database, limits, target_format)
+        Self::start(database, limits, target_format, Some(PeerDirectory::beside(path)))
     }
 
     pub fn open_on_backend(
@@ -97,7 +99,7 @@ impl Engine {
         let database = Database::builder()
             .create_with_backend(backend)
             .map_err(store_err("open", ENGINE_SUBJECT))?;
-        Self::start(database, limits, ENGINE_FORMAT)
+        Self::start(database, limits, ENGINE_FORMAT, None)
     }
 
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
@@ -108,7 +110,12 @@ impl Engine {
         transfer::export(&self.database, destination)
     }
 
-    fn start(database: Database, limits: CommitLimits, format: u32) -> Result<Self, Error> {
+    fn start(
+        database: Database,
+        limits: CommitLimits,
+        format: u32,
+        peers: Option<PeerDirectory>,
+    ) -> Result<Self, Error> {
         guard_format(&database, format)?;
         let database = Arc::new(database);
         let counter = initialise(&database, format)?;
@@ -121,8 +128,9 @@ impl Engine {
             published_sender,
             limits,
             Arc::clone(&metrics),
+            peers.clone(),
         )?;
-        Ok(Self { database, queue, committer, published, metrics })
+        Ok(Self { database, queue, committer, published, metrics, peers })
     }
 
     pub fn submit(&self, set: WriteSet) -> Result<PendingCommit, Error> {
@@ -142,16 +150,7 @@ impl Engine {
     }
 
     pub fn peer_metrics(&self) -> Result<Vec<PeerMetrics>, Error> {
-        self.snapshot()?
-            .scan_prefix(&ENGINE_METRICS, &RecordKey::new())?
-            .into_iter()
-            .map(|(key, record)| {
-                let process_id = <[u8; size_of::<u32>()]>::try_from(key.as_bytes())
-                    .map(u32::from_be_bytes)
-                    .map_err(store_err("decode_metrics_key", ENGINE_METRICS.name()))?;
-                Ok(PeerMetrics { process_id, metrics: record.value })
-            })
-            .collect()
+        self.peers.as_ref().map_or_else(|| Ok(Vec::new()), PeerDirectory::read)
     }
 
     pub fn inspect(
@@ -183,7 +182,7 @@ impl Engine {
         drop(queue);
         committer
             .join()
-            .map_err(|_panic| store_failure("close", ENGINE_SUBJECT, "committer thread panicked"))
+            .map_err(|_panic| store_failure("close", ENGINE_SUBJECT, "committer thread panicked"))?
     }
 }
 

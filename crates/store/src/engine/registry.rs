@@ -30,9 +30,10 @@ use crate::{
     provider_profiles::StoredProviderProfile,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
-        ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestReviewer, RecordId,
-        RepositoryProviderLinkRecord, RepositoryRecord, StackImportRecord, StackOperationRecord,
-        StackRecord, StoredPullRequest, StoredPullRequestSyncState, WorktreeRecord,
+        ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestInboxState,
+        PullRequestReviewer, RecordId, RepositoryProviderLinkRecord, RepositoryRecord,
+        StackImportRecord, StackOperationRecord, StackRecord, StoredPullRequest,
+        StoredPullRequestInboxEntry, StoredPullRequestSyncState, WorktreeRecord,
         conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
         flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
@@ -578,6 +579,12 @@ pub const PULL_REQUEST_CACHE_REVISIONS: Keyspace<i64> = Keyspace::new(
 pub const PULL_REQUEST_SYNC_STATES: Keyspace<StoredPullRequestSyncState> =
     Keyspace::new("durable.pull_request_sync_states", &[0x70, 0x15], 1, DurabilityClass::Synced);
 
+pub const PULL_REQUEST_INBOX_ENTRIES: Keyspace<StoredPullRequestInboxEntry> =
+    Keyspace::new("durable.pull_request_inbox_entries", &[0x70, 0x16], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_INBOX_STATES: Keyspace<PullRequestInboxState> =
+    Keyspace::new("durable.pull_request_inbox_states", &[0x70, 0x17], 1, DurabilityClass::Synced);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -732,6 +739,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_REVIEWERS.descriptor(),
         PULL_REQUEST_CACHE_REVISIONS.descriptor(),
         PULL_REQUEST_SYNC_STATES.descriptor(),
+        PULL_REQUEST_INBOX_ENTRIES.descriptor(),
+        PULL_REQUEST_INBOX_STATES.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -889,6 +898,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PULL_REQUEST_REVIEWERS.prefix(),
     PULL_REQUEST_CACHE_REVISIONS.prefix(),
     PULL_REQUEST_SYNC_STATES.prefix(),
+    PULL_REQUEST_INBOX_ENTRIES.prefix(),
+    PULL_REQUEST_INBOX_STATES.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

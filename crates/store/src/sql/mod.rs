@@ -77,7 +77,7 @@ pub use conditional_validators::{
 };
 pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
 pub use database_identity::DATABASE_REPLACED;
-pub use db_models::{StoredPullRequest, StoredPullRequestSyncState};
+pub use db_models::{StoredPullRequest, StoredPullRequestInboxEntry, StoredPullRequestSyncState};
 pub use error::REJECTED_VALUE_PREFIX_CHARS;
 pub use filter::{
     SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,

@@ -1,5 +1,5 @@
 use diesel::prelude::*;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
@@ -8,63 +8,11 @@ use crate::sql::records::{
     DraftCommentRecord, PullRequestRecord, ReviewDraftRecord, StoredDraftComment,
     deserialize_labels, serialize_labels,
 };
-use crate::sql::schema::{
-    draft_comment, pull_request_inbox_entry, pull_request_inbox_state, review_draft, saved_pr_view,
-};
+use crate::sql::schema::{draft_comment, review_draft, saved_pr_view};
 use crate::sql::types::{
-    AnchorState, CommitOid, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
-    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, RecordId,
+    AnchorState, CommitOid, DiffSide, PullRequestReviewDecision, PullRequestState, RecordId,
     RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
 };
-
-const MISSING_FAILURE_CAUSE: &str =
-    "provider sync failure row is missing its failure cause columns";
-const INVALID_FAILURE_RESET_AT: &str = "provider sync rate limit reset is not a unix timestamp";
-const INVALID_FAILURE_STATUS: &str = "provider sync failure status is outside the supported range";
-
-pub(crate) fn failure_columns(
-    failure: &Option<PullRequestSyncFailure>,
-) -> (Option<String>, Option<i32>, Option<String>) {
-    match failure {
-        Some(PullRequestSyncFailure::Provider(cause)) => (
-            Some(cause.code().to_owned()),
-            cause.status_code().map(i32::from),
-            Some(cause.message().to_owned()),
-        ),
-        Some(PullRequestSyncFailure::RateLimited { reset_at: Some(reset_at) }) => {
-            (None, None, Some(reset_at.to_string()))
-        }
-        _ => (None, None, None),
-    }
-}
-
-pub(crate) fn failure_from_columns(
-    failure: Option<PullRequestSyncFailure>,
-    code: Option<String>,
-    status: Option<i32>,
-    message: Option<String>,
-) -> Result<Option<PullRequestSyncFailure>> {
-    match (failure, code, message) {
-        (Some(PullRequestSyncFailure::Provider(_)), Some(code), Some(message)) => {
-            let status_code = status
-                .map(u16::try_from)
-                .transpose()
-                .map_err(|_| Error::Validation { reason: INVALID_FAILURE_STATUS.to_string() })?;
-            Ok(Some(PullRequestSyncFailure::provider(&code, status_code, &message)))
-        }
-        (Some(PullRequestSyncFailure::Provider(_)), _, _) => {
-            Err(Error::Validation { reason: MISSING_FAILURE_CAUSE.to_string() })
-        }
-        (Some(PullRequestSyncFailure::RateLimited { .. }), _, Some(reset_at)) => {
-            let reset_at = reset_at
-                .parse::<i64>()
-                .map_err(|_| Error::Validation { reason: INVALID_FAILURE_RESET_AT.to_string() })?;
-            Ok(Some(PullRequestSyncFailure::RateLimited { reset_at: Some(reset_at) }))
-        }
-        (Some(other), _, _) => Ok(Some(other)),
-        (None, _, _) => Ok(None),
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredPullRequest {
@@ -150,31 +98,10 @@ pub(crate) struct DbSavedPrView {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = pull_request_inbox_entry)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewPullRequestInboxEntry {
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) bucket: PullRequestInboxBucket,
-    pub(crate) pull_request_id: RecordId,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredPullRequestInboxEntry {
     pub(crate) is_draft: bool,
     pub(crate) sweep_generation: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Insertable)]
-#[diesel(table_name = pull_request_inbox_state)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbPullRequestInboxState {
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) bucket: PullRequestInboxBucket,
-    pub(crate) sweep_generation: i64,
-    pub(crate) status: PullRequestInboxStatus,
-    pub(crate) failure: Option<PullRequestSyncFailure>,
-    pub(crate) last_attempt_at: i64,
-    pub(crate) last_complete_at: Option<i64>,
-    pub(crate) failure_code: Option<String>,
-    pub(crate) failure_status: Option<i32>,
-    pub(crate) failure_message: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

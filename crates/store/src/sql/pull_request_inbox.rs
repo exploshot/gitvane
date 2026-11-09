@@ -127,7 +127,7 @@ pub enum PullRequestInboxSweepOutcome {
     Failed(PullRequestSyncFailure),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestInboxState {
     pub provider_account_id: RecordId,
     pub bucket: PullRequestInboxBucket,

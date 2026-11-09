@@ -11,6 +11,8 @@ pub const REFRESH_ACTION_SELECTOR: &str = "refresh-repositories";
 pub const OPEN_REPOSITORY_ACTION_ID: &str = "open-repository";
 pub const OPEN_REPOSITORY_ACTION_SELECTOR: &str = "open-repository";
 pub const TOAST_ACTION_ID: &str = "toast-action";
+pub const MESSAGE_ACTION_ID: &str = "message-action";
+const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
@@ -21,6 +23,7 @@ pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
 pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
+pub const ATTENTION_CLEAR_SELECTOR: &str = "attention-clear";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
 pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
@@ -143,6 +146,10 @@ pub fn message_count_selector(id: u64) -> String {
     format!("{MESSAGE_COUNT_PREFIX}{id}")
 }
 
+pub fn message_action_selector(id: u64) -> String {
+    format!("{MESSAGE_ACTION_SELECTOR_PREFIX}{id}")
+}
+
 pub fn toast_action_selector(id: u64) -> String {
     format!("{TOAST_ACTION_SELECTOR_PREFIX}{id}")
 }
@@ -168,6 +175,12 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
 pub const PR_CARD_SELECTOR: &str = "pull-request-card";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_SYNC_ACTION_SELECTOR: &str = "pull-request-sync";
+const CONSENT_DETAIL_PREFIX: &str = "consent-detail-";
+
+pub fn consent_detail_selector(label: &str) -> String {
+    format!("{CONSENT_DETAIL_PREFIX}{label}")
+}
+
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
 pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";

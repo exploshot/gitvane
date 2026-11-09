@@ -90,6 +90,7 @@ fn message(id: u64, severity: MessageSeverity, summary: &str, age_seconds: u64) 
         summary: summary.to_owned().into(),
         detail: None,
         key: None,
+        action: None,
     }
 }
 

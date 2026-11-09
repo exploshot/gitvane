@@ -6,7 +6,8 @@ use crate::atoms::ClickHandler;
 use crate::atoms::{IconName, muted_text, panel, text_action};
 use crate::copy;
 use crate::element_ids::{
-    ATTENTION_FOOTER_ID, ATTENTION_FOOTER_SELECTOR, ATTENTION_PANEL_SELECTOR,
+    ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_ID, ATTENTION_FOOTER_SELECTOR,
+    ATTENTION_PANEL_SELECTOR,
 };
 use crate::model::{AttentionGroupView, AttentionState, AttentionView};
 use crate::molecules::{attention_row, panel_header};
@@ -65,7 +66,9 @@ pub fn attention_panel(
     let body = match state {
         AttentionState::Empty => div().child(muted_text(copy::ATTENTION_EMPTY)),
         AttentionState::Checking => div().child(muted_text(copy::ATTENTION_CHECKING)),
-        AttentionState::Clear => div().child(muted_text(copy::ATTENTION_CLEAR)),
+        AttentionState::Clear => div()
+            .debug_selector(|| ATTENTION_CLEAR_SELECTOR.to_string())
+            .child(muted_text(copy::ATTENTION_CLEAR)),
         AttentionState::Groups => div()
             .flex()
             .flex_col()

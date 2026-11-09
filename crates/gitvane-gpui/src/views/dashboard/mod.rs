@@ -18,7 +18,7 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use tokio::runtime::Handle;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource};
+use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
 use workspace_runtime::dashboard_actions::{
     AttentionActionKind, RecentAction, is_current, recent_actions,
 };
@@ -55,6 +55,7 @@ pub struct DashboardView {
     reopening: HashSet<String>,
     menu_open: Option<String>,
     reported_failure: Option<String>,
+    reported_restores: HashSet<String>,
     pull_requests: Option<Entity<PullRequestPanel>>,
     remote: Option<Arc<RemoteRuntime>>,
     consent: Option<Entity<ConsentDialog>>,
@@ -94,6 +95,7 @@ impl DashboardView {
             reopening: HashSet::new(),
             menu_open: None,
             reported_failure: None,
+            reported_restores: HashSet::new(),
             pull_requests: None,
             remote: None,
             consent: None,
@@ -162,9 +164,34 @@ impl DashboardView {
             }
             self.reported_failure = model.recent_failure.clone();
         }
+        self.report_restore_failures(cx);
         self.model = model;
         self.drop_stale_menu();
         cx.notify();
+    }
+
+    fn report_restore_failures(&mut self, cx: &mut Context<Self>) {
+        let failed: Vec<(String, String)> = self
+            .snapshot
+            .rows
+            .iter()
+            .filter_map(|row| match row.state.unavailable_reason() {
+                Some(UnavailableReason::RestoreFailed(failure)) => {
+                    Some((row.path().to_owned(), format!("{}: {}", row.path(), failure.detail)))
+                }
+                Some(UnavailableReason::RestoreTimedOut) => Some((
+                    row.path().to_owned(),
+                    format!("{}: {}", row.path(), copy::RESTORE_TIMED_OUT),
+                )),
+                _ => None,
+            })
+            .collect();
+        for (path, detail) in &failed {
+            if !self.reported_restores.contains(path) {
+                self.report(copy::RESTORE_REPORTED, Some(detail.clone()), cx);
+            }
+        }
+        self.reported_restores = failed.into_iter().map(|(path, _)| path).collect();
     }
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {

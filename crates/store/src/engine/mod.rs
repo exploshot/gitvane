@@ -31,7 +31,7 @@ pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
-    format::{ENGINE_FORMAT, MigrationStep, backup_path, backup_staging_path},
+    format::{ENGINE_FORMAT, MigrationBackup, MigrationStep, backup_path, backup_staging_path},
     inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
         DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,
@@ -122,7 +122,11 @@ pub struct Engine {
 
 impl Engine {
     pub fn open(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
-        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS)
+        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Retain)
+    }
+
+    pub fn open_rebuildable(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
+        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS, MigrationBackup::Skip)
     }
 
     #[cfg(feature = "test-support")]
@@ -131,8 +135,9 @@ impl Engine {
         limits: CommitLimits,
         target_format: u32,
         steps: &[MigrationStep],
+        backup: MigrationBackup,
     ) -> Result<Self, Error> {
-        Self::open_with(path, limits, target_format, steps)
+        Self::open_with(path, limits, target_format, steps, backup)
     }
 
     #[cfg(feature = "test-support")]
@@ -152,6 +157,7 @@ impl Engine {
         limits: CommitLimits,
         target_format: u32,
         steps: &[MigrationStep],
+        backup: MigrationBackup,
     ) -> Result<Self, Error> {
         validate(limits)?;
         refuse_network_filesystem(path)?;
@@ -159,7 +165,7 @@ impl Engine {
         let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
         transfer::sweep_staging(&backup_staging_path(path))?;
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
-            database = migrate(path, database, target_format, steps)?;
+            database = migrate(path, database, target_format, steps, backup)?;
         }
         Self::start(database, limits, target_format, Some(path))
     }

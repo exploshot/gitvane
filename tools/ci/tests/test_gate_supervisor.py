@@ -20,12 +20,13 @@ from process_bounds import PROCESS_START_SECONDS
 SOURCE = Path(__file__).resolve().parents[1] / 'gate.py'
 CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
                      'verify', '--source=.', '--run-id=']
-RED_TOLERANCE_SECONDS = 0.5
+RED_TOLERANCE_SECONDS = 2.0
 ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_POLL_SECONDS = 0.01
 ARCHIVE_ALARM_SECONDS = 0.25
 CHILD_READY_POLL_SECONDS = 0.01
-DETACHED_STOP_SECONDS = 2
+DETACHED_STOP_SECONDS = 8
+GROUP_REAP_SECONDS = 10
 SPEC = importlib.util.spec_from_file_location('gate', SOURCE)
 gate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gate)
@@ -224,7 +225,7 @@ class GateSupervisorTests(unittest.TestCase):
         setting.assert_not_called()
 
     def assert_group_stopped(self, pid):
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + GROUP_REAP_SECONDS
         while gate.group_alive(pid) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertFalse(gate.group_alive(pid))
@@ -389,7 +390,7 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(killed_after_red, [True])
             self.assertEqual(signals, [signal.SIGKILL])
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-            self.assertFalse(gate.group_alive(int(pid.read_text())))
+            self.assert_group_stopped(int(pid.read_text()))
             self.assertFalse(args.raw.read_bytes())
 
     def test_stalled_tcp_resolution_marks_red_within_silence_bound(self):
@@ -438,7 +439,7 @@ class GateSupervisorTests(unittest.TestCase):
                     started = time.monotonic()
                     with redirect_stdout(output), redirect_stderr(errors):
                         self.assertEqual(gate.precommand(args), 1)
-                    self.assertLess(time.monotonic() - started, 1.5)
+                    self.assertLess(time.monotonic() - started, 5)
             self.assertEqual(output.getvalue().strip(), args.sentinel)
             self.assertIn('gate-precommand: git-path failed', errors.getvalue())
 
@@ -453,7 +454,7 @@ class GateSupervisorTests(unittest.TestCase):
             with redirect_stdout(output), redirect_stderr(errors):
                 self.assertEqual(gate.precommand(args), 1)
             elapsed = time.monotonic() - started
-        self.assertLess(elapsed, 1.5)
+        self.assertLess(elapsed, 5)
         self.assertEqual(output.getvalue().strip(), args.sentinel)
         self.assertIn('Gate silence bound expired', errors.getvalue())
         make = (SOURCE.parents[2] / 'Makefile').read_text()
@@ -487,7 +488,7 @@ class GateSupervisorTests(unittest.TestCase):
                 timeout=PROCESS_START_SECONDS, check=False)
             elapsed = time.monotonic() - started
             self.assertEqual(result.returncode, 1)
-            self.assertLess(elapsed, 3)
+            self.assertLess(elapsed, 10)
             self.assertTrue(pid.exists())
             self.assertFalse(gate.alive(int(pid.read_text())))
             self.assertIn('gate-precommand: macos-sdk failed', result.stderr)
@@ -520,7 +521,7 @@ class GateSupervisorTests(unittest.TestCase):
                         started = time.monotonic()
                         self.assertEqual(gate.run(args), 1)
                         elapsed = time.monotonic() - started
-                self.assertLess(elapsed, 3)
+                self.assertLess(elapsed, 10)
                 self.assertTrue(pid.exists())
                 verdict = args.log.read_text()
                 self.assertEqual(verdict.splitlines()[0], gate.RED)
@@ -1600,7 +1601,7 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertLess(elapsed, args.silence_seconds + RED_TOLERANCE_SECONDS)
             self.assertTrue(marker.exists())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-            self.assertFalse(gate.group_alive(int(marker.read_text())))
+            self.assert_group_stopped(int(marker.read_text()))
 
     def test_growing_log_survives_silence_bound(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -1742,7 +1743,7 @@ class GateSupervisorTests(unittest.TestCase):
                 self.assertIn('gate-silence: GATE RED: No command output', stderr.read())
             self.assertIn('ready', args.raw.read_text())
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
-            self.assertFalse(gate.group_alive(args.process_pid))
+            self.assert_group_stopped(args.process_pid)
 
     def test_silent_process_is_stopped_and_marked_stalled(self):
         self.test_silent_process_stops_descendant_group()

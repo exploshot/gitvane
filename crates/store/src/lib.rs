@@ -62,6 +62,7 @@ mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
 mod job_sequence_ledger;
+mod mcp_approvals;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod pr_inbox_filters;
@@ -124,6 +125,11 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use mcp_approvals::{
+    get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
+    revoke_tool_approval, set_server_activation, set_tool_approval_policy_digest,
+    set_tool_approval_scope,
+};
 pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
@@ -138,10 +144,6 @@ pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
-};
-pub use sql::agent_tooling::{
-    get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
-    revoke_tool_approval, set_tool_approval_policy_digest, set_tool_approval_scope,
 };
 pub use sql::conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
@@ -262,7 +264,6 @@ pub use sql::agent_runs::{
 };
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
-    set_server_activation,
 };
 pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};

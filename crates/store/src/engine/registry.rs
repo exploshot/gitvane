@@ -1,6 +1,8 @@
+use shared_types::agent_tooling::ToolApprovalScope;
 use shared_types::{RepositoryCommandOptions, RepositorySettings};
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
+use crate::mcp_approvals::{StoredMcpServerActivation, StoredToolApproval};
 use crate::pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter};
 use crate::preview::{
     StoredPreviewMappingEntry, StoredPreviewSession, StoredPreviewSettings, StoredPreviewVm,
@@ -103,6 +105,24 @@ pub const MULTIPLAN_REPOSITORY_PRS: Keyspace<(String, String)> =
 pub const MULTIPLAN_ENTITY_OWNERS: Keyspace<String> =
     Keyspace::new("durable.multiplan_entity_owners", &[0x39, 0x03], 1, DurabilityClass::Synced);
 
+pub const MCP_APPROVAL_SCOPE: Keyspace<ToolApprovalScope> =
+    Keyspace::new("durable.mcp_approval_scope", &[0x3A, 0x01], 1, DurabilityClass::Synced);
+
+pub const MCP_APPROVAL_POLICY_DIGESTS: Keyspace<String> =
+    Keyspace::new("durable.mcp_approval_policy_digests", &[0x3A, 0x02], 1, DurabilityClass::Synced);
+
+pub const MCP_APPROVAL_BOUNDARIES: Keyspace<u64> =
+    Keyspace::new("durable.mcp_approval_boundaries", &[0x3A, 0x03], 1, DurabilityClass::Synced);
+
+pub const MCP_TOOL_APPROVALS: Keyspace<StoredToolApproval> =
+    Keyspace::new("durable.mcp_tool_approvals", &[0x3A, 0x04], 1, DurabilityClass::Synced);
+
+pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
+    Keyspace::new("durable.mcp_server_activations", &[0x3A, 0x05], 1, DurabilityClass::Synced);
+
+pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
+    Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -140,6 +160,12 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MULTIPLANS.prefix(),
     MULTIPLAN_REPOSITORY_PRS.prefix(),
     MULTIPLAN_ENTITY_OWNERS.prefix(),
+    MCP_APPROVAL_SCOPE.prefix(),
+    MCP_APPROVAL_POLICY_DIGESTS.prefix(),
+    MCP_APPROVAL_BOUNDARIES.prefix(),
+    MCP_TOOL_APPROVALS.prefix(),
+    MCP_SERVER_ACTIVATIONS.prefix(),
+    AGENT_EGRESS_HOST_APPROVALS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

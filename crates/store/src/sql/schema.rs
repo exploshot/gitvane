@@ -1,39 +1,6 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
-    mcp_approval_scope (singleton) {
-        singleton -> Integer,
-        scope -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_approval_policy_digests (repository_identity) {
-        repository_identity -> Text,
-        active_digest -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_approval_boundaries (repository_identity) {
-        repository_identity -> Text,
-        last_invalidated_approval_id -> BigInt,
-    }
-}
-
-diesel::table! {
-    mcp_tool_approvals (id) {
-        id -> BigInt,
-        scope -> Text,
-        run_id -> Text,
-        repository_identity -> Text,
-        origin_repository_identity -> Text,
-        configuration_digest -> Text,
-        tool -> Text,
-    }
-}
-
-diesel::table! {
     agent_run_provenance (run_id) {
         run_id -> Text,
         fence -> BigInt,
@@ -55,16 +22,6 @@ diesel::table! {
         sequence -> BigInt,
         fence -> BigInt,
         record_json -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_server_activations (repository_identity, server_id) {
-        repository_identity -> Text,
-        server_id -> Text,
-        definition_digest -> Text,
-        active -> Bool,
-        updated_at_ms -> BigInt,
     }
 }
 
@@ -278,13 +235,6 @@ diesel::table! {
     agent_egress_allowed_overflow (run_id) {
         run_id -> Text,
         count -> BigInt,
-    }
-}
-
-diesel::table! {
-    agent_egress_host_approvals (repository_identity, host_set_digest) {
-        repository_identity -> Text,
-        host_set_digest -> Text,
     }
 }
 
@@ -1171,10 +1121,6 @@ diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     repository_configuration_legacy_keys,
-    mcp_approval_scope,
-    mcp_approval_policy_digests,
-    mcp_approval_boundaries,
-    mcp_tool_approvals,
     agent_runs,
     agent_run_process_identity,
     agent_run_usage,
@@ -1188,10 +1134,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_egress_denial_overflow,
     agent_egress_allowed,
     agent_egress_allowed_overflow,
-    agent_egress_host_approvals,
     agent_run_provenance,
     agent_tool_calls,
-    mcp_server_activations,
     agent_run_unread_output,
     agent_run_inbox_wakes,
     bus_clock_state,

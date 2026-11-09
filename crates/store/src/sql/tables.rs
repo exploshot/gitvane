@@ -8,15 +8,9 @@ pub const AGENT_EGRESS_DENIALS_TABLE: &str = "agent_egress_denials";
 pub const AGENT_EGRESS_DENIAL_OVERFLOW_TABLE: &str = "agent_egress_denial_overflow";
 pub const AGENT_EGRESS_ALLOWED_TABLE: &str = "agent_egress_allowed";
 pub const AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE: &str = "agent_egress_allowed_overflow";
-pub const AGENT_EGRESS_HOST_APPROVALS_TABLE: &str = "agent_egress_host_approvals";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
 pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";
-pub const MCP_SERVER_ACTIVATIONS_TABLE: &str = "mcp_server_activations";
-pub const MCP_APPROVAL_SCOPE_TABLE: &str = "mcp_approval_scope";
-pub const MCP_APPROVAL_POLICY_DIGESTS_TABLE: &str = "mcp_approval_policy_digests";
-pub const MCP_APPROVAL_BOUNDARIES_TABLE: &str = "mcp_approval_boundaries";
-pub const MCP_TOOL_APPROVALS_TABLE: &str = "mcp_tool_approvals";
 pub const AGENT_RUN_UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 pub const AGENT_RUN_INBOX_WAKES_TABLE: &str = "agent_run_inbox_wakes";
 pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
@@ -102,11 +96,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 100] = [
-    MCP_APPROVAL_SCOPE_TABLE,
-    MCP_APPROVAL_POLICY_DIGESTS_TABLE,
-    MCP_APPROVAL_BOUNDARIES_TABLE,
-    MCP_TOOL_APPROVALS_TABLE,
+pub const SQL_TABLE_NAMES: [&str; 94] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -116,7 +106,6 @@ pub const SQL_TABLE_NAMES: [&str; 100] = [
     AGENT_EGRESS_DENIAL_OVERFLOW_TABLE,
     AGENT_EGRESS_ALLOWED_TABLE,
     AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE,
-    AGENT_EGRESS_HOST_APPROVALS_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
@@ -124,7 +113,6 @@ pub const SQL_TABLE_NAMES: [&str; 100] = [
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,
-    MCP_SERVER_ACTIVATIONS_TABLE,
     AGENT_RUN_UNREAD_OUTPUT_TABLE,
     AGENT_RUN_INBOX_WAKES_TABLE,
     BUS_PRINCIPALS_TABLE,

@@ -565,19 +565,10 @@ fn server_activation_persists_only_validated_definition_identity() {
     .expect("activation fixture");
     let store = open_app_sql_store(directory.path()).expect("store opened");
     runtime().block_on(set_server_activation(&store, &activation)).expect("activation stored");
-    drop(store);
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("reopen");
-    let count = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM mcp_server_activations \
-         WHERE repository_identity = ? AND server_id = ? AND definition_digest = ? AND active = 1",
-    )
-    .bind::<Text, _>(REPOSITORY_IDENTITY)
-    .bind::<Text, _>(SERVER)
-    .bind::<Text, _>(DIGEST)
-    .get_result::<CountRow>(&mut connection)
-    .expect("activation count")
-    .count;
-    assert_eq!(count, EXPECTED_SINGLE_ROW);
+    let stored = runtime()
+        .block_on(list_server_activations(&store, REPOSITORY_IDENTITY))
+        .expect("activations listed");
+    assert_eq!(stored, vec![activation]);
 }
 
 #[test]

@@ -19,20 +19,19 @@ use store::sql_schema::{
     microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
     multiplan, multiplan_approval, multiplan_build_window, multiplan_decision,
     multiplan_dependency, multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
-    pool_history_retention_settings, pr_inbox_last_used_filter, preview_mapping, preview_sessions,
-    preview_settings, preview_vm_ownership, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_command_options,
-    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision,
-    worktree,
+    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_command_options, repository_configuration_legacy_keys, repository_provider_link,
+    repository_settings, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
+    stack_revision, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -1536,71 +1535,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("egress host approval projection");
     covered += 1;
 
-    let preview_settings_rows = preview_settings::table
-        .select((
-            preview_settings::repository_identity,
-            preview_settings::provider_repository_id,
-            preview_settings::pull_request_id,
-            preview_settings::revision,
-            preview_settings::schema_version,
-            preview_settings::proposal_json,
-            preview_settings::local_authorization_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i32, String, Option<String>)>(&mut connection)
-        .expect("preview settings projection");
-    assert!(preview_settings_rows.is_empty());
-    covered += 1;
-
-    let preview_session_rows = preview_sessions::table
-        .select((
-            preview_sessions::repository_identity,
-            preview_sessions::provider_repository_id,
-            preview_sessions::pull_request_id,
-            preview_sessions::revision,
-            preview_sessions::generation,
-            preview_sessions::phase,
-            preview_sessions::connection,
-            preview_sessions::failure,
-            preview_sessions::stop_reason,
-            preview_sessions::cleanup_error,
-            preview_sessions::endpoint,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(
-            String,
-            String,
-            String,
-            String,
-            i64,
-            String,
-            String,
-            Option<String>,
-            Option<String>,
-            i32,
-            Option<String>,
-        )>(&mut connection)
-        .expect("preview session projection");
-    assert!(preview_session_rows.is_empty());
-    covered += 1;
-
-    type PreviewMappingRow = (String, String, String, String, i64, String, String, String);
-    let _: Vec<PreviewMappingRow> = preview_mapping::table
-        .select((
-            preview_mapping::repository_identity,
-            preview_mapping::provider_repository_id,
-            preview_mapping::pull_request_id,
-            preview_mapping::revision,
-            preview_mapping::generation,
-            preview_mapping::source_prefix,
-            preview_mapping::adapter_json,
-            preview_mapping::changed_paths_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("preview mapping projection");
-    covered += 1;
-
     let _: Vec<(String, String, i32, String, i32)> = flow_definitions::table
         .select((
             flow_definitions::id,
@@ -1650,27 +1584,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .limit(ZERO_ROWS)
         .load(&mut connection)
         .expect("flow execution agent runs projection");
-    covered += 1;
-
-    let preview_vm_rows = preview_vm_ownership::table
-        .select((
-            preview_vm_ownership::repository_identity,
-            preview_vm_ownership::provider_repository_id,
-            preview_vm_ownership::pull_request_id,
-            preview_vm_ownership::revision,
-            preview_vm_ownership::generation,
-            preview_vm_ownership::session_id,
-            preview_vm_ownership::share_path,
-            preview_vm_ownership::scratch_path,
-            preview_vm_ownership::owner_process_identity,
-            preview_vm_ownership::guest_liveness_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i64, String, String, String, Option<String>, String)>(
-            &mut connection,
-        )
-        .expect("preview VM ownership projection");
-    assert!(preview_vm_rows.is_empty());
     covered += 1;
 
     let multiplan_rows = multiplan::table

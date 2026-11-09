@@ -295,14 +295,17 @@ fn the_writer_lock_migration_marks_the_profile_and_changes_no_schema() {
     assert_eq!(embedded.len(), EMBEDDED_MIGRATION_COUNT);
     let applied = connection.applied_migrations().expect("applied migrations");
     assert_eq!(applied.len(), EMBEDDED_MIGRATION_COUNT);
+    let previews =
+        connection.revert_last_migration(MIGRATIONS).expect("previews migration reverted");
+    assert_eq!(previews.to_string(), format!("{LATEST_MIGRATION_VERSION:014}"));
     let resolutions =
         connection.revert_last_migration(MIGRATIONS).expect("resolutions migration reverted");
-    assert_eq!(resolutions.to_string(), format!("{LATEST_MIGRATION_VERSION:014}"));
+    assert_eq!(resolutions.to_string(), format!("{:014}", LATEST_MIGRATION_VERSION - 1));
     let review_marks =
         connection.revert_last_migration(MIGRATIONS).expect("review marks migration reverted");
-    assert_eq!(review_marks.to_string(), format!("{:014}", LATEST_MIGRATION_VERSION - 1));
+    assert_eq!(review_marks.to_string(), format!("{:014}", LATEST_MIGRATION_VERSION - 2));
     let rename = connection.revert_last_migration(MIGRATIONS).expect("rename migration reverted");
-    assert_eq!(rename.to_string(), format!("{:014}", LATEST_MIGRATION_VERSION - 2));
+    assert_eq!(rename.to_string(), format!("{:014}", LATEST_MIGRATION_VERSION - 3));
     let tables_before = user_table_names(&mut connection);
     assert!(!tables_before.is_empty());
 
@@ -310,7 +313,7 @@ fn the_writer_lock_migration_marks_the_profile_and_changes_no_schema() {
     assert_eq!(reverted.to_string(), WRITER_LOCK_VERSION);
     assert_eq!(
         connection.applied_migrations().expect("applied after revert").len(),
-        EMBEDDED_MIGRATION_COUNT - 4
+        EMBEDDED_MIGRATION_COUNT - 5
     );
     assert_eq!(user_table_names(&mut connection), tables_before);
 }

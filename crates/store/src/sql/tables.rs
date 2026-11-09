@@ -106,10 +106,6 @@ pub const FLOW_VERSIONS_TABLE: &str = "flow_versions";
 pub const FLOW_SIMULATIONS_TABLE: &str = "flow_simulations";
 pub const FLOW_EXECUTIONS_TABLE: &str = "flow_executions";
 pub const FLOW_EXECUTION_AGENT_RUNS_TABLE: &str = "flow_execution_agent_runs";
-pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
-pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
-pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
-pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
 pub const MULTIPLAN_TABLE: &str = "multiplan";
 pub const MULTIPLAN_GROUP_TABLE: &str = "multiplan_group";
 pub const MULTIPLAN_PR_TABLE: &str = "multiplan_pr";
@@ -120,7 +116,7 @@ pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
 pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
 pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 118] = [
+pub const SQL_TABLE_NAMES: [&str; 114] = [
     MULTIPLAN_TABLE,
     MULTIPLAN_GROUP_TABLE,
     MULTIPLAN_PR_TABLE,
@@ -132,10 +128,6 @@ pub const SQL_TABLE_NAMES: [&str; 118] = [
     MULTIPLAN_BUILD_WINDOW_TABLE,
     FLOW_EXECUTIONS_TABLE,
     FLOW_EXECUTION_AGENT_RUNS_TABLE,
-    PREVIEW_SETTINGS_TABLE,
-    PREVIEW_SESSIONS_TABLE,
-    PREVIEW_MAPPING_TABLE,
-    PREVIEW_VM_OWNERSHIP_TABLE,
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,

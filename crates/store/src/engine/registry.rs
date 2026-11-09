@@ -2,6 +2,9 @@ use shared_types::{RepositoryCommandOptions, RepositorySettings};
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspacePrefix};
 use crate::pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter};
+use crate::preview::{
+    StoredPreviewMappingEntry, StoredPreviewSession, StoredPreviewSettings, StoredPreviewVm,
+};
 use crate::provider_profiles::StoredProviderProfile;
 use crate::review_marks::{StoredReviewMark, StoredReviewMarkHead};
 
@@ -45,6 +48,21 @@ pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
 pub const STACK_RECORDED_RESOLUTIONS: Keyspace<String> =
     Keyspace::new("durable.stack_recorded_resolutions", &[0x35, 0x01], 1, DurabilityClass::Synced);
 
+pub const PREVIEW_SETTINGS: Keyspace<StoredPreviewSettings> =
+    Keyspace::new("durable.preview_settings", &[0x36, 0x01], 1, DurabilityClass::Synced);
+
+pub const PREVIEW_SESSIONS: Keyspace<StoredPreviewSession> =
+    Keyspace::new("durable.preview_sessions", &[0x36, 0x02], 1, DurabilityClass::Synced);
+
+pub const PREVIEW_MAPPINGS: Keyspace<StoredPreviewMappingEntry> =
+    Keyspace::new("durable.preview_mappings", &[0x36, 0x03], 1, DurabilityClass::Synced);
+
+pub const PREVIEW_VM_OWNERSHIP: Keyspace<StoredPreviewVm> =
+    Keyspace::new("durable.preview_vm_ownership", &[0x36, 0x04], 1, DurabilityClass::Synced);
+
+pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
+    Keyspace::new("durable.preview_capacity_guard", &[0x36, 0x05], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -66,6 +84,11 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
+    PREVIEW_SETTINGS.prefix(),
+    PREVIEW_SESSIONS.prefix(),
+    PREVIEW_MAPPINGS.prefix(),
+    PREVIEW_VM_OWNERSHIP.prefix(),
+    PREVIEW_CAPACITY_GUARD.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

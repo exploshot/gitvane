@@ -65,6 +65,7 @@ mod job_sequence_ledger;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod pr_inbox_filters;
+mod preview;
 mod provider_profiles;
 mod repository_command_options;
 mod repository_settings;
@@ -81,11 +82,11 @@ pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
-pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,
 };
+pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};
@@ -123,6 +124,10 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use preview::{
+    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
+    StoredPreviewMapping,
+};
 #[cfg(feature = "test-support")]
 pub use sql::OverBudgetJob;
 pub use sql::READER_SLOT_POISONED;
@@ -155,10 +160,6 @@ pub use sql::{
 pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
-};
-pub use sql::{
-    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
-    StoredPreviewMapping,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use sql::{HeldWriterLock, hold_writer_lock_for_test};

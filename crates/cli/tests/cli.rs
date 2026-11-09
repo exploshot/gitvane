@@ -2,8 +2,6 @@ use crate::common;
 
 use clap::{Parser, error::ErrorKind};
 use common::{assert_failure, gv, gv_in, json_in};
-use diesel::sql_types::{BigInt, Nullable, Text};
-use diesel::{Connection, RunQueryDsl};
 use gitvane_cli::commands;
 use gitvane_cli::commands::insights::InsightsKind;
 use gitvane_cli::commands::insights::{self, InsightsCommand};
@@ -15,7 +13,7 @@ use serde_json::{Value, json};
 use shared_types::preview::{
     PreviewAdapterSnapshot, PreviewAdapterStatus, PreviewFileMapping, PreviewFileMappingStatus,
     PreviewIdentity, PreviewMappingEvidence, PreviewMappingOutcome, PreviewMappingSession,
-    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewRenderedInstance,
+    PreviewMappingSessionResult, PreviewMappingUnavailable, PreviewPhase, PreviewRenderedInstance,
     PreviewSourceLocation,
 };
 use std::ffi::OsString;
@@ -46,7 +44,7 @@ fn preview_json(repository: &Path, data_dir: &Path) -> Value {
 fn seed_preview_session(
     repository: &Path,
     data_dir: &Path,
-    phase: &str,
+    phase: PreviewPhase,
     worktree: Option<&Path>,
 ) -> (store::SqlStore, PreviewIdentity) {
     seed_preview_session_named(repository, data_dir, phase, worktree, PREVIEW_TEST_PULL_REQUEST)
@@ -55,7 +53,7 @@ fn seed_preview_session(
 fn seed_preview_session_named(
     repository: &Path,
     data_dir: &Path,
-    phase: &str,
+    phase: PreviewPhase,
     worktree: Option<&Path>,
     pull_request_id: &str,
 ) -> (store::SqlStore, PreviewIdentity) {
@@ -70,23 +68,13 @@ fn seed_preview_session_named(
         pull_request_id: pull_request_id.to_owned(),
         revision: PREVIEW_TEST_REVISION.to_owned(),
     };
-    let path = store::sql_database_path(data_dir);
-    let mut connection = diesel::SqliteConnection::establish(path.to_str().expect("SQL path"))
-        .expect("preview SQL connection");
-    let changed = diesel::sql_query(
-        "INSERT INTO preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision, generation, phase, connection, cleanup_error, worktree_path) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
-    )
-    .bind::<Text, _>(&identity.repository_identity)
-    .bind::<Text, _>(&identity.provider_repository_id)
-    .bind::<Text, _>(&identity.pull_request_id)
-    .bind::<Text, _>(&identity.revision)
-    .bind::<BigInt, _>(PREVIEW_TEST_GENERATION)
-    .bind::<Text, _>(phase)
-    .bind::<Text, _>(if phase == "running" { "connected" } else { "disconnected" })
-    .bind::<Nullable<Text>, _>(worktree.map(|path| path.to_str().expect("worktree path")))
-    .execute(&mut connection)
-    .expect("seed preview session");
-    assert_eq!(changed, 1);
+    store
+        .seed_preview_session(
+            identity.clone(),
+            phase,
+            worktree.map(|path| path.to_str().expect("worktree path").to_owned()),
+        )
+        .expect("seed preview session");
     (store, identity)
 }
 
@@ -203,7 +191,7 @@ fn preview_mapping_missing_worktree_is_typed_unavailable() {
     let data_dir = fixture.temp.path().join("preview-data");
     let missing = fixture.temp.path().join("missing-worktree");
     let (_store, _identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&missing));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&missing));
     let result = preview_json(&fixture.path, &data_dir);
     assert_eq!(result["result"], json!({"kind": "unavailable", "value": "worktree"}));
 }
@@ -213,7 +201,7 @@ fn preview_mapping_stopped_preview_is_typed_unavailable() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Absent,
         adapter_name: None,
@@ -282,7 +270,7 @@ fn preview_mapping_reports_each_changed_file_state_and_instance_count() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Available,
         adapter_name: Some("react".to_owned()),
@@ -348,7 +336,7 @@ fn preview_mapping_reports_unavailable_files_when_adapter_is_absent() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Absent,
         adapter_name: None,
@@ -382,7 +370,7 @@ fn preview_mapping_resolves_project_relative_svelte_sources() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Available,
         adapter_name: Some("svelte".to_owned()),
@@ -432,7 +420,7 @@ fn preview_mapping_closed_webview_clears_the_running_session_snapshot() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Available,
         adapter_name: Some("react".to_owned()),
@@ -479,7 +467,7 @@ fn preview_mapping_accepts_changed_paths_with_spaces_and_unicode() {
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let paths = vec!["src/Hello World.tsx".to_owned(), "src/Überblick.tsx".to_owned()];
     let adapter = PreviewAdapterSnapshot {
         status: PreviewAdapterStatus::Available,
@@ -555,11 +543,11 @@ fn preview_mapping_reports_unpublished_session_without_hiding_published_session(
     let fixture = common::repository();
     let data_dir = fixture.temp.path().join("preview-data");
     let (store, identity) =
-        seed_preview_session(&fixture.path, &data_dir, "running", Some(&fixture.path));
+        seed_preview_session(&fixture.path, &data_dir, PreviewPhase::Running, Some(&fixture.path));
     let (_, unpublished) = seed_preview_session_named(
         &fixture.path,
         &data_dir,
-        "running",
+        PreviewPhase::Running,
         Some(&fixture.path),
         "pull:unpublished",
     );

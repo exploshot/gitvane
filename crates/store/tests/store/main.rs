@@ -64,6 +64,8 @@ mod pinned_range_allocation;
 mod pr_flow_insights_cache;
 #[path = "../pr_inbox_filters.rs"]
 mod pr_inbox_filters;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]
@@ -198,8 +200,6 @@ mod sql_permissions;
 mod sql_pr_inbox_filters;
 #[path = "../sql_pr_query_account_scope.rs"]
 mod sql_pr_query_account_scope;
-#[path = "../sql_preview.rs"]
-mod sql_preview;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]
@@ -246,8 +246,6 @@ mod sql_schema_conformance;
 mod sql_stack_operation_repository;
 #[path = "../sql_stack_repository.rs"]
 mod sql_stack_repository;
-#[path = "../stack_resolution.rs"]
-mod stack_resolution;
 #[path = "../sql_stack_restack_completion.rs"]
 mod sql_stack_restack_completion;
 #[path = "../sql_stack_revision.rs"]
@@ -265,6 +263,8 @@ mod sql_writer_actor;
 #[cfg(unix)]
 #[path = "../sql_writer_lock.rs"]
 mod sql_writer_lock;
+#[path = "../stack_resolution.rs"]
+mod stack_resolution;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
 #[path = "../window_bounds.rs"]

@@ -80,7 +80,7 @@ pub fn run(command: StoreCommand) -> Result<Output, Failure> {
             Output::new(EXPORT_COMMAND, &file, format!("{}\n", file.display()))
         }
         StoreCommand::Import { file } => {
-            Engine::import(&file, &durable_engine_path(&data_dir))?;
+            Engine::import(&file, &store::durable_engine_path(&data_dir))?;
             Output::new(IMPORT_COMMAND, &file, format!("{}\n", file.display()))
         }
     }
@@ -130,7 +130,7 @@ fn compaction_text(compaction: &EngineCompaction) -> String {
 }
 
 fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {
-    let path = durable_engine_path(data_dir);
+    let path = store::durable_engine_path(data_dir);
     if !path.exists() {
         return Err(Error::Validation { reason: ENGINE_MISSING.to_owned() });
     }
@@ -138,8 +138,4 @@ fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {
     let exported = engine.export(file);
     let closed = engine.close();
     exported.and(closed)
-}
-
-fn durable_engine_path(data_dir: &Path) -> PathBuf {
-    store::sql_database_path(data_dir)
 }

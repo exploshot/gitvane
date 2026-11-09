@@ -991,7 +991,7 @@ async fn run_session_command(
         Ok(directory) => directory,
         Err(_) => return unavailable_for(name, PreviewUnavailable::Storage),
     };
-    if !store::sql_database_path(&directory).exists() && repository_location(global).is_none() {
+    if !store::durable_engine_path(&directory).exists() && repository_location(global).is_none() {
         return unavailable_for(name, PreviewUnavailable::Repository);
     }
     let store = match store::open_peer_sql_store(&directory) {

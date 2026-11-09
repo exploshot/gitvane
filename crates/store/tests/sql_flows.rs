@@ -21,7 +21,7 @@ use shared_types::flow::{
     FlowPosition, FlowSimulation, FlowSimulationEvent,
 };
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
-use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, sql_database_path};
+use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, durable_engine_path};
 
 use crate::sql_support::scratch;
 
@@ -745,7 +745,7 @@ fn hold_peer_flow_locks() -> bool {
         std::env::var(PEER_LOCK_HOLDER_MODE),
         Ok(mode) if mode == PEER_LOCK_HOLDER_BARE_FLOCK
     ) {
-        let database = sql_database_path(&directory);
+        let database = durable_engine_path(&directory);
         let driver_path = store::sidecar_path(&database, PEER_DRIVER_LOCK_SUFFIX);
         let decision_path = store::sidecar_path(&database, PEER_DECISION_LOCK_SUFFIX);
         let driver = rustix::fs::open(

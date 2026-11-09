@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 
 use crate::sql::error::{bounded_value, sql_err};
-use crate::sql::subjects::SQL_RECORD_SUBJECT;
+use crate::sql::subjects::RECORD_SUBJECT;
 use crate::sql::types::text_column;
 
 pub const RECORD_ID_BYTES: usize = 16;
@@ -30,7 +30,7 @@ impl RecordId {
 
     pub fn generate() -> Result<Self> {
         let mut raw = [0u8; RECORD_ID_BYTES];
-        getrandom::fill(&mut raw).map_err(sql_err(ENTROPY_OPERATION, SQL_RECORD_SUBJECT))?;
+        getrandom::fill(&mut raw).map_err(sql_err(ENTROPY_OPERATION, RECORD_SUBJECT))?;
         Ok(Self(Self::render_hex_digest("", &raw)))
     }
 

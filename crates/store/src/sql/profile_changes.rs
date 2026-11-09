@@ -10,7 +10,7 @@ use tokio::sync::watch;
 use crate::durable_engine::DurableEngine;
 use crate::engine::RecordVersion;
 use crate::sql::error::{sql_err, sql_failure};
-use crate::sql::subjects::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 
 pub const BUS_CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const PROFILE_CHANGE_RETRY_INITIAL_BACKOFF: Duration = BUS_CROSS_PROCESS_POLL_INTERVAL;
@@ -180,7 +180,7 @@ impl ProfileChangeWatcher {
         std::thread::Builder::new()
             .name(PROFILE_CHANGE_THREAD_NAME.to_string())
             .spawn(move || poller.run())
-            .map_err(sql_err(PROFILE_CHANGE_SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+            .map_err(sql_err(PROFILE_CHANGE_SPAWN_OPERATION, STORE_SUBJECT))
     }
 }
 
@@ -309,5 +309,5 @@ fn lock(shared: &Shared) -> Result<MutexGuard<'_, Control>> {
 }
 
 fn failure(detail: &str) -> shared_errors::Error {
-    sql_failure(PROFILE_CHANGE_OPERATION, SQL_DATABASE_SUBJECT, detail.to_owned())
+    sql_failure(PROFILE_CHANGE_OPERATION, STORE_SUBJECT, detail.to_owned())
 }

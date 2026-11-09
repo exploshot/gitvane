@@ -87,7 +87,7 @@ mod repository_command_options;
 mod repository_settings;
 mod review_marks;
 mod stack_resolution;
-pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
+pub use durable_engine::DURABLE_ENGINE_FILE_NAME;
 pub use legacy_state_notice::{
     LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded,
     legacy_state_present, take_legacy_state_notice,
@@ -295,7 +295,7 @@ pub use sql::network_mount::{
 #[cfg(feature = "test-fixtures")]
 pub use sql::take_review_analysis_page_decode_count;
 pub use sql::{
-    APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION, CONNECTION_CLOSED,
+    APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
     CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, CredentialReference,
     DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
@@ -326,7 +326,7 @@ pub use sql::{
     PullRequestPage, PullRequestPageOutcome, PullRequestProviderFailure, PullRequestRecord,
     PullRequestReviewDecision, PullRequestReviewer, PullRequestReviewerKind,
     PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncScope,
-    PullRequestSyncState, PullRequestSyncStatus, RECORD_ID_BYTES, RECORD_ID_LENGTH,
+    PullRequestSyncState, PullRequestSyncStatus, RECORD_ID_BYTES, RECORD_ID_LENGTH, RECORD_SUBJECT,
     REJECTED_VALUE_PREFIX_CHARS, REPOSITORY_LIST_LIMIT, REPOSITORY_PROVIDER_LINK_TABLE,
     REPOSITORY_TABLE, REVIEW_DRAFT_LIST_LIMIT, RecordId, RegisteredPullRequestCache,
     RepoRelativePath, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
@@ -334,16 +334,16 @@ pub use sql::{
     ReviewDraftVerdict, ReviewPublicationBaseline, ReviewPublicationSelector,
     ReviewSubmissionGuard, ReviewerReplacement, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
     SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
-    SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT,
-    SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad, SavedPrViewMatchCount,
-    SavedPrViewMatches, SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore,
-    StoredDeployment, StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE,
-    UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_PREDICATE_MESSAGE, UnsupportedPredicate, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
+    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH, STORE_SUBJECT, SavedPrViewDefect,
+    SavedPrViewFailure, SavedPrViewLoad, SavedPrViewMatchCount, SavedPrViewMatches,
+    SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore, StoredDeployment,
+    StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE,
+    UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
+    UNSUPPORTED_PREDICATE_MESSAGE, UnsupportedPredicate, WORKER_QUEUE_CAPACITY,
+    WORKTREE_LIST_LIMIT, WORKTREE_TABLE, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT,
     WorktreePresence, WorktreeRecord, contain_job_panic, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, default_presets,
-    delete_conditional_validator, delete_conditional_validators_for_scope,
+    delete_conditional_validator, delete_conditional_validators_for_scope, durable_engine_path,
     find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
     find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
@@ -365,9 +365,8 @@ pub use sql::{
     next_conflict_retry_after, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
     parse_persisted_filter, preset_id, put_local_check_definition, read_pull_request_cache,
     read_pull_request_cache_filtered, record_local_check_run, remove_local_check_definition,
-    sidecar_path, sql_database_path, unsupported_predicate, unsupported_predicate_error,
-    upsert_conditional_validator, validate_body_field, validate_local_check_definition,
-    validate_supported, validate_text_field,
+    sidecar_path, unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
+    validate_body_field, validate_local_check_definition, validate_supported, validate_text_field,
 };
 pub use sql::{
     BUS_CROSS_PROCESS_POLL_INTERVAL, BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES,

@@ -492,6 +492,7 @@ fn formerly_unknown_shared_errors_keep_specific_ipc_codes() {
         ),
         (Error::RepositoryLeaseHandoffRefused, IpcErrorCode::RepositoryLeaseHandoffRefused),
         (Error::CliOutputClosed, IpcErrorCode::CliOutputClosed),
+        (Error::StoreClosed, IpcErrorCode::StoreClosed),
         (Error::RebasePlanEmpty, IpcErrorCode::RebasePlanEmpty),
         (
             Error::RebasePlanCommitOutsideRange { oid: "outside".into() },

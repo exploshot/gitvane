@@ -74,7 +74,7 @@ const E2E_PREVIEW_DRIVER_COMMAND: &str = "open_preview_wdio_driver";
 const E2E_PREVIEW_SESSION_ID_ENV: &str = "GITVANE_E2E_PREVIEW_SESSION_ID";
 #[cfg(all(feature = "wdio-webdriver", debug_assertions))]
 const E2E_PREVIEW_ENDPOINT_ENV: &str = "GITVANE_E2E_PREVIEW_ENDPOINT";
-const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
+const STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
 const OVERLAP_DEBOUNCE: Duration = Duration::from_millis(250);
 const OVERLAP_STATE_UNAVAILABLE: &str = "overlap watch state is unavailable";
 const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
@@ -657,7 +657,7 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     manage_once(app, history_index, HISTORY_INDEX_ALREADY_MANAGED)?;
     register_remote_transport(app, Arc::clone(&sql_store))?;
     manage_once(app, store_handle, COMMIT_GRAPH_STORE_ALREADY_MANAGED)?;
-    manage_once(app, sql_store, SQL_STORE_ALREADY_MANAGED)?;
+    manage_once(app, sql_store, STORE_ALREADY_MANAGED)?;
     manage_once(
         app,
         Arc::new(ngg::local_clone::LocalCloneRegistry::new()),

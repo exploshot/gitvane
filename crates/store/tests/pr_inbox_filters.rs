@@ -5,7 +5,7 @@ use shared_types::{PrInboxFilter, PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, RecordKey, SAVED_PR_INBOX_FILTERS, WriteSet};
 use store::{
     PrInboxLastUsedFilterRecord, PullRequestInboxBucket, RecordId, SavedPrInboxFilterRecord,
-    SqlStore, StoredSavedPrInboxFilter, durable_engine_path, sql_database_path,
+    SqlStore, StoredSavedPrInboxFilter, durable_engine_path,
 };
 
 use crate::sql_support::{BASE_TIMESTAMP, scratch, seeded_id};
@@ -65,9 +65,8 @@ fn saved_ids(store: &SqlStore) -> Vec<RecordId> {
 }
 
 fn put_raw_saved_filters(directory: &std::path::Path, raw: &[(&str, &str, i32, Option<&str>)]) {
-    let engine =
-        Engine::open(&durable_engine_path(&sql_database_path(directory)), DEFAULT_COMMIT_LIMITS)
-            .expect("engine opened");
+    let engine = Engine::open(&durable_engine_path(directory), DEFAULT_COMMIT_LIMITS)
+        .expect("engine opened");
     let mut writes = WriteSet::new();
     for (id_seed, name, sort_order, filter_json) in raw {
         let id = seeded_id(id_seed);

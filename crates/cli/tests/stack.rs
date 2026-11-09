@@ -64,7 +64,8 @@ const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 
 #[cfg(unix)]
 fn assert_no_gui_owner(data_dir: &Path) {
-    let lock_path = store::sidecar_path(&store::sql_database_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock_path =
+        store::sidecar_path(&store::durable_engine_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -94,7 +95,7 @@ impl StackJobContext for NoCancellation {
 }
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
-    if !store::sql_database_path(data_dir).exists() {
+    if !store::durable_engine_path(data_dir).exists() {
         let store = store::open_app_sql_store(data_dir).unwrap();
         drop(store);
         #[cfg(unix)]
@@ -320,7 +321,7 @@ fn verify_create_named_stack_rejects_invalid_name_without_persisting() {
 fn a_data_directory_without_a_database_is_initialized_for_stack_list() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
-    let database = store::sql_database_path(data_dir.path());
+    let database = store::durable_engine_path(data_dir.path());
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args([STACK_SUBCOMMAND, "list", "--repo"])
         .arg(&fixture.path)

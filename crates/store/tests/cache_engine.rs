@@ -84,8 +84,8 @@ fn the_cache_engine_lives_in_its_own_file() {
     let engine = open_cache_engine(root.path()).unwrap();
     let cache_file = cache_engine_path(root.path());
     assert!(cache_file.is_file());
-    assert_ne!(cache_file, store::sql_database_path(root.path()));
-    assert!(store::sql_database_path(root.path()).is_file());
+    assert_ne!(cache_file, store::durable_engine_path(root.path()));
+    assert!(store::durable_engine_path(root.path()).is_file());
     engine.close().unwrap();
     close_durable(&durable);
 }

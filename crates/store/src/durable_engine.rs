@@ -5,19 +5,15 @@ use std::{
 };
 
 use serde::{Serialize, de::DeserializeOwned};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 
 use crate::engine::{
     DEFAULT_COMMIT_LIMITS, Engine, Keyspace, Record, RecordKey, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
+use crate::sql::subjects::STORE_SUBJECT;
 
 pub const DURABLE_ENGINE_FILE_NAME: &str = "durable.engine.redb";
-const DURABLE_ENGINE_SUBJECT: &str = "durable_engine";
-
-pub fn durable_engine_path(sql_database_path: &Path) -> PathBuf {
-    sql_database_path.with_file_name(DURABLE_ENGINE_FILE_NAME)
-}
 
 type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;
 
@@ -27,7 +23,7 @@ fn lock_registry(operation: &'static str) -> Result<MutexGuard<'static, EngineRe
     ENGINE_REGISTRY
         .get_or_init(Mutex::default)
         .lock()
-        .map_err(|_| store_failure(operation, DURABLE_ENGINE_SUBJECT, "engine registry poisoned"))
+        .map_err(|_| store_failure(operation, STORE_SUBJECT, "engine registry poisoned"))
 }
 
 pub(crate) struct DurableEngine {
@@ -36,8 +32,8 @@ pub(crate) struct DurableEngine {
 }
 
 impl DurableEngine {
-    pub(crate) fn open(sql_database_path: &Path) -> Result<Self> {
-        let path = durable_engine_path(sql_database_path);
+    pub(crate) fn open(path: &Path) -> Result<Self> {
+        let path = path.to_path_buf();
         let mut registry = lock_registry("open")?;
         let engine = match registry.get(&path).and_then(Weak::upgrade) {
             Some(shared) => shared,
@@ -55,7 +51,7 @@ impl DurableEngine {
         let engine = self
             .engine
             .lock()
-            .map_err(|_| store_failure("close", DURABLE_ENGINE_SUBJECT, "engine lock poisoned"))?
+            .map_err(|_| store_failure("close", STORE_SUBJECT, "engine lock poisoned"))?
             .take();
         match engine.and_then(Arc::into_inner) {
             Some(engine) => {
@@ -69,9 +65,9 @@ impl DurableEngine {
     pub(crate) fn handle(&self) -> Result<Arc<Engine>> {
         self.engine
             .lock()
-            .map_err(|_| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine lock poisoned"))?
+            .map_err(|_| store_failure("handle", STORE_SUBJECT, "engine lock poisoned"))?
             .clone()
-            .ok_or_else(|| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine is closed"))
+            .ok_or(Error::StoreClosed)
     }
 
     pub(crate) fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T>) -> Result<T> {

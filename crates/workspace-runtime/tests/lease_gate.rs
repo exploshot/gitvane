@@ -242,6 +242,103 @@ fn agent_run_leases_are_worktree_scoped_and_checkout_exclusive() {
 }
 
 #[test]
+fn repository_reservation_modes_scope_refusal_by_operation() {
+    let root = tempfile::tempdir().expect("repository fixture");
+    let _repository = git2::Repository::init(root.path()).expect("repository initialized");
+    let path = root.path().canonicalize().expect("repository path");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).expect("repository identity"),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .expect("repository grant");
+    let admission = Arc::new(scope.admit(&path).expect("repository admission"));
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock)).expect("lease service"));
+    let gate = LeaseMutationAdmission::new(Arc::clone(&scope), leases);
+    let run_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(INCUMBENT_LEASE_ID);
+    let other_path =
+        admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY).join(SECOND_RUN_ID);
+    let mut run = gate
+        .acquire_run_lease(Arc::clone(&admission), INCUMBENT_OWNER, INCUMBENT_TASK, &run_path)
+        .expect("run lease");
+    run.release_checkout_coordination().expect("run worktree created");
+    let removals = [
+        MutationOperation::RemoveWorktree {
+            worktree_path: run_path.display().to_string(),
+            force: 0,
+        },
+        MutationOperation::RemoveWorktreeRegistration {
+            worktree_path: run_path.display().to_string(),
+        },
+        MutationOperation::RemoveWorktreeWithBranch {
+            request: shared_types::WorktreeRemoveWithBranchRequest {
+                worktree_path: run_path.display().to_string(),
+                branch_name: REF_ONLY_BRANCH.to_owned(),
+            },
+            force: 0,
+        },
+        MutationOperation::WorktreeLock {
+            request: shared_types::WorktreeLockRequest {
+                worktree_path: run_path.display().to_string(),
+                locked: true,
+                reason: None,
+            },
+        },
+    ];
+    assert_eq!(removals.len(), 4);
+    for operation in &removals {
+        assert!(
+            matches!(
+                gate.acquire_for_operation(Arc::clone(&admission), operation),
+                Err(Error::WorktreeOccupiedByAgent { .. })
+            ),
+            "{} must be refused on a live run checkout",
+            operation.command_name()
+        );
+    }
+    let unrelated = MutationOperation::RemoveWorktree {
+        worktree_path: other_path.display().to_string(),
+        force: 0,
+    };
+    gate.acquire_for_operation(Arc::clone(&admission), &unrelated)
+        .expect("removal of an unleased path is admitted")
+        .execute_with_publication(&mut |_| Ok(()))
+        .expect("publish unrelated removal");
+    let purge = MutationOperation::PurgeHistory {
+        request: PurgeRequest {
+            paths: vec![PathMatcher::Exact { path: b".env".to_vec() }],
+            refs: RefScope::All,
+            replace_text: Vec::new(),
+            prune_empty: PruneEmpty::Drop,
+            dry_run: false,
+            add_to_gitignore: false,
+            expected_plan_fingerprint: None,
+        },
+    };
+    assert!(matches!(
+        gate.acquire_for_operation(Arc::clone(&admission), &purge),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    assert!(matches!(
+        gate.acquire_for_operation(Arc::clone(&admission), &MutationOperation::PruneWorktrees {}),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
+    gate.acquire_for_operation(
+        Arc::clone(&admission),
+        &MutationOperation::IgnoreFile { file: "target".to_owned() },
+    )
+    .expect("user checkout mutation admitted during a run")
+    .execute_with_publication(&mut |_| Ok(()))
+    .expect("publish user checkout mutation");
+    run.release().expect("release run");
+    gate.acquire_for_operation(Arc::clone(&admission), &purge)
+        .expect("purge admitted after the run lease is released");
+}
+
+#[test]
 fn occupied_repository_lease_reports_linked_holder_worktree() {
     let root = tempfile::tempdir().expect("repository fixture");
     let repository = git2::Repository::init(root.path()).expect("repository initialized");

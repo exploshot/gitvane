@@ -63,6 +63,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub base_changed: bool,
     pub head_changed: bool,
     pub data_changed: bool,
+    pub observation_changed: bool,
     pub previous_repository_id: Option<RecordId>,
     pub drafts: DraftReconciliation,
 }
@@ -165,7 +166,14 @@ fn stage_store(
         &next.id,
     )?;
     writes.put(&PULL_REQUESTS_BY_REPOSITORY, &repository_key(next), &next.id)?;
-    revisions.bump(snapshot, writes, &next.provider_repository_id)?;
+    let ordering_changed = previous.is_none_or(|stored| {
+        stored.provider_updated_at != next.provider_updated_at
+            || stored.state != next.state
+            || stored.provider_repository_id != next.provider_repository_id
+    });
+    if ordering_changed {
+        revisions.bump(snapshot, writes, &next.provider_repository_id)?;
+    }
     if let Some(previous) = previous
         && previous.provider_repository_id != next.provider_repository_id
     {
@@ -495,6 +503,12 @@ fn stage_metadata(
         data_changed: previous.is_none_or(|stored| {
             let mut comparable = stored.clone();
             comparable.fetched_at = next.fetched_at;
+            comparable.facts_refreshed_at = next.facts_refreshed_at;
+            comparable.is_stacked = next.is_stacked;
+            comparable != next
+        }),
+        observation_changed: previous.is_none_or(|stored| {
+            let mut comparable = stored.clone();
             comparable.facts_refreshed_at = next.facts_refreshed_at;
             comparable.is_stacked = next.is_stacked;
             comparable != next

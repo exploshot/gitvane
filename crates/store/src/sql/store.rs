@@ -407,7 +407,7 @@ enum LinkWriteMode<'a> {
     RelinkIfCurrent(&'a RepositoryProviderLinkRecord),
 }
 
-impl LinkWriteMode<'_> {
+impl<'a> LinkWriteMode<'a> {
     fn replaces_existing(self) -> bool {
         !matches!(self, Self::Persist)
     }
@@ -416,8 +416,11 @@ impl LinkWriteMode<'_> {
         matches!(self, Self::Relink)
     }
 
-    fn expected_link(self) -> Option<&'static RepositoryProviderLinkRecord> {
-        None
+    fn expected_link(self) -> Option<&'a RepositoryProviderLinkRecord> {
+        match self {
+            Self::RelinkIfCurrent(link) => Some(link),
+            Self::Persist | Self::Relink => None,
+        }
     }
 }
 

@@ -981,21 +981,6 @@ fn stage_replace_comparison(
     aggregate.prune(capture.captured_at)
 }
 
-pub(crate) fn replace_current_review_comparison(
-    engine: &DurableEngine,
-    scope: &ReviewAnalysisScope,
-    capture: &ReviewComparisonCapture,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let owned = resolve_scope(snapshot, scope)?;
-        let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
-        stage_replace_comparison(snapshot, &mut aggregate, &owned, capture)?;
-        let mut writes = WriteSet::new();
-        aggregate.finish(&mut writes)?;
-        Ok((writes, ()))
-    })
-}
-
 pub(crate) fn apply_review_effects(
     engine: &DurableEngine,
     effects: &[ReviewAnalysisEffect],
@@ -1030,35 +1015,6 @@ pub(crate) fn apply_review_effects(
         for aggregate in aggregates.into_values() {
             aggregate.finish(&mut writes)?;
         }
-        Ok((writes, ()))
-    })
-}
-
-pub(crate) fn save_review_analysis(
-    engine: &DurableEngine,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    capture: &ReviewComparisonCapture,
-    saved_at: i64,
-) -> Result<()> {
-    engine.commit_optimistic(|snapshot| {
-        let owned = resolve_scope(snapshot, &analysis.scope)?;
-        let mut aggregate = ReviewAggregate::load(snapshot, &owned.pull_request_id)?;
-        let mut writes = WriteSet::new();
-        stage_save(
-            snapshot,
-            &mut aggregate,
-            &mut writes,
-            ReviewAnalysisSave {
-                analysis,
-                inventory,
-                capture,
-                saved_at,
-                publish_pages: true,
-                staged: false,
-            },
-        )?;
-        aggregate.finish(&mut writes)?;
         Ok((writes, ()))
     })
 }
@@ -1450,14 +1406,6 @@ pub(crate) fn get_review_analysis_page(
             if indexed { Err(invalid("review analysis stack page is missing")) } else { Ok(None) }
         }
     }
-}
-
-pub(crate) fn get_review_analysis_file(
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    file_id: &str,
-) -> Result<Option<ReviewFile>> {
-    get_review_analysis_file_cached(snapshot, scope, file_id, &mut ReviewPageCache::default())
 }
 
 pub(crate) fn get_review_analysis_file_cached(

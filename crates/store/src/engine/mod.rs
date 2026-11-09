@@ -37,12 +37,20 @@ pub use self::{
     metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
     peer_metrics::PeerDirectory,
     registry::{
-        AGENT_LOG, COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
+        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, COMMIT_COUNTER, FLOW_DEFINITIONS,
+        FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW,
+        FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS, FLOW_SIMULATIONS, FLOW_VERSIONS,
+        FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER, MCP_APPROVAL_BOUNDARIES,
+        MCP_APPROVAL_POLICY_DIGESTS, MCP_APPROVAL_SCOPE, MCP_SERVER_ACTIVATIONS,
+        MCP_TOOL_APPROVALS, MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLANS,
         PR_INBOX_LAST_USED_FILTER, PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS,
         PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP, PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES,
         REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS, REVIEW_MARK_HEADS,
         REVIEW_MARKS, SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS,
-        STACK_RECORDED_RESOLUTIONS,
+        STACK_BRANCH_OWNERS, STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES,
+        STACK_GROUP_IMPORTS, STACK_IDENTITIES, STACK_OPERATION_GATES,
+        STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_RECORDED_RESOLUTIONS, STACK_RECORDS,
+        STACK_REVISIONS,
     },
     retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,
@@ -61,6 +69,8 @@ use self::{
     },
 };
 use crate::error::{store_err, store_failure};
+
+const OPTIMISTIC_ATTEMPTS: usize = 32;
 
 pub struct Engine {
     database: Arc<Database>,
@@ -191,6 +201,24 @@ impl Engine {
 
     pub fn snapshot(&self) -> Result<Snapshot, Error> {
         Snapshot::begin(&self.database)
+    }
+
+    pub fn commit_optimistic<T>(
+        &self,
+        mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
+    ) -> Result<T, Error> {
+        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        loop {
+            let (writes, staged) = stage(&self.snapshot()?)?;
+            if writes.is_empty() {
+                return Ok(staged);
+            }
+            match self.submit(writes)?.wait() {
+                Ok(_) => return Ok(staged),
+                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<RecordVersion> {

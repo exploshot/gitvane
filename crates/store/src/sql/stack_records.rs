@@ -63,7 +63,7 @@ const PARTIAL_RESOLUTION_DETAIL: &str =
 const OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION: &str =
     "stored stack step resolution engine version is out of range";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
     Native,
     Discovered { provider: StoredProviderKind },
@@ -79,7 +79,7 @@ impl StackProvenanceRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,
     pub account_id: String,
@@ -108,14 +108,14 @@ impl StackProviderBindingDetails {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackNodeRecord {
     pub branch_name: String,
     pub tip_oid: CommitOid,
     pub provider_binding: Option<StackProviderBindingDetails>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackEdgeRecord {
     pub child_branch: String,
     pub parent_branch: String,
@@ -123,13 +123,13 @@ pub struct StackEdgeRecord {
     pub primary: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackNativeChainOverrideRecord {
     pub fork_branch: String,
     pub native_child_branch: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackImportRecord {
     pub tool: StoredForeignStackTool,
     pub location: String,
@@ -149,7 +149,7 @@ impl StackImportRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackRecord {
     pub id: String,
     pub repository_identity: String,
@@ -616,7 +616,7 @@ fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> 
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackOperationStateRecord {
     Planned,
     Running,
@@ -656,17 +656,18 @@ impl StackOperationStateRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackOperationStepRecord {
     pub ordinal: i32,
     pub branch_name: String,
+    #[serde(with = "step_action_codec")]
     pub action: StoredStackStepAction,
     pub state: StoredStackStepState,
     pub resolution: Option<StoredStackResolutionTier>,
     pub resolution_detail: Option<StoredStackResolutionDetail>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StoredStackResolutionDetail {
     pub engine_version: u32,
     pub provenance: StoredStackResolutionProvenance,
@@ -701,7 +702,7 @@ pub(crate) fn resolution_detail_from_columns(
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StackOperationRecord {
     pub id: RecordId,
     pub stack_id: String,
@@ -756,4 +757,26 @@ pub(crate) fn validate_steps_from(
 
 pub(crate) fn validate_step_timestamp(value: i64) -> Result<()> {
     validate_non_negative_timestamp(value)
+}
+
+mod step_action_codec {
+    use serde::de::Error as _;
+    use serde::ser::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{StoredStackStepAction, deserialize_step_action, serialize_step_action};
+
+    pub fn serialize<S: Serializer>(
+        action: &StoredStackStepAction,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serialize_step_action(action).map_err(S::Error::custom)?.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<StoredStackStepAction, D::Error> {
+        let (version, raw) = <(i32, String)>::deserialize(deserializer)?;
+        deserialize_step_action(version, &raw).map_err(D::Error::custom)
+    }
 }

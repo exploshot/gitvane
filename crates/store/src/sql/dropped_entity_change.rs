@@ -69,7 +69,7 @@ fn valid_hex(value: &str, length: usize) -> bool {
     value.len() == length && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn validate(record: &NewDroppedEntityChange) -> Result<()> {
+pub(super) fn validate(record: &NewDroppedEntityChange) -> Result<()> {
     let fields = [
         &record.repository_identity,
         &record.stack_id,

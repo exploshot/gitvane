@@ -406,7 +406,7 @@ thread_local! {
 
 pub struct SqlStore {
     path: PathBuf,
-    durable: DurableEngine,
+    durable: Arc<DurableEngine>,
     writer_lanes: Arc<WriterQueue>,
     read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -772,6 +772,10 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
 impl SqlStore {
     pub(crate) fn durable(&self) -> &DurableEngine {
         &self.durable
+    }
+
+    pub(crate) fn durable_handle(&self) -> Arc<DurableEngine> {
+        Arc::clone(&self.durable)
     }
 
     #[cfg(all(unix, feature = "test-support"))]
@@ -1209,7 +1213,7 @@ fn start_store(
     )?;
     let readers = spawn_readers(&read_lane, &path, &lifecycle)?;
     let profile_changes = ProfileChangeWatcher::new(path.clone());
-    let durable = DurableEngine::open(&path)?;
+    let durable = Arc::new(DurableEngine::open(&path)?);
     Ok(SqlStore {
         path,
         durable,

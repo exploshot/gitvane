@@ -1,82 +1,6 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
-    flow_definitions (id) {
-        id -> Text,
-        name -> Text,
-        archived -> Integer,
-        draft_json -> Text,
-        latest_version -> Integer,
-    }
-}
-
-diesel::table! {
-    flow_versions (flow_id, number) {
-        flow_id -> Text,
-        number -> Integer,
-        definition_json -> Text,
-    }
-}
-
-diesel::table! {
-    flow_simulations (id) {
-        id -> Nullable<BigInt>,
-        flow_id -> Text,
-        simulation_json -> Text,
-    }
-}
-
-diesel::table! {
-    flow_executions (id) {
-        id -> Text,
-        flow_id -> Text,
-        created_at_ms -> BigInt,
-        revision -> BigInt,
-        execution_json -> Text,
-    }
-}
-
-diesel::table! {
-    flow_execution_agent_runs (run_id) {
-        run_id -> Text,
-        execution_id -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_approval_scope (singleton) {
-        singleton -> Integer,
-        scope -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_approval_policy_digests (repository_identity) {
-        repository_identity -> Text,
-        active_digest -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_approval_boundaries (repository_identity) {
-        repository_identity -> Text,
-        last_invalidated_approval_id -> BigInt,
-    }
-}
-
-diesel::table! {
-    mcp_tool_approvals (id) {
-        id -> BigInt,
-        scope -> Text,
-        run_id -> Text,
-        repository_identity -> Text,
-        origin_repository_identity -> Text,
-        configuration_digest -> Text,
-        tool -> Text,
-    }
-}
-
-diesel::table! {
     agent_run_provenance (run_id) {
         run_id -> Text,
         fence -> BigInt,
@@ -98,16 +22,6 @@ diesel::table! {
         sequence -> BigInt,
         fence -> BigInt,
         record_json -> Text,
-    }
-}
-
-diesel::table! {
-    mcp_server_activations (repository_identity, server_id) {
-        repository_identity -> Text,
-        server_id -> Text,
-        definition_digest -> Text,
-        active -> Bool,
-        updated_at_ms -> BigInt,
     }
 }
 
@@ -321,13 +235,6 @@ diesel::table! {
     agent_egress_allowed_overflow (run_id) {
         run_id -> Text,
         count -> BigInt,
-    }
-}
-
-diesel::table! {
-    agent_egress_host_approvals (repository_identity, host_set_digest) {
-        repository_identity -> Text,
-        host_set_digest -> Text,
     }
 }
 
@@ -1160,8 +1067,6 @@ diesel::table! {
     }
 }
 
-diesel::joinable!(flow_versions -> flow_definitions (flow_id));
-diesel::joinable!(flow_simulations -> flow_definitions (flow_id));
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
 diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
@@ -1199,8 +1104,6 @@ diesel::joinable!(stack_node -> stack (stack_id));
 diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
-diesel::joinable!(flow_executions -> flow_definitions (flow_id));
-diesel::joinable!(flow_execution_agent_runs -> flow_executions (execution_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
 diesel::joinable!(agent_run_usage -> agent_runs (run_id));
@@ -1216,153 +1119,8 @@ diesel::joinable!(microvm_sessions -> agent_runs (run_id));
 diesel::joinable!(agent_run_user_layers -> microvm_sessions (session_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
-diesel::table! {
-    multiplan (id) {
-        id -> Text,
-        title -> Text,
-        revision -> BigInt,
-        content_hash -> Text,
-        repository_ids_json -> Text,
-        created_at_ms -> BigInt,
-        updated_at_ms -> BigInt,
-        agent_questions_enabled -> Integer,
-    }
-}
-
-diesel::table! {
-    multiplan_group (id) {
-        id -> Text,
-        multiplan_id -> Text,
-        label -> Text,
-        sort_order -> BigInt,
-    }
-}
-
-diesel::table! {
-    multiplan_pr (id) {
-        id -> Text,
-        multiplan_id -> Text,
-        key -> Text,
-        provider_account_id -> Nullable<Text>,
-        repository_remote_id -> Nullable<Text>,
-        remote_pull_request_id -> Nullable<Text>,
-        local_branch_ref -> Nullable<Text>,
-        repository_id -> Text,
-        group_id -> Text,
-        title -> Text,
-        stack_id -> Nullable<Text>,
-        stack_position -> Nullable<BigInt>,
-        status -> Text,
-        ci -> Text,
-        content_hash -> Text,
-        steps_json -> Text,
-        verify_checks_json -> Text,
-        size -> Text,
-        estimated_minutes -> Nullable<BigInt>,
-        updated_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    multiplan_dependency (multiplan_id, from_pr_id, to_pr_id, kind) {
-        multiplan_id -> Text,
-        from_pr_id -> Text,
-        to_pr_id -> Text,
-        kind -> Text,
-        evidence -> Nullable<Text>,
-        id -> Text,
-    }
-}
-
-diesel::table! {
-    multiplan_question (id) {
-        id -> Text,
-        multiplan_id -> Text,
-        pr_id -> Nullable<Text>,
-        prompt -> Text,
-        options_json -> Text,
-        recommended_option_id -> Nullable<Text>,
-        recommendation_note -> Nullable<Text>,
-        required -> Integer,
-        content_hash -> Text,
-        source -> Text,
-        rule_id -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
-    multiplan_decision (question_id) {
-        question_id -> Text,
-        option_id -> Text,
-        note -> Nullable<Text>,
-        answered_by -> Text,
-        answered_at_ms -> BigInt,
-        question_content_hash -> Text,
-    }
-}
-
-diesel::table! {
-    multiplan_approval (pr_id) {
-        pr_id -> Text,
-        approved_content_hash -> Text,
-        approved_by -> Text,
-        approved_at_ms -> BigInt,
-        decisions_json -> Text,
-    }
-}
-
-diesel::table! {
-    multiplan_read_mark (pr_id, read_by) {
-        pr_id -> Text,
-        read_content_hash -> Text,
-        read_by -> Text,
-        read_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    multiplan_build_window (multiplan_id) {
-        multiplan_id -> Text,
-        zone -> Text,
-        local_start -> Text,
-        local_end -> Nullable<Text>,
-        days_json -> Text,
-        enabled -> Integer,
-    }
-}
-
-diesel::joinable!(multiplan_group -> multiplan (multiplan_id));
-diesel::joinable!(multiplan_pr -> multiplan (multiplan_id));
-diesel::joinable!(multiplan_pr -> multiplan_group (group_id));
-diesel::joinable!(multiplan_dependency -> multiplan (multiplan_id));
-diesel::joinable!(multiplan_question -> multiplan (multiplan_id));
-diesel::joinable!(multiplan_question -> multiplan_pr (pr_id));
-diesel::joinable!(multiplan_decision -> multiplan_question (question_id));
-diesel::joinable!(multiplan_approval -> multiplan_pr (pr_id));
-diesel::joinable!(multiplan_read_mark -> multiplan_pr (pr_id));
-diesel::joinable!(multiplan_build_window -> multiplan (multiplan_id));
-
 diesel::allow_tables_to_appear_in_same_query!(
-    multiplan,
-    multiplan_group,
-    multiplan_pr,
-    multiplan_dependency,
-    multiplan_question,
-    multiplan_decision,
-    multiplan_approval,
-    multiplan_read_mark,
-    multiplan_build_window,
-    flow_definitions,
-    flow_versions,
-    flow_simulations,
-    flow_executions,
-    flow_execution_agent_runs,
     repository_configuration_legacy_keys,
-    mcp_approval_scope,
-    mcp_approval_policy_digests,
-    mcp_approval_boundaries,
-    mcp_tool_approvals,
     agent_runs,
     agent_run_process_identity,
     agent_run_usage,
@@ -1376,10 +1134,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_egress_denial_overflow,
     agent_egress_allowed,
     agent_egress_allowed_overflow,
-    agent_egress_host_approvals,
     agent_run_provenance,
     agent_tool_calls,
-    mcp_server_activations,
     agent_run_unread_output,
     agent_run_inbox_wakes,
     bus_clock_state,

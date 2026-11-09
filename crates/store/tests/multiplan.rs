@@ -2,10 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use diesel::connection::SimpleConnection;
-use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
+use diesel::{connection::SimpleConnection, prelude::*};
 use shared_errors::{Error, ErrorClass, MultiplanRejection};
+use shared_types::flow::{FlowExecutionState, MultiplanFlowApproval};
 use shared_types::multiplan::{
     Multiplan, MultiplanApproval, MultiplanApprovedDecision, MultiplanBuildWindow,
     MultiplanCiStatus, MultiplanDecision, MultiplanDependency, MultiplanDependencyKind,
@@ -16,34 +15,17 @@ use shared_types::multiplan::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    MIGRATIONS, SqlStore, delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store,
-    pr_content_hash, question_content_hash, refresh_multiplan_content_hashes,
-    save_multiplan_at_revision, sql_schema, with_multiplan_revision_guard,
+    SqlStore, delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store,
+    pr_content_hash, refresh_multiplan_content_hashes, save_multiplan_at_revision, sql_schema,
+    with_multiplan_revision_guard,
 };
 
-use crate::sql_support::{
-    applied_migration_versions, legacy_count, legacy_execute, legacy_sql, open_in, repository,
-    revert_after, scratch, user_table_names,
-};
+use crate::sql_flows::{definition, execution};
+use crate::sql_support::{open_in, repository, scratch};
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const FIRST_PR_ID: &str = "pr-1";
 const SECOND_PR_ID: &str = "pr-2";
-const VERSION: &str = "00000000000125";
-const QUESTION_VERSION: &str = "00000000000126";
-const READ_MARK_VERSION: &str = "00000000000127";
-const CONTRACT_VERSION: &str = "00000000000128";
-const TABLES: [&str; 9] = [
-    "multiplan",
-    "multiplan_group",
-    "multiplan_pr",
-    "multiplan_dependency",
-    "multiplan_question",
-    "multiplan_decision",
-    "multiplan_approval",
-    "multiplan_read_mark",
-    "multiplan_build_window",
-];
 const HASH_LENGTH: usize = 64;
 const OVERSIZED_ID_BYTES: usize = 257;
 const OVERSIZED_TEXT_BYTES: usize = 65_537;
@@ -588,222 +570,6 @@ fn multiplan_build_window_round_trip() {
 }
 
 #[test]
-fn multiplan_migration_up_and_down_restores_the_table_set() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save before down migration");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    let rows: i64 = sql_schema::multiplan::table.count().get_result(&mut connection).expect("rows");
-    assert_eq!(rows, 1);
-    let after_up = user_table_names(&mut connection);
-    assert!(after_up.len() > TABLES.len());
-    let multiplan_tables_before: Vec<&String> =
-        after_up.iter().filter(|name| TABLES.contains(&name.as_str())).collect();
-    assert!(!multiplan_tables_before.is_empty());
-    assert_eq!(multiplan_tables_before.len(), TABLES.len());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let contract_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(contract_reverted.to_string(), CONTRACT_VERSION);
-    let read_reverted = connection.revert_last_migration(MIGRATIONS).expect("revert read marks");
-    assert_eq!(read_reverted.to_string(), READ_MARK_VERSION);
-    let question_reverted =
-        connection.revert_last_migration(MIGRATIONS).expect("revert question migration");
-    assert_eq!(question_reverted.to_string(), QUESTION_VERSION);
-    let reverted =
-        connection.revert_last_migration(MIGRATIONS).expect("revert multiplan migration");
-    assert_eq!(reverted.to_string(), VERSION);
-    let after_down = user_table_names(&mut connection);
-    assert_eq!(after_down.len() + TABLES.len(), after_up.len());
-    let legacy_tables: Vec<String> = TABLES.iter().map(|table| legacy_sql(table)).collect();
-    let offenders: Vec<&String> =
-        legacy_tables.iter().filter(|table| after_down.iter().any(|name| name == *table)).collect();
-    assert!(!after_down.is_empty());
-    assert!(offenders.is_empty(), "multiplan tables survived down migration: {offenders:?}");
-    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply multiplan migration");
-    assert_eq!(reapplied.to_string(), VERSION);
-    let question_reapplied =
-        connection.run_next_migration(MIGRATIONS).expect("reapply question migration");
-    assert_eq!(question_reapplied.to_string(), QUESTION_VERSION);
-    let read_reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply read marks");
-    assert_eq!(read_reapplied.to_string(), READ_MARK_VERSION);
-    let contract_reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
-    assert_eq!(contract_reapplied.to_string(), CONTRACT_VERSION);
-    let restored = user_table_names(&mut connection);
-    assert_eq!(restored.len(), after_up.len());
-    let present =
-        legacy_tables.iter().filter(|table| restored.iter().any(|name| name == *table)).count();
-    assert_eq!(present, TABLES.len());
-}
-
-#[test]
-fn multiplan_contract_migration_preserves_approval_bindings() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let expected = fixture();
-    save_multiplan_at_revision(&store, expected.clone(), None).expect("save");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
-    let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply contract");
-    assert_eq!(reapplied.to_string(), CONTRACT_VERSION);
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopen");
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert_eq!(loaded.approvals.len(), 1);
-    assert_eq!(loaded.approvals, expected.approvals);
-}
-
-#[test]
-fn multiplan_contract_migrates_existing_phase4_rows() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, READ_MARK_VERSION);
-    let applied = applied_migration_versions(&mut connection);
-    assert!(!applied.is_empty());
-    assert_eq!(applied.last().expect("phase4 migration").to_string(), READ_MARK_VERSION);
-    connection
-        .batch_execute(&legacy_sql(
-            r#"
-            INSERT INTO multiplan (id, title, revision, content_hash, repository_ids_json, created_at_ms, updated_at_ms)
-            VALUES ('multiplan-1', 'Release', 1, 'multiplan-hash', '["missing-repository"]', 1, 2);
-            INSERT INTO multiplan_group (id, multiplan_id, label, sort_order)
-            VALUES ('group-1', 'multiplan-1', 'Foundation', 0);
-            INSERT INTO multiplan_pr (id, multiplan_id, key, local_branch_ref, repository_id, group_id, title, status, ci, content_hash, steps_json, verify_checks_json, size, updated_at_ms)
-            VALUES ('pr-1', 'multiplan-1', 'local-one', 'refs/heads/local-one', 'missing-repository', 'group-1', 'First', 'waits-you', 'unknown', 'first-hash', '[]', '[]', 'S', 2);
-            INSERT INTO multiplan_pr (id, multiplan_id, key, local_branch_ref, repository_id, group_id, title, status, ci, content_hash, steps_json, verify_checks_json, size, updated_at_ms)
-            VALUES ('pr-2', 'multiplan-1', 'local-two', 'refs/heads/local-two', 'missing-repository', 'group-1', 'Second', 'not-started', 'unknown', 'second-hash', '[]', '[]', 'S', 2);
-            INSERT INTO multiplan_dependency (multiplan_id, from_pr_id, to_pr_id, kind, evidence)
-            VALUES ('multiplan-1', 'pr-1', 'pr-2', 'production', 'existing edge');
-            INSERT INTO multiplan_question (id, multiplan_id, pr_id, prompt, options_json, recommended_option_id, required, content_hash, state)
-            VALUES ('question-1', 'multiplan-1', 'pr-1', 'Ship?', '[{"id":"yes","label":"Yes"}]', 'yes', 1, 'question-hash', 'answered');
-            INSERT INTO multiplan_decision (question_id, option_id, answered_by, answered_at_ms, question_content_hash)
-            VALUES ('question-1', 'yes', 'reviewer', 3, 'question-hash');
-            INSERT INTO multiplan_approval (pr_id, approved_content_hash, approved_by, approved_at_ms, decision_ids_json)
-            VALUES ('pr-1', 'first-hash', 'reviewer', 4, '["question-1"]');
-            INSERT INTO multiplan_read_mark (pr_id, read_content_hash, read_by, read_at_ms)
-            VALUES ('pr-1', 'first-hash', 'alice', 4), ('pr-1', 'first-hash', 'bob', 5);
-            "#,
-        ))
-        .expect("phase4 rows");
-    assert_eq!(legacy_count(&mut connection, "multiplan_question"), 1);
-    assert_eq!(legacy_count(&mut connection, "multiplan_dependency"), 1);
-    assert_eq!(legacy_count(&mut connection, "multiplan_approval"), 1);
-    let migrated = connection.run_pending_migrations(MIGRATIONS).expect("pending migrations");
-    assert!(!migrated.is_empty());
-    assert!(migrated.iter().any(|version| version.to_string() == CONTRACT_VERSION));
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("upgraded store");
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert!(!loaded.questions.is_empty());
-    assert_eq!(loaded.questions.len(), 1);
-    assert_eq!(loaded.questions[0].state, MultiplanQuestionState::Answered);
-    assert_eq!(loaded.questions[0].source, MultiplanQuestionSource::Manual);
-    assert!(!loaded.dependencies.is_empty());
-    assert_eq!(loaded.dependencies.len(), 1);
-    assert!(loaded.dependencies[0].id.starts_with("edge:"));
-    assert_eq!(loaded.dependencies[0].evidence.as_deref(), Some("existing edge"));
-    assert!(!loaded.approvals.is_empty());
-    assert_eq!(loaded.approvals.len(), 1);
-    assert_eq!(loaded.approvals[0].decisions.len(), 1);
-    assert_eq!(loaded.approvals[0].decisions[0].question_id, "question-1");
-    assert_eq!(loaded.approvals[0].decisions[0].option_id, "yes");
-    assert_eq!(loaded.approvals[0].decisions[0].question_content_hash, "question-hash");
-    assert_eq!(loaded.read_marks.len(), 2);
-    assert_eq!(loaded.read_marks[0].read_by, "alice");
-    assert_eq!(loaded.read_marks[1].read_by, "bob");
-}
-
-#[test]
-fn multiplan_contract_migration_invalidates_missing_approval_decisions() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
-    let deleted = legacy_execute(&mut connection, "DELETE FROM multiplan_decision");
-    assert_eq!(deleted, 1);
-    let migrated = connection.run_next_migration(MIGRATIONS).expect("migrate stale approval");
-    assert_eq!(migrated.to_string(), CONTRACT_VERSION);
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopen migrated store");
-    let mut loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert_eq!(loaded.approvals.len(), 1);
-    assert_eq!(loaded.approvals[0].approved_by, "reviewer");
-    assert_eq!(loaded.approvals[0].approved_at_ms, 4);
-    assert_eq!(
-        loaded.approvals[0].approved_content_hash,
-        format!("invalidated:{}", fixture().approvals[0].approved_content_hash)
-    );
-    assert_eq!(loaded.approvals[0].decisions.len(), 0);
-    if loaded.decisions.is_empty() {
-        loaded
-            .questions
-            .iter_mut()
-            .find(|question| question.id == "question-1")
-            .expect("bound question")
-            .state = MultiplanQuestionState::Open;
-    }
-    let previous_revision = loaded.multiplan.revision;
-    loaded.multiplan.revision += 1;
-    refresh_multiplan_content_hashes(&mut loaded).expect("canonical hashes");
-    save_multiplan_at_revision(&store, loaded.clone(), previous_revision)
-        .expect("save invalidated approval");
-    let reloaded = load_multiplan(&store, MULTIPLAN_ID).expect("reload").expect("multiplan");
-    assert_eq!(reloaded, loaded);
-    assert_ne!(reloaded.approvals[0].approved_content_hash, reloaded.prs[0].content_hash);
-}
-
-#[test]
-fn multiplan_contract_migration_invalidates_a_decision_changed_after_approval() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
-    let changed =
-        legacy_execute(&mut connection, "UPDATE multiplan_decision SET answered_at_ms = 5");
-    assert_eq!(changed, 1);
-    let migrated = connection.run_next_migration(MIGRATIONS).expect("migrate stale approval");
-    assert_eq!(migrated.to_string(), CONTRACT_VERSION);
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopen migrated store");
-    let mut loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert_eq!(loaded.approvals.len(), 1);
-    assert_eq!(loaded.approvals[0].approved_by, "reviewer");
-    assert_eq!(loaded.approvals[0].approved_at_ms, 4);
-    assert_eq!(
-        loaded.approvals[0].approved_content_hash,
-        format!("invalidated:{}", fixture().approvals[0].approved_content_hash)
-    );
-    assert_eq!(loaded.approvals[0].decisions.len(), 0);
-    if loaded.decisions.is_empty() {
-        loaded
-            .questions
-            .iter_mut()
-            .find(|question| question.id == "question-1")
-            .expect("bound question")
-            .state = MultiplanQuestionState::Open;
-    }
-    let previous_revision = loaded.multiplan.revision;
-    loaded.multiplan.revision += 1;
-    refresh_multiplan_content_hashes(&mut loaded).expect("canonical hashes");
-    save_multiplan_at_revision(&store, loaded.clone(), previous_revision)
-        .expect("save invalidated approval");
-    let reloaded = load_multiplan(&store, MULTIPLAN_ID).expect("reload").expect("multiplan");
-    assert_eq!(reloaded, loaded);
-    assert_ne!(reloaded.approvals[0].approved_content_hash, reloaded.prs[0].content_hash);
-}
-
-#[test]
 fn duplicate_dependency_edges_collapse_by_identity_and_kind() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -1143,69 +909,6 @@ fn multiplan_read_marks_preserve_separate_users() {
 }
 
 #[test]
-fn fresh_migrations_preserve_read_mark_and_allow_two_users() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("fresh migrated store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save first mark");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    let applied = crate::sql_support::applied_migration_versions(&mut connection);
-    assert_eq!(applied.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
-    assert!(applied.iter().any(|version| version == CONTRACT_VERSION));
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(contract.to_string(), CONTRACT_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert key migration");
-    assert_eq!(reverted.to_string(), READ_MARK_VERSION);
-    let restored = connection.run_next_migration(MIGRATIONS).expect("rebuild key");
-    assert_eq!(restored.to_string(), READ_MARK_VERSION);
-    let preserved = legacy_count(&mut connection, "multiplan_read_mark");
-    assert_eq!(preserved, 1);
-    connection.run_next_migration(MIGRATIONS).expect("restore contract");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopened store");
-    let mut updated = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    let expected_revision = updated.multiplan.revision;
-    let mut second = updated.read_marks[0].clone();
-    second.read_by = "reviewer-2".to_owned();
-    updated.read_marks.push(second);
-    updated.multiplan.revision += 1;
-    save_multiplan_at_revision(&store, updated.clone(), expected_revision)
-        .expect("save both users");
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("reload").expect("multiplan");
-    assert_eq!(loaded.read_marks.len(), 2);
-    assert_eq!(loaded.read_marks, updated.read_marks);
-}
-
-#[test]
-fn read_mark_down_migration_rejects_multiple_users_without_data_loss() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let mut snapshot = fixture();
-    let mut second = snapshot.read_marks[0].clone();
-    second.read_by = "reviewer-2".to_owned();
-    snapshot.read_marks.push(second);
-    save_multiplan_at_revision(&store, snapshot.clone(), None).expect("save both users");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let contract = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(contract.to_string(), CONTRACT_VERSION);
-    let before = legacy_count(&mut connection, "multiplan_read_mark");
-    assert_eq!(before, 2);
-    assert!(connection.revert_last_migration(MIGRATIONS).is_err());
-    let applied = crate::sql_support::applied_migration_versions(&mut connection);
-    assert_eq!(applied.last().map(String::as_str), Some(READ_MARK_VERSION));
-    let after = legacy_count(&mut connection, "multiplan_read_mark");
-    assert_eq!(after, before);
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopened store");
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert_eq!(loaded.read_marks.len(), 2);
-    assert_eq!(loaded.read_marks, snapshot.read_marks);
-}
-
-#[test]
 fn multiline_decision_notes_and_evidence_round_trip() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -1329,49 +1032,6 @@ fn save_rejects_oversized_optional_text_and_stack_id() {
         Err(Error::Validation { .. })
     ));
     assert!(load_multiplan(&store, MULTIPLAN_ID).expect("load").is_none());
-}
-
-#[test]
-fn multiplan_contract_migration_preserves_recoverable_bindings_and_invalidation_on_reapply() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let mut snapshot = fixture();
-    let mut question = snapshot.questions[1].clone();
-    question.id = "question-2".to_owned();
-    snapshot.questions.push(question);
-    let mut decision = snapshot.decisions[0].clone();
-    decision.question_id = "question-2".to_owned();
-    snapshot.decisions.push(decision);
-    let mut binding = snapshot.approvals[0].decisions[0].clone();
-    binding.question_id = "question-2".to_owned();
-    snapshot.approvals[0].decisions.push(binding.clone());
-    refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
-    snapshot.approvals[0].approved_content_hash = snapshot.prs[0].content_hash.clone();
-    save_multiplan_at_revision(&store, snapshot.clone(), None).expect("save");
-    drop(store);
-    let mut connection = open_in(directory.path());
-    crate::sql_support::revert_after(&mut connection, CONTRACT_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert contract");
-    assert_eq!(reverted.to_string(), CONTRACT_VERSION);
-    let changed = legacy_execute(
-        &mut connection,
-        "UPDATE multiplan_decision SET answered_at_ms = 5 WHERE question_id = 'question-1'",
-    );
-    assert_eq!(changed, 1);
-    connection.run_next_migration(MIGRATIONS).expect("migrate stale approval");
-    connection.revert_last_migration(MIGRATIONS).expect("revert invalidated approval");
-    connection.run_next_migration(MIGRATIONS).expect("reapply invalidated approval");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("reopen");
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
-    assert_eq!(loaded.approvals.len(), 1);
-    assert_eq!(loaded.approvals[0].decisions, vec![binding]);
-    assert_eq!(
-        loaded.approvals[0].approved_content_hash,
-        format!("invalidated:{}", snapshot.approvals[0].approved_content_hash)
-    );
-    assert_eq!(loaded.approvals[0].approved_by, snapshot.approvals[0].approved_by);
-    assert_eq!(loaded.approvals[0].approved_at_ms, snapshot.approvals[0].approved_at_ms);
 }
 
 #[test]
@@ -1693,58 +1353,6 @@ fn multi_kind_dependency_hash_survives_persistence_order() {
 }
 
 #[test]
-fn legacy_material_hashes_migrate_without_preserving_old_approval() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
-    let old_hash = hash('0');
-    let mut connection = open_in(directory.path());
-    let questions = diesel::update(sql_schema::multiplan_question::table.find("question-1"))
-        .set(sql_schema::multiplan_question::content_hash.eq(&old_hash))
-        .execute(&mut connection)
-        .expect("legacy question");
-    let decisions = diesel::update(sql_schema::multiplan_decision::table.find("question-1"))
-        .set(sql_schema::multiplan_decision::question_content_hash.eq(&old_hash))
-        .execute(&mut connection)
-        .expect("legacy decision");
-    let prs = diesel::update(sql_schema::multiplan_pr::table.find(FIRST_PR_ID))
-        .set(sql_schema::multiplan_pr::content_hash.eq(&old_hash))
-        .execute(&mut connection)
-        .expect("legacy PR");
-    let approvals = diesel::update(sql_schema::multiplan_approval::table.find(FIRST_PR_ID))
-        .set(sql_schema::multiplan_approval::approved_content_hash.eq(&old_hash))
-        .execute(&mut connection)
-        .expect("legacy approval");
-    assert_eq!((questions, decisions, prs, approvals), (1, 1, 1, 1));
-    let multiplans = diesel::update(sql_schema::multiplan::table.find(MULTIPLAN_ID))
-        .set(sql_schema::multiplan::content_hash.eq(&old_hash))
-        .execute(&mut connection)
-        .expect("legacy multiplan");
-    assert_eq!(multiplans, 1);
-    drop(connection);
-    let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("migrate").expect("multiplan");
-    assert_eq!(loaded.questions.len(), 2);
-    assert_eq!(loaded.prs.len(), 2);
-    assert_eq!(loaded.decisions.len(), 1);
-    assert_eq!(
-        loaded.questions[1].content_hash,
-        question_content_hash(&loaded.questions[1]).expect("question hash")
-    );
-    assert_eq!(loaded.decisions[0].question_content_hash, loaded.questions[1].content_hash);
-    assert_eq!(loaded.prs[0].content_hash, pr_content_hash(&loaded, FIRST_PR_ID).expect("PR hash"));
-    assert_eq!(loaded.approvals[0].approved_content_hash, old_hash);
-    assert_ne!(loaded.approvals[0].approved_content_hash, loaded.prs[0].content_hash);
-    let mut canonical = loaded.clone();
-    refresh_multiplan_content_hashes(&mut canonical).expect("canonical multiplan hash");
-    assert_eq!(loaded.multiplan.content_hash, canonical.multiplan.content_hash);
-    assert_ne!(loaded.multiplan.content_hash, old_hash);
-    assert_eq!(load_multiplan(&store, MULTIPLAN_ID).expect("reload").expect("multiplan"), loaded);
-    let mut next = loaded;
-    next.multiplan.revision += 1;
-    save_multiplan_at_revision(&store, next, 3).expect("save migrated multiplan");
-}
-
-#[test]
 fn material_edit_with_old_hash_cannot_preserve_approval() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -1888,4 +1496,318 @@ async fn a_multiplan_guard_runs_outside_the_group_of_an_earlier_interactive_writ
     let stored = store.list_repositories().await.expect("repositories listed");
     assert!(!stored.is_empty());
     assert!(stored.contains(&repository()));
+}
+
+const SECOND_MULTIPLAN_ID: &str = "multiplan-2";
+const SHARED_ENTITY_IDS: [(&str, &str); 4] = [
+    ("multiplan_group", "group-1"),
+    ("multiplan_pr", FIRST_PR_ID),
+    ("multiplan_question", "question-1"),
+    ("multiplan_dependency", "edge-1"),
+];
+const RENAMED_ENTITY_IDS: [&str; 6] =
+    ["group-1", FIRST_PR_ID, SECOND_PR_ID, "edge-1", "question-1", "multiplan-question"];
+const RENAME_SUFFIX: &str = "-other";
+const EXECUTION_ONE_ID: &str = "execution-1";
+const EXECUTION_TWO_ID: &str = "execution-2";
+const EXECUTION_CREATED_AT_MS: i64 = 1_000;
+
+fn second_plan_sharing(shared_id: &str) -> MultiplanSnapshot {
+    let mut json = serde_json::to_string(&fixture()).expect("fixture json");
+    json = json.replace(&format!("\"{MULTIPLAN_ID}\""), &format!("\"{SECOND_MULTIPLAN_ID}\""));
+    for id in RENAMED_ENTITY_IDS.iter().filter(|id| **id != shared_id) {
+        json = json.replace(&format!("\"{id}\""), &format!("\"{id}{RENAME_SUFFIX}\""));
+    }
+    let mut snapshot: MultiplanSnapshot = serde_json::from_str(&json).expect("renamed plan");
+    refresh_multiplan_content_hashes(&mut snapshot).expect("renamed hashes");
+    snapshot.decisions[0].question_content_hash = snapshot.questions[1].content_hash.clone();
+    refresh_multiplan_content_hashes(&mut snapshot).expect("renamed decision hash");
+    snapshot.approvals[0].approved_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot.approvals[0].decisions[0].question_content_hash =
+        snapshot.questions[1].content_hash.clone();
+    snapshot.read_marks[0].read_content_hash = snapshot.prs[0].content_hash.clone();
+    snapshot
+}
+
+#[test]
+fn an_id_unique_to_each_multiplan_saves_alongside_another_multiplan() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    save_multiplan_at_revision(&store, fixture(), None).expect("first plan");
+    save_multiplan_at_revision(&store, second_plan_sharing(""), None).expect("second plan");
+    assert_eq!(list_multiplans(&store).expect("list").len(), 2);
+}
+
+#[test]
+fn an_entity_id_is_refused_across_multiplans_with_the_uniqueness_error() {
+    let mut refused = 0;
+    for (table, shared_id) in SHARED_ENTITY_IDS {
+        let directory = scratch();
+        let store = open_app_sql_store(directory.path()).expect("store");
+        save_multiplan_at_revision(&store, fixture(), None).expect("first plan");
+        let failure = save_multiplan_at_revision(&store, second_plan_sharing(shared_id), None)
+            .expect_err("duplicate id must be refused");
+        match failure {
+            Error::Store { operation, table: refused_table, detail } => {
+                assert_eq!(operation, "save_multiplan");
+                assert_eq!(refused_table, table);
+                assert!(detail.contains("row violates a uniqueness constraint"), "{detail}");
+            }
+            other => panic!("unexpected failure {other:?}"),
+        }
+        assert!(load_multiplan(&store, SECOND_MULTIPLAN_ID).expect("load").is_none());
+        assert_eq!(list_multiplans(&store).expect("list").len(), 1);
+        refused += 1;
+    }
+    assert_eq!(refused, SHARED_ENTITY_IDS.len());
+}
+
+#[test]
+fn an_entity_id_may_be_resaved_by_its_own_multiplan() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_multiplan_at_revision(&store, original.clone(), None).expect("create");
+    let mut next = original.clone();
+    next.multiplan.revision += 1;
+    save_multiplan_at_revision(&store, next, original.multiplan.revision).expect("resave");
+}
+
+#[test]
+fn deleting_a_multiplan_frees_its_entity_ids_for_another() {
+    let mut freed = 0;
+    for (_, shared_id) in SHARED_ENTITY_IDS {
+        let directory = scratch();
+        let store = open_app_sql_store(directory.path()).expect("store");
+        save_multiplan_at_revision(&store, fixture(), None).expect("first plan");
+        assert!(delete_multiplan(&store, MULTIPLAN_ID).expect("delete"));
+        save_multiplan_at_revision(&store, second_plan_sharing(shared_id), None)
+            .expect("freed id accepted");
+        freed += 1;
+    }
+    assert_eq!(freed, SHARED_ENTITY_IDS.len());
+}
+
+#[test]
+fn removing_an_entity_from_a_multiplan_frees_its_id() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let original = fixture();
+    save_multiplan_at_revision(&store, original.clone(), None).expect("create");
+    let mut trimmed = original.clone();
+    trimmed.multiplan.revision += 1;
+    trimmed.dependencies.clear();
+    refresh_multiplan_content_hashes(&mut trimmed).expect("trimmed hashes");
+    trimmed.decisions[0].question_content_hash = trimmed.questions[1].content_hash.clone();
+    trimmed.approvals[0].approved_content_hash = trimmed.prs[0].content_hash.clone();
+    trimmed.approvals[0].decisions[0].question_content_hash =
+        trimmed.questions[1].content_hash.clone();
+    save_multiplan_at_revision(&store, trimmed, original.multiplan.revision)
+        .expect("drop dependency");
+    save_multiplan_at_revision(&store, second_plan_sharing("edge-1"), None)
+        .expect("released dependency id accepted");
+}
+
+async fn open_flow_store(directory: &std::path::Path) -> Arc<SqlStore> {
+    let store = Arc::new(open_app_sql_store(directory).expect("store"));
+    let flow = definition();
+    store.create_flow(flow.clone()).await.expect("create flow");
+    store.save_flow_version(flow.id, |_| Ok(())).await.expect("save flow version");
+    store
+}
+
+async fn seed_plan(store: &Arc<SqlStore>) -> MultiplanSnapshot {
+    let seeding = Arc::clone(store);
+    let snapshot = fixture();
+    let saved = snapshot.clone();
+    tokio::task::spawn_blocking(move || save_multiplan_at_revision(&seeding, saved, None))
+        .await
+        .expect("seed joined")
+        .expect("seed saved");
+    snapshot
+}
+
+async fn stored_plan(store: &Arc<SqlStore>) -> MultiplanSnapshot {
+    let reading = Arc::clone(store);
+    tokio::task::spawn_blocking(move || load_multiplan(&reading, MULTIPLAN_ID))
+        .await
+        .expect("load joined")
+        .expect("load")
+        .expect("multiplan")
+}
+
+fn plan_execution(
+    id: &str,
+    created_at_ms: i64,
+    approved_hash: &str,
+) -> shared_types::flow::FlowExecution {
+    let mut built =
+        execution(&definition(), id.to_owned(), created_at_ms, FlowExecutionState::Running);
+    built.package.multiplan_approval = Some(MultiplanFlowApproval {
+        multiplan_id: MULTIPLAN_ID.to_owned(),
+        pr_id: FIRST_PR_ID.to_owned(),
+        approved_content_hash: approved_hash.to_owned(),
+    });
+    built
+}
+
+fn first_pr_status(plan: &MultiplanSnapshot) -> MultiplanPrStatus {
+    plan.prs.iter().find(|pr| pr.id == FIRST_PR_ID).expect("first PR").status
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn starting_a_multiplan_execution_moves_the_pr_to_in_progress_and_bumps_the_revision() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    assert_eq!(first_pr_status(&seeded), MultiplanPrStatus::WaitsYou);
+    store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect("execution admitted");
+    let after = stored_plan(&store).await;
+    assert_eq!(first_pr_status(&after), MultiplanPrStatus::InProgress);
+    assert_eq!(after.multiplan.revision, seeded.multiplan.revision + 1);
+    let listed = store
+        .list_multiplan_flow_executions(MULTIPLAN_ID.to_owned(), FIRST_PR_ID.to_owned())
+        .await
+        .expect("list");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, EXECUTION_ONE_ID);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_multiplan_execution_is_refused_for_a_stale_revision_wrong_hash_or_running_build() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    let stale = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision - 1,
+        )
+        .await
+        .expect_err("stale revision");
+    assert!(matches!(stale, Error::Multiplan { reason: MultiplanRejection::StaleRevision }));
+    let wrong_hash = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &hash('9')),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect_err("hash mismatch");
+    assert!(matches!(
+        wrong_hash,
+        Error::Multiplan { reason: MultiplanRejection::ApprovalRequired }
+    ));
+    assert_eq!(stored_plan(&store).await.multiplan.revision, seeded.multiplan.revision);
+    store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect("first execution");
+    let blocked = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_TWO_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision + 1,
+        )
+        .await
+        .expect_err("running build blocks another");
+    assert!(matches!(blocked, Error::Multiplan { reason: MultiplanRejection::BuildBlocked }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reconciling_a_multiplan_execution_moves_the_pr_status_with_the_flow() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    let created = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect("execution admitted");
+    store
+        .reconcile_multiplan_flow_status(created, MultiplanPrStatus::NotStarted)
+        .await
+        .expect("reconcile");
+    let after = stored_plan(&store).await;
+    assert_eq!(first_pr_status(&after), MultiplanPrStatus::NotStarted);
+    assert_eq!(after.multiplan.revision, seeded.multiplan.revision + 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_latest_multiplan_execution_may_change_the_plan() {
+    let directory = scratch();
+    let store = open_flow_store(directory.path()).await;
+    let seeded = seed_plan(&store).await;
+    let approved = seeded.prs[0].content_hash.clone();
+    let first = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_ONE_ID, EXECUTION_CREATED_AT_MS, &approved),
+            seeded.multiplan.revision,
+        )
+        .await
+        .expect("first execution");
+    store
+        .reconcile_multiplan_flow_status(first.clone(), MultiplanPrStatus::NotStarted)
+        .await
+        .expect("release the pull request");
+    let released_revision = stored_plan(&store).await.multiplan.revision;
+    let second = store
+        .create_multiplan_flow_execution(
+            plan_execution(EXECUTION_TWO_ID, EXECUTION_CREATED_AT_MS, &approved),
+            released_revision,
+        )
+        .await
+        .expect("second execution");
+    let listed = store
+        .list_multiplan_flow_executions(MULTIPLAN_ID.to_owned(), FIRST_PR_ID.to_owned())
+        .await
+        .expect("list");
+    assert_eq!(listed[0].id, second.id);
+    let revision_before = stored_plan(&store).await.multiplan.revision;
+    let stale_update = store
+        .update_multiplan_flow_execution(
+            first.clone(),
+            first.revision,
+            MultiplanPrStatus::InProgress,
+        )
+        .await
+        .expect_err("stale execution update");
+    let stale_reconcile = store
+        .reconcile_multiplan_flow_status(first.clone(), MultiplanPrStatus::NotStarted)
+        .await
+        .expect_err("stale execution reconcile");
+    let stale_merge = store
+        .set_multiplan_merged_from_artifact(first.id.clone(), first.updated_at_ms)
+        .await
+        .expect_err("stale execution merge");
+    for failure in [stale_update, stale_reconcile, stale_merge] {
+        assert!(matches!(
+            failure,
+            Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged }
+        ));
+    }
+    assert_eq!(stored_plan(&store).await.multiplan.revision, revision_before);
+    let mut changed = second.clone();
+    changed.revision += 1;
+    let stale_revision = store
+        .reconcile_multiplan_flow_status(changed, MultiplanPrStatus::NotStarted)
+        .await
+        .expect_err("execution revision mismatch");
+    assert!(matches!(
+        stale_revision,
+        Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged }
+    ));
+    assert_eq!(first_pr_status(&stored_plan(&store).await), MultiplanPrStatus::InProgress);
 }

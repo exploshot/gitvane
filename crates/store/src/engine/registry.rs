@@ -1,16 +1,22 @@
 use shared_types::{
-    RepositoryCommandOptions, RepositorySettings, repository_insights::HistorySizeReport,
+    RepositoryCommandOptions, RepositorySettings, agent_tooling::ToolApprovalScope,
+    repository_insights::HistorySizeReport,
 };
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
     lease_ledger::LeaseLedger,
+    mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
     preview::{
         StoredPreviewMappingEntry, StoredPreviewSession, StoredPreviewSettings, StoredPreviewVm,
     },
     provider_profiles::StoredProviderProfile,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
+    sql::{
+        StackImportRecord, StackOperationRecord, StackRecord, flow_executions::StoredFlowExecution,
+        flows::StoredFlow, multiplan::StoredMultiplan, stack_group::StoredDroppedChange,
+    },
 };
 
 pub const COMMIT_COUNTER: Keyspace<()> =
@@ -77,6 +83,99 @@ pub const PREVIEW_VM_OWNERSHIP: Keyspace<StoredPreviewVm> =
 pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
     Keyspace::new("durable.preview_capacity_guard", &[0x36, 0x05], 1, DurabilityClass::Synced);
 
+pub const FLOW_DEFINITIONS: Keyspace<StoredFlow> =
+    Keyspace::new("durable.flow_definitions", &[0x37, 0x01], 1, DurabilityClass::Synced);
+
+pub const FLOW_VERSIONS: Keyspace<(u32, String)> =
+    Keyspace::new("durable.flow_versions", &[0x37, 0x02], 1, DurabilityClass::Synced);
+
+pub const FLOW_SIMULATIONS: Keyspace<(u64, String)> =
+    Keyspace::new("durable.flow_simulations", &[0x37, 0x03], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS: Keyspace<StoredFlowExecution> =
+    Keyspace::new("durable.flow_executions", &[0x38, 0x01], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS_BY_FLOW: Keyspace<(i64, String)> =
+    Keyspace::new("durable.flow_executions_by_flow", &[0x38, 0x02], 1, DurabilityClass::Synced);
+
+pub const FLOW_RUNNING_EXECUTIONS: Keyspace<(i64, String)> =
+    Keyspace::new("durable.flow_running_executions", &[0x38, 0x03], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTION_RUNS: Keyspace<String> =
+    Keyspace::new("durable.flow_execution_runs", &[0x38, 0x04], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS_BY_MULTIPLAN_PR: Keyspace<(i64, String)> = Keyspace::new(
+    "durable.flow_executions_by_multiplan_pr",
+    &[0x38, 0x05],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const MULTIPLANS: Keyspace<StoredMultiplan> =
+    Keyspace::new("durable.multiplans", &[0x39, 0x01], 1, DurabilityClass::Synced);
+
+pub const MULTIPLAN_REPOSITORY_PRS: Keyspace<(String, String)> =
+    Keyspace::new("durable.multiplan_repository_prs", &[0x39, 0x02], 1, DurabilityClass::Synced);
+
+pub const MULTIPLAN_ENTITY_OWNERS: Keyspace<String> =
+    Keyspace::new("durable.multiplan_entity_owners", &[0x39, 0x03], 1, DurabilityClass::Synced);
+
+pub const MCP_APPROVAL_SCOPE: Keyspace<ToolApprovalScope> =
+    Keyspace::new("durable.mcp_approval_scope", &[0x3A, 0x01], 1, DurabilityClass::Synced);
+
+pub const MCP_APPROVAL_POLICY_DIGESTS: Keyspace<String> =
+    Keyspace::new("durable.mcp_approval_policy_digests", &[0x3A, 0x02], 1, DurabilityClass::Synced);
+
+pub const MCP_APPROVAL_BOUNDARIES: Keyspace<u64> =
+    Keyspace::new("durable.mcp_approval_boundaries", &[0x3A, 0x03], 1, DurabilityClass::Synced);
+
+pub const MCP_TOOL_APPROVALS: Keyspace<StoredToolApproval> =
+    Keyspace::new("durable.mcp_tool_approvals", &[0x3A, 0x04], 1, DurabilityClass::Synced);
+
+pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
+    Keyspace::new("durable.mcp_server_activations", &[0x3A, 0x05], 1, DurabilityClass::Synced);
+
+pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
+    Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
+
+pub const STACK_RECORDS: Keyspace<StackRecord> =
+    Keyspace::new("durable.stack_records", &[0x3B, 0x01], 1, DurabilityClass::Synced);
+
+pub const STACK_IDENTITIES: Keyspace<String> =
+    Keyspace::new("durable.stack_identities", &[0x3B, 0x02], 1, DurabilityClass::Synced);
+
+pub const STACK_BRANCH_OWNERS: Keyspace<String> =
+    Keyspace::new("durable.stack_branch_owners", &[0x3B, 0x03], 1, DurabilityClass::Synced);
+
+pub const STACK_REVISIONS: Keyspace<i64> =
+    Keyspace::new("durable.stack_revisions", &[0x3B, 0x04], 1, DurabilityClass::Synced);
+
+pub const STACK_GROUP_IMPORTS: Keyspace<StackImportRecord> =
+    Keyspace::new("durable.stack_group_imports", &[0x3B, 0x05], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATIONS: Keyspace<StackOperationRecord> =
+    Keyspace::new("durable.stack_operations", &[0x3B, 0x06], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATION_GATES: Keyspace<i64> =
+    Keyspace::new("durable.stack_operation_gates", &[0x3B, 0x07], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATION_RESTORE_EDGES: Keyspace<Vec<crate::sql::StackEdgeRecord>> = Keyspace::new(
+    "durable.stack_operation_restore_edges",
+    &[0x3B, 0x08],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const STACK_DROPPED_CHANGES: Keyspace<StoredDroppedChange> =
+    Keyspace::new("durable.stack_dropped_changes", &[0x3B, 0x09], 1, DurabilityClass::Synced);
+
+pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
+    "durable.stack_dropped_change_sequence",
+    &[0x3B, 0x0A],
+    1,
+    DurabilityClass::Synced,
+);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -125,6 +224,33 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PREVIEW_MAPPINGS.descriptor(),
         PREVIEW_VM_OWNERSHIP.descriptor(),
         PREVIEW_CAPACITY_GUARD.descriptor(),
+        FLOW_DEFINITIONS.descriptor(),
+        FLOW_VERSIONS.descriptor(),
+        FLOW_SIMULATIONS.descriptor(),
+        FLOW_EXECUTIONS.descriptor(),
+        FLOW_EXECUTIONS_BY_FLOW.descriptor(),
+        FLOW_RUNNING_EXECUTIONS.descriptor(),
+        FLOW_EXECUTION_RUNS.descriptor(),
+        FLOW_EXECUTIONS_BY_MULTIPLAN_PR.descriptor(),
+        MULTIPLANS.descriptor(),
+        MULTIPLAN_REPOSITORY_PRS.descriptor(),
+        MULTIPLAN_ENTITY_OWNERS.descriptor(),
+        MCP_APPROVAL_SCOPE.descriptor(),
+        MCP_APPROVAL_POLICY_DIGESTS.descriptor(),
+        MCP_APPROVAL_BOUNDARIES.descriptor(),
+        MCP_TOOL_APPROVALS.descriptor(),
+        MCP_SERVER_ACTIVATIONS.descriptor(),
+        AGENT_EGRESS_HOST_APPROVALS.descriptor(),
+        STACK_RECORDS.descriptor(),
+        STACK_IDENTITIES.descriptor(),
+        STACK_BRANCH_OWNERS.descriptor(),
+        STACK_REVISIONS.descriptor(),
+        STACK_GROUP_IMPORTS.descriptor(),
+        STACK_OPERATIONS.descriptor(),
+        STACK_OPERATION_GATES.descriptor(),
+        STACK_OPERATION_RESTORE_EDGES.descriptor(),
+        STACK_DROPPED_CHANGES.descriptor(),
+        STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -160,6 +286,33 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PREVIEW_MAPPINGS.prefix(),
     PREVIEW_VM_OWNERSHIP.prefix(),
     PREVIEW_CAPACITY_GUARD.prefix(),
+    FLOW_DEFINITIONS.prefix(),
+    FLOW_VERSIONS.prefix(),
+    FLOW_SIMULATIONS.prefix(),
+    FLOW_EXECUTIONS.prefix(),
+    FLOW_EXECUTIONS_BY_FLOW.prefix(),
+    FLOW_RUNNING_EXECUTIONS.prefix(),
+    FLOW_EXECUTION_RUNS.prefix(),
+    FLOW_EXECUTIONS_BY_MULTIPLAN_PR.prefix(),
+    MULTIPLANS.prefix(),
+    MULTIPLAN_REPOSITORY_PRS.prefix(),
+    MULTIPLAN_ENTITY_OWNERS.prefix(),
+    MCP_APPROVAL_SCOPE.prefix(),
+    MCP_APPROVAL_POLICY_DIGESTS.prefix(),
+    MCP_APPROVAL_BOUNDARIES.prefix(),
+    MCP_TOOL_APPROVALS.prefix(),
+    MCP_SERVER_ACTIVATIONS.prefix(),
+    AGENT_EGRESS_HOST_APPROVALS.prefix(),
+    STACK_RECORDS.prefix(),
+    STACK_IDENTITIES.prefix(),
+    STACK_BRANCH_OWNERS.prefix(),
+    STACK_REVISIONS.prefix(),
+    STACK_GROUP_IMPORTS.prefix(),
+    STACK_OPERATIONS.prefix(),
+    STACK_OPERATION_GATES.prefix(),
+    STACK_OPERATION_RESTORE_EDGES.prefix(),
+    STACK_DROPPED_CHANGES.prefix(),
+    STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

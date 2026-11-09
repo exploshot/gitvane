@@ -1,41 +1,45 @@
-use diesel::prelude::*;
+use serde::{Deserialize, Serialize};
 use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{FlowDefinition, FlowExecution, FlowExecutionState, FlowVersion};
 
-use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::flows::{get_flow, synchronize_remote_flow_version_in_transaction};
-use crate::sql::schema::{flow_execution_agent_runs, flow_executions};
+use crate::engine::{
+    FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW, FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+    FLOW_RUNNING_EXECUTIONS, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
+use crate::sql::flows::{load_flow, stage_remote_flow_version};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
-const EXECUTION_TABLE: &str = "flow_executions";
-const EXECUTION_RUN_TABLE: &str = "flow_execution_agent_runs";
-const EXECUTION_CREATE_OPERATION: &str = "flow_execution_create";
-const EXECUTION_GET_OPERATION: &str = "flow_execution_get";
-const EXECUTION_LIST_OPERATION: &str = "flow_execution_list";
-const EXECUTION_RECOVERY_LIST_OPERATION: &str = "flow_execution_recovery_list";
-const EXECUTION_UPDATE_OPERATION: &str = "flow_execution_update";
 pub const MAX_EXECUTION_JSON_BYTES: usize = 1_000_000;
 pub const FLOW_EXECUTION_PAGE_SIZE: usize = 16;
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = flow_executions)]
-pub(crate) struct ExecutionRow {
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredFlowExecution {
     id: String,
     flow_id: String,
     created_at_ms: i64,
-    revision: i64,
+    revision: u64,
     execution_json: String,
 }
 
-#[derive(Insertable)]
-#[diesel(table_name = flow_execution_agent_runs)]
-struct ExecutionRunRow<'a> {
-    run_id: &'a str,
-    execution_id: &'a str,
+pub(crate) struct LoadedExecution {
+    pub(crate) execution: FlowExecution,
+    pub(crate) version: RecordVersion,
 }
 
 fn rejected(reason: FlowRejection) -> Error {
     Error::Flow { reason }
+}
+
+fn execution_key(id: &str) -> RecordKey {
+    RecordKey::new().text(id)
+}
+
+fn by_flow_key(flow_id: &str, id: &str) -> RecordKey {
+    RecordKey::new().text(flow_id).text(id)
+}
+
+fn by_multiplan_key(multiplan_id: &str, pr_id: &str, id: &str) -> RecordKey {
+    RecordKey::new().text(multiplan_id).text(pr_id).text(id)
 }
 
 fn execution_json(execution: &FlowExecution) -> Result<String> {
@@ -46,29 +50,136 @@ fn execution_json(execution: &FlowExecution) -> Result<String> {
     Ok(json)
 }
 
-pub(crate) fn decode_execution(row: ExecutionRow) -> Result<FlowExecution> {
-    if row.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
+fn stored_of(execution: &FlowExecution) -> Result<StoredFlowExecution> {
+    Ok(StoredFlowExecution {
+        id: execution.id.clone(),
+        flow_id: execution.flow_id.clone(),
+        created_at_ms: execution.created_at_ms,
+        revision: execution.revision,
+        execution_json: execution_json(execution)?,
+    })
+}
+
+fn decode_execution(stored: &StoredFlowExecution) -> Result<FlowExecution> {
+    if stored.execution_json.len() > MAX_EXECUTION_JSON_BYTES {
         return Err(rejected(FlowRejection::Size));
     }
     let execution: FlowExecution =
-        serde_json::from_str(&row.execution_json).map_err(|_| rejected(FlowRejection::Yaml))?;
-    if execution.id != row.id
-        || execution.flow_id != row.flow_id
-        || execution.created_at_ms != row.created_at_ms
-        || i64::try_from(execution.revision)
-            .map_err(|_| rejected(FlowRejection::SimulationLimit))?
-            != row.revision
+        serde_json::from_str(&stored.execution_json).map_err(|_| rejected(FlowRejection::Yaml))?;
+    if execution.id != stored.id
+        || execution.flow_id != stored.flow_id
+        || execution.created_at_ms != stored.created_at_ms
+        || execution.revision != stored.revision
     {
         return Err(rejected(FlowRejection::Identity));
     }
     Ok(execution)
 }
 
-pub fn create_flow_execution(
-    connection: &mut SqliteConnection,
+fn newest_first(entries: &mut [(i64, String)]) {
+    entries.sort_by(|left, right| right.cmp(left));
+}
+
+pub(crate) fn load_execution(snapshot: &Snapshot, id: &str) -> Result<LoadedExecution> {
+    let record = snapshot
+        .get(&FLOW_EXECUTIONS, &execution_key(id))?
+        .ok_or_else(|| rejected(FlowRejection::ExecutionNotFound))?;
+    Ok(LoadedExecution { execution: decode_execution(&record.value)?, version: record.version })
+}
+
+fn load_executions(snapshot: &Snapshot, entries: &[(i64, String)]) -> Result<Vec<FlowExecution>> {
+    entries.iter().map(|(_, id)| Ok(load_execution(snapshot, id)?.execution)).collect()
+}
+
+fn index_entries(
+    snapshot: &Snapshot,
+    keyspace: &crate::engine::Keyspace<(i64, String)>,
+    prefix: &RecordKey,
+) -> Result<Vec<(i64, String)>> {
+    let mut entries: Vec<(i64, String)> = snapshot
+        .scan_prefix(keyspace, prefix)?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect();
+    newest_first(&mut entries);
+    Ok(entries)
+}
+
+pub(crate) fn multiplan_executions(
+    snapshot: &Snapshot,
+    multiplan_id: &str,
+    pr_id: &str,
+) -> Result<Vec<FlowExecution>> {
+    let prefix = RecordKey::new().text(multiplan_id).text(pr_id);
+    let entries = index_entries(snapshot, &FLOW_EXECUTIONS_BY_MULTIPLAN_PR, &prefix)?;
+    load_executions(snapshot, &entries)
+}
+
+pub(crate) fn get_flow_execution(snapshot: &Snapshot, id: &str) -> Result<FlowExecution> {
+    Ok(load_execution(snapshot, id)?.execution)
+}
+
+fn get_flow_execution_for_run(snapshot: &Snapshot, run_id: &str) -> Result<Option<FlowExecution>> {
+    shared_types::agent_runtime::AgentRunId::try_from(run_id.to_owned())?;
+    snapshot
+        .get(&FLOW_EXECUTION_RUNS, &RecordKey::new().text(run_id))?
+        .map(|record| get_flow_execution(snapshot, &record.value))
+        .transpose()
+}
+
+fn list_flow_executions_page(
+    snapshot: &Snapshot,
+    flow_id: &str,
+    offset: u64,
+) -> Result<Vec<FlowExecution>> {
+    let offset = usize::try_from(offset).map_err(|_| rejected(FlowRejection::Size))?;
+    let entries =
+        index_entries(snapshot, &FLOW_EXECUTIONS_BY_FLOW, &RecordKey::new().text(flow_id))?;
+    let page: Vec<(i64, String)> =
+        entries.into_iter().skip(offset).take(FLOW_EXECUTION_PAGE_SIZE).collect();
+    load_executions(snapshot, &page)
+}
+
+fn list_flow_executions(snapshot: &Snapshot, flow_id: &str) -> Result<Vec<FlowExecution>> {
+    let entries =
+        index_entries(snapshot, &FLOW_EXECUTIONS_BY_FLOW, &RecordKey::new().text(flow_id))?;
+    load_executions(snapshot, &entries)
+}
+
+fn list_running_flow_executions(snapshot: &Snapshot) -> Result<Vec<FlowExecution>> {
+    let entries = index_entries(snapshot, &FLOW_RUNNING_EXECUTIONS, &RecordKey::new())?;
+    load_executions(snapshot, &entries)
+}
+
+fn stage_indexes(writes: &mut WriteSet, execution: &FlowExecution) -> Result<()> {
+    let entry = (execution.created_at_ms, execution.id.clone());
+    writes.put(
+        &FLOW_EXECUTIONS_BY_FLOW,
+        &by_flow_key(&execution.flow_id, &execution.id),
+        &entry,
+    )?;
+    if let Some(gate) = &execution.package.multiplan_approval {
+        writes.put(
+            &FLOW_EXECUTIONS_BY_MULTIPLAN_PR,
+            &by_multiplan_key(&gate.multiplan_id, &gate.pr_id, &execution.id),
+            &entry,
+        )?;
+    }
+    let running_key = execution_key(&execution.id);
+    if execution.state == FlowExecutionState::Running {
+        writes.put(&FLOW_RUNNING_EXECUTIONS, &running_key, &entry)?;
+    } else {
+        writes.delete(&FLOW_RUNNING_EXECUTIONS, &running_key)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_create_execution(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     execution: &FlowExecution,
-) -> Result<FlowExecution> {
-    let record = get_flow(connection, &execution.flow_id)?;
+) -> Result<()> {
+    let record = load_flow(snapshot, &execution.flow_id)?.record;
     if record.summary.archived {
         return Err(rejected(FlowRejection::Checkpoint));
     }
@@ -77,127 +188,34 @@ pub fn create_flow_execution(
     }) {
         return Err(rejected(FlowRejection::VersionNotFound));
     }
-    let row = ExecutionRow {
-        id: execution.id.clone(),
-        flow_id: execution.flow_id.clone(),
-        created_at_ms: execution.created_at_ms,
-        revision: i64::try_from(execution.revision)
-            .map_err(|_| rejected(FlowRejection::SimulationLimit))?,
-        execution_json: execution_json(execution)?,
-    };
-    diesel::insert_into(flow_executions::table)
-        .values(&row)
-        .execute(connection)
-        .map_err(sql_err(EXECUTION_CREATE_OPERATION, EXECUTION_TABLE))?;
-    Ok(execution.clone())
+    stage_new_execution(snapshot, writes, execution)
 }
 
-pub fn get_flow_execution(connection: &mut SqliteConnection, id: &str) -> Result<FlowExecution> {
-    let row = flow_executions::table
-        .find(id)
-        .select(ExecutionRow::as_select())
-        .first(connection)
-        .optional()
-        .map_err(sql_err(EXECUTION_GET_OPERATION, EXECUTION_TABLE))?
-        .ok_or_else(|| rejected(FlowRejection::ExecutionNotFound))?;
-    decode_execution(row)
-}
-
-pub fn get_flow_execution_for_run(
-    connection: &mut SqliteConnection,
-    run_id: &str,
-) -> Result<Option<FlowExecution>> {
-    shared_types::agent_runtime::AgentRunId::try_from(run_id.to_owned())?;
-    let execution_id: Option<String> = flow_execution_agent_runs::table
-        .find(run_id)
-        .select(flow_execution_agent_runs::execution_id)
-        .first(connection)
-        .optional()
-        .map_err(sql_err(EXECUTION_GET_OPERATION, EXECUTION_RUN_TABLE))?;
-    execution_id.map(|id| get_flow_execution(connection, &id)).transpose()
-}
-
-pub fn list_flow_executions(
-    connection: &mut SqliteConnection,
-    flow_id: &str,
-) -> Result<Vec<FlowExecution>> {
-    let mut executions = Vec::new();
-    loop {
-        let offset = u64::try_from(executions.len()).map_err(|_| rejected(FlowRejection::Size))?;
-        let page = list_flow_executions_page(connection, flow_id, offset)?;
-        let page_len = page.len();
-        executions.extend(page);
-        if page_len < FLOW_EXECUTION_PAGE_SIZE {
-            return Ok(executions);
-        }
+pub(crate) fn stage_new_execution(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    execution: &FlowExecution,
+) -> Result<()> {
+    if snapshot.version(&FLOW_EXECUTIONS, &execution_key(&execution.id))? != RecordVersion::ABSENT {
+        return Err(rejected(FlowRejection::DuplicateId));
     }
+    writes.put_if(
+        &FLOW_EXECUTIONS,
+        &execution_key(&execution.id),
+        RecordVersion::ABSENT,
+        &stored_of(execution)?,
+    )?;
+    stage_indexes(writes, execution)
 }
 
-pub fn list_flow_executions_page(
-    connection: &mut SqliteConnection,
-    flow_id: &str,
-    offset: u64,
-) -> Result<Vec<FlowExecution>> {
-    let offset = i64::try_from(offset).map_err(|_| rejected(FlowRejection::Size))?;
-    let limit =
-        i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;
-    let rows: Vec<ExecutionRow> = flow_executions::table
-        .filter(flow_executions::flow_id.eq(flow_id))
-        .order((flow_executions::created_at_ms.desc(), flow_executions::id.desc()))
-        .limit(limit)
-        .offset(offset)
-        .select(ExecutionRow::as_select())
-        .load(connection)
-        .map_err(sql_err(EXECUTION_LIST_OPERATION, EXECUTION_TABLE))?;
-    rows.into_iter().map(decode_execution).collect()
-}
-
-pub fn list_running_flow_executions(
-    connection: &mut SqliteConnection,
-) -> Result<Vec<FlowExecution>> {
-    let limit =
-        i64::try_from(FLOW_EXECUTION_PAGE_SIZE).map_err(|_| rejected(FlowRejection::Size))?;
-    let mut offset = 0_i64;
-    let mut running = Vec::new();
-    loop {
-        let rows: Vec<ExecutionRow> = flow_executions::table
-            .order((flow_executions::created_at_ms.desc(), flow_executions::id.desc()))
-            .limit(limit)
-            .offset(offset)
-            .select(ExecutionRow::as_select())
-            .load(connection)
-            .map_err(sql_err(EXECUTION_RECOVERY_LIST_OPERATION, EXECUTION_TABLE))?;
-        let page_len = rows.len();
-        for row in rows {
-            let execution = decode_execution(row)?;
-            if execution.state == FlowExecutionState::Running {
-                running.push(execution);
-            }
-        }
-        if page_len < FLOW_EXECUTION_PAGE_SIZE {
-            return Ok(running);
-        }
-        let page_len = i64::try_from(page_len).map_err(|_| rejected(FlowRejection::Size))?;
-        offset = offset.checked_add(page_len).ok_or_else(|| rejected(FlowRejection::Size))?;
-    }
-}
-
-pub fn update_flow_execution(
-    connection: &mut SqliteConnection,
+pub(crate) fn stage_update_execution(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     execution: &FlowExecution,
     expected_revision: u64,
-) -> Result<FlowExecution> {
-    write_transaction(connection, EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE, |connection| {
-        update_flow_execution_in_transaction(connection, execution, expected_revision)
-    })
-}
-
-pub(crate) fn update_flow_execution_in_transaction(
-    connection: &mut SqliteConnection,
-    execution: &FlowExecution,
-    expected_revision: u64,
-) -> Result<FlowExecution> {
-    let prior = get_flow_execution(connection, &execution.id)?;
+) -> Result<()> {
+    let loaded = load_execution(snapshot, &execution.id)?;
+    let prior = loaded.execution;
     if prior.flow_id != execution.flow_id
         || prior.created_at_ms != execution.created_at_ms
         || prior.version != execution.version
@@ -219,33 +237,24 @@ pub(crate) fn update_flow_execution_in_transaction(
     {
         return Err(rejected(FlowRejection::ExecutionChanged));
     }
-    let json = execution_json(execution)?;
-    let revision =
-        i64::try_from(execution.revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
-    let expected =
-        i64::try_from(expected_revision).map_err(|_| rejected(FlowRejection::SimulationLimit))?;
-    let changed = diesel::update(
-        flow_executions::table
-            .filter(flow_executions::id.eq(&execution.id))
-            .filter(flow_executions::revision.eq(expected)),
-    )
-    .set((flow_executions::revision.eq(revision), flow_executions::execution_json.eq(&json)))
-    .execute(connection)
-    .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_TABLE))?;
-    if changed != 1 {
-        return Err(rejected(FlowRejection::ExecutionChanged));
-    }
+    writes.put_if(
+        &FLOW_EXECUTIONS,
+        &execution_key(&execution.id),
+        loaded.version,
+        &stored_of(execution)?,
+    )?;
+    stage_indexes(writes, execution)?;
     for (before, after) in prior.nodes.iter().zip(&execution.nodes) {
         for run_id in &after.agent_run_ids[before.agent_run_ids.len()..] {
             shared_types::agent_runtime::AgentRunId::try_from(run_id.clone())?;
-            let link = ExecutionRunRow { run_id, execution_id: &execution.id };
-            diesel::insert_into(flow_execution_agent_runs::table)
-                .values(&link)
-                .execute(connection)
-                .map_err(sql_err(EXECUTION_UPDATE_OPERATION, EXECUTION_RUN_TABLE))?;
+            let key = RecordKey::new().text(run_id);
+            if snapshot.version(&FLOW_EXECUTION_RUNS, &key)? != RecordVersion::ABSENT {
+                return Err(rejected(FlowRejection::ExecutionChanged));
+            }
+            writes.put_if(&FLOW_EXECUTION_RUNS, &key, RecordVersion::ABSENT, &execution.id)?;
         }
     }
-    Ok(execution.clone())
+    Ok(())
 }
 
 impl SqlStore {
@@ -255,52 +264,54 @@ impl SqlStore {
         synchronize: bool,
         validate: fn(&FlowDefinition) -> Result<()>,
     ) -> Result<FlowExecution> {
-        self.write(payload_bytes_of(&(&execution, &synchronize))?, move |connection| {
-            write_transaction(
-                connection,
-                EXECUTION_CREATE_OPERATION,
-                EXECUTION_TABLE,
-                |connection| {
-                    if synchronize {
-                        let version = FlowVersion {
-                            number: execution.version,
-                            definition: execution.definition.clone(),
-                        };
-                        synchronize_remote_flow_version_in_transaction(
-                            connection, &version, validate,
-                        )?;
-                    }
-                    let record = get_flow(connection, &execution.flow_id)?;
-                    if record.summary.archived {
-                        return Err(rejected(FlowRejection::Checkpoint));
-                    }
-                    create_flow_execution(connection, &execution)
-                },
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&execution, &synchronize))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let mut writes = WriteSet::new();
+                if synchronize {
+                    let version = FlowVersion {
+                        number: execution.version,
+                        definition: execution.definition.clone(),
+                    };
+                    stage_remote_flow_version(snapshot, &mut writes, &version, validate)?;
+                    stage_new_execution(snapshot, &mut writes, &execution)?;
+                } else {
+                    stage_create_execution(snapshot, &mut writes, &execution)?;
+                }
+                Ok((writes, execution.clone()))
+            })
         })
         .await
     }
 
     pub async fn create_flow_execution(&self, execution: FlowExecution) -> Result<FlowExecution> {
-        self.write(payload_bytes_of(&execution)?, move |connection| {
-            create_flow_execution(connection, &execution)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&execution)?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let mut writes = WriteSet::new();
+                stage_create_execution(snapshot, &mut writes, &execution)?;
+                Ok((writes, execution.clone()))
+            })
         })
         .await
     }
 
     pub async fn get_flow_execution(&self, id: String) -> Result<FlowExecution> {
-        self.read(move |connection| get_flow_execution(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| get_flow_execution(&durable.snapshot()?, &id)).await
     }
 
     pub async fn get_flow_execution_for_run(
         &self,
         run_id: String,
     ) -> Result<Option<FlowExecution>> {
-        self.read(move |connection| get_flow_execution_for_run(connection, &run_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| get_flow_execution_for_run(&durable.snapshot()?, &run_id)).await
     }
 
     pub async fn list_flow_executions(&self, flow_id: String) -> Result<Vec<FlowExecution>> {
-        self.read(move |connection| list_flow_executions(connection, &flow_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| list_flow_executions(&durable.snapshot()?, &flow_id)).await
     }
 
     pub async fn list_flow_executions_page(
@@ -308,11 +319,13 @@ impl SqlStore {
         flow_id: String,
         offset: u64,
     ) -> Result<Vec<FlowExecution>> {
-        self.read(move |connection| list_flow_executions_page(connection, &flow_id, offset)).await
+        let durable = self.durable_handle();
+        self.read(move |_| list_flow_executions_page(&durable.snapshot()?, &flow_id, offset)).await
     }
 
     pub async fn list_running_flow_executions(&self) -> Result<Vec<FlowExecution>> {
-        self.read(list_running_flow_executions).await
+        let durable = self.durable_handle();
+        self.read(move |_| list_running_flow_executions(&durable.snapshot()?)).await
     }
 
     pub async fn update_flow_execution(
@@ -320,8 +333,13 @@ impl SqlStore {
         execution: FlowExecution,
         expected_revision: u64,
     ) -> Result<FlowExecution> {
-        self.write(payload_bytes_of(&(&execution, &expected_revision))?, move |connection| {
-            update_flow_execution(connection, &execution, expected_revision)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&execution, &expected_revision))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let mut writes = WriteSet::new();
+                stage_update_execution(snapshot, &mut writes, &execution, expected_revision)?;
+                Ok((writes, execution.clone()))
+            })
         })
         .await
     }

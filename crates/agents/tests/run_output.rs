@@ -173,8 +173,7 @@ fn set_host_profile(context: &mut RunContext, profile: WorkerProcessProfile) {
 fn context(path: &Path, text: &str, id: u8) -> RunContext {
     let path = path.canonicalize().expect("canonical worktree");
     let service = Arc::new(
-        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let worktree_handle =
         service.register_worktree(Arc::new(Authority(path.clone()))).expect("worktree handle");
@@ -431,8 +430,7 @@ async fn direct_run_preserves_invalid_utf8_output_bytes() {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let path = directory.path().canonicalize().expect("canonical worktree");
     let service = Arc::new(
-        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let mut context = context(&path, FIRST_INPUT, 8);
     context.worktree_handle =
@@ -470,8 +468,7 @@ async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
         let path = directory.path().canonicalize().expect("canonical worktree");
         let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
         let service = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let mut context = context(&path, FIRST_INPUT, 8);
         context.worktree_handle =
@@ -494,8 +491,7 @@ async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
         let handle = runner.start(context).await.expect("direct run");
         let live_probe = DirectProcessRunner::new(
             Arc::new(
-                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                    .expect("probe leases"),
+                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("probe leases"),
             ),
             Arc::clone(&store),
         );
@@ -544,8 +540,7 @@ async fn direct_process_identity_proves_a_dead_attempt_after_runner_restart() {
         drop(store);
         let reopened = Arc::new(open_peer_sql_store(directory.path()).expect("reopened store"));
         let fresh_leases = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("fresh leases"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("fresh leases"),
         );
         let fresh = DirectProcessRunner::new(fresh_leases, reopened);
         let recovered = fresh
@@ -573,8 +568,7 @@ async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_s
         let path = directory.path().canonicalize().expect("canonical worktree");
         let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
         let service = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let mut context = context(&path, FIRST_INPUT, 8);
         context.worktree_handle =
@@ -622,8 +616,7 @@ async fn direct_runner_reused_pid_with_different_start_time_proves_old_attempt_s
         assert_eq!(changed, 1);
         let fresh = DirectProcessRunner::new(
             Arc::new(
-                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                    .expect("probe leases"),
+                LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("probe leases"),
             ),
             Arc::clone(&store),
         );
@@ -666,8 +659,7 @@ async fn wait_error_with_leader_outcome_retains_live_process_identity() {
         let path = directory.path().canonicalize().expect("canonical worktree");
         let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
         let service = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let mut context = context(&path, FIRST_INPUT, 8);
         context.worktree_handle =
@@ -724,8 +716,7 @@ async fn startup_failure_records_successful_wait_before_returning() {
         let path = directory.path().canonicalize().expect("canonical worktree");
         let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
         let service = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let mut context = context(&path, FIRST_INPUT, 8);
         context.worktree_handle =
@@ -757,8 +748,7 @@ async fn startup_failure_records_successful_wait_before_returning() {
         drop(store);
         let reopened = Arc::new(open_peer_sql_store(directory.path()).expect("reopened store"));
         let fresh_leases = Arc::new(
-            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("fresh leases"),
+            LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("fresh leases"),
         );
         let fresh = DirectProcessRunner::new(fresh_leases, reopened);
         assert!(fresh.recover_lost(run_id, attempt, fence).await.expect("recovery").is_some());

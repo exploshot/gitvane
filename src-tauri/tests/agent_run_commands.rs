@@ -410,10 +410,7 @@ fn initialized_fixture_with_resource_resolution(
         resource_dir,
         Arc::clone(&scope),
         GitScheduler::new(Default::default()).expect("scheduler"),
-        Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
-        ),
+        Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases")),
         RunServiceIntegrations {
             mcp_host: Arc::new(FixtureMcpHost),
             bus: None,
@@ -774,8 +771,7 @@ async fn author_command_resolves_os_sandbox_from_run_services() {
         )
         .expect("launch profile");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let services = Arc::new(
         RunServices::new(
@@ -827,7 +823,7 @@ async fn agent_settings_status_reports_unavailable_run_isolation() {
             store,
             GitScheduler::new(Default::default()).expect("scheduler"),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("lease service"),
             ),
             DEFAULT_RUN_CAPACITY,
@@ -855,7 +851,7 @@ fn local_task_launch_override_ipc_set_and_clear_updates_live_services() {
             Arc::clone(&store),
             GitScheduler::new(Default::default()).expect("scheduler"),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("lease service"),
             ),
             DEFAULT_RUN_CAPACITY,
@@ -912,10 +908,7 @@ async fn agent_settings_status_with(
         Arc::new(RepositoryScope::default()),
         store,
         GitScheduler::new(Default::default()).expect("scheduler"),
-        Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
-        ),
+        Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases")),
         DEFAULT_RUN_CAPACITY,
         launch,
     )
@@ -1014,10 +1007,7 @@ async fn agent_settings_checks_local_task_cli_when_feature_cli_differs() {
             Arc::new(RepositoryScope::default()),
             store,
             GitScheduler::new(Default::default()).expect("scheduler"),
-            Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                    .expect("leases"),
-            ),
+            Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases")),
             DEFAULT_RUN_CAPACITY,
             launch,
         )

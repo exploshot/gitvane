@@ -58,8 +58,7 @@ pub(crate) async fn fixture() -> Fixture {
         .expect("grant");
     let admission = Arc::new(scope.admit(&repository.path).expect("admission"));
     let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let leases =
-        Arc::new(LeaseService::new(4, Arc::new(SystemLeaseClock::default())).expect("leases"));
+    let leases = Arc::new(LeaseService::new(4, Arc::new(SystemLeaseClock)).expect("leases"));
     let binding = DaemonReadBinding::with_repositories(
         scope,
         scheduler,

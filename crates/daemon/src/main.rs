@@ -345,11 +345,8 @@ async fn serve_claimed(
             history_index: Some(Arc::clone(&history_index)),
         };
         let leases = Arc::new(
-            agents::LeaseService::new(
-                MAX_AGENT_WORKERS,
-                Arc::new(agents::SystemLeaseClock::default()),
-            )
-            .map_err(|_| invalid())?,
+            agents::LeaseService::new(MAX_AGENT_WORKERS, Arc::new(agents::SystemLeaseClock))
+                .map_err(|_| invalid())?,
         );
         Ok((scope, scheduler, services, leases, repositories, graph_cache, history_index))
     })()

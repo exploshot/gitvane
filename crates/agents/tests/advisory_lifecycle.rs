@@ -50,7 +50,7 @@ fn publication_fault(
     let signal = Arc::clone(&observed);
     let started = Arc::new(AtomicUsize::new(0));
     let worker_started = Arc::clone(&started);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     service
         .observe_advisory_publication(Arc::new(move |current| {
             if current == step {
@@ -98,7 +98,7 @@ fn removed_directory_after_temporary_open(step: AdvisoryPublicationStep, orphan:
     let observed = Arc::new(AtomicUsize::new(0));
     let signal = Arc::clone(&observed);
     let removed = advisory.clone();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     service
         .observe_advisory_publication(Arc::new(move |current| {
             if current == step {
@@ -284,12 +284,12 @@ struct FirstAdvisoryClock {
 }
 
 impl LeaseClock for FirstAdvisoryClock {
-    fn now(&self) -> Duration {
+    fn now(&self) -> agents::LeaseResult<Duration> {
         if self.calls.fetch_add(1, Ordering::SeqCst) + 1 == FIRST_ADVISORY_CLOCK_CALL {
             self.entered.send(()).unwrap();
             self.release.lock().unwrap().recv().unwrap();
         }
-        Duration::ZERO
+        Ok(Duration::ZERO)
     }
 }
 
@@ -449,7 +449,7 @@ async fn owned_worker_publishes_renews_and_cleans_its_advisory_after_join() {
     let target = advisory.join(ADVISORY_FILE);
     let owner_lock_path = advisory.join(OWNER_LOCK_FILE);
 
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory)))
         .unwrap();
@@ -511,7 +511,7 @@ async fn restarted_worker_replaces_an_orphaned_advisory_before_expiry() {
     let bytes = encode_agent_lease_advisory(&foreign).unwrap();
     std::fs::write(&target, &bytes).unwrap();
     std::fs::write(advisory.join(OWNER_LOCK_FILE), b"").unwrap();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority::new(worktree, common, advisory))).unwrap();
     let (release, released) = mpsc::channel();
@@ -544,8 +544,7 @@ async fn live_publisher_refuses_another_daemon_for_the_same_worktree() {
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
-    let first_service =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let first_service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let first_handle = first_service
         .register_worktree(Arc::new(Authority::new(
             worktree.clone(),
@@ -567,8 +566,7 @@ async fn live_publisher_refuses_another_daemon_for_the_same_worktree() {
     )
     .unwrap();
     let original = std::fs::read(&target).unwrap();
-    let second_service =
-        Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let second_service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let second_handle = second_service
         .register_worktree(Arc::new(Authority::new(worktree, common, advisory)))
         .unwrap();
@@ -598,7 +596,7 @@ fn publication_does_not_replace_a_symlink() {
     std::fs::write(&victim, b"untouched").unwrap();
     let target = advisory.join(ADVISORY_FILE);
     std::os::unix::fs::symlink(&victim, &target).unwrap();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority::new(worktree, common, advisory))).unwrap();
     let result = start_owned_worker(
@@ -622,7 +620,7 @@ async fn release_preserves_a_foreign_advisory_replacing_its_own() {
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory)))
         .unwrap();
@@ -677,7 +675,7 @@ async fn advisory_lock_timeout_bounds_refresh_and_release() {
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree, common, advisory.clone())))
         .unwrap();
@@ -735,7 +733,7 @@ async fn broken_worker_keeps_the_advisory_until_its_job_stops_then_removes_it() 
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority::new(worktree, common, advisory))).unwrap();
     let (release, released) = mpsc::channel();
@@ -771,7 +769,7 @@ async fn advisory_refresh_failure_stops_the_job_and_reports_the_cause() {
     let common = worktree.join(".git");
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree, common, advisory.clone())))
         .unwrap();
@@ -815,7 +813,7 @@ async fn malformed_advisory_is_removed_and_reported_after_job_completion() {
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
     let target = advisory.join(ADVISORY_FILE);
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle =
         service.register_worktree(Arc::new(Authority::new(worktree, common, advisory))).unwrap();
     let (release, released) = mpsc::channel();
@@ -854,7 +852,7 @@ async fn removed_advisory_before_release_is_path_unavailable() {
     let common = worktree.join(".git");
     let advisory = common.join("worktrees").join("agent");
     std::fs::create_dir_all(&advisory).unwrap();
-    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+    let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
     let handle = service
         .register_worktree(Arc::new(Authority::new(worktree.clone(), common, advisory.clone())))
         .unwrap();
@@ -894,8 +892,7 @@ async fn job_failure_survives_successful_and_failed_advisory_release() {
         let advisory = common.join("worktrees").join("agent");
         std::fs::create_dir_all(&advisory).unwrap();
         let target = advisory.join(ADVISORY_FILE);
-        let service =
-            Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap());
+        let service = Arc::new(LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap());
         let handle = service
             .register_worktree(Arc::new(Authority::new(worktree, common, advisory)))
             .unwrap();

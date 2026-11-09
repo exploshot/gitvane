@@ -127,8 +127,7 @@ async fn workspace_fixture_with_state(started: bool) -> WorkspaceFixture {
     };
     let run_lease = if started {
         let leases = Arc::new(
-            LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         Some(
             LeaseMutationAdmission::new(Arc::clone(&scope), leases)

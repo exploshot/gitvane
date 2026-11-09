@@ -3558,8 +3558,7 @@ async fn direct_runner_fixture_with_recording_failures(
 ) -> (Fixture, Arc<DirectProcessRunner>) {
     let mut fixture = fixture_with_launch(process_config(argument)).await;
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let mut direct = DirectProcessRunner::new(Arc::clone(&leases), Arc::clone(&fixture.store));
     if fail_recording {
@@ -3621,8 +3620,7 @@ async fn fixture_with_launch_and_capacity(launch: RunLaunchConfig, capacity: usi
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let services = RunServices::new(
@@ -3647,8 +3645,7 @@ async fn owned_command_reconciliation_leaves_foreign_queued_runs_untouched() {
         .await
         .expect("foreign queued run");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("command leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("command leases"),
     );
     let command = RunServices::new(
         Arc::new(RepositoryScope::default()),
@@ -3673,8 +3670,7 @@ async fn failed_command_submission_does_not_adopt_foreign_run_with_same_id() {
     let fixture = fixture().await;
     let unavailable_launch = launch_without_explicit_profile();
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("command leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("command leases"),
     );
     let command = RunServices::new(
         Arc::clone(&fixture.scope),
@@ -3711,8 +3707,7 @@ async fn owned_command_dispatch_leaves_foreign_queued_runs_untouched() {
         .await
         .expect("foreign queued run");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("command leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("command leases"),
     );
     let command = RunServices::new(
         Arc::clone(&fixture.scope),
@@ -3769,8 +3764,7 @@ async fn granted_daemon_reconciliation_and_dispatch_preserve_foreign_gui_queue()
         )
         .expect("daemon grant");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("daemon leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("daemon leases"),
     );
     let daemon = RunServices::new(
         scope,
@@ -3803,8 +3797,7 @@ async fn verify_gui_reconciliation_preserves_live_daemon_run_outside_gui_grants(
         agent_worktree_path(foreign.to_str().expect("daemon repository path"), queued.run_id)
             .expect("daemon worktree path");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("daemon lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("daemon lease service"),
     );
     let hold = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases)
         .acquire_run_lease(admission, OWNER, TASK_REF, &worktree)
@@ -3835,8 +3828,7 @@ async fn verify_gui_reconciliation_preserves_live_daemon_run_outside_gui_grants(
         )
         .expect("GUI grant");
     let gui_leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("GUI lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("GUI lease service"),
     );
     let gui = RunServices::new(
         gui_scope,
@@ -4000,8 +3992,7 @@ fn hold_run_lease(fixture: &Fixture, run_id: AgentRunId) -> RepositoryLocalLease
     let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
         .expect("run worktree path");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases)
         .acquire_run_lease(admission, OWNER, TASK_REF, &path)
@@ -4045,8 +4036,7 @@ async fn wait_for_run_lease_release(fixture: &Fixture, run_id: AgentRunId) {
     let path = agent_worktree_path(fixture.path.to_str().expect("repository path"), run_id)
         .expect("run worktree path");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let gate = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases);
     let lease = tokio::time::timeout(LIVE_STATE_DEADLINE, async {
@@ -4168,7 +4158,7 @@ async fn absent_microvm_record_settles_and_releases_queued_repository_run() {
     drop(original);
     let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let restarted = RunServices::new(
@@ -4417,7 +4407,7 @@ async fn stopped_microvm_session_releases_queued_local_task(cancel: bool, failur
     let recovery = recovery_microvm_runner(Arc::clone(&store), _scratch.path());
     assert_eq!(store.list_unsettled_microvms().await.expect("unsettled sessions").len(), 1);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let restarted = RunServices::new(
@@ -4581,7 +4571,7 @@ fn restart_with_proofs(
     drop(store);
     let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let runner: Arc<dyn AgentRunner> = Arc::new(ProvenDeadRunner {
@@ -6232,7 +6222,7 @@ async fn subscription_inbox_wake_reaches_driver(
                 store::open_peer_sql_store(fixture._scratch.path()).expect("reopened wake store"),
             );
             let leases = Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("restart leases"),
             );
             let mut launch = process_config(PROCESS_ARGUMENT);
@@ -7669,8 +7659,7 @@ async fn recovery_blocked_then_failed_persists_finished_output_once() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("restart leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("restart leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         microvm_config(),
@@ -8008,7 +7997,7 @@ async fn assert_blocked_guest_retained_causes(clip: bool) {
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("restart leases"),
             ),
             DEFAULT_RUN_CAPACITY,
@@ -9020,7 +9009,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 Arc::clone(&fixture.store),
                 fixture.scheduler.clone(),
                 Arc::new(
-                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                         .expect("restart leases"),
                 ),
                 DEFAULT_RUN_CAPACITY,
@@ -9210,7 +9199,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 Arc::clone(&fixture.store),
                 fixture.scheduler.clone(),
                 Arc::new(
-                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                         .expect("restart leases"),
                 ),
                 DEFAULT_RUN_CAPACITY,
@@ -9319,7 +9308,7 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 Arc::clone(&fixture.store),
                 fixture.scheduler.clone(),
                 Arc::new(
-                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                         .expect("restart leases"),
                 ),
                 DEFAULT_RUN_CAPACITY,
@@ -11252,10 +11241,7 @@ async fn fallback_releases_only_available_account_for_older_queued_run() {
             Arc::clone(&fixture.scope),
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
-            Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                    .expect("leases"),
-            ),
+            Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases")),
             SINGLE_RUN_CAPACITY,
             microvm_config(),
         )
@@ -11381,10 +11367,7 @@ async fn leased_fallback_remains_queued_when_another_repository_takes_capacity()
         Arc::clone(&fixture.scope),
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
-        Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("leases"),
-        ),
+        Arc::new(LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("leases")),
         SINGLE_RUN_CAPACITY,
         microvm_config(),
     )
@@ -11398,8 +11381,7 @@ async fn leased_fallback_remains_queued_when_another_repository_takes_capacity()
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("competing leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("competing leases"),
         ),
         SINGLE_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -11586,8 +11568,7 @@ fn restarted_waiting_services(setup: &WaitingSubscriptionFixture) -> RunServices
         Arc::clone(&setup.fixture.store),
         setup.fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("restart leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("restart leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         microvm_config(),
@@ -11662,8 +11643,7 @@ async fn restart_reconciliation_keeps_waiting_subscription() {
         .expect("restart dispatcher"),
     );
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("restart leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("restart leases"),
     );
     let services = RunServices::new(
         Arc::clone(&setup.fixture.scope),
@@ -12032,8 +12012,7 @@ async fn active_run_releases_repository_checkout_coordination() {
             .expect("checkout during active run");
     checkout.release().expect("release checkout");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let gate = LeaseMutationAdmission::new(Arc::clone(&fixture.scope), leases);
     let guard = workspace_runtime::mutations::MutationAdmission::acquire(&gate, admission)
@@ -12243,7 +12222,7 @@ async fn first_reconciliation_blocks_handleless_active_states_with_live_owner() 
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("restart leases"),
             ),
             DEFAULT_RUN_CAPACITY,
@@ -12297,8 +12276,7 @@ async fn blocked_startup_attempt_settles_after_runner_exits_without_manual_recon
     let Fixture { _scratch, scope, services: original, scheduler, store, .. } = fixture;
     drop(original);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("restart leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("restart leases"),
     );
     let alive = Arc::new(AtomicBool::new(true));
     let proof_checks = Arc::new(AtomicUsize::new(0));
@@ -12826,8 +12804,7 @@ async fn stale_active_frame_does_not_prove_owner_liveness() {
         let worktree = agent_worktree_path(path.to_str().expect("repository path"), run_id)
             .expect("run worktree path");
         let leases = Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
         );
         let hold = LeaseMutationAdmission::new(scope, leases)
             .acquire_run_lease(admission, OWNER, TASK_REF, &worktree)
@@ -12951,8 +12928,7 @@ async fn live_owner_survives_reconciliation_without_blocking_other_worktree() {
         )
         .expect("daemon grant");
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("daemon leases"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("daemon leases"),
     );
     let daemon = RunServices::new(
         scope,
@@ -13372,7 +13348,7 @@ async fn restart_retires_terminal_direct_process_identity() {
     assert_eq!(pending.len(), EXPECTED_RESTART_RETIREMENTS);
     assert_eq!(pending[0].0, submitted.run_id);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let microvm: Arc<dyn AgentRunner> = Arc::new(PersistedRetirementRunner {
@@ -13590,7 +13566,7 @@ async fn restart_retires_paused_direct_process_identity() {
         .expect("pending paused proof");
     assert_eq!(pending.len(), EXPECTED_RESTART_RETIREMENTS);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let restarted = RunServices::new(
@@ -13651,7 +13627,7 @@ async fn admission_cap_queues_excess_runs() {
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("lease service"),
             ),
             TEST_RUN_CAPACITY,
@@ -13691,7 +13667,7 @@ async fn separate_run_services_reserve_one_global_slot_atomically() {
                 Arc::clone(&fixture.store),
                 fixture.scheduler.clone(),
                 Arc::new(
-                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                    LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                         .expect("worker leases"),
                 ),
                 SINGLE_RUN_CAPACITY,
@@ -13757,7 +13733,7 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("first worker leases"),
             ),
             SINGLE_RUN_CAPACITY,
@@ -13771,7 +13747,7 @@ async fn earlier_queued_run_keeps_global_slot_while_its_lease_awaits_store_admis
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("second worker leases"),
             ),
             SINGLE_RUN_CAPACITY,
@@ -13828,7 +13804,7 @@ async fn external_lease_before_pending_run_does_not_free_its_only_global_slot() 
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("pending worker leases"),
             ),
             SINGLE_RUN_CAPACITY,
@@ -13841,7 +13817,7 @@ async fn external_lease_before_pending_run_does_not_free_its_only_global_slot() 
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("later worker leases"),
             ),
             SINGLE_RUN_CAPACITY,
@@ -13900,7 +13876,7 @@ async fn pending_run_leaves_remaining_global_slot_for_later_repository() {
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("pending worker leases"),
             ),
             TEST_RUN_CAPACITY,
@@ -13913,7 +13889,7 @@ async fn pending_run_leaves_remaining_global_slot_for_later_repository() {
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("later worker leases"),
             ),
             TEST_RUN_CAPACITY,
@@ -13960,7 +13936,7 @@ async fn queued_run_behind_active_repository_does_not_hold_another_repository_sl
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("worker leases"),
             ),
             TEST_RUN_CAPACITY,
@@ -14019,8 +13995,7 @@ async fn vanished_linked_source_fails_queue_preflight_across_run_services() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("worker leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("worker leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14051,8 +14026,7 @@ async fn queued_cancel_wins_admission_race_across_run_services() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("worker leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("worker leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14064,8 +14038,7 @@ async fn queued_cancel_wins_admission_race_across_run_services() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("worker leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("worker leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14098,8 +14071,7 @@ async fn admitted_run_reports_typed_outcome_to_other_run_services() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("worker leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("worker leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14110,8 +14082,7 @@ async fn admitted_run_reports_typed_outcome_to_other_run_services() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("worker leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("worker leases"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14147,8 +14118,7 @@ async fn global_cap_applies_with_multiple_model_accounts() {
         Arc::clone(&fixture.store),
         fixture.scheduler.clone(),
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
         ),
         SINGLE_RUN_CAPACITY,
         process_config(PROCESS_ARGUMENT),
@@ -14311,7 +14281,7 @@ async fn paused_run_queues_behind_global_capacity_and_dispatches_after_release()
             Arc::clone(&fixture.store),
             fixture.scheduler.clone(),
             Arc::new(
-                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+                LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                     .expect("lease service"),
             ),
             SINGLE_RUN_CAPACITY,
@@ -14380,8 +14350,7 @@ async fn startup_reconciliation_dispatches_persisted_queue() {
         reopened,
         scheduler,
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(SHORT_PROCESS_ARGUMENT),
@@ -14714,8 +14683,7 @@ async fn unavailable_queued_task_does_not_block_later_run() {
         reopened,
         scheduler,
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
         process_config(SHORT_PROCESS_ARGUMENT),
@@ -14750,8 +14718,7 @@ async fn missing_launch_profile_fails_persisted_queue() {
         reopened,
         scheduler,
         Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("lease service"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
         ),
         DEFAULT_RUN_CAPACITY,
         launch,
@@ -14899,7 +14866,7 @@ async fn killed_runner_host_settles_after_restart() {
             .expect("repository grant");
         let store = Arc::new(store::open_peer_sql_store(scratch).expect("child SQL store"));
         let leases = Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                 .expect("child lease service"),
         );
         let services = RunServices::new(
@@ -14978,7 +14945,7 @@ async fn queued_same_repository_run_dispatches_after_host_kill() {
         }
         let store = Arc::new(store::open_peer_sql_store(scratch).expect("child SQL store"));
         let leases = Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
                 .expect("child lease service"),
         );
         let services = RunServices::new(
@@ -15210,8 +15177,7 @@ async fn reconciliation_retries_recovery_retirement_after_terminal_commit() {
     let Fixture { _scratch, scope, services: original, scheduler, store, .. } = fixture;
     drop(original);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let attempts = Arc::new(AtomicUsize::new(0));
     let completed = Arc::new(AtomicBool::new(false));
@@ -15292,8 +15258,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
     let Fixture { _scratch: scratch, scope, services: original, scheduler, store, .. } = fixture;
     drop(original);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let first_retirements = Arc::new(AtomicUsize::new(0));
     let services = RunServices::new(
@@ -15325,7 +15290,7 @@ async fn restart_retires_terminal_microvm_recovery_record() {
     drop(store);
     let reopened = Arc::new(store::open_peer_sql_store(scratch.path()).expect("reopened store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .expect("restart lease service"),
     );
     let restarted_retirements = Arc::new(AtomicUsize::new(0));
@@ -15360,8 +15325,7 @@ async fn reconciliation_retries_failed_transition_with_recoverable_proof() {
     let Fixture { _scratch, scope, services: original, scheduler, store, .. } = fixture;
     drop(original);
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let attempts = Arc::new(AtomicUsize::new(ONE_RECONCILE_FAILURE));
     let completed = Arc::new(AtomicBool::new(false));
@@ -16455,8 +16419,7 @@ async fn assert_restarted_reconciliation_releases_terminal_output(
             )
             .expect("restarted grant");
         let leases = Arc::new(
-            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-                .expect("restarted leases"),
+            LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("restarted leases"),
         );
         let restarted = RunServices::new(
             scope,

@@ -438,9 +438,8 @@ async fn queued_review_fixture() -> (tempfile::TempDir, RunServices, Arc<store::
         )
         .expect("repository grant");
     let store = Arc::new(store::open_app_sql_store(scratch.path()).expect("store"));
-    let leases = Arc::new(
-        LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
+    let leases =
+        Arc::new(LeaseService::new(RUN_CAPACITY, Arc::new(SystemLeaseClock)).expect("leases"));
     let mut launch = RunLaunchConfig::default();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task reference");
     let services = RunServices::new_isolated_no_accounts(

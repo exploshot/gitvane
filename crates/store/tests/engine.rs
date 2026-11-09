@@ -8,7 +8,7 @@ use std::{
 use shared_errors::Error;
 use store::engine::{
     COMMIT_COUNTER, CommitLimits, DEFAULT_COMMIT_LIMITS, DurabilityClass, Engine, Keyspace,
-    KeyspacePrefix, MAX_BATCH_DELAY, PROBE_RELAXED, PROBE_SYNCED, PrefixCollision,
+    KeyspacePrefix, LEASE_LEDGER, MAX_BATCH_DELAY, PROBE_RELAXED, PROBE_SYNCED, PrefixCollision,
     REGISTERED_PREFIXES, RecordKey, RecordVersion, WriteSet, prefix_collisions,
 };
 
@@ -332,7 +332,12 @@ fn scan_prefix_returns_only_the_prefix_in_key_order() {
 #[test]
 fn registered_keyspaces_have_disjoint_prefixes() {
     assert!(!REGISTERED_PREFIXES.is_empty());
-    for keyspace in [COMMIT_COUNTER.prefix(), PROBE_SYNCED.prefix(), PROBE_RELAXED.prefix()] {
+    for keyspace in [
+        COMMIT_COUNTER.prefix(),
+        LEASE_LEDGER.prefix(),
+        PROBE_SYNCED.prefix(),
+        PROBE_RELAXED.prefix(),
+    ] {
         assert!(REGISTERED_PREFIXES.contains(&keyspace), "{} is not registered", keyspace.name);
     }
     assert_eq!(prefix_collisions(REGISTERED_PREFIXES), Vec::new());

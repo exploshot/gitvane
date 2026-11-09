@@ -694,11 +694,8 @@ async fn graph_index_progress_reads_gui_host_owned_snapshot_with_bounded_polls()
     let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
     let scope = local.scope();
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let services = Arc::new(
         RunServices::new_isolated_no_accounts(
@@ -808,11 +805,8 @@ async fn graph_index_progress_preserves_gui_index_failure() {
     let local = Local::open(path.clone(), path.clone(), path, false, false, None).unwrap();
     let scope = local.scope();
     let leases = Arc::new(
-        agents::LeaseService::new(
-            DEFAULT_RUN_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )
-        .unwrap(),
+        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
+            .unwrap(),
     );
     let services = Arc::new(
         RunServices::new_isolated_no_accounts(

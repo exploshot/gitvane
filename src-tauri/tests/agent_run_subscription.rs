@@ -35,8 +35,7 @@ async fn subscription_delivers_typed_gap_and_exits_at_its_lifetime() {
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let services = Arc::new(
         RunServices::new(
@@ -117,8 +116,7 @@ async fn ownership_command_reports_vanished_repository_as_unavailable() {
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("SQL store"));
     let leases = Arc::new(
-        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
-            .expect("lease service"),
+        LeaseService::new(AGENT_WORKERS, Arc::new(SystemLeaseClock)).expect("lease service"),
     );
     let services = RunServices::new(
         scope,

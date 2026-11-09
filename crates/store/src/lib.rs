@@ -62,6 +62,7 @@ mod error_tests;
 mod gitlab_review_lock;
 mod history_size_cache;
 mod job_sequence_ledger;
+pub mod lease_ledger;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
 mod provider_profiles;

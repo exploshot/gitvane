@@ -572,9 +572,7 @@ async fn absent_micro_vm_runner_refuses_without_process_fallback() {
         )
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let leases = Arc::new(
-        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
+    let leases = Arc::new(LeaseService::new(WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
     let mut launch = trusted_profile();
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
     let mut services = RunServices::new_isolated(
@@ -694,9 +692,7 @@ async fn assert_micro_vm_lifecycle(
         .expect("repository grant");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let (account_id, revision) = install_model_account(Arc::clone(&store));
-    let leases = Arc::new(
-        LeaseService::new(WORKERS, Arc::new(SystemLeaseClock::default())).expect("leases"),
-    );
+    let leases = Arc::new(LeaseService::new(WORKERS, Arc::new(SystemLeaseClock)).expect("leases"));
     launch.register_local_task_ref(TASK_REF.to_owned()).expect("task ref");
     let runner = Arc::new(FakeVmRunner::default());
     let runner_trait: Arc<dyn AgentRunner> = runner.clone();

@@ -26,7 +26,7 @@ pub use self::{
         DurabilityClass, Keyspace, KeyspacePrefix, MAX_RECORD_BYTES, PrefixCollision, Record,
         RecordKey, RecordVersion, prefix_collisions,
     },
-    registry::{HISTORY_SIZE_REPORT, REGISTERED_PREFIXES},
+    registry::{HISTORY_SIZE_REPORT, LEASE_LEDGER, REGISTERED_PREFIXES},
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,

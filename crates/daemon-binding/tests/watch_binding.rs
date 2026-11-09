@@ -40,10 +40,7 @@ async fn dynamic_grant_starts_watch_and_delivers_repository_changes() -> TestRes
         Arc::clone(&scope),
         GitScheduler::new(Default::default()).unwrap(),
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(
-            LEASE_CAPACITY,
-            Arc::new(agents::SystemLeaseClock::default()),
-        )?),
+        Arc::new(agents::LeaseService::new(LEASE_CAPACITY, Arc::new(agents::SystemLeaseClock))?),
         vec![(
             ProtocolText::try_from("Initial".to_owned())?,
             Arc::new(scope.admit(initial.path())?),
@@ -123,7 +120,7 @@ async fn native_commit_pushes_bound_metadata_and_revocation_stops_the_watch() ->
         Arc::clone(&scope),
         scheduler.clone(),
         ReadServices::default(),
-        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock::default()))?),
+        Arc::new(agents::LeaseService::new(4, Arc::new(agents::SystemLeaseClock))?),
         vec![(ProtocolText::try_from("Fixture".to_owned())?, Arc::new(scope.admit(root.path())?))],
     )?;
     let server = RemoteServer::new(

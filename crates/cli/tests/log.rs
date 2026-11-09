@@ -1257,10 +1257,8 @@ fn remote_log_server(
         .unwrap();
     let admission = Arc::new(scope.admit(repository).unwrap());
     let scheduler = GitScheduler::new(Default::default()).unwrap();
-    let leases = Arc::new(
-        LeaseService::new(REMOTE_LOG_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
-            .unwrap(),
-    );
+    let leases =
+        Arc::new(LeaseService::new(REMOTE_LOG_LEASE_CAPACITY, Arc::new(SystemLeaseClock)).unwrap());
     let pages = git_engine::GraphPageStore::new_portable(test_limits()).unwrap();
     let services =
         ReadServices { graph_pages: Some(Arc::new(Mutex::new(pages))), ..ReadServices::default() };

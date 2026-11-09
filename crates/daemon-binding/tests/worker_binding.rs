@@ -237,11 +237,11 @@ struct ExpireBeforeAdmissionClock {
 }
 
 impl LeaseClock for ExpireBeforeAdmissionClock {
-    fn now(&self) -> Duration {
+    fn now(&self) -> agents::LeaseResult<Duration> {
         if std::thread::current().name() == Some(SUPERVISOR_NAME) {
             self.expired.store(true, Ordering::Release);
         }
-        if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO }
+        Ok(if self.expired.load(Ordering::Acquire) { TTL } else { Duration::ZERO })
     }
 }
 
@@ -361,7 +361,7 @@ fn binding(
     repository: &Repository,
     markers: &Path,
 ) -> TestResult<(DaemonReadBinding, Arc<LeaseService>)> {
-    binding_with_clock(repository, markers, Arc::new(SystemLeaseClock::default()))
+    binding_with_clock(repository, markers, Arc::new(SystemLeaseClock))
 }
 
 fn binding_with_clock(
@@ -458,7 +458,7 @@ async fn daemon_with_observers(
     let (binding, leases) = binding_with_observers(
         &repository,
         markers.path(),
-        Arc::new(SystemLeaseClock::default()),
+        Arc::new(SystemLeaseClock),
         backend,
         before_start,
         before_registration,
@@ -1437,8 +1437,7 @@ async fn worker_blocks_an_independent_desktop_mutation_until_process_exit() -> T
     assert_eq!(listed.len(), 1);
     let worker_owner = listed[0].owner.clone();
     assert!(worker_owner.starts_with("remote:"));
-    let desktop_leases =
-        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let desktop_leases = Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock))?);
     let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
     let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
     let refused = gate.acquire(Arc::clone(&admission));
@@ -1680,8 +1679,7 @@ async fn independent_break_keeps_mutations_blocked_until_worker_exit() -> TestRe
         other.execute(breaking, Cancellation::default()).await?,
         RepositoryResult::LeaseControl(LeaseControlResult::BreakRequested { .. })
     ));
-    let desktop_leases =
-        Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let desktop_leases = Arc::new(LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock))?);
     let gate = LeaseMutationAdmission::new(Arc::clone(&daemon.repository.scope), desktop_leases);
     let admission = Arc::new(daemon.repository.scope.admit(&daemon.repository.main)?);
     assert!(matches!(
@@ -2570,8 +2568,7 @@ fn fixture(backend: Arc<dyn ContainedWorkerBackend>) -> TestResult<Fixture> {
             GrantSource::UserDialog,
         )?;
     }
-    let leases =
-        Arc::new(LeaseService::new(GUEST_LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))?);
+    let leases = Arc::new(LeaseService::new(GUEST_LEASE_CAPACITY, Arc::new(SystemLeaseClock))?);
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let binding = DaemonReadBinding::with_repositories(
         Arc::clone(&scope),

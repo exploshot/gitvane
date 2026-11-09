@@ -39,7 +39,7 @@ fn initialize_slot(
         return Err(invalid(ALREADY_INITIALIZED));
     }
     let leases = Arc::new(
-        LeaseService::new(MAX_AGENT_WORKERS, Arc::new(SystemLeaseClock::default()))
+        LeaseService::new(MAX_AGENT_WORKERS, Arc::new(SystemLeaseClock))
             .map_err(|error| Error::Validation { reason: error.to_string() })?,
     );
     let owner = Arc::new(DesktopWorkers {

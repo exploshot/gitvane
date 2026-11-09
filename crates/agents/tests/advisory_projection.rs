@@ -22,8 +22,8 @@ impl Clock {
     }
 }
 impl LeaseClock for Clock {
-    fn now(&self) -> Duration {
-        Duration::from_nanos(self.0.load(Ordering::SeqCst))
+    fn now(&self) -> agents::LeaseResult<Duration> {
+        Ok(Duration::from_nanos(self.0.load(Ordering::SeqCst)))
     }
 }
 struct Authority(PathBuf);
@@ -142,7 +142,7 @@ fn heartbeat_and_fractional_remaining_use_explicit_checked_ceiling() {
 #[test]
 fn normal_system_clock_snapshots_project_without_fractional_millisecond_refusal() {
     let root = tempfile::tempdir().unwrap();
-    let service = LeaseService::new(1, Arc::new(SystemLeaseClock::default())).unwrap();
+    let service = LeaseService::new(1, Arc::new(SystemLeaseClock)).unwrap();
     let owner = service.open_session("worker").unwrap();
     let handle = service
         .register_worktree(Arc::new(Authority(root.path().canonicalize().unwrap())))

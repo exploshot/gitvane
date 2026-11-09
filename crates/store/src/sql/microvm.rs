@@ -1,6 +1,5 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::microvm::ResidueKind;
@@ -11,19 +10,17 @@ use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
 use shared_types::user_guest_layer::UserLayerAttachment;
 
-use crate::sql::error::{sql_err, transaction, write_transaction};
-use crate::sql::schema::{agent_run_user_layers, microvm_residue, microvm_sessions};
-use crate::sql::tables::{AGENT_RUN_USER_LAYERS_TABLE, MICROVM_SESSIONS_TABLE};
+use crate::agent_records::{StoredAgentRunUserLayer, StoredMicroVmResidue, StoredMicroVmSession};
+use crate::engine::{
+    AGENT_RUN_USER_LAYERS, AGENT_RUNS, MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN,
+    Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
+use crate::error::store_failure;
+use crate::sql::tables::MICROVM_SESSIONS_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const INSERT_OPERATION: &str = "microvm_insert";
-const TRANSITION_OPERATION: &str = "microvm_transition";
-const RESIDUE_OPERATION: &str = "microvm_residue";
-const IDENTITY_OPERATION: &str = "microvm_identity";
-const OAUTH_REVOKE_OPERATION: &str = "microvm_oauth_revoke";
 const LIST_OPERATION: &str = "microvm_list_unsettled";
-const GET_SESSION_OPERATION: &str = "microvm_get_session";
-const GET_RUN_SESSION_OPERATION: &str = "microvm_get_run_session";
 const MAX_IDENTITY_BYTES: usize = 4096;
 const MAX_RESIDUE_ITEMS: usize = 256;
 const DIGEST_HEX_BYTES: usize = 64;
@@ -51,42 +48,6 @@ pub struct MicroVmRecord {
     pub updated_at_ms: i64,
     pub oauth_revoked_at_ms: Option<i64>,
     pub residue: Vec<TeardownResidue>,
-}
-
-#[derive(Queryable, Insertable)]
-#[diesel(table_name = microvm_sessions)]
-struct DbMicroVmSession {
-    session_id: String,
-    run_id: String,
-    run_fence: i64,
-    architecture: String,
-    isolation_class: String,
-    state: String,
-    guest_digest: String,
-    sidecar_digest: Option<String>,
-    process_identity: String,
-    scratch_path: String,
-    worktree_identity: String,
-    created_at_ms: i64,
-    updated_at_ms: i64,
-    oauth_revoked_at_ms: Option<i64>,
-}
-
-#[derive(Queryable, Insertable)]
-#[diesel(table_name = microvm_residue)]
-struct DbMicroVmResidue {
-    session_id: String,
-    kind: String,
-    identifier: String,
-    observed_at_ms: i64,
-}
-
-#[derive(Insertable)]
-#[diesel(table_name = agent_run_user_layers)]
-struct DbUserLayerAttachment {
-    session_id: String,
-    name: String,
-    sha256: String,
 }
 
 fn invalid_input() -> Error {
@@ -152,7 +113,7 @@ fn valid_transition(expected: MicroVmState, next: MicroVmState) -> bool {
     )
 }
 
-impl DbMicroVmSession {
+impl StoredMicroVmSession {
     fn from_new(record: &NewMicroVmRecord) -> Result<Self> {
         if record.session.state != MicroVmState::Preparing
             || record.session.isolation() != IsolationClass::MicroVm
@@ -219,332 +180,133 @@ impl DbMicroVmSession {
     }
 }
 
-fn residue_for(connection: &mut SqliteConnection, id: &str) -> Result<Vec<TeardownResidue>> {
-    let rows: Vec<DbMicroVmResidue> = microvm_residue::table
-        .filter(microvm_residue::session_id.eq(id))
-        .order((microvm_residue::kind.asc(), microvm_residue::identifier.asc()))
-        .load(connection)
-        .map_err(sql_err(LIST_OPERATION, MICROVM_SESSIONS_TABLE))?;
-    rows.into_iter()
-        .map(|row| {
+fn session_key(id: &str) -> RecordKey {
+    RecordKey::new().text(id)
+}
+
+fn residue_prefix(id: &str) -> RecordKey {
+    RecordKey::new().text(id)
+}
+
+fn load_session(
+    snapshot: &Snapshot,
+    id: &MicroVmSessionId,
+) -> Result<Record<StoredMicroVmSession>> {
+    snapshot.get(&MICROVM_SESSIONS, &session_key(id.as_str()))?.ok_or_else(|| missing(id))
+}
+
+fn residue_for(snapshot: &Snapshot, id: &str) -> Result<Vec<TeardownResidue>> {
+    snapshot
+        .scan_prefix(&MICROVM_RESIDUE, &residue_prefix(id))?
+        .into_iter()
+        .map(|(_, record)| {
             Ok(TeardownResidue {
-                kind: decode::<ResidueKind>(row.kind)?,
-                identifier: row.identifier,
+                kind: decode::<ResidueKind>(record.value.kind)?,
+                identifier: record.value.identifier,
             })
         })
         .collect()
 }
 
-pub struct MicroVmRepository;
-
-impl MicroVmRepository {
-    pub fn get_microvm_record(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-    ) -> Result<Option<MicroVmRecord>> {
-        transaction(connection, GET_SESSION_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let row: Option<DbMicroVmSession> = microvm_sessions::table
-                .find(id.as_str())
-                .first(connection)
-                .optional()
-                .map_err(sql_err(GET_SESSION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            row.map(|row| {
-                let residue = residue_for(connection, &row.session_id)?;
-                row.into_record(residue)
-            })
-            .transpose()
-        })
-    }
-
-    pub fn get_record_for_run(
-        connection: &mut SqliteConnection,
-        run_id: AgentRunId,
-    ) -> Result<Option<MicroVmRecord>> {
-        let row: Option<DbMicroVmSession> = microvm_sessions::table
-            .filter(microvm_sessions::run_id.eq(run_id.to_hex()))
-            .order((microvm_sessions::updated_at_ms.desc(), microvm_sessions::session_id.desc()))
-            .first(connection)
-            .optional()
-            .map_err(sql_err(GET_RUN_SESSION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-        row.map(|record| record.into_record(Vec::new())).transpose()
-    }
-
-    pub fn record_microvm_preparing(
-        connection: &mut SqliteConnection,
-        record: &NewMicroVmRecord,
-    ) -> Result<()> {
-        let row = DbMicroVmSession::from_new(record)?;
-        if let Some(attachment) = &record.user_layer {
-            attachment.validate().map_err(|_| invalid_input())?;
-        }
-        transaction(connection, INSERT_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            diesel::insert_into(microvm_sessions::table)
-                .values(row)
-                .execute(connection)
-                .map_err(sql_err(INSERT_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            if let Some(attachment) = &record.user_layer {
-                diesel::insert_into(agent_run_user_layers::table)
-                    .values(DbUserLayerAttachment {
-                        session_id: record.session.session_id.as_str().to_owned(),
-                        name: attachment.name.clone(),
-                        sha256: attachment.sha256.clone(),
-                    })
-                    .execute(connection)
-                    .map_err(sql_err(INSERT_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
-            }
-            Ok(())
-        })
-    }
-
-    pub fn transition_microvm_state(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-        expected: MicroVmState,
-        next: MicroVmState,
-    ) -> Result<()> {
-        if !valid_transition(expected, next) {
-            return Err(invalid_input());
-        }
-        write_transaction(connection, TRANSITION_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let current: Option<(String, i64)> = microvm_sessions::table
-                .find(id.as_str())
-                .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(TRANSITION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            let current = current.ok_or_else(|| missing(id))?;
-            if decode::<MicroVmState>(current.0)? != expected {
-                return Err(stale_state());
-            }
-            if next == MicroVmState::Stopped {
-                let count: i64 = microvm_residue::table
-                    .filter(microvm_residue::session_id.eq(id.as_str()))
-                    .count()
-                    .get_result(connection)
-                    .map_err(sql_err(TRANSITION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-                if count != 0 {
-                    return Err(Error::MicroVmTeardown {
-                        session_id: id.clone(),
-                        residue: residue_for(connection, id.as_str())?,
-                    });
-                }
-            }
-            let changed = diesel::update(
-                microvm_sessions::table
-                    .filter(microvm_sessions::session_id.eq(id.as_str()))
-                    .filter(microvm_sessions::state.eq(encode(&expected)?)),
-            )
-            .set((
-                microvm_sessions::state.eq(encode(&next)?),
-                microvm_sessions::updated_at_ms.eq(current_time_ms()?.max(current.1)),
-            ))
-            .execute(connection)
-            .map_err(sql_err(TRANSITION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            if changed == 1 {
-                return Ok(());
-            }
-            let exists: bool = diesel::select(diesel::dsl::exists(
-                microvm_sessions::table.filter(microvm_sessions::session_id.eq(id.as_str())),
-            ))
-            .get_result(connection)
-            .map_err(sql_err(TRANSITION_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            if exists { Err(stale_state()) } else { Err(missing(id)) }
-        })
-    }
-
-    pub fn record_microvm_process_identity(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-        identity: &str,
-    ) -> Result<()> {
-        if !valid_identity(identity) {
-            return Err(invalid_input());
-        }
-        write_transaction(connection, IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let current: Option<(String, i64)> = microvm_sessions::table
-                .find(id.as_str())
-                .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            let (state, updated) = current.ok_or_else(|| missing(id))?;
-            if !matches!(
-                decode::<MicroVmState>(state)?,
-                MicroVmState::Preparing | MicroVmState::Booting
-            ) {
-                return Err(stale_state());
-            }
-            diesel::update(microvm_sessions::table.find(id.as_str()))
-                .set((
-                    microvm_sessions::process_identity.eq(identity),
-                    microvm_sessions::updated_at_ms.eq(current_time_ms()?.max(updated)),
-                ))
-                .execute(connection)
-                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            Ok(())
-        })
-    }
-
-    pub fn record_microvm_process_exited(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-        expected_identity: &str,
-        stopped_identity: &str,
-    ) -> Result<()> {
-        if !valid_identity(expected_identity) || !valid_identity(stopped_identity) {
-            return Err(invalid_input());
-        }
-        write_transaction(connection, IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let current: Option<(String, String, i64)> = microvm_sessions::table
-                .find(id.as_str())
-                .select((
-                    microvm_sessions::state,
-                    microvm_sessions::process_identity,
-                    microvm_sessions::updated_at_ms,
-                ))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            let (state, identity, updated) = current.ok_or_else(|| missing(id))?;
-            if !matches!(
-                decode::<MicroVmState>(state)?,
-                MicroVmState::Stopping | MicroVmState::Failed
-            ) || identity != expected_identity
-            {
-                return Err(stale_state());
-            }
-            let changed = diesel::update(
-                microvm_sessions::table
-                    .find(id.as_str())
-                    .filter(microvm_sessions::process_identity.eq(expected_identity)),
-            )
-            .set((
-                microvm_sessions::process_identity.eq(stopped_identity),
-                microvm_sessions::updated_at_ms.eq(current_time_ms()?.max(updated)),
-            ))
-            .execute(connection)
-            .map_err(sql_err(IDENTITY_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            if changed != 1 {
-                return Err(stale_state());
-            }
-            Ok(())
-        })
-    }
-
-    pub fn record_microvm_profile_revoked(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-    ) -> Result<()> {
-        write_transaction(
-            connection,
-            OAUTH_REVOKE_OPERATION,
-            MICROVM_SESSIONS_TABLE,
-            |connection| {
-                let current: Option<(String, i64)> = microvm_sessions::table
-                    .find(id.as_str())
-                    .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
-                    .first(connection)
-                    .optional()
-                    .map_err(sql_err(OAUTH_REVOKE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-                let (state, updated) = current.ok_or_else(|| missing(id))?;
-                if decode::<MicroVmState>(state)? == MicroVmState::Stopped {
-                    return Err(stale_state());
-                }
-                let now = current_time_ms()?.max(updated);
-                diesel::update(microvm_sessions::table.find(id.as_str()))
-                    .set((
-                        microvm_sessions::oauth_revoked_at_ms.eq(Some(now)),
-                        microvm_sessions::updated_at_ms.eq(now),
-                    ))
-                    .execute(connection)
-                    .map_err(sql_err(OAUTH_REVOKE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-                Ok(())
-            },
-        )
-    }
-
-    pub fn record_microvm_residue(
-        connection: &mut SqliteConnection,
-        id: &MicroVmSessionId,
-        items: &[TeardownResidue],
-    ) -> Result<()> {
-        if items.len() > MAX_RESIDUE_ITEMS
-            || items.iter().any(|item| !valid_identity(&item.identifier))
-        {
-            return Err(invalid_input());
-        }
-        write_transaction(connection, RESIDUE_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let state: Option<(String, i64)> = microvm_sessions::table
-                .find(id.as_str())
-                .select((microvm_sessions::state, microvm_sessions::updated_at_ms))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(RESIDUE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            let state = state.ok_or_else(|| missing(id))?;
-            if decode::<MicroVmState>(state.0)? == MicroVmState::Stopped {
-                return Err(stale_state());
-            }
-            let now = current_time_ms()?.max(state.1);
-            diesel::delete(
-                microvm_residue::table.filter(microvm_residue::session_id.eq(id.as_str())),
-            )
-            .execute(connection)
-            .map_err(sql_err(RESIDUE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            for item in items {
-                let row = DbMicroVmResidue {
-                    session_id: id.as_str().to_owned(),
-                    kind: encode(&item.kind)?,
-                    identifier: item.identifier.clone(),
-                    observed_at_ms: now,
-                };
-                diesel::insert_into(microvm_residue::table)
-                    .values(row)
-                    .on_conflict_do_nothing()
-                    .execute(connection)
-                    .map_err(sql_err(RESIDUE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            }
-            diesel::update(microvm_sessions::table.find(id.as_str()))
-                .set(microvm_sessions::updated_at_ms.eq(now))
-                .execute(connection)
-                .map_err(sql_err(RESIDUE_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            Ok(())
-        })
-    }
-
-    pub fn list_unsettled_microvms(
-        connection: &mut SqliteConnection,
-    ) -> Result<Vec<MicroVmRecord>> {
-        transaction(connection, LIST_OPERATION, MICROVM_SESSIONS_TABLE, |connection| {
-            let rows: Vec<DbMicroVmSession> = microvm_sessions::table
-                .filter(microvm_sessions::state.ne(encode(&MicroVmState::Stopped)?))
-                .order((microvm_sessions::updated_at_ms.asc(), microvm_sessions::session_id.asc()))
-                .load(connection)
-                .map_err(sql_err(LIST_OPERATION, MICROVM_SESSIONS_TABLE))?;
-            rows.into_iter()
-                .map(|row| {
-                    let residue = residue_for(connection, &row.session_id)?;
-                    row.into_record(residue)
-                })
-                .collect()
-        })
-    }
+fn touch(
+    record: &Record<StoredMicroVmSession>,
+    update: impl FnOnce(&mut StoredMicroVmSession, i64),
+) -> Result<WriteSet> {
+    let mut next = record.value.clone();
+    let now = current_time_ms()?.max(record.value.updated_at_ms);
+    update(&mut next, now);
+    let mut writes = WriteSet::new();
+    writes.put_if(&MICROVM_SESSIONS, &session_key(&next.session_id), record.version, &next)?;
+    Ok(writes)
 }
 
 impl SqlStore {
     pub async fn get_microvm_record(&self, id: MicroVmSessionId) -> Result<Option<MicroVmRecord>> {
-        self.read(move |connection| MicroVmRepository::get_microvm_record(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            let snapshot = durable.snapshot()?;
+            snapshot
+                .get(&MICROVM_SESSIONS, &session_key(id.as_str()))?
+                .map(|record| {
+                    let residue = residue_for(&snapshot, &record.value.session_id)?;
+                    record.value.into_record(residue)
+                })
+                .transpose()
+        })
+        .await
     }
 
     pub async fn get_microvm_record_for_run(
         &self,
         run_id: AgentRunId,
     ) -> Result<Option<MicroVmRecord>> {
-        self.read(move |connection| MicroVmRepository::get_record_for_run(connection, run_id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            let snapshot = durable.snapshot()?;
+            let mut latest: Option<StoredMicroVmSession> = None;
+            for (_, entry) in snapshot
+                .scan_prefix(&MICROVM_SESSIONS_BY_RUN, &RecordKey::new().text(&run_id.to_hex()))?
+            {
+                let session = snapshot
+                    .get(&MICROVM_SESSIONS, &session_key(&entry.value))?
+                    .ok_or_else(persistence)?
+                    .value;
+                let newer = latest.as_ref().is_none_or(|current| {
+                    (session.updated_at_ms, &session.session_id)
+                        > (current.updated_at_ms, &current.session_id)
+                });
+                if newer {
+                    latest = Some(session);
+                }
+            }
+            latest.map(|session| session.into_record(Vec::new())).transpose()
+        })
+        .await
     }
 
     pub async fn record_microvm_preparing(&self, record: NewMicroVmRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            MicroVmRepository::record_microvm_preparing(connection, &record)
+        let row = StoredMicroVmSession::from_new(&record)?;
+        if let Some(attachment) = &record.user_layer {
+            attachment.validate().map_err(|_| invalid_input())?;
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                if snapshot.get(&AGENT_RUNS, &RecordKey::new().text(&row.run_id))?.is_none() {
+                    return Err(store_failure(
+                        INSERT_OPERATION,
+                        MICROVM_SESSIONS_TABLE,
+                        "microvm session run is not recorded",
+                    ));
+                }
+                let key = session_key(&row.session_id);
+                if snapshot.version(&MICROVM_SESSIONS, &key)? != RecordVersion::ABSENT {
+                    return Err(store_failure(
+                        INSERT_OPERATION,
+                        MICROVM_SESSIONS_TABLE,
+                        "microvm session already recorded",
+                    ));
+                }
+                let mut writes = WriteSet::new();
+                writes.put_if(&MICROVM_SESSIONS, &key, RecordVersion::ABSENT, &row)?;
+                writes.put(
+                    &MICROVM_SESSIONS_BY_RUN,
+                    &RecordKey::new().text(&row.run_id).text(&row.session_id),
+                    &row.session_id,
+                )?;
+                if let Some(attachment) = &record.user_layer {
+                    writes.put(
+                        &AGENT_RUN_USER_LAYERS,
+                        &session_key(&row.session_id),
+                        &StoredAgentRunUserLayer {
+                            session_id: row.session_id.clone(),
+                            name: attachment.name.clone(),
+                            sha256: attachment.sha256.clone(),
+                        },
+                    )?;
+                }
+                Ok((writes, ()))
+            })
         })
         .await
     }
@@ -555,8 +317,29 @@ impl SqlStore {
         expected: MicroVmState,
         next: MicroVmState,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&expected, &id, &next))?, move |connection| {
-            MicroVmRepository::transition_microvm_state(connection, &id, expected, next)
+        if !valid_transition(expected, next) {
+            return Err(invalid_input());
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected, &id, &next))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let record = load_session(snapshot, &id)?;
+                if decode::<MicroVmState>(record.value.state.clone())? != expected {
+                    return Err(stale_state());
+                }
+                if next == MicroVmState::Stopped {
+                    let residue = residue_for(snapshot, id.as_str())?;
+                    if !residue.is_empty() {
+                        return Err(Error::MicroVmTeardown { session_id: id.clone(), residue });
+                    }
+                }
+                let state = encode(&next)?;
+                let writes = touch(&record, |session, now| {
+                    session.state = state;
+                    session.updated_at_ms = now;
+                })?;
+                Ok((writes, ()))
+            })
         })
         .await
     }
@@ -566,8 +349,25 @@ impl SqlStore {
         id: MicroVmSessionId,
         identity: String,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&id, &identity))?, move |connection| {
-            MicroVmRepository::record_microvm_process_identity(connection, &id, &identity)
+        if !valid_identity(&identity) {
+            return Err(invalid_input());
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &identity))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let record = load_session(snapshot, &id)?;
+                if !matches!(
+                    decode::<MicroVmState>(record.value.state.clone())?,
+                    MicroVmState::Preparing | MicroVmState::Booting
+                ) {
+                    return Err(stale_state());
+                }
+                let writes = touch(&record, |session, now| {
+                    session.process_identity = identity.clone();
+                    session.updated_at_ms = now;
+                })?;
+                Ok((writes, ()))
+            })
         })
         .await
     }
@@ -578,23 +378,44 @@ impl SqlStore {
         expected_identity: String,
         stopped_identity: String,
     ) -> Result<()> {
-        self.write(
-            payload_bytes_of(&(&expected_identity, &id, &stopped_identity))?,
-            move |connection| {
-                MicroVmRepository::record_microvm_process_exited(
-                    connection,
-                    &id,
-                    &expected_identity,
-                    &stopped_identity,
-                )
-            },
-        )
+        if !valid_identity(&expected_identity) || !valid_identity(&stopped_identity) {
+            return Err(invalid_input());
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected_identity, &id, &stopped_identity))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let record = load_session(snapshot, &id)?;
+                if !matches!(
+                    decode::<MicroVmState>(record.value.state.clone())?,
+                    MicroVmState::Stopping | MicroVmState::Failed
+                ) || record.value.process_identity != expected_identity
+                {
+                    return Err(stale_state());
+                }
+                let writes = touch(&record, |session, now| {
+                    session.process_identity = stopped_identity.clone();
+                    session.updated_at_ms = now;
+                })?;
+                Ok((writes, ()))
+            })
+        })
         .await
     }
 
     pub async fn record_microvm_profile_revoked(&self, id: MicroVmSessionId) -> Result<()> {
-        self.write(payload_bytes_of(&id)?, move |connection| {
-            MicroVmRepository::record_microvm_profile_revoked(connection, &id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&id)?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let record = load_session(snapshot, &id)?;
+                if decode::<MicroVmState>(record.value.state.clone())? == MicroVmState::Stopped {
+                    return Err(stale_state());
+                }
+                let writes = touch(&record, |session, now| {
+                    session.oauth_revoked_at_ms = Some(now);
+                    session.updated_at_ms = now;
+                })?;
+                Ok((writes, ()))
+            })
         })
         .await
     }
@@ -604,13 +425,66 @@ impl SqlStore {
         id: MicroVmSessionId,
         items: Vec<TeardownResidue>,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&id, &items))?, move |connection| {
-            MicroVmRepository::record_microvm_residue(connection, &id, &items)
+        if items.len() > MAX_RESIDUE_ITEMS
+            || items.iter().any(|item| !valid_identity(&item.identifier))
+        {
+            return Err(invalid_input());
+        }
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &items))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let record = load_session(snapshot, &id)?;
+                if decode::<MicroVmState>(record.value.state.clone())? == MicroVmState::Stopped {
+                    return Err(stale_state());
+                }
+                let mut writes = touch(&record, |session, now| session.updated_at_ms = now)?;
+                let now = current_time_ms()?.max(record.value.updated_at_ms);
+                for (key, _) in
+                    snapshot.scan_prefix(&MICROVM_RESIDUE, &residue_prefix(id.as_str()))?
+                {
+                    writes.delete(&MICROVM_RESIDUE, &key)?;
+                }
+                for item in &items {
+                    let kind = encode(&item.kind)?;
+                    writes.put(
+                        &MICROVM_RESIDUE,
+                        &RecordKey::new().text(id.as_str()).text(&kind).text(&item.identifier),
+                        &StoredMicroVmResidue {
+                            session_id: id.as_str().to_owned(),
+                            kind,
+                            identifier: item.identifier.clone(),
+                            observed_at_ms: now,
+                        },
+                    )?;
+                }
+                Ok((writes, ()))
+            })
         })
         .await
     }
 
     pub async fn list_unsettled_microvms(&self) -> Result<Vec<MicroVmRecord>> {
-        self.read(MicroVmRepository::list_unsettled_microvms).await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            let snapshot = durable.snapshot()?;
+            let stopped = encode(&MicroVmState::Stopped)?;
+            let mut sessions: Vec<StoredMicroVmSession> = snapshot
+                .scan_prefix(&MICROVM_SESSIONS, &RecordKey::new())?
+                .into_iter()
+                .map(|(_, record)| record.value)
+                .filter(|session| session.state != stopped)
+                .collect();
+            sessions.sort_by(|a, b| {
+                (a.updated_at_ms, &a.session_id).cmp(&(b.updated_at_ms, &b.session_id))
+            });
+            sessions
+                .into_iter()
+                .map(|session| {
+                    let residue = residue_for(&snapshot, &session.session_id)?;
+                    session.into_record(residue)
+                })
+                .collect()
+        })
+        .await
     }
 }

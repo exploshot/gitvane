@@ -433,7 +433,7 @@ pub const BUS_DELIVERIES_BY_LEASE_EXPIRY: Keyspace<String> = Keyspace::new(
 pub const MICROVM_SESSIONS: Keyspace<StoredMicroVmSession> =
     Keyspace::new("durable.microvm_sessions", &[0x56, 0x01], 1, DurabilityClass::Synced);
 
-pub const MICROVM_SESSIONS_BY_RUN: Keyspace<()> =
+pub const MICROVM_SESSIONS_BY_RUN: Keyspace<String> =
     Keyspace::new("durable.microvm_sessions_by_run", &[0x56, 0x02], 1, DurabilityClass::Synced);
 
 pub const MICROVM_RESIDUE: Keyspace<StoredMicroVmResidue> =

@@ -282,7 +282,7 @@ pub use sql::agent_tooling::{
 };
 pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};
-pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
+pub use sql::microvm::{MicroVmRecord, NewMicroVmRecord};
 pub use sql::multiplan::{
     delete_multiplan, list_multiplans, load_multiplan, multiplan_prs_for_repository,
     pr_content_hash, question_content_hash, refresh_multiplan_content_hashes,

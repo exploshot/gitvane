@@ -9,14 +9,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    repository_configuration_legacy_keys (record_key) {
-        record_key -> Text,
-        original_payload -> Binary,
-        upgraded_payload -> Binary,
-    }
-}
-
-diesel::table! {
     agent_tool_calls (run_id, sequence) {
         run_id -> Text,
         sequence -> BigInt,
@@ -238,144 +230,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    agent_run_inbox_wakes (run_id, delivery_id) {
-        run_id -> Text,
-        delivery_id -> Text,
-        wake_revision -> BigInt,
-    }
-}
-
-diesel::table! {
-    bus_clock_state (singleton) {
-        singleton -> Integer,
-        last_seen_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    bus_retention_cursor (singleton) {
-        singleton -> Integer,
-        sent_at_ms -> BigInt,
-        seq -> BigInt,
-        high_water_sent_at_ms -> Nullable<BigInt>,
-        high_water_seq -> Nullable<BigInt>,
-        receipt_message_id -> Nullable<Text>,
-        receipt_id -> Nullable<Text>,
-        receipt_phase -> Nullable<Text>,
-        receipt_eligible -> Integer,
-    }
-}
-
-diesel::table! {
-    bus_principals (id) {
-        id -> Text,
-        kind -> Text,
-        run_id -> Nullable<Text>,
-        session_id -> Nullable<Text>,
-        repository_id -> Nullable<Text>,
-        owner_instance -> Nullable<Text>,
-        owner_fence -> BigInt,
-        created_at_ms -> BigInt,
-        retired_at_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    bus_mailboxes (principal_id) {
-        principal_id -> Text,
-        mode -> Text,
-        pending_cap -> BigInt,
-        changed_at_ms -> BigInt,
-        revision -> BigInt,
-    }
-}
-
-diesel::table! {
-    bus_grants (sender_id, recipient_id, scope_kind, scope_id) {
-        sender_id -> Text,
-        recipient_id -> Text,
-        scope_kind -> Text,
-        scope_id -> Text,
-        expires_at_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    bus_threads (id) {
-        id -> Text,
-        kind -> Text,
-        repository_id -> Nullable<Text>,
-        review_ref -> Nullable<Text>,
-        created_at_ms -> BigInt,
-        closed_at_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    bus_messages (seq) {
-        seq -> BigInt,
-        id -> Text,
-        thread_id -> Text,
-        sender_id -> Text,
-        provenance -> Text,
-        kind -> Text,
-        body -> Text,
-        body_digest -> Text,
-        idempotency_key -> Text,
-        parent_message_id -> Nullable<Text>,
-        hop_count -> BigInt,
-        sent_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    bus_deliveries (id) {
-        id -> Text,
-        message_id -> Text,
-        message_seq -> BigInt,
-        recipient_id -> Text,
-        state -> Text,
-        attempts -> BigInt,
-        claim_generation -> BigInt,
-        lease_owner -> Nullable<Text>,
-        lease_fence -> Nullable<BigInt>,
-        claimed_at_ms -> Nullable<BigInt>,
-        leased_until_ms -> Nullable<BigInt>,
-        acked_at_ms -> Nullable<BigInt>,
-        refusal_reason -> Nullable<Text>,
-    }
-}
-
-diesel::joinable!(bus_mailboxes -> bus_principals (principal_id));
-diesel::joinable!(bus_grants -> bus_principals (sender_id));
-diesel::joinable!(bus_principals -> agent_runs (run_id));
-diesel::joinable!(bus_messages -> bus_principals (sender_id));
-diesel::joinable!(bus_messages -> bus_threads (thread_id));
-diesel::joinable!(bus_deliveries -> bus_principals (recipient_id));
-diesel::joinable!(agent_run_inbox_wakes -> agent_runs (run_id));
-diesel::joinable!(agent_run_inbox_wakes -> bus_deliveries (delivery_id));
-
-diesel::table! {
-    dropped_entity_change (id) {
-        id -> BigInt,
-        repository_identity -> Text,
-        stack_id -> Text,
-        operation_id -> Text,
-        branch_name -> Text,
-        entity_kind -> Text,
-        qualified_name -> Text,
-        file_path -> Text,
-        trunk_commit_oid -> Text,
-        resolved_commit_oid -> Text,
-        content_sha256 -> Text,
-        dropped_text -> Text,
-        state -> Text,
-        recorded_at_unix_ms -> BigInt,
-        reviewed_at_unix_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
     dependency_analysis_provenance (repository_identity, head_oid, ecosystem) {
         repository_identity -> Text,
         head_oid -> Text,
@@ -391,29 +245,6 @@ diesel::table! {
 
 diesel::table! {
     durable_account_registry (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_app_settings (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    local_task_launch_profile (singleton) {
-        singleton -> Integer,
-        version -> Integer,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_authorized_repositories (grantee, record_key) {
-        grantee -> Text,
         record_key -> Text,
         payload -> Binary,
     }
@@ -437,49 +268,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    durable_remote_deployment_consent (grantee, record_key) {
-        grantee -> Text,
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_repository_configuration (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_tracker_bindings (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_tracker_connections (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_workspace_session (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_worktree_view_state (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
     draft_comment (id) {
         id -> Text,
         review_draft_id -> Text,
@@ -491,17 +279,6 @@ diesel::table! {
         body -> Text,
         anchor_head_oid -> Text,
         anchor_state -> Text,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    pr_inbox_last_used_filter (slot) {
-        slot -> Integer,
-        bucket -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        saved_filter_id -> Nullable<Text>,
         updated_at -> BigInt,
     }
 }
@@ -652,13 +429,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    stack_revision (repository_identity) {
-        repository_identity -> Text,
-        revision -> BigInt,
-    }
-}
-
-diesel::table! {
     pull_request_sync_state (provider_repository_id) {
         provider_repository_id -> Text,
         generation -> BigInt,
@@ -727,60 +497,6 @@ diesel::table! {
         body -> Text,
         updated_at -> BigInt,
         submission_started_at -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
-    local_pull_request_projection (generation) {
-        generation -> BigInt,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        title -> Text,
-        state -> Text,
-        base_oid -> Text,
-        head_oid -> Text,
-        revision -> BigInt,
-        revision_oid -> Text,
-        projected_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_agent_review_reports (run_id) {
-        run_id -> Text,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        source_revision_oid -> Text,
-        dependency_audit -> Text,
-        api_audit -> Text,
-        created_at_ms -> BigInt,
-        expires_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_agent_review_suggestions (id) {
-        id -> Text,
-        run_id -> Text,
-        file_path -> Text,
-        side -> Text,
-        line -> BigInt,
-        body -> Text,
-        replacement -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
-    conflict_agent_drafts (run_id) {
-        run_id -> Text,
-        rowid -> BigInt,
-        repository_identity -> Text,
-        operation_id -> Text,
-        branch_name -> Text,
-        bundle_json -> Text,
-        proposal_json -> Nullable<Text>,
-        state -> Text,
     }
 }
 
@@ -857,17 +573,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    saved_pr_inbox_filter (id) {
-        id -> Text,
-        name -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        sort_order -> Integer,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
     saved_pr_view (id) {
         id -> Text,
         provider_account_id -> Nullable<Text>,
@@ -886,119 +591,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    stack (id) {
-        id -> Text,
-        repository_identity -> Text,
-        trunk_branch -> Text,
-        schema_version -> Integer,
-        provenance -> Text,
-        discovered_provider -> Nullable<Text>,
-        created_at -> BigInt,
-        updated_at -> BigInt,
-        display_name -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_edge (stack_id, child_branch, parent_branch) {
-        stack_id -> Text,
-        child_branch -> Text,
-        parent_branch -> Text,
-        fork_oid -> Text,
-        is_primary -> Bool,
-    }
-}
-
-diesel::table! {
-    stack_frozen_branch (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-    }
-}
-
-diesel::table! {
-    stack_import (stack_id) {
-        stack_id -> Text,
-        tool -> Text,
-        location -> Text,
-        detected_format -> Text,
-        detected_version -> Text,
-        imported_snapshot_digest -> Text,
-        imported_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    stack_native_chain_override (stack_id, fork_branch) {
-        stack_id -> Text,
-        fork_branch -> Text,
-        native_child_branch -> Text,
-    }
-}
-
-diesel::table! {
-    stack_node (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-        tip_oid -> Text,
-    }
-}
-
-diesel::table! {
-    stack_operation (id) {
-        id -> Text,
-        stack_id -> Text,
-        repository_identity -> Text,
-        kind -> Text,
-        state -> Text,
-        paused_json -> Nullable<Text>,
-        failure_detail -> Nullable<Text>,
-        created_at -> BigInt,
-        updated_at -> BigInt,
-        merge_base_collapse_json -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_operation_step (operation_id, ordinal) {
-        operation_id -> Text,
-        ordinal -> Integer,
-        branch_name -> Text,
-        action_json -> Text,
-        state -> Text,
-        resolution -> Nullable<Text>,
-        action_version -> Integer,
-        resolution_engine_version -> Nullable<BigInt>,
-        resolution_provenance -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_operation_restore_edge (operation_id, child_branch, parent_branch) {
-        operation_id -> Text,
-        child_branch -> Text,
-        parent_branch -> Text,
-        fork_oid -> Text,
-        is_primary -> Bool,
-    }
-}
-
-diesel::table! {
-    stack_provider_binding (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-        provider -> Text,
-        account_id -> Text,
-        remote_repository_id -> Text,
-        change_request_number -> BigInt,
-        last_seen_head_oid -> Text,
-        target_branch -> Text,
-        state -> Text,
-        source_repository_id -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
     worktree (id) {
         id -> Text,
         repository_id -> Text,
@@ -1009,8 +601,6 @@ diesel::table! {
 }
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
-diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
-diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
 diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
@@ -1040,10 +630,6 @@ diesel::joinable!(review_analysis_node_expansion -> review_analysis (review_anal
 diesel::joinable!(review_analysis_settings -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
-diesel::joinable!(stack_import -> stack (stack_id));
-diesel::joinable!(stack_node -> stack (stack_id));
-diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
-diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
@@ -1061,7 +647,6 @@ diesel::joinable!(agent_run_user_layers -> microvm_sessions (session_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
-    repository_configuration_legacy_keys,
     agent_runs,
     agent_run_process_identity,
     agent_run_usage,
@@ -1078,41 +663,20 @@ diesel::allow_tables_to_appear_in_same_query!(
     agent_run_provenance,
     agent_tool_calls,
     agent_run_unread_output,
-    agent_run_inbox_wakes,
-    bus_clock_state,
-    bus_retention_cursor,
-    bus_principals,
-    bus_mailboxes,
-    bus_grants,
-    bus_threads,
-    bus_messages,
-    bus_deliveries,
     microvm_sessions,
     agent_run_user_layers,
     microvm_residue,
-    dropped_entity_change,
     dependency_analysis_provenance,
     durable_account_registry,
-    durable_app_settings,
-    local_task_launch_profile,
-    durable_authorized_repositories,
     durable_import_completion,
     durable_provider_profiles,
-    durable_remote_deployment_consent,
-    durable_repository_configuration,
-    durable_tracker_bindings,
-    durable_tracker_connections,
-    durable_workspace_session,
-    durable_worktree_view_state,
     draft_comment,
-    pr_inbox_last_used_filter,
     provider_account,
     provider_account_team,
     provider_account_team_refresh,
     provider_repository,
     pull_request,
     pull_request_cache_revision,
-    stack_revision,
     pull_request_review_comparison,
     pull_request_review_publication_state,
     pull_request_inbox_entry,
@@ -1124,10 +688,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_command_options,
     repository_settings,
     review_draft,
-    local_pull_request_projection,
-    local_agent_review_reports,
-    local_agent_review_suggestions,
-    conflict_agent_drafts,
     review_analysis,
     review_analysis_chunk,
     review_analysis_file_index,
@@ -1135,18 +695,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,
-    saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,
-    stack,
-    stack_edge,
-    stack_frozen_branch,
-    stack_import,
-    stack_native_chain_override,
-    stack_node,
-    stack_operation,
-    stack_operation_restore_edge,
-    stack_operation_step,
-    stack_provider_binding,
     worktree,
 );

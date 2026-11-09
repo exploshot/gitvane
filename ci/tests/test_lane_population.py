@@ -765,8 +765,6 @@ class LaneWiring(unittest.TestCase):
             'local_pull_request', 'review_diff_evidence', 'providers_stack_retarget',
             'review_capture', 'repository_scope_coverage',
             'sql_migration_login_case', 'sql_migration_pull_request_inbox',
-            'sql_migration_stack_operation_collapse', 'sql_migration_stack_persistence',
-            'sql_migration_stack_step_resolution', 'sql_migration_stack_submission_actions',
             'sql_saved_pr_view_scope', 'sql_review_analysis', 'sql_migration_review_analysis',
         ]:
             with self.subTest(module=module):

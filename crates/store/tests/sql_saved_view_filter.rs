@@ -15,9 +15,9 @@ use store::{
 };
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, PROVIDER_ACCOUNT_LOGIN, open_in, provider_account, provider_repository,
-    pull_request, repository, revert_after, saved_pr_view, scratch, seeded_id, seeded_oid, stack,
-    stack_node, upsert_provider_account_for_schema,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_LOGIN, open_in, open_stack_engine, provider_account,
+    provider_repository, pull_request, repository, revert_after, saved_pr_view, scratch, seeded_id,
+    seeded_oid, stack, stack_node, upsert_provider_account_for_schema,
 };
 
 const FIRST_REPOSITORY_SEED: &str = "d4";
@@ -104,7 +104,15 @@ fn write(connection: &mut SqliteConnection, record: &PullRequestRecord) {
 }
 
 fn matching(connection: &mut SqliteConnection, filter: &PrQuery) -> Vec<PullRequestRecord> {
-    store::list_pull_requests_matching_filter(connection, filter)
+    matching_with_stacks(connection, filter, &store::StackBranchIndex::new())
+}
+
+fn matching_with_stacks(
+    connection: &mut SqliteConnection,
+    filter: &PrQuery,
+    stacks: &store::StackBranchIndex,
+) -> Vec<PullRequestRecord> {
+    store::list_pull_requests_matching_filter(connection, filter, stacks)
         .expect("filtered pull requests")
         .pull_requests
 }
@@ -598,6 +606,7 @@ fn the_plain_filter_path_reports_truncation_over_the_list_limit() {
     let result = store::list_pull_requests_matching_filter(
         &mut connection,
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("filtered pull requests");
     assert!(result.truncated);
@@ -623,6 +632,7 @@ fn the_plain_filter_path_does_not_report_truncation_under_the_list_limit() {
     let result = store::list_pull_requests_matching_filter(
         &mut connection,
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("filtered pull requests");
     assert!(!result.truncated);
@@ -989,12 +999,14 @@ fn each_default_preset_count_equals_its_list_length() {
             &mut connection,
             std::slice::from_ref(&account.id),
             &view.filter,
+            &store::StackBranchIndex::new(),
         )
         .expect("listed");
         let count = store::count_pull_requests_matching_filter_for_accounts(
             &mut connection,
             std::slice::from_ref(&account.id),
             &view.filter,
+            &store::StackBranchIndex::new(),
         )
         .expect("counted");
         assert!(!listed.pull_requests.is_empty(), "default view {} has no match", view.name);
@@ -1334,9 +1346,13 @@ fn repair_migration_converts_a_previously_missed_reordered_stack_default() {
         .expect("pull request population")
         .len();
     assert!(population >= 4);
-    let matched =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &default.id)
-            .expect("repaired view results");
+    let matched = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &default.id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("repaired view results");
     assert_eq!(matched.pull_requests.len(), 1);
     assert_eq!(matched.pull_requests[0].id, on_mine.id);
 }
@@ -1692,9 +1708,13 @@ fn a_saved_view_matching_more_than_the_list_limit_reports_truncation() {
     view.filter = PrQuery::State(PrQueryState::Open);
     store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
 
-    let matches =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
-            .expect("matched prs");
+    let matches = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &view.id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("matched prs");
     assert_eq!(
         matches.pull_requests.len(),
         usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit")
@@ -1722,9 +1742,13 @@ fn a_saved_view_matching_fewer_rows_does_not_report_truncation() {
     view.filter = PrQuery::State(PrQueryState::Open);
     store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
 
-    let matches =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
-            .expect("matched prs");
+    let matches = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &view.id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("matched prs");
     assert_eq!(matches.pull_requests.len(), FEW_COUNT);
     assert!(!matches.truncated);
 }
@@ -1916,9 +1940,13 @@ fn a_saved_view_combining_state_and_repository_matches_only_the_intersection() {
     ]);
     store::upsert_saved_pr_view(&mut connection, &view).expect("view saved");
 
-    let matches =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &view.id)
-            .expect("matches");
+    let matches = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &view.id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("matches");
     assert_eq!(matches.pull_requests.len(), intersection_count);
     assert_eq!(matches.pull_requests.first().map(|p| &p.id), Some(&pr_intersection.id));
 }
@@ -2039,6 +2067,7 @@ fn a_legacy_provider_repository_equals_view_matches_its_repository() {
         &mut connection,
         &account.id,
         &legacy_view_id,
+        &store::StackBranchIndex::new(),
     )
     .expect("evaluated legacy repo view");
     assert_eq!(matches.pull_requests.len(), 1);
@@ -2342,7 +2371,10 @@ fn stacked_on_my_branches_matches_a_registered_local_stack_branch() {
         vec![stack_node("local-base", "11")],
         Vec::new(),
     );
-    store::write_stack(&mut connection, &saved).expect("local stack");
+    let stack_engine = open_stack_engine(directory.path());
+    store::StackGroup::new(&stack_engine).write_stack(&saved).expect("local stack");
+    let stacks =
+        store::StackGroup::new(&stack_engine).branches_by_repository().expect("stack index");
     let mut child =
         pull_request_for("d7", 7, Some("another"), None, PullRequestState::Open, &remote.id);
     child.facts.base_ref_name = Some("local-base".to_string());
@@ -2350,9 +2382,10 @@ fn stacked_on_my_branches_matches_a_registered_local_stack_branch() {
     let population =
         store::list_pull_requests(&mut connection, &remote.id).expect("population").len();
     assert!(population >= 1);
-    let matched = matching(
+    let matched = matching_with_stacks(
         &mut connection,
         &PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        &stacks,
     );
     assert_eq!(matched.len(), 1);
     assert_eq!(matched[0].id, child.id);
@@ -2377,7 +2410,10 @@ fn explicit_stack_login_does_not_match_another_users_local_branch() {
         vec![stack_node(LOCAL_BASE_BRANCH, "11")],
         Vec::new(),
     );
-    store::write_stack(&mut connection, &saved).expect("local stack");
+    let stack_engine = open_stack_engine(directory.path());
+    store::StackGroup::new(&stack_engine).write_stack(&saved).expect("local stack");
+    let stacks =
+        store::StackGroup::new(&stack_engine).branches_by_repository().expect("stack index");
     let mut parent =
         pull_request_for("f1", 1, Some(OTHER_AUTHOR), None, PullRequestState::Open, &remote.id);
     parent.facts.head_ref_name = Some(LOCAL_BASE_BRANCH.to_string());
@@ -2390,15 +2426,19 @@ fn explicit_stack_login_does_not_match_another_users_local_branch() {
     let population =
         store::list_pull_requests(&mut connection, &remote.id).expect("population").len();
     assert!(population >= 2);
-    let explicit =
-        matching(&mut connection, &PrQuery::StackedOnMyBranches(EXPLICIT_LOGIN.to_string()));
+    let explicit = matching_with_stacks(
+        &mut connection,
+        &PrQuery::StackedOnMyBranches(EXPLICIT_LOGIN.to_string()),
+        &stacks,
+    );
     assert!(explicit.is_empty());
     let other = matching(&mut connection, &PrQuery::StackedOnMyBranches(OTHER_AUTHOR.to_string()));
     assert_eq!(other.len(), 1);
     assert_eq!(other[0].id, child.id);
-    let mine = matching(
+    let mine = matching_with_stacks(
         &mut connection,
         &PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        &stacks,
     );
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].id, child.id);

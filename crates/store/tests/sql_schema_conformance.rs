@@ -23,9 +23,6 @@ const COLUMN_INFO_QUERY: &str = "select name as column_name, \"type\" as declare
      \"notnull\" as not_null, pk as key_position from pragma_table_info(?) order by cid";
 const FOREIGN_KEY_QUERY: &str = "select \"id\" as key_id, \"table\" as parent_table, \
      \"from\" as child_column from pragma_foreign_key_list(?)";
-const TABLE_LIST_QUERY: &str = "select wr as without_rowid from pragma_table_list(?)";
-const IMPLICIT_ROWID_TABLES: [&str; 1] = ["conflict_agent_drafts"];
-const ROWID_COLUMN: &str = "rowid";
 
 const INTEGER_STORAGE: &str = "INTEGER";
 const TEXT_STORAGE: &str = "TEXT";
@@ -56,36 +53,6 @@ const SQL_TYPE_STORAGE: [(&str, &str); 8] = [
 const NOT_NULL_FLAG: i32 = 1;
 const NO_KEY_POSITION: i32 = 0;
 const SINGLE_COLUMN_FOREIGN_KEY: usize = 1;
-const NON_JOINABLE_FOREIGN_KEYS: [NonJoinableForeignKey; 3] = [
-    NonJoinableForeignKey::SecondGrantPrincipal,
-    NonJoinableForeignKey::ParentMessageSelfReference,
-    NonJoinableForeignKey::MessageIdIsNotPrimaryKey,
-];
-
-#[derive(Clone, Copy)]
-enum NonJoinableForeignKey {
-    SecondGrantPrincipal,
-    ParentMessageSelfReference,
-    MessageIdIsNotPrimaryKey,
-}
-
-impl NonJoinableForeignKey {
-    fn shape(self) -> JoinShape {
-        let (child_table, parent_table, child_column) = match self {
-            Self::SecondGrantPrincipal => ("bus_grants", "bus_principals", "recipient_id"),
-            Self::ParentMessageSelfReference => {
-                ("bus_messages", "bus_messages", "parent_message_id")
-            }
-            Self::MessageIdIsNotPrimaryKey => ("bus_deliveries", "bus_messages", "message_id"),
-        };
-        JoinShape {
-            child_table: child_table.to_owned(),
-            parent_table: parent_table.to_owned(),
-            child_column: child_column.to_owned(),
-        }
-    }
-}
-
 const UNSUPPORTED_COLUMN_ATTRIBUTE: &str =
     "column attributes such as #[sql_name] rename the SQL column; teach this parser first";
 const UNSUPPORTED_COLUMN_TYPE: &str = "column type is not a diesel sql type path";
@@ -142,12 +109,6 @@ struct IntrospectedForeignKey {
     parent_table: String,
     #[diesel(sql_type = Text)]
     child_column: String,
-}
-
-#[derive(QueryableByName)]
-struct IntrospectedTable {
-    #[diesel(sql_type = Integer)]
-    without_rowid: i32,
 }
 
 fn strict_storage_class(declared: &str) -> String {
@@ -391,8 +352,6 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
 
     let catalogued = migrated_table_names(&mut connection);
     let declared = declared_tables();
-    let implicit_rowid_tables: BTreeSet<&str> = IMPLICIT_ROWID_TABLES.into_iter().collect();
-    assert_eq!(implicit_rowid_tables.len(), IMPLICIT_ROWID_TABLES.len());
     let declared_names: Vec<String> = declared.keys().cloned().collect();
     assert_eq!(
         declared_names, catalogued,
@@ -401,7 +360,6 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
 
     let mut introspected_total = 0usize;
     let mut keyed_tables = 0usize;
-    let mut verified_implicit_rowid_tables = BTreeSet::new();
     for table in &catalogued {
         let migrated = introspected_columns(&mut connection, table);
         assert!(!migrated.is_empty(), "migrated table {table} reports no column");
@@ -411,37 +369,7 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
         }
 
         let hand_maintained = declared.get(table).expect("declared table");
-        if implicit_rowid_tables.contains(table.as_str()) {
-            let rowid_columns: Vec<&ColumnShape> =
-                hand_maintained.iter().filter(|column| column.name == ROWID_COLUMN).collect();
-            assert_eq!(
-                rowid_columns,
-                vec![&ColumnShape {
-                    name: ROWID_COLUMN.to_owned(),
-                    storage: INTEGER_STORAGE.to_owned(),
-                    nullable: false,
-                    key_position: None,
-                }],
-                "{SCHEMA_PATH} must type the implicit rowid of {table} exactly"
-            );
-            assert!(
-                migrated.iter().all(|column| column.name != ROWID_COLUMN),
-                "migrated {table} declares rowid explicitly"
-            );
-            let table_info: Vec<IntrospectedTable> = sql_query(TABLE_LIST_QUERY)
-                .bind::<Text, _>(table)
-                .load(&mut connection)
-                .expect("table_list introspection");
-            assert_eq!(table_info.len(), 1, "migrated {table} has no unique table_list entry");
-            assert_eq!(table_info[0].without_rowid, 0, "migrated {table} is WITHOUT ROWID");
-            assert!(verified_implicit_rowid_tables.insert(table.as_str()));
-        }
-        let hand_maintained: Vec<&ColumnShape> = hand_maintained
-            .iter()
-            .filter(|column| {
-                !implicit_rowid_tables.contains(table.as_str()) || column.name != ROWID_COLUMN
-            })
-            .collect();
+        let hand_maintained: Vec<&ColumnShape> = hand_maintained.iter().collect();
         let migrated_columns: Vec<&ColumnShape> = migrated.iter().collect();
         assert_eq!(
             hand_maintained, migrated_columns,
@@ -451,8 +379,7 @@ fn the_hand_maintained_schema_matches_every_migrated_column() {
     }
 
     let declared_total: usize = declared.values().map(Vec::len).sum();
-    assert_eq!(verified_implicit_rowid_tables, implicit_rowid_tables);
-    assert_eq!(declared_total, introspected_total + implicit_rowid_tables.len());
+    assert_eq!(declared_total, introspected_total);
     assert!(
         introspected_total > catalogued.len(),
         "{introspected_total} columns across {} tables is too few to be a real schema",
@@ -471,19 +398,10 @@ fn every_declared_join_and_migrated_foreign_key_agree() {
         catalogued.iter().flat_map(|table| introspected_joins(&mut connection, table)).collect();
     assert!(!migrated.is_empty(), "the applied migrations created no foreign key");
 
-    let non_joinable: BTreeSet<JoinShape> =
-        NON_JOINABLE_FOREIGN_KEYS.into_iter().map(NonJoinableForeignKey::shape).collect();
-    assert_eq!(non_joinable.len(), NON_JOINABLE_FOREIGN_KEYS.len());
-    assert!(migrated.len() > non_joinable.len());
-    for key in &non_joinable {
-        assert!(migrated.contains(key), "required non-joinable foreign key is absent: {key:?}");
-    }
-
     let declared = declared_joins();
     let unbacked: Vec<&JoinShape> = declared.difference(&migrated).collect();
     assert!(unbacked.is_empty(), "{SCHEMA_PATH} joins without a foreign key: {unbacked:?}");
-    let unjoined: Vec<&JoinShape> =
-        migrated.difference(&declared).filter(|key| !non_joinable.contains(*key)).collect();
+    let unjoined: Vec<&JoinShape> = migrated.difference(&declared).collect();
     assert!(
         unjoined.is_empty(),
         "migrated foreign keys without a {SCHEMA_PATH} join: {unjoined:?}"

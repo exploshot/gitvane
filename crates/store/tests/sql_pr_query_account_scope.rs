@@ -116,6 +116,7 @@ fn a_multi_account_scope_returns_rows_from_every_listed_account() {
         &mut connection,
         &[first_account_id, second_account_id],
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("multi account matches");
 
@@ -129,6 +130,7 @@ fn a_multi_account_scope_returns_rows_from_every_listed_account() {
         &mut connection,
         &[seeded_id(PROVIDER_ACCOUNT_ID_SEED), seeded_id(SECOND_ACCOUNT_ID_SEED)],
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("multi account count");
     assert_eq!(count.matched, i64::try_from(TWO_ROWS).expect("two rows as i64"));
@@ -149,6 +151,7 @@ fn a_single_element_account_scope_matches_the_pre_change_single_account_behaviou
         &mut connection,
         std::slice::from_ref(&first_account_id),
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("single account matches");
 
@@ -160,6 +163,7 @@ fn a_single_element_account_scope_matches_the_pre_change_single_account_behaviou
         &mut connection,
         &[first_account_id],
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("single account count");
     assert_eq!(count.matched, i64::try_from(ONE_ROW).expect("one row as i64"));
@@ -178,6 +182,7 @@ fn an_empty_account_scope_matches_no_rows_rather_than_falling_back_to_unscoped()
     let unscoped = store::list_pull_requests_matching_filter(
         &mut connection,
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("unscoped matches");
     assert_eq!(unscoped.pull_requests.len(), TWO_ROWS);
@@ -186,6 +191,7 @@ fn an_empty_account_scope_matches_no_rows_rather_than_falling_back_to_unscoped()
         &mut connection,
         &[],
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("empty scope matches");
     assert!(!result.truncated);
@@ -195,6 +201,7 @@ fn an_empty_account_scope_matches_no_rows_rather_than_falling_back_to_unscoped()
         &mut connection,
         &[],
         &PrQuery::State(PrQueryState::Open),
+        &store::StackBranchIndex::new(),
     )
     .expect("empty scope count");
     assert_eq!(count.matched, NO_MATCHES);

@@ -149,6 +149,7 @@ fn matching_numbers(connection: &mut diesel::SqliteConnection, login: &str) -> V
     let mut numbers: Vec<i32> = store::list_pull_requests_matching_filter(
         connection,
         &PrQuery::ReviewRequested(login.to_string()),
+        &store::StackBranchIndex::new(),
     )
     .expect("review requested filter")
     .pull_requests
@@ -638,9 +639,13 @@ fn the_seeded_review_requested_preset_matches_a_request_for_the_account_login() 
         ])
     );
 
-    let matched =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &review_id)
-            .expect("preset matched");
+    let matched = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &review_id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("preset matched");
     let numbers: Vec<i32> = matched.pull_requests.iter().map(|record| record.number).collect();
     assert_eq!(numbers, vec![REQUESTED_NUMBER]);
 }
@@ -678,9 +683,13 @@ fn a_case_different_reviewer_login_still_matches_the_review_requested_preset() {
     let review_id =
         store::preset_id(&account.id, store::PRESET_REVIEW_REQUESTED_SLOT).expect("preset id");
 
-    let matched =
-        store::list_pull_requests_matching_saved_view(&mut connection, &account.id, &review_id)
-            .expect("preset matched");
+    let matched = store::list_pull_requests_matching_saved_view(
+        &mut connection,
+        &account.id,
+        &review_id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("preset matched");
     let numbers: Vec<i32> = matched.pull_requests.iter().map(|record| record.number).collect();
     assert_eq!(numbers, vec![REQUESTED_NUMBER]);
 }

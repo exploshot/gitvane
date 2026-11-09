@@ -1,7 +1,6 @@
 use agents::{RunTransition, apply_run_transition};
-use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::Text;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
@@ -15,8 +14,10 @@ use shared_types::agent_tooling::CliSessionId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    AgentRunRecord, AgentRunRepository, BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE,
-    BusClock, SqlStore, StoredBusRefusalKind, open_app_sql_store, open_migrated, sql_database_path,
+    AgentRunRecord, BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, BusFixture,
+    SqlStore, StoredAgentRun, StoredBusDeliveryRow, StoredBusMailboxRow, StoredBusMessage,
+    StoredBusPrincipal, StoredBusRefusalKind, StoredBusThread, open_app_sql_store, open_migrated,
+    sql_database_path,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
@@ -44,29 +45,58 @@ const PAGED_INBOX_DELIVERIES: i64 = 3;
 const RETIREMENT_RUN_SEED: u8 = 9;
 const RETIREMENT_SESSION_ID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const RETIREMENT_PRINCIPAL: &str = "retiring-session";
+const AGENT_RUN_KIND: &str = "agent_run";
+const AGENT_SESSION_KIND: &str = "agent_session";
+const HUMAN_KIND: &str = "human";
+const GROUP_ONE: &str = "group-one";
+const GROUP_TWO: &str = "group-two";
+const RUN_QUEUED: &str = "queued";
+const RUN_RUNNING: &str = "running";
+const ACKED_STATE: &str = "acked";
+const PENDING_STATE: &str = "pending";
+const DEAD_STATE: &str = "dead";
+const SEEDED_AT_MS: i64 = 1;
+const ACKED_AT_MS: i64 = 2;
+const MAILBOX_PENDING_CAP: i64 = 50;
+const PAGED_SESSION_ID: &str = "paged-session";
+const REOPEN_SESSION_ID: &str = "session-test";
 
 #[tokio::test]
 async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let run_id = AgentRunId::from_bytes([8; 16]);
     let run_principal = run_id.to_hex();
     let session_principal = "paged-session-principal";
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1, 'paged-session')")
-        .bind::<Text, _>(&run_principal)
-        .execute(&mut fixture.connection)
+    fixture
+        .connection
+        .put_run(&stored_run(&run_principal, GROUP_ONE, RUN_RUNNING, true, Some(PAGED_SESSION_ID)))
         .expect("running run with resumed session");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, owner_instance, owner_fence, created_at_ms) VALUES (?, 'agent_run', ?, NULL, 'owner', 1, 1), (?, 'agent_session', ?, 'paged-session', 'owner', 1, 1)")
-        .bind::<Text, _>(&run_principal)
-        .bind::<Text, _>(&run_principal)
-        .bind::<Text, _>(session_principal)
-        .bind::<Text, _>(&run_principal)
-        .execute(&mut fixture.connection)
+    fixture
+        .connection
+        .put_principals(&[
+            stored_principal(
+                &run_principal,
+                AGENT_RUN_KIND,
+                Some(run_principal.as_str()),
+                None,
+                Some(OWNER),
+                1,
+            ),
+            stored_principal(
+                session_principal,
+                AGENT_SESSION_KIND,
+                Some(run_principal.as_str()),
+                Some(PAGED_SESSION_ID),
+                Some(OWNER),
+                1,
+            ),
+        ])
         .expect("both run inbox principals");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, 1), (?, 'accept', 50, 1)")
-        .bind::<Text, _>(&run_principal)
-        .bind::<Text, _>(session_principal)
-        .execute(&mut fixture.connection)
-        .expect("both run inbox mailboxes");
+    fixture.connection.put_mailbox(&stored_mailbox(&run_principal)).expect("run inbox mailbox");
+    fixture
+        .connection
+        .put_mailbox(&stored_mailbox(session_principal))
+        .expect("session inbox mailbox");
 
     let mut first_request = request(&run_principal, "dual-inbox-message");
     first_request.recipients.push(principal(session_principal));
@@ -80,7 +110,7 @@ async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
         .send(principal(SENDER), request(&run_principal, "later-inbox-message"))
         .await
         .expect("send later message");
-    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), PAGED_INBOX_DELIVERIES);
+    assert_eq!(table_count(&fixture.connection, "bus_deliveries"), PAGED_INBOX_DELIVERIES);
 
     let first_page = fixture
         .service
@@ -103,12 +133,6 @@ async fn run_inbox_paging_keeps_both_deliveries_of_one_message_together() {
     assert!(!second_page.has_more);
 }
 
-#[derive(QueryableByName)]
-struct CountRow {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
 struct TestClock(AtomicI64);
 
 impl TestClock {
@@ -128,8 +152,8 @@ impl BusClock for TestClock {
 }
 
 struct Fixture {
-    _directory: TempDir,
-    connection: diesel::SqliteConnection,
+    directory: TempDir,
+    connection: BusFixture,
     store: Arc<SqlStore>,
     service: BusService,
     clock: Arc<TestClock>,
@@ -137,15 +161,37 @@ struct Fixture {
 
 fn fixture() -> Fixture {
     let directory = TempDir::new().expect("temp directory");
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
-    connection.batch_execute(
-        "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('run-sender', 'group-one', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1), ('run-recipient', 'group-one', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1), ('run-other', 'group-two', 'repo', 'local_task', 'task', 'queued', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('sender', 'agent_run', 'run-sender', NULL, 0, 1), ('recipient', 'agent_run', 'run-recipient', 'owner', 1, 1), ('other', 'agent_run', 'run-other', 'owner', 1, 1), ('human', 'human', NULL, NULL, 0, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);",
-    ).expect("seed bus");
+    let connection = BusFixture::open(directory.path()).expect("bus fixture");
+    connection
+        .put_run(&stored_run("run-sender", GROUP_ONE, RUN_QUEUED, false, None))
+        .expect("sender run");
+    connection
+        .put_run(&stored_run("run-recipient", GROUP_ONE, RUN_QUEUED, false, None))
+        .expect("recipient run");
+    connection
+        .put_run(&stored_run("run-other", GROUP_TWO, RUN_QUEUED, false, None))
+        .expect("other run");
+    connection
+        .put_principals(&[
+            stored_principal(SENDER, AGENT_RUN_KIND, Some("run-sender"), None, None, 0),
+            stored_principal(
+                RECIPIENT,
+                AGENT_RUN_KIND,
+                Some("run-recipient"),
+                None,
+                Some(OWNER),
+                1,
+            ),
+            stored_principal(OTHER, AGENT_RUN_KIND, Some("run-other"), None, Some(OWNER), 1),
+            stored_principal(HUMAN, HUMAN_KIND, None, None, None, 0),
+        ])
+        .expect("seed principals");
+    connection.put_thread(&stored_thread()).expect("seed thread");
     let clock = Arc::new(TestClock::new());
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
     let service = BusService::with_clock(bus, clock.clone());
-    Fixture { _directory: directory, connection, store, service, clock }
+    Fixture { directory, connection, store, service, clock }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {
@@ -163,24 +209,193 @@ fn principal(value: &str) -> BusPrincipalId {
     BusPrincipalId(value.to_owned())
 }
 
-fn count(connection: &mut diesel::SqliteConnection, table: &str) -> i64 {
-    diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"))
-        .get_result::<CountRow>(connection)
-        .expect("count query")
-        .count
+fn stored_run(
+    run_id: &str,
+    group: &str,
+    state: &str,
+    leased: bool,
+    session: Option<&str>,
+) -> StoredAgentRun {
+    StoredAgentRun {
+        run_id: run_id.to_owned(),
+        run_group_id: group.to_owned(),
+        repository_id: "repo".to_owned(),
+        worktree_id: None,
+        worktree_path: None,
+        worktree_admin_identity: None,
+        kind: "local_task".to_owned(),
+        task_ref: "task".to_owned(),
+        state: state.to_owned(),
+        required_isolation: "micro_vm".to_owned(),
+        actual_isolation: None,
+        attempt: 0,
+        revision: 0,
+        lease_id: leased.then(|| "lease".to_owned()),
+        lease_fence: leased.then_some(FENCE as i64),
+        owner_instance_id: leased.then(|| OWNER.to_owned()),
+        disposition: "active".to_owned(),
+        failure_code: None,
+        created_at_ms: SEEDED_AT_MS,
+        updated_at_ms: SEEDED_AT_MS,
+        ended_at_ms: None,
+        input_json: None,
+        source_worktree_path: None,
+        waiting_reset_at_ms: None,
+        resume_session_id: session.map(str::to_owned),
+        display_name: None,
+        provider: None,
+        ticket_ref: None,
+    }
 }
 
-fn state_count(connection: &mut diesel::SqliteConnection, state: &str) -> i64 {
-    diesel::sql_query("SELECT COUNT(*) AS count FROM bus_deliveries WHERE state = ?")
-        .bind::<Text, _>(state)
-        .get_result::<CountRow>(connection)
-        .expect("state count")
-        .count
+fn stored_principal(
+    id: &str,
+    kind: &str,
+    run_id: Option<&str>,
+    session_id: Option<&str>,
+    owner: Option<&str>,
+    fence: i64,
+) -> StoredBusPrincipal {
+    StoredBusPrincipal {
+        id: id.to_owned(),
+        kind: kind.to_owned(),
+        run_id: run_id.map(str::to_owned),
+        session_id: session_id.map(str::to_owned),
+        repository_id: None,
+        owner_instance: owner.map(str::to_owned),
+        owner_fence: fence,
+        created_at_ms: SEEDED_AT_MS,
+        retired_at_ms: None,
+    }
+}
+
+fn stored_mailbox(principal_id: &str) -> StoredBusMailboxRow {
+    StoredBusMailboxRow {
+        principal_id: principal_id.to_owned(),
+        mode: "accept".to_owned(),
+        pending_cap: MAILBOX_PENDING_CAP,
+        changed_at_ms: SEEDED_AT_MS,
+        revision: 0,
+    }
+}
+
+fn stored_thread() -> StoredBusThread {
+    StoredBusThread {
+        id: THREAD.to_owned(),
+        kind: "note".to_owned(),
+        repository_id: None,
+        review_ref: None,
+        created_at_ms: SEEDED_AT_MS,
+        closed_at_ms: None,
+    }
+}
+
+fn stored_message(id: &str, key: &str, sent_at_ms: i64) -> StoredBusMessage {
+    StoredBusMessage {
+        seq: 0,
+        id: id.to_owned(),
+        thread_id: THREAD.to_owned(),
+        sender_id: SENDER.to_owned(),
+        provenance: "agent".to_owned(),
+        kind: "note".to_owned(),
+        body: "body".to_owned(),
+        body_digest: "digest".to_owned(),
+        idempotency_key: key.to_owned(),
+        parent_message_id: None,
+        hop_count: 0,
+        sent_at_ms,
+    }
+}
+
+fn stored_delivery(
+    id: &str,
+    message_id: &str,
+    message_seq: i64,
+    state: &str,
+    acked_at_ms: Option<i64>,
+) -> StoredBusDeliveryRow {
+    StoredBusDeliveryRow {
+        id: id.to_owned(),
+        message_id: message_id.to_owned(),
+        message_seq,
+        recipient_id: RECIPIENT.to_owned(),
+        state: state.to_owned(),
+        attempts: 0,
+        claim_generation: 0,
+        lease_owner: None,
+        lease_fence: None,
+        claimed_at_ms: None,
+        leased_until_ms: None,
+        acked_at_ms,
+        refusal_reason: None,
+    }
+}
+
+fn insert_messages(
+    fixture: &BusFixture,
+    id_prefix: &str,
+    key_prefix: &str,
+    count: i64,
+    sent_at_ms: i64,
+) -> Vec<(String, i64)> {
+    let messages: Vec<StoredBusMessage> = (1..=count)
+        .map(|value| {
+            stored_message(
+                &format!("{id_prefix}{value}"),
+                &format!("{key_prefix}{value}"),
+                sent_at_ms,
+            )
+        })
+        .collect();
+    let ids: Vec<String> = messages.iter().map(|message| message.id.clone()).collect();
+    let sequences = fixture.append_messages(messages).expect("insert messages");
+    ids.into_iter().zip(sequences).collect()
+}
+
+fn insert_acked_deliveries(
+    fixture: &BusFixture,
+    delivery_prefix: &str,
+    messages: &[(String, i64)],
+) {
+    let deliveries = messages
+        .iter()
+        .map(|(id, seq)| {
+            stored_delivery(
+                &format!("{delivery_prefix}{seq}"),
+                id,
+                *seq,
+                ACKED_STATE,
+                Some(ACKED_AT_MS),
+            )
+        })
+        .collect();
+    fixture.put_deliveries(deliveries).expect("insert acked deliveries");
+}
+
+fn table_count(fixture: &BusFixture, table: &str) -> i64 {
+    let population = match table {
+        "bus_principals" => fixture.principals().expect("principal population").len(),
+        "bus_messages" => fixture.messages().expect("message population").len(),
+        "bus_deliveries" => fixture.deliveries().expect("delivery population").len(),
+        "bus_grants" => fixture.grants().expect("grant population").len(),
+        "agent_runs" => fixture.runs().expect("run population").len(),
+        other => panic!("unknown table {other}"),
+    };
+    population as i64
+}
+
+fn state_count(fixture: &BusFixture, state: &str) -> i64 {
+    fixture
+        .deliveries()
+        .expect("delivery population")
+        .iter()
+        .filter(|row| row.state == state)
+        .count() as i64
 }
 
 #[tokio::test]
 async fn duplicate_send_is_idempotent() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let first =
         fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("first");
     let second = fixture
@@ -190,13 +405,13 @@ async fn duplicate_send_is_idempotent() {
         .expect("duplicate");
     assert_eq!(first.message_id, second.message_id);
     assert!(second.duplicate);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_deliveries"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn validated_send_commits_message_and_delivery_in_one_transaction() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let outcome = fixture
         .service
         .send(principal(SENDER), request(RECIPIENT, "transaction-key"))
@@ -204,13 +419,13 @@ async fn validated_send_commits_message_and_delivery_in_one_transaction() {
         .expect("validated send");
     assert!(!outcome.duplicate);
     assert!(outcome.seq > 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_deliveries"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn lease_expiry_allows_reclaim() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
     let first = fixture
         .service
@@ -227,12 +442,12 @@ async fn lease_expiry_allows_reclaim() {
         .expect("delivery");
     assert_eq!(first.delivery_id, second.delivery_id);
     assert!(second.claim_generation > first.claim_generation);
-    assert_eq!(state_count(&mut fixture.connection, "leased"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn opt_out_refuses_send() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture
         .service
         .set_mailbox_mode_by_human(principal(HUMAN), principal(RECIPIENT), MailboxMode::Refuse)
@@ -247,9 +462,9 @@ async fn opt_out_refuses_send() {
     assert_eq!(receipt.refusals.len(), EXPECTED_ONE as usize);
     assert_eq!(receipt.refusals[0].recipient, RECIPIENT);
     assert_eq!(receipt.refusals[0].kind, StoredBusRefusalKind::MailboxRefused);
-    assert!(count(&mut fixture.connection, "bus_principals") > 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(state_count(&mut fixture.connection, "refused"), EXPECTED_ONE);
+    assert!(table_count(&fixture.connection, "bus_principals") > 0);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "refused"), EXPECTED_ONE);
     let repeated = fixture
         .service
         .send(principal(SENDER), request(RECIPIENT, "key"))
@@ -266,28 +481,48 @@ async fn run_and_session_mailbox_opt_out_survives_reopen() {
     let run_id = AgentRunId::from_bytes([7; 16]);
     let run_principal = run_id.to_hex();
     let session_principal = "agent-session-test";
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1, 'session-test')")
-        .bind::<Text, _>(&run_principal)
-        .execute(&mut connection)
+    let connection = BusFixture::open(directory.path()).expect("bus fixture");
+    connection
+        .put_run(&stored_run(
+            &run_principal,
+            GROUP_ONE,
+            RUN_RUNNING,
+            false,
+            Some(REOPEN_SESSION_ID),
+        ))
         .expect("run population");
-    assert_eq!(count(&mut connection, "agent_runs"), 1);
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1), (?, 'agent_session', ?, 1)")
-        .bind::<Text, _>(&run_principal)
-        .bind::<Text, _>(&run_principal)
-        .bind::<Text, _>(session_principal)
-        .bind::<Text, _>(&run_principal)
-        .execute(&mut connection)
+    assert_eq!(table_count(&connection, "agent_runs"), 1);
+    connection
+        .put_principals(&[
+            stored_principal(
+                &run_principal,
+                AGENT_RUN_KIND,
+                Some(run_principal.as_str()),
+                None,
+                None,
+                0,
+            ),
+            stored_principal(
+                session_principal,
+                AGENT_SESSION_KIND,
+                Some(run_principal.as_str()),
+                Some(REOPEN_SESSION_ID),
+                None,
+                0,
+            ),
+        ])
         .expect("principal population");
-    diesel::sql_query("UPDATE bus_principals SET session_id = 'session-test' WHERE id = ?")
-        .bind::<Text, _>(session_principal)
-        .execute(&mut connection)
-        .expect("session identity");
-    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES ('run-sender', 'group-one', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES ('sender', 'agent_run', 'run-sender', 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);")
-        .expect("sender population");
-    assert_eq!(count(&mut connection, "bus_principals"), 3);
-    connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals WHERE kind IN ('agent_run', 'agent_session')")
-        .expect("mailboxes");
+    connection
+        .put_run(&stored_run("run-sender", GROUP_ONE, RUN_RUNNING, false, None))
+        .expect("sender run");
+    connection
+        .put_principal(&stored_principal(SENDER, AGENT_RUN_KIND, Some("run-sender"), None, None, 0))
+        .expect("sender principal");
+    connection.put_thread(&stored_thread()).expect("sender thread");
+    assert_eq!(table_count(&connection, "bus_principals"), 3);
+    for principal in connection.principals().expect("mailbox principals") {
+        connection.put_mailbox(&stored_mailbox(&principal.id)).expect("mailboxes");
+    }
     drop(connection);
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let service = BusService::new(store.bus().expect("bus"));
@@ -347,8 +582,8 @@ async fn run_and_session_mailbox_opt_out_survives_reopen() {
         .await
         .expect("other inbox still refused");
     assert_eq!(refused.refusals.len(), 1);
-    let mut history = open_migrated(&sql_database_path(directory.path())).expect("receipt history");
-    assert_eq!(state_count(&mut history, "refused"), EXPECTED_REFUSED_RECEIPTS);
+    let history = BusFixture::open(directory.path()).expect("receipt history");
+    assert_eq!(state_count(&history, "refused"), EXPECTED_REFUSED_RECEIPTS);
 }
 
 #[tokio::test]
@@ -491,7 +726,7 @@ async fn gui_receipts_follow_claim_and_ack_signals() {
 
 #[tokio::test]
 async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let run_id = AgentRunId::from_bytes([RETIREMENT_RUN_SEED; 16]);
     let record = AgentRunRecord {
         run: AgentRun {
@@ -525,29 +760,40 @@ async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
         owner_instance_id: None,
         ended_at_ms: None,
     };
-    AgentRunRepository::insert(&mut fixture.connection, &record).expect("run population");
+    fixture.store.insert_agent_run(record).await.expect("run population");
+    let mut sql = open_migrated(&sql_database_path(fixture.directory.path())).expect("database");
     diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
         .bind::<Text, _>(RETIREMENT_SESSION_ID)
         .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut fixture.connection)
+        .execute(&mut sql)
         .expect("active session");
-    let current = AgentRunRepository::get(&mut fixture.connection, run_id).expect("session run");
+    fixture
+        .connection
+        .put_run(&stored_run(
+            &run_id.to_hex(),
+            GROUP_ONE,
+            RUN_QUEUED,
+            false,
+            Some(RETIREMENT_SESSION_ID),
+        ))
+        .expect("engine session");
+    let current = fixture.store.get_agent_run(run_id).await.expect("session run");
     assert_eq!(
         current.resume_session_id.as_ref().map(CliSessionId::as_str),
         Some(RETIREMENT_SESSION_ID)
     );
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms) VALUES (?, 'agent_session', ?, ?, ?)")
-        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(RETIREMENT_SESSION_ID)
-        .bind::<BigInt, _>(BASE_TIME)
-        .execute(&mut fixture.connection)
+    fixture
+        .connection
+        .put_principal(&stored_principal(
+            RETIREMENT_PRINCIPAL,
+            AGENT_SESSION_KIND,
+            Some(run_id.to_hex().as_str()),
+            Some(RETIREMENT_SESSION_ID),
+            None,
+            0,
+        ))
         .expect("session inbox");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, ?)")
-        .bind::<Text, _>(RETIREMENT_PRINCIPAL)
-        .bind::<BigInt, _>(BASE_TIME)
-        .execute(&mut fixture.connection)
-        .expect("session mailbox");
+    fixture.connection.put_mailbox(&stored_mailbox(RETIREMENT_PRINCIPAL)).expect("session mailbox");
     let human = fixture.service.register_gui_human().await.expect("GUI human");
     fixture
         .service
@@ -583,7 +829,7 @@ async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
 
 #[tokio::test]
 async fn final_lease_expiry_signals_gui_without_another_claim() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let human = fixture.service.register_gui_human().await.expect("GUI human");
     fixture
         .service
@@ -598,11 +844,15 @@ async fn final_lease_expiry_signals_gui_without_another_claim() {
         .await
         .expect("first claim")
         .expect("delivery");
-    diesel::sql_query("UPDATE bus_deliveries SET attempts = ? WHERE id = ?")
-        .bind::<BigInt, _>(i64::from(BUS_DELIVERY_MAX_ATTEMPTS))
-        .bind::<Text, _>(&claimed.delivery_id)
-        .execute(&mut fixture.connection)
-        .expect("final attempt");
+    let mut final_delivery = fixture
+        .connection
+        .deliveries()
+        .expect("delivery population")
+        .into_iter()
+        .find(|row| row.id == claimed.delivery_id)
+        .expect("claimed delivery row");
+    final_delivery.attempts = i64::from(BUS_DELIVERY_MAX_ATTEMPTS);
+    fixture.connection.put_delivery(final_delivery).expect("final attempt");
     let (subscription, changes, _) =
         fixture.service.subscribe_recipient(human.clone(), 0).expect("GUI subscription");
     fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
@@ -612,7 +862,7 @@ async fn final_lease_expiry_signals_gui_without_another_claim() {
         .await
         .expect("claim after final expiry");
     assert!(next.is_none());
-    assert_eq!(state_count(&mut fixture.connection, "dead"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "dead"), EXPECTED_ONE);
     assert!(changes.has_changed().expect("GUI signal state"));
     let page = fixture
         .service
@@ -647,7 +897,7 @@ async fn injected_message_body_never_enters_doorbell_revision() {
 
 #[tokio::test]
 async fn inbox_page_refuses_another_recipient_and_advances_cursor() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     for key in ["page-one", "page-two", "page-three"] {
         fixture.service.send(principal(SENDER), request(RECIPIENT, key)).await.expect("send");
     }
@@ -681,14 +931,14 @@ async fn inbox_page_refuses_another_recipient_and_advances_cursor() {
     assert_eq!(second.rows.len(), 1);
     assert!(!second.has_more);
     assert!(second.next_seq > first.next_seq);
-    assert_eq!(count(&mut fixture.connection, "bus_deliveries"), 3);
+    assert_eq!(table_count(&fixture.connection, "bus_deliveries"), 3);
 }
 
 #[tokio::test]
 async fn human_release_cannot_release_agent_inbox_delivery() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture.service.send(principal(HUMAN), request(OTHER, "key")).await.expect("send");
-    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "held"), EXPECTED_ONE);
     assert!(
         fixture
             .service
@@ -733,7 +983,7 @@ async fn human_release_cannot_release_agent_inbox_delivery() {
             .await
             .expect("human cannot release agent delivery")
     );
-    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "held"), EXPECTED_ONE);
 }
 
 #[tokio::test]
@@ -844,16 +1094,16 @@ async fn recipient_signal_survives_until_last_subscription_finishes() {
 
 #[tokio::test]
 async fn missing_grant_denies_cross_group_sender() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let result = fixture.service.send(principal(SENDER), request(OTHER, "key")).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::GrantDenied })));
-    assert!(count(&mut fixture.connection, "bus_principals") > 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+    assert!(table_count(&fixture.connection, "bus_principals") > 0);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), 0);
 }
 
 #[tokio::test]
 async fn explicit_grant_allows_cross_group_hold() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture
         .service
         .grant_thread_by_human(
@@ -866,77 +1116,101 @@ async fn explicit_grant_allows_cross_group_hold() {
         .await
         .expect("grant");
     fixture.service.send(principal(SENDER), request(OTHER, "key")).await.expect("send");
-    assert_eq!(count(&mut fixture.connection, "bus_grants"), EXPECTED_ONE);
-    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_grants"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "held"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn thread_hop_cap_refuses_loop() {
-    let mut fixture = fixture();
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('parent', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'parent-key', ?, ?)")
-        .bind::<BigInt, _>(i64::from(BUS_MAX_HOPS_PER_THREAD))
-        .bind::<BigInt, _>(BASE_TIME)
-        .execute(&mut fixture.connection).expect("parent");
+    let fixture = fixture();
+    fixture
+        .connection
+        .append_message(StoredBusMessage {
+            hop_count: i64::from(BUS_MAX_HOPS_PER_THREAD),
+            ..stored_message("parent", "parent-key", BASE_TIME)
+        })
+        .expect("parent");
     let mut outbound = request(RECIPIENT, "child-key");
     outbound.parent_message_id = Some(BusMessageId("parent".to_owned()));
     let result = fixture.service.send(principal(SENDER), outbound).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::HopLimit })));
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn sender_rate_cap_refuses_next_send() {
-    let mut fixture = fixture();
-    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'rate-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'rate-key-' || value, 0, ? FROM counter")
-        .bind::<BigInt, _>(i64::from(BUS_MAX_SENDS_PER_WINDOW))
-        .bind::<BigInt, _>(BASE_TIME)
-        .execute(&mut fixture.connection).expect("recent sends");
+    let fixture = fixture();
+    insert_messages(
+        &fixture.connection,
+        "rate-",
+        "rate-key-",
+        i64::from(BUS_MAX_SENDS_PER_WINDOW),
+        BASE_TIME,
+    );
     let result = fixture.service.send(principal(SENDER), request(RECIPIENT, "next-key")).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::RateLimited })));
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), i64::from(BUS_MAX_SENDS_PER_WINDOW));
+    assert_eq!(
+        table_count(&fixture.connection, "bus_messages"),
+        i64::from(BUS_MAX_SENDS_PER_WINDOW)
+    );
 }
 
 #[tokio::test]
 async fn oversized_body_is_refused() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let mut outbound = request(RECIPIENT, "key");
     outbound.body = "a".repeat(store::BUS_MESSAGE_MAX_BODY_BYTES + 1);
     let result = fixture.service.send(principal(SENDER), outbound).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::BodyTooLarge })));
-    assert!(count(&mut fixture.connection, "bus_principals") > 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+    assert!(table_count(&fixture.connection, "bus_principals") > 0);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), 0);
 }
 
 #[tokio::test]
 async fn retention_deletes_in_batches_and_keeps_undelivered() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
-    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'old-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'old-key-' || value, 0, ? FROM counter")
-        .bind::<BigInt, _>(RETENTION_ROWS)
-        .bind::<BigInt, _>(old_time)
-        .execute(&mut fixture.connection).expect("old messages");
-    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'old-delivery-' || seq, id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id LIKE 'old-%'").expect("acked deliveries");
-    fixture.connection.batch_execute("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('unread', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'unread-key', 0, 1); INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'unread-delivery', id, seq, 'recipient', 'pending' FROM bus_messages WHERE id = 'unread'").expect("unread delivery");
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), RETENTION_ROWS + EXPECTED_ONE);
+    let old = insert_messages(&fixture.connection, "old-", "old-key-", RETENTION_ROWS, old_time);
+    insert_acked_deliveries(&fixture.connection, "old-delivery-", &old);
+    let unread_seq = fixture
+        .connection
+        .append_message(stored_message("unread", "unread-key", SEEDED_AT_MS))
+        .expect("unread message");
+    fixture
+        .connection
+        .put_delivery(stored_delivery("unread-delivery", "unread", unread_seq, PENDING_STATE, None))
+        .expect("unread delivery");
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), RETENTION_ROWS + EXPECTED_ONE);
     let first = fixture.service.sweep_retention().await.expect("first batch");
     let second = fixture.service.sweep_retention().await.expect("second batch");
     assert_eq!(first, BUS_RETENTION_BATCH_SIZE - EXPECTED_ONE as u32);
     assert_eq!(second, RETENTION_ROWS as u32 - first);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn retention_signals_only_deleted_delivery_recipients() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let (target, mut target_changes, _) =
         fixture.service.subscribe_recipient(principal(RECIPIENT), 0).expect("target");
     let (unrelated, unrelated_changes, _) =
         fixture.service.subscribe_recipient(principal(OTHER), 0).expect("unrelated");
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('scoped-old', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'scoped-key', 0, ?)")
-        .bind::<BigInt, _>(old_time).execute(&mut fixture.connection).expect("old message");
-    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'scoped-delivery', id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id = 'scoped-old'").expect("acked delivery");
+    let scoped_seq = fixture
+        .connection
+        .append_message(stored_message("scoped-old", "scoped-key", old_time))
+        .expect("old message");
+    fixture
+        .connection
+        .put_delivery(stored_delivery(
+            "scoped-delivery",
+            "scoped-old",
+            scoped_seq,
+            ACKED_STATE,
+            Some(ACKED_AT_MS),
+        ))
+        .expect("acked delivery");
     assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), EXPECTED_ONE as u32);
     target_changes.changed().await.expect("target signal");
     assert!(!unrelated_changes.has_changed().expect("unrelated state"));
@@ -946,28 +1220,35 @@ async fn retention_signals_only_deleted_delivery_recipients() {
 
 #[tokio::test]
 async fn retention_preserves_dead_letters_and_their_messages() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('dead-message', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'dead-key', 0, ?)")
-        .bind::<BigInt, _>(old_time)
-        .execute(&mut fixture.connection).expect("old message");
-    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'dead-delivery', id, seq, 'recipient', 'dead' FROM bus_messages WHERE id = 'dead-message'").expect("dead delivery");
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    let dead_seq = fixture
+        .connection
+        .append_message(stored_message("dead-message", "dead-key", old_time))
+        .expect("old message");
+    fixture
+        .connection
+        .put_delivery(stored_delivery("dead-delivery", "dead-message", dead_seq, DEAD_STATE, None))
+        .expect("dead delivery");
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
-    assert_eq!(state_count(&mut fixture.connection, "dead"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "dead"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn scheduled_retention_sweep_runs_a_bounded_batch() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
-    diesel::sql_query("WITH RECURSIVE counter(value) AS (SELECT 1 UNION ALL SELECT value + 1 FROM counter WHERE value < ?) INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) SELECT 'scheduled-' || value, 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'scheduled-key-' || value, 0, ? FROM counter")
-        .bind::<BigInt, _>(RETENTION_ROWS)
-        .bind::<BigInt, _>(old_time)
-        .execute(&mut fixture.connection).expect("old messages");
-    fixture.connection.batch_execute("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'scheduled-delivery-' || seq, id, seq, 'recipient', 'acked', 2 FROM bus_messages WHERE id LIKE 'scheduled-%'").expect("acked deliveries");
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), RETENTION_ROWS);
+    let seeded = insert_messages(
+        &fixture.connection,
+        "scheduled-",
+        "scheduled-key-",
+        RETENTION_ROWS,
+        old_time,
+    );
+    insert_acked_deliveries(&fixture.connection, "scheduled-delivery-", &seeded);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), RETENTION_ROWS);
     let (_stop, stopped) = tokio::sync::watch::channel(false);
     let scheduled = tokio::time::timeout(
         SCHEDULER_TEST_TIMEOUT,
@@ -976,7 +1257,7 @@ async fn scheduled_retention_sweep_runs_a_bounded_batch() {
     .await;
     assert!(scheduled.is_err());
     assert_eq!(
-        count(&mut fixture.connection, "bus_messages"),
+        table_count(&fixture.connection, "bus_messages"),
         RETENTION_ROWS - i64::from(BUS_RETENTION_BATCH_SIZE)
     );
 }
@@ -999,7 +1280,7 @@ async fn retention_task_stops_after_signal() {
 
 #[tokio::test]
 async fn startup_reconciliation_expires_stale_leases() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
     fixture
         .service
@@ -1007,16 +1288,16 @@ async fn startup_reconciliation_expires_stale_leases() {
         .await
         .expect("claim")
         .expect("delivery");
-    assert_eq!(state_count(&mut fixture.connection, "leased"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "leased"), EXPECTED_ONE);
     fixture.clock.set(BASE_TIME + BUS_LEASE_MS as i64);
     let expired = fixture.service.reconcile_startup().await.expect("startup reconcile");
     assert_eq!(expired, 1);
-    assert_eq!(state_count(&mut fixture.connection, "pending"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "pending"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn acknowledged_delivery_is_visible_in_cursor_page() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture.service.send(principal(SENDER), request(RECIPIENT, "key")).await.expect("send");
     let delivery = fixture
         .service
@@ -1046,43 +1327,51 @@ async fn acknowledged_delivery_is_visible_in_cursor_page() {
     assert_eq!(page.rows.len(), EXPECTED_ONE as usize);
     assert_eq!(page.rows[0].state, shared_types::agent_bus::DeliveryState::Acked);
     assert!(page.next_seq > 0);
-    assert_eq!(state_count(&mut fixture.connection, "acked"), EXPECTED_ONE);
+    assert_eq!(state_count(&fixture.connection, "acked"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn kind_must_match_thread_kind() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let mut outbound = request(RECIPIENT, "key");
     outbound.kind = BusMessageKind::Question;
     let result = fixture.service.send(principal(SENDER), outbound).await;
     assert!(matches!(result, Err(Error::AgentBus { reason: AgentBusRejection::InvalidBody })));
-    assert!(count(&mut fixture.connection, "bus_principals") > 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), 0);
+    assert!(table_count(&fixture.connection, "bus_principals") > 0);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), 0);
 }
 
 #[tokio::test]
 async fn retention_keeps_recently_acked_old_message() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     let old_time = BASE_TIME - BUS_RETENTION_MS - 1;
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('old-recently-acked', 'thread', 'sender', 'agent', 'note', 'body', 'digest', 'old-recently-acked-key', 0, ?)")
-        .bind::<BigInt, _>(old_time)
-        .execute(&mut fixture.connection).expect("old message");
-    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state, acked_at_ms) SELECT 'old-recently-acked-delivery', id, seq, 'recipient', 'acked', ? FROM bus_messages WHERE id = 'old-recently-acked'")
-        .bind::<BigInt, _>(BASE_TIME)
-        .execute(&mut fixture.connection).expect("recent acknowledgement");
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    let recent_seq = fixture
+        .connection
+        .append_message(stored_message("old-recently-acked", "old-recently-acked-key", old_time))
+        .expect("old message");
+    fixture
+        .connection
+        .put_delivery(stored_delivery(
+            "old-recently-acked-delivery",
+            "old-recently-acked",
+            recent_seq,
+            ACKED_STATE,
+            Some(BASE_TIME),
+        ))
+        .expect("recent acknowledgement");
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
     assert_eq!(fixture.service.sweep_retention().await.expect("sweep"), 0);
-    assert_eq!(count(&mut fixture.connection, "bus_messages"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_messages"), EXPECTED_ONE);
 }
 
 #[tokio::test]
 async fn agent_can_address_human_without_explicit_grant() {
-    let mut fixture = fixture();
+    let fixture = fixture();
     fixture
         .service
         .send(principal(SENDER), request(HUMAN, "human-key"))
         .await
         .expect("send to human");
-    assert_eq!(count(&mut fixture.connection, "bus_grants"), 0);
-    assert_eq!(state_count(&mut fixture.connection, "held"), EXPECTED_ONE);
+    assert_eq!(table_count(&fixture.connection, "bus_grants"), 0);
+    assert_eq!(state_count(&fixture.connection, "held"), EXPECTED_ONE);
 }

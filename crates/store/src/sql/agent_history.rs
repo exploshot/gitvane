@@ -24,13 +24,14 @@ use shared_types::user_guest_layer::UserLayerAttachment;
 
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
+use crate::sql::bus::forget_runs;
 use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::pool_history_retention;
 use crate::sql::schema::{
     agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
     agent_egress_denial_overflow, agent_egress_denials, agent_run_user_layers, agent_runs,
-    bus_principals, microvm_residue, microvm_sessions, model_account_pool_state,
-    model_pool_bindings, model_pool_capacity_samples,
+    microvm_residue, microvm_sessions, model_account_pool_state, model_pool_bindings,
+    model_pool_capacity_samples,
 };
 use crate::sql::tables::AGENT_RUN_USER_LAYERS_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -342,6 +343,7 @@ struct RetentionPlan {
 
 struct RetentionApplied {
     removed: usize,
+    run_ids: Vec<String>,
     paths: Vec<String>,
     more: bool,
     binding_more: bool,
@@ -767,7 +769,6 @@ fn delete_unreleased_binding(
 fn apply_retention_plan(
     connection: &mut diesel::SqliteConnection,
     plan: RetentionPlan,
-    now_ms: i64,
 ) -> Result<RetentionApplied> {
     let leases = retention_leases(connection)?;
     let mut more = plan.more;
@@ -794,13 +795,6 @@ fn apply_retention_plan(
         .select(agent_artifacts::relative_path)
         .load(connection)
         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    diesel::update(bus_principals::table.filter(bus_principals::run_id.eq_any(&selected)))
-        .set((
-            bus_principals::run_id.eq::<Option<String>>(None),
-            bus_principals::retired_at_ms.eq(Some(now_ms)),
-        ))
-        .execute(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
     diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
         .execute(connection)
         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
@@ -825,7 +819,14 @@ fn apply_retention_plan(
         .execute(connection)
         .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
     }
-    Ok(RetentionApplied { removed, paths, more, binding_more, sample_more: plan.sample_more })
+    Ok(RetentionApplied {
+        removed,
+        run_ids: selected,
+        paths,
+        more,
+        binding_more,
+        sample_more: plan.sample_more,
+    })
 }
 
 impl SqlStore {
@@ -1550,13 +1551,14 @@ impl SqlStore {
                 plan_retention(connection, policy, now_ms, batch_limit)
             })
             .await?;
-        let RetentionApplied { removed, paths, more, binding_more, sample_more } = self
+        let RetentionApplied { removed, run_ids, paths, more, binding_more, sample_more } = self
             .maintenance(payload_bytes_of(&(&now_ms, &plan))?, move |connection| {
                 write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                    apply_retention_plan(connection, plan, now_ms)
+                    apply_retention_plan(connection, plan)
                 })
             })
             .await?;
+        forget_runs(self.durable(), &run_ids, now_ms)?;
         for path in paths {
             if !valid_artifact_id(&path) {
                 return Err(unavailable());

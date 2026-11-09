@@ -385,9 +385,13 @@ fn a_pre_migration_unscoped_view_is_evaluable_afterwards() {
     assert_eq!(loaded.views[0].id, pre_view_id);
     assert_eq!(loaded.views[0].provider_account_id, None);
 
-    let matched =
-        store::list_pull_requests_matching_saved_view(&mut upgraded, &account.id, &pre_view_id)
-            .expect("evaluated saved view");
+    let matched = store::list_pull_requests_matching_saved_view(
+        &mut upgraded,
+        &account.id,
+        &pre_view_id,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("evaluated saved view");
     assert_eq!(matched.pull_requests.len(), LEGACY_MATCH_POPULATION);
     assert_eq!(matched.pull_requests[0].id, pr1.id);
     assert!(!matched.truncated);

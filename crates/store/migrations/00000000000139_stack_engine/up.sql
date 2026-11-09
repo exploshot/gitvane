@@ -1,0 +1,12 @@
+DROP TABLE stack_import;
+DROP TABLE stack_edge;
+DROP TABLE stack_frozen_branch;
+DROP TABLE stack_native_chain_override;
+DROP TABLE stack_provider_binding;
+DROP TABLE stack_node;
+DROP TABLE stack;
+DROP TABLE stack_revision;
+DROP TABLE stack_operation_step;
+DROP TABLE stack_operation_restore_edge;
+DROP TABLE stack_operation;
+DROP TABLE dropped_entity_change;

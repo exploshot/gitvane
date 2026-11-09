@@ -6,7 +6,6 @@ use agent_mcp::inbox::{
 use agent_mcp::relay::RelayChannel;
 use agent_mcp::server::{GitVaneToolServer, MCP_PROTOCOL_VERSION, ToolAudit, ToolAuthority};
 use agents::RepositoryLeaseFence;
-use diesel::connection::SimpleConnection;
 use serde_json::{Value, json};
 use shared_errors::MicroVmSessionId;
 use shared_errors::{AgentBusRejection, AgentToolingRejection, Error, Result};
@@ -18,7 +17,10 @@ use shared_types::agent_bus::{
 use shared_types::agent_tooling::{GitVaneTool, RunToolGrant, ToolCallRecord, ToolDecision};
 use std::sync::Arc;
 use std::time::Duration;
-use store::{StoredBusRunPrincipal, open_app_sql_store, open_migrated, sql_database_path};
+use store::{
+    BusFixture, StoredAgentRun, StoredBusPrincipal, StoredBusRunPrincipal, StoredBusThread,
+    open_app_sql_store,
+};
 use tempfile::TempDir;
 use tokio::sync::{Mutex, mpsc};
 use workspace_runtime::agent_bus::BusService;
@@ -27,6 +29,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 const RUN_HEX: &str = "0123456789abcdef0123456789abcdef";
 const OTHER_RUN_HEX: &str = "fedcba9876543210fedcba9876543210";
 const OWNER: &str = "owner";
+const SEEDED_AT_MS: i64 = 1;
 const FENCE: u64 = 1;
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const DEADLINE: Duration = Duration::from_secs(1);
@@ -159,8 +162,18 @@ fn grant(value: &str) -> RunToolGrant {
 
 fn fixture() -> Fixture {
     let directory = TempDir::new().expect("temporary directory");
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("migrate");
-    connection.batch_execute("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, lease_id, lease_fence, owner_instance_id, disposition, created_at_ms, updated_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1), ('fedcba9876543210fedcba9876543210', 'group', 'repo', 'local_task', 'task', 'running', 'micro_vm', 0, 0, 'lease', 1, 'owner', 'active', 1, 1); INSERT INTO bus_principals (id, kind, run_id, owner_instance, owner_fence, created_at_ms) VALUES ('0123456789abcdef0123456789abcdef', 'agent_run', '0123456789abcdef0123456789abcdef', 'owner', 1, 1), ('fedcba9876543210fedcba9876543210', 'agent_run', 'fedcba9876543210fedcba9876543210', 'owner', 1, 1); INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('thread', 'note', 1);").expect("seed bus");
+    let seed = BusFixture::open(directory.path()).expect("bus fixture");
+    for run_hex in [RUN_HEX, OTHER_RUN_HEX] {
+        seed.put_run(&StoredAgentRun::running(run_hex, OWNER, FENCE as i64, None)).expect("run");
+        seed.put_principal(&StoredBusPrincipal::agent_run(
+            run_hex,
+            Some((OWNER, FENCE as i64)),
+            SEEDED_AT_MS,
+        ))
+        .expect("run principal");
+    }
+    seed.put_thread(&StoredBusThread::note("thread", SEEDED_AT_MS)).expect("thread");
+    drop(seed);
     let store = Arc::new(open_app_sql_store(directory.path()).expect("store"));
     let bus = BusService::new(store.bus().expect("bus"));
     let broker = Arc::new(ToolBroker::new(FakeSource, DEADLINE).expect("broker"));
@@ -296,10 +309,18 @@ async fn inbox_send_read_ack_and_page_use_own_principal() {
 async fn session_inbox_is_listed_signaled_read_and_acked_by_its_run() {
     const SESSION_PRINCIPAL: &str = "session-principal";
     let fixture = fixture();
-    let mut connection =
-        open_migrated(&sql_database_path(fixture._directory.path())).expect("database");
-    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-one' WHERE run_id = '0123456789abcdef0123456789abcdef'; INSERT INTO bus_principals (id, kind, run_id, session_id, owner_instance, owner_fence, created_at_ms) VALUES ('session-principal', 'agent_session', '0123456789abcdef0123456789abcdef', 'session-one', 'owner', 1, 1); INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES ('session-principal', 'accept', 50, 1);")
-        .expect("active session inbox");
+    let seed = BusFixture::open(fixture._directory.path()).expect("bus fixture");
+    seed.put_run(&StoredAgentRun::running(RUN_HEX, OWNER, FENCE as i64, Some("session-one")))
+        .expect("session run");
+    seed.put_principal(&StoredBusPrincipal::agent_session(
+        SESSION_PRINCIPAL,
+        RUN_HEX,
+        "session-one",
+        Some((OWNER, FENCE as i64)),
+        SEEDED_AT_MS,
+    ))
+    .expect("session principal");
+    seed.put_accepting_mailbox(SESSION_PRINCIPAL, SEEDED_AT_MS).expect("session mailbox");
     let mut doorbell = fixture.inbox.doorbell(&grant(RUN_HEX)).await.expect("doorbell");
     send(&fixture.inbox, "session-message", SESSION_PRINCIPAL, HOSTILE)
         .await
@@ -361,7 +382,8 @@ async fn session_inbox_is_listed_signaled_read_and_acked_by_its_run() {
     send(&fixture.inbox, "later-session-message", SESSION_PRINCIPAL, "later message")
         .await
         .expect("later session delivery");
-    connection.batch_execute("UPDATE agent_runs SET resume_session_id = 'session-two' WHERE run_id = '0123456789abcdef0123456789abcdef'").expect("replace session");
+    seed.put_run(&StoredAgentRun::running(RUN_HEX, OWNER, FENCE as i64, Some("session-two")))
+        .expect("replace session");
     let retired = fixture
         .inbox
         .execute(

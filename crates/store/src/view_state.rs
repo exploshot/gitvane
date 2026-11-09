@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Binary, Integer};
 use redb::TableHandle;
 use serde::Serialize;
 use shared_errors::Error;
@@ -12,39 +10,12 @@ use shared_types::{
 };
 
 use crate::SqlStore;
+use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
+use crate::durable_blob::{self, DurableBlob, plain_key};
+use crate::engine::{RecordKey, Snapshot, WORKTREE_VIEW_STATE, WriteSet};
 use crate::error::store_err;
 use crate::schema::{WORKTREE_VIEW_STATE_TABLE, worktree_view_state_key};
-use crate::sql::DURABLE_RECORD_LIST_LIMIT;
-use crate::sql::durable_records;
-use crate::sql::error::{sql_err, write_transaction};
 use crate::sql::payload_bytes_of;
-use crate::sql::schema::durable_worktree_view_state;
-use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
-
-diesel::define_sql_function! {
-    fn substr(value: Binary, start: Integer, length: BigInt) -> Binary;
-}
-
-diesel::define_sql_function! {
-    #[sql_name = "hex"]
-    fn hex_binary(value: Binary) -> diesel::sql_types::Text;
-}
-
-diesel::define_sql_function! {
-    #[sql_name = "substr"]
-    fn substr_text(
-        value: diesel::sql_types::Text,
-        start: Integer,
-        length: BigInt,
-    ) -> diesel::sql_types::Text;
-}
-
-diesel::define_sql_function! {
-    fn unhex(value: diesel::sql_types::Text) -> Binary;
-}
-
-const SUBSTR_START: i32 = 1;
-const HEX_DIGITS_PER_BYTE: i64 = 2;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
@@ -58,25 +29,13 @@ pub const WORKTREE_VIEW_STATE_ROW_LIMIT: usize = 64;
 const CLOCK_OPERATION: &str = "view_state_clock";
 const ENCODE_OPERATION: &str = "view_state_encode";
 const OVERSIZED_OPERATION: &str = "view_state_oversized";
-const EVICTION_LEN_OPERATION: &str = "view_state_eviction_len";
 const EMPTY_VALUE_DETAIL: &str = "empty worktree view state value";
 const TRUNCATED_FRAMING_DETAIL: &str = "worktree view state value framing is truncated";
-const PUT_OPERATION: &str = "put_worktree_view_state";
 const PATCH_OPERATION: &str = "patch_worktree_view_state";
 const EXPLORER_SECTION_KEY_MAX_BYTES: usize = 1024;
 const DEFAULT_EXPLORER_WIDTH: u32 = 220;
 const DEFAULT_INSPECTOR_WIDTH: u32 = 360;
 const DEFAULT_DIFF_HEIGHT: u32 = 360;
-const GET_OPERATION: &str = "get_worktree_view_state";
-const LOAD_OPERATION: &str = "load_worktree_view_states";
-const READ_ROW_OPERATION: &str = "read_worktree_view_state_row";
-const READ_ROWS_OPERATION: &str = "read_worktree_view_state_rows";
-
-#[derive(Queryable)]
-struct ViewStateRecord {
-    record_key: String,
-    payload: Vec<u8>,
-}
 
 #[derive(Debug)]
 pub struct WorktreeViewStateRead {
@@ -130,25 +89,14 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
 
-    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move |connection| {
-        write_transaction(
-            connection,
-            PUT_OPERATION,
-            DURABLE_WORKTREE_VIEW_STATE_TABLE,
-            |connection| {
-                let records = read_view_state_rows(connection)?;
-                let stamp =
-                    next_persisted_nanos(records.iter().map(|record| record.payload.as_slice()))?;
-                let encoded = encode_view_state(stamp, &key, &canonical)?;
-                durable_records::put(
-                    connection,
-                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
-                    &key,
-                    &encoded,
-                )?;
-                evict_beyond_row_limit(connection)
-            },
-        )
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let rows = read_view_state_rows(snapshot)?;
+            let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
+            let encoded = encode_view_state(stamp, &key, &canonical)?;
+            Ok((persist(snapshot, &key, encoded, rows)?, ()))
+        })
     })
 }
 
@@ -162,39 +110,27 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
     let changes = patch.changes.clone();
-    store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move |connection| {
-        write_transaction(
-            connection,
-            PATCH_OPERATION,
-            DURABLE_WORKTREE_VIEW_STATE_TABLE,
-            |connection| {
-                let records = read_view_state_rows(connection)?;
-                let stamp =
-                    next_persisted_nanos(records.iter().map(|record| record.payload.as_slice()))?;
-                let existing = read_view_state_row(connection, &key)?;
-                let state = match existing {
-                    Some(bytes) => match decode_view_state(&key, &bytes)? {
-                        DecodedViewState::Available(state, _, _) => *state,
-                        DecodedViewState::Unavailable(error) => return Err(error),
-                    },
-                    None => empty_view_state(canonical_path.clone()),
-                };
-                if state.worktree_path != canonical_path {
-                    return Err(Error::Validation {
-                        reason: "saved view belongs to a different worktree path".to_string(),
-                    });
-                }
-                let merged = merge_view_patch(state, &changes)?;
-                let encoded = encode_view_state(stamp, &key, &merged)?;
-                durable_records::put(
-                    connection,
-                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
-                    &key,
-                    &encoded,
-                )?;
-                evict_beyond_row_limit(connection)
-            },
-        )
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let rows = read_view_state_rows(snapshot)?;
+            let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
+            let state = match read_view_state_row(snapshot, &key)? {
+                Some(bytes) => match decode_view_state(&key, &bytes)? {
+                    DecodedViewState::Available(state, _, _) => *state,
+                    DecodedViewState::Unavailable(error) => return Err(error),
+                },
+                None => empty_view_state(canonical_path.clone()),
+            };
+            if state.worktree_path != canonical_path {
+                return Err(Error::Validation {
+                    reason: "saved view belongs to a different worktree path".to_string(),
+                });
+            }
+            let merged = merge_view_patch(state, &changes)?;
+            let encoded = encode_view_state(stamp, &key, &merged)?;
+            Ok((persist(snapshot, &key, encoded, rows)?, ()))
+        })
     })
 }
 
@@ -319,175 +255,130 @@ pub fn get_worktree_view_state(
     let key = worktree_view_state_key(worktree_path)?;
     let requested_path = std::fs::canonicalize(worktree_path)
         .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
-    store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move |connection| {
-        write_transaction(
-            connection,
-            GET_OPERATION,
-            DURABLE_WORKTREE_VIEW_STATE_TABLE,
-            |connection| {
-                let decoded = read_view_state_row(connection, &key)?.map(|bytes| {
-                    let state = decode_view_state(&key, &bytes).map_err(|error| {
-                        Error::ViewStateRecovery {
-                            worktree_path: requested_path.clone(),
-                            detail: error.to_string(),
-                        }
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let decoded = read_view_state_row(snapshot, &key)?.map(|bytes| {
+                let state =
+                    decode_view_state(&key, &bytes).map_err(|error| Error::ViewStateRecovery {
+                        worktree_path: requested_path.clone(),
+                        detail: error.to_string(),
                     })?;
-                    let DecodedViewState::Available(ref available, _, _) = state else {
-                        return Ok(state);
-                    };
-                    if Path::new(&available.worktree_path) != requested_path {
-                        return Err(Error::ViewStateRecovery {
-                            worktree_path: requested_path.clone(),
-                            detail: "saved view belongs to a different worktree path".to_string(),
-                        });
-                    }
-                    Ok(state)
-                });
-                let read = match decoded {
-                    None => WorktreeViewStateRead { state: None, recovery: None },
-                    Some(Ok(DecodedViewState::Available(state, recovery, stamp))) => {
-                        if recovery.is_some() {
-                            let encoded = encode_view_state(stamp, &key, &state)?;
-                            durable_records::put(
-                                connection,
-                                DURABLE_WORKTREE_VIEW_STATE_TABLE,
-                                &key,
-                                &encoded,
-                            )?;
-                            if let Some(reason) = &recovery {
-                                eprintln!("worktree view state recovered: {reason}");
-                            }
-                        }
-                        WorktreeViewStateRead { state: Some(*state), recovery }
-                    }
-                    Some(Ok(DecodedViewState::Unavailable(recovery))) => {
-                        WorktreeViewStateRead { state: None, recovery: Some(recovery) }
-                    }
-                    Some(Err(recovery)) => {
-                        durable_records::remove(
-                            connection,
-                            DURABLE_WORKTREE_VIEW_STATE_TABLE,
-                            &key,
-                        )?;
-                        eprintln!("worktree view state removed: {recovery}");
-                        WorktreeViewStateRead { state: None, recovery: Some(recovery) }
-                    }
+                let DecodedViewState::Available(ref available, _, _) = state else {
+                    return Ok(state);
                 };
-                Ok(read)
-            },
-        )
+                if Path::new(&available.worktree_path) != requested_path {
+                    return Err(Error::ViewStateRecovery {
+                        worktree_path: requested_path.clone(),
+                        detail: "saved view belongs to a different worktree path".to_string(),
+                    });
+                }
+                Ok(state)
+            });
+            let mut writes = WriteSet::new();
+            let read = match decoded {
+                None => WorktreeViewStateRead { state: None, recovery: None },
+                Some(Ok(DecodedViewState::Available(state, recovery, stamp))) => {
+                    if let Some(reason) = &recovery {
+                        let encoded = encode_view_state(stamp, &key, &state)?;
+                        writes = persist(snapshot, &key, encoded, Vec::new())?;
+                        eprintln!("worktree view state recovered: {reason}");
+                    }
+                    WorktreeViewStateRead { state: Some(*state), recovery }
+                }
+                Some(Ok(DecodedViewState::Unavailable(recovery))) => {
+                    WorktreeViewStateRead { state: None, recovery: Some(recovery) }
+                }
+                Some(Err(recovery)) => {
+                    writes.delete(&WORKTREE_VIEW_STATE, &plain_key(&key))?;
+                    eprintln!("worktree view state removed: {recovery}");
+                    WorktreeViewStateRead { state: None, recovery: Some(recovery) }
+                }
+            };
+            Ok((writes, read))
+        })
     })
 }
 
 pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
-    store.write_blocking(payload_bytes_of(&())?, |connection| {
-        write_transaction(
-            connection,
-            LOAD_OPERATION,
-            DURABLE_WORKTREE_VIEW_STATE_TABLE,
-            |connection| {
-                let mut states = Vec::new();
-                let mut recoveries = Vec::new();
-                let mut unreadable = Vec::new();
-                for record in read_view_state_rows(connection)? {
-                    let key = record.record_key;
-                    match decode_view_state(&key, &record.payload) {
-                        Ok(DecodedViewState::Available(state, recovery, stamp)) => {
-                            if let Some(reason) = recovery {
-                                let encoded = encode_view_state(stamp, &key, &state)?;
-                                durable_records::put(
-                                    connection,
-                                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
-                                    &key,
-                                    &encoded,
-                                )?;
-                                eprintln!("worktree view state recovered: {reason}");
-                                recoveries.push(reason);
-                            }
-                            states.push(*state)
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&())?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let mut writes = WriteSet::new();
+            let mut states = Vec::new();
+            let mut recoveries = Vec::new();
+            for record in read_view_state_rows(snapshot)? {
+                let key = record.key;
+                match decode_view_state(&key, &record.payload) {
+                    Ok(DecodedViewState::Available(state, recovery, stamp)) => {
+                        if let Some(reason) = recovery {
+                            let encoded = encode_view_state(stamp, &key, &state)?;
+                            durable_blob::put_plain(
+                                &mut writes,
+                                &WORKTREE_VIEW_STATE,
+                                &key,
+                                &encoded,
+                            )?;
+                            eprintln!("worktree view state recovered: {reason}");
+                            recoveries.push(reason);
                         }
-                        Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
-                        Err(recovery) => {
-                            let detail = recovery.to_string();
-                            recoveries.push(recovery);
-                            unreadable.push((key, detail));
-                        }
+                        states.push(*state)
+                    }
+                    Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
+                    Err(recovery) => {
+                        writes.delete(&WORKTREE_VIEW_STATE, &plain_key(&key))?;
+                        eprintln!("worktree view state removed: {recovery}");
+                        recoveries.push(recovery);
                     }
                 }
-                for (key, detail) in &unreadable {
-                    durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, key)?;
-                    eprintln!("worktree view state removed: {detail}");
-                }
-                Ok(WorktreeViewStateLoad { states, recoveries })
-            },
-        )
+            }
+            Ok((writes, WorktreeViewStateLoad { states, recoveries }))
+        })
     })
 }
 
-fn read_view_state_row(
-    connection: &mut diesel::sqlite::SqliteConnection,
+fn read_view_state_row(snapshot: &Snapshot, key: &str) -> Result<Option<Vec<u8>>, Error> {
+    durable_blob::get_truncated(snapshot, &WORKTREE_VIEW_STATE, &plain_key(key))
+}
+
+fn read_view_state_rows(snapshot: &Snapshot) -> Result<Vec<DurableBlob>, Error> {
+    durable_blob::list_truncated(snapshot, &WORKTREE_VIEW_STATE, &RecordKey::new())
+}
+
+fn persist(
+    snapshot: &Snapshot,
     key: &str,
-) -> Result<Option<Vec<u8>>, Error> {
-    let read_bytes = i64::try_from(durable_records::OVER_BUDGET_READ_BYTES)
-        .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
-    let read_hex_digits = read_bytes * HEX_DIGITS_PER_BYTE;
-    durable_worktree_view_state::table
-        .filter(durable_worktree_view_state::record_key.eq(key))
-        // see NGG-1951
-        .select(unhex(substr_text(
-            hex_binary(substr(durable_worktree_view_state::payload, SUBSTR_START, read_bytes)),
-            SUBSTR_START,
-            read_hex_digits,
-        )))
-        .first::<Vec<u8>>(connection)
-        .optional()
-        .map_err(sql_err(READ_ROW_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
+    encoded: Vec<u8>,
+    rows: Vec<DurableBlob>,
+) -> Result<WriteSet, Error> {
+    let mut writes = WriteSet::new();
+    durable_blob::put_versioned(
+        &mut writes,
+        &WORKTREE_VIEW_STATE,
+        &plain_key(key),
+        key,
+        &encoded,
+        DURABLE_RECORD_BUDGET_BYTES,
+        snapshot.version(&WORKTREE_VIEW_STATE, &plain_key(key))?,
+    )?;
+    let mut population: Vec<DurableBlob> = rows.into_iter().filter(|row| row.key != key).collect();
+    population.push(DurableBlob { key: key.to_owned(), payload: encoded });
+    evict_beyond_row_limit(&mut writes, population)?;
+    Ok(writes)
 }
 
-fn read_view_state_rows(
-    connection: &mut diesel::sqlite::SqliteConnection,
-) -> Result<Vec<ViewStateRecord>, Error> {
-    let read_bytes = i64::try_from(durable_records::OVER_BUDGET_READ_BYTES)
-        .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
-    let read_hex_digits = read_bytes * HEX_DIGITS_PER_BYTE;
-    durable_worktree_view_state::table
-        .order(durable_worktree_view_state::record_key.asc())
-        .limit(DURABLE_RECORD_LIST_LIMIT)
-        .select((
-            durable_worktree_view_state::record_key,
-            // see NGG-1951
-            unhex(substr_text(
-                hex_binary(substr(durable_worktree_view_state::payload, SUBSTR_START, read_bytes)),
-                SUBSTR_START,
-                read_hex_digits,
-            )),
-        ))
-        .load(connection)
-        .map_err(sql_err(READ_ROWS_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
-}
-
-fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> Result<(), Error> {
-    let records = read_view_state_rows(connection)?;
+fn evict_beyond_row_limit(writes: &mut WriteSet, records: Vec<DurableBlob>) -> Result<(), Error> {
     let population = records.len();
-    let limit = WORKTREE_VIEW_STATE_ROW_LIMIT as u64;
-    if population
-        <= usize::try_from(limit)
-            .map_err(store_err(EVICTION_LEN_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?
-    {
+    if population <= WORKTREE_VIEW_STATE_ROW_LIMIT {
         return Ok(());
     }
-
-    let mut ordered = Vec::new();
-    for record in records {
-        ordered.push((last_persisted_nanos(&record.payload), record.record_key));
-    }
+    let mut ordered: Vec<_> = records
+        .into_iter()
+        .map(|record| (last_persisted_nanos(&record.payload), record.key))
+        .collect();
     ordered.sort_unstable();
-
-    let surplus = population
-        - usize::try_from(limit)
-            .map_err(store_err(EVICTION_LEN_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
-    for (_, key) in ordered.into_iter().take(surplus) {
-        durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, &key)?;
+    for (_, key) in ordered.into_iter().take(population - WORKTREE_VIEW_STATE_ROW_LIMIT) {
+        writes.delete(&WORKTREE_VIEW_STATE, &plain_key(&key))?;
     }
     Ok(())
 }

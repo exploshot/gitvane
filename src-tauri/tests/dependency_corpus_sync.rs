@@ -193,13 +193,8 @@ async fn sync_installs_both_corpora_and_explicit_failure_emits_no_background_eve
         installed.status.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>()
     );
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
-    let mut state = store::advisory::StateConnection::open(
-        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
-    )
-    .expect("state");
     for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
-        let findings =
-            corpus.lookup(&mut state, ecosystem, PUBLIC_PACKAGE, now()).expect("published lookup");
+        let findings = corpus.lookup(ecosystem, PUBLIC_PACKAGE, now()).expect("published lookup");
         assert!(!findings.is_empty());
         assert_eq!(findings[0].identifier.primary, "GHSA-1234-abcd-5678");
     }
@@ -285,13 +280,8 @@ async fn failed_npm_sync_still_publishes_crates_io_and_returns_typed_failure() {
     assert!(cargo_status.record_count > 0);
     let npm_status = corpus.status_for_ecosystems(now(), &[Ecosystem::Npm]).expect("npm status");
     assert_eq!(npm_status.provenance.freshness, AdvisoryFreshness::Absent);
-    let mut state = store::advisory::StateConnection::open(
-        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
-    )
-    .expect("state");
-    let findings = corpus
-        .lookup(&mut state, Ecosystem::CratesIo, PUBLIC_PACKAGE, now())
-        .expect("published cargo lookup");
+    let findings =
+        corpus.lookup(Ecosystem::CratesIo, PUBLIC_PACKAGE, now()).expect("published cargo lookup");
     assert!(!findings.is_empty());
 }
 
@@ -347,12 +337,7 @@ async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
             .expect_err("refuse");
         let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
         assert_eq!(corpus.status(now()).expect("snapshot"), before.status);
-        let mut state = store::advisory::StateConnection::open(
-            &directory.path().join(store::SQL_DATABASE_FILE_NAME),
-        )
-        .expect("state");
-        let findings =
-            corpus.lookup(&mut state, Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("old pointer");
+        let findings = corpus.lookup(Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("old pointer");
         assert!(!findings.is_empty());
     }
 }
@@ -470,12 +455,7 @@ async fn changed_installed_revision_cannot_reuse_an_older_http_validator() {
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
     assert!(before.status.record_count >= MIN_RECORDS);
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
-    let mut state = store::advisory::StateConnection::open(
-        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
-    )
-    .expect("state");
-    let findings =
-        corpus.lookup(&mut state, Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("lookup");
+    let findings = corpus.lookup(Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("lookup");
     assert!(!findings.is_empty());
     let changed_revision = "a".repeat(shared_types::ADVISORY_BUNDLE_DIGEST_HEX_LENGTH);
     corpus
@@ -489,7 +469,7 @@ async fn changed_installed_revision_cannot_reuse_an_older_http_validator() {
             &[],
         )
         .expect("external replacement");
-    corpus.update_pointer(&mut state, now()).expect("publish replacement");
+    corpus.update_pointer(now()).expect("publish replacement");
     let transport = Transport::new(vec![
         response(NPM_ARCHIVE, StatusCode::OK, false),
         response(&[], StatusCode::NOT_MODIFIED, true),

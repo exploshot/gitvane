@@ -1,4 +1,3 @@
-use diesel::prelude::*;
 use sha2::{Digest, Sha256};
 use shared_types::NewDroppedEntityChange;
 
@@ -12,13 +11,10 @@ const RESOLVED: &str = "2222222222222222222222222222222222222222";
 const TEXT: &str = "fn example() { upstream(); }";
 const RECORDED_AT: i64 = 1_700_000_000_000;
 const REVIEWED_AT: i64 = RECORDED_AT + 1;
-const SEED_OPERATION: &str = "INSERT INTO stack_operation (id, stack_id, repository_identity, kind, state, created_at, updated_at) VALUES (?, ?, ?, 'restack', 'running', ?, ?)";
-const COMPLETE_OPERATION: &str = "UPDATE stack_operation SET state = 'completed' WHERE id = ?";
 const PENDING_BRANCH_NAME: &str = "module::pending_branch";
 const PENDING_OPERATION_NAME: &str = "module::pending_operation";
 const FIRST_ROW_ID: i64 = 1;
 const RETENTION_OVERFLOW: i64 = 1;
-const OVERFLOW_BRANCH: &str = "module::overflow";
 
 fn record() -> NewDroppedEntityChange {
     NewDroppedEntityChange {
@@ -207,18 +203,30 @@ async fn dropped_entity_cleanup_is_scoped_to_operation_and_branch() {
 async fn committed_rows_wait_for_completed_journal_state() {
     let directory = tempfile::TempDir::new().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();
-    let mut connection = store::open_migrated(&store::sql_database_path(directory.path())).unwrap();
-    diesel::sql_query(SEED_OPERATION)
-        .bind::<diesel::sql_types::Text, _>(OPERATION)
-        .bind::<diesel::sql_types::Text, _>(STACK)
-        .bind::<diesel::sql_types::Text, _>(REPOSITORY)
-        .bind::<diesel::sql_types::BigInt, _>(RECORDED_AT)
-        .bind::<diesel::sql_types::BigInt, _>(RECORDED_AT)
-        .execute(&mut connection)
-        .unwrap();
-    store.insert_dropped_entity_changes(vec![record()]).await.unwrap();
+    let operation = crate::sql_support::stack_operation(
+        STACK,
+        REPOSITORY,
+        store::StackOperationStateRecord::Running,
+        Vec::new(),
+    );
     store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .write_stack(crate::sql_support::stack(
+            STACK,
+            REPOSITORY,
+            vec![crate::sql_support::stack_node("feature", "01")],
+            Vec::new(),
+        ))
+        .await
+        .unwrap();
+    store.begin_stack_operation(operation.clone()).await.unwrap();
+    let mut tracked = record();
+    tracked.operation_id = operation.id.as_str().to_string();
+    store.insert_dropped_entity_changes(vec![tracked.clone()]).await.unwrap();
+    store
+        .commit_dropped_entity_changes_for_operation(
+            REPOSITORY.to_string(),
+            tracked.operation_id.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -240,15 +248,23 @@ async fn committed_rows_wait_for_completed_journal_state() {
             .await
             .unwrap()
     );
-    diesel::sql_query(COMPLETE_OPERATION)
-        .bind::<diesel::sql_types::Text, _>(OPERATION)
-        .execute(&mut connection)
+    store
+        .transition_stack_operation_state(
+            operation.id.clone(),
+            REPOSITORY.to_string(),
+            store::StackOperationStateRecord::Completed,
+            RECORDED_AT + 1,
+        )
+        .await
         .unwrap();
     let completed =
         store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await.unwrap();
     assert_eq!(completed.len(), 1);
     store
-        .delete_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
+        .delete_dropped_entity_changes_for_operation(
+            REPOSITORY.to_string(),
+            tracked.operation_id.clone(),
+        )
         .await
         .unwrap();
     let retained =
@@ -327,64 +343,4 @@ async fn committed_dropped_entity_changes_are_retained_and_listed_within_stack_b
     assert_eq!(listed.len() as i64, store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
     assert_eq!(listed[0].qualified_name, "module::item-256");
     assert_eq!(listed[listed.len() - 1].qualified_name, "module::item-001");
-}
-
-#[tokio::test]
-async fn committed_dropped_entity_change_listing_rejects_rows_over_the_bound() {
-    let directory = tempfile::TempDir::new().unwrap();
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let records: Vec<NewDroppedEntityChange> = (0..store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK)
-        .map(|index| {
-            let mut row = record();
-            row.qualified_name = format!("module::existing-{index:03}");
-            row.recorded_at_unix_ms = RECORDED_AT + index;
-            row
-        })
-        .collect();
-    store.insert_dropped_entity_changes(records).await.unwrap();
-    store
-        .commit_dropped_entity_changes_for_operation(REPOSITORY.to_string(), OPERATION.to_string())
-        .await
-        .unwrap();
-    store.close().await.unwrap();
-    drop(store);
-
-    let database_path = directory.path().join(store::SQL_DATABASE_FILE_NAME);
-    let mut connection = diesel::SqliteConnection::establish(
-        database_path.to_str().expect("database path is UTF-8"),
-    )
-    .expect("database connection established");
-    use store::sql_schema::dropped_entity_change;
-    let overflow = record();
-    diesel::insert_into(dropped_entity_change::table)
-        .values((
-            dropped_entity_change::repository_identity.eq(&overflow.repository_identity),
-            dropped_entity_change::stack_id.eq(&overflow.stack_id),
-            dropped_entity_change::operation_id.eq(&overflow.operation_id),
-            dropped_entity_change::branch_name.eq(OVERFLOW_BRANCH),
-            dropped_entity_change::entity_kind.eq(&overflow.entity_kind),
-            dropped_entity_change::qualified_name.eq("module::overflow"),
-            dropped_entity_change::file_path.eq(&overflow.file_path),
-            dropped_entity_change::trunk_commit_oid.eq(&overflow.trunk_commit_oid),
-            dropped_entity_change::resolved_commit_oid.eq(&overflow.resolved_commit_oid),
-            dropped_entity_change::content_sha256.eq(&overflow.content_sha256),
-            dropped_entity_change::dropped_text.eq(&overflow.dropped_text),
-            dropped_entity_change::state.eq("committed"),
-            dropped_entity_change::recorded_at_unix_ms
-                .eq(RECORDED_AT + store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK + RETENTION_OVERFLOW),
-        ))
-        .execute(&mut connection)
-        .expect("overflow row inserted");
-    let persisted_count: i64 = dropped_entity_change::table
-        .filter(dropped_entity_change::repository_identity.eq(REPOSITORY))
-        .filter(dropped_entity_change::stack_id.eq(STACK))
-        .filter(dropped_entity_change::state.eq("committed"))
-        .count()
-        .get_result(&mut connection)
-        .expect("persisted dropped change count");
-    assert!(persisted_count > store::MAX_DROPPED_ENTITY_CHANGES_PER_STACK);
-    drop(connection);
-    let store = store::open_app_sql_store(directory.path()).unwrap();
-    let result = store.list_dropped_entity_changes(REPOSITORY.to_string(), STACK.to_string()).await;
-    assert!(matches!(result, Err(shared_errors::Error::Store { .. })));
 }

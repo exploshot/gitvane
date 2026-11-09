@@ -14,7 +14,7 @@ use shared_errors::Error;
 use store::engine::{
     COMMIT_COUNTER, DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine,
     FORMAT_VERSION, MAX_RECORD_BYTES, MigrationStep, PROBE_SYNCED, RecordKey, RecordVersion,
-    WriteSet, backup_path,
+    WriteSet, backup_path, backup_staging_path,
 };
 
 const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
@@ -141,6 +141,22 @@ fn initialise_refuses_a_format_the_probe_did_not_see() {
         refused,
         Err(Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT })
     ));
+}
+
+#[test]
+fn open_removes_a_partial_backup_staging_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
+    let staging = backup_staging_path(&path);
+    std::fs::write(&staging, STALE_BACKUP).expect("leave partial staging file");
+    assert!(staging.exists());
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("reopen").close().expect("close");
+    assert!(!staging.exists());
+    std::fs::write(&staging, STALE_BACKUP).expect("leave partial staging file");
+    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate").close().expect("close");
+    assert!(!staging.exists());
+    assert!(backup_path(&path, ENGINE_FORMAT).exists());
 }
 
 #[test]

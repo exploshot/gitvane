@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result, StackRejection};
@@ -15,12 +15,13 @@ use crate::sql::dropped_entity_change::validate as validate_dropped_change;
 use crate::sql::error::list_limit_exceeded;
 use crate::sql::limits::{
     MAX_DROPPED_ENTITY_CHANGES_PER_STACK, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
-    STACK_OPERATION_RETENTION_LIMIT,
+    STACK_OPERATION_FOR_STACK_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT,
 };
-use crate::sql::stack_operation::StackRestackCompletion;
+use crate::sql::repositories::pr_query::StackBranchIndex;
 use crate::sql::stack_records::{
-    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
-    StackOperationStepRecord, StackProvenanceRecord, StackProviderBindingDetails, StackRecord,
+    STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX, StackEdgeRecord, StackImportApplication,
+    StackImportRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackRestackCompletion,
     StackWithImport, StoredStackStepAction, validate_step_timestamp, validate_steps_from,
 };
 use crate::sql::tables::{DROPPED_ENTITY_CHANGE_TABLE, STACK_OPERATION_TABLE, STACK_TABLE};
@@ -44,6 +45,12 @@ const COMPLETED_STACK_IMPORT_MISMATCH: &str =
     "a completed restack carries an import record exactly when the stack is imported";
 const COMPLETED_STACK_OPERATION_MISMATCH: &str =
     "the completed stack is not the restacked stack of the completing operation";
+const IMPORT_REPOSITORY_MISMATCH: &str =
+    "apply_stack_import received a stack of another repository identity";
+const IMPORT_REVISION_CHANGED: &str = "stack import preview no longer matches the store revision";
+const REPLACEMENT_STACK_MISMATCH: &str =
+    "replacement stack identity or provenance differs from the observed stack";
+const RENAME_STACK_OPERATION: &str = "rename_stack";
 const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
 const OPERATION_EXISTS: &str = "stack operation already exists";
 const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
@@ -180,10 +187,93 @@ fn sorted_stack(record: &StackRecord) -> StackRecord {
     sorted
 }
 
+type BranchOwnerOverlay = HashMap<String, Option<String>>;
+
+fn branch_owner(
+    snapshot: &Snapshot,
+    overlay: &BranchOwnerOverlay,
+    repository: &str,
+    branch_name: &str,
+) -> Result<Option<String>> {
+    match overlay.get(branch_name) {
+        Some(staged) => Ok(staged.clone()),
+        None => Ok(snapshot
+            .get(&STACK_BRANCH_OWNERS, &scoped_key(repository, branch_name))?
+            .map(|owner| owner.value)),
+    }
+}
+
+fn stage_branch_release(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    overlay: &mut BranchOwnerOverlay,
+    repository: &str,
+    branch_name: &str,
+) -> Result<()> {
+    let owner_key = scoped_key(repository, branch_name);
+    writes.delete_if(
+        &STACK_BRANCH_OWNERS,
+        &owner_key,
+        snapshot.version(&STACK_BRANCH_OWNERS, &owner_key)?,
+    )?;
+    overlay.insert(branch_name.to_owned(), None);
+    Ok(())
+}
+
+fn load_with_import(
+    snapshot: &Snapshot,
+    id: &str,
+    repository_identity: &str,
+) -> Result<Option<StackWithImport>> {
+    let Some(stack) = snapshot.get(&STACK_RECORDS, &scoped_key(repository_identity, id))? else {
+        return Ok(None);
+    };
+    let import = snapshot.get(&STACK_GROUP_IMPORTS, &RecordKey::new().text(id))?;
+    Ok(Some(StackWithImport { stack: stack.value, import: import.map(|record| record.value) }))
+}
+
+fn stage_removal(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    overlay: &mut BranchOwnerOverlay,
+    repository_identity: &str,
+    stack_id: &str,
+) -> Result<()> {
+    let stored_key = scoped_key(repository_identity, stack_id);
+    let Some(existing) = snapshot.get(&STACK_RECORDS, &stored_key)? else {
+        return Ok(());
+    };
+    writes.delete_if(&STACK_RECORDS, &stored_key, existing.version)?;
+    writes.delete(&STACK_IDENTITIES, &RecordKey::new().text(stack_id))?;
+    writes.delete(&STACK_GROUP_IMPORTS, &RecordKey::new().text(stack_id))?;
+    for node in &existing.value.nodes {
+        stage_branch_release(snapshot, writes, overlay, repository_identity, &node.branch_name)?;
+    }
+    bump_counter(snapshot, writes, &STACK_REVISIONS, &repository_key(repository_identity))?;
+    bump_counter(snapshot, writes, &STACK_OPERATION_GATES, &gate_key(repository_identity, stack_id))
+}
+
 fn stage_stack_upsert(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     record: &StackRecord,
+) -> Result<()> {
+    let mut overlay = BranchOwnerOverlay::new();
+    stage_stack_upsert_overlaid(snapshot, writes, record, &mut overlay, StackTitleWrite::Preserve)
+}
+
+#[derive(Clone, Copy)]
+enum StackTitleWrite {
+    Preserve,
+    Replace,
+}
+
+fn stage_stack_upsert_overlaid(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    record: &StackRecord,
+    overlay: &mut BranchOwnerOverlay,
+    title: StackTitleWrite,
 ) -> Result<()> {
     record.validated()?;
     let repository = record.repository_identity.as_str();
@@ -205,46 +295,45 @@ fn stage_stack_upsert(
     let stored_key = scoped_key(repository, &record.id);
     let existing = snapshot.get(&STACK_RECORDS, &stored_key)?;
     for node in &record.nodes {
-        let owner_key = scoped_key(repository, &node.branch_name);
-        let owner = snapshot.get(&STACK_BRANCH_OWNERS, &owner_key)?;
-        match owner {
-            Some(owner) if owner.value != record.id => {
+        match branch_owner(snapshot, overlay, repository, &node.branch_name)? {
+            Some(owner) if owner != record.id => {
                 return Err(Error::Stack {
                     reason: StackRejection::BranchInTwoStacks {
                         branch_name: node.branch_name.clone(),
-                        stack_id: owner.value,
+                        stack_id: owner,
                         other_stack_id: record.id.clone(),
                     },
                 });
             }
             Some(_) => {}
             None => {
+                let owner_key = scoped_key(repository, &node.branch_name);
                 writes.put_if(
                     &STACK_BRANCH_OWNERS,
                     &owner_key,
-                    RecordVersion::ABSENT,
+                    snapshot.version(&STACK_BRANCH_OWNERS, &owner_key)?,
                     &record.id,
                 )?;
+                overlay.insert(node.branch_name.clone(), Some(record.id.clone()));
             }
         }
     }
+    let mut stored = sorted_stack(record);
     let stored_version = match &existing {
         Some(existing) => {
             for node in &existing.value.nodes {
                 if record.nodes.iter().all(|next| next.branch_name != node.branch_name) {
-                    let owner_key = scoped_key(repository, &node.branch_name);
-                    writes.delete_if(
-                        &STACK_BRANCH_OWNERS,
-                        &owner_key,
-                        snapshot.version(&STACK_BRANCH_OWNERS, &owner_key)?,
-                    )?;
+                    stage_branch_release(snapshot, writes, overlay, repository, &node.branch_name)?;
                 }
+            }
+            if let StackTitleWrite::Preserve = title {
+                stored.display_name.clone_from(&existing.value.display_name);
             }
             existing.version
         }
         None => RecordVersion::ABSENT,
     };
-    writes.put_if(&STACK_RECORDS, &stored_key, stored_version, &sorted_stack(record))?;
+    writes.put_if(&STACK_RECORDS, &stored_key, stored_version, &stored)?;
     bump_counter(snapshot, writes, &STACK_REVISIONS, &repository_key(repository))?;
     bump_counter(snapshot, writes, &STACK_OPERATION_GATES, &gate_key(repository, &record.id))
 }
@@ -278,7 +367,7 @@ fn stage_prune(
     writes: &mut WriteSet,
     repository_identity: &str,
     overlay: Option<&StackOperationRecord>,
-) -> Result<()> {
+) -> Result<usize> {
     let mut terminal: Vec<(RecordKey, i64, String)> = Vec::new();
     for (key, record) in operations_of(snapshot, repository_identity)? {
         let operation = match overlay {
@@ -301,14 +390,16 @@ fn stage_prune(
     }
     terminal.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let retained = bound(STACK_OPERATION_RETENTION_LIMIT)?;
+    let mut pruned = 0;
     for (key, _, id) in terminal.into_iter().skip(retained) {
         if overlay.is_some_and(|overlay| overlay.id.as_str() == id) {
             continue;
         }
         writes.delete(&STACK_OPERATIONS, &key)?;
         writes.delete(&STACK_OPERATION_RESTORE_EDGES, &key)?;
+        pruned += 1;
     }
-    Ok(())
+    Ok(pruned)
 }
 
 fn stage_transition(
@@ -419,13 +510,7 @@ impl<'engine> StackGroup<'engine> {
         id: &str,
         repository_identity: &str,
     ) -> Result<Option<StackWithImport>> {
-        let snapshot = self.engine.snapshot()?;
-        let Some(stack) = snapshot.get(&STACK_RECORDS, &scoped_key(repository_identity, id))?
-        else {
-            return Ok(None);
-        };
-        let import = snapshot.get(&STACK_GROUP_IMPORTS, &RecordKey::new().text(id))?;
-        Ok(Some(StackWithImport { stack: stack.value, import: import.map(|record| record.value) }))
+        load_with_import(&self.engine.snapshot()?, id, repository_identity)
     }
 
     pub fn list_stacks_for_repository(
@@ -865,6 +950,284 @@ impl<'engine> StackGroup<'engine> {
                     .cmp(&(right.created_at_unix_ms, right.id.as_str()))
             });
         Ok(newest.map(|record| record.id.as_str().to_owned()))
+    }
+
+    pub fn branches_by_repository(&self) -> Result<StackBranchIndex> {
+        let mut index = StackBranchIndex::new();
+        for (_, record) in self.engine.snapshot()?.scan_prefix(&STACK_RECORDS, &RecordKey::new())? {
+            index
+                .entry(record.value.repository_identity)
+                .or_default()
+                .extend(record.value.nodes.into_iter().map(|node| node.branch_name));
+        }
+        Ok(index)
+    }
+
+    pub fn import_stack(&self, stack: &StackRecord, import: &StackImportRecord) -> Result<()> {
+        if !matches!(stack.provenance, StackProvenanceRecord::Imported) {
+            return Err(rejected(IMPORTED_PROVENANCE_REQUIRED));
+        }
+        self.engine.commit_optimistic(|snapshot| {
+            let operations = operations_of(snapshot, &stack.repository_identity)?;
+            if has_incomplete(&operations, &stack.id, None) {
+                return Err(block_write(&stack.id));
+            }
+            let mut writes = WriteSet::new();
+            stage_stack_upsert(snapshot, &mut writes, stack)?;
+            stage_import(&mut writes, &stack.id, Some(import))?;
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn replace_stack_if_unchanged(
+        &self,
+        expected: &StackWithImport,
+        replacement: &StackRecord,
+    ) -> Result<()> {
+        if replacement.id != expected.stack.id
+            || replacement.repository_identity != expected.stack.repository_identity
+            || replacement.provenance != expected.stack.provenance
+        {
+            return Err(rejected(REPLACEMENT_STACK_MISMATCH));
+        }
+        self.engine.commit_optimistic(|snapshot| {
+            let current = load_with_import(
+                snapshot,
+                &expected.stack.id,
+                &expected.stack.repository_identity,
+            )?;
+            if current.as_ref() != Some(expected) {
+                return Err(Error::Stack {
+                    reason: StackRejection::StackSubmissionPreviewStale {
+                        stack_id: expected.stack.id.clone(),
+                    },
+                });
+            }
+            let operations = operations_of(snapshot, &replacement.repository_identity)?;
+            if has_incomplete(&operations, &replacement.id, None) {
+                return Err(block_write(&replacement.id));
+            }
+            let mut writes = WriteSet::new();
+            stage_stack_upsert(snapshot, &mut writes, replacement)?;
+            stage_import(&mut writes, &replacement.id, expected.import.as_ref())?;
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn rename_stack(
+        &self,
+        stack_id: &str,
+        repository_identity: &str,
+        expected_display_name: Option<&str>,
+        display_name: &str,
+        updated_at: i64,
+    ) -> Result<StackWithImport> {
+        self.engine.commit_optimistic(|snapshot| {
+            let mut current = load_with_import(snapshot, stack_id, repository_identity)?
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: STACK_TABLE,
+                    detail: format!("{RENAME_STACK_OPERATION}: {stack_id}"),
+                })?;
+            if current.stack.display_name.as_deref() != expected_display_name {
+                return Err(Error::Stack {
+                    reason: StackRejection::StackSyncStale { stack_id: stack_id.to_owned() },
+                });
+            }
+            let operations = operations_of(snapshot, repository_identity)?;
+            if has_incomplete(&operations, stack_id, None) {
+                return Err(block_write(stack_id));
+            }
+            current.stack.display_name = Some(display_name.to_owned());
+            current.stack.updated_at_unix_ms = updated_at;
+            current.stack.validated()?;
+            let mut writes = WriteSet::new();
+            let mut overlay = BranchOwnerOverlay::new();
+            stage_stack_upsert_overlaid(
+                snapshot,
+                &mut writes,
+                &current.stack,
+                &mut overlay,
+                StackTitleWrite::Replace,
+            )?;
+            Ok((writes, current))
+        })
+    }
+
+    pub fn apply_stack_import(&self, application: &StackImportApplication) -> Result<()> {
+        let identity = application.repository_identity.as_str();
+        let records: Vec<&StackRecord> = application
+            .imported
+            .iter()
+            .map(|write| &write.stack)
+            .chain(&application.rewritten)
+            .collect();
+        if application
+            .imported
+            .iter()
+            .any(|write| !matches!(write.stack.provenance, StackProvenanceRecord::Imported))
+        {
+            return Err(rejected(IMPORTED_PROVENANCE_REQUIRED));
+        }
+        if records.iter().any(|record| record.repository_identity != identity) {
+            return Err(rejected(IMPORT_REPOSITORY_MISMATCH));
+        }
+        self.engine.commit_optimistic(|snapshot| {
+            let revision = counter_value(snapshot, &STACK_REVISIONS, &repository_key(identity))?;
+            if revision != application.expected_revision {
+                return Err(rejected(IMPORT_REVISION_CHANGED));
+            }
+            let operations = operations_of(snapshot, identity)?;
+            if let Some(record) =
+                records.iter().find(|record| has_incomplete(&operations, &record.id, None))
+            {
+                return Err(block_write(&record.id));
+            }
+            if let Some(stack_id) = application
+                .removed_stack_ids
+                .iter()
+                .find(|stack_id| has_incomplete(&operations, stack_id, None))
+            {
+                return Err(Error::Stack {
+                    reason: StackRejection::IncompleteOperationsBlockDelete {
+                        stack_id: stack_id.clone(),
+                    },
+                });
+            }
+            let mut writes = WriteSet::new();
+            let mut overlay = BranchOwnerOverlay::new();
+            for stack_id in &application.removed_stack_ids {
+                stage_removal(snapshot, &mut writes, &mut overlay, identity, stack_id)?;
+            }
+            for record in &records {
+                let stored = snapshot.get(&STACK_RECORDS, &scoped_key(identity, &record.id))?;
+                for node in stored.iter().flat_map(|stored| &stored.value.nodes) {
+                    stage_branch_release(
+                        snapshot,
+                        &mut writes,
+                        &mut overlay,
+                        identity,
+                        &node.branch_name,
+                    )?;
+                }
+            }
+            for write in &application.imported {
+                stage_stack_upsert_overlaid(
+                    snapshot,
+                    &mut writes,
+                    &write.stack,
+                    &mut overlay,
+                    StackTitleWrite::Preserve,
+                )?;
+                stage_import(&mut writes, &write.stack.id, Some(&write.import))?;
+            }
+            for record in &application.rewritten {
+                stage_stack_upsert_overlaid(
+                    snapshot,
+                    &mut writes,
+                    record,
+                    &mut overlay,
+                    StackTitleWrite::Preserve,
+                )?;
+                if !matches!(record.provenance, StackProvenanceRecord::Imported) {
+                    stage_import(&mut writes, &record.id, None)?;
+                }
+            }
+            Ok((writes, ()))
+        })
+    }
+
+    pub fn resolve_uncertain_submission_step(
+        &self,
+        operation_id: &RecordId,
+        repository_identity: &str,
+        ordinal: i32,
+        state: StoredStackStepState,
+        updated_at: i64,
+    ) -> Result<StackOperationRecord> {
+        validate_step_timestamp(updated_at)?;
+        if !matches!(
+            state,
+            StoredStackStepState::Applied
+                | StoredStackStepState::NotApplied
+                | StoredStackStepState::Diverged
+                | StoredStackStepState::Failed
+        ) {
+            return Err(rejected(DISALLOWED_TRANSITION));
+        }
+        self.engine.commit_optimistic(|snapshot| {
+            let current = open_operation(snapshot, operation_id, repository_identity)?;
+            let mut record = current.value;
+            if record.kind != StoredStackOperationKind::Submit
+                || record.state.tag() != StoredStackOperationStateTag::Failed
+            {
+                return Err(rejected(OPERATION_ALREADY_TERMINAL));
+            }
+            let step = record
+                .steps
+                .iter_mut()
+                .find(|step| step.ordinal == ordinal)
+                .ok_or_else(|| rejected(STEP_NOT_FOUND))?;
+            let retarget =
+                matches!(step.action, StoredStackStepAction::SubmissionRetargetBase { .. });
+            let resolvable = retarget
+                || matches!(
+                    step.action,
+                    StoredStackStepAction::LeasePush { .. }
+                        | StoredStackStepAction::CreateChangeRequest { .. }
+                );
+            if !resolvable || (state == StoredStackStepState::Failed && !retarget) {
+                return Err(rejected(DISALLOWED_TRANSITION));
+            }
+            if step.state == state {
+                return Ok((WriteSet::new(), record));
+            }
+            if step.state != StoredStackStepState::Uncertain {
+                return Err(rejected(DISALLOWED_TRANSITION));
+            }
+            step.state = state;
+            record.state = StackOperationStateRecord::Failed {
+                detail: format!("{STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX}{}", state.as_str()),
+            };
+            record.updated_at_unix_ms = updated_at;
+            let mut writes = WriteSet::new();
+            writes.put_if(
+                &STACK_OPERATIONS,
+                &scoped_key(repository_identity, operation_id.as_str()),
+                current.version,
+                &record,
+            )?;
+            Ok((writes, record))
+        })
+    }
+
+    pub fn list_stack_operation_ids_for_stack(
+        &self,
+        stack_id: &str,
+        repository_identity: &str,
+    ) -> Result<Vec<RecordId>> {
+        let mut matching: Vec<StackOperationRecord> =
+            operations_of(&self.engine.snapshot()?, repository_identity)?
+                .into_iter()
+                .map(|(_, record)| record.value)
+                .filter(|record| record.stack_id == stack_id)
+                .collect();
+        matching.sort_by(|left, right| {
+            (right.updated_at_unix_ms, right.id.as_str())
+                .cmp(&(left.updated_at_unix_ms, left.id.as_str()))
+        });
+        Ok(matching
+            .into_iter()
+            .take(bound(STACK_OPERATION_FOR_STACK_LIST_LIMIT)?)
+            .map(|record| record.id)
+            .collect())
+    }
+
+    pub fn prune_stack_operation_retention(&self, repository_identity: &str) -> Result<usize> {
+        self.engine.commit_optimistic(|snapshot| {
+            let mut writes = WriteSet::new();
+            let pruned = stage_prune(snapshot, &mut writes, repository_identity, None)?;
+            Ok((writes, pruned))
+        })
     }
 
     pub fn insert_dropped_entity_changes(&self, records: &[NewDroppedEntityChange]) -> Result<()> {

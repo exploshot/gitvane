@@ -151,8 +151,15 @@ fn list(
     filter: &PrInboxFilter,
     limit: u32,
 ) -> PullRequestInboxListing {
-    store::list_pull_request_inbox(connection, accounts, bucket, filter, limit)
-        .expect("inbox listed")
+    store::list_pull_request_inbox(
+        connection,
+        accounts,
+        bucket,
+        filter,
+        limit,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("inbox listed")
 }
 
 fn titles(listing: &PullRequestInboxListing) -> Vec<String> {
@@ -451,9 +458,12 @@ fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
     let target_population = targets.targets.len();
     assert!(target_population >= 1);
     assert!(targets.targets.iter().any(|target| target.needs_fact_refresh));
-    let false_matches =
-        store::list_pull_requests_matching_filter(&mut connection, &PrQuery::HasConflict(false))
-            .expect("clean merge requests");
+    let false_matches = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &PrQuery::HasConflict(false),
+        &store::StackBranchIndex::new(),
+    )
+    .expect("clean merge requests");
     assert!(false_matches.pull_requests.is_empty());
 
     item.pull_request.facts.has_conflict = Some(true);
@@ -480,9 +490,12 @@ fn pending_gitlab_conflict_stays_unknown_and_queued_until_settled() {
         .expect("settled conflict rows");
     assert_eq!(settled_rows.len(), population);
     assert_eq!(settled_rows[0], (Some(true), Some(BASE_TIMESTAMP + STEP)));
-    let matches =
-        store::list_pull_requests_matching_filter(&mut connection, &PrQuery::HasConflict(true))
-            .expect("conflicting merge requests");
+    let matches = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &PrQuery::HasConflict(true),
+        &store::StackBranchIndex::new(),
+    )
+    .expect("conflicting merge requests");
     assert_eq!(matches.pull_requests.len(), 1);
     let settled_targets = store::list_pull_request_cache_targets(&mut connection, None)
         .expect("settled refresh targets");
@@ -1127,7 +1140,8 @@ fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
             &both,
             PullRequestInboxBucket::Authored,
             &no_filter(),
-            0
+            0,
+            &store::StackBranchIndex::new()
         )
         .is_err()
     );
@@ -1137,7 +1151,8 @@ fn an_account_set_scopes_rows_counts_drafts_and_the_query() {
             &both,
             PullRequestInboxBucket::Authored,
             &no_filter(),
-            PR_INBOX_LIST_LIMIT + 1
+            PR_INBOX_LIST_LIMIT + 1,
+            &store::StackBranchIndex::new()
         )
         .is_err()
     );

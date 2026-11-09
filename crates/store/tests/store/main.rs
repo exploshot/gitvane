@@ -122,10 +122,6 @@ mod sql_local_pull_request_projection;
 mod sql_microvm;
 #[path = "../sql_migration_dependency_insights.rs"]
 mod sql_migration_dependency_insights;
-#[path = "../sql_migration_dropped_entity_change.rs"]
-mod sql_migration_dropped_entity_change;
-#[path = "../sql_migration_jira_tracker_source.rs"]
-mod sql_migration_jira_tracker_source;
 #[path = "../sql_migration_lock.rs"]
 mod sql_migration_lock;
 #[path = "../sql_migration_login_case.rs"]
@@ -166,26 +162,6 @@ mod sql_migration_review_analysis_v2;
 mod sql_migration_review_mark_content_anchor;
 #[path = "../sql_migration_review_marks.rs"]
 mod sql_migration_review_marks;
-#[path = "../sql_migration_stack_binding_source_repository.rs"]
-mod sql_migration_stack_binding_source_repository;
-#[path = "../sql_migration_stack_frozen_branches.rs"]
-mod sql_migration_stack_frozen_branches;
-#[path = "../sql_migration_stack_operation_collapse.rs"]
-mod sql_migration_stack_operation_collapse;
-#[path = "../sql_migration_stack_operation_restore_edge.rs"]
-mod sql_migration_stack_operation_restore_edge;
-#[path = "../sql_migration_stack_persistence.rs"]
-mod sql_migration_stack_persistence;
-#[path = "../sql_migration_stack_recorded_resolution.rs"]
-mod sql_migration_stack_recorded_resolution;
-#[path = "../sql_migration_stack_step_dispatch_states.rs"]
-mod sql_migration_stack_step_dispatch_states;
-#[path = "../sql_migration_stack_step_resolution.rs"]
-mod sql_migration_stack_step_resolution;
-#[path = "../sql_migration_stack_step_structural_resolution.rs"]
-mod sql_migration_stack_step_structural_resolution;
-#[path = "../sql_migration_stack_submission_actions.rs"]
-mod sql_migration_stack_submission_actions;
 #[path = "../sql_migrations.rs"]
 mod sql_migrations;
 #[path = "../sql_model_account_registry.rs"]

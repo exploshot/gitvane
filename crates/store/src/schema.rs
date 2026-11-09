@@ -77,7 +77,7 @@ pub fn repository_configuration_identity(
     directory_identity(
         repository_path,
         REPOSITORY_CONFIGURATION_KEY_OPERATION,
-        crate::sql::tables::DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+        crate::engine::REPOSITORY_CONFIGURATION.name(),
     )
 }
 

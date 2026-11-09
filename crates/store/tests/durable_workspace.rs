@@ -1,13 +1,61 @@
-use rusqlite::params;
 use shared_types::{
     AppSettings, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, SurfaceDensity,
     WorkspaceReview, WorkspaceSession, WorkspaceTab,
 };
+use store::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION};
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SqlStore,
-    WORKSPACE_SESSION_CURRENT_SLOT, get_app_settings, get_workspace_session, open_app_sql_store,
-    put_app_settings, put_workspace_session, sql_database_path,
+    WORKSPACE_SESSION_CURRENT_SLOT, get_app_settings, get_raw_durable_blob_for_test,
+    get_workspace_session, open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test,
+    put_workspace_session,
 };
+
+const APP_SETTINGS_SUBJECT: &str = "durable.app_settings";
+const WORKSPACE_SESSION_SUBJECT: &str = "durable.workspace_session";
+
+fn set_settings_payload(store: &SqlStore, bytes: &[u8]) {
+    put_raw_durable_blob_for_test(
+        store,
+        &APP_SETTINGS,
+        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
+        APP_SETTINGS_CURRENT_KEY,
+        bytes,
+    )
+    .unwrap();
+}
+
+fn set_session_payload(store: &SqlStore, bytes: &[u8]) {
+    put_raw_durable_blob_for_test(
+        store,
+        &WORKSPACE_SESSION,
+        &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT),
+        WORKSPACE_SESSION_CURRENT_SLOT,
+        bytes,
+    )
+    .unwrap();
+}
+
+fn session_payload(store: &SqlStore) -> Vec<u8> {
+    get_raw_durable_blob_for_test(
+        store,
+        &WORKSPACE_SESSION,
+        &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT),
+    )
+    .unwrap()
+    .unwrap()
+    .payload
+}
+
+fn settings_payload(store: &SqlStore) -> Vec<u8> {
+    get_raw_durable_blob_for_test(
+        store,
+        &APP_SETTINGS,
+        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
+    )
+    .unwrap()
+    .unwrap()
+    .payload
+}
 
 fn session() -> WorkspaceSession {
     WorkspaceSession {
@@ -45,23 +93,14 @@ fn old_app_settings_document_decodes_with_new_defaults() {
 #[test]
 fn legacy_app_settings_without_agent_sections_decode_with_defaults() {
     let root = tempfile::tempdir().expect("temporary root");
-    let owner = open_app_sql_store(root.path()).expect("store");
-    put_app_settings(&owner, &AppSettings::default()).expect("settings row");
-    close_owner(&owner);
+    let store = open_app_sql_store(root.path()).expect("store");
+    put_app_settings(&store, &AppSettings::default()).expect("settings row");
     let mut document = serde_json::to_value(AppSettings::default()).unwrap();
     let fields = document.as_object_mut().expect("settings object");
     assert!(fields.remove("agents").is_some());
     assert!(fields.remove("sandboxing").is_some());
     let encoded = payload(&document);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).expect("database");
-    connection
-        .execute(
-            "UPDATE durable_app_settings SET payload = ?1 WHERE record_key = ?2",
-            params![encoded, APP_SETTINGS_CURRENT_KEY],
-        )
-        .expect("legacy document");
-    drop(connection);
-    let store = open_app_sql_store(root.path()).expect("reopened store");
+    set_settings_payload(&store, &encoded);
     let decoded = get_app_settings(&store).expect("legacy settings decode").expect("settings row");
     assert_eq!(decoded.agents, shared_types::AgentsSettings::default());
     assert_eq!(decoded.sandboxing, shared_types::SandboxingSettings::default());
@@ -162,80 +201,33 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
 #[test]
 fn unreadable_records_are_typed_errors_and_never_rewritten_or_deleted() {
     let root = tempfile::tempdir().unwrap();
-    let owner = open_app_sql_store(root.path()).unwrap();
-    put_app_settings(&owner, &AppSettings::default()).unwrap();
-    put_workspace_session(&owner, &session()).unwrap();
-    close_owner(&owner);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    connection
-        .execute(
-            "UPDATE durable_app_settings SET payload = ?1 WHERE record_key = ?2",
-            params![[255u8, 1, 2], APP_SETTINGS_CURRENT_KEY],
-        )
-        .unwrap();
-    connection
-        .execute(
-            "UPDATE durable_workspace_session SET payload = ?1 WHERE record_key = ?2",
-            params![[255u8, 1, 2], WORKSPACE_SESSION_CURRENT_SLOT],
-        )
-        .unwrap();
-    drop(connection);
     let store = open_app_sql_store(root.path()).unwrap();
+    put_app_settings(&store, &AppSettings::default()).unwrap();
+    put_workspace_session(&store, &session()).unwrap();
+    set_settings_payload(&store, &[255u8, 1, 2]);
+    set_session_payload(&store, &[255u8, 1, 2]);
     assert!(
-        matches!(get_app_settings(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == "durable_app_settings")
+        matches!(get_app_settings(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == APP_SETTINGS_SUBJECT)
     );
     assert!(
-        matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == "durable_workspace_session")
+        matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == WORKSPACE_SESSION_SUBJECT)
     );
-    drop(store);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    let settings: Vec<u8> = connection
-        .query_row(
-            "SELECT payload FROM durable_app_settings WHERE record_key = ?1",
-            [APP_SETTINGS_CURRENT_KEY],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let workspace: Vec<u8> = connection
-        .query_row(
-            "SELECT payload FROM durable_workspace_session WHERE record_key = ?1",
-            [WORKSPACE_SESSION_CURRENT_SLOT],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(settings, vec![255, 1, 2]);
-    assert_eq!(workspace, vec![255, 1, 2]);
+    assert_eq!(settings_payload(&store), vec![255, 1, 2]);
+    assert_eq!(session_payload(&store), vec![255, 1, 2]);
 }
 
 #[test]
 fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen() {
     let root = tempfile::tempdir().unwrap();
     let original = [vec![DURABLE_RECORD_ENCODING_VERSION], br#"{"tabs":[{"id":"old","title":"repo","repositoryPath":"/original/repo","surface":"history"}],"activeTabId":"old"}"#.to_vec()].concat();
-    let initial_owner = open_app_sql_store(root.path()).unwrap();
-    put_workspace_session(&initial_owner, &session()).unwrap();
-    close_owner(&initial_owner);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    connection
-        .execute(
-            "UPDATE durable_workspace_session SET payload = ?1 WHERE record_key = ?2",
-            params![&original, WORKSPACE_SESSION_CURRENT_SLOT],
-        )
-        .unwrap();
-    drop(connection);
     let store = open_app_sql_store(root.path()).unwrap();
+    put_workspace_session(&store, &session()).unwrap();
+    set_session_payload(&store, &original);
     let mut restored = get_workspace_session(&store).unwrap().unwrap();
     assert_eq!(restored.tabs.len(), 1);
     assert_eq!(restored.tabs[0].repository_path.as_deref(), Some("/original/repo"));
     assert!(restored.tabs[0].review.is_none());
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    let unchanged: Vec<u8> = connection
-        .query_row(
-            "SELECT payload FROM durable_workspace_session WHERE record_key = ?1",
-            [WORKSPACE_SESSION_CURRENT_SLOT],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(unchanged, original);
+    assert_eq!(session_payload(&store), original);
     restored.tabs.push(WorkspaceTab {
         id: "review".into(),
         title: "#13".into(),
@@ -261,9 +253,8 @@ fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen()
 fn persisted_both_or_neither_contexts_are_typed_errors_and_are_not_rewritten() {
     let root = tempfile::tempdir().unwrap();
     let valid = session();
-    let initial_owner = open_app_sql_store(root.path()).unwrap();
-    put_workspace_session(&initial_owner, &valid).unwrap();
-    close_owner(&initial_owner);
+    let store = open_app_sql_store(root.path()).unwrap();
+    put_workspace_session(&store, &valid).unwrap();
     for both in [false, true] {
         let mut invalid = valid.clone();
         if both {
@@ -277,34 +268,12 @@ fn persisted_both_or_neither_contexts_are_typed_errors_and_are_not_rewritten() {
             invalid.tabs[0].repository_path = None;
         }
         let bytes = payload(&invalid);
-        let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-        connection
-            .execute(
-                "UPDATE durable_workspace_session SET payload = ?1 WHERE record_key = ?2",
-                params![&bytes, WORKSPACE_SESSION_CURRENT_SLOT],
-            )
-            .unwrap();
-        drop(connection);
-        let store = open_app_sql_store(root.path()).unwrap();
+        set_session_payload(&store, &bytes);
         assert!(
-            matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "workspace_session_validate", table, .. }) if table == "durable_workspace_session")
+            matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "workspace_session_validate", table, .. }) if table == WORKSPACE_SESSION_SUBJECT)
         );
-        close_owner(&store);
-        let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-        let stored: Vec<u8> = connection
-            .query_row(
-                "SELECT payload FROM durable_workspace_session WHERE record_key = ?1",
-                [WORKSPACE_SESSION_CURRENT_SLOT],
-                |row| row.get(0),
-            )
-            .unwrap();
-        assert_eq!(stored, bytes);
-        connection
-            .execute(
-                "UPDATE durable_workspace_session SET payload = ?1 WHERE record_key = ?2",
-                params![payload(&valid), WORKSPACE_SESSION_CURRENT_SLOT],
-            )
-            .unwrap();
+        assert_eq!(session_payload(&store), bytes);
+        set_session_payload(&store, &payload(&valid));
     }
 }
 
@@ -318,16 +287,7 @@ fn invalid_context_cannot_replace_a_saved_session() {
     invalid.tabs[0].repository_path = None;
     assert!(put_workspace_session(&store, &invalid).is_err());
     assert_eq!(get_workspace_session(&store).unwrap(), Some(valid.clone()));
-    drop(store);
-    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
-    let stored: Vec<u8> = connection
-        .query_row(
-            "SELECT payload FROM durable_workspace_session WHERE record_key = ?1",
-            [WORKSPACE_SESSION_CURRENT_SLOT],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(stored, payload(&valid));
+    assert_eq!(session_payload(&store), payload(&valid));
 }
 
 #[test]

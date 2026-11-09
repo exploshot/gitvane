@@ -130,9 +130,7 @@ pub fn match_read_pair(
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
     let mut corpus =
         store::advisory::AdvisoryStore::open_with_budget(directory, settings.corpus_budget_bytes)?;
-    let mut state =
-        store::advisory::StateConnection::open(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
-    dependency_insights::matcher::match_pair(&mut corpus, &mut state, base, head, now_millis()?)
+    dependency_insights::matcher::match_pair(&mut corpus, base, head, now_millis()?)
 }
 
 pub fn report(

@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use shared_errors::Result;
 use shared_types::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisorySeverity, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
@@ -18,9 +19,30 @@ pub(super) const COUNT_EXCEEDED: &str = "advisory collection exceeds its count b
 pub(super) const EMPTY_CORPUS: &str = "an empty replacement cannot establish corpus coverage";
 const TEXT_INVALID: &str = "advisory field is empty, oversized, or contains control characters";
 const DIGEST_INVALID: &str = "bundle revision must be a lowercase SHA-256 digest";
-const METADATA_MISMATCH: &str = "advisory metadata differs between affected packages";
+pub(super) const METADATA_MISMATCH: &str = "advisory metadata differs between affected packages";
 
 pub use shared_types::dependency_insights::AdvisoryPackage;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdvisoryProvenanceRecord {
+    pub revision: String,
+    pub fetched_at: i64,
+    pub advisory_count: u64,
+    pub occupied_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredAdvisoryPackage {
+    pub name: String,
+    pub finding_json: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdvisoryPointerRecord {
+    pub corpus_path: String,
+    pub revision: Option<String>,
+    pub fetched_at: Option<i64>,
+}
 
 pub(super) fn text(value: &str, maximum: usize) -> Result<()> {
     if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
@@ -94,15 +116,21 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn same_metadata(
+    left: &shared_types::AdvisoryFinding,
+    right: &shared_types::AdvisoryFinding,
+) -> bool {
+    left.summary == right.summary
+        && left.severity == right.severity
+        && left.links == right.links
+        && left.source_licence == right.source_licence
+        && left.withdrawn == right.withdrawn
+}
+
 pub(super) fn merge(existing: &mut AdvisoryPackage, incoming: AdvisoryPackage) -> Result<()> {
     let target = &mut existing.finding;
     let source = incoming.finding;
-    if target.summary != source.summary
-        || target.severity != source.severity
-        || target.links != source.links
-        || target.source_licence != source.source_licence
-        || target.withdrawn != source.withdrawn
-    {
+    if !same_metadata(target, &source) {
         return Err(invalid(METADATA_MISMATCH));
     }
     for alias in source.identifier.aliases {

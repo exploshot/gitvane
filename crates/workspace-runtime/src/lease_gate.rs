@@ -7,7 +7,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
     RepositoryLeaseBackend, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryMutationPermit,
-    WorktreeAuthority, WorktreeHandle,
+    RepositoryReservation, WorktreeAuthority, WorktreeHandle,
 };
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use rustix::io::Errno;
@@ -364,7 +364,17 @@ impl MutationAdmission for LeaseMutationAdmission {
         operation: &MutationOperation,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         let Some(branch_name) = operation.cleanup_branch_name() else {
-            return self.acquire(admission);
+            let target = reservation_target(&admission, operation)?;
+            let reservation = match (&target, operation) {
+                (Some(path), _) => RepositoryReservation::Targeted(path),
+                (
+                    None,
+                    MutationOperation::PurgeHistory { .. }
+                    | MutationOperation::PruneWorktrees { .. },
+                ) => RepositoryReservation::Exclusive,
+                _ => RepositoryReservation::Shared,
+            };
+            return self.acquire_repository(admission, reservation);
         };
         self.scope.validate_repository_admission(&admission)?;
         let repository = admission.canonical().to_str().ok_or_else(|| {
@@ -395,7 +405,45 @@ impl MutationAdmission for LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        self.acquire_repository(admission)
+        self.acquire_repository(admission, RepositoryReservation::Shared)
+    }
+}
+const RUN_LOCK_FILE_PREFIX: &str = "gitvane-lease-run-";
+const RUN_LOCK_FILE_SUFFIX: &str = ".lock";
+
+fn run_worktree_paths(common: &Path) -> Result<Vec<String>, Error> {
+    let mut runs = Vec::new();
+    for entry in std::fs::read_dir(common).map_err(|_| Error::RepositoryLeaseStateUnavailable)? {
+        let entry = entry.map_err(|_| Error::RepositoryLeaseStateUnavailable)?;
+        let name = entry.file_name();
+        let run = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(RUN_LOCK_FILE_PREFIX))
+            .and_then(|name| name.strip_suffix(RUN_LOCK_FILE_SUFFIX));
+        if let Some(run) = run {
+            runs.push(run.to_owned());
+        }
+    }
+    Ok(runs)
+}
+fn reservation_target(
+    admission: &RepositoryAdmission,
+    operation: &MutationOperation,
+) -> Result<Option<PathBuf>, Error> {
+    let raw = match operation {
+        MutationOperation::RemoveWorktree { worktree_path, .. }
+        | MutationOperation::RemoveWorktreeRegistration { worktree_path } => worktree_path,
+        MutationOperation::WorktreeLock { request } => &request.worktree_path,
+        MutationOperation::RemoveWorktreeWithBranch { request, .. } => &request.worktree_path,
+        _ => return Ok(None),
+    };
+    let path = admission.canonical().join(raw);
+    match std::fs::canonicalize(&path) {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            missing_worktree_identity(&path).map(Some)
+        }
+        Err(_) => Err(Error::RepositoryLeaseStateUnavailable),
     }
 }
 pub fn missing_worktree_identity(path: &Path) -> Result<PathBuf, Error> {
@@ -417,13 +465,15 @@ impl LeaseMutationAdmission {
         admission: Arc<RepositoryAdmission>,
         own_worktree: Option<&Path>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        self.acquire_repository(admission).map_err(|error| match error {
-            Error::WorktreeOccupiedByAgent { worktree_path, .. }
-                if !own_worktree.is_some_and(|own| Path::new(&worktree_path) == own) =>
-            {
-                Error::RepositoryLeaseBusy
+        self.acquire_repository(admission, RepositoryReservation::Shared).map_err(|error| {
+            match error {
+                Error::WorktreeOccupiedByAgent { worktree_path, .. }
+                    if !own_worktree.is_some_and(|own| Path::new(&worktree_path) == own) =>
+                {
+                    Error::RepositoryLeaseBusy
+                }
+                other => other,
             }
-            other => other,
         })
     }
 
@@ -503,18 +553,71 @@ impl LeaseMutationAdmission {
         Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
     }
 
+    fn refuse_live_run_leases(
+        &self,
+        admission: &Arc<RepositoryAdmission>,
+        root: &RepositoryLocalLeaseBackend,
+        reservation: RepositoryReservation<'_>,
+    ) -> Result<(), Error> {
+        let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
+        let candidates = match reservation {
+            RepositoryReservation::Shared | RepositoryReservation::Cleanup(_) => Vec::new(),
+            RepositoryReservation::Targeted(path) => path
+                .strip_prefix(&run_directory)
+                .ok()
+                .and_then(|rest| rest.components().next())
+                .map(|run| run_directory.join(run))
+                .into_iter()
+                .collect(),
+            RepositoryReservation::Exclusive => run_worktree_paths(admission.common())?
+                .into_iter()
+                .map(|run| run_directory.join(run))
+                .collect(),
+        };
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let barrier =
+            root.acquisition_barrier().map_err(|error| map_lease_error(admission, error))?;
+        let mut occupant = None;
+        for candidate in &candidates {
+            let backend = RepositoryLocalLeaseBackend::for_run_worktree(
+                Arc::clone(&self.scope),
+                Arc::clone(admission),
+                candidate,
+            )?;
+            occupant = backend
+                .live_record_with_barrier(&barrier)
+                .map_err(|error| map_lease_error(admission, error))?;
+            if occupant.is_some() {
+                break;
+            }
+        }
+        barrier.release().map_err(|error| map_lease_error(admission, error))?;
+        match occupant {
+            Some(record) => Err(Error::WorktreeOccupiedByAgent {
+                worktree_path: record.worktree_path().display().to_string(),
+                owner: record.holder().owner().to_owned(),
+                task_id: record.holder().task_id().to_owned(),
+            }),
+            None => Ok(()),
+        }
+    }
+
     fn acquire_repository(
         &self,
         admission: Arc<RepositoryAdmission>,
+        reservation_mode: RepositoryReservation<'_>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
         self.scope.validate_repository_admission(&admission)?;
         let worktree = self.admit_worktree(Arc::clone(&admission))?;
         let reservation = self
             .leases
-            .reserve_repository(&worktree)
+            .reserve_repository_with(&worktree, reservation_mode)
             .map_err(|error| map_lease_error(&admission, error))?;
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        self.refuse_live_run_leases(&admission, &backend, reservation_mode)?;
         #[cfg(feature = "lease-test-support")]
         let backend = match &self.hook {
             Some(hook) => backend.with_test_hook(Arc::clone(hook)),

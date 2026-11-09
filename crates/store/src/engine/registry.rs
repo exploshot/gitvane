@@ -5,8 +5,23 @@ use shared_types::{
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
-    advisory::AdvisoryCorpusPointer,
+    advisory::records::{AdvisoryPointerRecord, AdvisoryProvenanceRecord, StoredAdvisoryPackage},
+    agent_records::{
+        StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredAgentRun,
+        StoredAgentRunInboxWake, StoredAgentRunProcessIdentity, StoredAgentRunProvenance,
+        StoredAgentRunStep, StoredAgentRunUnreadOutput, StoredAgentRunUsage,
+        StoredAgentRunUserLayer, StoredAgentToolCall, StoredBusClockState, StoredBusDeliveryRow,
+        StoredBusGrant, StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal,
+        StoredBusRetentionCursor, StoredBusThread, StoredMicroVmResidue, StoredMicroVmSession,
+        StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
+        StoredPoolState,
+    },
+    conflict_agent_drafts::StoredDraftRow,
+    durable_blob::DurableBlob,
+    job_sequence_ledger::LedgerHighWater,
     lease_ledger::LeaseLedger,
+    local_pull_request_projection::StoredLocalPullRequestProjection,
+    local_task_launch_profile::LocalTaskLaunchOverride,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
     preview::{
@@ -17,8 +32,8 @@ use crate::{
     sql::{
         StackImportRecord, StackOperationRecord, StackRecord,
         conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, multiplan::StoredMultiplan, recent_repositories::StoredRecentRepository,
-        stack_group::StoredDroppedChange,
+        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
+        recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
     },
 };
 
@@ -62,6 +77,21 @@ pub const SAVED_PR_INBOX_FILTER_GENERATION: Keyspace<()> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const LOCAL_PULL_REQUEST_PROJECTIONS: Keyspace<StoredLocalPullRequestProjection> =
+    Keyspace::new(
+        "durable.local_pull_request_projections",
+        &[0x50, 0x01],
+        1,
+        DurabilityClass::Synced,
+    );
+
+pub const LOCAL_PULL_REQUEST_PROJECTION_GENERATION: Keyspace<i64> = Keyspace::new(
+    "durable.local_pull_request_projection_generation",
+    &[0x50, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub const REVIEW_MARK_HEADS: Keyspace<StoredReviewMarkHead> =
     Keyspace::new("durable.review_mark_heads", &[0x33, 0x01], 1, DurabilityClass::Synced);
 
@@ -85,6 +115,30 @@ pub const PREVIEW_VM_OWNERSHIP: Keyspace<StoredPreviewVm> =
 
 pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
     Keyspace::new("durable.preview_capacity_guard", &[0x36, 0x05], 1, DurabilityClass::Synced);
+
+pub const APP_SETTINGS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.app_settings", &[0x3C, 0x01], 1, DurabilityClass::Synced);
+
+pub const AUTHORIZED_REPOSITORIES: Keyspace<DurableBlob> =
+    Keyspace::new("durable.authorized_repositories", &[0x3C, 0x02], 1, DurabilityClass::Synced);
+
+pub const REMOTE_DEPLOYMENT_CONSENT: Keyspace<DurableBlob> =
+    Keyspace::new("durable.remote_deployment_consent", &[0x3C, 0x03], 1, DurabilityClass::Synced);
+
+pub const REPOSITORY_CONFIGURATION: Keyspace<DurableBlob> =
+    Keyspace::new("durable.repository_configuration", &[0x3C, 0x04], 1, DurabilityClass::Synced);
+
+pub const TRACKER_BINDINGS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.tracker_bindings", &[0x3C, 0x05], 1, DurabilityClass::Synced);
+
+pub const TRACKER_CONNECTIONS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.tracker_connections", &[0x3C, 0x06], 1, DurabilityClass::Synced);
+
+pub const WORKSPACE_SESSION: Keyspace<DurableBlob> =
+    Keyspace::new("durable.workspace_session", &[0x3C, 0x07], 1, DurabilityClass::Synced);
+
+pub const WORKTREE_VIEW_STATE: Keyspace<DurableBlob> =
+    Keyspace::new("durable.worktree_view_state", &[0x3C, 0x08], 1, DurabilityClass::Synced);
 
 pub const FLOW_DEFINITIONS: Keyspace<StoredFlow> =
     Keyspace::new("durable.flow_definitions", &[0x37, 0x01], 1, DurabilityClass::Synced);
@@ -141,6 +195,19 @@ pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
 pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
     Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
 
+pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
+    Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
+
+pub const CONFLICT_AGENT_DRAFTS: Keyspace<StoredDraftRow> =
+    Keyspace::new("durable.conflict_agent_drafts", &[0x4A, 0x02], 1, DurabilityClass::Synced);
+
+pub const CONFLICT_AGENT_DRAFT_BY_OPERATION: Keyspace<String> = Keyspace::new(
+    "durable.conflict_agent_draft_by_operation",
+    &[0x4A, 0x03],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub const STACK_RECORDS: Keyspace<StackRecord> =
     Keyspace::new("durable.stack_records", &[0x3B, 0x01], 1, DurabilityClass::Synced);
 
@@ -188,15 +255,219 @@ pub const LOCAL_CHECK_DEFINITIONS: Keyspace<LocalCheckDefinition> =
 pub const LOCAL_CHECK_RUNS: Keyspace<String> =
     Keyspace::new("durable.local_check_runs", &[0x61, 0x02], 1, DurabilityClass::Synced);
 
-pub const ADVISORY_CORPUS_POINTER: Keyspace<AdvisoryCorpusPointer> =
-    Keyspace::new("durable.advisory_corpus_pointer", &[0x62, 0x01], 1, DurabilityClass::Synced);
-
 pub const CONDITIONAL_REQUEST_VALIDATORS: Keyspace<StoredConditionalValidator> = Keyspace::new(
     "durable.conditional_request_validators",
     &[0x64, 0x01],
     1,
     DurabilityClass::Synced,
 );
+
+pub const LOCAL_AGENT_REVIEW_REPORTS: Keyspace<StoredLocalAgentReport> =
+    Keyspace::new("durable.local_agent_review_reports", &[0x53, 0x01], 1, DurabilityClass::Synced);
+
+pub const LOCAL_AGENT_REPORTS_BY_SCOPE: Keyspace<String> = Keyspace::new(
+    "durable.local_agent_reports_by_scope",
+    &[0x53, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const LOCAL_AGENT_SUGGESTION_RUNS: Keyspace<String> =
+    Keyspace::new("durable.local_agent_suggestion_runs", &[0x53, 0x03], 1, DurabilityClass::Synced);
+
+pub const LEDGER_HIGH_WATER: Keyspace<LedgerHighWater> =
+    Keyspace::new("durable.ledger_high_water", &[0x41, 0x01], 1, DurabilityClass::Synced);
+
+pub const LEDGER_MARKS: Keyspace<u32> =
+    Keyspace::new("durable.ledger_marks", &[0x41, 0x02], 1, DurabilityClass::Synced);
+
+pub const LEDGER_ARCHIVED_MARKS: Keyspace<u32> =
+    Keyspace::new("durable.ledger_archived_marks", &[0x41, 0x03], 1, DurabilityClass::Synced);
+
+pub const ADVISORY_PROVENANCE: Keyspace<AdvisoryProvenanceRecord> =
+    Keyspace::new("cache.advisory_provenance", &[0x42, 0x01], 1, DurabilityClass::Synced);
+
+pub const ADVISORY_PACKAGES: Keyspace<StoredAdvisoryPackage> =
+    Keyspace::new("cache.advisory_packages", &[0x42, 0x02], 1, DurabilityClass::Relaxed);
+
+pub const ADVISORY_REJECTED: Keyspace<(String, String)> =
+    Keyspace::new("cache.advisory_rejected", &[0x42, 0x03], 1, DurabilityClass::Relaxed);
+
+pub const ADVISORY_POINTER: Keyspace<AdvisoryPointerRecord> =
+    Keyspace::new("cache.advisory_pointer", &[0x42, 0x04], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUNS: Keyspace<StoredAgentRun> =
+    Keyspace::new("durable.agent_runs", &[0x55, 0x01], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUNS_BY_GROUP: Keyspace<()> =
+    Keyspace::new("durable.agent_runs_by_group", &[0x55, 0x02], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUNS_BY_SESSION: Keyspace<()> = Keyspace::new(
+    "durable.agent_runs_by_resume_session",
+    &[0x55, 0x03],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const AGENT_RUN_STEPS: Keyspace<StoredAgentRunStep> =
+    Keyspace::new("durable.agent_run_steps", &[0x55, 0x04], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_STEPS_BY_RUN: Keyspace<()> =
+    Keyspace::new("durable.agent_run_steps_by_run", &[0x55, 0x05], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_USAGE: Keyspace<StoredAgentRunUsage> =
+    Keyspace::new("durable.agent_run_usage", &[0x55, 0x06], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_PROVENANCE: Keyspace<StoredAgentRunProvenance> =
+    Keyspace::new("durable.agent_run_provenance", &[0x55, 0x07], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_PROCESS_IDENTITY: Keyspace<StoredAgentRunProcessIdentity> =
+    Keyspace::new("durable.agent_run_process_identity", &[0x55, 0x08], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_USER_LAYERS: Keyspace<StoredAgentRunUserLayer> =
+    Keyspace::new("durable.agent_run_user_layers", &[0x55, 0x09], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_UNREAD_OUTPUT: Keyspace<StoredAgentRunUnreadOutput> =
+    Keyspace::new("durable.agent_run_unread_output", &[0x55, 0x0A], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_INBOX_WAKES: Keyspace<StoredAgentRunInboxWake> =
+    Keyspace::new("durable.agent_run_inbox_wakes", &[0x55, 0x0B], 1, DurabilityClass::Synced);
+
+pub const AGENT_TOOL_CALLS: Keyspace<StoredAgentToolCall> =
+    Keyspace::new("durable.agent_tool_calls", &[0x55, 0x0C], 1, DurabilityClass::Synced);
+
+pub const AGENT_ARTIFACTS: Keyspace<StoredAgentArtifact> =
+    Keyspace::new("durable.agent_artifacts", &[0x55, 0x0D], 1, DurabilityClass::Synced);
+
+pub const AGENT_ARTIFACTS_BY_RUN: Keyspace<()> =
+    Keyspace::new("durable.agent_artifacts_by_run", &[0x55, 0x0E], 1, DurabilityClass::Synced);
+
+pub const AGENT_EGRESS_DENIALS: Keyspace<StoredAgentEgressDenial> =
+    Keyspace::new("durable.agent_egress_denials", &[0x51, 0x01], 1, DurabilityClass::Synced);
+
+pub const AGENT_EGRESS_DENIAL_OVERFLOW: Keyspace<i64> = Keyspace::new(
+    "durable.agent_egress_denial_overflow",
+    &[0x51, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const AGENT_EGRESS_ALLOWED: Keyspace<StoredAgentEgressAllowed> =
+    Keyspace::new("durable.agent_egress_allowed", &[0x51, 0x03], 1, DurabilityClass::Synced);
+
+pub const AGENT_EGRESS_ALLOWED_OVERFLOW: Keyspace<i64> = Keyspace::new(
+    "durable.agent_egress_allowed_overflow",
+    &[0x51, 0x04],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const BUS_CLOCK_STATE: Keyspace<StoredBusClockState> =
+    Keyspace::new("durable.bus_clock_state", &[0x52, 0x01], 1, DurabilityClass::Synced);
+
+pub const BUS_RETENTION_CURSOR: Keyspace<StoredBusRetentionCursor> =
+    Keyspace::new("durable.bus_retention_cursor", &[0x52, 0x02], 1, DurabilityClass::Synced);
+
+pub const BUS_PRINCIPALS: Keyspace<StoredBusPrincipal> =
+    Keyspace::new("durable.bus_principals", &[0x52, 0x03], 1, DurabilityClass::Synced);
+
+pub const BUS_PRINCIPALS_BY_RUN: Keyspace<String> =
+    Keyspace::new("durable.bus_principals_by_run", &[0x52, 0x04], 1, DurabilityClass::Synced);
+
+pub const BUS_PRINCIPALS_BY_SESSION: Keyspace<()> =
+    Keyspace::new("durable.bus_principals_by_session", &[0x52, 0x05], 1, DurabilityClass::Synced);
+
+pub const BUS_MAILBOXES: Keyspace<StoredBusMailboxRow> =
+    Keyspace::new("durable.bus_mailboxes", &[0x52, 0x06], 1, DurabilityClass::Synced);
+
+pub const BUS_GRANTS: Keyspace<StoredBusGrant> =
+    Keyspace::new("durable.bus_grants", &[0x52, 0x07], 1, DurabilityClass::Synced);
+
+pub const BUS_GRANTS_BY_RECIPIENT: Keyspace<()> =
+    Keyspace::new("durable.bus_grants_by_recipient", &[0x52, 0x08], 1, DurabilityClass::Synced);
+
+pub const BUS_THREADS: Keyspace<StoredBusThread> =
+    Keyspace::new("durable.bus_threads", &[0x52, 0x09], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES: Keyspace<StoredBusMessage> =
+    Keyspace::new("durable.bus_messages", &[0x52, 0x0A], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES_BY_ID: Keyspace<i64> =
+    Keyspace::new("durable.bus_messages_by_id", &[0x52, 0x0B], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES_BY_IDEMPOTENCY: Keyspace<i64> =
+    Keyspace::new("durable.bus_messages_by_idempotency", &[0x52, 0x0C], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES_BY_THREAD: Keyspace<()> =
+    Keyspace::new("durable.bus_messages_by_thread", &[0x52, 0x0D], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES_BY_SENT_AT: Keyspace<i64> =
+    Keyspace::new("durable.bus_messages_by_sent_at", &[0x52, 0x0E], 1, DurabilityClass::Synced);
+
+pub const BUS_MESSAGES_BY_PARENT: Keyspace<()> =
+    Keyspace::new("durable.bus_messages_by_parent", &[0x52, 0x0F], 1, DurabilityClass::Synced);
+
+pub const BUS_DELIVERIES: Keyspace<StoredBusDeliveryRow> =
+    Keyspace::new("durable.bus_deliveries", &[0x52, 0x10], 1, DurabilityClass::Synced);
+
+pub const BUS_DELIVERIES_BY_MESSAGE: Keyspace<String> =
+    Keyspace::new("durable.bus_deliveries_by_message", &[0x52, 0x11], 1, DurabilityClass::Synced);
+
+pub const BUS_DELIVERIES_BY_RECIPIENT_STATE: Keyspace<String> = Keyspace::new(
+    "durable.bus_deliveries_by_recipient_state",
+    &[0x52, 0x12],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const BUS_DELIVERIES_BY_LEASE_EXPIRY: Keyspace<String> = Keyspace::new(
+    "durable.bus_deliveries_by_lease_expiry",
+    &[0x52, 0x13],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const MICROVM_SESSIONS: Keyspace<StoredMicroVmSession> =
+    Keyspace::new("durable.microvm_sessions", &[0x56, 0x01], 1, DurabilityClass::Synced);
+
+pub const MICROVM_SESSIONS_BY_RUN: Keyspace<()> =
+    Keyspace::new("durable.microvm_sessions_by_run", &[0x56, 0x02], 1, DurabilityClass::Synced);
+
+pub const MICROVM_RESIDUE: Keyspace<StoredMicroVmResidue> =
+    Keyspace::new("durable.microvm_residue", &[0x56, 0x03], 1, DurabilityClass::Synced);
+
+pub const MODEL_ACCOUNT_POOL_STATE: Keyspace<StoredPoolState> =
+    Keyspace::new("durable.model_account_pool_state", &[0x54, 0x01], 1, DurabilityClass::Synced);
+
+pub const MODEL_POOL_BINDINGS: Keyspace<StoredModelPoolBinding> =
+    Keyspace::new("durable.model_pool_bindings", &[0x54, 0x02], 1, DurabilityClass::Synced);
+
+pub const MODEL_POOL_BINDINGS_BY_ACCOUNT: Keyspace<()> = Keyspace::new(
+    "durable.model_pool_bindings_by_account",
+    &[0x54, 0x03],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const MODEL_POOL_BINDINGS_BY_RELEASE: Keyspace<()> = Keyspace::new(
+    "durable.model_pool_bindings_by_release",
+    &[0x54, 0x04],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const MODEL_POOL_CAPACITY_SAMPLES: Keyspace<StoredModelPoolCapacitySample> =
+    Keyspace::new("durable.model_pool_capacity_samples", &[0x54, 0x05], 1, DurabilityClass::Synced);
+
+pub const POOL_HISTORY_RETENTION: Keyspace<StoredPoolHistoryRetention> = Keyspace::new(
+    "durable.pool_history_retention_settings",
+    &[0x54, 0x06],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const DURABLE_ACCOUNT_REGISTRY: Keyspace<Vec<u8>> =
+    Keyspace::new("durable.durable_account_registry", &[0x54, 0x07], 1, DurabilityClass::Synced);
 
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
@@ -238,6 +509,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
+        LOCAL_PULL_REQUEST_PROJECTIONS.descriptor(),
+        LOCAL_PULL_REQUEST_PROJECTION_GENERATION.descriptor(),
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
         STACK_RECORDED_RESOLUTIONS.descriptor(),
@@ -258,11 +531,22 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MULTIPLAN_REPOSITORY_PRS.descriptor(),
         MULTIPLAN_ENTITY_OWNERS.descriptor(),
         MCP_APPROVAL_SCOPE.descriptor(),
+        APP_SETTINGS.descriptor(),
+        AUTHORIZED_REPOSITORIES.descriptor(),
+        REMOTE_DEPLOYMENT_CONSENT.descriptor(),
+        REPOSITORY_CONFIGURATION.descriptor(),
+        TRACKER_BINDINGS.descriptor(),
+        TRACKER_CONNECTIONS.descriptor(),
+        WORKSPACE_SESSION.descriptor(),
+        WORKTREE_VIEW_STATE.descriptor(),
         MCP_APPROVAL_POLICY_DIGESTS.descriptor(),
         MCP_APPROVAL_BOUNDARIES.descriptor(),
         MCP_TOOL_APPROVALS.descriptor(),
         MCP_SERVER_ACTIVATIONS.descriptor(),
         AGENT_EGRESS_HOST_APPROVALS.descriptor(),
+        LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
+        CONFLICT_AGENT_DRAFTS.descriptor(),
+        CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
         STACK_RECORDS.descriptor(),
         STACK_IDENTITIES.descriptor(),
         STACK_BRANCH_OWNERS.descriptor(),
@@ -276,8 +560,64 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         RECENT_REPOSITORIES.descriptor(),
         LOCAL_CHECK_DEFINITIONS.descriptor(),
         LOCAL_CHECK_RUNS.descriptor(),
-        ADVISORY_CORPUS_POINTER.descriptor(),
         CONDITIONAL_REQUEST_VALIDATORS.descriptor(),
+        LOCAL_AGENT_REVIEW_REPORTS.descriptor(),
+        LOCAL_AGENT_REPORTS_BY_SCOPE.descriptor(),
+        LOCAL_AGENT_SUGGESTION_RUNS.descriptor(),
+        LEDGER_HIGH_WATER.descriptor(),
+        LEDGER_MARKS.descriptor(),
+        LEDGER_ARCHIVED_MARKS.descriptor(),
+        ADVISORY_PROVENANCE.descriptor(),
+        ADVISORY_PACKAGES.descriptor(),
+        ADVISORY_REJECTED.descriptor(),
+        ADVISORY_POINTER.descriptor(),
+        AGENT_RUNS.descriptor(),
+        AGENT_RUNS_BY_GROUP.descriptor(),
+        AGENT_RUNS_BY_SESSION.descriptor(),
+        AGENT_RUN_STEPS.descriptor(),
+        AGENT_RUN_STEPS_BY_RUN.descriptor(),
+        AGENT_RUN_USAGE.descriptor(),
+        AGENT_RUN_PROVENANCE.descriptor(),
+        AGENT_RUN_PROCESS_IDENTITY.descriptor(),
+        AGENT_RUN_USER_LAYERS.descriptor(),
+        AGENT_RUN_UNREAD_OUTPUT.descriptor(),
+        AGENT_RUN_INBOX_WAKES.descriptor(),
+        AGENT_TOOL_CALLS.descriptor(),
+        AGENT_ARTIFACTS.descriptor(),
+        AGENT_ARTIFACTS_BY_RUN.descriptor(),
+        AGENT_EGRESS_DENIALS.descriptor(),
+        AGENT_EGRESS_DENIAL_OVERFLOW.descriptor(),
+        AGENT_EGRESS_ALLOWED.descriptor(),
+        AGENT_EGRESS_ALLOWED_OVERFLOW.descriptor(),
+        BUS_CLOCK_STATE.descriptor(),
+        BUS_RETENTION_CURSOR.descriptor(),
+        BUS_PRINCIPALS.descriptor(),
+        BUS_PRINCIPALS_BY_RUN.descriptor(),
+        BUS_PRINCIPALS_BY_SESSION.descriptor(),
+        BUS_MAILBOXES.descriptor(),
+        BUS_GRANTS.descriptor(),
+        BUS_GRANTS_BY_RECIPIENT.descriptor(),
+        BUS_THREADS.descriptor(),
+        BUS_MESSAGES.descriptor(),
+        BUS_MESSAGES_BY_ID.descriptor(),
+        BUS_MESSAGES_BY_IDEMPOTENCY.descriptor(),
+        BUS_MESSAGES_BY_THREAD.descriptor(),
+        BUS_MESSAGES_BY_SENT_AT.descriptor(),
+        BUS_MESSAGES_BY_PARENT.descriptor(),
+        BUS_DELIVERIES.descriptor(),
+        BUS_DELIVERIES_BY_MESSAGE.descriptor(),
+        BUS_DELIVERIES_BY_RECIPIENT_STATE.descriptor(),
+        BUS_DELIVERIES_BY_LEASE_EXPIRY.descriptor(),
+        MICROVM_SESSIONS.descriptor(),
+        MICROVM_SESSIONS_BY_RUN.descriptor(),
+        MICROVM_RESIDUE.descriptor(),
+        MODEL_ACCOUNT_POOL_STATE.descriptor(),
+        MODEL_POOL_BINDINGS.descriptor(),
+        MODEL_POOL_BINDINGS_BY_ACCOUNT.descriptor(),
+        MODEL_POOL_BINDINGS_BY_RELEASE.descriptor(),
+        MODEL_POOL_CAPACITY_SAMPLES.descriptor(),
+        POOL_HISTORY_RETENTION.descriptor(),
+        DURABLE_ACCOUNT_REGISTRY.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -305,6 +645,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
+    LOCAL_PULL_REQUEST_PROJECTIONS.prefix(),
+    LOCAL_PULL_REQUEST_PROJECTION_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
@@ -325,11 +667,22 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MULTIPLAN_REPOSITORY_PRS.prefix(),
     MULTIPLAN_ENTITY_OWNERS.prefix(),
     MCP_APPROVAL_SCOPE.prefix(),
+    APP_SETTINGS.prefix(),
+    AUTHORIZED_REPOSITORIES.prefix(),
+    REMOTE_DEPLOYMENT_CONSENT.prefix(),
+    REPOSITORY_CONFIGURATION.prefix(),
+    TRACKER_BINDINGS.prefix(),
+    TRACKER_CONNECTIONS.prefix(),
+    WORKSPACE_SESSION.prefix(),
+    WORKTREE_VIEW_STATE.prefix(),
     MCP_APPROVAL_POLICY_DIGESTS.prefix(),
     MCP_APPROVAL_BOUNDARIES.prefix(),
     MCP_TOOL_APPROVALS.prefix(),
     MCP_SERVER_ACTIVATIONS.prefix(),
     AGENT_EGRESS_HOST_APPROVALS.prefix(),
+    LOCAL_TASK_LAUNCH_PROFILE.prefix(),
+    CONFLICT_AGENT_DRAFTS.prefix(),
+    CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),
     STACK_RECORDS.prefix(),
     STACK_IDENTITIES.prefix(),
     STACK_BRANCH_OWNERS.prefix(),
@@ -343,8 +696,64 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     RECENT_REPOSITORIES.prefix(),
     LOCAL_CHECK_DEFINITIONS.prefix(),
     LOCAL_CHECK_RUNS.prefix(),
-    ADVISORY_CORPUS_POINTER.prefix(),
     CONDITIONAL_REQUEST_VALIDATORS.prefix(),
+    LOCAL_AGENT_REVIEW_REPORTS.prefix(),
+    LOCAL_AGENT_REPORTS_BY_SCOPE.prefix(),
+    LOCAL_AGENT_SUGGESTION_RUNS.prefix(),
+    LEDGER_HIGH_WATER.prefix(),
+    LEDGER_MARKS.prefix(),
+    LEDGER_ARCHIVED_MARKS.prefix(),
+    ADVISORY_PROVENANCE.prefix(),
+    ADVISORY_PACKAGES.prefix(),
+    ADVISORY_REJECTED.prefix(),
+    ADVISORY_POINTER.prefix(),
+    AGENT_RUNS.prefix(),
+    AGENT_RUNS_BY_GROUP.prefix(),
+    AGENT_RUNS_BY_SESSION.prefix(),
+    AGENT_RUN_STEPS.prefix(),
+    AGENT_RUN_STEPS_BY_RUN.prefix(),
+    AGENT_RUN_USAGE.prefix(),
+    AGENT_RUN_PROVENANCE.prefix(),
+    AGENT_RUN_PROCESS_IDENTITY.prefix(),
+    AGENT_RUN_USER_LAYERS.prefix(),
+    AGENT_RUN_UNREAD_OUTPUT.prefix(),
+    AGENT_RUN_INBOX_WAKES.prefix(),
+    AGENT_TOOL_CALLS.prefix(),
+    AGENT_ARTIFACTS.prefix(),
+    AGENT_ARTIFACTS_BY_RUN.prefix(),
+    AGENT_EGRESS_DENIALS.prefix(),
+    AGENT_EGRESS_DENIAL_OVERFLOW.prefix(),
+    AGENT_EGRESS_ALLOWED.prefix(),
+    AGENT_EGRESS_ALLOWED_OVERFLOW.prefix(),
+    BUS_CLOCK_STATE.prefix(),
+    BUS_RETENTION_CURSOR.prefix(),
+    BUS_PRINCIPALS.prefix(),
+    BUS_PRINCIPALS_BY_RUN.prefix(),
+    BUS_PRINCIPALS_BY_SESSION.prefix(),
+    BUS_MAILBOXES.prefix(),
+    BUS_GRANTS.prefix(),
+    BUS_GRANTS_BY_RECIPIENT.prefix(),
+    BUS_THREADS.prefix(),
+    BUS_MESSAGES.prefix(),
+    BUS_MESSAGES_BY_ID.prefix(),
+    BUS_MESSAGES_BY_IDEMPOTENCY.prefix(),
+    BUS_MESSAGES_BY_THREAD.prefix(),
+    BUS_MESSAGES_BY_SENT_AT.prefix(),
+    BUS_MESSAGES_BY_PARENT.prefix(),
+    BUS_DELIVERIES.prefix(),
+    BUS_DELIVERIES_BY_MESSAGE.prefix(),
+    BUS_DELIVERIES_BY_RECIPIENT_STATE.prefix(),
+    BUS_DELIVERIES_BY_LEASE_EXPIRY.prefix(),
+    MICROVM_SESSIONS.prefix(),
+    MICROVM_SESSIONS_BY_RUN.prefix(),
+    MICROVM_RESIDUE.prefix(),
+    MODEL_ACCOUNT_POOL_STATE.prefix(),
+    MODEL_POOL_BINDINGS.prefix(),
+    MODEL_POOL_BINDINGS_BY_ACCOUNT.prefix(),
+    MODEL_POOL_BINDINGS_BY_RELEASE.prefix(),
+    MODEL_POOL_CAPACITY_SAMPLES.prefix(),
+    POOL_HISTORY_RETENTION.prefix(),
+    DURABLE_ACCOUNT_REGISTRY.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

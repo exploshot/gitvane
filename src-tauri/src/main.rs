@@ -651,7 +651,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
     });
     manage_once(app, run_services, AGENT_RUN_SERVICES_ALREADY_MANAGED)?;
     app.manage(tooling_service);
-    let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
+    let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?
+        .with_cache_engine(Arc::new(store::open_cache_engine(&app_data_dir)?));
     app.manage(Arc::new(graph_cache));
     manage_once(app, history_index, HISTORY_INDEX_ALREADY_MANAGED)?;
     register_remote_transport(app, Arc::clone(&sql_store))?;

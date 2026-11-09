@@ -30,9 +30,6 @@ pub const PR_FLOW_INSIGHTS_CACHE_TABLE: TableDefinition<&str, &[u8]> =
 pub const CI_INSIGHTS_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("ci_insights_cache_v1");
 
-pub const HISTORY_SIZE_CACHE_TABLE: TableDefinition<&str, &[u8]> =
-    TableDefinition::new("history_size_cache_v1");
-
 pub const COUPLING_CACHE_TABLE: TableDefinition<&[u8], &[u8]> =
     TableDefinition::new("coupling_cache_v1");
 

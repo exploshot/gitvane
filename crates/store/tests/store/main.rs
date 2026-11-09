@@ -13,6 +13,8 @@ mod authorized_repository;
 mod branch_health_cache;
 #[path = "../cache_budget.rs"]
 mod cache_budget;
+#[path = "../cache_engine.rs"]
+mod cache_engine;
 #[path = "../cache_roles.rs"]
 mod cache_roles;
 #[path = "../ci_insights_cache.rs"]

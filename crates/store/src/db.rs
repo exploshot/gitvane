@@ -8,9 +8,9 @@ use crate::error::store_err;
 use crate::schema::{
     AGENT_RUN_STATS_CACHE_TABLE, BRANCH_HEALTH_CACHE_TABLE, CACHE_IDENTITY_TABLE,
     CI_INSIGHTS_CACHE_TABLE, COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE,
-    COUPLING_CACHE_TABLE, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE, HISTORY_SIZE_CACHE_TABLE,
-    META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, REPOSITORY_ACTIVITY_LINE_META,
-    REPOSITORY_ACTIVITY_LINE_STATS, SCHEMA_VERSION, SCHEMA_VERSION_KEY,
+    COUPLING_CACHE_TABLE, GRAPH_DATE_CACHE_TABLE, GRAPH_HEAT_CACHE_TABLE, META_TABLE,
+    OWNERSHIP_GAPS_CACHE_TABLE, REPOSITORY_ACTIVITY_LINE_META, REPOSITORY_ACTIVITY_LINE_STATS,
+    SCHEMA_VERSION, SCHEMA_VERSION_KEY,
 };
 
 pub type StoreHandle = Database;
@@ -189,9 +189,6 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(GRAPH_HEAT_CACHE_TABLE)
         .map_err(store_err("open_table", GRAPH_HEAT_CACHE_TABLE.name()))?;
-    write_txn
-        .open_table(HISTORY_SIZE_CACHE_TABLE)
-        .map_err(store_err("open_table", HISTORY_SIZE_CACHE_TABLE.name()))?;
     write_txn
         .open_table(CACHE_IDENTITY_TABLE)
         .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;

@@ -1328,7 +1328,7 @@ fn dispatch_read(
             let outcome = crate::history_size::audit(
                 path,
                 &scope,
-                services.graph_cache.as_deref().map(GraphCacheService::database),
+                services.graph_cache.as_deref().and_then(GraphCacheService::cache_engine),
                 checkpoint,
             )?;
             validated(ReadResult::HistorySize(outcome), &ReadOperation::HistorySize { scope })

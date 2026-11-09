@@ -324,7 +324,12 @@ async fn serve_claimed(
             let (database, _) = store::open_cache_store(&config.path, &instance)?;
             Arc::new(database)
         };
-        let graph_cache = Arc::new(GraphCacheService::new(Arc::clone(&cache_database))?);
+        let graph_cache = GraphCacheService::new(Arc::clone(&cache_database))?;
+        let graph_cache = Arc::new(if owned {
+            graph_cache
+        } else {
+            graph_cache.with_cache_engine(Arc::new(store::open_cache_engine(&config.path)?))
+        });
         let history_index = Arc::new(HistoryIndexService::new(
             cache_database,
             Arc::clone(&scope),

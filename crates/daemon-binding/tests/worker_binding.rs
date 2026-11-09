@@ -340,7 +340,7 @@ fn host(markers: &Path) -> TestResult<WorkerHost> {
         max_runtime: Duration::from_secs(60),
         termination_grace: Duration::from_millis(400),
         drain_deadline: WAIT,
-        output_updates: 64,
+        output_updates: MIN_GUEST_OUTPUT_UPDATES,
     };
     Ok(WorkerHost::new(
         vec![
@@ -2491,7 +2491,7 @@ const STREAM_EVENT_BUDGET: usize = MAX_PENDING_WORKER_FRAMES
     + DRAINED_READY_FRAME
     + GUEST_PROTOCOL_RESERVED_UPDATES
     + PENDING_FRAME_IN_FLIGHT;
-const OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
+const OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES + STREAM_EVENT_BUDGET;
 const GUEST_LEASE_CAPACITY: usize = 2;
 const GRANT_COUNT: usize = 2;
 const PROTOCOL_LIMIT: usize = 4096;

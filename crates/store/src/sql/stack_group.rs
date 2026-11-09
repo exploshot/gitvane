@@ -258,7 +258,14 @@ fn stage_stack_upsert(
     writes: &mut WriteSet,
     record: &StackRecord,
 ) -> Result<()> {
-    stage_stack_upsert_overlaid(snapshot, writes, record, &mut BranchOwnerOverlay::new())
+    let mut overlay = BranchOwnerOverlay::new();
+    stage_stack_upsert_overlaid(snapshot, writes, record, &mut overlay, StackTitleWrite::Preserve)
+}
+
+#[derive(Clone, Copy)]
+enum StackTitleWrite {
+    Preserve,
+    Replace,
 }
 
 fn stage_stack_upsert_overlaid(
@@ -266,6 +273,7 @@ fn stage_stack_upsert_overlaid(
     writes: &mut WriteSet,
     record: &StackRecord,
     overlay: &mut BranchOwnerOverlay,
+    title: StackTitleWrite,
 ) -> Result<()> {
     record.validated()?;
     let repository = record.repository_identity.as_str();
@@ -318,7 +326,9 @@ fn stage_stack_upsert_overlaid(
                     stage_branch_release(snapshot, writes, overlay, repository, &node.branch_name)?;
                 }
             }
-            stored.display_name.clone_from(&existing.value.display_name);
+            if let StackTitleWrite::Preserve = title {
+                stored.display_name.clone_from(&existing.value.display_name);
+            }
             existing.version
         }
         None => RecordVersion::ABSENT,
@@ -1031,7 +1041,14 @@ impl<'engine> StackGroup<'engine> {
             current.stack.updated_at_unix_ms = updated_at;
             current.stack.validated()?;
             let mut writes = WriteSet::new();
-            stage_stack_upsert(snapshot, &mut writes, &current.stack)?;
+            let mut overlay = BranchOwnerOverlay::new();
+            stage_stack_upsert_overlaid(
+                snapshot,
+                &mut writes,
+                &current.stack,
+                &mut overlay,
+                StackTitleWrite::Replace,
+            )?;
             Ok((writes, current))
         })
     }
@@ -1094,11 +1111,23 @@ impl<'engine> StackGroup<'engine> {
                 }
             }
             for write in &application.imported {
-                stage_stack_upsert_overlaid(snapshot, &mut writes, &write.stack, &mut overlay)?;
+                stage_stack_upsert_overlaid(
+                    snapshot,
+                    &mut writes,
+                    &write.stack,
+                    &mut overlay,
+                    StackTitleWrite::Preserve,
+                )?;
                 stage_import(&mut writes, &write.stack.id, Some(&write.import))?;
             }
             for record in &application.rewritten {
-                stage_stack_upsert_overlaid(snapshot, &mut writes, record, &mut overlay)?;
+                stage_stack_upsert_overlaid(
+                    snapshot,
+                    &mut writes,
+                    record,
+                    &mut overlay,
+                    StackTitleWrite::Preserve,
+                )?;
                 if !matches!(record.provenance, StackProvenanceRecord::Imported) {
                     stage_import(&mut writes, &record.id, None)?;
                 }

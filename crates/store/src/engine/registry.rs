@@ -76,6 +76,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
     keyspaces
 }
 
+pub(super) const ENGINE_RESERVED: &[KeyspacePrefix] =
+    &[COMMIT_COUNTER.prefix(), FORMAT_VERSION.prefix()];
+
 pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     COMMIT_COUNTER.prefix(),
     FORMAT_VERSION.prefix(),

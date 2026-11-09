@@ -466,6 +466,7 @@ define_error_codes! {
     Error::StoreBusy { .. } => "store_busy", Busy,
     Error::StoreWriteConflict { .. } => "store_write_conflict", Conflict,
     Error::StoreNetworkFilesystem { .. } => "store_network_filesystem", Refused,
+    Error::StoreReservedKeyspace { .. } => "store_reserved_keyspace", Refused,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,
     Error::Migration { .. } => "migration", Internal,
     Error::PeerDatabaseNewer { .. } | Error::DaemonDatabaseNewer { .. } => "peer_database_newer", Refused,

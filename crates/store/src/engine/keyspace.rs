@@ -9,7 +9,8 @@ use crate::error::{store_err, store_failure};
 const TEXT_ESCAPE: u8 = 0x00;
 const TEXT_ESCAPED_ZERO: u8 = 0xFF;
 const TEXT_TERMINATOR: [u8; 2] = [0x00, 0x01];
-const RECORD_VERSION_BYTES: usize = size_of::<u64>();
+pub(super) const RECORD_VERSION_BYTES: usize = size_of::<u64>();
+pub const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub enum DurabilityClass {

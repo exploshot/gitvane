@@ -27,7 +27,8 @@ use shared_types::provider::ProviderAccountListing;
 
 pub const PREVIEW_COMMAND: &str = "preview_stack_submission";
 pub const CONFIRM_COMMAND: &str = "confirm_stack_submission";
-pub const STACK_NOT_FOUND: &str = "stack is not present in the local store";
+pub const STACK_NOT_FOUND: &str =
+    "stack is not present in the local store; it may predate the storage-engine migration (S5)";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const PREFERRED_REMOTE: &str = "origin";

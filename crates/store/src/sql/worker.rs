@@ -31,6 +31,8 @@ use crate::durable_engine::DurableEngine;
 use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
 #[cfg(feature = "test-support")]
 use crate::engine::{WORKSPACE_SESSION, WriteSet};
+use crate::error::store_failure;
+use crate::legacy_state_notice::{self, LegacyStateDiscarded};
 use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
@@ -582,6 +584,9 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
 }
 
+const LEGACY_STATE_OPERATION: &str = "take_legacy_state_notice";
+const PROFILE_DIRECTORY_MISSING: &str = "engine path has no profile directory";
+
 impl SqlStore {
     pub(crate) fn durable(&self) -> &DurableEngine {
         &self.durable
@@ -589,6 +594,13 @@ impl SqlStore {
 
     pub(crate) fn durable_handle(&self) -> Arc<DurableEngine> {
         Arc::clone(&self.durable)
+    }
+
+    pub fn take_legacy_state_notice(&self) -> Result<Option<LegacyStateDiscarded>> {
+        let profile_directory = self.path.parent().ok_or_else(|| {
+            store_failure(LEGACY_STATE_OPERATION, SQL_DATABASE_SUBJECT, PROFILE_DIRECTORY_MISSING)
+        })?;
+        legacy_state_notice::take_legacy_state_notice(&self.durable, profile_directory)
     }
 
     #[cfg(all(unix, feature = "test-support"))]

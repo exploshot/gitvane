@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod data_dir;
+pub mod legacy_state;
 mod live_client;
 pub mod mcp;
 pub mod oauth_session;

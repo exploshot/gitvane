@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
-use gitvane_gpui::copy::WINDOW_BOUNDS_RESTORE_FAILED;
+use gitvane_gpui::copy::{
+    LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
+};
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
-use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
@@ -66,6 +68,7 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
     };
+    let legacy_state_notice = store.take_legacy_state_notice();
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
@@ -145,6 +148,21 @@ fn main() {
                 messages.update(cx, |messages, cx| {
                     messages.push(WINDOW_BOUNDS_RESTORE_FAILED, detail, cx)
                 });
+            }
+            match legacy_state_notice {
+                Ok(Some(notice)) => messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Warning,
+                        LEGACY_STATE_DISCARDED,
+                        Some(notice.summary()),
+                        None,
+                        cx,
+                    )
+                }),
+                Ok(None) => {}
+                Err(error) => messages.update(cx, |messages, cx| {
+                    messages.push(LEGACY_STATE_NOTICE_FAILED, Some(error.to_string()), cx)
+                }),
             }
             if let Some(failure) = remote.resource_dir_failure() {
                 let detail = failure.to_owned();

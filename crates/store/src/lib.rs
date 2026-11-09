@@ -74,6 +74,7 @@ mod gitlab_review_lock;
 mod history_size_cache;
 mod job_sequence_ledger;
 pub mod lease_ledger;
+mod legacy_state_notice;
 mod local_pull_request_projection;
 mod local_task_launch_profile;
 mod mcp_approvals;
@@ -87,6 +88,10 @@ mod repository_settings;
 mod review_marks;
 mod stack_resolution;
 pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
+pub use legacy_state_notice::{
+    DISCARDED_RECORD_FAMILIES, DiscardedRecordFamily, LEGACY_STATE_FILE_NAME, LegacyStateDiscarded,
+    legacy_state_present,
+};
 pub use local_pull_request_projection::{
     StoredLocalPullRequestProjection, StoredLocalPullRequestState,
     delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,

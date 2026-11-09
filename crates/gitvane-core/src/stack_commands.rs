@@ -28,6 +28,7 @@ pub async fn mark_dropped_entity_change_reviewed_impl(
 
 use crate::stack_import_binding::{ImportProviderObservations, bind_import_hints};
 use crate::stack_journal::{SqlStackOperationJournal, block_on};
+use crate::stack_submission::STACK_NOT_FOUND;
 
 pub type StackImportPlan = git_engine::StackImportPlan;
 pub(crate) const STACK_IMPORT_MAX_PULL_REQUESTS: usize =
@@ -184,7 +185,6 @@ const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
 
 const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
 const REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND: &str = "refresh_stack_restore_checkouts";
-const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const STACK_RECORD_VANISHED: &str = "stack record vanished between list and import lookup";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";

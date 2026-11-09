@@ -53,6 +53,8 @@ mod issue_tracker;
 mod job_sequence_ledger;
 #[path = "../lease_ledger.rs"]
 mod lease_ledger;
+#[path = "../legacy_state_notice.rs"]
+mod legacy_state_notice;
 #[path = "../mcp_approvals.rs"]
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]

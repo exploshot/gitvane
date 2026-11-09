@@ -511,7 +511,7 @@ async fn installed_guest_image_after_startup_admits_a_run() {
         .expect("input"),
     )
     .expect("request");
-    let submission = fixture.services.submit_external(request).await.expect("submitted run");
+    let submission = fixture.services.admit_queued_for_test(request).await.expect("admitted run");
     assert_eq!(submission.run_id, run_id);
     assert_ne!(submission.state, shared_types::agent_runtime::RunState::Failed);
     let admitted = fixture.store.get_agent_run(run_id).await.expect("admitted run");

@@ -1,0 +1,374 @@
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use gpui::{Image, ImageFormat, SharedString};
+use shared_errors::{Error, Result};
+use shared_types::{
+    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, ImageBlobRead,
+};
+
+use crate::copy;
+use crate::model::LoadGate;
+use crate::theme;
+
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DiffLayout {
+    #[default]
+    Unified,
+    Split,
+}
+
+impl DiffLayout {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Unified => copy::DIFF_LAYOUT_UNIFIED,
+            Self::Split => copy::DIFF_LAYOUT_SPLIT,
+        }
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::Unified => Self::Split,
+            Self::Split => Self::Unified,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffStatus {
+    Idle,
+    Loading,
+    Failed,
+    Ready,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHeader {
+    pub title: SharedString,
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLineView {
+    pub old_lineno: Option<u32>,
+    pub new_lineno: Option<u32>,
+    pub origin: DiffLineOrigin,
+    pub text: SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffRow {
+    File(FileHeader),
+    Hunk { file: usize, hunk: usize, header: SharedString },
+    Unified(DiffLineView),
+    Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
+    Binary,
+    ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffEffect {
+    Stale,
+    Applied,
+    Failed(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageNotice {
+    Loading,
+    TooLarge,
+    Unsupported,
+    Unavailable,
+}
+
+impl ImageNotice {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::Loading => copy::IMAGE_LOADING,
+            Self::TooLarge => copy::IMAGE_TOO_LARGE,
+            Self::Unsupported => copy::IMAGE_UNSUPPORTED,
+            Self::Unavailable => copy::IMAGE_UNAVAILABLE,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum ImagePreview {
+    Ready(Arc<Image>),
+    Notice(ImageNotice),
+}
+
+fn image_format(mime: &str) -> Option<ImageFormat> {
+    match mime {
+        "image/png" => Some(ImageFormat::Png),
+        "image/jpeg" => Some(ImageFormat::Jpeg),
+        "image/gif" => Some(ImageFormat::Gif),
+        "image/webp" => Some(ImageFormat::Webp),
+        "image/bmp" => Some(ImageFormat::Bmp),
+        "image/x-icon" => Some(ImageFormat::Ico),
+        "image/svg+xml" => Some(ImageFormat::Svg),
+        _ => None,
+    }
+}
+
+pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
+    match read {
+        ImageBlobRead::Ready { mime_type, bytes, .. } => match image_format(&mime_type) {
+            Some(format) => ImagePreview::Ready(Arc::new(Image::from_bytes(format, bytes))),
+            None => ImagePreview::Notice(ImageNotice::Unsupported),
+        },
+        ImageBlobRead::TooLarge { .. } => ImagePreview::Notice(ImageNotice::TooLarge),
+        ImageBlobRead::Unsupported { .. } => ImagePreview::Notice(ImageNotice::Unsupported),
+        ImageBlobRead::Unavailable => ImagePreview::Notice(ImageNotice::Unavailable),
+    }
+}
+
+fn status_label(status: DiffFileStatus) -> &'static str {
+    match status {
+        DiffFileStatus::Added => copy::STATUS_ADDED,
+        DiffFileStatus::Modified => copy::STATUS_MODIFIED,
+        DiffFileStatus::Deleted => copy::STATUS_DELETED,
+        DiffFileStatus::Renamed => copy::STATUS_RENAMED,
+        DiffFileStatus::Copied => copy::STATUS_COPIED,
+    }
+}
+
+fn file_title(file: &DiffFile) -> String {
+    match (&file.old_path, &file.new_path) {
+        (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::RENAME_ARROW),
+        (_, Some(path)) | (Some(path), None) => path.clone(),
+        (None, None) => String::new(),
+    }
+}
+
+fn line_text(line: &DiffLine) -> &str {
+    line.content.trim_end_matches(['\r', '\n'])
+}
+
+fn is_image_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
+    })
+}
+
+fn previewable(file: &DiffFile) -> bool {
+    file.binary
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+}
+
+fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
+    blob.as_ref()?.oid.as_ref()
+}
+
+fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
+    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
+}
+
+fn line_view(line: &DiffLine) -> DiffLineView {
+    DiffLineView {
+        old_lineno: line.old_lineno,
+        new_lineno: line.new_lineno,
+        origin: line.origin,
+        text: SharedString::from(line_text(line).to_owned()),
+    }
+}
+
+fn flush_pairs(
+    rows: &mut Vec<DiffRow>,
+    removed: &mut Vec<DiffLineView>,
+    added: &mut Vec<DiffLineView>,
+) {
+    for slot in 0..removed.len().max(added.len()) {
+        rows.push(DiffRow::Split {
+            old: removed.get(slot).cloned(),
+            new: added.get(slot).cloned(),
+        });
+    }
+    removed.clear();
+    added.clear();
+}
+
+fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk) {
+    let mut removed = Vec::new();
+    let mut added = Vec::new();
+    for entry in &body.lines {
+        let view = line_view(entry);
+        match entry.origin {
+            DiffLineOrigin::Context => {
+                flush_pairs(rows, &mut removed, &mut added);
+                rows.push(DiffRow::Split { old: Some(view.clone()), new: Some(view) });
+            }
+            DiffLineOrigin::Deletion => removed.push(view),
+            DiffLineOrigin::Addition => added.push(view),
+        }
+    }
+    flush_pairs(rows, &mut removed, &mut added);
+}
+
+pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
+    let mut rows = Vec::new();
+    for (file, entry) in files.iter().enumerate() {
+        rows.push(DiffRow::File(FileHeader {
+            title: SharedString::from(file_title(entry)),
+            status: status_label(entry.status),
+        }));
+        if previewable(entry) && blob_oids(entry).next().is_some() {
+            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+                slice,
+                before: blob_oid(&entry.old_blob).cloned(),
+                after: blob_oid(&entry.new_blob).cloned(),
+            }));
+        } else if entry.binary {
+            rows.push(DiffRow::Binary);
+        }
+        for (hunk, body) in entry.hunks.iter().enumerate() {
+            rows.push(DiffRow::Hunk {
+                file,
+                hunk,
+                header: SharedString::from(body.header.trim_end().to_owned()),
+            });
+            match layout {
+                DiffLayout::Unified => {
+                    rows.extend(body.lines.iter().map(|line| DiffRow::Unified(line_view(line))))
+                }
+                DiffLayout::Split => push_split(&mut rows, body),
+            }
+        }
+    }
+    rows
+}
+
+pub struct DiffModel {
+    gate: LoadGate,
+    layout: DiffLayout,
+    status: DiffStatus,
+    files: Vec<DiffFile>,
+    rows: Vec<DiffRow>,
+    images: HashMap<String, ImagePreview>,
+    subject: Option<String>,
+}
+
+impl Default for DiffModel {
+    fn default() -> Self {
+        Self {
+            gate: LoadGate::default(),
+            layout: DiffLayout::default(),
+            status: DiffStatus::Idle,
+            files: Vec::new(),
+            rows: Vec::new(),
+            images: HashMap::new(),
+            subject: None,
+        }
+    }
+}
+
+impl DiffModel {
+    pub fn begin(&mut self, subject: &str) -> u64 {
+        self.status = DiffStatus::Loading;
+        self.subject = Some(subject.to_owned());
+        self.files.clear();
+        self.rows.clear();
+        self.images.clear();
+        self.gate.begin()
+    }
+
+    pub fn apply(&mut self, generation: u64, outcome: Result<Vec<DiffFile>>) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        match outcome {
+            Ok(files) => {
+                self.images = files
+                    .iter()
+                    .flat_map(blob_oids)
+                    .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
+                    .collect();
+                self.rows = flatten(&files, self.layout);
+                self.files = files;
+                self.status = DiffStatus::Ready;
+                DiffEffect::Applied
+            }
+            Err(error) => {
+                self.status = DiffStatus::Failed;
+                DiffEffect::Failed(error.to_string())
+            }
+        }
+    }
+
+    pub fn apply_image(
+        &mut self,
+        generation: u64,
+        oid: &str,
+        outcome: Result<ImageBlobRead>,
+    ) -> DiffEffect {
+        if !self.gate.admits(generation) {
+            return DiffEffect::Stale;
+        }
+        match outcome {
+            Ok(read) => {
+                self.images.insert(oid.to_owned(), image_preview(read));
+                DiffEffect::Applied
+            }
+            Err(error) => {
+                self.images.insert(oid.to_owned(), ImagePreview::Notice(ImageNotice::Unavailable));
+                DiffEffect::Failed(error.to_string())
+            }
+        }
+    }
+
+    pub fn pending_images(&self) -> Vec<String> {
+        self.images.keys().cloned().collect()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn layout(&self) -> DiffLayout {
+        self.layout
+    }
+
+    pub fn set_layout(&mut self, layout: DiffLayout) {
+        self.layout = layout;
+        self.rows = flatten(&self.files, layout);
+    }
+
+    pub fn status(&self) -> DiffStatus {
+        self.status
+    }
+
+    pub fn subject(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    pub fn file_count(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn visible(&self, window: Range<usize>) -> &[DiffRow] {
+        let end = window.end.min(self.rows.len());
+        let start = window.start.min(end);
+        &self.rows[start..end]
+    }
+
+    pub fn reject(&mut self, subject: &str, error: &Error) -> DiffEffect {
+        self.begin(subject);
+        self.status = DiffStatus::Failed;
+        DiffEffect::Failed(error.to_string())
+    }
+
+    pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {
+        self.images.get(oid?)
+    }
+}

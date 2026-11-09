@@ -1,5 +1,6 @@
 mod badge;
 mod button;
+mod diff_line;
 mod icon;
 mod label;
 mod lane_canvas;
@@ -17,6 +18,7 @@ mod virtual_list;
 
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
+pub use diff_line::diff_line;
 pub use icon::{IconAssets, IconName, icon};
 pub use label::{heading, muted_text, section_title};
 pub use lane_canvas::lane_canvas;

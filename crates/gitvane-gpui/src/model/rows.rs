@@ -75,7 +75,7 @@ pub(crate) fn unavailable_copy(reason: &UnavailableReason) -> &'static str {
         UnavailableReason::RemoteSessionExpired => copy::REMOTE_SESSION_EXPIRED,
         UnavailableReason::RemoteHostUnreachable => copy::REMOTE_HOST_UNREACHABLE,
         UnavailableReason::AccessNeeded => copy::ACCESS_NEEDED,
-        UnavailableReason::RestoreFailed(_) => copy::RESTORE_FAILED,
+        UnavailableReason::RestoreFailed(_) => copy::ACCESS_RESTORE_FAILED,
         UnavailableReason::RestoreTimedOut => copy::RESTORE_TIMED_OUT,
         UnavailableReason::AccessUnavailable(_) => copy::ACCESS_UNAVAILABLE,
         UnavailableReason::StatusUnavailable(_) => copy::STATUS_UNAVAILABLE,

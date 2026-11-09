@@ -24,7 +24,7 @@ pub const INVALID_REPOSITORY: &str = "This folder is no longer a Git repository.
 pub const PERMISSION_DENIED: &str = "GitVane cannot read this folder.";
 pub const IDENTITY_CHANGED: &str = "This folder now holds a different repository.";
 pub const ACCESS_NEEDED: &str = "Access not granted. Reopen this repository to continue.";
-pub const RESTORE_FAILED: &str =
+pub const ACCESS_RESTORE_FAILED: &str =
     "Access could not be restored. Reopen this repository to continue.";
 pub const RESTORE_TIMED_OUT: &str =
     "Restoring access timed out. Reopen this repository to continue.";

@@ -2192,7 +2192,7 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Multip
             provider_kind: store::StoredProviderKind::GitHub,
             deployment: store::StoredDeployment::Cloud,
             host: store::ProviderHost::parse("github.com").expect("provider host"),
-            origin: "https://api.github.com".to_owned(),
+            origin: "https://github.com:443".to_owned(),
             remote_account_id: "recovery-account".to_owned(),
             credential_reference: store::CredentialReference::parse("keychain:recovery-fixture")
                 .expect("fixture reference"),

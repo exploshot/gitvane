@@ -13,7 +13,7 @@ use crate::engine::{
     MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
-use crate::sql::worker::{SqlStore, payload_bytes_of};
+use crate::sql::{SqlStore, payload_bytes_of};
 
 const MATCH_OPERATION: &str = "mcp_tool_approval_match";
 const LIST_OPERATION: &str = "mcp_server_activation_list";

@@ -31,7 +31,9 @@ use tokio::sync::{oneshot, watch};
 
 use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
-use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey, WORKSPACE_SESSION, WriteSet};
+use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey};
+#[cfg(feature = "test-support")]
+use crate::engine::{WORKSPACE_SESSION, WriteSet};
 use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,

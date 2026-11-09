@@ -1,10 +1,7 @@
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
-use store::engine::{
-    RecordKey,
-    StackGroup, TRACKER_BINDINGS,
-};
+use store::engine::{RecordKey, StackGroup, TRACKER_BINDINGS};
 
 use store::{
     DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,

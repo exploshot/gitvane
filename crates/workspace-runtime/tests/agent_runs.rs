@@ -23,7 +23,7 @@ use agents::{
     apply_run_transition,
 };
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Binary, Text};
+use diesel::sql_types::{BigInt, Text};
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,
     AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,

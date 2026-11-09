@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 
-use agents::microvm::task_protocol::{GuestTaskProtocol, write_request};
+use agents::microvm::task_protocol::{GuestTaskProtocol, MIN_GUEST_OUTPUT_UPDATES, write_request};
 use agents::{
     AdvisoryPublicationStep, ContainedFuture, ContainedWorkerBackend, ContainedWorkerSession,
     GuestTask, LeaseClock, LeaseService, LeaseStatus, SystemLeaseClock, WorkerProcessLimits,
@@ -2487,10 +2487,11 @@ async fn launch_under_another_sessions_grant_is_refused_before_spawn() -> TestRe
 const DRAINED_READY_FRAME: usize = 1;
 const GUEST_PROTOCOL_RESERVED_UPDATES: usize = 2;
 const PENDING_FRAME_IN_FLIGHT: usize = 1;
-const OUTPUT_UPDATES: usize = MAX_PENDING_WORKER_FRAMES
+const STREAM_EVENT_BUDGET: usize = MAX_PENDING_WORKER_FRAMES
     + DRAINED_READY_FRAME
     + GUEST_PROTOCOL_RESERVED_UPDATES
     + PENDING_FRAME_IN_FLIGHT;
+const OUTPUT_UPDATES: usize = MIN_GUEST_OUTPUT_UPDATES;
 const GUEST_LEASE_CAPACITY: usize = 2;
 const GRANT_COUNT: usize = 2;
 const PROTOCOL_LIMIT: usize = 4096;
@@ -2818,7 +2819,7 @@ impl ContainedWorkerSession for TestSession {
                 if !self.stream {
                     std::future::pending().await
                 }
-                if self.sequence >= (OUTPUT_UPDATES - GUEST_PROTOCOL_RESERVED_UPDATES) as u64 {
+                if self.sequence >= (STREAM_EVENT_BUDGET - GUEST_PROTOCOL_RESERVED_UPDATES) as u64 {
                     std::future::pending().await
                 }
                 self.sequence += 1;

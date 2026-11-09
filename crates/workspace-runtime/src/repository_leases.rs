@@ -164,6 +164,7 @@ pub enum RepositoryLeaseTestPhase {
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
     RepositoryLockAcquired,
+    AfterRunLeaseCheck,
     BeforeRotationRegularCheck,
     BeforeRotationFileId,
     BeforeRotationControlId,
@@ -666,11 +667,16 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
         }
     }
 }
-impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
-    type Permit = RepositoryLocalLeasePermit;
-    fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
+impl RepositoryLocalLeaseBackend {
+    pub(crate) fn try_acquire_with_barrier(
+        &self,
+        request: RepositoryLeaseAcquire,
+        barrier: &RepositoryLeaseAcquisitionBarrier,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
         self.check_request(&request)?;
-        let _arbiter = arbiter(self)?;
+        if barrier.common != self.common || barrier.directory_id != self.directory_id {
+            return Err(LeaseError::AuthorityRefused);
+        }
         let coordination = coordinate_checkout(self, self.run_worktree)?;
         let coordination_guard = if self.run_worktree {
             let mut checkout = self.copy();
@@ -756,6 +762,13 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             Err(error) => return Err(io(error)),
         }
         self.acquire_held(request, lock, state, coordination_guard)
+    }
+}
+impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
+    type Permit = RepositoryLocalLeasePermit;
+    fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit> {
+        let barrier = self.acquisition_barrier()?;
+        self.try_acquire_with_barrier(request, &barrier)
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
         self.validate()?;

@@ -19,7 +19,7 @@ async fn busy_store_recovers_daemon_run_host_through_remote_requests() {
     let initial_store = store::open_app_sql_store(&data).expect("initial store");
     initial_store.close().await.expect("close initial store");
     drop(initial_store);
-    let engine_path = store::durable_engine_path(&store::sql_database_path(&data));
+    let engine_path = store::durable_engine_path(&data);
     assert!(engine_path.is_file());
     let holder = Database::builder()
         .set_concurrency_mode(ConcurrencyMode::ExclusiveWriter)

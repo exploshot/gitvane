@@ -59,17 +59,8 @@ pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_valid
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
 pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
 pub const STACK_TABLE: &str = "stack";
-pub const STACK_REVISION_TABLE: &str = "stack_revision";
-pub const STACK_NODE_TABLE: &str = "stack_node";
-pub const STACK_EDGE_TABLE: &str = "stack_edge";
-pub const STACK_FROZEN_BRANCH_TABLE: &str = "stack_frozen_branch";
-pub const STACK_PROVIDER_BINDING_TABLE: &str = "stack_provider_binding";
-pub const STACK_IMPORT_TABLE: &str = "stack_import";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
-pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
-pub const STACK_OPERATION_RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
 pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
-pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
 pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
 pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
 pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
@@ -89,7 +80,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 87] = [
+pub const SQL_TABLE_NAMES: [&str; 75] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -120,7 +111,6 @@ pub const SQL_TABLE_NAMES: [&str; 87] = [
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,
     RECENT_REPOSITORY_IMPORT_TABLE,
-    DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
@@ -164,17 +154,6 @@ pub const SQL_TABLE_NAMES: [&str; 87] = [
     CONDITIONAL_REQUEST_VALIDATOR_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE,
     PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
-    STACK_TABLE,
-    STACK_REVISION_TABLE,
-    STACK_NODE_TABLE,
-    STACK_EDGE_TABLE,
-    STACK_FROZEN_BRANCH_TABLE,
-    STACK_PROVIDER_BINDING_TABLE,
-    STACK_IMPORT_TABLE,
-    STACK_OPERATION_TABLE,
-    STACK_OPERATION_STEP_TABLE,
-    STACK_OPERATION_RESTORE_EDGE_TABLE,
-    STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
     ADVISORY_CORPUS_POINTER_TABLE,
     DEPENDENCY_ANALYSIS_PROVENANCE_TABLE,
 ];

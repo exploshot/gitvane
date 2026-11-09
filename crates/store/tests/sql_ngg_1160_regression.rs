@@ -1,9 +1,9 @@
 use shared_types::{ViewerTeam, ViewerTeams};
-use store::StackRecord;
+use store::{StackGroup, StackRecord};
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, open_in, provider_account, scratch, seeded_id, stack,
-    stack_edge, stack_node,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, open_in, open_stack_engine, provider_account,
+    scratch, seeded_id, stack, stack_edge, stack_node,
 };
 
 const NEWER_REFRESH_OFFSET: i64 = 2;
@@ -62,23 +62,23 @@ fn older_provider_team_refresh_cannot_replace_newer_membership() {
 #[test]
 fn duplicate_stack_creation_preserves_the_first_stack() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let engine = open_stack_engine(directory.path());
+    let group = StackGroup::new(&engine);
     let initial: StackRecord = stack(
         STACK_ID,
         REPOSITORY_IDENTITY,
         vec![stack_node("feature", "01")],
         vec![stack_edge("feature", "main", true)],
     );
-    assert!(store::create_stack(&mut connection, &initial, None).expect("stack created"));
+    assert!(group.create_stack(&initial, None).expect("stack created"));
 
     let mut duplicate = initial.clone();
     duplicate.nodes[0] = stack_node("feature", "02");
     duplicate.updated_at_unix_ms += DUPLICATE_STACK_UPDATE_OFFSET;
-    assert!(
-        !store::create_stack(&mut connection, &duplicate, None).expect("duplicate stack rejected")
-    );
+    assert!(!group.create_stack(&duplicate, None).expect("duplicate stack rejected"));
 
-    let persisted = store::load_stack(&mut connection, STACK_ID, REPOSITORY_IDENTITY)
+    let persisted = group
+        .load_stack(STACK_ID, REPOSITORY_IDENTITY)
         .expect("stack loaded")
         .expect("stack exists");
     assert_eq!(persisted, initial);

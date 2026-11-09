@@ -45,9 +45,7 @@ mod records;
 mod repositories;
 pub mod schema;
 mod sqlite_catalog;
-pub mod stack;
 pub(crate) mod stack_group;
-pub mod stack_operation;
 pub use stack_group::StackGroup;
 mod stack_records;
 mod store;
@@ -166,7 +164,7 @@ pub use records::{
     validate_text_field,
 };
 pub use repositories::pr_query::{
-    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
+    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository, StackBranchIndex,
 };
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
@@ -179,31 +177,14 @@ pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
-pub use stack::{
-    APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
-    REPLACE_STACK_IF_UNCHANGED_OPERATION, StackImportApplication, StackImportWrite,
-    WRITE_STACK_OPERATION, apply_stack_import, create_stack, delete_stack, import_stack,
-    list_stacks_for_repository, load_stack, load_stack_with_import, record_submission_binding,
-    rename_stack, replace_stack_if_unchanged, stack_revision, write_stack, write_stack_at_revision,
-};
-pub use stack_operation::{
-    APPEND_STACK_OPERATION_STEPS, BEGIN_STACK_OPERATION, COMPLETE_STACK_RESTACK,
-    LOAD_STACK_OPERATION_RESTORE_EDGES, PRUNE_STACK_OPERATION_RETENTION,
-    SET_STACK_OPERATION_STEP_STATE, STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX,
-    StackRestackCompletion, TRANSITION_STACK_OPERATION, append_stack_operation_steps,
-    begin_stack_operation, complete_stack_restack, find_stack_operation,
-    list_incomplete_stack_operations, list_recoverable_stack_operations,
-    load_stack_operation_restore_edges, prune_stack_operation_retention,
-    set_stack_operation_step_state, stack_operation_in_flight, transition_stack_operation_state,
-};
 pub use stack_records::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
-    SUBMISSION_STACK_STEP_ACTION_VERSION, StackEdgeRecord, StackImportRecord,
-    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
-    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
-    StackProviderBindingDetails, StackRecord, StackWithImport, StoredStackMergeBaseCollapse,
-    StoredStackPause, StoredStackPauseReason, StoredStackResolutionDetail, StoredStackStepAction,
-    StoredStackSyntheticAnchorVerdict,
+    STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX, SUBMISSION_STACK_STEP_ACTION_VERSION, StackEdgeRecord,
+    StackImportApplication, StackImportRecord, StackImportWrite, StackNativeChainOverrideRecord,
+    StackNodeRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackRestackCompletion,
+    StackWithImport, StoredStackMergeBaseCollapse, StoredStackPause, StoredStackPauseReason,
+    StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
 };
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_full_refresh,
@@ -253,10 +234,7 @@ pub use tables::{
     REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
     REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT,
-    SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, STACK_EDGE_TABLE, STACK_IMPORT_TABLE,
-    STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE, STACK_OPERATION_RESTORE_EDGE_TABLE,
-    STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
-    WORKTREE_TABLE,
+    SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, STACK_OPERATION_TABLE, STACK_TABLE, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,

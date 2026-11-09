@@ -370,26 +370,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    dropped_entity_change (id) {
-        id -> BigInt,
-        repository_identity -> Text,
-        stack_id -> Text,
-        operation_id -> Text,
-        branch_name -> Text,
-        entity_kind -> Text,
-        qualified_name -> Text,
-        file_path -> Text,
-        trunk_commit_oid -> Text,
-        resolved_commit_oid -> Text,
-        content_sha256 -> Text,
-        dropped_text -> Text,
-        state -> Text,
-        recorded_at_unix_ms -> BigInt,
-        reviewed_at_unix_ms -> Nullable<BigInt>,
-    }
-}
-
-diesel::table! {
     local_check_definitions (repository_identity, name) {
         repository_identity -> Text,
         name -> Text,
@@ -692,13 +672,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    stack_revision (repository_identity) {
-        repository_identity -> Text,
-        revision -> BigInt,
-    }
-}
-
-diesel::table! {
     pull_request_sync_state (provider_repository_id) {
         provider_repository_id -> Text,
         generation -> BigInt,
@@ -861,119 +834,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    stack (id) {
-        id -> Text,
-        repository_identity -> Text,
-        trunk_branch -> Text,
-        schema_version -> Integer,
-        provenance -> Text,
-        discovered_provider -> Nullable<Text>,
-        created_at -> BigInt,
-        updated_at -> BigInt,
-        display_name -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_edge (stack_id, child_branch, parent_branch) {
-        stack_id -> Text,
-        child_branch -> Text,
-        parent_branch -> Text,
-        fork_oid -> Text,
-        is_primary -> Bool,
-    }
-}
-
-diesel::table! {
-    stack_frozen_branch (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-    }
-}
-
-diesel::table! {
-    stack_import (stack_id) {
-        stack_id -> Text,
-        tool -> Text,
-        location -> Text,
-        detected_format -> Text,
-        detected_version -> Text,
-        imported_snapshot_digest -> Text,
-        imported_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    stack_native_chain_override (stack_id, fork_branch) {
-        stack_id -> Text,
-        fork_branch -> Text,
-        native_child_branch -> Text,
-    }
-}
-
-diesel::table! {
-    stack_node (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-        tip_oid -> Text,
-    }
-}
-
-diesel::table! {
-    stack_operation (id) {
-        id -> Text,
-        stack_id -> Text,
-        repository_identity -> Text,
-        kind -> Text,
-        state -> Text,
-        paused_json -> Nullable<Text>,
-        failure_detail -> Nullable<Text>,
-        created_at -> BigInt,
-        updated_at -> BigInt,
-        merge_base_collapse_json -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_operation_step (operation_id, ordinal) {
-        operation_id -> Text,
-        ordinal -> Integer,
-        branch_name -> Text,
-        action_json -> Text,
-        state -> Text,
-        resolution -> Nullable<Text>,
-        action_version -> Integer,
-        resolution_engine_version -> Nullable<BigInt>,
-        resolution_provenance -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    stack_operation_restore_edge (operation_id, child_branch, parent_branch) {
-        operation_id -> Text,
-        child_branch -> Text,
-        parent_branch -> Text,
-        fork_oid -> Text,
-        is_primary -> Bool,
-    }
-}
-
-diesel::table! {
-    stack_provider_binding (stack_id, branch_name) {
-        stack_id -> Text,
-        branch_name -> Text,
-        provider -> Text,
-        account_id -> Text,
-        remote_repository_id -> Text,
-        change_request_number -> BigInt,
-        last_seen_head_oid -> Text,
-        target_branch -> Text,
-        state -> Text,
-        source_repository_id -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
     worktree (id) {
         id -> Text,
         repository_id -> Text,
@@ -1013,10 +873,6 @@ diesel::joinable!(review_analysis_node_expansion -> review_analysis (review_anal
 diesel::joinable!(review_analysis_settings -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
-diesel::joinable!(stack_import -> stack (stack_id));
-diesel::joinable!(stack_node -> stack (stack_id));
-diesel::joinable!(stack_operation_restore_edge -> stack_operation (operation_id));
-diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 diesel::joinable!(agent_run_steps -> agent_runs (run_id));
 diesel::joinable!(agent_run_process_identity -> agent_runs (run_id));
@@ -1065,7 +921,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     microvm_residue,
     recent_repository,
     recent_repository_import,
-    dropped_entity_change,
     local_check_definitions,
     local_check_runs,
     advisory_corpus_pointer,
@@ -1089,7 +944,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_repository,
     pull_request,
     pull_request_cache_revision,
-    stack_revision,
     pull_request_review_comparison,
     pull_request_review_publication_state,
     pull_request_inbox_entry,
@@ -1110,15 +964,5 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_settings,
     saved_pr_view,
     saved_pr_view_preset_seed,
-    stack,
-    stack_edge,
-    stack_frozen_branch,
-    stack_import,
-    stack_native_chain_override,
-    stack_node,
-    stack_operation,
-    stack_operation_restore_edge,
-    stack_operation_step,
-    stack_provider_binding,
     worktree,
 );

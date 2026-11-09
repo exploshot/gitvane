@@ -146,6 +146,7 @@ fn matching_numbers(connection: &mut diesel::SqliteConnection, login: &str) -> V
     let mut numbers: Vec<i32> = store::list_pull_requests_matching_filter(
         connection,
         &PrQuery::ReviewRequested(login.to_string()),
+        &store::StackBranchIndex::new(),
     )
     .expect("review requested filter")
     .pull_requests

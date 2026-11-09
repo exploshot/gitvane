@@ -25,7 +25,7 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
 use crate::sql::repositories::pr_query::{
-    PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches,
+    PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
 };
 use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
@@ -994,16 +994,18 @@ pub fn list_pull_request_reviewers(
 pub fn list_pull_requests_matching_filter(
     connection: &mut SqliteConnection,
     filter: &PrQuery,
+    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatches> {
-    PrQueryRepository::list_matching_scoped(connection, None, filter)
+    PrQueryRepository::list_matching_scoped(connection, None, filter, stacks)
 }
 
 pub fn list_pull_requests_matching_filter_for_accounts(
     connection: &mut SqliteConnection,
     account_ids: &[RecordId],
     filter: &PrQuery,
+    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatches> {
-    PrQueryRepository::list_matching_scoped(connection, Some(account_ids), filter)
+    PrQueryRepository::list_matching_scoped(connection, Some(account_ids), filter, stacks)
 }
 
 pub fn find_pull_request(
@@ -1409,8 +1411,9 @@ pub fn count_pull_requests_matching_filter_for_accounts(
     connection: &mut SqliteConnection,
     account_ids: &[RecordId],
     filter: &PrQuery,
+    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatchCount> {
-    PrQueryRepository::count_matching_scoped(connection, Some(account_ids), filter)
+    PrQueryRepository::count_matching_scoped(connection, Some(account_ids), filter, stacks)
 }
 
 pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
@@ -1443,6 +1446,7 @@ pub fn list_pull_requests_matching_saved_view(
     connection: &mut SqliteConnection,
     scope: &RecordId,
     saved_view_id: &RecordId,
+    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatches> {
     let view =
         find_saved_pr_view_for_account(connection, scope, saved_view_id)?.ok_or_else(|| {
@@ -1454,6 +1458,7 @@ pub fn list_pull_requests_matching_saved_view(
         connection,
         Some(std::slice::from_ref(scope)),
         &view.filter,
+        stacks,
     )
 }
 

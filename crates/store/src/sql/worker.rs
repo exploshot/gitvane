@@ -47,7 +47,6 @@ use crate::sql::bus::{
 use crate::sql::conditional_validators;
 use crate::sql::connection::{SQL_READER_POOL_SIZE, checkpoint, establish, establish_reader};
 use crate::sql::database_identity::DatabaseWitness;
-use crate::sql::dropped_entity_change;
 use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
@@ -82,18 +81,18 @@ use crate::sql::records::{
     RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
     ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
-use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
+use crate::sql::repositories::pr_query::{
+    SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
+};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
 };
-use crate::sql::stack;
-use crate::sql::stack::StackImportApplication;
-use crate::sql::stack_operation;
-use crate::sql::stack_operation::StackRestackCompletion;
+use crate::sql::stack_group::StackGroup;
 use crate::sql::stack_records::{
-    StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
-    StackOperationStepRecord, StackRecord, StackWithImport,
+    StackEdgeRecord, StackImportApplication, StackImportRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackRecord, StackRestackCompletion,
+    StackWithImport,
 };
 use crate::sql::store;
 use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
@@ -768,6 +767,10 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     _wrap: fn(FlowExecutionFileLock) -> T,
 ) -> Result<T> {
     acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
+}
+
+fn stack_branch_index(durable: &DurableEngine) -> Result<StackBranchIndex> {
+    durable.with_engine(|engine| StackGroup::new(engine).branches_by_repository())
 }
 
 impl SqlStore {
@@ -1842,8 +1845,11 @@ impl SqlStore {
         &self,
         records: Vec<NewDroppedEntityChange>,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&records)?, move |connection| {
-            dropped_entity_change::insert(connection, &records)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&records)?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).insert_dropped_entity_changes(&records)
+            })
         })
         .await
     }
@@ -1853,8 +1859,12 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move |connection| {
-            dropped_entity_change::commit_operation(connection, &repository_identity, &operation_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .commit_dropped_entity_changes(&repository_identity, &operation_id)
+            })
         })
         .await
     }
@@ -1864,8 +1874,15 @@ impl SqlStore {
         repository_identity: String,
         operation_id: String,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move |connection| {
-            dropped_entity_change::delete_operation(connection, &repository_identity, &operation_id)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &operation_id))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).delete_pending_dropped_entity_changes(
+                    &repository_identity,
+                    &operation_id,
+                    None,
+                )
+            })
         })
         .await
     }
@@ -1876,15 +1893,17 @@ impl SqlStore {
         operation_id: String,
         branch_name: String,
     ) -> Result<()> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&repository_identity, &operation_id, &branch_name))?,
-            move |connection| {
-                dropped_entity_change::delete_branch(
-                    connection,
-                    &repository_identity,
-                    &operation_id,
-                    &branch_name,
-                )
+            move |_| {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).delete_pending_dropped_entity_changes(
+                        &repository_identity,
+                        &operation_id,
+                        Some(&branch_name),
+                    )
+                })
             },
         )
         .await
@@ -1895,8 +1914,11 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Vec<DroppedEntityChange>> {
-        self.read(move |connection| {
-            dropped_entity_change::list(connection, &repository_identity, &stack_id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_dropped_entity_changes(&repository_identity, &stack_id)
+            })
         })
         .await
     }
@@ -1908,14 +1930,16 @@ impl SqlStore {
         id: i64,
         reviewed_at_unix_ms: i64,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&(&repository_identity, &stack_id))?, move |connection| {
-            dropped_entity_change::mark_reviewed(
-                connection,
-                &repository_identity,
-                &stack_id,
-                id,
-                reviewed_at_unix_ms,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &stack_id))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).mark_dropped_entity_change_reviewed(
+                    &repository_identity,
+                    &stack_id,
+                    id,
+                    reviewed_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -2812,8 +2836,12 @@ impl SqlStore {
         &self,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
-        self.read(move |connection| store::list_pull_requests_matching_filter(connection, &filter))
-            .await
+        let durable = self.durable_handle();
+        self.read(move |connection| {
+            let stacks = stack_branch_index(&durable)?;
+            store::list_pull_requests_matching_filter(connection, &filter, &stacks)
+        })
+        .await
     }
 
     pub async fn list_pull_requests_matching_filter_for_accounts(
@@ -2821,11 +2849,14 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
+        let durable = self.durable_handle();
         self.read(move |connection| {
+            let stacks = stack_branch_index(&durable)?;
             store::list_pull_requests_matching_filter_for_accounts(
                 connection,
                 &account_ids,
                 &filter,
+                &stacks,
             )
         })
         .await
@@ -3129,11 +3160,14 @@ impl SqlStore {
         account_ids: Vec<RecordId>,
         filter: PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
+        let durable = self.durable_handle();
         self.read(move |connection| {
+            let stacks = stack_branch_index(&durable)?;
             store::count_pull_requests_matching_filter_for_accounts(
                 connection,
                 &account_ids,
                 &filter,
+                &stacks,
             )
         })
         .await
@@ -3171,8 +3205,15 @@ impl SqlStore {
         scope: RecordId,
         saved_view_id: RecordId,
     ) -> Result<SavedPrViewMatches> {
+        let durable = self.durable_handle();
         self.read(move |connection| {
-            store::list_pull_requests_matching_saved_view(connection, &scope, &saved_view_id)
+            let stacks = stack_branch_index(&durable)?;
+            store::list_pull_requests_matching_saved_view(
+                connection,
+                &scope,
+                &saved_view_id,
+                &stacks,
+            )
         })
         .await
     }
@@ -3496,13 +3537,16 @@ impl SqlStore {
         filter: PrInboxFilter,
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
+        let durable = self.durable_handle();
         self.read(move |connection| {
+            let stacks = stack_branch_index(&durable)?;
             pull_request_inbox::list_pull_request_inbox(
                 connection,
                 &provider_account_ids,
                 bucket,
                 &filter,
                 limit,
+                &stacks,
             )
         })
         .await
@@ -3647,8 +3691,9 @@ impl SqlStore {
     }
 
     pub async fn write_stack(&self, record: StackRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            stack::write_stack(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            durable.with_engine(|engine| StackGroup::new(engine).write_stack(&record))
         })
         .await
     }
@@ -3659,8 +3704,15 @@ impl SqlStore {
         import: Option<StackImportRecord>,
         expected_revision: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&record, &import))?, move |connection| {
-            stack::write_stack_at_revision(connection, &record, import.as_ref(), expected_revision)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&record, &import))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).write_stack_at_revision(
+                    &record,
+                    import.as_ref(),
+                    expected_revision,
+                )
+            })
         })
         .await
     }
@@ -3673,15 +3725,17 @@ impl SqlStore {
         binding: crate::sql::stack_records::StackProviderBindingDetails,
         updated_at: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&branch_name, &binding))?, move |connection| {
-            stack::record_submission_binding(
-                connection,
-                &operation_id,
-                &repository_identity,
-                &branch_name,
-                &binding,
-                updated_at,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&branch_name, &binding))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).record_submission_binding(
+                    &operation_id,
+                    &repository_identity,
+                    &branch_name,
+                    &binding,
+                    updated_at,
+                )
+            })
         })
         .await
     }
@@ -3691,8 +3745,11 @@ impl SqlStore {
         record: StackRecord,
         import: Option<StackImportRecord>,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&(&record, &import))?, move |connection| {
-            stack::create_stack(connection, &record, import.as_ref())
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&record, &import))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).create_stack(&record, import.as_ref())
+            })
         })
         .await
     }
@@ -3702,8 +3759,10 @@ impl SqlStore {
         stack_record: StackRecord,
         import: StackImportRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&stack_record, &import))?, move |connection| {
-            stack::import_stack(connection, &stack_record, &import)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&stack_record, &import))?, move |_| {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).import_stack(&stack_record, &import))
         })
         .await
     }
@@ -3713,8 +3772,11 @@ impl SqlStore {
         expected: StackWithImport,
         replacement: StackRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&(&expected, &replacement))?, move |connection| {
-            stack::replace_stack_if_unchanged(connection, &expected, &replacement)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected, &replacement))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).replace_stack_if_unchanged(&expected, &replacement)
+            })
         })
         .await
     }
@@ -3727,22 +3789,25 @@ impl SqlStore {
         display_name: String,
         updated_at: i64,
     ) -> Result<StackWithImport> {
-        self.write(payload_bytes_of(&(&expected_display_name, &display_name))?, move |connection| {
-            stack::rename_stack(
-                connection,
-                &stack_id,
-                &repository_identity,
-                expected_display_name.as_deref(),
-                &display_name,
-                updated_at,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&expected_display_name, &display_name))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).rename_stack(
+                    &stack_id,
+                    &repository_identity,
+                    expected_display_name.as_deref(),
+                    &display_name,
+                    updated_at,
+                )
+            })
         })
         .await
     }
 
     pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
-        self.write(payload_bytes_of(&application)?, move |connection| {
-            stack::apply_stack_import(connection, &application)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&application)?, move |_| {
+            durable.with_engine(|engine| StackGroup::new(engine).apply_stack_import(&application))
         })
         .await
     }
@@ -3752,7 +3817,12 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackRecord>> {
-        self.read(move |connection| stack::load_stack(connection, &id, &repository_identity)).await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).load_stack(&id, &repository_identity))
+        })
+        .await
     }
 
     pub async fn load_stack_with_import(
@@ -3760,8 +3830,11 @@ impl SqlStore {
         id: String,
         repository_identity: String,
     ) -> Result<Option<StackWithImport>> {
-        self.read(move |connection| {
-            stack::load_stack_with_import(connection, &id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).load_stack_with_import(&id, &repository_identity)
+            })
         })
         .await
     }
@@ -3770,26 +3843,38 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackRecord>> {
-        self.read(move |connection| {
-            stack::list_stacks_for_repository(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_stacks_for_repository(&repository_identity)
+            })
         })
         .await
     }
 
     pub async fn stack_revision(&self, repository_identity: String) -> Result<i64> {
-        self.read(move |connection| stack::stack_revision(connection, &repository_identity)).await
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).stack_revision(&repository_identity))
+        })
+        .await
     }
 
     pub async fn delete_stack(&self, id: String, repository_identity: String) -> Result<bool> {
-        self.write(payload_bytes_of(&(&id, &repository_identity))?, move |connection| {
-            stack::delete_stack(connection, &id, &repository_identity)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&id, &repository_identity))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).delete_stack(&id, &repository_identity)
+            })
         })
         .await
     }
 
     pub async fn begin_stack_operation(&self, record: StackOperationRecord) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            stack_operation::begin_stack_operation(connection, &record)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&record)?, move |_| {
+            durable.with_engine(|engine| StackGroup::new(engine).begin_stack_operation(&record))
         })
         .await
     }
@@ -3798,8 +3883,10 @@ impl SqlStore {
         &self,
         completion: StackRestackCompletion,
     ) -> Result<StackOperationRecord> {
-        self.write(payload_bytes_of(&completion)?, move |connection| {
-            stack_operation::complete_stack_restack(connection, &completion)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&completion)?, move |_| {
+            durable
+                .with_engine(|engine| StackGroup::new(engine).complete_stack_restack(&completion))
         })
         .await
     }
@@ -3809,12 +3896,12 @@ impl SqlStore {
         operation_id: RecordId,
         repository_identity: String,
     ) -> Result<Vec<StackEdgeRecord>> {
-        self.read(move |connection| {
-            stack_operation::load_stack_operation_restore_edges(
-                connection,
-                &operation_id,
-                &repository_identity,
-            )
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .stack_operation_restore_edges(&operation_id, &repository_identity)
+            })
         })
         .await
     }
@@ -3826,14 +3913,16 @@ impl SqlStore {
         next_state: StackOperationStateRecord,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
-        self.write(payload_bytes_of(&(&repository_identity, &next_state))?, move |connection| {
-            stack_operation::transition_stack_operation_state(
-                connection,
-                &id,
-                &repository_identity,
-                &next_state,
-                updated_at_unix_ms,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&repository_identity, &next_state))?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).transition_stack_operation_state(
+                    &id,
+                    &repository_identity,
+                    &next_state,
+                    updated_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -3846,6 +3935,7 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(
                 &operation_id,
@@ -3854,15 +3944,16 @@ impl SqlStore {
                 &state,
                 &updated_at_unix_ms,
             ))?,
-            move |connection| {
-                stack_operation::set_stack_operation_step_state(
-                    connection,
-                    &operation_id,
-                    &repository_identity,
-                    ordinal,
-                    state,
-                    updated_at_unix_ms,
-                )
+            move |_| {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).set_stack_operation_step_state(
+                        &operation_id,
+                        &repository_identity,
+                        ordinal,
+                        state,
+                        updated_at_unix_ms,
+                    )
+                })
             },
         )
         .await
@@ -3876,6 +3967,7 @@ impl SqlStore {
         state: StoredStackStepState,
         updated_at_unix_ms: i64,
     ) -> Result<StackOperationRecord> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(
                 &operation_id,
@@ -3884,15 +3976,16 @@ impl SqlStore {
                 &state,
                 &updated_at_unix_ms,
             ))?,
-            move |connection| {
-                stack_operation::resolve_uncertain_submission_step(
-                    connection,
-                    &operation_id,
-                    &repository_identity,
-                    ordinal,
-                    state,
-                    updated_at_unix_ms,
-                )
+            move |_| {
+                durable.with_engine(|engine| {
+                    StackGroup::new(engine).resolve_uncertain_submission_step(
+                        &operation_id,
+                        &repository_identity,
+                        ordinal,
+                        state,
+                        updated_at_unix_ms,
+                    )
+                })
             },
         )
         .await
@@ -3905,14 +3998,16 @@ impl SqlStore {
         steps: Vec<StackOperationStepRecord>,
         updated_at_unix_ms: i64,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&steps)?, move |connection| {
-            stack_operation::append_stack_operation_steps(
-                connection,
-                &operation_id,
-                &repository_identity,
-                &steps,
-                updated_at_unix_ms,
-            )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&steps)?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).append_stack_operation_steps(
+                    &operation_id,
+                    &repository_identity,
+                    &steps,
+                    updated_at_unix_ms,
+                )
+            })
         })
         .await
     }
@@ -3922,8 +4017,11 @@ impl SqlStore {
         id: RecordId,
         repository_identity: String,
     ) -> Result<Option<StackOperationRecord>> {
-        self.read(move |connection| {
-            stack_operation::find_stack_operation(connection, &id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).find_stack_operation(&id, &repository_identity)
+            })
         })
         .await
     }
@@ -3932,8 +4030,11 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.read(move |connection| {
-            stack_operation::list_incomplete_stack_operations(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_incomplete_stack_operations(&repository_identity)
+            })
         })
         .await
     }
@@ -3943,8 +4044,11 @@ impl SqlStore {
         repository_identity: String,
         stack_id: String,
     ) -> Result<Option<String>> {
-        self.read(move |connection| {
-            stack_operation::stack_operation_in_flight(connection, &stack_id, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).stack_operation_in_flight(&stack_id, &repository_identity)
+            })
         })
         .await
     }
@@ -3953,8 +4057,11 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<Vec<StackOperationRecord>> {
-        self.read(move |connection| {
-            stack_operation::list_recoverable_stack_operations(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).list_recoverable_stack_operations(&repository_identity)
+            })
         })
         .await
     }
@@ -3964,12 +4071,12 @@ impl SqlStore {
         stack_id: String,
         repository_identity: String,
     ) -> Result<Vec<RecordId>> {
-        self.read(move |connection| {
-            stack_operation::list_stack_operation_ids_for_stack(
-                connection,
-                &stack_id,
-                &repository_identity,
-            )
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine)
+                    .list_stack_operation_ids_for_stack(&stack_id, &repository_identity)
+            })
         })
         .await
     }
@@ -3978,8 +4085,11 @@ impl SqlStore {
         &self,
         repository_identity: String,
     ) -> Result<usize> {
-        self.maintenance(payload_bytes_of(&repository_identity)?, move |connection| {
-            stack_operation::prune_stack_operation_retention(connection, &repository_identity)
+        let durable = self.durable_handle();
+        self.maintenance(payload_bytes_of(&repository_identity)?, move |_| {
+            durable.with_engine(|engine| {
+                StackGroup::new(engine).prune_stack_operation_retention(&repository_identity)
+            })
         })
         .await
     }

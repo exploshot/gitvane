@@ -19,7 +19,7 @@ use crate::sql::limits::{MAX_PR_INBOX_ACCOUNTS, MAX_PULL_REQUEST_PAGE_SIZE};
 use crate::sql::pull_request_cache::register_account_repository;
 use crate::sql::pull_request_sync::PullRequestObservation;
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, PullRequestRecord, validate_text_field};
-use crate::sql::repositories::pr_query::{FilterPredicate, translate};
+use crate::sql::repositories::pr_query::{FilterPredicate, StackBranchIndex, translate};
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::review_analysis;
@@ -304,6 +304,7 @@ pub fn list_pull_request_inbox(
     bucket: PullRequestInboxBucket,
     filter: &PrInboxFilter,
     limit: u32,
+    stacks: &StackBranchIndex,
 ) -> Result<PullRequestInboxListing> {
     if !(MIN_PR_INBOX_LIST_LIMIT..=PR_INBOX_LIST_LIMIT).contains(&limit) {
         return Err(Error::Validation { reason: format!("{LIMIT_OUT_OF_RANGE}: {limit}") });
@@ -339,7 +340,7 @@ pub fn list_pull_request_inbox(
         LIST_INBOX_OPERATION,
         PULL_REQUEST_INBOX_ENTRY_TABLE,
         connection.transaction::<PullRequestInboxListing, SqlTransactionError, _>(|conn| {
-            let listing = list_inbox(conn, &accounts, bucket, filter, limit)?;
+            let listing = list_inbox(conn, &accounts, bucket, filter, limit, stacks)?;
             Ok(listing)
         }),
     )
@@ -773,6 +774,7 @@ fn inbox_predicate(
     accounts: &[String],
     bucket: Option<PullRequestInboxBucket>,
     filter: &PrInboxFilter,
+    stacks: &StackBranchIndex,
 ) -> Result<FilterPredicate> {
     let buckets = match bucket {
         Some(bucket) => vec![bucket],
@@ -789,7 +791,7 @@ fn inbox_predicate(
         .and(repository_dsl::provider_account_id.eq_any(accounts.to_vec()))
         .and(pull_request_dsl::id.eq_any(members));
     match &filter.query {
-        Some(query) => Ok(Box::new(translate(query)?.and(scoped))),
+        Some(query) => Ok(Box::new(translate(query, stacks)?.and(scoped))),
         None => Ok(Box::new(scoped)),
     }
 }
@@ -813,8 +815,9 @@ fn count_bucket_identities(
     accounts: &[String],
     bucket: Option<PullRequestInboxBucket>,
     filter: &PrInboxFilter,
+    stacks: &StackBranchIndex,
 ) -> Result<u32> {
-    let predicate = inbox_predicate(accounts, bucket, filter)?;
+    let predicate = inbox_predicate(accounts, bucket, filter, stacks)?;
     let count: i64 = pull_request_dsl::pull_request
         .inner_join(repository_dsl::provider_repository)
         .filter(predicate)
@@ -846,11 +849,12 @@ fn list_inbox(
     bucket: PullRequestInboxBucket,
     filter: &PrInboxFilter,
     limit: u32,
+    stacks: &StackBranchIndex,
 ) -> Result<PullRequestInboxListing> {
     let page = usize::try_from(limit)
         .map_err(|_| Error::Validation { reason: LIMIT_UNREPRESENTABLE.to_string() })?;
     let account_identities = load_account_identities(conn, accounts)?;
-    let predicate = inbox_predicate(accounts, Some(bucket), filter)?;
+    let predicate = inbox_predicate(accounts, Some(bucket), filter, stacks)?;
     let mut matched: Vec<(DbPullRequest, RecordId, String, String)> =
         pull_request_dsl::pull_request
             .inner_join(repository_dsl::provider_repository)
@@ -910,15 +914,21 @@ fn list_inbox(
         });
     }
 
-    let authored_count =
-        count_bucket_identities(conn, accounts, Some(PullRequestInboxBucket::Authored), filter)?;
+    let authored_count = count_bucket_identities(
+        conn,
+        accounts,
+        Some(PullRequestInboxBucket::Authored),
+        filter,
+        stacks,
+    )?;
     let review_requested_count = count_bucket_identities(
         conn,
         accounts,
         Some(PullRequestInboxBucket::ReviewRequested),
         filter,
+        stacks,
     )?;
-    let all_count = count_bucket_identities(conn, accounts, None, filter)?;
+    let all_count = count_bucket_identities(conn, accounts, None, filter, stacks)?;
 
     let states: Vec<DbPullRequestInboxState> = state_dsl::pull_request_inbox_state
         .filter(state_dsl::provider_account_id.eq_any(accounts.to_vec()))

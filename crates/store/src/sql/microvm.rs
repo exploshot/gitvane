@@ -184,6 +184,18 @@ fn session_key(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
 
+pub(crate) fn stage_session_insert(
+    writes: &mut WriteSet,
+    row: &StoredMicroVmSession,
+) -> Result<()> {
+    writes.put_if(&MICROVM_SESSIONS, &session_key(&row.session_id), RecordVersion::ABSENT, row)?;
+    writes.put(
+        &MICROVM_SESSIONS_BY_RUN,
+        &RecordKey::new().text(&row.run_id).text(&row.session_id),
+        &row.session_id,
+    )
+}
+
 fn residue_prefix(id: &str) -> RecordKey {
     RecordKey::new().text(id)
 }
@@ -288,12 +300,7 @@ impl SqlStore {
                     ));
                 }
                 let mut writes = WriteSet::new();
-                writes.put_if(&MICROVM_SESSIONS, &key, RecordVersion::ABSENT, &row)?;
-                writes.put(
-                    &MICROVM_SESSIONS_BY_RUN,
-                    &RecordKey::new().text(&row.run_id).text(&row.session_id),
-                    &row.session_id,
-                )?;
+                stage_session_insert(&mut writes, &row)?;
                 if let Some(attachment) = &record.user_layer {
                     writes.put(
                         &AGENT_RUN_USER_LAYERS,

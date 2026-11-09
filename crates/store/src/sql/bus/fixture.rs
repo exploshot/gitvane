@@ -11,6 +11,7 @@ use super::{
 };
 
 const FIXTURE_CHUNK: usize = 40;
+const BINDING_FIXTURE_CHUNK: usize = 1_000;
 const NOTE_THREAD_KIND: &str = "note";
 const FIXTURE_RUN_GROUP: &str = "group";
 const FIXTURE_REPOSITORY: &str = "repo";
@@ -21,9 +22,13 @@ const FIXTURE_DISPOSITION: &str = "active";
 const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{
     StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
-    StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+    StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread, StoredMicroVmSession,
+    StoredModelPoolBinding,
 };
 use crate::durable_engine::DurableEngine;
+use crate::engine::MODEL_POOL_BINDINGS;
+use crate::sql::microvm::stage_session_insert;
+use crate::sql::model_account_pool::stage_binding_put;
 use crate::sql::open::sql_database_path;
 
 pub struct BusFixture {
@@ -154,6 +159,31 @@ impl BusFixture {
 
     pub fn runs(&self) -> Result<Vec<StoredAgentRun>> {
         Ok(self.durable.scan(&AGENT_RUNS)?.into_iter().map(|(_, r)| r.value).collect())
+    }
+
+    pub fn put_model_pool_bindings(&self, bindings: &[StoredModelPoolBinding]) -> Result<()> {
+        for chunk in bindings.chunks(BINDING_FIXTURE_CHUNK) {
+            self.durable.commit_optimistic(|_| {
+                let mut writes = WriteSet::new();
+                for binding in chunk {
+                    stage_binding_put(&mut writes, None, binding)?;
+                }
+                Ok((writes, ()))
+            })?;
+        }
+        Ok(())
+    }
+
+    pub fn model_pool_bindings(&self) -> Result<Vec<StoredModelPoolBinding>> {
+        Ok(self.durable.scan(&MODEL_POOL_BINDINGS)?.into_iter().map(|(_, r)| r.value).collect())
+    }
+
+    pub fn put_microvm_session(&self, session: &StoredMicroVmSession) -> Result<()> {
+        self.durable.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            stage_session_insert(&mut writes, session)?;
+            Ok((writes, ()))
+        })
     }
 
     pub fn retention_cursor(&self) -> Result<StoredBusRetentionCursor> {

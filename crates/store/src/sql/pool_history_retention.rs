@@ -8,7 +8,7 @@ use crate::engine::{POOL_HISTORY_RETENTION, Record, RecordKey, Snapshot, WriteSe
 use crate::sql::model_account_pool::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
 };
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const DEFAULT_POOL_HISTORY_RETENTION: PoolHistoryRetentionSettings =
     PoolHistoryRetentionSettings {
@@ -144,26 +144,30 @@ fn finish_sweep(
 
 impl SqlStore {
     pub fn load_pool_history_retention_outcome(&self) -> Result<PoolHistoryRetentionOutcome> {
-        let snapshot = self.durable().snapshot()?;
-        let Some(record) = load_record(&snapshot)? else {
-            return Ok(PoolHistoryRetentionOutcome {
-                settings: DEFAULT_POOL_HISTORY_RETENTION,
-                sweep: PoolHistoryRetentionSweepStatus::Completed,
-            });
-        };
-        let sweep = sweep_from_row(&record.value)?;
-        Ok(PoolHistoryRetentionOutcome { settings: settings_from_row(&record.value)?, sweep })
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| {
+            let Some(record) = load_record(&durable.snapshot()?)? else {
+                return Ok(PoolHistoryRetentionOutcome {
+                    settings: DEFAULT_POOL_HISTORY_RETENTION,
+                    sweep: PoolHistoryRetentionSweepStatus::Completed,
+                });
+            };
+            let sweep = sweep_from_row(&record.value)?;
+            Ok(PoolHistoryRetentionOutcome { settings: settings_from_row(&record.value)?, sweep })
+        })
     }
 
     pub fn pending_pool_history_retention_generation(&self) -> Result<Option<u64>> {
-        let snapshot = self.durable().snapshot()?;
-        let Some(record) = load_record(&snapshot)? else {
-            return Ok(None);
-        };
-        if sweep_from_row(&record.value)? != PoolHistoryRetentionSweepStatus::Pending {
-            return Ok(None);
-        }
-        Ok(Some(u64::try_from(record.value.sweep_generation).map_err(|_| unavailable())?))
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| {
+            let Some(record) = load_record(&durable.snapshot()?)? else {
+                return Ok(None);
+            };
+            if sweep_from_row(&record.value)? != PoolHistoryRetentionSweepStatus::Pending {
+                return Ok(None);
+            }
+            Ok(Some(u64::try_from(record.value.sweep_generation).map_err(|_| unavailable())?))
+        })
     }
 
     pub fn begin_pool_history_retention_sweep(
@@ -171,17 +175,21 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<(PoolHistoryRetentionSettings, u64)> {
         let settings = validate(settings)?;
-        self.durable().commit_optimistic(|snapshot| {
-            let previous = load_record(snapshot)?;
-            let mut row = with_settings(settings, previous.as_ref().map(|record| &record.value));
-            if row.sweep_generation == i64::MAX {
-                return Err(unavailable());
-            }
-            row.sweep_generation += 1;
-            row.sweep_status = PENDING.to_owned();
-            row.sweep_failure_reason = None;
-            let generation = u64::try_from(row.sweep_generation).map_err(|_| unavailable())?;
-            Ok((put_row(snapshot, &row)?, (settings, generation)))
+        let durable = self.durable_handle();
+        self.maintenance_blocking(payload_bytes_of(&settings)?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let previous = load_record(snapshot)?;
+                let mut row =
+                    with_settings(settings, previous.as_ref().map(|record| &record.value));
+                if row.sweep_generation == i64::MAX {
+                    return Err(unavailable());
+                }
+                row.sweep_generation += 1;
+                row.sweep_status = PENDING.to_owned();
+                row.sweep_failure_reason = None;
+                let generation = u64::try_from(row.sweep_generation).map_err(|_| unavailable())?;
+                Ok((put_row(snapshot, &row)?, (settings, generation)))
+            })
         })
     }
 
@@ -192,8 +200,11 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.durable().commit_optimistic(|snapshot| {
-            Ok((finish_sweep(snapshot, generation, status, &reason, false)?, ()))
+        let durable = self.durable_handle();
+        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                Ok((finish_sweep(snapshot, generation, status, &reason, false)?, ()))
+            })
         })
     }
 
@@ -204,13 +215,17 @@ impl SqlStore {
     ) -> Result<()> {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
-        self.durable().commit_optimistic(|snapshot| {
-            Ok((finish_sweep(snapshot, generation, status, &reason, true)?, ()))
+        let durable = self.durable_handle();
+        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                Ok((finish_sweep(snapshot, generation, status, &reason, true)?, ()))
+            })
         })
     }
 
     pub fn load_pool_history_retention(&self) -> Result<PoolHistoryRetentionSettings> {
-        load_settings(&self.durable().snapshot()?)
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| load_settings(&durable.snapshot()?))
     }
 
     pub fn set_pool_history_retention(
@@ -218,10 +233,13 @@ impl SqlStore {
         settings: PoolHistoryRetentionSettings,
     ) -> Result<PoolHistoryRetentionSettings> {
         let settings = validate(settings)?;
-        self.durable().commit_optimistic(|snapshot| {
-            let previous = load_record(snapshot)?;
-            let row = with_settings(settings, previous.as_ref().map(|record| &record.value));
-            Ok((put_row(snapshot, &row)?, settings))
+        let durable = self.durable_handle();
+        self.write_blocking(payload_bytes_of(&settings)?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let previous = load_record(snapshot)?;
+                let row = with_settings(settings, previous.as_ref().map(|record| &record.value));
+                Ok((put_row(snapshot, &row)?, settings))
+            })
         })
     }
 }

@@ -21,7 +21,7 @@ use crate::engine::{
     Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::pool_history_retention;
-use crate::sql::worker::SqlStore;
+use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const MAX_STATE_BYTES: usize = 1_048_576;
 const REGISTRY_ENCODING_VERSION: u8 = 1;
@@ -550,27 +550,41 @@ impl SqlStore {
         };
         let generation = i64::try_from(generation).map_err(|_| persistence())?;
         let run_id = run_id.to_hex();
-        self.durable().commit_optimistic(|snapshot| {
-            let record = snapshot
-                .get(&MODEL_POOL_BINDINGS, &binding_key(&run_id, generation))?
-                .filter(|record| record.value.account_id == account_id.as_str())
-                .ok_or_else(persistence)?;
-            if record.value.lane.is_some() {
-                let same = record.value.lane.as_deref() == Some(lane)
-                    && record.value.vendor.as_deref() == Some(vendor.as_str())
-                    && record.value.model.as_deref() == Some(model.as_str())
-                    && record.value.version.as_deref() == Some(version.as_str());
-                return if same { Ok((WriteSet::new(), ())) } else { Err(persistence()) };
-            }
-            let mut annotated = record.value.clone();
-            annotated.lane = Some(lane.to_owned());
-            annotated.vendor = Some(vendor.clone());
-            annotated.model = Some(model.clone());
-            annotated.version = Some(version.clone());
-            let mut writes = WriteSet::new();
-            stage_binding_put(&mut writes, Some(&record), &annotated)?;
-            Ok((writes, ()))
-        })
+        let durable = self.durable_handle();
+        self.write_blocking(
+            payload_bytes_of(&(
+                &account_id,
+                &generation,
+                &lane,
+                &model,
+                &run_id,
+                &vendor,
+                &version,
+            ))?,
+            move |_| {
+                durable.commit_optimistic(|snapshot| {
+                    let record = snapshot
+                        .get(&MODEL_POOL_BINDINGS, &binding_key(&run_id, generation))?
+                        .filter(|record| record.value.account_id == account_id.as_str())
+                        .ok_or_else(persistence)?;
+                    if record.value.lane.is_some() {
+                        let same = record.value.lane.as_deref() == Some(lane)
+                            && record.value.vendor.as_deref() == Some(vendor.as_str())
+                            && record.value.model.as_deref() == Some(model.as_str())
+                            && record.value.version.as_deref() == Some(version.as_str());
+                        return if same { Ok((WriteSet::new(), ())) } else { Err(persistence()) };
+                    }
+                    let mut annotated = record.value.clone();
+                    annotated.lane = Some(lane.to_owned());
+                    annotated.vendor = Some(vendor.clone());
+                    annotated.model = Some(model.clone());
+                    annotated.version = Some(version.clone());
+                    let mut writes = WriteSet::new();
+                    stage_binding_put(&mut writes, Some(&record), &annotated)?;
+                    Ok((writes, ()))
+                })
+            },
+        )
     }
 
     pub fn load_configured_account_registry(&self) -> Result<AccountRegistry> {
@@ -578,10 +592,11 @@ impl SqlStore {
     }
 
     pub fn load_configured_account_registry_revision(&self) -> Result<(AccountRegistry, String)> {
-        match registry_record(&self.durable().snapshot()?)? {
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| match registry_record(&durable.snapshot()?)? {
             Some(record) => Ok((account_registry::decode(&record.value)?, revision(&record.value))),
             None => Ok((AccountRegistry::empty(), revision(&[]))),
-        }
+        })
     }
 
     pub fn mutate_configured_account_registry(
@@ -589,40 +604,47 @@ impl SqlStore {
         expected_revision: String,
         mutation: AccountRegistryMutation,
     ) -> Result<(AccountRegistry, String)> {
-        self.durable().commit_optimistic(|snapshot| {
-            let row = registry_record(snapshot)?;
-            let current_revision = match &row {
-                Some(record) => revision(&record.value),
-                None => revision(&[]),
-            };
-            if current_revision != expected_revision {
-                return Err(refusal(Rejection::RevisionConflict));
-            }
-            if let AccountRegistryMutation::Remove(account) = &mutation {
-                ensure_account_idle(snapshot, account)?;
-            }
-            let registry = match &row {
-                Some(record) => account_registry::decode(&record.value)?,
-                None => AccountRegistry::empty(),
-            };
-            let next = mutate_registry(registry, mutation.clone())?;
-            let mut payload = vec![REGISTRY_ENCODING_VERSION];
-            payload.extend(
-                serde_json::to_vec(&next).map_err(|_| refusal(Rejection::EncodingUnavailable))?,
-            );
-            let version = row.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
-            let mut writes = WriteSet::new();
-            writes.put_if(&DURABLE_ACCOUNT_REGISTRY, &singleton_key(), version, &payload)?;
-            if next.accounts().is_empty() {
-                writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
-            }
-            let next_revision = revision(&payload);
-            Ok((writes, (next, next_revision)))
+        let durable = self.durable_handle();
+        self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let row = registry_record(snapshot)?;
+                let current_revision = match &row {
+                    Some(record) => revision(&record.value),
+                    None => revision(&[]),
+                };
+                if current_revision != expected_revision {
+                    return Err(refusal(Rejection::RevisionConflict));
+                }
+                if let AccountRegistryMutation::Remove(account) = &mutation {
+                    ensure_account_idle(snapshot, account)?;
+                }
+                let registry = match &row {
+                    Some(record) => account_registry::decode(&record.value)?,
+                    None => AccountRegistry::empty(),
+                };
+                let next = mutate_registry(registry, mutation.clone())?;
+                let mut payload = vec![REGISTRY_ENCODING_VERSION];
+                payload.extend(
+                    serde_json::to_vec(&next)
+                        .map_err(|_| refusal(Rejection::EncodingUnavailable))?,
+                );
+                let version = row.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+                let mut writes = WriteSet::new();
+                writes.put_if(&DURABLE_ACCOUNT_REGISTRY, &singleton_key(), version, &payload)?;
+                if next.accounts().is_empty() {
+                    writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+                }
+                let next_revision = revision(&payload);
+                Ok((writes, (next, next_revision)))
+            })
         })
     }
 
     pub fn load_model_account_pool_state(&self) -> Result<Option<String>> {
-        Ok(load_pool_state(&self.durable().snapshot()?)?.map(|record| record.value.state_json))
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| {
+            Ok(load_pool_state(&durable.snapshot()?)?.map(|record| record.value.state_json))
+        })
     }
 
     pub fn compare_model_account_pool_state(
@@ -695,59 +717,72 @@ impl SqlStore {
             .as_ref()
             .map(|context| prepare_pool_transition(prior.as_ref(), &proposed, context))
             .transpose()?;
-        self.durable().commit_optimistic(|snapshot| {
-            let registry = registry_record(snapshot)?;
-            let current_revision = match &registry {
-                Some(record) => revision(&record.value),
-                None => revision(&[]),
-            };
-            if registry_revision
-                .as_ref()
-                .is_some_and(|expected_revision| expected_revision != &current_revision)
-            {
-                return Ok((WriteSet::new(), None));
-            }
-            if !registry_allows(registry.as_ref(), &new_accounts, &lease_counts)? {
-                return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
-            }
-            let current = load_pool_state(snapshot)?;
-            let matches = match (&expected, &current) {
-                (Some(previous), Some(record)) => &record.value.state_json == previous,
-                (None, None) => true,
-                (Some(_), None) | (None, Some(_)) => false,
-            };
-            if !matches {
-                return Ok((WriteSet::new(), Some(false)));
-            }
-            let mut writes = WriteSet::new();
-            let version = current.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
-            writes.put_if(
-                &MODEL_ACCOUNT_POOL_STATE,
-                &singleton_key(),
-                version,
-                &StoredPoolState { state_json: state_json.clone() },
-            )?;
-            if let Some(record) = &registry {
-                writes.put_if(
-                    &DURABLE_ACCOUNT_REGISTRY,
-                    &singleton_key(),
-                    record.version,
-                    &record.value,
-                )?;
-            }
-            if let (Some(context), Some(plan)) = (&context, &transition) {
-                let configured = PoolTransitionContext {
-                    observed_at_ms: context.observed_at_ms,
-                    model: context.model.clone(),
-                    signal: context.signal.clone(),
-                    max_capacity_samples: configured_capacity_sample_limit(
-                        snapshot,
-                        context.max_capacity_samples,
-                    )?,
-                };
-                record_pool_transition(snapshot, &mut writes, plan, &configured)?;
-            }
-            Ok((writes, Some(true)))
-        })
+        let durable = self.durable_handle();
+        self.write_blocking(
+            payload_bytes_of(&(
+                &expected,
+                &lease_counts,
+                &new_accounts,
+                &registry_revision,
+                &state_json,
+            ))?,
+            move |_| {
+                durable.commit_optimistic(|snapshot| {
+                    let registry = registry_record(snapshot)?;
+                    let current_revision = match &registry {
+                        Some(record) => revision(&record.value),
+                        None => revision(&[]),
+                    };
+                    if registry_revision
+                        .as_ref()
+                        .is_some_and(|expected_revision| expected_revision != &current_revision)
+                    {
+                        return Ok((WriteSet::new(), None));
+                    }
+                    if !registry_allows(registry.as_ref(), &new_accounts, &lease_counts)? {
+                        return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
+                    }
+                    let current = load_pool_state(snapshot)?;
+                    let matches = match (&expected, &current) {
+                        (Some(previous), Some(record)) => &record.value.state_json == previous,
+                        (None, None) => true,
+                        (Some(_), None) | (None, Some(_)) => false,
+                    };
+                    if !matches {
+                        return Ok((WriteSet::new(), Some(false)));
+                    }
+                    let mut writes = WriteSet::new();
+                    let version =
+                        current.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+                    writes.put_if(
+                        &MODEL_ACCOUNT_POOL_STATE,
+                        &singleton_key(),
+                        version,
+                        &StoredPoolState { state_json: state_json.clone() },
+                    )?;
+                    if let Some(record) = &registry {
+                        writes.put_if(
+                            &DURABLE_ACCOUNT_REGISTRY,
+                            &singleton_key(),
+                            record.version,
+                            &record.value,
+                        )?;
+                    }
+                    if let (Some(context), Some(plan)) = (&context, &transition) {
+                        let configured = PoolTransitionContext {
+                            observed_at_ms: context.observed_at_ms,
+                            model: context.model.clone(),
+                            signal: context.signal.clone(),
+                            max_capacity_samples: configured_capacity_sample_limit(
+                                snapshot,
+                                context.max_capacity_samples,
+                            )?,
+                        };
+                        record_pool_transition(snapshot, &mut writes, plan, &configured)?;
+                    }
+                    Ok((writes, Some(true)))
+                })
+            },
+        )
     }
 }

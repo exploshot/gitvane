@@ -373,7 +373,7 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("durable_account_registry projection");
     assert!(durable_account_registry_rows.is_empty());
     covered += 1;
-    covered += 1;
+
     let durable_import_completion_rows = durable_import_completion::table
         .select((
             durable_import_completion::singleton,

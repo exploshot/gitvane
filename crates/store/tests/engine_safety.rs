@@ -325,3 +325,15 @@ fn failed_sync_surfaces_a_typed_error_and_keeps_acknowledged_writes() {
 fn read_only_filesystem_surfaces_a_typed_error_and_keeps_acknowledged_writes() {
     fault_keeps_acknowledged_writes(io::ErrorKind::ReadOnlyFilesystem, true, false);
 }
+
+#[test]
+fn dropping_an_engine_releases_the_file_for_an_immediate_reopen() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let engine = open_at(&path, ENGINE_FORMAT, &[]).expect("create");
+    put(&engine, &RecordKey::new(), "kept");
+    drop(engine);
+    let reopened = open_at(&path, ENGINE_FORMAT, &[]).expect("reopen right after drop");
+    assert_eq!(read(&reopened, &RecordKey::new()).as_deref(), Some("kept"));
+    reopened.close().expect("close");
+}

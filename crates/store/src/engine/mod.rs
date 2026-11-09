@@ -45,8 +45,8 @@ use crate::error::{store_err, store_failure};
 
 pub struct Engine {
     database: Arc<Database>,
-    queue: mpsc::Sender<QueuedWrite>,
-    committer: JoinHandle<()>,
+    queue: Option<mpsc::Sender<QueuedWrite>>,
+    committer: Option<JoinHandle<()>>,
     published: watch::Receiver<RecordVersion>,
 }
 
@@ -107,12 +107,14 @@ impl Engine {
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
         let committer = committer::spawn(Arc::clone(&database), inbox, published_sender, limits)?;
-        Ok(Self { database, queue, committer, published })
+        Ok(Self { database, queue: Some(queue), committer: Some(committer), published })
     }
 
     pub fn submit(&self, set: WriteSet) -> Result<PendingCommit, Error> {
         let (completion, receipt) = mpsc::sync_channel(1);
         self.queue
+            .as_ref()
+            .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?
             .send(QueuedWrite { set, completion })
             .map_err(store_err("submit", ENGINE_SUBJECT))?;
         Ok(PendingCommit::new(receipt))
@@ -126,16 +128,24 @@ impl Engine {
         self.published.clone()
     }
 
-    pub fn close(self) -> Result<(), Error> {
-        let Self { database, queue, committer, .. } = self;
-        drop(queue);
-        committer.join().map_err(|_panic| {
-            store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
-        })?;
-        Arc::into_inner(database)
-            .ok_or_else(|| store_failure("close", ENGINE_SUBJECT, "database still shared"))?
-            .close()
-            .map_err(store_err("close", ENGINE_SUBJECT))
+    pub fn close(mut self) -> Result<(), Error> {
+        self.shutdown()
+    }
+
+    fn shutdown(&mut self) -> Result<(), Error> {
+        drop(self.queue.take());
+        match self.committer.take() {
+            Some(committer) => committer.join().map_err(|_panic| {
+                store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        drop(self.shutdown());
     }
 }
 

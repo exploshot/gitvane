@@ -540,6 +540,16 @@ async fn confirmed_preview_vm_stop_survives_reopen_until_cleared() {
         .expect("authorization");
     let session = store.begin_preview_session(identity.clone()).expect("session");
     store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
         .record_preview_vm(
             identity.clone(),
             session.generation,

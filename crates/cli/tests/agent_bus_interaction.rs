@@ -4,9 +4,6 @@ use agents::{
     RunContext, RunHandle, RunnerLiveness, RunnerStopProof, RunnerStopReport, SystemLeaseClock,
 };
 use clap::Parser;
-use diesel::connection::SimpleConnection;
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::Cli;
 use serde_json::{Value, json};
 use shared_errors::{AgentToolingRejection, Error, MicroVmSessionId};
@@ -28,7 +25,10 @@ use std::pin::Pin;
 use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{open_app_sql_store, open_migrated, sql_database_path};
+use store::{
+    BusFixture, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread, open_app_sql_store,
+    open_migrated, sql_database_path,
+};
 use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_bus::BusService;
@@ -59,6 +59,7 @@ const SCOPED_RUN_KEY: &str = "scoped-bus-key";
 const SCOPED_RUN_SECOND_KEY: &str = "scoped-bus-second-key";
 const SCOPED_RUN_TIMESTAMP: i64 = 1;
 const SCOPED_RUN_MAILBOX_CAP: i64 = 50;
+const NOTE_THREAD_CREATED_AT_MS: i64 = 1;
 const SCOPED_RUN_PAGE_LIMIT: usize = 1;
 const SCOPED_RUN_START_CURSOR: i64 = 0;
 const STALE_GENERATION_DELTA: u64 = 1;
@@ -345,25 +346,20 @@ async fn scoped_bus_fixture() -> ScopedBusFixture {
         ))
         .await
         .expect("foreign run");
-    let mut connection = open_migrated(&sql_database_path(&root)).expect("bus database");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?)")
-        .bind::<Text, _>(&run_id_text)
-        .bind::<Text, _>(&run_id_text)
-        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
-        .execute(&mut connection)
+    let seed = BusFixture::open(&root).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::agent_run(&run_id_text, None, SCOPED_RUN_TIMESTAMP))
         .expect("run principal");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?)")
-        .bind::<Text, _>(&run_id_text)
-        .bind::<BigInt, _>(SCOPED_RUN_MAILBOX_CAP)
-        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
-        .execute(&mut connection)
-        .expect("run mailbox");
-    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
-        .bind::<Text, _>(SCOPED_RUN_THREAD)
-        .bind::<BigInt, _>(SCOPED_RUN_TIMESTAMP)
-        .execute(&mut connection)
+    seed.put_mailbox(&StoredBusMailboxRow {
+        principal_id: run_id_text.clone(),
+        mode: "accept".to_owned(),
+        pending_cap: SCOPED_RUN_MAILBOX_CAP,
+        changed_at_ms: SCOPED_RUN_TIMESTAMP,
+        revision: 0,
+    })
+    .expect("run mailbox");
+    seed.put_thread(&StoredBusThread::note(SCOPED_RUN_THREAD, SCOPED_RUN_TIMESTAMP))
         .expect("bus thread");
-    drop(connection);
+    drop(seed);
     ScopedBusFixture { repository, root, bus, run_id_text, foreign_text }
 }
 
@@ -655,13 +651,7 @@ fn bus_send_release_and_mode_preserve_active_checkout() {
     std::fs::create_dir(&checkout).expect("active checkout");
     let sentinel = checkout.join(SENTINEL_FILE);
     std::fs::write(&sentinel, SENTINEL_CONTENT).expect("sentinel");
-    let mut connection = open_migrated(&sql_database_path(root)).expect("database");
-    connection
-        .batch_execute(
-            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('note-thread', 'note', 1)",
-        )
-        .expect("bus fixture");
-    drop(connection);
+    seed_note_thread(root);
     let held_mode = json_success(root, &["mode", "--set", "hold"], "agent.bus.mode");
     assert_eq!(held_mode, "hold");
     let request = json!({
@@ -785,13 +775,10 @@ async fn gv_process_mailbox_mode_and_send_wake_live_gui_run_services_recipient()
     .await
     .expect("subscription readiness");
     let human = gui.register_gui_human().await.expect("GUI human");
-    let mut connection = open_migrated(&sql_database_path(&root)).expect("database");
-    connection
-        .batch_execute(&format!(
-            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('{CROSS_PROCESS_THREAD}', 'note', {CROSS_PROCESS_CREATED_AT_MS})"
-        ))
+    let seed = BusFixture::open(&root).expect("bus fixture");
+    seed.put_thread(&StoredBusThread::note(CROSS_PROCESS_THREAD, CROSS_PROCESS_CREATED_AT_MS))
         .expect("inbox thread");
-    drop(connection);
+    drop(seed);
     gui.set_mailbox_mode_by_human(
         human,
         recipient.clone(),
@@ -926,13 +913,7 @@ async fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
     let directory = fixture();
     let root = directory.path();
     json_success(root, &["mode"], "agent.bus.mode");
-    let mut connection = open_migrated(&sql_database_path(root)).expect("database");
-    connection
-        .batch_execute(
-            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('note-thread', 'note', 1)",
-        )
-        .expect("note thread");
-    drop(connection);
+    seed_note_thread(root);
     let escaped_body = "\\u0061".repeat(ESCAPED_BODY_CHARACTERS);
     let request = format!(
         r#"{{"threadId":"{NOTE_THREAD}","recipients":["gui-human"],"kind":"note","body":"{escaped_body}","idempotencyKey":"escaped-body","parentMessageId":null}}"#
@@ -945,4 +926,10 @@ async fn bus_send_accepts_large_escaped_body_within_shared_body_limit() {
     .expect("send escaped body");
     assert_eq!(output.command, "agent.bus.send");
     assert_eq!(output.result["body"].as_str().expect("body").len(), ESCAPED_BODY_CHARACTERS);
+}
+
+fn seed_note_thread(root: &Path) {
+    let seed = BusFixture::open(root).expect("bus fixture");
+    seed.put_thread(&StoredBusThread::note(NOTE_THREAD, NOTE_THREAD_CREATED_AT_MS))
+        .expect("note thread");
 }

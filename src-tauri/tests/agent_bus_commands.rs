@@ -1,7 +1,6 @@
 use agents::{LeaseService, SystemLeaseClock};
-use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::{Nullable, Text};
 use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
@@ -10,11 +9,16 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
     SendBusMessageRequest,
 };
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use store::{
+    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusMessage, StoredBusPrincipal,
+    StoredBusThread,
+};
 use tauri::Manager;
 use tauri::ipc::Channel;
-use workspace_runtime::agent_bus::{BUS_DEFAULT_PENDING_CAP, BusService};
+use workspace_runtime::agent_bus::BusService;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
 use workspace_runtime::jobs::GitScheduler;
@@ -29,12 +33,10 @@ const UNADMITTED_RUN_SEED: u8 = 7;
 const UNADMITTED_HELD_DELIVERY_ID: &str = "unadmitted-held-delivery";
 const HELD_RUN_SEED: u8 = 8;
 const EXPECTED_RUN_MAILBOXES: usize = 1;
-
-#[derive(QueryableByName)]
-struct StoredMode {
-    #[diesel(sql_type = Text)]
-    mode: String,
-}
+const SEEDED_AT_MS: i64 = 1;
+const RETIRED_AT_MS: i64 = 2;
+const SEEDED_RUN_OWNER: &str = "owner";
+const SEEDED_RUN_FENCE: i64 = 1;
 
 #[tokio::test]
 async fn held_run_delivery_can_be_listed_and_released_after_accept() {
@@ -60,23 +62,11 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
         .to_owned();
     let run_id = AgentRunId::from_bytes([HELD_RUN_SEED; 16]);
     let principal = BusPrincipalId(run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
-        .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1)")
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(&repository_id)
-        .execute(&mut connection)
-        .expect("run population");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut connection)
+    let seed = BusFixture::open(directory.path()).expect("bus fixture");
+    seed_engine_run(directory.path(), &seed, run_id, &repository_id, None);
+    seed.put_principal(&StoredBusPrincipal::agent_run(&run_id.to_hex(), None, SEEDED_AT_MS))
         .expect("principal population");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, 1)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<BigInt, _>(i64::from(BUS_DEFAULT_PENDING_CAP))
-        .execute(&mut connection)
-        .expect("mailbox population");
+    seed.put_accepting_mailbox(&principal.0, SEEDED_AT_MS).expect("mailbox population");
     let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
     let service = BusService::new(sql_store.bus().expect("bus"));
     let human = service.register_gui_human().await.expect("GUI human");
@@ -93,23 +83,16 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
     )
     .await
     .expect("hold mailbox");
-    connection
-        .batch_execute(
-            "INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('held-thread', 'note', 1)",
-        )
+    seed.put_thread(&StoredBusThread::note("held-thread", SEEDED_AT_MS))
         .expect("thread population");
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('held-message', 'held-thread', ?, 'human', 'note', 'body', 'digest', 'held-key', 0, 1)")
-        .bind::<Text, _>(&human.0)
-        .execute(&mut connection)
+    let held_seq = seed
+        .append_message(stored_message("held-message", "held-thread", &human.0, "held-key"))
         .expect("message population");
-    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'held-delivery', id, seq, ?, 'held' FROM bus_messages WHERE id = 'held-message'")
-        .bind::<Text, _>(&principal.0)
-        .execute(&mut connection)
-        .expect("held delivery population");
-    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT 'foreign-held-delivery', id, seq, ?, 'held' FROM bus_messages WHERE id = 'held-message'")
-        .bind::<Text, _>(&human.0)
-        .execute(&mut connection)
-        .expect("foreign held delivery population");
+    seed.put_deliveries(vec![
+        held_delivery("held-delivery", "held-message", held_seq, &principal.0),
+        held_delivery("foreign-held-delivery", "held-message", held_seq, &human.0),
+    ])
+    .expect("held delivery population");
     agent_bus_commands::set_agent_bus_mailbox_mode(
         run_id,
         principal.clone(),
@@ -171,17 +154,83 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
     .await
     .expect("held page after release");
     assert!(released.rows.is_empty());
-    let stored =
-        diesel::sql_query("SELECT state AS mode FROM bus_deliveries WHERE id = 'held-delivery'")
-            .get_result::<StoredMode>(&mut connection)
-            .expect("delivery state");
-    assert_eq!(stored.mode, "pending");
-    let foreign = diesel::sql_query(
-        "SELECT state AS mode FROM bus_deliveries WHERE id = 'foreign-held-delivery'",
-    )
-    .get_result::<StoredMode>(&mut connection)
-    .expect("foreign delivery state");
-    assert_eq!(foreign.mode, "held");
+    assert_eq!(delivery_state(&seed, "held-delivery"), "pending");
+    assert_eq!(delivery_state(&seed, "foreign-held-delivery"), "held");
+}
+
+fn seed_engine_run(
+    app_data_dir: &Path,
+    seed: &BusFixture,
+    run_id: AgentRunId,
+    repository_id: &str,
+    session: Option<&str>,
+) {
+    let run = StoredAgentRun {
+        repository_id: repository_id.to_owned(),
+        ..StoredAgentRun::running(&run_id.to_hex(), SEEDED_RUN_OWNER, SEEDED_RUN_FENCE, session)
+    };
+    seed.put_run(&run).expect("engine run population");
+    let mut connection =
+        store::open_migrated(&store::sql_database_path(app_data_dir)).expect("bus SQL database");
+    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, ?)")
+        .bind::<Text, _>(run_id.to_hex())
+        .bind::<Text, _>(repository_id)
+        .bind::<Nullable<Text>, _>(session)
+        .execute(&mut connection)
+        .expect("SQL run population");
+}
+
+fn stored_message(id: &str, thread_id: &str, sender_id: &str, key: &str) -> StoredBusMessage {
+    StoredBusMessage {
+        seq: 0,
+        id: id.to_owned(),
+        thread_id: thread_id.to_owned(),
+        sender_id: sender_id.to_owned(),
+        provenance: "human".to_owned(),
+        kind: "note".to_owned(),
+        body: "body".to_owned(),
+        body_digest: "digest".to_owned(),
+        idempotency_key: key.to_owned(),
+        parent_message_id: None,
+        hop_count: 0,
+        sent_at_ms: SEEDED_AT_MS,
+    }
+}
+
+fn held_delivery(id: &str, message_id: &str, seq: i64, recipient_id: &str) -> StoredBusDeliveryRow {
+    StoredBusDeliveryRow {
+        id: id.to_owned(),
+        message_id: message_id.to_owned(),
+        message_seq: seq,
+        recipient_id: recipient_id.to_owned(),
+        state: "held".to_owned(),
+        attempts: 0,
+        claim_generation: 0,
+        lease_owner: None,
+        lease_fence: None,
+        claimed_at_ms: None,
+        leased_until_ms: None,
+        acked_at_ms: None,
+        refusal_reason: None,
+    }
+}
+
+fn delivery_state(seed: &BusFixture, id: &str) -> String {
+    seed.deliveries()
+        .expect("delivery population")
+        .into_iter()
+        .find(|delivery| delivery.id == id)
+        .expect("seeded delivery")
+        .state
+}
+
+fn mailbox_mode(seed: &BusFixture, principal_id: &str) -> String {
+    seed.mailboxes()
+        .expect("mailbox population")
+        .into_iter()
+        .find(|mailbox| mailbox.principal_id == principal_id)
+        .expect("seeded mailbox")
+        .mode
 }
 
 fn run_services(scope: Arc<RepositoryScope>, store: Arc<store::SqlStore>) -> Arc<RunServices> {
@@ -225,25 +274,28 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
         .to_owned();
     let run_id = AgentRunId::from_bytes([5; 16]);
     let other_run = AgentRunId::from_bytes([6; 16]);
-    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
-        .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, 'session'), (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, NULL)")
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(&repository_id)
-        .bind::<Text, _>(other_run.to_hex())
-        .bind::<Text, _>(&repository_id)
-        .execute(&mut connection)
-        .expect("run population");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, session_id, created_at_ms, retired_at_ms) VALUES (?, 'agent_run', ?, NULL, 1, NULL), (?, 'agent_run', ?, NULL, 1, NULL), ('retired-session', 'agent_session', ?, 'session', 1, 2)")
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(other_run.to_hex())
-        .bind::<Text, _>(other_run.to_hex())
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut connection)
-        .expect("principal population");
-    connection.batch_execute("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) SELECT id, 'accept', 50, 1 FROM bus_principals")
-        .expect("mailbox population");
+    let seed = BusFixture::open(directory.path()).expect("bus fixture");
+    seed_engine_run(directory.path(), &seed, run_id, &repository_id, Some("session"));
+    seed_engine_run(directory.path(), &seed, other_run, &repository_id, None);
+    let retired_session = StoredBusPrincipal {
+        retired_at_ms: Some(RETIRED_AT_MS),
+        ..StoredBusPrincipal::agent_session(
+            "retired-session",
+            &run_id.to_hex(),
+            "session",
+            None,
+            SEEDED_AT_MS,
+        )
+    };
+    let seeded_principals = [
+        StoredBusPrincipal::agent_run(&run_id.to_hex(), None, SEEDED_AT_MS),
+        StoredBusPrincipal::agent_run(&other_run.to_hex(), None, SEEDED_AT_MS),
+        retired_session,
+    ];
+    seed.put_principals(&seeded_principals).expect("principal population");
+    for principal in &seeded_principals {
+        seed.put_accepting_mailbox(&principal.id, SEEDED_AT_MS).expect("mailbox population");
+    }
     let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
     let service = BusService::new(sql_store.bus().expect("bus"));
     service.register_gui_human().await.expect("GUI human");
@@ -268,11 +320,7 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
         )
         .await;
         assert!(matches!(result, Err(IpcError { code: IpcErrorCode::AgentBusGrantDenied, .. })));
-        let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
-            .bind::<Text, _>(&principal_id.0)
-            .get_result::<StoredMode>(&mut connection)
-            .expect("unchanged mode");
-        assert_eq!(stored.mode, "accept");
+        assert_eq!(mailbox_mode(&seed, &principal_id.0), "accept");
     }
 }
 
@@ -301,37 +349,37 @@ async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
             .expect("foreign common directory");
     let run_id = AgentRunId::from_bytes([UNADMITTED_RUN_SEED; 16]);
     let principal_id = BusPrincipalId(run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(directory.path()))
-        .expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1)")
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(foreign_repository_id.to_str().expect("UTF-8 common directory"))
-        .execute(&mut connection)
-        .expect("foreign run population");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
-        .bind::<Text, _>(&principal_id.0)
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut connection)
+    let seed = BusFixture::open(directory.path()).expect("bus fixture");
+    seed_engine_run(
+        directory.path(),
+        &seed,
+        run_id,
+        foreign_repository_id.to_str().expect("UTF-8 common directory"),
+        None,
+    );
+    seed.put_principal(&StoredBusPrincipal::agent_run(&run_id.to_hex(), None, SEEDED_AT_MS))
         .expect("foreign principal population");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, 1)")
-        .bind::<Text, _>(&principal_id.0)
-        .bind::<BigInt, _>(i64::from(BUS_DEFAULT_PENDING_CAP))
-        .execute(&mut connection)
-        .expect("foreign mailbox population");
+    seed.put_accepting_mailbox(&principal_id.0, SEEDED_AT_MS).expect("foreign mailbox population");
     let sql_store = Arc::new(store::open_app_sql_store(directory.path()).expect("bus SQL store"));
     let service = BusService::new(sql_store.bus().expect("bus"));
     let human = service.register_gui_human().await.expect("GUI human");
-    connection.batch_execute("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES ('foreign-held-thread', 'note', 1)")
+    seed.put_thread(&StoredBusThread::note("foreign-held-thread", SEEDED_AT_MS))
         .expect("foreign held thread population");
-    diesel::sql_query("INSERT INTO bus_messages (id, thread_id, sender_id, provenance, kind, body, body_digest, idempotency_key, hop_count, sent_at_ms) VALUES ('foreign-held-message', 'foreign-held-thread', ?, 'human', 'note', 'body', 'digest', 'foreign-held-key', 0, 1)")
-        .bind::<Text, _>(&human.0)
-        .execute(&mut connection)
+    let foreign_seq = seed
+        .append_message(stored_message(
+            "foreign-held-message",
+            "foreign-held-thread",
+            &human.0,
+            "foreign-held-key",
+        ))
         .expect("foreign held message population");
-    diesel::sql_query("INSERT INTO bus_deliveries (id, message_id, message_seq, recipient_id, state) SELECT ?, id, seq, ?, 'held' FROM bus_messages WHERE id = 'foreign-held-message'")
-        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
-        .bind::<Text, _>(&principal_id.0)
-        .execute(&mut connection)
-        .expect("foreign held delivery population");
+    seed.put_delivery(held_delivery(
+        UNADMITTED_HELD_DELIVERY_ID,
+        "foreign-held-message",
+        foreign_seq,
+        &principal_id.0,
+    ))
+    .expect("foreign held delivery population");
     assert!(app.manage(service));
     assert!(app.manage(run_services(scope, sql_store)));
     let state = app.state::<BusService>();
@@ -351,27 +399,15 @@ async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
     )
     .await;
     assert!(matches!(change, Err(IpcError { code: IpcErrorCode::RepositoryNotInSession, .. })));
-    let held = diesel::sql_query("SELECT state AS mode FROM bus_deliveries WHERE id = ?")
-        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
-        .get_result::<StoredMode>(&mut connection)
-        .expect("foreign held delivery exists");
-    assert_eq!(held.mode, "held");
+    assert_eq!(delivery_state(&seed, UNADMITTED_HELD_DELIVERY_ID), "held");
     let release = agent_bus_commands::release_held_bus_delivery(
         BusDeliveryId(UNADMITTED_HELD_DELIVERY_ID.to_owned()),
         state,
     )
     .await;
     assert!(matches!(release, Err(IpcError { code: IpcErrorCode::AgentBusInvalidReference, .. })));
-    let held = diesel::sql_query("SELECT state AS mode FROM bus_deliveries WHERE id = ?")
-        .bind::<Text, _>(UNADMITTED_HELD_DELIVERY_ID)
-        .get_result::<StoredMode>(&mut connection)
-        .expect("foreign delivery after denied GUI release");
-    assert_eq!(held.mode, "held");
-    let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
-        .bind::<Text, _>(&principal_id.0)
-        .get_result::<StoredMode>(&mut connection)
-        .expect("unchanged mode");
-    assert_eq!(stored.mode, "accept");
+    assert_eq!(delivery_state(&seed, UNADMITTED_HELD_DELIVERY_ID), "held");
+    assert_eq!(mailbox_mode(&seed, &principal_id.0), "accept");
 }
 
 #[test]

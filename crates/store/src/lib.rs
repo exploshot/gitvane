@@ -33,6 +33,7 @@ pub use commit_index::{
 };
 
 mod account_registry;
+mod agent_records;
 mod authorized_repository;
 mod branch_health_cache;
 pub use branch_health_cache::{get_branch_health_cache, put_branch_health_cache};
@@ -406,6 +407,11 @@ pub use sql::{
     StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
     StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
     StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+};
+#[cfg(feature = "test-support")]
+pub use sql::{
+    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
+    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

@@ -355,7 +355,9 @@ impl BusService {
                     window_start_ms,
                     now_ms,
                 },
-                move |context| prepare_send(context, authenticated_sender, request, now_ms),
+                move |context| {
+                    prepare_send(context, authenticated_sender.clone(), request.clone(), now_ms)
+                },
             )
             .await?;
         if !outcome.duplicate {

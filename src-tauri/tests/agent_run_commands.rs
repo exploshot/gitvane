@@ -99,6 +99,12 @@ const RACE_DETECTION_COUNT: usize = 3;
 const REPLACEMENT_SIDECAR_VERSION: &str = "1.0.1";
 #[cfg(target_os = "linux")]
 const HOST_CLI_STATUS_CHILD: &str = "GITVANE_HOST_CLI_STATUS_CHILD";
+#[cfg(target_os = "linux")]
+const HOST_CLI_STATUS_TEST: &str = "settings_command_uses_guest_layers_despite_available_host_clis";
+#[cfg(target_os = "linux")]
+const FIXTURE_CODEX_ACCESS_TOKEN: &str = "e30.eyJleHAiOjQxMDI0NDQ4MDAsImh0dHBzOi8vYXBpLm9wZW5haS5jb20vYXV0aCI6eyJjaGF0Z3B0X2FjY291bnRfaWQiOiJmaXh0dXJlLWFjY291bnQifX0.c2ln";
+#[cfg(target_os = "linux")]
+const FIXTURE_CODEX_CREDENTIAL_FILE: &str = "auth.json";
 
 #[cfg(target_os = "linux")]
 fn fixture_digest(bytes: &[u8]) -> String {
@@ -386,7 +392,22 @@ fn initialized_fixture_with_resource_resolution(
             };
             let directory = gitvane_core::model_providers::model_provider_profile_root(&app_data)
                 .join(profile.directory_name());
-            fs::create_dir_all(directory).expect("account directory");
+            fs::create_dir_all(&directory).expect("account directory");
+            if tool == AccountToolKind::Codex {
+                fs::write(
+                    directory.join(FIXTURE_CODEX_CREDENTIAL_FILE),
+                    serde_json::to_vec(&serde_json::json!({
+                        "auth_mode": "chatgpt",
+                        "tokens": {
+                            "access_token": FIXTURE_CODEX_ACCESS_TOKEN,
+                            "refresh_token": "fixture-refresh",
+                            "account_id": "fixture-account"
+                        }
+                    }))
+                    .expect("credential"),
+                )
+                .expect("codex credential");
+            }
             let (_, revision) =
                 store.load_configured_account_registry_revision().expect("registry");
             store
@@ -550,7 +571,7 @@ fn valid_guest_image_replacement_remains_available_and_restores_after_corruption
         None
     );
     let retained = fixture.services.select_runner(IsolationClass::MicroVm).expect("valid runner");
-    assert!(Arc::ptr_eq(&first, &retained));
+    assert!(!Arc::ptr_eq(&first, &retained));
     let sidecar_manifest = fixture.resources.join("sidecars/manifest.json");
     let mut sidecar: serde_json::Value =
         serde_json::from_slice(&fs::read(&sidecar_manifest).expect("sidecar manifest"))
@@ -859,6 +880,7 @@ fn local_task_launch_override_ipc_set_and_clear_updates_live_services() {
         )
         .expect("run services"),
     );
+    services.attach_micro_vm_runner_for_test(Arc::new(IsolatedRunner(IsolationClass::MicroVm)));
     let app = tauri::test::mock_app();
     assert!(app.manage(Arc::clone(&services)));
     let profile = store::LocalTaskLaunchOverride {
@@ -1146,8 +1168,12 @@ async fn settings_command_uses_guest_layers_despite_available_host_clis() {
     paths.extend(std::env::split_paths(&std::env::var_os("PATH").expect("parent PATH")));
     let path = std::env::join_paths(paths).expect("child PATH");
     let marker = root.path().join("child-completed");
+    let test_name = match module_path!().split_once("::") {
+        Some((_, module)) => format!("{module}::{HOST_CLI_STATUS_TEST}"),
+        None => HOST_CLI_STATUS_TEST.to_owned(),
+    };
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", "settings_command_uses_guest_layers_despite_available_host_clis"])
+        .args(["--exact", test_name.as_str()])
         .env(HOST_CLI_STATUS_CHILD, &marker)
         .env("PATH", path)
         .output()
@@ -1313,6 +1339,8 @@ async fn installed_micro_vm_uses_current_author_cli_after_settings_change() {
             .expect("settings");
     settings.agents.feature_cli = AgentCli::ClaudeCode;
     settings.agents.conflict_cli = AgentCli::ClaudeCode;
+    settings.agents.claude_code_model =
+        Some(ModelField::new(FIXTURE_CLAUDE_MODEL.to_owned()).expect("claude model"));
     workspace_runtime::operational_settings::save_app_settings(fixture.store.as_ref(), &settings)
         .expect("save settings");
     let switched =

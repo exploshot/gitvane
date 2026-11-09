@@ -46,7 +46,7 @@ pub fn put_remote_deployment_consent(
     validate_key(&key)?;
     let value = encode_grant(grant)?;
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&grantee, &key, &value))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &key, &value))?, move || {
         let record_key = grantee_key(grantee.as_str(), &key);
         durable.commit_optimistic(|snapshot| {
             let existing = snapshot.version(&REMOTE_DEPLOYMENT_CONSENT, &record_key)?;
@@ -125,7 +125,7 @@ pub fn remove_remote_deployment_consent(
     validate_key(key)?;
     let key = key.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&grantee, &key))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &key))?, move || {
         durable.delete_if_present(&REMOTE_DEPLOYMENT_CONSENT, &grantee_key(grantee.as_str(), &key))
     })
 }

@@ -4,7 +4,7 @@ use shared_types::{PrQuery, PrQueryState};
 
 use crate::sql::error::sql_err;
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
-use crate::sql::tables::SQL_RECORD_SUBJECT;
+use crate::sql::subjects::SQL_RECORD_SUBJECT;
 use crate::sql::types::{CommitOid, PullRequestState, RecordId};
 
 pub const SAVED_VIEW_FILTER_MAX_DEPTH: usize = shared_types::PR_QUERY_MAX_DEPTH;

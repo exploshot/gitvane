@@ -1,9 +1,7 @@
-use diesel::deserialize::FromSqlRow;
-use diesel::expression::AsExpression;
 use shared_errors::{Error, Result};
 
 use crate::sql::error::{bounded_value, sql_err};
-use crate::sql::tables::SQL_RECORD_SUBJECT;
+use crate::sql::subjects::SQL_RECORD_SUBJECT;
 use crate::sql::types::text_column;
 
 pub const RECORD_ID_BYTES: usize = 16;
@@ -16,8 +14,7 @@ const HEX_DIGITS_PER_BYTE: usize = 2;
 const ENTROPY_OPERATION: &str = "record_id_entropy";
 const INVALID_RECORD_ID: &str = "record id must be 32 lowercase hexadecimal characters";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RecordId(String);
 
 impl RecordId {

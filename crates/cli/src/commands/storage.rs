@@ -141,5 +141,5 @@ fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {
 }
 
 fn durable_engine_path(data_dir: &Path) -> PathBuf {
-    store::durable_engine_path(&data_dir.join(store::SQL_DATABASE_FILE_NAME))
+    store::sql_database_path(data_dir)
 }

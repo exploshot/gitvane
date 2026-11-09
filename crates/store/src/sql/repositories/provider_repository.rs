@@ -10,7 +10,7 @@ use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
 use crate::sql::records::{
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
 };
-use crate::sql::tables::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
+use crate::sql::subjects::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
 use crate::sql::types::RecordId;
 
 const RENAME_TARGET_NOT_FOUND: &str = "provider repository to rename is not recorded";

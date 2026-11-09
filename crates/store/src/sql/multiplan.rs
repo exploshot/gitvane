@@ -1366,7 +1366,7 @@ pub fn save_multiplan_at_revision(
         return Err(invalid());
     }
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&snapshot)?, move |_| {
+    store.write_blocking(payload_bytes_of(&snapshot)?, move || {
         let stored = stored_from(snapshot)?;
         durable.commit_optimistic(|engine_snapshot| {
             let previous = load_stored(engine_snapshot, &stored.multiplan.id)?;
@@ -1395,7 +1395,7 @@ pub fn multiplan_prs_for_repository(
     }
     let repository_id = repository_id.to_owned();
     let durable = store.durable_handle();
-    store.read_blocking(move |_| {
+    store.read_blocking(move || {
         let entries = durable
             .snapshot()?
             .scan_prefix(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
@@ -1464,7 +1464,7 @@ pub fn load_multiplan(store: &SqlStore, id: &str) -> Result<Option<MultiplanSnap
     }
     let id = id.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&id)?, move |_| {
+    store.write_blocking(payload_bytes_of(&id)?, move || {
         durable.commit_optimistic(|engine_snapshot| {
             let Some(loaded) = load_stored(engine_snapshot, &id)? else {
                 return Ok((WriteSet::new(), None));
@@ -1518,7 +1518,7 @@ fn migrate_loaded_hashes(snapshot: &mut MultiplanSnapshot) -> Result<bool> {
 
 pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
     let durable = store.durable_handle();
-    store.read_blocking(move |_| {
+    store.read_blocking(move || {
         let entries = durable.snapshot()?.scan_prefix(&MULTIPLANS, &RecordKey::new())?;
         if entries.len() > MAX_MULTIPLAN_ENTRIES {
             return Err(invalid());
@@ -1539,7 +1539,7 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
     }
     let id = id.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&id)?, move |_| {
+    store.write_blocking(payload_bytes_of(&id)?, move || {
         durable.commit_optimistic(|snapshot| {
             let Some(loaded) = load_stored(snapshot, &id)? else {
                 return Ok((WriteSet::new(), false));
@@ -1613,7 +1613,7 @@ where
         let (completed, completion) = std::sync::mpsc::sync_channel(0);
         let guard = std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                store.exclusive_write_blocking(move |_| {
+                store.exclusive_write_blocking(move || {
                     let current = load_stored(&durable.snapshot()?, &multiplan_id)?
                         .map(|loaded| loaded.stored.multiplan.revision);
                     if current != Some(expected_revision) {

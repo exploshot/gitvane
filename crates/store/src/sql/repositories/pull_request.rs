@@ -11,7 +11,7 @@ use crate::sql::error::{bounded_value, list_limit_exceeded};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
 use crate::sql::repositories::review_draft::{self, DraftReconciliation};
-use crate::sql::tables::{PULL_REQUEST_CACHE_REVISION_TABLE, PULL_REQUEST_TABLE};
+use crate::sql::subjects::{PULL_REQUEST_CACHE_REVISION_TABLE, PULL_REQUEST_TABLE};
 use crate::sql::types::{CommitOid, PullRequestState, RecordId};
 
 const LIST_OPERATION: &str = "pull_request_list";

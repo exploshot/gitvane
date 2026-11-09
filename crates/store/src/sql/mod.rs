@@ -3,11 +3,8 @@ pub mod agent_history;
 mod agent_run_usage;
 pub mod agent_runs;
 pub mod agent_tooling;
-mod backup;
 mod bus;
 pub mod conditional_validators;
-pub(crate) mod connection;
-pub(crate) mod database_identity;
 mod db_models;
 mod dropped_entity_change;
 pub(crate) mod error;
@@ -20,7 +17,6 @@ mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
 pub mod microvm;
-mod migrate;
 mod model_account_pool;
 mod model_pool_history;
 pub mod multiplan;
@@ -40,20 +36,13 @@ pub(crate) mod recent_repositories;
 mod records;
 pub(crate) mod repositories;
 pub(crate) mod review_analysis_records;
-pub mod schema;
-mod sqlite_catalog;
 pub(crate) mod stack_group;
 pub use stack_group::StackGroup;
 mod stack_records;
 pub(crate) mod store;
-pub(crate) mod tables;
+pub(crate) mod subjects;
 mod types;
 mod worker;
-pub(crate) mod writer_lock;
-
-#[cfg(test)]
-#[path = "../../tests/unit/sql_error.rs"]
-mod sql_error_tests;
 
 #[cfg(feature = "test-support")]
 pub use bus::fixture::{
@@ -75,8 +64,6 @@ pub use conditional_validators::{
     delete_conditional_validator, delete_conditional_validators_for_scope,
     load_conditional_validators, upsert_conditional_validator,
 };
-pub use connection::{BUSY_TIMEOUT_MILLISECONDS, WAL_AUTOCHECKPOINT_PAGES};
-pub use database_identity::DATABASE_REPLACED;
 pub use db_models::{
     StoredPullRequest, StoredPullRequestInboxEntry, StoredPullRequestSyncState, StoredReviewDraft,
     StoredSavedPrView,
@@ -110,16 +97,12 @@ pub use local_checks::{
     list_local_check_definitions, put_local_check_definition, record_local_check_run,
     remove_local_check_definition, validate_local_check_definition,
 };
-pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{
     AccountRegistryMutation, DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN,
     MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
-#[cfg(all(unix, feature = "test-fixtures"))]
-pub use open::with_migration_lock_for_test;
 pub use open::{
-    SHM_SIDECAR_SUFFIX, SQL_DATABASE_FILE_NAME, WAL_SIDECAR_SUFFIX, open_migrated, sidecar_path,
-    sql_database_path,
+    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, sidecar_path, sql_database_path,
 };
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
@@ -204,12 +187,10 @@ pub use store::{
     list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
     load_saved_pr_views_owned_by_account,
 };
-pub use tables::{
-    PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE,
-    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE, PULL_REQUEST_INBOX_STATE_TABLE,
-    PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
-    SQL_TABLE_NAMES, STACK_OPERATION_TABLE, STACK_TABLE, WORKTREE_TABLE,
+pub use subjects::{
+    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
+    PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, SQL_DATABASE_SUBJECT,
+    SQL_RECORD_SUBJECT, STACK_OPERATION_TABLE, STACK_TABLE, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -228,11 +209,7 @@ pub use types::{
 pub(crate) use worker::payload_bytes_of;
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    READER_SLOT_POISONED, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY,
-    SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, contain_job_panic,
-    open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
-    try_open_peer_sql_store,
+    ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT,
+    SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, contain_job_panic, open_app_sql_store,
+    open_cli_bus_sql_store, open_peer_sql_store,
 };
-#[cfg(all(unix, feature = "test-fixtures"))]
-pub use writer_lock::{HeldWriterLock, hold_writer_lock_for_test};
-pub use writer_lock::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};

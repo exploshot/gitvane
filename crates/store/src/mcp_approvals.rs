@@ -370,7 +370,7 @@ pub async fn list_server_activations(
 ) -> Result<Vec<McpServerActivation>> {
     let repository_identity = repository_identity.to_owned();
     let durable = store.durable_handle();
-    store.read(move |_| list_activations(&durable.snapshot()?, &repository_identity)).await
+    store.read(move || list_activations(&durable.snapshot()?, &repository_identity)).await
 }
 
 pub async fn set_server_activation(
@@ -380,7 +380,7 @@ pub async fn set_server_activation(
     let activation = activation.clone();
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&activation)?, move |_| {
+        .write(payload_bytes_of(&activation)?, move || {
             durable.commit_optimistic(|snapshot| Ok((stage_activation(snapshot, &activation)?, ())))
         })
         .await
@@ -388,13 +388,13 @@ pub async fn set_server_activation(
 
 pub async fn get_tool_approval_scope(store: &SqlStore) -> Result<ToolApprovalScope> {
     let durable = store.durable_handle();
-    store.read(move |_| Ok(read_scope(&durable.snapshot()?)?.0)).await
+    store.read(move || Ok(read_scope(&durable.snapshot()?)?.0)).await
 }
 
 pub async fn set_tool_approval_scope(store: &SqlStore, scope: ToolApprovalScope) -> Result<()> {
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&scope)?, move |_| {
+        .write(payload_bytes_of(&scope)?, move || {
             durable.commit_optimistic(|snapshot| Ok((stage_scope(snapshot, scope)?, ())))
         })
         .await
@@ -409,7 +409,7 @@ pub async fn set_tool_approval_policy_digest(
     let digest = digest.to_owned();
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&digest, &repository_identity))?, move |_| {
+        .write(payload_bytes_of(&(&digest, &repository_identity))?, move || {
             durable.commit_optimistic(|snapshot| {
                 Ok((stage_policy_digest(snapshot, &repository_identity, &digest)?, ()))
             })
@@ -426,7 +426,7 @@ pub async fn put_tool_approval(
     let approval = approval.clone();
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&approval, &repository_identity))?, move |_| {
+        .write(payload_bytes_of(&(&approval, &repository_identity))?, move || {
             durable.commit_optimistic(|snapshot| {
                 Ok((stage_approval(snapshot, &repository_identity, &approval)?, ()))
             })
@@ -443,7 +443,7 @@ pub async fn revoke_tool_approval(
     let approval = approval.clone();
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&approval, &origin_repository_identity))?, move |_| {
+        .write(payload_bytes_of(&(&approval, &origin_repository_identity))?, move || {
             durable.commit_optimistic(|snapshot| {
                 Ok((stage_revocation(snapshot, &origin_repository_identity, &approval)?, ()))
             })
@@ -461,7 +461,7 @@ pub async fn matching_tool_approvals(
     let configuration_digest = configuration_digest.to_owned();
     let durable = store.durable_handle();
     store
-        .read(move |_| {
+        .read(move || {
             matching(&durable.snapshot()?, run_id, &repository_identity, &configuration_digest)
         })
         .await

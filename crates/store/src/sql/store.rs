@@ -33,7 +33,7 @@ use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::review_draft;
 use crate::sql::repositories::saved_pr_view;
 use crate::sql::repositories::worktree;
-use crate::sql::tables::REPOSITORY_PROVIDER_LINK_TABLE;
+use crate::sql::subjects::REPOSITORY_PROVIDER_LINK_TABLE;
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,

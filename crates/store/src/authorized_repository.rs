@@ -76,7 +76,7 @@ fn write_grant(
     let value = encode_grant(&grant)?;
     let identity = grant.identity.clone();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&grant, &grantee, &identity, &value))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&grant, &grantee, &identity, &value))?, move || {
         let key = grantee_key(grantee.as_str(), &identity);
         durable.commit_optimistic(|snapshot| {
             let existing = snapshot.version(&AUTHORIZED_REPOSITORIES, &key)?;
@@ -131,7 +131,7 @@ pub fn rekey_authorized_repository(
     let durable = store.durable_handle();
     store.write_blocking(
         payload_bytes_of(&(&canonical_path, &grantee, &identity, &recorded_identity))?,
-        move |_| {
+        move || {
             let old_key = grantee_key(grantee.as_str(), &recorded_identity);
             let new_key = grantee_key(grantee.as_str(), &identity);
             durable.commit_optimistic(|snapshot| {
@@ -213,7 +213,7 @@ pub fn remove_authorized_repository(
     validate_identity(identity)?;
     let identity = identity.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&grantee, &identity))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&grantee, &identity))?, move || {
         durable
             .delete_if_present(&AUTHORIZED_REPOSITORIES, &grantee_key(grantee.as_str(), &identity))
     })

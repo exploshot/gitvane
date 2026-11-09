@@ -565,7 +565,7 @@ impl SqlStore {
                 &vendor,
                 &version,
             ))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let record = snapshot
                         .get(&MODEL_POOL_BINDINGS, &binding_key(&run_id, generation))?
@@ -597,7 +597,7 @@ impl SqlStore {
 
     pub fn load_configured_account_registry_revision(&self) -> Result<(AccountRegistry, String)> {
         let durable = self.durable_handle();
-        self.read_blocking(move |_| match registry_record(&durable.snapshot()?)? {
+        self.read_blocking(move || match registry_record(&durable.snapshot()?)? {
             Some(record) => Ok((account_registry::decode(&record.value)?, revision(&record.value))),
             None => Ok((AccountRegistry::empty(), revision(&[]))),
         })
@@ -609,7 +609,7 @@ impl SqlStore {
         mutation: AccountRegistryMutation,
     ) -> Result<(AccountRegistry, String)> {
         let durable = self.durable_handle();
-        self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move |_| {
+        self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let row = registry_record(snapshot)?;
                 let current_revision = match &row {
@@ -646,7 +646,7 @@ impl SqlStore {
 
     pub fn load_model_account_pool_state(&self) -> Result<Option<String>> {
         let durable = self.durable_handle();
-        self.read_blocking(move |_| {
+        self.read_blocking(move || {
             Ok(load_pool_state(&durable.snapshot()?)?.map(|record| record.value.state_json))
         })
     }
@@ -730,7 +730,7 @@ impl SqlStore {
                 &registry_revision,
                 &state_json,
             ))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let registry = registry_record(snapshot)?;
                     let current_revision = match &registry {

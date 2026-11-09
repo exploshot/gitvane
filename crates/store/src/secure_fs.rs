@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
 
-use crate::error::{store_err, store_failure};
+use crate::error::store_err;
 
 pub const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
@@ -13,7 +13,6 @@ const CREATE_DIRECTORY_OPERATION: &str = "create_private_directory";
 const CREATE_FILE_OPERATION: &str = "create_private_file";
 const RESTRICT_OPERATION: &str = "restrict_permissions";
 const SECURE_FS_SUBJECT: &str = "app_data_files";
-const MISSING_FILE_DETAIL: &str = "cannot restrict permissions on a file that does not exist";
 const NOT_A_DIRECTORY_DETAIL: &str = "path exists and is not a directory";
 const FOREIGN_DIRECTORY_DETAIL: &str = "app data directory is not owned by the current user";
 const PRIVATE_DIRECTORY_DETAIL: &str = "app data directory permissions are not private";
@@ -119,29 +118,6 @@ pub(crate) fn create_private_file(path: &Path) -> Result<()> {
     open_private(path)
 }
 
-pub(crate) fn create_private_sqlite_file(path: &Path) -> Result<()> {
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
-    if let Some(parent) = parent {
-        create_private_directory(parent)?;
-    }
-    if restrict_sqlite_file(path)? { Ok(()) } else { create_missing_sqlite_file(path) }
-}
-
-pub(crate) fn restrict_existing_sqlite_file(path: &Path) -> Result<()> {
-    if restrict_sqlite_file(path)? {
-        return Ok(());
-    }
-    Err(Error::Store {
-        operation: RESTRICT_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: MISSING_FILE_DETAIL.to_string(),
-    })
-}
-
-pub(crate) fn restrict_optional_sqlite_file(path: &Path) -> Result<()> {
-    restrict_sqlite_file(path).map(drop)
-}
-
 pub(crate) fn prepare_private_file_parent(path: &Path) -> Result<PrivateFileParent> {
     let parent = match path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         Some(parent) => parent,
@@ -183,17 +159,6 @@ fn publication_file_name() -> Result<std::ffi::OsString> {
     let mut name = std::ffi::OsString::from(PUBLICATION_FILE_PREFIX);
     name.push(suffix);
     Ok(name)
-}
-
-pub(crate) fn restrict_existing_file(path: &Path) -> Result<()> {
-    if restrict_file(path)? {
-        return Ok(());
-    }
-    Err(Error::Store {
-        operation: RESTRICT_OPERATION,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: MISSING_FILE_DETAIL.to_string(),
-    })
 }
 
 fn absent_ancestors(path: &Path) -> Vec<PathBuf> {
@@ -243,25 +208,6 @@ fn open_private(path: &Path) -> Result<()> {
         PRIVATE_FILE_PERMISSIONS,
     )
     .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
-    rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
-        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
-}
-
-#[cfg(unix)]
-pub(crate) fn create_missing_sqlite_file(path: &Path) -> Result<()> {
-    use rustix::fs::{OFlags, open};
-
-    let file = match open(
-        path,
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        PRIVATE_FILE_PERMISSIONS,
-    ) {
-        Ok(file) => file,
-        Err(error) if error == rustix::io::Errno::EXIST => {
-            return restrict_existing_sqlite_file(path);
-        }
-        Err(error) => return Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
-    };
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
         .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
@@ -390,87 +336,6 @@ fn discard_private_file(directory: &File, name: &std::ffi::OsStr) -> Result<()> 
 }
 
 #[cfg(unix)]
-fn restrict_file(path: &Path) -> Result<bool> {
-    use rustix::fs::OFlags;
-
-    let file = match rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    ) {
-        Ok(file) => file,
-        Err(error) if error == rustix::io::Errno::NOENT => return Ok(false),
-        Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
-    };
-    rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
-        .map(|()| true)
-        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn restrict_sqlite_file(path: &Path) -> Result<bool> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
-    };
-    if !metadata.is_file() {
-        return Err(irregular_sqlite_file());
-    }
-    restrict_sqlite_path(path)
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-pub(crate) fn restrict_sqlite_path(path: &Path) -> Result<bool> {
-    match rustix::fs::chmodat(
-        rustix::fs::CWD,
-        path,
-        PRIVATE_FILE_PERMISSIONS,
-        rustix::fs::AtFlags::SYMLINK_NOFOLLOW,
-    ) {
-        Ok(()) => Ok(true),
-        Err(error) if error == rustix::io::Errno::NOENT => Ok(false),
-        Err(error) => Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn restrict_sqlite_file(path: &Path) -> Result<bool> {
-    use rustix::fs::{Mode, OFlags, open};
-
-    let file = match open(path, OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty()) {
-        Ok(file) => File::from(file),
-        Err(error) if error == rustix::io::Errno::NOENT => return Ok(false),
-        Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
-    };
-    restrict_sqlite_handle(&file)?;
-    Ok(true)
-}
-
-#[cfg(target_os = "linux")]
-pub(crate) fn restrict_sqlite_handle(file: &File) -> Result<()> {
-    use std::os::fd::AsRawFd;
-
-    let metadata = file.metadata().map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
-    if !metadata.is_file() {
-        return Err(irregular_sqlite_file());
-    }
-    let descriptor_path = format!("/proc/self/fd/{}", file.as_raw_fd());
-    rustix::fs::chmod(descriptor_path, PRIVATE_FILE_PERMISSIONS)
-        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
-}
-
-#[cfg(unix)]
-fn irregular_sqlite_file() -> Error {
-    store_failure(RESTRICT_OPERATION, SECURE_FS_SUBJECT, IRREGULAR_FILE_DETAIL)
-}
-
-#[cfg(not(unix))]
-fn restrict_sqlite_file(path: &Path) -> Result<bool> {
-    restrict_file(path)
-}
-
-#[cfg(unix)]
 pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
     use std::os::unix::fs::MetadataExt;
 
@@ -587,11 +452,6 @@ fn open_private(path: &Path) -> Result<()> {
 }
 
 #[cfg(not(unix))]
-fn create_missing_sqlite_file(path: &Path) -> Result<()> {
-    open_private(path)
-}
-
-#[cfg(not(unix))]
 fn open_private_new_at(_directory: &File, _name: &std::ffi::OsStr, path: &Path) -> Result<File> {
     std::fs::OpenOptions::new()
         .create_new(true)
@@ -637,11 +497,6 @@ fn discard_private_file(_directory: &File, _name: &std::ffi::OsStr) -> Result<()
         table: SECURE_FS_SUBJECT.to_string(),
         detail: PUBLICATION_UNSUPPORTED_DETAIL.to_string(),
     })
-}
-
-#[cfg(not(unix))]
-fn restrict_file(path: &Path) -> Result<bool> {
-    Ok(path.is_file())
 }
 
 #[cfg(not(unix))]

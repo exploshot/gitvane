@@ -126,6 +126,8 @@ mod sql_model_pool_history;
 mod sql_ngg_1160_regression;
 #[path = "../sql_permissions.rs"]
 mod sql_permissions;
+#[path = "../sql_pool_history_retention.rs"]
+mod sql_pool_history_retention;
 #[path = "../sql_pr_inbox_filters.rs"]
 mod sql_pr_inbox_filters;
 #[path = "../sql_pr_query_account_scope.rs"]

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
+    TARGET_LISTING_RETRY_SECONDS,
 };
 use gitvane_core::provider_adapter::{
     Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
@@ -309,6 +310,20 @@ fn gitlab_merge_request(merge_status: &str, detailed_status: &str, has_conflicts
     })
 }
 
+struct UnusedTransport;
+
+impl HttpTransport for UnusedTransport {
+    fn send(&self, _: reqwest::Request) -> ResponseFuture<'_> {
+        Box::pin(async {
+            Ok(HttpResponse {
+                status: reqwest::StatusCode::OK,
+                headers: reqwest::header::HeaderMap::new(),
+                body: Vec::new(),
+            })
+        })
+    }
+}
+
 struct BlockingTransport {
     requests: AtomicUsize,
     entered: tokio::sync::Notify,
@@ -383,6 +398,17 @@ fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnec
         )
         .unwrap(),
     }
+}
+
+fn connection() -> RefreshConnection {
+    connection_with_transport(Arc::new(UnusedTransport))
+}
+
+async fn closed_store(directory: &tempfile::TempDir) -> Arc<SqlStore> {
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    sql.close().await.unwrap();
+    assert!(sql.list_pull_request_cache_targets(None).await.is_err());
+    sql
 }
 
 fn github_connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
@@ -1613,6 +1639,86 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
     assert_eq!(resolved.facts.has_conflict, Some(false));
     assert_eq!(resolved.facts.conflict_retry_after, None);
     assert!(transport.replies.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = closed_store(&directory).await;
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
+    });
+
+    tokio::time::timeout(
+        EVENT_TIMEOUT,
+        queue.enqueue("account".to_string(), Arc::new(connection()), emit),
+    )
+    .await
+    .unwrap();
+
+    let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(event.provider_account_id, "account");
+    assert_eq!(event.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    tokio::time::pause();
+    tokio::task::yield_now().await;
+    assert!(receiver.try_recv().is_err());
+    tokio::time::advance(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS - 1)).await;
+    tokio::task::yield_now().await;
+    assert!(receiver.try_recv().is_err());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::time::resume();
+    let retried = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(retried.provider_account_id, "account");
+    assert_eq!(retried.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    tokio::time::timeout(EVENT_TIMEOUT, queue.cancel("account")).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_fact_refresh_reruns_after_an_event_emitter_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let sql = closed_store(&directory).await;
+    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
+    let emitter_entered = Arc::new(tokio::sync::Notify::new());
+    let (release_sender, release_receiver) = std::sync::mpsc::channel();
+    let release_receiver = Mutex::new(release_receiver);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+    let emitter_entered_signal = Arc::clone(&emitter_entered);
+    let emitter_calls = Arc::clone(&calls);
+    let emit: FactRefreshEmitter = Arc::new(move |event| {
+        if emitter_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            emitter_entered_signal.notify_one();
+            release_receiver.lock().unwrap().recv_timeout(EVENT_TIMEOUT).unwrap();
+            return Err(Error::Validation { reason: "emitter failed".to_string() });
+        }
+        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
+    });
+
+    tokio::time::timeout(
+        EVENT_TIMEOUT,
+        queue.enqueue("account".to_string(), Arc::new(connection()), emit),
+    )
+    .await
+    .unwrap();
+
+    tokio::time::timeout(EVENT_TIMEOUT, emitter_entered.notified()).await.unwrap();
+    let rerun_emit: FactRefreshEmitter = Arc::new(|_| Ok(()));
+    tokio::time::timeout(
+        EVENT_TIMEOUT,
+        queue.enqueue("account".to_string(), Arc::new(connection()), rerun_emit),
+    )
+    .await
+    .unwrap();
+    release_sender.send(()).unwrap();
+
+    let rerun = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
+    assert_eq!(rerun.provider_account_id, "account");
+    assert_eq!(rerun.outcome, PrFactRefreshOutcome::TargetListingFailed);
+    let attempts = calls.load(Ordering::SeqCst);
+    assert!(attempts >= 2);
+    tokio::time::timeout(EVENT_TIMEOUT, queue.cancel("account")).await.unwrap();
 }
 
 #[tokio::test]

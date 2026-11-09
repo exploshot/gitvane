@@ -115,6 +115,35 @@ fn two_engines_share_one_file() {
     first.close().expect("close first");
 }
 
+const FOREIGN_COMMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+const FOREIGN_COMMITS: u64 = 3;
+
+#[tokio::test]
+async fn a_commit_from_another_handle_advances_the_subscribed_counter() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let observer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("observer open");
+    let writer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("writer open");
+    let mut published = observer.subscribe();
+    let before = *published.borrow_and_update();
+    for index in 0..FOREIGN_COMMITS {
+        put(&writer, &RecordKey::new().text(&index.to_string()), "foreign");
+    }
+    let target = before.get() + FOREIGN_COMMITS;
+    let reached = tokio::time::timeout(
+        FOREIGN_COMMIT_DEADLINE,
+        published.wait_for(|counter| counter.get() >= target),
+    )
+    .await
+    .expect("counter advanced before the deadline")
+    .expect("observer still publishing");
+    assert!(reached.get() >= target, "{} < {target}", reached.get());
+    assert_eq!(observer.snapshot().expect("snapshot").commit_counter().expect("counter"), *reached);
+    drop(reached);
+    writer.close().expect("close writer");
+    observer.close().expect("close observer");
+}
+
 #[test]
 fn migration_refuses_while_another_handle_is_open() {
     let directory = tempfile::tempdir().expect("tempdir");

@@ -12,6 +12,7 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 use super::{
+    foreign_commits::advance,
     keyspace::{DurabilityClass, RecordVersion},
     metrics::EngineMetrics,
     peer_metrics::PeerEnrollment,
@@ -60,7 +61,7 @@ type BatchOutcome = (RecordVersion, Vec<Result<(), Error>>);
 pub(super) fn spawn(
     database: Arc<Database>,
     inbox: Receiver<QueuedWrite>,
-    published: watch::Sender<RecordVersion>,
+    published: Arc<watch::Sender<RecordVersion>>,
     limits: CommitLimits,
     metrics: Arc<EngineMetrics>,
     peers: Option<PeerEnrollment>,
@@ -157,7 +158,7 @@ fn deliver(
 ) {
     match outcome {
         Ok((sequence, outcomes)) => {
-            published.send_replace(sequence);
+            advance(published, sequence);
             for (write, result) in batch.into_iter().zip(outcomes) {
                 match &result {
                     Ok(()) => metrics.committed(write.enqueued.elapsed()),

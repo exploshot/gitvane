@@ -1,5 +1,6 @@
 mod committer;
 mod compaction;
+mod foreign_commits;
 mod format;
 mod inspect;
 mod keyspace;
@@ -92,6 +93,7 @@ pub use self::{
 };
 use self::{
     committer::{QueuedWrite, begin_immediate},
+    foreign_commits::ForeignCommitWatch,
     format::{
         MIGRATION_STEPS, migrate, open_database, refuse_network_filesystem, refuse_newer_format,
         stored_format,
@@ -112,6 +114,7 @@ pub struct Engine {
     published: watch::Receiver<RecordVersion>,
     metrics: Arc<EngineMetrics>,
     peers: Option<PeerDirectory>,
+    foreign_commits: Option<ForeignCommitWatch>,
 }
 
 impl Engine {
@@ -155,7 +158,7 @@ impl Engine {
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;
         }
-        Self::start(database, limits, target_format, Some(PeerDirectory::beside(path)))
+        Self::start(database, limits, target_format, Some(path))
     }
 
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
@@ -170,22 +173,33 @@ impl Engine {
         database: Database,
         limits: CommitLimits,
         format: u32,
-        peers: Option<PeerDirectory>,
+        path: Option<&Path>,
     ) -> Result<Self, Error> {
+        let peers = path.map(PeerDirectory::beside);
         let counter = initialise(&database, format)?;
         let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
+        let published_sender = Arc::new(published_sender);
         let (queue, inbox) = mpsc::channel();
         let metrics = Arc::new(EngineMetrics::new());
         let committer = committer::spawn(
             Arc::clone(&database),
             inbox,
-            published_sender,
+            Arc::clone(&published_sender),
             limits,
             Arc::clone(&metrics),
             enrollment,
         )?;
+        let foreign_commits = path
+            .map(|path| {
+                ForeignCommitWatch::start(
+                    path,
+                    Arc::clone(&database),
+                    Arc::clone(&published_sender),
+                )
+            })
+            .transpose()?;
         Ok(Self {
             database,
             queue: Some(queue),
@@ -193,6 +207,7 @@ impl Engine {
             published,
             metrics,
             peers,
+            foreign_commits,
         })
     }
 
@@ -272,12 +287,14 @@ impl Engine {
 
     fn shutdown(&mut self) -> Result<(), Error> {
         drop(self.queue.take());
-        match self.committer.take() {
+        let committed = match self.committer.take() {
             Some(committer) => committer.join().map_err(|_panic| {
                 store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
             })?,
             None => Ok(()),
-        }
+        };
+        let observed = self.foreign_commits.take().map_or(Ok(()), ForeignCommitWatch::stop);
+        committed.and(observed)
     }
 }
 

@@ -805,32 +805,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_agent_review_reports (run_id) {
-        run_id -> Text,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        source_revision_oid -> Text,
-        dependency_audit -> Text,
-        api_audit -> Text,
-        created_at_ms -> BigInt,
-        expires_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_agent_review_suggestions (id) {
-        id -> Text,
-        run_id -> Text,
-        file_path -> Text,
-        side -> Text,
-        line -> BigInt,
-        body -> Text,
-        replacement -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
     conflict_agent_drafts (run_id) {
         run_id -> Text,
         rowid -> BigInt,
@@ -1068,7 +1042,6 @@ diesel::table! {
 }
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
-diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
 diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
 diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
@@ -1190,8 +1163,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_settings,
     review_draft,
     local_pull_request_projection,
-    local_agent_review_reports,
-    local_agent_review_suggestions,
     conflict_agent_drafts,
     review_analysis,
     review_analysis_chunk,

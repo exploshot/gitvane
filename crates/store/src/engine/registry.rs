@@ -15,7 +15,8 @@ use crate::{
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
         StackImportRecord, StackOperationRecord, StackRecord, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, multiplan::StoredMultiplan, stack_group::StoredDroppedChange,
+        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
+        stack_group::StoredDroppedChange,
     },
 };
 
@@ -176,6 +177,19 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const LOCAL_AGENT_REVIEW_REPORTS: Keyspace<StoredLocalAgentReport> =
+    Keyspace::new("durable.local_agent_review_reports", &[0x53, 0x01], 1, DurabilityClass::Synced);
+
+pub const LOCAL_AGENT_REPORTS_BY_SCOPE: Keyspace<String> = Keyspace::new(
+    "durable.local_agent_reports_by_scope",
+    &[0x53, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const LOCAL_AGENT_SUGGESTION_RUNS: Keyspace<String> =
+    Keyspace::new("durable.local_agent_suggestion_runs", &[0x53, 0x03], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -251,6 +265,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_OPERATION_RESTORE_EDGES.descriptor(),
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
+        LOCAL_AGENT_REVIEW_REPORTS.descriptor(),
+        LOCAL_AGENT_REPORTS_BY_SCOPE.descriptor(),
+        LOCAL_AGENT_SUGGESTION_RUNS.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -313,6 +330,9 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_OPERATION_RESTORE_EDGES.prefix(),
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
+    LOCAL_AGENT_REVIEW_REPORTS.prefix(),
+    LOCAL_AGENT_REPORTS_BY_SCOPE.prefix(),
+    LOCAL_AGENT_SUGGESTION_RUNS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

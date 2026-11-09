@@ -124,7 +124,7 @@ fn stale_versions_conflict_after_delete_and_recreate() {
     let key = RecordKey::new().text("recreated");
     let first = put(&engine, &PROBE_SYNCED, &key, "first");
     let mut delete = WriteSet::new();
-    delete.delete_if(&PROBE_SYNCED, &key, first);
+    delete.delete_if(&PROBE_SYNCED, &key, first).expect("stage delete");
     engine.submit(delete).expect("submit delete").wait().expect("delete");
     let absent =
         engine.snapshot().expect("snapshot").version(&PROBE_SYNCED, &key).expect("version");

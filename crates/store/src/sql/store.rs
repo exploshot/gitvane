@@ -88,6 +88,7 @@ const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
 
 pub fn replace_current_review_comparison(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<()> {
@@ -95,12 +96,15 @@ pub fn replace_current_review_comparison(
         connection,
         REPLACE_REVIEW_COMPARISON_OPERATION,
         REVIEW_ANALYSIS_TABLE,
-        |connection| review_analysis::replace_current_review_comparison(connection, scope, capture),
+        |connection| {
+            review_analysis::replace_current_review_comparison(connection, snapshot, scope, capture)
+        },
     )
 }
 
 pub fn save_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
     capture: &ReviewComparisonCapture,
@@ -112,7 +116,7 @@ pub fn save_review_analysis(
         REVIEW_ANALYSIS_TABLE,
         |connection| {
             review_analysis::save_review_analysis(
-                connection, analysis, inventory, capture, saved_at,
+                connection, snapshot, analysis, inventory, capture, saved_at,
             )
         },
     )
@@ -120,13 +124,15 @@ pub fn save_review_analysis(
 
 pub fn snapshot_review_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<ReviewPublicationBaseline> {
-    review_analysis::snapshot_review_publication(connection, selector)
+    review_analysis::snapshot_review_publication(connection, snapshot, selector)
 }
 
 pub fn publish_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     baseline: &ReviewPublicationBaseline,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
@@ -139,7 +145,7 @@ pub fn publish_review_analysis(
         REVIEW_ANALYSIS_TABLE,
         |connection| {
             review_analysis::publish_review_analysis(
-                connection, baseline, analysis, inventory, capture, saved_at,
+                connection, snapshot, baseline, analysis, inventory, capture, saved_at,
             )
         },
     )
@@ -147,6 +153,7 @@ pub fn publish_review_analysis(
 
 pub fn begin_review_analysis_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     baseline: &ReviewPublicationBaseline,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
@@ -159,7 +166,7 @@ pub fn begin_review_analysis_publication(
         REVIEW_ANALYSIS_TABLE,
         |connection| {
             review_analysis::begin_review_analysis_publication(
-                connection, baseline, analysis, inventory, capture, saved_at,
+                connection, snapshot, baseline, analysis, inventory, capture, saved_at,
             )
         },
     )
@@ -167,6 +174,7 @@ pub fn begin_review_analysis_publication(
 
 pub fn publish_review_analysis_stack(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     page: &ReviewAnalysisPage,
 ) -> Result<shared_types::ReviewAnalysisManifest> {
@@ -174,7 +182,9 @@ pub fn publish_review_analysis_stack(
         connection,
         PUBLISH_REVIEW_ANALYSIS_OPERATION,
         REVIEW_ANALYSIS_TABLE,
-        |connection| review_analysis::publish_review_analysis_stack(connection, scope, page),
+        |connection| {
+            review_analysis::publish_review_analysis_stack(connection, snapshot, scope, page)
+        },
     )
 }
 
@@ -206,7 +216,7 @@ pub fn complete_review_analysis_publication(
                 }
             }
             review_analysis::complete_review_analysis_publication(
-                connection, scope, generation, capture,
+                connection, snapshot, scope, generation, capture,
             )
         },
     )
@@ -214,77 +224,87 @@ pub fn complete_review_analysis_publication(
 
 pub fn get_review_analysis_manifest(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
-    review_analysis::get_review_analysis_manifest(connection, scope)
+    review_analysis::get_review_analysis_manifest(connection, snapshot, scope)
 }
 
 pub fn get_review_analysis_order_rule_digest(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<String>> {
-    review_analysis::get_review_analysis_order_rule_digest(connection, scope)
+    review_analysis::get_review_analysis_order_rule_digest(connection, snapshot, scope)
 }
 
 pub fn get_review_analysis_page(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     ordinal: u32,
 ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
-    review_analysis::get_review_analysis_page(connection, scope, ordinal)
+    review_analysis::get_review_analysis_page(connection, snapshot, scope, ordinal)
 }
 
 pub fn get_review_analysis_file(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     file_id: &str,
 ) -> Result<Option<shared_types::ReviewFile>> {
-    review_analysis::get_review_analysis_file(connection, scope, file_id)
+    review_analysis::get_review_analysis_file(connection, snapshot, scope, file_id)
 }
 
 pub fn has_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<bool> {
-    review_analysis::has_review_analysis(connection, scope)
+    review_analysis::has_review_analysis(connection, snapshot, scope)
 }
 
 pub fn current_review_analysis_scope(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<Option<ReviewAnalysisScope>> {
-    review_analysis::current_review_analysis_scope(connection, selector)
+    review_analysis::current_review_analysis_scope(connection, snapshot, selector)
 }
 
 pub fn load_review_node_expansions(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     ordinal: u32,
 ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-    review_analysis::load_review_node_expansions(connection, scope, ordinal)
+    review_analysis::load_review_node_expansions(connection, snapshot, scope, ordinal)
 }
 
 pub fn set_review_density(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewDensityRequest,
 ) -> Result<()> {
     write_transaction(
         connection,
         SET_REVIEW_DENSITY_OPERATION,
         REVIEW_ANALYSIS_SETTINGS_TABLE,
-        |connection| review_analysis::set_review_density(connection, request),
+        |connection| review_analysis::set_review_density(connection, snapshot, request),
     )
 }
 
 pub fn review_density(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
 ) -> Result<Option<ReviewDensity>> {
-    review_analysis::review_density(connection, provider_account_id)
+    review_analysis::review_density(connection, snapshot, provider_account_id)
 }
 
 pub fn replace_configured_review_teammates(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
     logins: &[String],
 ) -> Result<()> {
@@ -295,6 +315,7 @@ pub fn replace_configured_review_teammates(
         |connection| {
             review_analysis::replace_configured_review_teammates(
                 connection,
+                snapshot,
                 provider_account_id,
                 logins,
             )
@@ -304,32 +325,35 @@ pub fn replace_configured_review_teammates(
 
 pub fn list_configured_review_teammates(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
 ) -> Result<Vec<String>> {
-    review_analysis::list_configured_review_teammates(connection, provider_account_id)
+    review_analysis::list_configured_review_teammates(connection, snapshot, provider_account_id)
 }
 
 pub fn set_review_node_expanded(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewNodeExpandedRequest,
 ) -> Result<()> {
     write_transaction(
         connection,
         SET_REVIEW_NODE_EXPANDED_OPERATION,
         REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-        |connection| review_analysis::set_review_node_expanded(connection, request),
+        |connection| review_analysis::set_review_node_expanded(connection, snapshot, request),
     )
 }
 
 pub fn set_review_nodes_expanded(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewNodesExpandedRequest,
 ) -> Result<()> {
     write_transaction(
         connection,
         SET_REVIEW_NODE_EXPANDED_OPERATION,
         REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-        |connection| review_analysis::set_review_nodes_expanded(connection, request),
+        |connection| review_analysis::set_review_nodes_expanded(connection, snapshot, request),
     )
 }
 

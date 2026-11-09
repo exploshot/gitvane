@@ -5,22 +5,18 @@ use shared_types::pull_request_change_size::ChangeSizeStatus;
 use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    PullRequestReviewer, RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord,
-    StoredDraftComment, WorktreeRecord, deserialize_labels, fold_login, serialize_labels,
+    DraftCommentRecord, PullRequestRecord, PullRequestReviewer, ReviewDraftRecord,
+    StoredDraftComment, deserialize_labels, fold_login, serialize_labels,
 };
 use crate::sql::schema::{
-    draft_comment, provider_account, provider_account_team, provider_account_team_refresh,
-    provider_repository, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_reviewer, pull_request_sync_state, repository, repository_provider_link,
-    review_draft, saved_pr_view, worktree,
+    draft_comment, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_reviewer, pull_request_sync_state, review_draft, saved_pr_view,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewDecision,
-    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredProviderKind, WorktreePresence,
+    AnchorState, CommitOid, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
+    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
+    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
+    ReviewDraftVerdict,
 };
 
 const MISSING_FAILURE_CAUSE: &str =
@@ -70,64 +66,6 @@ pub(crate) fn failure_from_columns(
         (Some(other), _, _) => Ok(Some(other)),
         (None, _, _) => Ok(None),
     }
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = repository)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbRepository {
-    pub(crate) id: RecordId,
-    pub(crate) canonical_git_dir: LocalDirectoryPath,
-    pub(crate) display_name: String,
-    pub(crate) last_opened_at: i64,
-    pub(crate) pinned_rank: Option<i32>,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = worktree)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbWorktree {
-    pub(crate) id: RecordId,
-    pub(crate) repository_id: RecordId,
-    pub(crate) last_known_path: LocalDirectoryPath,
-    pub(crate) last_seen_at: i64,
-    pub(crate) presence: WorktreePresence,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = provider_account)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbProviderAccount {
-    pub(crate) id: RecordId,
-    pub(crate) provider_kind: StoredProviderKind,
-    pub(crate) deployment: StoredDeployment,
-    pub(crate) host: ProviderHost,
-    pub(crate) origin: String,
-    pub(crate) remote_account_id: String,
-    pub(crate) credential_reference: CredentialReference,
-    pub(crate) login: Option<String>,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = provider_repository)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbProviderRepository {
-    pub(crate) id: RecordId,
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) remote_repository_id: String,
-    pub(crate) display_name: String,
-    pub(crate) full_path: String,
-    pub(crate) superseded: bool,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = repository_provider_link)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbRepositoryProviderLink {
-    pub(crate) id: RecordId,
-    pub(crate) local_repository_id: RecordId,
-    pub(crate) provider_repository_id: RecordId,
-    pub(crate) updated_at: i64,
 }
 
 #[derive(Debug, PartialEq, Eq, Queryable, Selectable, Identifiable, Insertable)]
@@ -263,23 +201,6 @@ pub(crate) struct DbPullRequestInboxState {
     pub(crate) failure_message: Option<String>,
 }
 
-#[derive(Debug, Queryable, Selectable, Insertable)]
-#[diesel(table_name = provider_account_team)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbProviderAccountTeam {
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) organization_login: String,
-    pub(crate) team_slug: String,
-}
-
-#[derive(Debug, Queryable, Selectable, Insertable)]
-#[diesel(table_name = provider_account_team_refresh)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbProviderAccountTeamRefresh {
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) refreshed_at: i64,
-}
-
 #[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = pull_request_sync_state)]
 #[diesel(primary_key(provider_repository_id))]
@@ -298,131 +219,6 @@ pub(crate) struct DbPullRequestSyncState {
     pub(crate) failure_status: Option<i32>,
     pub(crate) failure_message: Option<String>,
     pub(crate) fact_refresh_pending: bool,
-}
-
-impl DbRepository {
-    pub(crate) fn into_record(self) -> RepositoryRecord {
-        RepositoryRecord {
-            id: self.id,
-            canonical_git_dir: self.canonical_git_dir,
-            display_name: self.display_name,
-            last_opened_at: self.last_opened_at,
-            pinned_rank: self.pinned_rank,
-        }
-    }
-}
-
-impl DbRepository {
-    pub(crate) fn from_record(record: &RepositoryRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            canonical_git_dir: record.canonical_git_dir.clone(),
-            display_name: record.display_name.clone(),
-            last_opened_at: record.last_opened_at,
-            pinned_rank: record.pinned_rank,
-        }
-    }
-}
-
-impl DbWorktree {
-    pub(crate) fn into_record(self) -> WorktreeRecord {
-        WorktreeRecord {
-            id: self.id,
-            repository_id: self.repository_id,
-            last_known_path: self.last_known_path,
-            last_seen_at: self.last_seen_at,
-            presence: self.presence,
-        }
-    }
-}
-
-impl DbWorktree {
-    pub(crate) fn from_record(record: &WorktreeRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            repository_id: record.repository_id.clone(),
-            last_known_path: record.last_known_path.clone(),
-            last_seen_at: record.last_seen_at,
-            presence: record.presence,
-        }
-    }
-}
-
-impl DbProviderAccount {
-    pub(crate) fn into_record(self) -> ProviderAccountRecord {
-        ProviderAccountRecord {
-            id: self.id,
-            provider_kind: self.provider_kind,
-            deployment: self.deployment,
-            host: self.host,
-            origin: self.origin,
-            remote_account_id: self.remote_account_id,
-            credential_reference: self.credential_reference,
-            login: self.login,
-        }
-    }
-}
-
-impl DbProviderAccount {
-    pub(crate) fn from_record(record: &ProviderAccountRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            provider_kind: record.provider_kind,
-            deployment: record.deployment,
-            host: record.host.clone(),
-            origin: record.origin.clone(),
-            remote_account_id: record.remote_account_id.clone(),
-            credential_reference: record.credential_reference.clone(),
-            login: record.login.clone(),
-        }
-    }
-}
-
-impl DbProviderRepository {
-    pub(crate) fn into_record(self) -> ProviderRepositoryRecord {
-        ProviderRepositoryRecord {
-            id: self.id,
-            provider_account_id: self.provider_account_id,
-            remote_repository_id: self.remote_repository_id,
-            display_name: self.display_name,
-            full_path: self.full_path,
-        }
-    }
-}
-
-impl DbProviderRepository {
-    pub(crate) fn from_record(record: &ProviderRepositoryRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            provider_account_id: record.provider_account_id.clone(),
-            remote_repository_id: record.remote_repository_id.clone(),
-            display_name: record.display_name.clone(),
-            full_path: record.full_path.clone(),
-            superseded: false,
-        }
-    }
-}
-
-impl DbRepositoryProviderLink {
-    pub(crate) fn into_record(self) -> RepositoryProviderLinkRecord {
-        RepositoryProviderLinkRecord {
-            id: self.id,
-            local_repository_id: self.local_repository_id,
-            provider_repository_id: self.provider_repository_id,
-            updated_at: self.updated_at,
-        }
-    }
-}
-
-impl DbRepositoryProviderLink {
-    pub(crate) fn from_record(record: &RepositoryProviderLinkRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            local_repository_id: record.local_repository_id.clone(),
-            provider_repository_id: record.provider_repository_id.clone(),
-            updated_at: record.updated_at,
-        }
-    }
 }
 
 impl DbPullRequest {

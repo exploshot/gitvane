@@ -16,14 +16,15 @@ use shared_types::{
     SetReviewNodesExpandedRequest,
 };
 
+use crate::engine::Snapshot;
 use crate::sql::error::{
     bounded_value, list_limit_exceeded, map_backend_error, sql_err, sql_failure, transaction,
 };
 use crate::sql::limits::MAX_CONFIGURED_REVIEW_TEAMMATES;
 use crate::sql::records::{fold_login, validate_login};
-use crate::sql::repositories::provider_account::ProviderAccountRepository;
-use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
-use crate::sql::repositories::pull_request::PullRequestRepository;
+use crate::sql::repositories::provider_account as account_store;
+use crate::sql::repositories::provider_repository as repository_store;
+use crate::sql::repositories::pull_request as pull_request_store;
 use crate::sql::schema::{
     provider_account, pull_request_review_comparison, pull_request_review_publication_state,
     review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
@@ -625,16 +626,17 @@ fn capture_values(
 
 fn resolve_publication_selector(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<OwnedPullRequest> {
     let account_id = RecordId::parse(&selector.provider_account_id)?;
     let repository_id = RecordId::parse(&selector.provider_repository_id)?;
     let pull_request_id = RecordId::parse(&selector.pull_request_id)?;
-    let account = ProviderAccountRepository::find(connection, &account_id)?
+    let account =
+        account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let repository = repository_store::find(snapshot, &repository_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
-    let repository = ProviderRepositoryRepository::find(connection, &repository_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
-    let pull_request = PullRequestRepository::find(connection, &pull_request_id)?
+    let pull_request = pull_request_store::find(snapshot, &pull_request_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     if repository.provider_account_id != account_id
         || pull_request.provider_repository_id != repository_id
@@ -653,6 +655,7 @@ fn resolve_publication_selector(
 
 fn resolve_scope(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<OwnedScope> {
     let base_oid = CommitOid::parse(&scope.base_oid)?;
@@ -662,7 +665,7 @@ fn resolve_scope(
         provider_repository_id: scope.provider_repository_id.clone(),
         pull_request_id: scope.pull_request_id.clone(),
     };
-    let owned = resolve_publication_selector(connection, &selector)?;
+    let owned = resolve_publication_selector(connection, snapshot, &selector)?;
     if owned.provider_kind != provider_kind(scope.provider_kind) || owned.head_oid != head_oid {
         return Err(invalid(UNKNOWN_OWNERSHIP));
     }
@@ -795,9 +798,10 @@ fn next_projection_generation(state: &DbPublicationState) -> Result<i64> {
 
 pub(crate) fn snapshot_review_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<ReviewPublicationBaseline> {
-    let owned = resolve_publication_selector(connection, selector)?;
+    let owned = resolve_publication_selector(connection, snapshot, selector)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     Ok(ReviewPublicationBaseline {
         selector: selector.clone(),
@@ -826,11 +830,12 @@ fn baseline_matches(
 
 fn verify_capture(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     owned: &OwnedScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<DbComparison> {
     let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
-        validate_capture_ownership(connection, owned, capture)?;
+        validate_capture_ownership(connection, snapshot, owned, capture)?;
     let current = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -859,6 +864,7 @@ fn verify_capture(
 
 fn validate_capture_ownership(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     owned: &OwnedScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<(RecordId, CommitOid, CommitOid, CommitOid)> {
@@ -867,7 +873,7 @@ fn validate_capture_ownership(
     if head_oid != &owned.head_oid || effective_base_oid != &owned.base_oid {
         return Err(invalid(STALE_COMPARISON));
     }
-    let target_repository = ProviderRepositoryRepository::find(connection, target_repository_id)?
+    let target_repository = repository_store::find(snapshot, target_repository_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     if target_repository.provider_account_id != owned.account_id {
         return Err(invalid(UNKNOWN_OWNERSHIP));
@@ -983,16 +989,17 @@ fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64
 
 pub(crate) fn replace_current_review_comparison(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<()> {
-    let owned = resolve_scope(connection, scope)?;
+    let owned = resolve_scope(connection, snapshot, scope)?;
     let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
         capture_values(capture)?;
     if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
         return Err(invalid(STALE_COMPARISON));
     }
-    let target_repository = ProviderRepositoryRepository::find(connection, &target_repository_id)?
+    let target_repository = repository_store::find(snapshot, &target_repository_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     if target_repository.provider_account_id != owned.account_id {
         return Err(invalid(UNKNOWN_OWNERSHIP));
@@ -1049,17 +1056,21 @@ pub(crate) fn replace_current_review_comparison(
 
 pub(crate) fn save_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
     capture: &ReviewComparisonCapture,
     saved_at: i64,
 ) -> Result<()> {
-    save_review_analysis_contents(connection, analysis, inventory, capture, saved_at, true, false)?;
+    save_review_analysis_contents(
+        connection, snapshot, analysis, inventory, capture, saved_at, true, false,
+    )?;
     Ok(())
 }
 
 fn save_review_analysis_contents(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
     capture: &ReviewComparisonCapture,
@@ -1070,14 +1081,14 @@ fn save_review_analysis_contents(
     if saved_at < 0 {
         return Err(invalid("review analysis saved timestamp is invalid"));
     }
-    let owned = resolve_scope(connection, &analysis.scope)?;
+    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
     if staged {
-        validate_capture_ownership(connection, &owned, capture)?;
+        validate_capture_ownership(connection, snapshot, &owned, capture)?;
     } else {
-        verify_capture(connection, &owned, capture)?;
+        verify_capture(connection, snapshot, &owned, capture)?;
     }
     let generation = RecordId::generate()?;
     let manifest = if publish_pages {
@@ -1300,6 +1311,7 @@ fn partition_manifest(
 
 pub(crate) fn publish_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     baseline: &ReviewPublicationBaseline,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
@@ -1312,18 +1324,19 @@ pub(crate) fn publish_review_analysis(
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
-    let owned = resolve_scope(connection, &analysis.scope)?;
+    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
     }
-    replace_current_review_comparison(connection, &analysis.scope, capture)?;
-    save_review_analysis(connection, analysis, inventory, capture, saved_at)?;
+    replace_current_review_comparison(connection, snapshot, &analysis.scope, capture)?;
+    save_review_analysis(connection, snapshot, analysis, inventory, capture, saved_at)?;
     advance_publication_generation(connection, &state, next_projection_generation(&state)?)
 }
 
 pub(crate) fn begin_review_analysis_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     baseline: &ReviewPublicationBaseline,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
@@ -1333,26 +1346,28 @@ pub(crate) fn begin_review_analysis_publication(
     if saved_at < 0 || inventory.scope != analysis.scope {
         return Err(invalid("review analysis publication input is invalid"));
     }
-    let owned = resolve_scope(connection, &analysis.scope)?;
+    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
     }
     let generation = save_review_analysis_contents(
-        connection, analysis, inventory, capture, saved_at, false, true,
+        connection, snapshot, analysis, inventory, capture, saved_at, false, true,
     )?;
     advance_publication_generation(connection, &state, state.projection_generation)?;
-    let row = fetch_review_analysis_generation_row(connection, &analysis.scope, &generation)?
-        .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
+    let row =
+        fetch_review_analysis_generation_row(connection, snapshot, &analysis.scope, &generation)?
+            .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     decode_manifest(&row, &analysis.scope)
 }
 
 pub(crate) fn publish_review_analysis_stack(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     page: &ReviewAnalysisPage,
 ) -> Result<ReviewAnalysisManifest> {
-    let row = fetch_review_analysis_generation_row(connection, scope, &page.generation)?
+    let row = fetch_review_analysis_generation_row(connection, snapshot, scope, &page.generation)?
         .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     let mut manifest = decode_manifest(&row, scope)?;
     if manifest.complete || manifest.pending_stack_ids.first() != Some(&page.stack.id) {
@@ -1417,11 +1432,12 @@ pub(crate) fn publish_review_analysis_stack(
 
 pub(crate) fn complete_review_analysis_publication(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     generation: &str,
     capture: &ReviewComparisonCapture,
 ) -> Result<()> {
-    let row = fetch_review_analysis_generation_row(connection, scope, generation)?
+    let row = fetch_review_analysis_generation_row(connection, snapshot, scope, generation)?
         .ok_or_else(|| invalid("review analysis publication manifest is missing"))?;
     let mut manifest = decode_manifest(&row, scope)?;
     if row.is_valid
@@ -1482,7 +1498,7 @@ pub(crate) fn complete_review_analysis_publication(
     {
         return Err(invalid("review analysis file index is incomplete"));
     }
-    replace_current_review_comparison(connection, scope, capture)?;
+    replace_current_review_comparison(connection, snapshot, scope, capture)?;
     diesel::update(
         review_analysis::table
             .filter(review_analysis::pull_request_id.eq(&row.pull_request_id))
@@ -1513,10 +1529,11 @@ pub(crate) fn complete_review_analysis_publication(
 
 fn fetch_review_analysis_generation_row(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     generation: &str,
 ) -> Result<Option<DbReviewAnalysis>> {
-    let owned = resolve_scope(connection, scope)?;
+    let owned = resolve_scope(connection, snapshot, scope)?;
     review_analysis::table
         .filter(review_analysis::provider_account_id.eq(&owned.account_id))
         .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
@@ -1532,9 +1549,10 @@ fn fetch_review_analysis_generation_row(
 
 fn fetch_review_analysis_row(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<DbReviewAnalysis>> {
-    let owned = resolve_scope(connection, scope)?;
+    let owned = resolve_scope(connection, snapshot, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -1590,9 +1608,10 @@ fn fetch_review_analysis_row(
 
 fn fetch_review_analysis_file_header(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<DbReviewAnalysisFileHeader>> {
-    let owned = resolve_scope(connection, scope)?;
+    let owned = resolve_scope(connection, snapshot, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -1998,26 +2017,30 @@ fn validate_preindex_analysis(
 
 pub(crate) fn get_review_analysis_manifest(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<ReviewAnalysisManifest>> {
-    fetch_review_analysis_row(connection, scope)?
+    fetch_review_analysis_row(connection, snapshot, scope)?
         .map(|row| decode_manifest(&row, scope))
         .transpose()
 }
 
 pub(crate) fn get_review_analysis_order_rule_digest(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<String>> {
-    Ok(fetch_review_analysis_file_header(connection, scope)?.map(|row| row.order_rule_digest))
+    Ok(fetch_review_analysis_file_header(connection, snapshot, scope)?
+        .map(|row| row.order_rule_digest))
 }
 
 pub(crate) fn get_review_analysis_page(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     ordinal: u32,
 ) -> Result<Option<ReviewAnalysisPage>> {
-    let Some(row) = fetch_review_analysis_file_header(connection, scope)? else {
+    let Some(row) = fetch_review_analysis_file_header(connection, snapshot, scope)? else {
         return Ok(None);
     };
     let ordinal = i32::try_from(ordinal)
@@ -2055,27 +2078,38 @@ pub(crate) fn get_review_analysis_page(
 
 pub(crate) fn get_review_analysis_file(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     file_id: &str,
 ) -> Result<Option<ReviewFile>> {
-    get_review_analysis_file_cached(connection, scope, file_id, &mut ReviewPageCache::default())
+    get_review_analysis_file_cached(
+        connection,
+        snapshot,
+        scope,
+        file_id,
+        &mut ReviewPageCache::default(),
+    )
 }
 
 pub(crate) fn get_review_analysis_file_cached(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     file_id: &str,
     cache: &mut ReviewPageCache,
 ) -> Result<Option<ReviewFile>> {
-    let Some(row) = fetch_review_analysis_file_header(connection, scope)? else { return Ok(None) };
+    let Some(row) = fetch_review_analysis_file_header(connection, snapshot, scope)? else {
+        return Ok(None);
+    };
     get_review_analysis_file_from_header(connection, &row, file_id, cache)
 }
 
 pub(crate) fn has_review_analysis(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<bool> {
-    fetch_review_analysis_file_header(connection, scope).map(|row| row.is_some())
+    fetch_review_analysis_file_header(connection, snapshot, scope).map(|row| row.is_some())
 }
 
 fn review_file_ordinal(
@@ -2119,9 +2153,10 @@ fn get_review_analysis_file_from_header(
 
 pub(crate) fn current_review_analysis_scope(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<Option<ReviewAnalysisScope>> {
-    let owned = resolve_publication_selector(connection, selector)?;
+    let owned = resolve_publication_selector(connection, snapshot, selector)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -2151,10 +2186,11 @@ pub(crate) fn current_review_analysis_scope(
 
 pub(crate) fn load_review_node_expansions(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
     ordinal: u32,
 ) -> Result<Option<Vec<ReviewNodeId>>> {
-    let Some(analysis) = fetch_review_analysis_file_header(connection, scope)? else {
+    let Some(analysis) = fetch_review_analysis_file_header(connection, snapshot, scope)? else {
         return Ok(None);
     };
     let ordinal = i32::try_from(ordinal)
@@ -2200,11 +2236,11 @@ pub(crate) fn load_review_node_expansions(
 
 pub(crate) fn set_review_density(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewDensityRequest,
 ) -> Result<()> {
     let account_id = RecordId::parse(&request.provider_account_id)?;
-    ProviderAccountRepository::find(connection, &account_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     diesel::insert_into(review_analysis_settings::table)
         .values((
             review_analysis_settings::provider_account_id.eq(&account_id),
@@ -2222,11 +2258,11 @@ pub(crate) fn set_review_density(
 
 pub(crate) fn review_density(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
 ) -> Result<Option<ReviewDensity>> {
     let account_id = RecordId::parse(provider_account_id)?;
-    ProviderAccountRepository::find(connection, &account_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     let stored: Option<String> = review_analysis_settings::table
         .find(&account_id)
         .select(review_analysis_settings::density)
@@ -2240,12 +2276,12 @@ pub(crate) fn review_density(
 
 pub(crate) fn replace_configured_review_teammates(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
     logins: &[String],
 ) -> Result<()> {
     let account_id = RecordId::parse(provider_account_id)?;
-    ProviderAccountRepository::find(connection, &account_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     if logins.len() > MAX_CONFIGURED_REVIEW_TEAMMATES {
         return Err(invalid("review analysis teammate set exceeds limit"));
     }
@@ -2285,11 +2321,11 @@ pub(crate) fn replace_configured_review_teammates(
 
 pub(crate) fn list_configured_review_teammates(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_account_id: &str,
 ) -> Result<Vec<String>> {
     let account_id = RecordId::parse(provider_account_id)?;
-    ProviderAccountRepository::find(connection, &account_id)?
-        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    account_store::find(snapshot, &account_id)?.ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     let rows: Vec<String> = review_analysis_configured_teammate::table
         .filter(review_analysis_configured_teammate::provider_account_id.eq(account_id))
         .select(review_analysis_configured_teammate::login)
@@ -2311,9 +2347,10 @@ pub(crate) fn list_configured_review_teammates(
 
 pub(crate) fn set_review_node_expanded(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewNodeExpandedRequest,
 ) -> Result<()> {
-    let stored = fetch_review_analysis_file_header(connection, &request.scope)?
+    let stored = fetch_review_analysis_file_header(connection, snapshot, &request.scope)?
         .ok_or_else(|| invalid(STALE_COMPARISON))?;
     let analysis_id = stored.id.clone();
     let (node_kind, file_id, section_id) = node_parts(&request.node_id)?;
@@ -2377,6 +2414,7 @@ pub(crate) fn set_review_node_expanded(
 
 pub(crate) fn set_review_nodes_expanded(
     connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     request: &SetReviewNodesExpandedRequest,
 ) -> Result<()> {
     if request.node_ids.is_empty() || request.node_ids.len() > MAX_REVIEW_NODE_EXPANSION_BATCH {
@@ -2389,6 +2427,7 @@ pub(crate) fn set_review_nodes_expanded(
     for node_id in &request.node_ids {
         set_review_node_expanded(
             connection,
+            snapshot,
             &SetReviewNodeExpandedRequest {
                 scope: request.scope.clone(),
                 node_id: node_id.clone(),

@@ -1,43 +1,12 @@
-use std::cell::Cell;
-
-use diesel::connection::{Instrumentation, InstrumentationEvent, set_default_instrumentation};
 use shared_types::{
     ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, AdvisoryFinding, AdvisoryIdentifier, AdvisoryRangeKind,
     AdvisorySeverity, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_FINDINGS,
 };
-use store::advisory::{AdvisoryPackage, AdvisoryStore, StateConnection};
+use store::advisory::{AdvisoryPackage, AdvisoryStore};
 use tempfile::TempDir;
 
 const FETCHED_AT: i64 = 1_000_000;
 const PACKAGE_NAME: &str = "shared-package";
-// see NGG-1972
-const RANGE_QUERY: &str = "affected_ranges";
-const ALIAS_QUERY: &str = "aliases";
-const EXPECTED_QUERIES_PER_RELATION: usize = 1;
-
-thread_local! {
-    static RANGE_QUERIES: Cell<usize> = const { Cell::new(0) };
-    static ALIAS_QUERIES: Cell<usize> = const { Cell::new(0) };
-}
-
-fn increment(counter: &'static std::thread::LocalKey<Cell<usize>>) {
-    counter.with(|count| count.set(count.get() + 1));
-}
-
-fn count_queries() -> Option<Box<dyn Instrumentation>> {
-    Some(Box::new(|event: InstrumentationEvent<'_>| {
-        if let InstrumentationEvent::StartQuery { query, .. } = event {
-            let sql = query.to_string();
-            if sql.contains(RANGE_QUERY) {
-                increment(&RANGE_QUERIES);
-            }
-            if sql.contains(ALIAS_QUERY) {
-                increment(&ALIAS_QUERIES);
-            }
-        }
-    }))
-}
-
 fn package(index: usize) -> AdvisoryPackage {
     AdvisoryPackage {
         name: PACKAGE_NAME.into(),
@@ -74,13 +43,9 @@ fn package(index: usize) -> AdvisoryPackage {
 }
 
 #[test]
-fn lookup_batches_range_and_alias_reads_at_finding_limit() {
-    set_default_instrumentation(count_queries).expect("install query counter");
+fn lookup_returns_every_finding_at_finding_limit() {
     let dir = TempDir::new().expect("directory");
-    let state_dir = TempDir::new().expect("state directory");
     let mut store = AdvisoryStore::open(dir.path()).expect("open corpus");
-    let mut state =
-        StateConnection::open(&state_dir.path().join("state.sqlite3")).expect("open state");
     let mut expected = (0..MAX_ADVISORY_FINDINGS).map(package).collect::<Vec<_>>();
     assert_eq!(expected.len(), MAX_ADVISORY_FINDINGS);
     store
@@ -92,17 +57,11 @@ fn lookup_batches_range_and_alias_reads_at_finding_limit() {
             &[],
         )
         .expect("install corpus");
-    store.update_pointer(&mut state, FETCHED_AT).expect("publish corpus");
-    RANGE_QUERIES.set(0);
-    ALIAS_QUERIES.set(0);
-    let actual = store
-        .lookup(&mut state, Ecosystem::Npm, PACKAGE_NAME, FETCHED_AT)
-        .expect("lookup findings");
+    store.update_pointer(FETCHED_AT).expect("publish corpus");
+    let actual = store.lookup(Ecosystem::Npm, PACKAGE_NAME, FETCHED_AT).expect("lookup findings");
     for item in &mut expected {
         item.finding.identifier.aliases.sort();
     }
     assert_eq!(actual.len(), MAX_ADVISORY_FINDINGS);
     assert_eq!(actual, expected.into_iter().map(|item| item.finding).collect::<Vec<_>>());
-    assert_eq!(RANGE_QUERIES.get(), EXPECTED_QUERIES_PER_RELATION);
-    assert_eq!(ALIAS_QUERIES.get(), EXPECTED_QUERIES_PER_RELATION);
 }

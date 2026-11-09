@@ -437,10 +437,7 @@ impl AdvisoryCorpusSync {
                             (provenance, None)
                         }
                     };
-                    let mut durable = store::advisory::StateConnection::open(
-                        &root.join(store::SQL_DATABASE_FILE_NAME),
-                    )?;
-                    corpus.update_pointer(&mut durable, now()?)?;
+                    corpus.update_pointer(now()?)?;
                     if let Some(pending) = pending {
                         session
                             .validators

@@ -226,7 +226,7 @@ impl RecordKey {
         self
     }
 
-    pub(super) fn from_encoded(bytes: &[u8]) -> Self {
+    pub fn from_encoded(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
     }
 

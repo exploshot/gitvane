@@ -5,7 +5,9 @@ use shared_types::{
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
+    advisory::records::{AdvisoryPointerRecord, AdvisoryProvenanceRecord, StoredAdvisoryPackage},
     conflict_agent_drafts::StoredDraftRow,
+    job_sequence_ledger::LedgerHighWater,
     lease_ledger::LeaseLedger,
     local_pull_request_projection::StoredLocalPullRequestProjection,
     local_task_launch_profile::LocalTaskLaunchOverride,
@@ -221,6 +223,27 @@ pub const LOCAL_AGENT_REPORTS_BY_SCOPE: Keyspace<String> = Keyspace::new(
 pub const LOCAL_AGENT_SUGGESTION_RUNS: Keyspace<String> =
     Keyspace::new("durable.local_agent_suggestion_runs", &[0x53, 0x03], 1, DurabilityClass::Synced);
 
+pub const LEDGER_HIGH_WATER: Keyspace<LedgerHighWater> =
+    Keyspace::new("durable.ledger_high_water", &[0x41, 0x01], 1, DurabilityClass::Synced);
+
+pub const LEDGER_MARKS: Keyspace<u32> =
+    Keyspace::new("durable.ledger_marks", &[0x41, 0x02], 1, DurabilityClass::Synced);
+
+pub const LEDGER_ARCHIVED_MARKS: Keyspace<u32> =
+    Keyspace::new("durable.ledger_archived_marks", &[0x41, 0x03], 1, DurabilityClass::Synced);
+
+pub const ADVISORY_PROVENANCE: Keyspace<AdvisoryProvenanceRecord> =
+    Keyspace::new("cache.advisory_provenance", &[0x42, 0x01], 1, DurabilityClass::Synced);
+
+pub const ADVISORY_PACKAGES: Keyspace<StoredAdvisoryPackage> =
+    Keyspace::new("cache.advisory_packages", &[0x42, 0x02], 1, DurabilityClass::Relaxed);
+
+pub const ADVISORY_REJECTED: Keyspace<(String, String)> =
+    Keyspace::new("cache.advisory_rejected", &[0x42, 0x03], 1, DurabilityClass::Relaxed);
+
+pub const ADVISORY_POINTER: Keyspace<AdvisoryPointerRecord> =
+    Keyspace::new("cache.advisory_pointer", &[0x42, 0x04], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -304,6 +327,13 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         LOCAL_AGENT_REVIEW_REPORTS.descriptor(),
         LOCAL_AGENT_REPORTS_BY_SCOPE.descriptor(),
         LOCAL_AGENT_SUGGESTION_RUNS.descriptor(),
+        LEDGER_HIGH_WATER.descriptor(),
+        LEDGER_MARKS.descriptor(),
+        LEDGER_ARCHIVED_MARKS.descriptor(),
+        ADVISORY_PROVENANCE.descriptor(),
+        ADVISORY_PACKAGES.descriptor(),
+        ADVISORY_REJECTED.descriptor(),
+        ADVISORY_POINTER.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -374,6 +404,13 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     LOCAL_AGENT_REVIEW_REPORTS.prefix(),
     LOCAL_AGENT_REPORTS_BY_SCOPE.prefix(),
     LOCAL_AGENT_SUGGESTION_RUNS.prefix(),
+    LEDGER_HIGH_WATER.prefix(),
+    LEDGER_MARKS.prefix(),
+    LEDGER_ARCHIVED_MARKS.prefix(),
+    ADVISORY_PROVENANCE.prefix(),
+    ADVISORY_PACKAGES.prefix(),
+    ADVISORY_REJECTED.prefix(),
+    ADVISORY_POINTER.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

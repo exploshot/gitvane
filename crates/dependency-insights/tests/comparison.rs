@@ -224,8 +224,6 @@ fn advisory_without_severity_or_fix_renders_unknown_fields() {
 #[test]
 fn both_sides_report_the_same_bundle_revision() {
     let dir = tempfile::tempdir().expect("directory");
-    let mut state =
-        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
     let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
     let digest = provenance().bundle_revision_sha256.expect("digest");
     corpus
@@ -240,10 +238,9 @@ fn both_sides_report_the_same_bundle_revision() {
             &[],
         )
         .expect("install");
-    corpus.update_pointer(&mut state, NOW).expect("publish");
+    corpus.update_pointer(NOW).expect("publish");
     let (base, head) = match_pair(
         &mut corpus,
-        &mut state,
         &[dependency(PACKAGE, BASE_VERSION)],
         &[dependency(PACKAGE, HEAD_VERSION)],
         NOW,
@@ -664,8 +661,6 @@ fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
 #[test]
 fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
     let dir = tempfile::tempdir().expect("directory");
-    let mut state =
-        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
     let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
     let digest = provenance().bundle_revision_sha256.expect("digest");
     let rejected_name = "only-rejected";
@@ -688,10 +683,9 @@ fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
             }],
         )
         .expect("install");
-    corpus.update_pointer(&mut state, NOW).expect("publish");
+    corpus.update_pointer(NOW).expect("publish");
     let (base, head) = match_pair(
         &mut corpus,
-        &mut state,
         &[dependency(rejected_name, BASE_VERSION)],
         &[dependency(clean_name, HEAD_VERSION)],
         NOW,
@@ -713,8 +707,6 @@ fn rejected_package_marker_fails_only_its_dependency_with_osv_ids() {
 #[test]
 fn rejected_package_marker_fails_unresolved_registry_dependency() {
     let dir = tempfile::tempdir().expect("directory");
-    let mut state =
-        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
     let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
     let digest = provenance().bundle_revision_sha256.expect("digest");
     let rejected_name = "only-rejected";
@@ -736,15 +728,15 @@ fn rejected_package_marker_fails_unresolved_registry_dependency() {
             }],
         )
         .expect("install");
-    corpus.update_pointer(&mut state, NOW).expect("publish");
+    corpus.update_pointer(NOW).expect("publish");
     let mut rejected = dependency(rejected_name, BASE_VERSION);
     rejected.resolved = None;
     rejected.resolution_state = ResolutionState::Unresolved;
     let mut unrelated = dependency("unrelated", BASE_VERSION);
     unrelated.resolved = None;
     unrelated.resolution_state = ResolutionState::Unresolved;
-    let (base, head) = match_pair(&mut corpus, &mut state, &[rejected], &[unrelated], NOW)
-        .expect("match unresolved pair");
+    let (base, head) =
+        match_pair(&mut corpus, &[rejected], &[unrelated], NOW).expect("match unresolved pair");
     assert_eq!(base.len(), 1);
     assert_eq!(head.len(), 1);
     assert_eq!(base[0].status, DependencyInsightStatus::Failed);

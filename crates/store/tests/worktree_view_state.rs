@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
 use shared_types::{
     GraphRevealTarget, HistoryScrollAnchor, RepositoryPaneLayout, RepositorySurfaceTab,
     WorktreeInspectionComparison, WorktreeInspectionState, WorktreeViewPatch, WorktreeViewState,
@@ -169,29 +167,19 @@ fn patch_merges_fields_atomically_and_rejects_invalid_section_keys() {
 }
 
 fn insert_raw(root: &Path, key: &str, payload: &[u8]) {
-    let mut connection = store::open_migrated(&store::sql_database_path(root)).unwrap();
-    diesel::sql_query(
-        "INSERT INTO durable_worktree_view_state (record_key, payload) VALUES (?1, ?2)",
+    let store = sql_store(root);
+    store::put_raw_durable_blob_for_test(
+        &store,
+        &store::engine::WORKTREE_VIEW_STATE,
+        &store::engine::RecordKey::new().text(key),
+        key,
+        payload,
     )
-    .bind::<Text, _>(key)
-    .bind::<Binary, _>(payload)
-    .execute(&mut connection)
     .unwrap();
 }
 
 fn insert_historical_oversized(root: &Path, key: &str, payload: &[u8]) {
-    let mut connection = store::open_migrated(&store::sql_database_path(root)).unwrap();
-    diesel::sql_query("DROP TRIGGER durable_worktree_view_state_payload_limit_insert")
-        .execute(&mut connection)
-        .unwrap();
     insert_raw(root, key, payload);
-    diesel::sql_query(format!(
-        "CREATE TRIGGER durable_worktree_view_state_payload_limit_insert BEFORE INSERT ON durable_worktree_view_state \
-         WHEN length(CAST(NEW.payload AS BLOB)) > {} BEGIN SELECT RAISE(ABORT, 'durable payload exceeds budget'); END",
-        store::DURABLE_RECORD_BUDGET_BYTES
-    ))
-    .execute(&mut connection)
-    .unwrap();
 }
 
 fn framed(key: &str, state: &WorktreeViewState) -> Vec<u8> {

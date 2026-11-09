@@ -1,12 +1,11 @@
 #![cfg(unix)]
 
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
 use serde_json::json;
 use shared_types::{
     MAX_REPOSITORY_ISSUE_PREFIXES, RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection,
     TrackerSource,
 };
+use store::engine::{RecordKey, TRACKER_BINDINGS, TRACKER_CONNECTIONS};
 use store::*;
 
 fn connection(id: &str) -> TrackerConnection {
@@ -206,9 +205,19 @@ fn tracker_bindings_isolate_repository_account_and_host() {
         get_tracker_connection(&sql, &second_bindings[0].connection_id).unwrap()
     );
 }
-fn insert_raw(root: &std::path::Path, table: &str, key: &str, payload: &[u8]) {
-    let mut sql = open_migrated(&sql_database_path(root)).unwrap();
-    diesel::sql_query(format!("INSERT INTO {table} (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload")).bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();
+fn insert_raw_connection(store: &SqlStore, id: &str, payload: &[u8]) {
+    put_raw_durable_blob_for_test(
+        store,
+        &TRACKER_CONNECTIONS,
+        &RecordKey::new().text(id),
+        id,
+        payload,
+    )
+    .unwrap();
+}
+
+fn insert_raw_binding(store: &SqlStore, record_key: &RecordKey, key: &str, payload: &[u8]) {
+    put_raw_durable_blob_for_test(store, &TRACKER_BINDINGS, record_key, key, payload).unwrap();
 }
 
 #[test]
@@ -299,7 +308,6 @@ fn corrupt_future_and_secret_tracker_records_fail_closed() {
     let root = tempfile::tempdir().unwrap();
     let sql = sql_store(root.path());
     put_tracker_connection(&sql, &connection("work")).unwrap();
-    drop(sql);
     let mut secret = serde_json::to_value(connection("work")).unwrap();
     secret["token"] = json!("do-not-persist");
     let mut secret_bytes = vec![TRACKER_ENCODING_VERSION];
@@ -310,11 +318,9 @@ fn corrupt_future_and_secret_tracker_records_fail_closed() {
         secret_bytes,
         vec![TRACKER_ENCODING_VERSION; TRACKER_RECORD_BUDGET_BYTES + 1],
     ] {
-        insert_raw(root.path(), "durable_tracker_connections", "work", &bytes);
-        let sql = sql_store(root.path());
+        insert_raw_connection(&sql, "work", &bytes);
         assert!(get_tracker_connection(&sql, "work").is_err());
         assert!(list_tracker_connections(&sql).is_err());
-        drop(sql);
     }
 }
 
@@ -327,18 +333,20 @@ fn decoded_bindings_reject_missing_references_and_duplicate_prefixes() {
     put_tracker_connection(&sql, &connection("first")).unwrap();
     put_tracker_connection(&sql, &connection("second")).unwrap();
     put_repository_tracker_binding(&sql, &binding(&repository, "first", &["NGG"])).unwrap();
-    drop(sql);
     let identity = RepositoryIdentity::from_directory(&repository).unwrap();
     let key = format!("{}|second", identity.as_str());
     let record = json!({"repositoryIdentity": identity.as_str(), "binding": binding(&repository, "second", &["NGG"])});
     let mut payload = vec![TRACKER_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&record).unwrap());
-    insert_raw(root.path(), "durable_tracker_bindings", &key, &payload);
-    let sql = sql_store(root.path());
+    insert_raw_binding(
+        &sql,
+        &RecordKey::new().text(identity.as_str()).text("second"),
+        &key,
+        &payload,
+    );
     assert!(get_repository_tracker_bindings(&sql, &repository).is_err());
-    drop(sql);
-    insert_raw(root.path(), "durable_tracker_connections", "first", &[99]);
-    assert!(get_repository_tracker_bindings(&sql_store(root.path()), &repository).is_err());
+    insert_raw_connection(&sql, "first", &[99]);
+    assert!(get_repository_tracker_bindings(&sql, &repository).is_err());
 }
 
 #[test]
@@ -394,9 +402,7 @@ fn corrupt_binding_aborts_cascade_and_prefix_limit_applies_to_stored_rows() {
     let sql = sql_store(root.path());
     put_tracker_connection(&sql, &connection("work")).unwrap();
     put_repository_tracker_binding(&sql, &binding(&repository, "work", &["NGG"])).unwrap();
-    drop(sql);
-    insert_raw(root.path(), "durable_tracker_bindings", "malformed", b"bad");
-    let sql = sql_store(root.path());
+    insert_raw_binding(&sql, &RecordKey::new().text("malformed"), "malformed", b"bad");
     assert!(remove_tracker_connection(&sql, "work").is_err());
     assert!(get_tracker_connection(&sql, "work").unwrap().is_some());
     let root = tempfile::tempdir().unwrap();

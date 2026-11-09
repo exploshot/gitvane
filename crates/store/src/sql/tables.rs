@@ -61,17 +61,8 @@ pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_ref
 pub const STACK_TABLE: &str = "stack";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
 pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
-pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
-pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
-pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
 pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
-pub const DURABLE_AUTHORIZED_REPOSITORIES_TABLE: &str = "durable_authorized_repositories";
-pub const DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE: &str = "durable_remote_deployment_consent";
-pub const DURABLE_REPOSITORY_CONFIGURATION_TABLE: &str = "durable_repository_configuration";
-pub const REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE: &str = "repository_configuration_legacy_keys";
 pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
-pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
-pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
@@ -80,7 +71,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 75] = [
+pub const SQL_TABLE_NAMES: [&str; 66] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -111,17 +102,9 @@ pub const SQL_TABLE_NAMES: [&str; 75] = [
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,
     RECENT_REPOSITORY_IMPORT_TABLE,
-    DURABLE_APP_SETTINGS_TABLE,
-    DURABLE_WORKSPACE_SESSION_TABLE,
-    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+    ,
     DURABLE_PROVIDER_PROFILES_TABLE,
-    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
-    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
-    DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-    REPOSITORY_CONFIGURATION_LEGACY_KEYS_TABLE,
     DURABLE_ACCOUNT_REGISTRY_TABLE,
-    DURABLE_TRACKER_CONNECTIONS_TABLE,
-    DURABLE_TRACKER_BINDINGS_TABLE,
     DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
     REPOSITORY_SETTINGS_TABLE,

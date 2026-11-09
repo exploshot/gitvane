@@ -9,14 +9,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    repository_configuration_legacy_keys (record_key) {
-        record_key -> Text,
-        original_payload -> Binary,
-        upgraded_payload -> Binary,
-    }
-}
-
-diesel::table! {
     agent_tool_calls (run_id, sequence) {
         run_id -> Text,
         sequence -> BigInt,
@@ -426,16 +418,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    durable_app_settings (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_authorized_repositories (grantee, record_key) {
-        grantee -> Text,
-        record_key -> Text,
         payload -> Binary,
     }
 }
@@ -452,49 +434,6 @@ diesel::table! {
 
 diesel::table! {
     durable_provider_profiles (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_remote_deployment_consent (grantee, record_key) {
-        grantee -> Text,
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_repository_configuration (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_tracker_bindings (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_tracker_connections (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_workspace_session (record_key) {
-        record_key -> Text,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
-    durable_worktree_view_state (record_key) {
         record_key -> Text,
         payload -> Binary,
     }
@@ -890,7 +829,6 @@ diesel::joinable!(agent_run_user_layers -> microvm_sessions (session_id));
 diesel::joinable!(microvm_residue -> microvm_sessions (session_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
-    repository_configuration_legacy_keys,
     agent_runs,
     agent_run_process_identity,
     agent_run_usage,
@@ -926,16 +864,9 @@ diesel::allow_tables_to_appear_in_same_query!(
     advisory_corpus_pointer,
     dependency_analysis_provenance,
     durable_account_registry,
-    durable_app_settings,
-    durable_authorized_repositories,
+    ,
     durable_import_completion,
     durable_provider_profiles,
-    durable_remote_deployment_consent,
-    durable_repository_configuration,
-    durable_tracker_bindings,
-    durable_tracker_connections,
-    durable_workspace_session,
-    durable_worktree_view_state,
     conditional_request_validator,
     draft_comment,
     provider_account,

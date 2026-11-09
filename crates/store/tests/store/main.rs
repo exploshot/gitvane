@@ -122,8 +122,6 @@ mod sql_local_pull_request_projection;
 mod sql_microvm;
 #[path = "../sql_migration_dependency_insights.rs"]
 mod sql_migration_dependency_insights;
-#[path = "../sql_migration_jira_tracker_source.rs"]
-mod sql_migration_jira_tracker_source;
 #[path = "../sql_migration_local_checks.rs"]
 mod sql_migration_local_checks;
 #[path = "../sql_migration_lock.rs"]

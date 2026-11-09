@@ -7,18 +7,15 @@ use store::sql_schema::{
     agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
     bus_threads, conditional_request_validator, dependency_analysis_provenance, draft_comment,
-    durable_account_registry, durable_app_settings, durable_authorized_repositories,
-    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
-    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
-    durable_workspace_session, durable_worktree_view_state, local_check_definitions,
-    local_check_runs, microvm_residue, microvm_sessions, model_account_pool_state,
-    model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
-    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
-    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, recent_repository, recent_repository_import, repository,
-    repository_command_options, repository_configuration_legacy_keys, repository_provider_link,
-    repository_settings, review_analysis, review_analysis_chunk,
+    durable_account_registry, durable_import_completion, durable_provider_profiles,
+    local_check_definitions, local_check_runs, microvm_residue, microvm_sessions,
+    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    pool_history_retention_settings, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    recent_repository, recent_repository_import, repository, repository_command_options,
+    repository_provider_link, repository_settings, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
     review_draft, saved_pr_view, saved_pr_view_preset_seed, worktree,
@@ -301,17 +298,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("pool history retention projection");
     assert!(retention_rows.is_empty());
     covered += 1;
-    let legacy_keys = repository_configuration_legacy_keys::table
-        .select((
-            repository_configuration_legacy_keys::record_key,
-            repository_configuration_legacy_keys::original_payload,
-            repository_configuration_legacy_keys::upgraded_payload,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>, Vec<u8>)>(&mut connection)
-        .expect("repository configuration legacy keys projection");
-    assert!(legacy_keys.is_empty());
-    covered += 1;
     let tool_call_rows = agent_tool_calls::table
         .select((
             agent_tool_calls::run_id,
@@ -387,23 +373,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("durable_account_registry projection");
     assert!(durable_account_registry_rows.is_empty());
     covered += 1;
-    let durable_app_settings_rows = durable_app_settings::table
-        .select((durable_app_settings::record_key, durable_app_settings::payload))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_app_settings projection");
-    assert!(durable_app_settings_rows.is_empty());
-    covered += 1;
-    let durable_authorized_repositories_rows = durable_authorized_repositories::table
-        .select((
-            durable_authorized_repositories::grantee,
-            durable_authorized_repositories::record_key,
-            durable_authorized_repositories::payload,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Vec<u8>)>(&mut connection)
-        .expect("durable_authorized_repositories projection");
-    assert!(durable_authorized_repositories_rows.is_empty());
     covered += 1;
     let durable_import_completion_rows = durable_import_completion::table
         .select((
@@ -424,55 +393,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, Vec<u8>)>(&mut connection)
         .expect("durable_provider_profiles projection");
     assert!(durable_provider_profiles_rows.is_empty());
-    covered += 1;
-    let durable_remote_deployment_consent_rows = durable_remote_deployment_consent::table
-        .select((
-            durable_remote_deployment_consent::grantee,
-            durable_remote_deployment_consent::record_key,
-            durable_remote_deployment_consent::payload,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Vec<u8>)>(&mut connection)
-        .expect("durable_remote_deployment_consent projection");
-    assert!(durable_remote_deployment_consent_rows.is_empty());
-    covered += 1;
-    let durable_repository_configuration_rows = durable_repository_configuration::table
-        .select((
-            durable_repository_configuration::record_key,
-            durable_repository_configuration::payload,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_repository_configuration projection");
-    assert!(durable_repository_configuration_rows.is_empty());
-    covered += 1;
-    let durable_tracker_bindings_rows = durable_tracker_bindings::table
-        .select((durable_tracker_bindings::record_key, durable_tracker_bindings::payload))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_tracker_bindings projection");
-    assert!(durable_tracker_bindings_rows.is_empty());
-    covered += 1;
-    let durable_tracker_connections_rows = durable_tracker_connections::table
-        .select((durable_tracker_connections::record_key, durable_tracker_connections::payload))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_tracker_connections projection");
-    assert!(durable_tracker_connections_rows.is_empty());
-    covered += 1;
-    let durable_workspace_session_rows = durable_workspace_session::table
-        .select((durable_workspace_session::record_key, durable_workspace_session::payload))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_workspace_session projection");
-    assert!(durable_workspace_session_rows.is_empty());
-    covered += 1;
-    let durable_worktree_view_state_rows = durable_worktree_view_state::table
-        .select((durable_worktree_view_state::record_key, durable_worktree_view_state::payload))
-        .limit(ZERO_ROWS)
-        .load::<(String, Vec<u8>)>(&mut connection)
-        .expect("durable_worktree_view_state projection");
-    assert!(durable_worktree_view_state_rows.is_empty());
     covered += 1;
 
     let repositories = repository::table

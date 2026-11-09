@@ -28,6 +28,14 @@ const DIRECTORY_FLAGS: OFlags =
 
 pub use shared_errors::{LeaseError, LeaseResult};
 
+#[derive(Clone, Copy, Debug)]
+pub enum RepositoryReservation<'a> {
+    Shared,
+    Cleanup(&'a Path),
+    Targeted(&'a Path),
+    Exclusive,
+}
+
 pub trait LeaseClock: Send + Sync {
     fn now(&self) -> LeaseResult<Duration>;
 }
@@ -566,27 +574,37 @@ impl LeaseService {
         &self,
         worktree: &WorktreeHandle,
     ) -> LeaseResult<RepositoryMutationPermit> {
-        self.reserve_repository_checking(worktree, None)
+        self.reserve_repository_with(worktree, RepositoryReservation::Shared)
     }
     pub fn reserve_repository_for_cleanup(
         &self,
         worktree: &WorktreeHandle,
         cleanup_path: &Path,
     ) -> LeaseResult<RepositoryMutationPermit> {
-        self.reserve_repository_checking(worktree, Some(cleanup_path))
+        self.reserve_repository_with(worktree, RepositoryReservation::Cleanup(cleanup_path))
     }
-    fn reserve_repository_checking(
+    pub fn reserve_repository_with(
         &self,
         worktree: &WorktreeHandle,
-        occupied_path: Option<&Path>,
+        reservation: RepositoryReservation<'_>,
     ) -> LeaseResult<RepositoryMutationPermit> {
         same_core(&self.core, &worktree.core)?;
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         self.core.now()?;
         let id = LeaseId::create()?;
+        let run_worktrees = worktree.common.join(git_engine::AGENT_WORKTREE_DIRECTORY);
         self.core.transact(&worktree.ledger, |ledger| {
             if let Some(lease) = ledger.leases.iter().find(|lease| {
-                occupied_path.is_none_or(|occupied_path| lease.worktree == occupied_path)
+                let outside_runs =
+                    lease.worktree == worktree.path || !lease.worktree.starts_with(&run_worktrees);
+                match reservation {
+                    RepositoryReservation::Shared => outside_runs,
+                    RepositoryReservation::Cleanup(path) => lease.worktree == path,
+                    RepositoryReservation::Targeted(path) => {
+                        outside_runs || lease.worktree.starts_with(path)
+                    }
+                    RepositoryReservation::Exclusive => true,
+                }
             }) {
                 return Err(occupied_by(lease));
             }

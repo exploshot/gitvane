@@ -1,9 +1,16 @@
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
+use store::engine::{
+    RecordKey,
+    StackGroup, TRACKER_BINDINGS,
+};
+
 use store::{
     DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
-    StackGroup, StackOperationStateRecord, list_durable_record_keys_for_test,
+    SqlStore, StackOperationStateRecord, count_raw_durable_blobs_for_test,
+    list_raw_durable_blobs_for_test, list_recoverable_stack_operations, open_app_sql_store,
+    put_raw_durable_blobs_for_test,
 };
 
 use crate::sql_support::{
@@ -11,10 +18,14 @@ use crate::sql_support::{
     stack_operation,
 };
 
-const DURABLE_TABLE: &str = "durable_tracker_bindings";
 const STACK_ID: &str = "row-bound-stack";
-const SEEDED_DURABLE_ROWS: i64 = 5_000;
+const SEEDED_DURABLE_ROWS: usize = 5_000;
 const SEEDED_STACK_ROWS: i64 = 300;
+
+const KEY_PREFIX: &str = "target-";
+const OTHER_PREFIX: &str = "other-";
+const LIST_OPERATION: &str = "durable_list";
+const TRACKER_BINDINGS_SUBJECT: &str = "durable.tracker_bindings";
 
 #[derive(QueryableByName)]
 struct Population {
@@ -22,45 +33,63 @@ struct Population {
     population: i64,
 }
 
-fn seed_durable_rows(connection: &mut diesel::SqliteConnection) -> i64 {
-    diesel::sql_query(format!(
-        "WITH RECURSIVE rows(number) AS (SELECT 0 UNION ALL SELECT number + 1 FROM rows WHERE number + 1 < {SEEDED_DURABLE_ROWS}) \
-         INSERT INTO {DURABLE_TABLE} (record_key, payload) SELECT printf('target-%05d', number), x'01' FROM rows"
-    ))
-    .execute(connection)
-    .expect("durable rows seeded");
-    diesel::sql_query(format!("SELECT COUNT(*) AS population FROM {DURABLE_TABLE}"))
-        .get_result::<Population>(connection)
-        .expect("durable population read")
-        .population
+fn seed_durable_rows(store: &SqlStore) -> usize {
+    let entries: Vec<(RecordKey, String, Vec<u8>)> = (0..SEEDED_DURABLE_ROWS)
+        .map(|number| {
+            let key = format!("{KEY_PREFIX}{number:05}");
+            (RecordKey::new().text(KEY_PREFIX).text(&key), key, vec![1])
+        })
+        .collect();
+    put_raw_durable_blobs_for_test(store, &TRACKER_BINDINGS, &entries)
+        .expect("durable rows seeded");
+    count_raw_durable_blobs_for_test(store, &TRACKER_BINDINGS).expect("durable population read")
 }
 
 #[test]
-fn durable_list_stops_at_its_row_limit() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let population = seed_durable_rows(&mut connection);
+fn durable_list_is_refused_beyond_its_row_limit() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("store");
+    let population = seed_durable_rows(&store);
     assert!(population >= SEEDED_DURABLE_ROWS);
-    assert!(population > DURABLE_RECORD_LIST_LIMIT);
+    assert!(population > usize::try_from(DURABLE_RECORD_LIST_LIMIT).expect("row limit"));
 
-    let rows = list_durable_record_keys_for_test(&mut connection, DURABLE_TABLE, None)
-        .expect("durable records listed");
-    assert_eq!(rows.len(), usize::try_from(DURABLE_RECORD_LIST_LIMIT).expect("row limit"));
-    assert_eq!(rows.first().map(String::as_str), Some("target-00000"));
+    let refused = list_raw_durable_blobs_for_test(&store, &TRACKER_BINDINGS, &RecordKey::new())
+        .expect_err("an overfull durable list is refused, not truncated");
+    assert!(matches!(
+        refused,
+        shared_errors::Error::Store { operation: LIST_OPERATION, table, .. }
+            if table == TRACKER_BINDINGS_SUBJECT
+    ));
 }
 
 #[test]
-fn durable_prefix_list_stops_at_its_row_limit() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let population = seed_durable_rows(&mut connection);
-    assert!(population >= SEEDED_DURABLE_ROWS);
-    assert!(population > DURABLE_RECORD_LIST_LIMIT);
+fn durable_prefix_list_is_refused_beyond_its_row_limit_and_isolates_other_prefixes() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("store");
+    let population = seed_durable_rows(&store);
+    assert!(population > usize::try_from(DURABLE_RECORD_LIST_LIMIT).expect("row limit"));
+    put_raw_durable_blobs_for_test(
+        &store,
+        &TRACKER_BINDINGS,
+        &[(RecordKey::new().text(OTHER_PREFIX).text("a"), "a".to_owned(), vec![1])],
+    )
+    .expect("other row seeded");
 
-    let rows = list_durable_record_keys_for_test(&mut connection, DURABLE_TABLE, Some("target-"))
-        .expect("durable prefix records listed");
-    assert_eq!(rows.len(), usize::try_from(DURABLE_RECORD_LIST_LIMIT).expect("row limit"));
-    assert!(rows.iter().all(|key| key.starts_with("target-")));
+    let refused = list_raw_durable_blobs_for_test(
+        &store,
+        &TRACKER_BINDINGS,
+        &RecordKey::new().text(KEY_PREFIX),
+    )
+    .expect_err("an overfull prefix list is refused");
+    assert!(matches!(refused, shared_errors::Error::Store { operation: LIST_OPERATION, .. }));
+    let others = list_raw_durable_blobs_for_test(
+        &store,
+        &TRACKER_BINDINGS,
+        &RecordKey::new().text(OTHER_PREFIX),
+    )
+    .expect("other prefix listed");
+    assert_eq!(others.len(), 1);
+    assert!(others.iter().all(|blob| blob.key == "a"));
 }
 
 #[test]

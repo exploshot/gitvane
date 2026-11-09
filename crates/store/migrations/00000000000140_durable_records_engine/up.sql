@@ -1,0 +1,9 @@
+DROP TABLE durable_app_settings;
+DROP TABLE durable_workspace_session;
+DROP TABLE durable_worktree_view_state;
+DROP TABLE durable_repository_configuration;
+DROP TABLE durable_tracker_connections;
+DROP TABLE durable_tracker_bindings;
+DROP TABLE durable_authorized_repositories;
+DROP TABLE durable_remote_deployment_consent;
+DROP TABLE repository_configuration_legacy_keys;

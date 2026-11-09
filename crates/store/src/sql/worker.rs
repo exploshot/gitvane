@@ -29,7 +29,9 @@ use shared_types::{
 use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
+use crate::durable_blob;
 use crate::durable_engine::DurableEngine;
+use crate::engine::{REPOSITORY_CONFIGURATION, RecordKey, WORKSPACE_SESSION, WriteSet};
 use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
@@ -47,7 +49,6 @@ use crate::sql::bus::{
 use crate::sql::conditional_validators;
 use crate::sql::connection::{SQL_READER_POOL_SIZE, checkpoint, establish, establish_reader};
 use crate::sql::database_identity::DatabaseWitness;
-use crate::sql::durable_records;
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::job_budget::{JobBudgetLog, JobKind};
@@ -95,7 +96,7 @@ use crate::sql::stack_records::{
     StackWithImport,
 };
 use crate::sql::store;
-use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
+use crate::sql::tables::SQL_DATABASE_SUBJECT;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
@@ -106,7 +107,7 @@ use crate::sql::writer_lock::{
     writer_lock_deadline,
 };
 pub(crate) use payload::{PayloadBytes, payload_bytes_of};
-use shared_types::repository_configuration::{RepositoryConfiguration, SCOPE_KEY_SEPARATOR};
+use shared_types::repository_configuration::RepositoryConfiguration;
 use writer_batch::{WriterJob, WriterQueue, batched_job};
 
 pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
@@ -1956,24 +1957,20 @@ impl SqlStore {
 
     #[cfg(feature = "test-support")]
     pub async fn write_output_frame_probe(&self, frame: Vec<u8>) -> Result<()> {
+        let durable = self.durable_handle();
         self.run_batched_writer(
             WriterLane::Maintenance,
             OUTPUT_FRAME_PROBE_OPERATION,
             frame.len(),
-            move |connection| {
-                crate::sql::error::write_transaction(
-                    connection,
-                    OUTPUT_FRAME_PROBE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
-                    |connection| {
-                        durable_records::put(
-                            connection,
-                            crate::sql::tables::DURABLE_WORKSPACE_SESSION_TABLE,
-                            OUTPUT_FRAME_PROBE_KEY,
-                            &frame,
-                        )
-                    },
-                )
+            move |_| {
+                let mut writes = WriteSet::new();
+                durable_blob::put_plain(
+                    &mut writes,
+                    &WORKSPACE_SESSION,
+                    OUTPUT_FRAME_PROBE_KEY,
+                    &frame,
+                )?;
+                durable.commit(writes)
             },
         )
         .await
@@ -3409,17 +3406,15 @@ impl SqlStore {
         repository_identity: &str,
     ) -> Result<Vec<RepositoryConfiguration>> {
         let identity = repository_identity.to_owned();
-        self.read(move |connection| {
-            let prefix = format!("{identity}{SCOPE_KEY_SEPARATOR}");
-            durable_records::list_prefix(
-                connection,
-                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-                &prefix,
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            durable_blob::list_plain(
+                &durable.snapshot()?,
+                &REPOSITORY_CONFIGURATION,
+                &RecordKey::new().text(&identity),
             )?
             .into_iter()
-            .map(|row| {
-                crate::repository_configuration::decode(&identity, &row.record_key, &row.payload)
-            })
+            .map(|row| crate::repository_configuration::decode(&identity, &row.key, &row.payload))
             .collect()
         })
         .await
@@ -3447,17 +3442,15 @@ impl SqlStore {
         now: i64,
         minimum_delay_seconds: u32,
     ) -> Result<PullRequestInboxPollClaim> {
-        self.write(
-            payload_bytes_of(&(&account, &minimum_delay_seconds, &now))?,
-            move |connection| {
-                pull_request_inbox_poll::claim_pull_request_inbox_poll(
-                    connection,
-                    &account,
-                    now,
-                    minimum_delay_seconds,
-                )
-            },
-        )
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account, &minimum_delay_seconds, &now))?, move |_| {
+            pull_request_inbox_poll::claim_pull_request_inbox_poll(
+                &durable,
+                &account,
+                now,
+                minimum_delay_seconds,
+            )
+        })
         .await
     }
 
@@ -3466,9 +3459,10 @@ impl SqlStore {
         account: RecordId,
         next_poll_at: i64,
     ) -> Result<i64> {
-        self.write(payload_bytes_of(&(&account, &next_poll_at))?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&account, &next_poll_at))?, move |_| {
             pull_request_inbox_poll::extend_pull_request_inbox_poll(
-                connection,
+                &durable,
                 &account,
                 next_poll_at,
             )

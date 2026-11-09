@@ -2,8 +2,8 @@ mod lease_validation;
 mod leases;
 pub use leases::{
     DirectoryIdentity, LeaseClock, LeaseError, LeaseId, LeaseResult, LeaseService, LeaseSnapshot,
-    LeaseStatus, MutationPermit, OwnerSession, RepositoryMutationPermit, SystemLeaseClock,
-    WorkerLease, WorktreeAuthority, WorktreeHandle,
+    LeaseStatus, MutationPermit, OwnerSession, RepositoryMutationPermit, RepositoryReservation,
+    SystemLeaseClock, WorkerLease, WorktreeAuthority, WorktreeHandle,
 };
 
 mod lease_control;

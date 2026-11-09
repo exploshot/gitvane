@@ -301,50 +301,6 @@ async fn revoking_a_grant_refuses_the_next_call() {
     assert!(!remove_repository_grant(&identity).unwrap());
 }
 
-#[tokio::test]
-async fn failed_durable_revocation_keeps_the_active_grant_until_retry() {
-    const EXPECTED_GRANTS: usize = 1;
-    let root = tempfile::tempdir().unwrap();
-    let data = root.path().join("data");
-    std::fs::create_dir(&data).unwrap();
-    let repo = repository(root.path(), "failed-revocation");
-    let sql_store = store::open_app_sql_store(&data).unwrap();
-    let identity = enroll(&repo);
-    store::record_authorized_repository(
-        &sql_store,
-        store::DurableGrantee::Gui,
-        &identity,
-        &text(&repo),
-    )
-    .unwrap();
-    let connection = rusqlite::Connection::open(store::sql_database_path(&data)).unwrap();
-    connection
-        .execute_batch(
-            "CREATE TRIGGER fail_grant_delete BEFORE DELETE ON durable_authorized_repositories \
-             BEGIN SELECT RAISE(ABORT, 'induced grant deletion failure'); END;",
-        )
-        .unwrap();
-
-    assert!(revoke_repository_scope(&sql_store, &identity).is_err());
-    assert!(
-        ngg::ipc::dispatch::granted_repository_identities().unwrap().contains(&identity),
-        "a failed durable deletion must leave the active grant in place"
-    );
-    let recorded =
-        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
-    assert_eq!(recorded.grants.len(), EXPECTED_GRANTS);
-    assert_eq!(recorded.grants[0].identity, identity);
-    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
-
-    connection.execute_batch("DROP TRIGGER fail_grant_delete;").unwrap();
-    drop(sql_store);
-    let reopened = store::open_app_sql_store(&data).unwrap();
-    assert_eq!(seed_repository_scope(&reopened).unwrap().restored, EXPECTED_GRANTS);
-    assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
-    assert!(revoke_repository_scope(&reopened, &identity).unwrap());
-    assert_eq!(list_branches(text(&repo)).await.unwrap_err(), opaque_refusal());
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn a_grant_cannot_persist_between_revocation_deletion_and_scope_removal() {
@@ -507,14 +463,14 @@ async fn a_corrupt_grant_row_does_not_stop_the_remaining_grants_from_seeding() {
         &text(&repo),
     )
     .unwrap();
-    rusqlite::Connection::open(data.join("state.sqlite3"))
-        .unwrap()
-        .execute(
-            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) \
-             VALUES (?1, ?2, ?3)",
-            ("gui", "directory:404:404", vec![1_u8, b' ']),
-        )
-        .unwrap();
+    store::put_raw_durable_blob_for_test(
+        &sql_store,
+        &store::engine::AUTHORIZED_REPOSITORIES,
+        &store::engine::RecordKey::new().text("gui").text("directory:404:404"),
+        "directory:404:404",
+        &[1_u8, b' '],
+    )
+    .unwrap();
 
     let load = store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(load.grants.len(), 1, "the fixture must hold one decodable grant");

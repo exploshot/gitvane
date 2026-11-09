@@ -8,11 +8,12 @@ use shared_types::{
 };
 
 use crate::SqlStore;
+use crate::durable_blob::{self, plain_key};
+use crate::engine::{
+    RecordKey, RecordVersion, Snapshot, TRACKER_BINDINGS, TRACKER_CONNECTIONS, WriteSet,
+};
 use crate::error::store_err;
-use crate::sql::durable_records;
-use crate::sql::error::{transaction, write_transaction};
 use crate::sql::payload_bytes_of;
-use crate::sql::tables::{DURABLE_TRACKER_BINDINGS_TABLE, DURABLE_TRACKER_CONNECTIONS_TABLE};
 
 pub const TRACKER_ENCODING_VERSION: u8 = 1;
 pub const TRACKER_RECORD_BUDGET_BYTES: usize = 16 * 1024;
@@ -31,10 +32,6 @@ const CONNECTION_MISSING: &str = "issue tracker connection does not exist";
 const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing its base URL";
 const AMBIGUOUS_PREFIX: &str = "issue prefix is already assigned to another tracker connection";
 const REPOSITORY_CHANGED: &str = "repository identity changed during tracker configuration";
-const CONNECTION_WRITE_OPERATION: &str = "put_tracker_connection";
-const CONNECTION_REMOVE_OPERATION: &str = "remove_tracker_connection";
-const BINDINGS_READ_OPERATION: &str = "get_repository_tracker_bindings";
-const BINDING_WRITE_OPERATION: &str = "put_repository_tracker_binding";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -136,26 +133,61 @@ fn decode_binding(key: &str, bytes: &[u8]) -> Result<BindingRecord> {
     Ok(value)
 }
 
+fn binding_record_key(identity: &str, connection_id: &str) -> RecordKey {
+    RecordKey::new().text(identity).text(connection_id)
+}
+
+fn binding_prefix_key(identity: &str) -> RecordKey {
+    RecordKey::new().text(identity)
+}
+
+fn connection_count(snapshot: &Snapshot) -> Result<u64> {
+    let count = durable_blob::count(snapshot, &TRACKER_CONNECTIONS, &RecordKey::new())?;
+    bounded(count, TRACKER_CONNECTION_LIMIT)?;
+    Ok(count)
+}
+
+fn stored_connection(snapshot: &Snapshot, id: &str) -> Result<Option<TrackerConnection>> {
+    durable_blob::get(snapshot, &TRACKER_CONNECTIONS, &plain_key(id), TRACKER_RECORD_BUDGET_BYTES)?
+        .map(|value| decode_connection(id, &value))
+        .transpose()
+}
+
+fn stored_bindings(
+    snapshot: &Snapshot,
+    prefix: &RecordKey,
+) -> Result<Vec<durable_blob::DurableBlob>> {
+    let rows = durable_blob::list(
+        snapshot,
+        &TRACKER_BINDINGS,
+        prefix,
+        TRACKER_BINDING_LIMIT.cast_signed() + 1,
+        durable_blob::MAX_KEY_BYTES,
+        TRACKER_RECORD_BUDGET_BYTES,
+    )?;
+    bounded(rows.len() as u64, TRACKER_BINDING_LIMIT)?;
+    Ok(rows)
+}
+
 pub fn get_tracker_connection(store: &SqlStore, id: &str) -> Result<Option<TrackerConnection>> {
     validate_id(id)?;
-    let id = id.to_owned();
-    store.read_blocking(move |connection| {
-        bounded(
-            durable_records::count(connection, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
-            TRACKER_CONNECTION_LIMIT,
-        )?;
-        durable_records::get(connection, DURABLE_TRACKER_CONNECTIONS_TABLE, &id)?
-            .map(|value| decode_connection(&id, &value))
-            .transpose()
-    })
+    let snapshot = store.durable_handle().snapshot()?;
+    connection_count(&snapshot)?;
+    stored_connection(&snapshot, id)
 }
 
 pub fn list_tracker_connections(store: &SqlStore) -> Result<Vec<TrackerConnection>> {
-    store.read_blocking(|connection| {
-        let rows = durable_records::list(connection, DURABLE_TRACKER_CONNECTIONS_TABLE)?;
-        bounded(rows.len() as u64, TRACKER_CONNECTION_LIMIT)?;
-        rows.into_iter().map(|row| decode_connection(&row.record_key, &row.payload)).collect()
-    })
+    let snapshot = store.durable_handle().snapshot()?;
+    let rows = durable_blob::list(
+        &snapshot,
+        &TRACKER_CONNECTIONS,
+        &RecordKey::new(),
+        TRACKER_CONNECTION_LIMIT.cast_signed() + 1,
+        durable_blob::MAX_KEY_BYTES,
+        TRACKER_RECORD_BUDGET_BYTES,
+    )?;
+    bounded(rows.len() as u64, TRACKER_CONNECTION_LIMIT)?;
+    rows.into_iter().map(|row| decode_connection(&row.key, &row.payload)).collect()
 }
 
 pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) -> Result<()> {
@@ -168,30 +200,33 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
     let connection_id = canonical.connection_id.clone();
     let base_url = canonical.base_url.clone();
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, &connection_id)?;
-    store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move |sql| {
-        write_transaction(
-            sql,
-            CONNECTION_WRITE_OPERATION,
-            DURABLE_TRACKER_CONNECTIONS_TABLE,
-            |sql| {
-                let existing =
-                    durable_records::get(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, &connection_id)?
-                        .map(|value| decode_connection(&connection_id, &value))
-                        .transpose()?;
-                let count = durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?;
-                bounded(count, TRACKER_CONNECTION_LIMIT)?;
-                match existing {
-                    Some(previous) if previous.base_url != base_url => {
-                        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
-                    }
-                    None if count >= TRACKER_CONNECTION_LIMIT => {
-                        return Err(invalid(LIMIT_REACHED));
-                    }
-                    _ => {}
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let existing = stored_connection(snapshot, &connection_id)?;
+            let count = connection_count(snapshot)?;
+            match &existing {
+                Some(previous) if previous.base_url != base_url => {
+                    return Err(invalid(CONNECTION_ORIGIN_CHANGED));
                 }
-                durable_records::put(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, &connection_id, &bytes)
-            },
-        )
+                None if count >= TRACKER_CONNECTION_LIMIT => {
+                    return Err(invalid(LIMIT_REACHED));
+                }
+                _ => {}
+            }
+            let version = snapshot.version(&TRACKER_CONNECTIONS, &plain_key(&connection_id))?;
+            let mut writes = WriteSet::new();
+            durable_blob::put_versioned(
+                &mut writes,
+                &TRACKER_CONNECTIONS,
+                &plain_key(&connection_id),
+                &connection_id,
+                &bytes,
+                TRACKER_RECORD_BUDGET_BYTES,
+                version,
+            )?;
+            Ok((writes, ()))
+        })
     })
 }
 
@@ -199,36 +234,24 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     validate_id(id)?;
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, id)?;
     let id = id.to_owned();
-    store.write_blocking(payload_bytes_of(&id)?, move |sql| {
-        write_transaction(
-            sql,
-            CONNECTION_REMOVE_OPERATION,
-            DURABLE_TRACKER_CONNECTIONS_TABLE,
-            |sql| {
-                bounded(
-                    durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
-                    TRACKER_CONNECTION_LIMIT,
-                )?;
-                let value = durable_records::get(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, &id)?
-                    .ok_or_else(|| invalid(CONNECTION_MISSING))?;
-                decode_connection(&id, &value)?;
-                let bindings = durable_records::list(sql, DURABLE_TRACKER_BINDINGS_TABLE)?;
-                bounded(bindings.len() as u64, TRACKER_BINDING_LIMIT)?;
-                for row in bindings {
-                    if decode_binding(&row.record_key, &row.payload)?.binding.connection_id == id {
-                        durable_records::remove(
-                            sql,
-                            DURABLE_TRACKER_BINDINGS_TABLE,
-                            &row.record_key,
-                        )?;
-                    }
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&id)?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            connection_count(snapshot)?;
+            stored_connection(snapshot, &id)?.ok_or_else(|| invalid(CONNECTION_MISSING))?;
+            let mut writes = WriteSet::new();
+            for row in stored_bindings(snapshot, &RecordKey::new())? {
+                let record = decode_binding(&row.key, &row.payload)?;
+                if record.binding.connection_id == id {
+                    writes.delete(
+                        &TRACKER_BINDINGS,
+                        &binding_record_key(&record.repository_identity, &id),
+                    )?;
                 }
-                if !durable_records::remove(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, &id)? {
-                    return Err(invalid(CONNECTION_MISSING));
-                }
-                Ok(())
-            },
-        )
+            }
+            writes.delete(&TRACKER_CONNECTIONS, &plain_key(&id))?;
+            Ok((writes, ()))
+        })
     })
 }
 
@@ -241,7 +264,7 @@ struct PinnedRepository {
 impl PinnedRepository {
     fn open(path: &Path) -> Result<Self> {
         let path = std::fs::canonicalize(path)
-            .map_err(store_err("canonicalize", DURABLE_TRACKER_BINDINGS_TABLE))?;
+            .map_err(store_err("canonicalize", TRACKER_BINDINGS.name()))?;
         #[cfg(unix)]
         {
             let (identity, directory) =
@@ -272,39 +295,27 @@ pub fn get_repository_tracker_bindings(
     repository_path: &Path,
 ) -> Result<Vec<RepositoryTrackerBinding>> {
     let repository = PinnedRepository::open(repository_path)?;
-    let prefix = format!("{}{KEY_SEPARATOR}", repository.identity.as_str());
     let path = repository.path_string()?;
-    let found = store.write_blocking(payload_bytes_of(&(&path, &prefix))?, move |sql| {
-        transaction(sql, BINDINGS_READ_OPERATION, DURABLE_TRACKER_BINDINGS_TABLE, |sql| {
-            bounded(
-                durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
-                TRACKER_CONNECTION_LIMIT,
-            )?;
-            let bindings =
-                durable_records::list_prefix(sql, DURABLE_TRACKER_BINDINGS_TABLE, &prefix)?;
-            bounded(bindings.len() as u64, TRACKER_BINDING_LIMIT)?;
-            let mut found = Vec::new();
-            let mut prefixes = BTreeSet::new();
-            for row in bindings {
-                let mut record = decode_binding(&row.record_key, &row.payload)?;
-                let id = record.binding.connection_id.as_str();
-                let connection = durable_records::get(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, id)?
-                    .ok_or_else(|| invalid(CONNECTION_MISSING))?;
-                decode_connection(id, &connection)?;
-                for configured in &record.binding.prefixes {
-                    if !prefixes.insert(configured.clone()) {
-                        return Err(invalid(AMBIGUOUS_PREFIX));
-                    }
-                    if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
-                        return Err(invalid(LIMIT_REACHED));
-                    }
-                }
-                record.binding.repository_path = path.clone();
-                found.push(record.binding);
+    let snapshot = store.durable_handle().snapshot()?;
+    connection_count(&snapshot)?;
+    let bindings = stored_bindings(&snapshot, &binding_prefix_key(repository.identity.as_str()))?;
+    let mut found = Vec::new();
+    let mut prefixes = BTreeSet::new();
+    for row in bindings {
+        let mut record = decode_binding(&row.key, &row.payload)?;
+        stored_connection(&snapshot, &record.binding.connection_id)?
+            .ok_or_else(|| invalid(CONNECTION_MISSING))?;
+        for configured in &record.binding.prefixes {
+            if !prefixes.insert(configured.clone()) {
+                return Err(invalid(AMBIGUOUS_PREFIX));
             }
-            Ok(found)
-        })
-    })?;
+            if prefixes.len() > MAX_REPOSITORY_ISSUE_PREFIXES {
+                return Err(invalid(LIMIT_REACHED));
+            }
+        }
+        record.binding.repository_path = path.clone();
+        found.push(record.binding);
+    }
     repository.checkpoint()?;
     Ok(found)
 }
@@ -321,32 +332,26 @@ pub fn put_repository_tracker_binding(
     let record =
         BindingRecord { repository_identity: repository.identity.as_str().to_owned(), binding };
     let bytes = encode(&record)?;
-    let prefix = format!("{}{KEY_SEPARATOR}", repository.identity.as_str());
+    let record_key = binding_record_key(&record.repository_identity, &record.binding.connection_id);
+    let prefix = binding_prefix_key(&record.repository_identity);
     let _preview_update =
         crate::tracker_preview_version::begin_data_update(store, &record.binding.connection_id)?;
-    store.write_blocking(payload_bytes_of(&(&bytes, &key, &prefix))?, move |sql| {
-        write_transaction(sql, BINDING_WRITE_OPERATION, DURABLE_TRACKER_BINDINGS_TABLE, |sql| {
-            bounded(
-                durable_records::count(sql, DURABLE_TRACKER_CONNECTIONS_TABLE)?,
-                TRACKER_CONNECTION_LIMIT,
-            )?;
-            let id = record.binding.connection_id.as_str();
-            let connection = durable_records::get(sql, DURABLE_TRACKER_CONNECTIONS_TABLE, id)?
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&(&bytes, &key))?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            connection_count(snapshot)?;
+            stored_connection(snapshot, &record.binding.connection_id)?
                 .ok_or_else(|| invalid(CONNECTION_MISSING))?;
-            decode_connection(id, &connection)?;
-            let count = durable_records::count(sql, DURABLE_TRACKER_BINDINGS_TABLE)?;
+            let count = durable_blob::count(snapshot, &TRACKER_BINDINGS, &RecordKey::new())?;
             bounded(count, TRACKER_BINDING_LIMIT)?;
-            if count >= TRACKER_BINDING_LIMIT
-                && durable_records::get(sql, DURABLE_TRACKER_BINDINGS_TABLE, &key)?.is_none()
-            {
+            let existing = snapshot.version(&TRACKER_BINDINGS, &record_key)?;
+            if count >= TRACKER_BINDING_LIMIT && existing == RecordVersion::ABSENT {
                 return Err(invalid(LIMIT_REACHED));
             }
             let mut prefixes: BTreeSet<_> = record.binding.prefixes.iter().cloned().collect();
-            for stored in
-                durable_records::list_prefix(sql, DURABLE_TRACKER_BINDINGS_TABLE, &prefix)?
-            {
-                let other = decode_binding(&stored.record_key, &stored.payload)?;
-                if stored.record_key != key {
+            for stored in stored_bindings(snapshot, &prefix)? {
+                let other = decode_binding(&stored.key, &stored.payload)?;
+                if stored.key != key {
                     for configured in other.binding.prefixes {
                         if !prefixes.insert(configured) {
                             return Err(invalid(AMBIGUOUS_PREFIX));
@@ -357,7 +362,17 @@ pub fn put_repository_tracker_binding(
                     }
                 }
             }
-            durable_records::put(sql, DURABLE_TRACKER_BINDINGS_TABLE, &key, &bytes)
+            let mut writes = WriteSet::new();
+            durable_blob::put_versioned(
+                &mut writes,
+                &TRACKER_BINDINGS,
+                &record_key,
+                &key,
+                &bytes,
+                TRACKER_RECORD_BUDGET_BYTES,
+                existing,
+            )?;
+            Ok((writes, ()))
         })
     })?;
     repository.checkpoint()?;
@@ -371,9 +386,11 @@ pub fn remove_repository_tracker_binding(
 ) -> Result<()> {
     let repository = PinnedRepository::open(repository_path)?;
     let key = binding_key(repository.identity.as_str(), connection_id)?;
+    let record_key = binding_record_key(repository.identity.as_str(), connection_id);
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, connection_id)?;
-    store.write_blocking(payload_bytes_of(&key)?, move |sql| {
-        if !durable_records::remove(sql, DURABLE_TRACKER_BINDINGS_TABLE, &key)? {
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&key)?, move |_| {
+        if !durable.delete_if_present(&TRACKER_BINDINGS, &record_key)? {
             return Err(invalid(INVALID_BINDING));
         }
         Ok(())

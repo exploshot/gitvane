@@ -10,7 +10,6 @@ pub(crate) mod connection;
 pub(crate) mod database_identity;
 mod db_models;
 mod dropped_entity_change;
-pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
 pub mod flow_executions;
@@ -250,6 +249,7 @@ pub use types::{
     StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
     WorktreePresence,
 };
+pub(crate) use worker::payload_bytes_of;
 pub use worker::{
     CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
     READER_SLOT_POISONED, ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY,
@@ -257,7 +257,6 @@ pub use worker::{
     open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store, try_open_cli_bus_sql_store,
     try_open_peer_sql_store,
 };
-pub(crate) use worker::{PayloadBytes, payload_bytes_of};
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use writer_lock::{HeldWriterLock, hold_writer_lock_for_test};
 pub use writer_lock::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};

@@ -635,14 +635,14 @@ async fn silently_links_the_only_known_clone_with_a_matching_remote() {
 async fn corrupt_saved_grant_does_not_hide_a_healthy_matching_clone() {
     let (root, store, identity, provider_id) = fixture().await;
     let local_id = known_clone(&store, &root, "matching", FULL_PATH, true).await;
-    let database = root.path().join("state").join(store::SQL_DATABASE_FILE_NAME);
-    let connection = rusqlite::Connection::open(database).expect("fixture database");
-    connection
-        .execute(
-            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
-            rusqlite::params!["gui", "0-corrupt-grant", vec![0xff_u8]],
-        )
-        .expect("corrupt grant inserted");
+    store::put_raw_durable_blob_for_test(
+        &store,
+        &store::engine::AUTHORIZED_REPOSITORIES,
+        &store::engine::RecordKey::new().text("gui").text("0-corrupt-grant"),
+        "0-corrupt-grant",
+        &[0xff_u8],
+    )
+    .expect("corrupt grant inserted");
 
     let (resolved, _, recoveries) = resolve_review_tab_repository_impl(
         &store,

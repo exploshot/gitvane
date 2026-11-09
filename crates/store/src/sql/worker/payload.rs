@@ -12,10 +12,6 @@ const PAYLOAD_MEASURE_FAILURE: &str = "payload formatting failed while sizing a 
 pub(crate) struct PayloadBytes(usize);
 
 impl PayloadBytes {
-    pub(crate) const fn measured(length: usize) -> Self {
-        Self(length)
-    }
-
     pub(super) fn with_environment<F>(self, _work: &F) -> usize {
         self.0.saturating_add(std::mem::size_of::<F>())
     }

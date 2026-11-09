@@ -10,13 +10,11 @@ use shared_types::agent_runtime::{
     WorktreeDisposition,
 };
 use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
-use shared_types::repository_configuration::{
-    ConfigurationScope, RepositoryConfiguration, SCOPE_KEY_SEPARATOR,
-};
+use shared_types::repository_configuration::{ConfigurationScope, SCOPE_KEY_SEPARATOR};
 use store::{
     AgentRunRecord, AgentRunRepository, MAX_TOOL_CALLS_PER_RUN, MIGRATIONS, append_tool_call,
     list_server_activations, list_tool_calls, open_app_sql_store, open_migrated,
-    put_model_provenance, set_server_activation, sql_database_path,
+    put_model_provenance, put_raw_durable_blob_for_test, set_server_activation, sql_database_path,
 };
 
 use crate::sql_support::{
@@ -33,6 +31,8 @@ const ADDED_TABLES: [&str; 4] = [
     "mcp_server_activations",
     "repository_configuration_legacy_keys",
 ];
+const REPOSITORY_CONFIGURATION_TABLES: [&str; 2] =
+    ["durable_repository_configuration", "repository_configuration_legacy_keys"];
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
 const SERVER: &str = "gitvane";
 const TOOL: &str = "commit_diff";
@@ -435,28 +435,11 @@ fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
     drop(connection);
 
     let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
-    let payload = stored_configuration(&mut reopened, &key);
-    assert_eq!(payload.first(), Some(&ENCODING_TWO));
-    let configuration: RepositoryConfiguration =
-        serde_json::from_slice(&payload[1..]).expect("upgraded configuration");
-    assert_eq!(configuration.schema_version(), 2);
-    assert_eq!(configuration.mcp_policy().entries.len(), EXPECTED_SINGLE_ROW as usize);
-    assert!(configuration.mcp_policy().permits(SERVER, TOOL));
-    assert!(configuration.mcp_servers().is_empty());
-    revert_after(&mut reopened, APPROVAL_MIGRATION_VERSION);
-    let approval = reopened.revert_last_migration(MIGRATIONS).expect("revert approval scope");
-    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
-    let reverted = reopened.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    assert_eq!(reverted.to_string(), MIGRATION_VERSION);
-    let downgraded = stored_configuration(&mut reopened, &key);
-    assert_eq!(downgraded.first(), Some(&ENCODING_ONE));
-    let legacy: Value = serde_json::from_slice(&downgraded[1..]).expect("downgraded policy");
-    assert_eq!(legacy["schemaVersion"], json!(1));
-    assert_eq!(
-        legacy["mcpPolicy"]["entries"].as_array().expect("policy entries").len(),
-        EXPECTED_SINGLE_ROW as usize
-    );
-    assert!(legacy.get("mcpServers").is_none());
+    let reopened_tables = user_table_names(&mut reopened);
+    assert!(!reopened_tables.is_empty());
+    for table in REPOSITORY_CONFIGURATION_TABLES {
+        assert!(reopened_tables.iter().all(|name| name != table));
+    }
 }
 
 #[test]
@@ -574,10 +557,16 @@ fn server_activation_persists_only_validated_definition_identity() {
 #[test]
 fn activated_servers_and_repository_configuration_are_loaded_for_admission() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    insert_configuration(&mut connection, &configuration_key(), &schema_two_configuration(true));
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store opened");
+    let key = configuration_key();
+    put_raw_durable_blob_for_test(
+        &store,
+        &store::engine::REPOSITORY_CONFIGURATION,
+        &store::engine::RecordKey::new().text(REPOSITORY_IDENTITY).text(&key),
+        &key,
+        &schema_two_configuration(true),
+    )
+    .expect("configuration stored");
     let activation: McpServerActivation = serde_json::from_value(json!({
         "repositoryIdentity": REPOSITORY_IDENTITY,
         "serverId": SERVER,

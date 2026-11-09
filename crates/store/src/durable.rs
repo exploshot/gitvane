@@ -67,7 +67,7 @@ pub(crate) fn legacy_app_settings(store: &SqlStore) -> Result<Option<AppSettings
 pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
     let path = settings_file::global_path(store)?;
     let Some(settings) = settings_file::read::<AppSettings>(&path, SettingScope::Global)? else {
-        return Ok(None);
+        return settings_file::require_available(store, &path).map(|()| None);
     };
     settings
         .validated()

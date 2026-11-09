@@ -5,7 +5,7 @@ use shared_types::RepositorySettings;
 use shared_types::settings_schema::SettingScope;
 
 use crate::SqlStore;
-use crate::settings_file::{read, repository_path, write};
+use crate::settings_file::{read, repository_path, require_available, write};
 
 pub fn get_repository_settings(
     store: &SqlStore,
@@ -14,7 +14,7 @@ pub fn get_repository_settings(
     let path = repository_path(store, repository_identity)?;
     match read(&path, SettingScope::Repository)? {
         Some(settings) => Ok(settings),
-        None => Ok(RepositorySettings::default()),
+        None => require_available(store, &path).map(|()| RepositorySettings::default()),
     }
 }
 

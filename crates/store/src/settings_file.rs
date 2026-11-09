@@ -2,17 +2,19 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, Result};
+use shared_types::RepositorySettings;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use toml_edit::{DocumentMut, ImDocument, Item, Table, Value};
 
 use crate::SqlStore;
 use crate::durable::legacy_app_settings;
 use crate::durable_blob::plain_key;
-use crate::engine::{APP_SETTINGS, REPOSITORY_SETTINGS, WriteSet};
+use crate::engine::{APP_SETTINGS, REPOSITORY_SETTINGS, RecordKey};
 use crate::error::{store_err, store_failure};
 use crate::schema::APP_SETTINGS_CURRENT_KEY;
 use crate::secure_fs::create_private_staging_file;
@@ -22,6 +24,7 @@ const REPOSITORY_SETTINGS_DIRECTORY: &str = "gitvane";
 const SETTINGS_SUBJECT: &str = "settings_file";
 const VERSION_KEY: &str = "version";
 const SETTINGS_FILE_VERSION: i64 = 1;
+const LOCK_POISONED_DETAIL: &str = "settings write lock poisoned";
 const STAGING_SUFFIX: &str = "staging";
 const READ_OPERATION: &str = "settings_read";
 const WRITE_OPERATION: &str = "settings_write";
@@ -33,11 +36,37 @@ const MISSING_VERSION: &str = "missing version key";
 const UNSUPPORTED_VERSION: &str = "unsupported settings file version";
 const VERSION_SPAN_UNKNOWN: &str = "version key position is unknown";
 
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsMigrationFailure {
+    pub path: PathBuf,
+    pub reason: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SettingsMigrationReport {
     pub app_settings_migrated: bool,
     pub repositories_migrated: usize,
     pub repositories_skipped: Vec<PathBuf>,
+    pub failures: Vec<SettingsMigrationFailure>,
+}
+
+impl SettingsMigrationReport {
+    fn fail(&mut self, path: PathBuf, reason: String) {
+        self.failures.push(SettingsMigrationFailure { path, reason });
+    }
+}
+
+pub(crate) fn require_available(store: &SqlStore, path: &Path) -> Result<()> {
+    match store.settings_migration_report().failures.iter().find(|failure| failure.path == path) {
+        Some(failure) => Err(Error::SettingsFile {
+            path: path.to_path_buf(),
+            line: None,
+            reason: failure.reason.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn global_path(store: &SqlStore) -> Result<PathBuf> {
@@ -51,7 +80,11 @@ pub(crate) fn global_path(store: &SqlStore) -> Result<PathBuf> {
 
 pub(crate) fn repository_path(store: &SqlStore, common_directory: &str) -> Result<PathBuf> {
     store.durable().handle()?;
-    Ok(Path::new(common_directory).join(REPOSITORY_SETTINGS_DIRECTORY).join(SETTINGS_FILE_NAME))
+    Ok(repository_settings_location(Path::new(common_directory)))
+}
+
+fn repository_settings_location(common_directory: &Path) -> PathBuf {
+    common_directory.join(REPOSITORY_SETTINGS_DIRECTORY).join(SETTINGS_FILE_NAME)
 }
 
 pub(crate) fn rejection(
@@ -92,8 +125,10 @@ fn check_ranges(
     for descriptor in SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == scope) {
         let SettingKind::Number { min, max, .. } = descriptor.kind else { continue };
         let Some(item) = lookup(document, descriptor.key) else { continue };
-        let Some(value) = item.as_integer() else { continue };
-        if value < 0 || !(min..=max).contains(&value.unsigned_abs()) {
+        let in_range = item
+            .as_integer()
+            .is_some_and(|value| value >= 0 && (min..=max).contains(&value.unsigned_abs()));
+        if !in_range {
             let reason = format!("{} must be between {min} and {max}", descriptor.key);
             return Err(rejection(path, text, item.span(), reason));
         }
@@ -168,11 +203,27 @@ fn merge(existing: &mut Table, fresh: &Table) {
     }
 }
 
+fn publish(staging: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut staged = create_private_staging_file(staging)?;
+    staged.file_mut().write_all(bytes).map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
+    staged.file_mut().sync_all().map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
+    fs::rename(staging, path).map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| store_failure(WRITE_OPERATION, SETTINGS_SUBJECT, MISSING_PARENT_DETAIL))?;
+    fs::File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))
+}
+
 pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let body = toml::to_string(value).map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
     let fresh_text = format!("{VERSION_KEY} = {SETTINGS_FILE_VERSION}\n{body}");
     let fresh: DocumentMut =
         fresh_text.parse().map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
+    let _guard = WRITE_LOCK
+        .lock()
+        .map_err(|_| store_failure(WRITE_OPERATION, SETTINGS_SUBJECT, LOCK_POISONED_DETAIL))?;
     let merged = match read_text(path)? {
         Some(text) => {
             let mut existing: DocumentMut =
@@ -185,42 +236,75 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
         None => fresh,
     };
     let staging = path.with_extension(format!("toml.{}.{STAGING_SUFFIX}", std::process::id()));
-    let mut staged = create_private_staging_file(&staging)?;
-    staged
-        .file_mut()
-        .write_all(merged.to_string().as_bytes())
-        .map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
-    staged.file_mut().sync_all().map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))?;
-    fs::rename(&staging, path).map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))
+    let outcome = publish(&staging, path, merged.to_string().as_bytes());
+    if outcome.is_err() {
+        drop(fs::remove_file(&staging));
+    }
+    outcome
 }
 
-pub(crate) fn migrate_records(store: &SqlStore) -> Result<SettingsMigrationReport> {
+fn settle<T: Serialize + DeserializeOwned>(
+    path: &Path,
+    scope: SettingScope,
+    legacy: &T,
+) -> Result<()> {
+    if path.try_exists().map_err(store_err(MIGRATE_OPERATION, SETTINGS_SUBJECT))? {
+        read::<T>(path, scope).map(drop)
+    } else {
+        write(path, legacy)
+    }
+}
+
+fn migrate_app(store: &SqlStore, global: &Path) -> Result<bool> {
+    let Some(legacy) = legacy_app_settings(store)? else { return Ok(false) };
+    settle(global, SettingScope::Global, &legacy)?;
+    store.durable().delete_if_present(&APP_SETTINGS, &plain_key(APP_SETTINGS_CURRENT_KEY))
+}
+
+fn migrate_repository(
+    store: &SqlStore,
+    key: &RecordKey,
+    settings: &RepositorySettings,
+    report: &mut SettingsMigrationReport,
+) {
+    let Some(identity) = key.single_text() else {
+        report.fail(store.database_path().to_path_buf(), UNDECODABLE_KEY_DETAIL.to_owned());
+        return;
+    };
+    let common = PathBuf::from(&identity);
+    if !common.is_dir() {
+        report.repositories_skipped.push(common);
+        return;
+    }
+    let target = repository_settings_location(&common);
+    let outcome = settle(&target, SettingScope::Repository, settings)
+        .and_then(|()| store.durable().delete_if_present(&REPOSITORY_SETTINGS, key));
+    match outcome {
+        Ok(_) => report.repositories_migrated += 1,
+        Err(error) => report.fail(target, error.to_string()),
+    }
+}
+
+pub(crate) fn migrate_records(store: &SqlStore) -> SettingsMigrationReport {
     let mut report = SettingsMigrationReport::default();
-    let global = global_path(store)?;
-    if let Some(legacy) = legacy_app_settings(store)? {
-        if !global.try_exists().map_err(store_err(MIGRATE_OPERATION, SETTINGS_SUBJECT))? {
-            write(&global, &legacy)?;
+    let global = match global_path(store) {
+        Ok(global) => global,
+        Err(error) => {
+            report.fail(store.database_path().to_path_buf(), error.to_string());
+            return report;
         }
-        let mut writes = WriteSet::new();
-        writes.delete(&APP_SETTINGS, &plain_key(APP_SETTINGS_CURRENT_KEY))?;
-        store.durable().commit(writes)?;
-        report.app_settings_migrated = true;
+    };
+    match migrate_app(store, &global) {
+        Ok(migrated) => report.app_settings_migrated = migrated,
+        Err(error) => report.fail(global, error.to_string()),
     }
-    for (key, record) in store.durable().scan(&REPOSITORY_SETTINGS)? {
-        let identity = key.single_text().ok_or_else(|| {
-            store_failure(MIGRATE_OPERATION, SETTINGS_SUBJECT, UNDECODABLE_KEY_DETAIL)
-        })?;
-        let common = PathBuf::from(&identity);
-        if !common.is_dir() {
-            report.repositories_skipped.push(common);
-            continue;
+    match store.durable().scan(&REPOSITORY_SETTINGS) {
+        Ok(records) => {
+            for (key, record) in records {
+                migrate_repository(store, &key, &record.value, &mut report);
+            }
         }
-        let target = repository_path(store, &identity)?;
-        if !target.try_exists().map_err(store_err(MIGRATE_OPERATION, SETTINGS_SUBJECT))? {
-            write(&target, &record.value)?;
-        }
-        store.durable().delete_if_present(&REPOSITORY_SETTINGS, &key)?;
-        report.repositories_migrated += 1;
+        Err(error) => report.fail(store.database_path().to_path_buf(), error.to_string()),
     }
-    Ok(report)
+    report
 }

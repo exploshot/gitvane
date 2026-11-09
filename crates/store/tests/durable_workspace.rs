@@ -200,6 +200,27 @@ fn unreadable_records_are_typed_errors_and_never_rewritten_or_deleted() {
 }
 
 #[test]
+fn corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    set_settings_payload(&store, &[255u8, 1, 2]);
+    close_owner(&store);
+    let reopened = open_app_sql_store(root.path()).expect("open survives a corrupt record");
+    assert_eq!(reopened.settings_migration_report().failures.len(), 1);
+    assert!(!reopened.settings_migration_report().app_settings_migrated);
+    assert!(matches!(get_app_settings(&reopened), Err(shared_errors::Error::SettingsFile { .. })));
+    let payload = get_raw_durable_blob_for_test(
+        &reopened,
+        &APP_SETTINGS,
+        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
+    )
+    .unwrap()
+    .unwrap()
+    .payload;
+    assert_eq!(payload, vec![255, 1, 2]);
+}
+
+#[test]
 fn legacy_repository_only_json_reads_without_rewrite_and_mixed_contexts_reopen() {
     let root = tempfile::tempdir().unwrap();
     let original = [vec![DURABLE_RECORD_ENCODING_VERSION], br#"{"tabs":[{"id":"old","title":"repo","repositoryPath":"/original/repo","surface":"history"}],"activeTabId":"old"}"#.to_vec()].concat();

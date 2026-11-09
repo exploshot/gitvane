@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 930),
+    'store': ('store_integration', 933),
     'ngg': ('ngg_integration', 718),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -323,7 +323,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 929),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 932),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -384,6 +384,9 @@ ADDED_TEST_NAMES = {
         'settings_file::repository_records_migrate_to_files_and_a_vanished_repository_is_skipped',
         'settings_file::invalid_settings_files_are_rejected_with_the_offending_line',
         'settings_file::put_preserves_user_comments_and_table_order',
+        'settings_file::a_failed_repository_migration_opens_the_store_keeps_the_record_and_reports_unavailable',
+        'settings_file::a_failed_app_migration_is_retried_and_a_deleted_record_is_not_an_error',
+        'durable_workspace::corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',

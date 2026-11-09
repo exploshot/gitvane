@@ -177,3 +177,58 @@ fn put_preserves_user_comments_and_table_order() {
     assert_eq!(headers(&rewritten), headers(&original));
     assert_eq!(get_app_settings(&store).expect("read"), Some(restoring_settings()));
 }
+
+#[test]
+fn a_failed_repository_migration_opens_the_store_keeps_the_record_and_reports_unavailable() {
+    let app_data = tempfile::tempdir().expect("app data");
+    let repositories = tempfile::tempdir().expect("repositories");
+    close(&open_app_sql_store(app_data.path()).expect("create"));
+    let common = repositories.path().join("repo").join(".git");
+    std::fs::create_dir_all(common.join("gitvane")).expect("repository");
+    std::fs::write(common.join(REPOSITORY_SETTINGS_FILE), "version = 1\nnot toml [").expect("bad");
+    let settings =
+        RepositorySettings { structural_merge_enabled: Some(true), ..Default::default() };
+    seed_repository_records(app_data.path(), std::slice::from_ref(&common), settings);
+
+    let store = open_app_sql_store(app_data.path()).expect("open survives a failed migration");
+    let failures = &store.settings_migration_report().failures;
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].path, common.join(REPOSITORY_SETTINGS_FILE));
+    assert_eq!(store.settings_migration_report().repositories_migrated, 0);
+    let identity = common.to_str().expect("utf-8 path");
+    assert!(matches!(get_repository_settings(&store, identity), Err(Error::SettingsFile { .. })));
+    close(&store);
+    let engine =
+        Engine::open(&durable_engine_path(app_data.path()), DEFAULT_COMMIT_LIMITS).expect("engine");
+    let kept = engine
+        .snapshot()
+        .expect("snapshot")
+        .get(&REPOSITORY_SETTINGS, &RecordKey::new().text(identity));
+    assert!(kept.expect("read").is_some());
+}
+
+#[test]
+fn a_failed_app_migration_is_retried_and_a_deleted_record_is_not_an_error() {
+    let root = tempfile::tempdir().expect("root");
+    let settings = restoring_settings();
+    let store = open_app_sql_store(root.path()).expect("open");
+    seed_legacy_app_settings(&store, &settings);
+    close(&store);
+    std::fs::write(root.path().join(SETTINGS_FILE_NAME), "version = 1\nbroken [").expect("bad");
+
+    let failing = open_app_sql_store(root.path()).expect("open survives");
+    assert_eq!(failing.settings_migration_report().failures.len(), 1);
+    assert!(legacy_record_present(&failing));
+    close(&failing);
+
+    std::fs::remove_file(root.path().join(SETTINGS_FILE_NAME)).expect("remove bad file");
+    let retried = open_app_sql_store(root.path()).expect("retry open");
+    assert!(retried.settings_migration_report().app_settings_migrated);
+    assert!(retried.settings_migration_report().failures.is_empty());
+    assert_eq!(get_app_settings(&retried).expect("read"), Some(settings));
+    close(&retried);
+
+    let idle = open_app_sql_store(root.path()).expect("idle open");
+    assert!(!idle.settings_migration_report().app_settings_migrated);
+    assert!(idle.settings_migration_report().failures.is_empty());
+}

@@ -911,7 +911,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         recent_repository_writes_refused: AtomicBool::new(false),
         settings_migration: SettingsMigrationReport::default(),
     };
-    store.settings_migration = settings_file::migrate_records(&store)?;
+    store.settings_migration = settings_file::migrate_records(&store);
     Ok(store)
 }
 

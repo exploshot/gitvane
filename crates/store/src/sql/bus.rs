@@ -1017,7 +1017,11 @@ fn refused_delivery(mut row: StoredBusDeliveryRow) -> StoredBusDeliveryRow {
     row
 }
 
-fn stage_run(snapshot: &Snapshot, writes: &mut WriteSet, run: &StoredAgentRun) -> Result<()> {
+pub(crate) fn stage_run(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    run: &StoredAgentRun,
+) -> Result<()> {
     let key = run_key(&run.run_id);
     let previous = snapshot.get(&AGENT_RUNS, &key)?;
     let previous_session =
@@ -1045,14 +1049,6 @@ fn stage_run(snapshot: &Snapshot, writes: &mut WriteSet, run: &StoredAgentRun) -
         }
     }
     Ok(())
-}
-
-pub(crate) fn mirror_agent_run(durable: &DurableEngine, run: &StoredAgentRun) -> Result<()> {
-    durable.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        stage_run(snapshot, &mut writes, run)?;
-        Ok((writes, ()))
-    })
 }
 
 pub(crate) fn sync_agent_run(
@@ -1142,46 +1138,36 @@ pub(crate) fn sync_agent_run(
     })
 }
 
-pub(crate) fn forget_runs(durable: &DurableEngine, run_ids: &[String], now_ms: i64) -> Result<()> {
-    for run_id in run_ids {
-        durable.commit_optimistic(|snapshot| {
-            let mut writes = WriteSet::new();
-            for record in run_principals(snapshot, run_id)? {
-                let mut principal = record.value;
-                writes.delete(
-                    &BUS_PRINCIPALS_BY_RUN,
-                    &RecordKey::new().text(run_id).text(&principal.id),
-                )?;
-                principal.run_id = None;
-                principal.retired_at_ms = Some(now_ms);
-                writes.put_if(
-                    &BUS_PRINCIPALS,
-                    &principal_key(&principal.id),
-                    record.version,
-                    &principal,
-                )?;
-            }
-            for (key, _) in
-                snapshot.scan_prefix(&AGENT_RUN_INBOX_WAKES, &RecordKey::new().text(run_id))?
-            {
-                writes.delete(&AGENT_RUN_INBOX_WAKES, &key)?;
-            }
-            if let Some(record) = snapshot.get(&AGENT_RUNS, &run_key(run_id))? {
-                let run = record.value;
-                writes.delete(&AGENT_RUNS, &run_key(run_id))?;
-                writes.delete(
-                    &AGENT_RUNS_BY_GROUP,
-                    &RecordKey::new().text(&run.run_group_id).text(run_id),
-                )?;
-                if let Some(session) = &run.resume_session_id {
-                    writes.delete(
-                        &AGENT_RUNS_BY_SESSION,
-                        &RecordKey::new().text(session).text(run_id),
-                    )?;
-                }
-            }
-            Ok((writes, ()))
-        })?;
+pub(crate) fn stage_forget_run(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    run_id: &str,
+    now_ms: i64,
+) -> Result<()> {
+    for record in run_principals(snapshot, run_id)? {
+        let mut principal = record.value;
+        writes
+            .delete(&BUS_PRINCIPALS_BY_RUN, &RecordKey::new().text(run_id).text(&principal.id))?;
+        principal.run_id = None;
+        principal.retired_at_ms = Some(now_ms);
+        writes.put_if(
+            &BUS_PRINCIPALS,
+            &principal_key(&principal.id),
+            record.version,
+            &principal,
+        )?;
+    }
+    for (key, _) in snapshot.scan_prefix(&AGENT_RUN_INBOX_WAKES, &RecordKey::new().text(run_id))? {
+        writes.delete(&AGENT_RUN_INBOX_WAKES, &key)?;
+    }
+    if let Some(record) = snapshot.get(&AGENT_RUNS, &run_key(run_id))? {
+        let run = record.value;
+        writes.delete(&AGENT_RUNS, &run_key(run_id))?;
+        writes
+            .delete(&AGENT_RUNS_BY_GROUP, &RecordKey::new().text(&run.run_group_id).text(run_id))?;
+        if let Some(session) = &run.resume_session_id {
+            writes.delete(&AGENT_RUNS_BY_SESSION, &RecordKey::new().text(session).text(run_id))?;
+        }
     }
     Ok(())
 }

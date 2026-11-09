@@ -101,9 +101,9 @@ fn commit_date(signature: &Signature) -> Result<String> {
 
 fn matches_query(node: &CommitNode, query: &str) -> bool {
     query.is_empty()
-        || node.summary.to_lowercase().contains(&query)
-        || node.author.name.to_lowercase().contains(&query)
-        || node.sha.starts_with(&query)
+        || node.summary.to_lowercase().contains(query)
+        || node.author.name.to_lowercase().contains(query)
+        || node.sha.starts_with(query)
 }
 
 fn classify(error: &Error, restarts: &mut u32) -> PageEffect {

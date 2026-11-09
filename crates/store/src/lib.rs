@@ -136,6 +136,10 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use conflict_agent_drafts::{
+    StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
+    record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
+};
 pub use mcp_approvals::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_server_activation, set_tool_approval_policy_digest,
@@ -156,10 +160,6 @@ pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
-};
-pub use conflict_agent_drafts::{
-    StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
-    record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
@@ -228,6 +228,10 @@ pub use durable::{
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
+pub use local_task_launch_profile::{
+    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
+    put_local_task_launch_override,
+};
 pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
@@ -240,10 +244,6 @@ pub use schema::{
     COMMIT_NODE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE,
     SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
-};
-pub use local_task_launch_profile::{
-    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
-    put_local_task_launch_override,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,

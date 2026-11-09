@@ -373,7 +373,7 @@ impl PullRequestFacts {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestReviewer {
     pub login: String,
     pub kind: PullRequestReviewerKind,

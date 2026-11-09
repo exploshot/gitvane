@@ -122,7 +122,7 @@ pub struct PullRequestPageOutcome {
     pub state: PullRequestSyncState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestSyncState {
     pub provider_repository_id: RecordId,
     pub generation: i64,

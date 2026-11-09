@@ -95,7 +95,9 @@ const LEGACY_PROVIDER_FAILURE_MESSAGE: &str =
 const UNKNOWN_PROVIDER_FAILURE_CODE: &str = "unclassified_error";
 const UNKNOWN_PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct PullRequestProviderFailure {
     code: String,
     status_code: Option<u16>,
@@ -137,6 +139,8 @@ impl PullRequestProviderFailure {
     Hash,
     diesel::expression::AsExpression,
     diesel::deserialize::FromSqlRow,
+    serde::Serialize,
+    serde::Deserialize,
 )]
 #[diesel(sql_type = diesel::sql_types::Text)]
 pub enum PullRequestSyncFailure {

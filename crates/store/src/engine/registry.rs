@@ -30,11 +30,11 @@ use crate::{
     provider_profiles::StoredProviderProfile,
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
-        ProviderAccountRecord, ProviderRepositoryHistoryRecord, RecordId,
+        ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestReviewer, RecordId,
         RepositoryProviderLinkRecord, RepositoryRecord, StackImportRecord, StackOperationRecord,
-        StackRecord, WorktreeRecord, conditional_validators::StoredConditionalValidator,
-        flow_executions::StoredFlowExecution, flows::StoredFlow,
-        local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
+        StackRecord, StoredPullRequest, StoredPullRequestSyncState, WorktreeRecord,
+        conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
+        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
     },
 };
@@ -556,6 +556,28 @@ pub const PROVIDER_ACCOUNT_TEAM_REFRESHES: Keyspace<i64> = Keyspace::new(
     DurabilityClass::Synced,
 );
 
+pub const PULL_REQUESTS: Keyspace<StoredPullRequest> =
+    Keyspace::new("durable.pull_requests", &[0x70, 0x10], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUESTS_BY_REMOTE_ID: Keyspace<RecordId> =
+    Keyspace::new("durable.pull_requests_by_remote_id", &[0x70, 0x11], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUESTS_BY_REPOSITORY: Keyspace<RecordId> =
+    Keyspace::new("durable.pull_requests_by_repository", &[0x70, 0x12], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_REVIEWERS: Keyspace<Vec<PullRequestReviewer>> =
+    Keyspace::new("durable.pull_request_reviewers", &[0x70, 0x13], 1, DurabilityClass::Synced);
+
+pub const PULL_REQUEST_CACHE_REVISIONS: Keyspace<i64> = Keyspace::new(
+    "durable.pull_request_cache_revisions",
+    &[0x70, 0x14],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const PULL_REQUEST_SYNC_STATES: Keyspace<StoredPullRequestSyncState> =
+    Keyspace::new("durable.pull_request_sync_states", &[0x70, 0x15], 1, DurabilityClass::Synced);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -704,6 +726,12 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REPOSITORY_PROVIDER_LINKS_BY_PROVIDER.descriptor(),
         PROVIDER_ACCOUNT_TEAMS.descriptor(),
         PROVIDER_ACCOUNT_TEAM_REFRESHES.descriptor(),
+        PULL_REQUESTS.descriptor(),
+        PULL_REQUESTS_BY_REMOTE_ID.descriptor(),
+        PULL_REQUESTS_BY_REPOSITORY.descriptor(),
+        PULL_REQUEST_REVIEWERS.descriptor(),
+        PULL_REQUEST_CACHE_REVISIONS.descriptor(),
+        PULL_REQUEST_SYNC_STATES.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -855,6 +883,12 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REPOSITORY_PROVIDER_LINKS_BY_PROVIDER.prefix(),
     PROVIDER_ACCOUNT_TEAMS.prefix(),
     PROVIDER_ACCOUNT_TEAM_REFRESHES.prefix(),
+    PULL_REQUESTS.prefix(),
+    PULL_REQUESTS_BY_REMOTE_ID.prefix(),
+    PULL_REQUESTS_BY_REPOSITORY.prefix(),
+    PULL_REQUEST_REVIEWERS.prefix(),
+    PULL_REQUEST_CACHE_REVISIONS.prefix(),
+    PULL_REQUEST_SYNC_STATES.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

@@ -5,18 +5,16 @@ use shared_types::pull_request_change_size::ChangeSizeStatus;
 use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    DraftCommentRecord, PullRequestRecord, PullRequestReviewer, ReviewDraftRecord,
-    StoredDraftComment, deserialize_labels, fold_login, serialize_labels,
+    DraftCommentRecord, PullRequestRecord, ReviewDraftRecord, StoredDraftComment,
+    deserialize_labels, serialize_labels,
 };
 use crate::sql::schema::{
-    draft_comment, pull_request, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_reviewer, pull_request_sync_state, review_draft, saved_pr_view,
+    draft_comment, pull_request_inbox_entry, pull_request_inbox_state, review_draft, saved_pr_view,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
-    ReviewDraftVerdict,
+    PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure, RecordId,
+    RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
 };
 
 const MISSING_FAILURE_CAUSE: &str =
@@ -68,10 +66,8 @@ pub(crate) fn failure_from_columns(
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = pull_request)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbPullRequest {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredPullRequest {
     pub(crate) id: RecordId,
     pub(crate) provider_repository_id: RecordId,
     pub(crate) remote_pull_request_id: String,
@@ -107,26 +103,6 @@ pub(crate) struct DbPullRequest {
     pub(crate) first_review_at: Option<i64>,
     pub(crate) review_rounds: Option<i64>,
     pub(crate) display_json: Option<String>,
-}
-
-#[derive(Debug, Queryable, Selectable)]
-#[diesel(table_name = pull_request_reviewer)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbPullRequestReviewer {
-    pub(crate) reviewer_kind: PullRequestReviewerKind,
-    pub(crate) reviewer_login: String,
-    pub(crate) review_state: PullRequestReviewerState,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = pull_request_reviewer)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-#[diesel(treat_none_as_default_value = false)]
-pub(crate) struct DbNewPullRequestReviewer {
-    pub(crate) pull_request_id: RecordId,
-    pub(crate) reviewer_kind: PullRequestReviewerKind,
-    pub(crate) reviewer_login: String,
-    pub(crate) review_state: PullRequestReviewerState,
 }
 
 #[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
@@ -201,27 +177,13 @@ pub(crate) struct DbPullRequestInboxState {
     pub(crate) failure_message: Option<String>,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = pull_request_sync_state)]
-#[diesel(primary_key(provider_repository_id))]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbPullRequestSyncState {
-    pub(crate) provider_repository_id: RecordId,
-    pub(crate) generation: i64,
-    pub(crate) revision: i64,
-    pub(crate) status: PullRequestSyncStatus,
-    pub(crate) next_cursor: Option<String>,
-    pub(crate) last_attempt_at: i64,
-    pub(crate) last_page_at: Option<i64>,
-    pub(crate) last_complete_at: Option<i64>,
-    pub(crate) failure: Option<PullRequestSyncFailure>,
-    pub(crate) failure_code: Option<String>,
-    pub(crate) failure_status: Option<i32>,
-    pub(crate) failure_message: Option<String>,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredPullRequestSyncState {
+    pub(crate) record: PullRequestSyncState,
     pub(crate) fact_refresh_pending: bool,
 }
 
-impl DbPullRequest {
+impl StoredPullRequest {
     pub(crate) fn into_record(self) -> Result<PullRequestRecord> {
         let labels = match self.labels_json {
             Some(raw) => Some(deserialize_labels(&raw)?),
@@ -289,7 +251,7 @@ impl DbPullRequest {
     }
 }
 
-impl DbPullRequest {
+impl StoredPullRequest {
     pub(crate) fn from_record(record: &PullRequestRecord) -> Result<Self> {
         let labels_json = match &record.labels {
             Some(labels) => Some(serialize_labels(labels)?),
@@ -342,29 +304,6 @@ impl DbPullRequest {
                 &record.display,
             )?),
         })
-    }
-}
-
-impl DbPullRequestReviewer {
-    pub(crate) fn into_record(self) -> Result<PullRequestReviewer> {
-        let record = PullRequestReviewer {
-            login: self.reviewer_login,
-            kind: self.reviewer_kind,
-            state: self.review_state,
-        };
-        record.validated()?;
-        Ok(record)
-    }
-}
-
-impl DbNewPullRequestReviewer {
-    pub(crate) fn from_record(pull_request_id: &RecordId, record: &PullRequestReviewer) -> Self {
-        Self {
-            pull_request_id: pull_request_id.clone(),
-            reviewer_kind: record.kind,
-            reviewer_login: fold_login(&record.login),
-            review_state: record.state,
-        }
     }
 }
 
@@ -470,48 +409,5 @@ impl DbSavedPrView {
             sort_order: record.sort_order,
             updated_at: record.updated_at,
         })
-    }
-}
-
-impl DbPullRequestSyncState {
-    pub(crate) fn into_record(self) -> Result<PullRequestSyncState> {
-        let failure = failure_from_columns(
-            self.failure,
-            self.failure_code,
-            self.failure_status,
-            self.failure_message,
-        )?;
-        Ok(PullRequestSyncState {
-            provider_repository_id: self.provider_repository_id,
-            generation: self.generation,
-            revision: self.revision,
-            status: self.status,
-            next_cursor: self.next_cursor,
-            last_attempt_at: self.last_attempt_at,
-            last_page_at: self.last_page_at,
-            last_complete_at: self.last_complete_at,
-            failure,
-        })
-    }
-}
-
-impl DbPullRequestSyncState {
-    pub(crate) fn from_record(record: &PullRequestSyncState) -> Self {
-        let (failure_code, failure_status, failure_message) = failure_columns(&record.failure);
-        Self {
-            provider_repository_id: record.provider_repository_id.clone(),
-            generation: record.generation,
-            revision: record.revision,
-            status: record.status,
-            next_cursor: record.next_cursor.clone(),
-            last_attempt_at: record.last_attempt_at,
-            last_page_at: record.last_page_at,
-            last_complete_at: record.last_complete_at,
-            failure: record.failure.clone(),
-            failure_code,
-            failure_status,
-            failure_message,
-            fact_refresh_pending: false,
-        }
     }
 }

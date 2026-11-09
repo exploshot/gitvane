@@ -2925,7 +2925,8 @@ impl SqlStore {
         &self,
         provider_repository_id: RecordId,
     ) -> Result<Vec<PullRequestRecord>> {
-        self.read(move |connection| store::list_pull_requests(connection, &provider_repository_id))
+        let durable = self.durable_handle();
+        self.read(move |_| store::list_pull_requests(&durable.snapshot()?, &provider_repository_id))
             .await
     }
 
@@ -2960,7 +2961,8 @@ impl SqlStore {
     }
 
     pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
-        self.read(move |connection| store::find_pull_request(connection, &id)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_pull_request(&durable.snapshot()?, &id)).await
     }
 
     pub async fn find_pull_request_by_provider_repository_and_remote_id(
@@ -2968,9 +2970,10 @@ impl SqlStore {
         provider_repository_id: RecordId,
         remote_pull_request_id: String,
     ) -> Result<Option<PullRequestRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_pull_request_by_provider_repository_and_remote_id(
-                connection,
+                &durable.snapshot()?,
                 &provider_repository_id,
                 &remote_pull_request_id,
             )
@@ -2983,9 +2986,10 @@ impl SqlStore {
         provider_repository_id: RecordId,
         number: i32,
     ) -> Result<Option<PullRequestRecord>> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             store::find_pull_request_by_provider_repository_and_number(
-                connection,
+                &durable.snapshot()?,
                 &provider_repository_id,
                 number,
             )

@@ -30,8 +30,8 @@ use crate::sql::repositories::pr_query::{
 };
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
-use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
-use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
+use crate::sql::repositories::pull_request::{self, HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
 use crate::sql::repositories::review_analysis::{
@@ -919,17 +919,17 @@ pub fn advance_pull_request_head(
 }
 
 pub fn list_pull_requests(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Vec<PullRequestRecord>> {
-    PullRequestRepository::list_for_provider_repository(connection, provider_repository_id)
+    pull_request::list_for_provider_repository(snapshot, provider_repository_id)
 }
 
 pub fn list_pull_request_reviewers(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     pull_request_id: &RecordId,
 ) -> Result<Vec<PullRequestReviewer>> {
-    PullRequestReviewerRepository::list_for_pull_request(connection, pull_request_id)
+    pull_request_reviewer::list_for_pull_request(snapshot, pull_request_id)
 }
 
 pub fn list_pull_requests_matching_filter(
@@ -949,35 +949,28 @@ pub fn list_pull_requests_matching_filter_for_accounts(
     PrQueryRepository::list_matching_scoped(connection, Some(account_ids), filter, stacks)
 }
 
-pub fn find_pull_request(
-    connection: &mut SqliteConnection,
-    id: &RecordId,
-) -> Result<Option<PullRequestRecord>> {
-    PullRequestRepository::find(connection, id)
+pub fn find_pull_request(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
+    pull_request::find(snapshot, id)
 }
 
 pub fn find_pull_request_by_provider_repository_and_remote_id(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_repository_id: &RecordId,
     remote_pull_request_id: &str,
 ) -> Result<Option<PullRequestRecord>> {
-    PullRequestRepository::find_by_provider_repository_and_remote_id(
-        connection,
+    pull_request::find_by_provider_repository_and_remote_id(
+        snapshot,
         provider_repository_id,
         remote_pull_request_id,
     )
 }
 
 pub fn find_pull_request_by_provider_repository_and_number(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     provider_repository_id: &RecordId,
     number: i32,
 ) -> Result<Option<PullRequestRecord>> {
-    PullRequestRepository::find_by_provider_repository_and_number(
-        connection,
-        provider_repository_id,
-        number,
-    )
+    pull_request::find_by_provider_repository_and_number(snapshot, provider_repository_id, number)
 }
 
 pub fn save_review_draft(

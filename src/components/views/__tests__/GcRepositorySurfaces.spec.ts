@@ -8,12 +8,9 @@ import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
-import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
-import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
 import { REBASE_COPY } from '@/constants/rebase'
-import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
@@ -75,47 +72,6 @@ describe('repository tools', () => {
     expect(panel.get('h2').text()).toBe(REBASE_COPY.heading)
     expect(panel.find('fieldset').exists()).toBe(true)
     expect(wrapper.getComponent(GcRebasePreview).isVisible()).toBe(true)
-  })
-
-  it('reaches worktree management in the workspace and renders the delivered organism', async () => {
-    const { wrapper, repository } = mountView()
-    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
-    await flushPromises()
-    expect(wrapper.get('[data-ui="explorer-manage-worktrees"]').attributes('disabled')).toBeUndefined()
-    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
-    await flushPromises()
-    const panel = wrapper.getComponent(GcWorktreeManager)
-    expect(panel.isVisible()).toBe(true)
-    expect(panel.get('section').attributes('aria-label')).toBe(WORKTREE_COPY.heading)
-    expect(panel.find('form').exists()).toBe(true)
-    expect(commands.listWorktrees).toHaveBeenCalledWith('/repo')
-    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
-    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
-  })
-
-  it('clears the worktree branch prefill once the manager is closed', async () => {
-    const { wrapper, repository } = mountView()
-    repository.registerTab('tab-a')
-    repository.registerTab('tab-b')
-    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
-    await flushPromises()
-    const setWorktreeDraftBranch = vi.spyOn(repository, 'setWorktreeDraftBranch')
-    wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('createWorktree', 'alpha')
-    await flushPromises()
-    // NGG-221 F21: the prefill must route through the tab-scoped action, not a
-    // hand write to worktreeDraft, so a reverted GcWorktreeManager is caught.
-    expect(setWorktreeDraftBranch).toHaveBeenCalledWith('alpha')
-    const branchField = () => wrapper.getComponent(GcWorktreeManager).get<HTMLInputElement>('input[name="worktreeBranch"]')
-    expect(branchField().element.value).toBe('alpha')
-    expect(repository.resolveTab('tab-b')?.state.worktreeDraft.branch).toBe('')
-    repository.resetWorktreeDraft()
-    await nextTick()
-    expect(branchField().element.value).toBe('')
-    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
-    expect(wrapper.findComponent(GcWorktreeManager).exists()).toBe(false)
-    await wrapper.get('[data-ui="explorer-manage-worktrees"]').trigger('click')
-    await flushPromises()
-    expect(branchField().element.value).toBe('')
   })
 
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {

@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
-import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import { useMessagesStore } from '@/stores/messages'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { getOwnershipGaps } from '@/api/ownershipGaps'
@@ -349,11 +348,10 @@ describe('GcRepositoryStatusPanel', () => {
     expect(messages.items.filter(item => item.text.includes(error.message))).toHaveLength(1)
   })
 
-  it('publishes one failed status load with the sidebar and panel mounted', async () => {
+  it('publishes one failed status load with the panel mounted', async () => {
     const error = { code: 'status', message: 'Status read refused' }
     fetchRepositoryStatus.mockResolvedValue({ status: 'error', error })
     const { pinia, store, messages, wrapper } = mountPanel()
-    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
 
     await store.loadRepository(REPO_PATH)
     await flushPromises()
@@ -362,10 +360,9 @@ describe('GcRepositoryStatusPanel', () => {
     expect(published).toHaveLength(1)
     expect(published[0]?.count).toBe(1)
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(true)
-    expect(sidebar.exists()).toBe(true)
   })
 
-  it('keeps scheduler-saturated status queued with the sidebar and panel mounted', async () => {
+  it('keeps scheduler-saturated status queued with the panel mounted', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const error = { code: 'scheduler_saturated', message: 'Status scheduler is full' }
     fetchRepositoryStatus.mockResolvedValueOnce({ status: 'error', error })
@@ -373,7 +370,6 @@ describe('GcRepositoryStatusPanel', () => {
       .mockResolvedValueOnce({ status: 'error', error })
       .mockResolvedValue({ status: 'ok', data: emptyStatus })
     const { pinia, store, messages, wrapper } = mountPanel()
-    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
 
     const loading = store.loadRepository(REPO_PATH)
     await flushPromises()
@@ -397,14 +393,12 @@ describe('GcRepositoryStatusPanel', () => {
     expect(published).toHaveLength(0)
     expect(wrapper.attributes('aria-busy')).toBe('false')
     expect(wrapper.find('[data-repository-unavailable]').exists()).toBe(false)
-    expect(sidebar.exists()).toBe(true)
   })
 
   it('publishes one message for a failed repository graph load', async () => {
     const error = { code: 'git', message: 'Graph load failed' }
     fetchCommitGraph.mockResolvedValue({ status: 'error', error })
     const { pinia, store, messages, wrapper } = mountPanel()
-    const sidebar = mount(GcWorkspaceSidebar, { props: { now: Date.now() }, global: { plugins: [pinia] } })
 
     await store.loadRepository(REPO_PATH)
     await flushPromises()
@@ -416,7 +410,6 @@ describe('GcRepositoryStatusPanel', () => {
     expect(graphMessages[0]?.count).toBe(1)
     expect(graphMessages[0]?.failure?.code).toBe(error.code)
     expect(wrapper.exists()).toBe(true)
-    expect(sidebar.exists()).toBe(true)
   })
 
   it('keeps a status failure after a delayed graph load and publishes one message', async () => {

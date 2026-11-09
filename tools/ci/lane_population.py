@@ -260,6 +260,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'summary_model', 5),
     ('gitvane-gpui', 'pull_request_card', 11),
     ('gitvane-gpui', 'window_placement', 5),
+    ('gitvane-gpui', 'repository_model', 10),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'c5b449255d080dc92d5fb75148c449496d0ef05eb6618b82b1af3e8672e01990'
@@ -317,6 +318,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '99588abcff378bc99282b5a7a3eaffa97ee8f1549730fcccf0d6953524cd1b91',
     'gitvane-gpui/pull_request_card': 'd3fea61b364939c9fef974132b834cb12c4291a3f86793152c17f424e1209a46',
+    'gitvane-gpui/repository_model': '1f3d4ddff6b5dfed82fcb376fe99b49980f8626e981e467de97f24c034d2134f',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '39a2ecf0cda1632763d77d5cf0a1b7d2965a86a46b9df09fcc2f9b4c3456f992',
@@ -356,6 +358,16 @@ ADDED_TEST_NAMES = {
         'unavailable_account_row_has_no_web_url',
         'card_is_hidden_without_provider_accounts',
         'group_views_carry_notices_and_empty_lines',
+        'sections_follow_the_fixed_order',
+        'local_branches_list_the_current_branch_first',
+        'remote_branches_group_per_remote_without_the_remote_prefix',
+        'tags_are_sorted_and_stashes_keep_listing_order',
+        'filter_is_case_insensitive_across_every_kind',
+        'filter_hides_sections_and_remote_groups_without_matches',
+        'row_ids_are_unique_across_kinds',
+        'operation_banner_prefers_rebase_then_cherry_pick_then_merge',
+        'current_branch_ignores_remote_heads',
+        'unavailable_mapping_is_total',
     ),
     'git-engine': (
         'graph_pages::delayed_streamed_graph_render_retains_state_and_resume_reports_expiry',

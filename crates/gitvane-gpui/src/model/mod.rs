@@ -2,6 +2,7 @@ mod attention;
 mod footer;
 mod message_rows;
 mod pull_requests;
+mod repository;
 mod rows;
 mod summary;
 pub mod times;
@@ -21,6 +22,10 @@ pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
+};
+pub use repository::{
+    OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData,
+    sidebar_sections, unavailable_line, unavailable_reason,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;

@@ -1,0 +1,352 @@
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, SharedString, WeakEntity,
+    Window, div, px, rgb,
+};
+use shared_errors::Result;
+use shared_types::RepositoryUnavailableReason;
+use workspace_runtime::repository_watch::RepositoryWatchEvent;
+
+use crate::atoms::{action_button, edited_query, muted_text, search_field, split_handle};
+use crate::copy;
+use crate::element_ids::{
+    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_BACK_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_DETAIL_SELECTOR, SLOT_GRAPH_SELECTOR,
+    SLOT_STATUS_SELECTOR, SPLIT_HANDLE_ID,
+};
+use crate::jobs::{BackgroundJobs, track};
+use crate::messages::{MessageCentre, deliver_from_task};
+use crate::model::{RepositoryData, sidebar_sections, unavailable_line, unavailable_reason};
+use crate::molecules::empty_state;
+use crate::organisms::{SelectRef, repository_sidebar};
+use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
+use crate::theme;
+
+enum RepositoryState {
+    Loading,
+    Ready(RepositoryData),
+    Unavailable(RepositoryUnavailableReason),
+}
+
+pub enum RepositoryEvent {
+    Closed,
+}
+
+pub struct RepositoryView {
+    runtime: RepositoryRuntime,
+    path: PathBuf,
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    state: RepositoryState,
+    filter: String,
+    filter_focus: FocusHandle,
+    selected: Option<String>,
+    sidebar_width: f32,
+    drag: Option<(f32, f32)>,
+    stop: WatchStop,
+}
+
+impl EventEmitter<RepositoryEvent> for RepositoryView {}
+
+impl Drop for RepositoryView {
+    fn drop(&mut self) {
+        self.stop.stop();
+    }
+}
+
+impl RepositoryView {
+    pub fn new(
+        runtime: RepositoryRuntime,
+        path: PathBuf,
+        messages: Entity<MessageCentre>,
+        jobs: Entity<BackgroundJobs>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (stop, watching) = runtime.watch(path.clone());
+        let followed = messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            follow(&this, &followed, watching, cx).await;
+        })
+        .detach();
+        let mut view = Self {
+            runtime,
+            path,
+            messages,
+            jobs,
+            state: RepositoryState::Loading,
+            filter: String::new(),
+            filter_focus: cx.focus_handle(),
+            selected: None,
+            sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
+            drag: None,
+            stop,
+        };
+        view.reload(cx);
+        view
+    }
+
+    pub fn path(&self) -> &PathBuf {
+        &self.path
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.load(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_REPOSITORY, loading, cx).await;
+            if let Err(error) = &outcome {
+                deliver_from_task(
+                    &messages,
+                    copy::REPOSITORY_LOAD_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_load(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_load(&mut self, outcome: Result<RepositoryData>, cx: &mut Context<Self>) {
+        self.state = match outcome {
+            Ok(data) => RepositoryState::Ready(data),
+            Err(error) => RepositoryState::Unavailable(unavailable_reason(&error)),
+        };
+        cx.notify();
+    }
+
+    fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
+        if let Some(reason) = event.unavailable_reason {
+            self.state = RepositoryState::Unavailable(reason);
+            cx.notify();
+        } else if let Some(detail) = event.error {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
+            });
+        } else {
+            self.reload(cx);
+        }
+    }
+
+    fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.selected = Some(id.to_owned());
+        cx.notify();
+    }
+
+    fn begin_drag(&mut self, pointer_x: f32, cx: &mut Context<Self>) {
+        self.drag = Some((pointer_x, self.sidebar_width));
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some((origin_x, origin_width)) = self.drag else {
+            return;
+        };
+        if event.pressed_button == Some(MouseButton::Left) {
+            self.sidebar_width = (origin_width + f32::from(event.position.x) - origin_x)
+                .clamp(theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX);
+        } else {
+            self.drag = None;
+        }
+        cx.notify();
+    }
+
+    fn end_drag(&mut self, cx: &mut Context<Self>) {
+        if self.drag.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let branch = match &self.state {
+            RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
+            _ => None,
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px(px(theme::PANEL_PADDING_X_PX))
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .child(div().debug_selector(|| REPOSITORY_BACK_SELECTOR.to_owned()).child(
+                action_button(
+                    REPOSITORY_BACK_ID,
+                    copy::BACK_TO_DASHBOARD,
+                    true,
+                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
+                ),
+            ))
+            .child(div().text_sm().child(SharedString::from(self.path.display().to_string())))
+            .children(branch.map(|name| {
+                div()
+                    .font_family(theme::MONO_FONT_FAMILY)
+                    .text_sm()
+                    .text_color(rgb(theme::TEAL))
+                    .child(SharedString::from(name))
+            }))
+    }
+
+    fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
+            entity.update(cx, |view, cx| view.select(id, cx));
+        });
+        let focused = self.filter_focus.is_focused(window);
+        let filter = div().debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned()).child(
+            search_field(
+                SIDEBAR_FILTER_ID,
+                &self.filter,
+                copy::SIDEBAR_FILTER_PLACEHOLDER,
+                focused,
+            )
+            .track_focus(&self.filter_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.filter_focus, cx)
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if let Some(query) = edited_query(&this.filter, &event.keystroke) {
+                    this.filter = query;
+                    cx.notify();
+                }
+            })),
+        );
+        let sections = sidebar_sections(data, &self.filter);
+        let sidebar = repository_sidebar(
+            filter,
+            &sections,
+            self.selected.as_deref(),
+            &on_select,
+            self.sidebar_width,
+        );
+        let handle = split_handle(SPLIT_HANDLE_ID, self.drag.is_some()).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(f32::from(event.position.x), cx)
+            }),
+        );
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .children(data.operation().map(|operation| {
+                div()
+                    .debug_selector(|| OPERATION_BANNER_SELECTOR.to_owned())
+                    .px(px(theme::PANEL_PADDING_X_PX))
+                    .py(px(theme::OPERATION_BANNER_PADDING_Y_PX))
+                    .bg(rgb(theme::SURFACE_RAISED))
+                    .text_sm()
+                    .text_color(rgb(theme::WARNING))
+                    .child(operation.banner())
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar)
+                    .child(handle)
+                    .child(workbench_slots()),
+            )
+    }
+}
+
+fn slot(label: &'static str, selector: &'static str) -> Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .flex_1()
+        .min_w_0()
+        .p_3()
+        .border_1()
+        .border_color(rgb(theme::PANEL_BORDER))
+        .child(muted_text(label))
+}
+
+fn workbench_slots() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .child(slot(copy::SLOT_GRAPH, SLOT_GRAPH_SELECTOR))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .child(slot(copy::SLOT_DETAIL, SLOT_DETAIL_SELECTOR))
+                .child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
+        )
+}
+
+async fn follow(
+    view: &WeakEntity<RepositoryView>,
+    messages: &Entity<MessageCentre>,
+    watching: RuntimeFuture<RepositoryWatch>,
+    cx: &mut AsyncApp,
+) {
+    let mut watch = match watching.await {
+        Ok(watch) => watch,
+        Err(error) => {
+            deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(error.to_string()), cx);
+            return;
+        }
+    };
+    while let Some(WatchMessage::Event(event)) = watch.next().await {
+        let Some(entity) = view.upgrade() else {
+            break;
+        };
+        entity.update(cx, |view, cx| view.apply_watch(event, cx));
+    }
+    if let Err(error) = watch.close().await {
+        deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(error.to_string()), cx);
+    }
+}
+
+impl Render for RepositoryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match &self.state {
+            RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
+                copy::REPOSITORY_LOADING,
+                None,
+                REPOSITORY_LOADING_SELECTOR,
+            )),
+            RepositoryState::Unavailable(reason) => div().flex_1().p_4().child(empty_state(
+                copy::REPOSITORY_UNAVAILABLE,
+                Some(unavailable_line(*reason)),
+                REPOSITORY_UNAVAILABLE_SELECTOR,
+            )),
+            RepositoryState::Ready(data) => {
+                let data = data.clone();
+                self.ready(&data, window, cx)
+            }
+        };
+        div()
+            .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::BACKGROUND))
+            .on_mouse_move(
+                cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
+            )
+            .child(self.toolbar(cx))
+            .child(body)
+    }
+}

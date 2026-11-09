@@ -1,0 +1,76 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
+
+use crate::copy;
+use crate::element_ids::{
+    REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
+};
+use crate::model::{RefGroup, RefSection};
+use crate::molecules::{empty_state, panel_header, ref_row};
+use crate::theme;
+
+pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
+
+fn group(group: &RefGroup, selected: Option<&str>, on_select: &SelectRef) -> Div {
+    let indented = group.heading.is_some();
+    div()
+        .flex()
+        .flex_col()
+        .children(group.heading.as_ref().map(|heading| {
+            div()
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .py_1()
+                .text_xs()
+                .text_color(rgb(theme::TEXT_MUTED))
+                .child(SharedString::from(heading.clone()))
+        }))
+        .children(group.rows.iter().map(|row| {
+            let handler = Rc::clone(on_select);
+            let id = row.id.clone();
+            ref_row(row, selected == Some(row.id.as_str()), indented, move |_, _, cx| {
+                handler(&id, cx)
+            })
+        }))
+}
+
+fn section(section: &RefSection, selected: Option<&str>, on_select: &SelectRef) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(panel_header(section.kind.title()))
+        .children(section.groups.iter().map(|entry| group(entry, selected, on_select)))
+}
+
+pub fn repository_sidebar(
+    filter: Div,
+    sections: &[RefSection],
+    selected: Option<&str>,
+    on_select: &SelectRef,
+    width: f32,
+) -> Div {
+    let body = if sections.is_empty() {
+        empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
+            .px(px(theme::PANEL_PADDING_X_PX))
+            .into_any_element()
+    } else {
+        scroll_body()
+            .children(sections.iter().map(|entry| section(entry, selected, on_select)))
+            .into_any_element()
+    };
+    div()
+        .debug_selector(|| REPOSITORY_SIDEBAR_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(width))
+        .h_full()
+        .bg(rgb(theme::PANEL_BACKGROUND))
+        .child(div().p_2().child(filter))
+        .child(body)
+}
+
+fn scroll_body() -> Stateful<Div> {
+    div().id(REPOSITORY_SIDEBAR_SCROLL_ID).flex_1().min_h_0().overflow_y_scroll().flex().flex_col()
+}

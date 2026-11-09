@@ -6,12 +6,22 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 
+use crate::model::RepositoryData;
+
+const WATCH_OWNER: &str = "gitvane-gpui";
+const WATCH_OPERATION: &str = "repository_watch";
+const WATCH_GENERATION: u32 = 0;
+const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
+const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
@@ -140,5 +150,116 @@ impl DashboardRuntime {
 
     pub fn clear_row_failure(&self, path: &str) -> bool {
         self.service.clear_row_failure(path)
+    }
+}
+
+#[derive(Clone)]
+pub struct RepositoryRuntime {
+    handle: Handle,
+    session: Arc<DashboardSession>,
+}
+
+pub enum WatchMessage {
+    Event(RepositoryWatchEvent),
+    Stop,
+}
+
+#[derive(Clone)]
+pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
+
+impl WatchStop {
+    pub fn stop(&self) -> bool {
+        self.0.send(WatchMessage::Stop).is_ok()
+    }
+}
+
+pub struct RepositoryWatch {
+    service: Arc<RepositoryWatchService>,
+    subscription: u32,
+    messages: mpsc::UnboundedReceiver<WatchMessage>,
+}
+
+impl RepositoryWatch {
+    pub async fn next(&mut self) -> Option<WatchMessage> {
+        self.messages.recv().await
+    }
+
+    pub async fn close(self) -> Result<()> {
+        let Self { service, subscription, messages } = self;
+        drop(messages);
+        run_blocking(WATCH_OPERATION, move || {
+            service.unsubscribe(WATCH_OWNER, WATCH_OWNER, subscription)?;
+            service.shutdown()
+        })
+        .await
+    }
+}
+
+impl RepositoryRuntime {
+    pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
+        Self { handle, session }
+    }
+
+    pub fn load(&self, path: PathBuf) -> RuntimeFuture<RepositoryData> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let branches =
+                session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
+            let tags = session.read(path.clone(), ReadOperation::Tags {}).await?.into_tags()?;
+            let remotes =
+                session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
+            let stashes =
+                session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
+            let status =
+                session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
+            let rebasing = session
+                .read(path.clone(), ReadOperation::NativeRebaseInProgress {})
+                .await?
+                .into_native_rebase_in_progress()?;
+            let cherry_picking = session
+                .read(path, ReadOperation::CherryPickInProgress {})
+                .await?
+                .into_cherry_pick_in_progress()?;
+            Ok(RepositoryData {
+                branches,
+                tags,
+                remotes,
+                stashes: stashes.entries,
+                merging: status.merge_state.is_some(),
+                rebasing,
+                cherry_picking,
+            })
+        })
+    }
+
+    pub fn watch(&self, path: PathBuf) -> (WatchStop, RuntimeFuture<RepositoryWatch>) {
+        let (sender, messages) = mpsc::unbounded_channel();
+        let stop = WatchStop(sender.clone());
+        let subscribing = run_on(&self.handle, async move {
+            run_blocking(WATCH_OPERATION, move || {
+                let repository = path
+                    .to_str()
+                    .ok_or_else(|| Error::Validation { reason: WATCH_PATH_NOT_UTF8.to_owned() })?
+                    .to_owned();
+                let service = Arc::new(RepositoryWatchService::new(move |event| {
+                    sender
+                        .send(WatchMessage::Event(event))
+                        .map_err(|_| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })
+                }));
+                service.reset_owner(WATCH_OWNER, WATCH_OWNER)?;
+                let request = service
+                    .begin_subscription(WATCH_OWNER, WATCH_OWNER)?
+                    .ok_or_else(|| Error::Ipc { detail: WATCH_OWNER_MISSING.to_owned() })?;
+                let subscription =
+                    service.subscribe(WATCH_OWNER, request, &repository, WATCH_GENERATION)?;
+                Ok((service, subscription.subscription))
+            })
+            .await
+        });
+        let watching: RuntimeFuture<RepositoryWatch> = Box::pin(async move {
+            let (service, subscription) = subscribing.await?;
+            Ok(RepositoryWatch { service, subscription, messages })
+        });
+        (stop, watching)
     }
 }

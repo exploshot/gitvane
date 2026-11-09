@@ -1,20 +1,23 @@
 use gpui::prelude::*;
 use gpui::{
-    ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render, Window, deferred,
-    div, rgb,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
+    Window, deferred, div, rgb,
 };
 
 use crate::messages::MessageCentre;
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
+use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
-use crate::views::{DashboardView, StatusFooter};
+use crate::views::{DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, StatusFooter};
 
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
     footer: Entity<StatusFooter>,
     root_focus: FocusHandle,
+    repository_runtime: Option<RepositoryRuntime>,
+    repository: Option<Entity<RepositoryView>>,
 }
 
 impl AppShell {
@@ -41,7 +44,41 @@ impl AppShell {
         let footer =
             cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, registry, cx));
         cx.observe(&footer, |_, _, cx| cx.notify()).detach();
-        Self { dashboard, messages, footer, root_focus: cx.focus_handle() }
+        Self {
+            dashboard,
+            messages,
+            footer,
+            root_focus: cx.focus_handle(),
+            repository_runtime: None,
+            repository: None,
+        }
+    }
+
+    pub fn with_repository(mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) -> Self {
+        cx.subscribe(&self.dashboard, |this, _, event: &DashboardEvent, cx| match event {
+            DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
+        })
+        .detach();
+        self.repository_runtime = Some(runtime);
+        self
+    }
+
+    fn open_repository(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let messages = self.messages.clone();
+        let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, cx));
+        cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
+            RepositoryEvent::Closed => {
+                this.repository = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.repository = Some(view);
+        cx.notify();
     }
 
     pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {
@@ -59,6 +96,10 @@ impl Render for AppShell {
             window.focus(&self.root_focus, cx);
         }
         let footer = self.footer.read(cx);
+        let content: AnyElement = match &self.repository {
+            Some(repository) => repository.clone().into_any_element(),
+            None => self.dashboard.clone().into_any_element(),
+        };
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
             deferred(
@@ -119,7 +160,7 @@ impl Render for AppShell {
                     .flex_1()
                     .min_h_0()
                     .child(icon_rail())
-                    .child(div().flex_1().min_w_0().child(self.dashboard.clone())),
+                    .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())
             .child(self.footer.clone())

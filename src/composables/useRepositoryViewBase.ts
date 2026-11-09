@@ -7,7 +7,6 @@ import type GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
-import type GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { useClock } from '@/composables/useClock'
 import { diffFilePath } from '@/composables/useDiffStats'
@@ -116,7 +115,6 @@ const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_AD
 const inspectorContent = ref<HTMLElement | null>(null)
 const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
-const workspaceSidebar = ref<InstanceType<typeof GcWorkspaceSidebar> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
 const now = useClock()
@@ -135,7 +133,7 @@ let stopStashSave: (() => void) | null = null
 let stopRepositorySurface: (() => void) | null = null
 onMounted(() => {
   stopRepositorySurface = registerRepositorySurface(shell, kind => repositoryCommands.value !== null
-    && (kind !== 'stash' || stashDialogAvailable.value && workspaceSidebar.value !== null
+    && (kind !== 'stash' || stashDialogAvailable.value
       && repoPath.value !== null && !stashStore.stateFor(repoPath.value).savePending))
   stopStashSave = subscribeRepositoryPalette((owner, kind) => {
     if (owner !== shell || kind !== 'stash' || !stashDialogAvailable.value) return
@@ -560,7 +558,7 @@ async function refresh(): Promise<void> {
 }
 return {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure, repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection,
-  toasts, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, workspaceSidebar, worktreeInitialBranch, now, leftWidth,
+  toasts, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, worktreeInitialBranch, now, leftWidth,
   rightWidth, diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search, explorerQuery, workspaceElement, compactHeader,
   graphScrollAnchor, diffScrollTop, diffScrollLeft, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight, displayedDiffHeight, workingPath, workingRowKey, workingCounts,
   file, filePath, paneLoading, paneError, hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel,

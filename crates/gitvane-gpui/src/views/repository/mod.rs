@@ -8,7 +8,7 @@ use gpui::{
     WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::Result;
-use shared_types::{GraphPage, RepositoryUnavailableReason};
+use shared_types::{DiffFile, GraphPage, ImageBlobRead, RepositoryUnavailableReason};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -24,11 +24,14 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    GraphModel, LoadGate, PageEffect, RepositoryData, sidebar_sections, unavailable_line,
-    unavailable_reason,
+    DiffEffect, DiffLayout, DiffModel, GraphModel, LoadGate, PageEffect, RepositoryData,
+    sidebar_sections, unavailable_line, unavailable_reason,
 };
 use crate::molecules::empty_state;
-use crate::organisms::{CommitAction, CommitGraph, SelectRef, commit_graph, repository_sidebar};
+use crate::organisms::{
+    CommitAction, CommitGraph, DiffViewer, LayoutAction, SelectRef, commit_graph, diff_viewer,
+    repository_sidebar,
+};
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
 
@@ -59,6 +62,8 @@ pub struct RepositoryView {
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_menu: Option<String>,
+    diff: DiffModel,
+    diff_scroll: ScrollHandle,
     sidebar_width: f32,
     drag: Option<(f32, f32)>,
     stop: WatchStop,
@@ -102,6 +107,8 @@ impl RepositoryView {
             graph_focus: cx.focus_handle(),
             graph_selected: None,
             graph_menu: None,
+            diff: DiffModel::default(),
+            diff_scroll: ScrollHandle::new(),
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             drag: None,
             stop,
@@ -205,6 +212,77 @@ impl RepositoryView {
     fn select_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
         self.graph_selected = Some(sha.to_owned());
         self.graph_menu = None;
+        self.load_diff(sha, cx);
+        cx.notify();
+    }
+
+    fn load_diff(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let Some(parents) = self.graph.parents(sha) else {
+            return;
+        };
+        let generation =
+            self.diff.begin(&sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>());
+        self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_DIFF, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_diff(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_diff(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<DiffFile>>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.diff.apply(generation, outcome) {
+            DiffEffect::Applied => self.load_images(generation, cx),
+            DiffEffect::Failed(detail) => self
+                .messages
+                .update(cx, |messages, cx| messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)),
+            DiffEffect::Stale => {}
+        }
+        cx.notify();
+    }
+
+    fn load_images(&mut self, generation: u64, cx: &mut Context<Self>) {
+        for oid in self.diff.pending_images() {
+            let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
+            let messages = self.messages.clone();
+            let jobs = self.jobs.clone();
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let outcome = track(&jobs, &messages, copy::JOB_LOADING_IMAGE, loading, cx).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.apply_image(generation, &oid, outcome, cx));
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn apply_image(
+        &mut self,
+        generation: u64,
+        oid: &str,
+        outcome: Result<ImageBlobRead>,
+        cx: &mut Context<Self>,
+    ) {
+        if let DiffEffect::Failed(detail) = self.diff.apply_image(generation, oid, outcome) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
+        self.diff.set_layout(layout);
         cx.notify();
     }
 
@@ -337,6 +415,16 @@ impl RepositoryView {
             &on_commit,
             &on_menu,
         );
+        let on_layout: LayoutAction = {
+            let entity = entity.clone();
+            Rc::new(move |layout: DiffLayout, cx: &mut App| {
+                entity.update(cx, |view, cx| view.set_layout(layout, cx));
+            })
+        };
+        let diff = diff_viewer(
+            &DiffViewer { model: &self.diff, scroll: &self.diff_scroll, hunk_action: None },
+            &on_layout,
+        );
         let sections = sidebar_sections(data, &self.filter);
         let sidebar = repository_sidebar(
             filter,
@@ -373,7 +461,7 @@ impl RepositoryView {
                     .min_h_0()
                     .child(sidebar)
                     .child(handle)
-                    .child(workbench(history)),
+                    .child(workbench(history, diff)),
             )
     }
 }
@@ -389,11 +477,11 @@ fn slot(label: &'static str, selector: &'static str) -> Div {
         .child(muted_text(label))
 }
 
-fn workbench(history: Div) -> Div {
-    div().flex().flex_col().flex_1().min_w_0().child(history).child(
+fn workbench(history: Div, diff: Div) -> Div {
+    div().flex().flex_col().flex_1().min_w_0().child(history).child(diff).child(
         div()
             .flex()
-            .flex_1()
+            .flex_none()
             .child(slot(copy::SLOT_DETAIL, SLOT_DETAIL_SELECTOR))
             .child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
     )

@@ -212,6 +212,10 @@ impl GraphModel {
             && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
     }
 
+    pub fn parents(&self, sha: &str) -> Option<Vec<String>> {
+        self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
+    }
+
     pub fn row(&self, index: usize, query: &str) -> Option<CommitRowView> {
         let node = self.rows.nodes().get(index)?;
         Some(CommitRowView {

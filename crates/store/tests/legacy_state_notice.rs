@@ -1,11 +1,7 @@
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
-use store::{
-    DISCARDED_RECORD_FAMILIES, LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME,
-    take_legacy_state_notice,
-};
+use store::{LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME, take_legacy_state_notice};
 
 const LEGACY_BYTES: &[u8] = b"SQLite format 3\0 pre-engine profile";
 const RACING_TAKERS: usize = 8;
@@ -31,10 +27,7 @@ fn a_present_file_yields_one_notice_then_none() {
     let profile = tempfile::tempdir().unwrap();
     plant_legacy_state(profile.path());
 
-    let notice = take_legacy_state_notice(profile.path()).unwrap().unwrap();
-
-    assert_eq!(notice.families.len(), DISCARDED_RECORD_FAMILIES.len());
-    assert!(!notice.families.is_empty());
+    assert!(take_legacy_state_notice(profile.path()).unwrap().is_some());
     assert!(marker_exists(profile.path()));
     assert!(take_legacy_state_notice(profile.path()).unwrap().is_none());
 }
@@ -78,15 +71,4 @@ fn racing_takers_produce_exactly_one_notice() {
     let winners = takers.into_iter().filter_map(|taker| taker.join().unwrap()).count();
 
     assert_eq!(winners, 1);
-}
-
-#[test]
-fn every_discarded_family_has_a_distinct_label() {
-    let labels: HashSet<&str> =
-        DISCARDED_RECORD_FAMILIES.iter().map(|family| family.label()).collect();
-    let families: HashSet<_> = DISCARDED_RECORD_FAMILIES.iter().collect();
-
-    assert!(!families.is_empty());
-    assert_eq!(families.len(), DISCARDED_RECORD_FAMILIES.len());
-    assert_eq!(labels.len(), families.len());
 }

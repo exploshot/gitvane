@@ -725,46 +725,6 @@ async fn wrong_vm_teardown_session_keeps_cancellation_blocked() {
     assert_eq!(blocked.run.failure, Some(RunFailure::StopUnconfirmed));
 }
 
-async fn running_micro_vm(store: &SqlStore) -> AgentRunRecord {
-    let mut initial = queued();
-    initial.run.required_isolation = IsolationClass::MicroVm;
-    store.insert_agent_run(initial.clone()).await.expect("insert");
-    let prepare = RunTransition::Prepare {
-        lease_id: LEASE_ID.to_owned(),
-        fence: RepositoryLeaseFence::new(FIRST_FENCE).expect("fence"),
-        owner_instance_id: OWNER.to_owned(),
-    };
-    let (prepared, step) = apply_run_transition(&initial, &prepare, NEXT_TIME).expect("prepare");
-    store
-        .transition_agent_run(run_id(), initial.run.revision, prepared.clone(), step)
-        .await
-        .expect("persist prepare");
-    let identity = AgentWorktreeIdentity {
-        repository_id: REPOSITORY.to_owned(),
-        worktree_id: worktree_id(),
-        canonical_path: PathBuf::from(WORKTREE),
-        admin_identity: format!("gitvane-agent-{}-{}", run_id(), worktree_id()),
-    };
-    let (worktree, step) =
-        apply_run_transition(&prepared, &RunTransition::WorktreeCreated(identity), NEXT_TIME)
-            .expect("worktree");
-    store
-        .transition_agent_run(run_id(), prepared.run.revision, worktree.clone(), step)
-        .await
-        .expect("persist worktree");
-    let (running, step) = apply_run_transition(
-        &worktree,
-        &RunTransition::Started(IsolationClass::MicroVm),
-        NEXT_TIME,
-    )
-    .expect("start");
-    store
-        .transition_agent_run(run_id(), worktree.run.revision, running.clone(), step)
-        .await
-        .expect("persist running");
-    running
-}
-
 async fn blocked_runner_failure(store: &SqlStore, failure: RunFailure) -> AgentRunRecord {
     let running = running_micro_vm(store).await;
     let (blocked, step) =

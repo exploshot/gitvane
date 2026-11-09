@@ -5,9 +5,9 @@ use shared_types::{
 };
 
 use crate::sql::limits::{
-    STACK_COLLAPSES_MAX_JSON_BYTES, STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS,
-    STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
-    STACK_MAX_STEPS_PER_OPERATION, STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
+    STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
+    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
+    STACK_STEP_ACTION_MAX_JSON_BYTES,
 };
 use crate::sql::records::{MAX_TEXT_FIELD_BYTES, validate_text_field};
 use crate::sql::types::{
@@ -49,19 +49,10 @@ const STEP_ACTION_VERSION_MISMATCH: &str =
 const STEP_ACTION_KIND_MISMATCH: &str = "stack operation kind does not support the step action";
 const STEP_ACTION_BRANCH_MISMATCH: &str =
     "stack operation step branch does not match the action payload";
-const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
-const OVERSIZED_PAUSES_JSON: &str = "serialized stack pause json exceeds byte limit";
-const MALFORMED_COLLAPSE_JSON: &str = "serialized stack merge base collapse json is invalid";
-const OVERSIZED_COLLAPSE_JSON: &str =
-    "serialized stack merge base collapse json exceeds byte limit";
 const TOO_MANY_COLLAPSES: &str = "stack merge base collapse count exceeds limit";
 const DUPLICATE_COLLAPSE_BRANCH: &str = "stack merge base collapse branch name is duplicated";
 const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
     "stack step resolution detail must be recorded exactly for the structural tier";
-const PARTIAL_RESOLUTION_DETAIL: &str =
-    "stored stack step resolution detail is missing its engine version or provenance";
-const OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION: &str =
-    "stored stack step resolution engine version is out of range";
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
@@ -505,34 +496,6 @@ pub struct StoredStackPause {
     pub reason: StoredStackPauseReason,
 }
 
-pub(crate) fn serialize_pauses(pauses: &[StoredStackPause]) -> Result<String> {
-    let serialized = serde_json::to_string(pauses).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_PAUSES_JSON}: {error}"),
-    })?;
-    if serialized.len() > STACK_PAUSES_MAX_JSON_BYTES {
-        return Err(Error::Validation {
-            reason: format!(
-                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
-                serialized.len()
-            ),
-        });
-    }
-    Ok(serialized)
-}
-
-pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
-    if raw.len() > STACK_PAUSES_MAX_JSON_BYTES {
-        return Err(Error::Validation {
-            reason: format!(
-                "{OVERSIZED_PAUSES_JSON}: {} exceeds {STACK_PAUSES_MAX_JSON_BYTES}",
-                raw.len()
-            ),
-        });
-    }
-    serde_json::from_str(raw)
-        .map_err(|error| Error::Validation { reason: format!("{MALFORMED_PAUSES_JSON}: {error}") })
-}
-
 // see NGG-427: rows journalled before the anchor verdict existed carry no
 // verdict, so they read back as Unrecorded rather than as a fabricated one.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
@@ -554,43 +517,6 @@ pub struct StoredStackMergeBaseCollapse {
     pub recovered_anchor_oid: Option<String>,
     #[serde(default)]
     pub anchor_verdict: StoredStackSyntheticAnchorVerdict,
-}
-
-pub(crate) fn serialize_merge_base_collapses(
-    collapses: &[StoredStackMergeBaseCollapse],
-) -> Result<Option<String>> {
-    if collapses.is_empty() {
-        return Ok(None);
-    }
-    let serialized = serde_json::to_string(collapses).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
-    })?;
-    if serialized.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
-        return Err(oversized_collapse_json(serialized.len()));
-    }
-    Ok(Some(serialized))
-}
-
-pub(crate) fn deserialize_merge_base_collapses(
-    raw: Option<&str>,
-) -> Result<Vec<StoredStackMergeBaseCollapse>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    if raw.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
-        return Err(oversized_collapse_json(raw.len()));
-    }
-    serde_json::from_str(raw).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
-    })
-}
-
-fn oversized_collapse_json(len: usize) -> Error {
-    Error::Validation {
-        reason: format!(
-            "{OVERSIZED_COLLAPSE_JSON}: {len} exceeds {STACK_COLLAPSES_MAX_JSON_BYTES}"
-        ),
-    }
 }
 
 fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> Result<()> {
@@ -682,24 +608,6 @@ pub(crate) fn validate_resolution_detail(
         return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
     }
     Ok(())
-}
-
-pub(crate) fn resolution_detail_from_columns(
-    engine_version: Option<i64>,
-    provenance: Option<StoredStackResolutionProvenance>,
-) -> Result<Option<StoredStackResolutionDetail>> {
-    match (engine_version, provenance) {
-        (None, None) => Ok(None),
-        (Some(engine_version), Some(provenance)) => {
-            let engine_version = u32::try_from(engine_version).map_err(|_| Error::Validation {
-                reason: format!("{OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION}: {engine_version}"),
-            })?;
-            Ok(Some(StoredStackResolutionDetail { engine_version, provenance }))
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            Err(Error::Validation { reason: PARTIAL_RESOLUTION_DETAIL.to_string() })
-        }
-    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]

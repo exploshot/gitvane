@@ -584,9 +584,13 @@ impl LeaseService {
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         self.core.now()?;
         let id = LeaseId::create()?;
+        let run_worktrees = worktree.common.join(git_engine::AGENT_WORKTREE_DIRECTORY);
         self.core.transact(&worktree.ledger, |ledger| {
-            if let Some(lease) = ledger.leases.iter().find(|lease| {
-                occupied_path.is_none_or(|occupied_path| lease.worktree == occupied_path)
+            if let Some(lease) = ledger.leases.iter().find(|lease| match occupied_path {
+                Some(occupied_path) => lease.worktree == occupied_path,
+                None => {
+                    lease.worktree == worktree.path || !lease.worktree.starts_with(&run_worktrees)
+                }
             }) {
                 return Err(occupied_by(lease));
             }

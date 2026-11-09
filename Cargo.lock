@@ -9266,6 +9266,7 @@ dependencies = [
  "git2",
  "jiff",
  "libc",
+ "notify 7.0.0",
  "postcard",
  "proc-macro2",
  "redb",

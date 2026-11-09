@@ -529,6 +529,38 @@ async fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is
 }
 
 #[tokio::test]
+async fn confirmed_preview_vm_stop_survives_reopen_until_cleared() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
+        .expect("confirm guest stop");
+    store.close().await.expect("close owner");
+    let reopened = open_app_sql_store(directory.path()).expect("reopen store");
+    let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_STOP_AT));
+    reopened.clear_preview_vm(identity, session.generation).expect("clear ownership");
+    assert_eq!(reopened.list_preview_recovery_vms().expect("settled").len(), 0);
+}
+
+#[tokio::test]
 async fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_residue() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");

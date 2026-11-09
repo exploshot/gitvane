@@ -1,7 +1,12 @@
-use shared_errors::{Error, is_repository_unavailable_code};
+use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
 
 use crate::copy;
+
+const BRANCH_ID_PREFIX: &str = "branch:";
+const REMOTE_ID_PREFIX: &str = "remote:";
+const TAG_ID_PREFIX: &str = "tag:";
+const STASH_ID_PREFIX: &str = "stash:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefRowKind {
@@ -129,7 +134,7 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
         .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
         .filter(|branch| matches_query(&branch.name, query))
         .map(|branch| {
-            branch_row(branch, branch.name.clone(), RefRowKind::LocalBranch, copy::BRANCH_ID_PREFIX)
+            branch_row(branch, branch.name.clone(), RefRowKind::LocalBranch, BRANCH_ID_PREFIX)
         })
         .collect();
     rows.sort_by(|left, right| {
@@ -138,11 +143,8 @@ fn local_group(data: &RepositoryData, query: &str) -> RefGroup {
     RefGroup { heading: None, rows }
 }
 
-fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> &'a str {
-    match branch.name.strip_prefix(remote).and_then(|rest| rest.strip_prefix('/')) {
-        Some(stripped) => stripped,
-        None => branch.name.as_str(),
-    }
+fn remote_branch_label<'a>(branch: &'a BranchRef, remote: &str) -> Option<&'a str> {
+    branch.name.strip_prefix(remote)?.strip_prefix('/')
 }
 
 fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
@@ -159,13 +161,14 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
                         && branch.remote_name.as_deref() == Some(name)
                 })
                 .filter(|branch| matches_query(&branch.name, query))
-                .map(|branch| {
-                    branch_row(
+                .filter_map(|branch| {
+                    let label = remote_branch_label(branch, name)?;
+                    Some(branch_row(
                         branch,
-                        remote_branch_label(branch, name).to_owned(),
+                        label.to_owned(),
                         RefRowKind::RemoteBranch,
-                        copy::REMOTE_ID_PREFIX,
-                    )
+                        REMOTE_ID_PREFIX,
+                    ))
                 })
                 .collect();
             rows.sort_by(|left, right| left.label.cmp(&right.label));
@@ -184,7 +187,7 @@ fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
         rows: names
             .into_iter()
             .map(|tag| RefRowView {
-                id: format!("{}{tag}", copy::TAG_ID_PREFIX),
+                id: format!("{}{tag}", TAG_ID_PREFIX),
                 kind: RefRowKind::Tag,
                 label: tag.clone(),
                 current: false,
@@ -203,7 +206,7 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
             .iter()
             .filter(|stash| matches_query(&stash.message, query))
             .map(|stash| RefRowView {
-                id: format!("{}{}", copy::STASH_ID_PREFIX, stash.index),
+                id: format!("{}{}", STASH_ID_PREFIX, stash.index),
                 kind: RefRowKind::Stash,
                 label: stash.message.clone(),
                 current: false,
@@ -232,11 +235,33 @@ fn is_open_remote(section: &RefSection) -> bool {
     matches!(section.kind, RefSectionKind::Remotes) && !section.groups.is_empty()
 }
 
-pub fn unavailable_reason(error: &Error) -> RepositoryUnavailableReason {
-    if is_repository_unavailable_code(error.code()) {
-        RepositoryUnavailableReason::Missing
-    } else {
-        RepositoryUnavailableReason::InvalidRepository
+pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
+    match error {
+        Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. } => {
+            Some(RepositoryUnavailableReason::Missing)
+        }
+        Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        } => Some(RepositoryUnavailableReason::PermissionDenied),
+        Error::Validation { .. } => Some(RepositoryUnavailableReason::InvalidRepository),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct LoadGate {
+    latest: u64,
+}
+
+impl LoadGate {
+    pub fn begin(&mut self) -> u64 {
+        self.latest += 1;
+        self.latest
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        generation == self.latest
     }
 }
 

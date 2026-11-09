@@ -16,7 +16,7 @@ const ticketFiles = new Set([
   'GcLocalReview.vue', 'GcPrFinishReviewModal.vue', 'GcPreviewComparisonPanel.vue',
   'GcPreviewPanel.vue', 'GcPullRequestList.vue', 'GcRepositoryPullRequestsPanel.vue',
   'GcReviewAnalysisPanel.vue', 'GcReviewDetailPane.vue', 'GcReviewWorkspaceView.vue',
-  'GcSavedPrViewEditor.vue', 'reportReviewRepositoryGrantRecoveries.ts',
+  'reportReviewRepositoryGrantRecoveries.ts',
   'repositoryProviderLink.ts', 'useDependencyPopover.ts', 'useIssueIntake.ts',
   'useIssueIntakeRequests.ts', 'useOwnershipGaps.ts', 'usePullRequestFactRefresh.ts',
   'useReviewLineComments.ts', 'useReviewPaneLayout.ts', 'useStartPullRequest.ts',

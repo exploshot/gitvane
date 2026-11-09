@@ -168,8 +168,8 @@ pub enum WatchMessage {
 pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
 
 impl WatchStop {
-    pub fn stop(&self) -> bool {
-        self.0.send(WatchMessage::Stop).is_ok()
+    pub fn stop(&self) {
+        drop(self.0.send(WatchMessage::Stop));
     }
 }
 

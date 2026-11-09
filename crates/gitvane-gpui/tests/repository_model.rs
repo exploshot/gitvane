@@ -1,9 +1,9 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    OperationKind, RefRowKind, RefSectionKind, RepositoryData, sidebar_sections, unavailable_line,
-    unavailable_reason,
+    LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData, sidebar_sections,
+    unavailable_line, unavailable_reason,
 };
-use shared_errors::Error;
+use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
@@ -139,7 +139,10 @@ fn row_ids_are_unique_across_kinds() {
     let mut unique = ids.clone();
     unique.sort();
     unique.dedup();
-    assert!(ids.len() >= 9);
+    let fixture = data();
+    let population = fixture.branches.len() + fixture.tags.len() + fixture.stashes.len();
+    assert!(population > 0);
+    assert_eq!(ids.len(), population);
     assert_eq!(unique.len(), ids.len());
 }
 
@@ -162,14 +165,60 @@ fn current_branch_ignores_remote_heads() {
 }
 
 #[test]
-fn unavailable_mapping_is_total() {
-    let missing = Error::RepositoryNotFound { path: "/gone".into() };
-    assert_eq!(unavailable_reason(&missing), RepositoryUnavailableReason::Missing);
-    let invalid = Error::Validation { reason: "bad".to_owned() };
-    assert_eq!(unavailable_reason(&invalid), RepositoryUnavailableReason::InvalidRepository);
-    assert_eq!(
+fn unavailable_mapping_follows_the_typed_variant() {
+    let cases = [
+        (
+            Error::RepositoryNotFound { path: "/gone".into() },
+            Some(RepositoryUnavailableReason::Missing),
+        ),
+        (
+            Error::RepositoryPathUnavailable { path: "/gone".into() },
+            Some(RepositoryUnavailableReason::Missing),
+        ),
+        (
+            Error::PreviewSourceUnavailable {
+                path: "/locked".into(),
+                reason: PreviewSourceUnavailableReason::PermissionDenied,
+            },
+            Some(RepositoryUnavailableReason::PermissionDenied),
+        ),
+        (
+            Error::Validation { reason: "bad".to_owned() },
+            Some(RepositoryUnavailableReason::InvalidRepository),
+        ),
+        (Error::Git { operation: "branches", detail: "boom".to_owned() }, None),
+    ];
+    assert!(cases.len() >= 5);
+    for (error, expected) in cases {
+        assert_eq!(unavailable_reason(&error), expected);
+    }
+}
+
+#[test]
+fn unavailable_lines_are_distinct_per_reason() {
+    let lines = [
+        unavailable_line(RepositoryUnavailableReason::Missing),
+        unavailable_line(RepositoryUnavailableReason::InvalidRepository),
         unavailable_line(RepositoryUnavailableReason::PermissionDenied),
-        copy::PERMISSION_DENIED
-    );
-    assert_eq!(unavailable_line(RepositoryUnavailableReason::Missing), copy::MISSING_PATH);
+    ];
+    assert_eq!(lines, [copy::MISSING_PATH, copy::INVALID_REPOSITORY, copy::PERMISSION_DENIED]);
+}
+
+#[test]
+fn only_the_latest_load_is_admitted() {
+    let mut gate = LoadGate::default();
+    let first = gate.begin();
+    assert!(gate.admits(first));
+    let second = gate.begin();
+    assert!(!gate.admits(first));
+    assert!(gate.admits(second));
+    assert_ne!(first, second);
+}
+
+#[test]
+fn remote_branches_outside_their_remote_are_not_listed() {
+    let mut state = data();
+    state.branches.push(branch("stray", RefKind::RemoteBranch, Some("origin"), false, 0));
+    let origin: Vec<String> = labels(&state, "", RefSectionKind::Remotes);
+    assert_eq!(origin, vec!["feature", "main"]);
 }

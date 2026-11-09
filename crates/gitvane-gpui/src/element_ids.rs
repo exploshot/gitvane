@@ -239,7 +239,6 @@ pub fn shortcut_group_selector(group: &str) -> String {
 
 pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
 pub const REPOSITORY_BACK_ID: &str = "repository-back";
-pub const REPOSITORY_BACK_SELECTOR: &str = "repository-back";
 pub const REPOSITORY_SIDEBAR_SELECTOR: &str = "repository-sidebar";
 pub const REPOSITORY_SIDEBAR_SCROLL_ID: &str = "repository-sidebar-scroll";
 pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
@@ -249,6 +248,7 @@ pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
 pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
+pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
 pub const SLOT_GRAPH_SELECTOR: &str = "slot-graph";
 pub const SLOT_DETAIL_SELECTOR: &str = "slot-detail";
 pub const SLOT_STATUS_SELECTOR: &str = "slot-status";

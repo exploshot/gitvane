@@ -17,7 +17,3 @@ pub const JOB_LOADING_REPOSITORY: &str = "Loading repository";
 pub const REPOSITORY_LOAD_FAILED: &str = "Could not load the repository";
 pub const REPOSITORY_WATCH_FAILED: &str = "Repository changes are no longer tracked";
 pub const REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
-pub const BRANCH_ID_PREFIX: &str = "branch:";
-pub const REMOTE_ID_PREFIX: &str = "remote:";
-pub const TAG_ID_PREFIX: &str = "tag:";
-pub const STASH_ID_PREFIX: &str = "stash:";

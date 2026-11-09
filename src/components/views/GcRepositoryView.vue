@@ -34,7 +34,6 @@ import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vu
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
@@ -62,27 +61,23 @@ const base = useRepositoryViewBase({
 const persisted = useRepositoryViewState(base, value => { controls = value })
 const {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
-  repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending,
-  inspectorContent, commitComposer, repositoryCommands, worktreeInitialBranch, now, leftWidth, rightWidth,
-  diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search,
-  explorerQuery, workspaceElement, compactHeader, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight,
-  displayedDiffHeight, workingRowKey, workingCounts, file, filePath, paneLoading, paneError, hydrationStatus,
-  showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel, comparisonTarget,
+  repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending,
+  isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, now, rightWidth, diffHeight,
+  rightCollapsed, settingsOpen, tab, historySearchOpen, search, workspaceElement, compactHeader, graphReveal, focused, diffClosed,
+  columnsElement, availableDiffHeight, displayedDiffHeight, workingRowKey, workingCounts, file, filePath, paneLoading, paneError,
+  hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel, comparisonTarget,
   inspectorHeading, inspectorEntries, fileQuery, workingComparison, onWorkspaceKeydown, changeCount, acceptSelection, focusCommit,
-  showChanges, showHistory, createBranchAt, checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectStatusFile, selectChangesFile,
-  ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule,
-  openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree,
-  parentTab, backToParent, closeDiff, refresh, repoPath, selectedSha,
-  selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending,
-  discardConfirmation, surface, managingWorktrees, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
-  inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
-  rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected,
-  resolveOperation, continueOperation, abortOperation, skipOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
-  inspectionLoading, submoduleEntries, submoduleIssues, submoduleTruncation, submoduleListState, submoduleListError, submodulePath,
-  submoduleEntry, submoduleInspection, submoduleInspectState, submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState,
-  submoduleSubtreeError, submoduleActionError, stashEntries, stashListState, stashListError, stashMutationError, isSaveStashPending, isStashActionPending,
-  saveStash, applyStash, popStash, dropStash, stashPreviewPart, activeStashPreview, showStashPart, selectStash,
-  workingStats,
+  showChanges, showHistory, inspectWorktree, selectStatusFile, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles,
+  selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule, openSubmodule, openInspectedWorktree, initSubmodule,
+  syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree, parentTab, backToParent, closeDiff, refresh, repoPath,
+  selectedSha, selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending, discardConfirmation, surface,
+  branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts,
+  continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation, rebaseMode,
+  selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, inspectionPath,
+  inspectionOperationPath, inspectionSelectedPath, inspectionRow, inspectionLoading, submoduleEntries, submoduleIssues,
+  submoduleTruncation, submoduleListState, submoduleListError, submodulePath, submoduleEntry, submoduleInspection, submoduleInspectState,
+  submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState, submoduleSubtreeError,
+  submoduleActionError, stashPreviewPart, activeStashPreview, showStashPart, workingStats,
 } = base
 const { viewPersistence, captureScroll } = persisted
 const recentReopenFailure = computed(() => {

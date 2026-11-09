@@ -14,14 +14,16 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use crate::atoms::{action_button, edited_query, muted_text, search_field, split_handle};
 use crate::copy;
 use crate::element_ids::{
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_BACK_SELECTOR,
+    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_DETAIL_SELECTOR, SLOT_GRAPH_SELECTOR,
     SLOT_STATUS_SELECTOR, SPLIT_HANDLE_ID,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
-use crate::model::{RepositoryData, sidebar_sections, unavailable_line, unavailable_reason};
+use crate::model::{
+    LoadGate, RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+};
 use crate::molecules::empty_state;
 use crate::organisms::{SelectRef, repository_sidebar};
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -31,6 +33,7 @@ enum RepositoryState {
     Loading,
     Ready(RepositoryData),
     Unavailable(RepositoryUnavailableReason),
+    Failed,
 }
 
 pub enum RepositoryEvent {
@@ -43,6 +46,7 @@ pub struct RepositoryView {
     messages: Entity<MessageCentre>,
     jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
+    loads: LoadGate,
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
@@ -79,6 +83,7 @@ impl RepositoryView {
             messages,
             jobs,
             state: RepositoryState::Loading,
+            loads: LoadGate::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
@@ -90,35 +95,40 @@ impl RepositoryView {
         view
     }
 
-    pub fn path(&self) -> &PathBuf {
-        &self.path
-    }
-
     fn reload(&mut self, cx: &mut Context<Self>) {
+        let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_REPOSITORY, loading, cx).await;
-            if let Err(error) = &outcome {
-                deliver_from_task(
-                    &messages,
-                    copy::REPOSITORY_LOAD_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
-            }
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_load(outcome, cx));
+                view.update(cx, |view, cx| view.apply_load(generation, outcome, cx));
             }
         })
         .detach();
     }
 
-    fn apply_load(&mut self, outcome: Result<RepositoryData>, cx: &mut Context<Self>) {
+    fn apply_load(
+        &mut self,
+        generation: u64,
+        outcome: Result<RepositoryData>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.loads.admits(generation) {
+            return;
+        }
         self.state = match outcome {
             Ok(data) => RepositoryState::Ready(data),
-            Err(error) => RepositoryState::Unavailable(unavailable_reason(&error)),
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) => RepositoryState::Unavailable(reason),
+                None => {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::REPOSITORY_LOAD_FAILED, Some(error.to_string()), cx)
+                    });
+                    RepositoryState::Failed
+                }
+            },
         };
         cx.notify();
     }
@@ -178,14 +188,12 @@ impl RepositoryView {
             .py_2()
             .border_b_1()
             .border_color(rgb(theme::BORDER))
-            .child(div().debug_selector(|| REPOSITORY_BACK_SELECTOR.to_owned()).child(
-                action_button(
-                    REPOSITORY_BACK_ID,
-                    copy::BACK_TO_DASHBOARD,
-                    true,
-                    cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
-                ),
-            ))
+            .child(div().debug_selector(|| REPOSITORY_BACK_ID.to_owned()).child(action_button(
+                REPOSITORY_BACK_ID,
+                copy::BACK_TO_DASHBOARD,
+                true,
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
+            )))
             .child(div().text_sm().child(SharedString::from(self.path.display().to_string())))
             .children(branch.map(|name| {
                 div()
@@ -300,7 +308,14 @@ async fn follow(
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
-            deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(error.to_string()), cx);
+            if unavailable_reason(&error).is_none() {
+                deliver_from_task(
+                    messages,
+                    copy::REPOSITORY_WATCH_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
             return;
         }
     };
@@ -322,6 +337,11 @@ impl Render for RepositoryView {
                 copy::REPOSITORY_LOADING,
                 None,
                 REPOSITORY_LOADING_SELECTOR,
+            )),
+            RepositoryState::Failed => div().flex_1().p_4().child(empty_state(
+                copy::REPOSITORY_LOAD_FAILED,
+                None,
+                REPOSITORY_FAILED_SELECTOR,
             )),
             RepositoryState::Unavailable(reason) => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_UNAVAILABLE,

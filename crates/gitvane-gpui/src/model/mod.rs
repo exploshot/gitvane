@@ -24,8 +24,8 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use repository::{
-    OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind, RepositoryData,
-    sidebar_sections, unavailable_line, unavailable_reason,
+    LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind,
+    RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;

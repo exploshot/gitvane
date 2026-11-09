@@ -2377,7 +2377,6 @@ fn agent_run_cas_rejects_stale_revision() {
     let mut connection = open_in(directory.path());
     let initial = record(3, REPOSITORY, 30);
     AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
-    drop(connection);
 
     let barrier = Arc::new(Barrier::new(2));
     let writers = (0..2)

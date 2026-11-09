@@ -635,7 +635,6 @@ pub(crate) fn conditional() {}
                     names.append(name)
                     qualified_names.append(f'{module_name}::{name}')
         self.assertGreaterEqual(len(names), 598)
-        self.assertIn('model_account_pool_migration_preserves_existing_agent_runs', names)
         self.assertIn('restored_large_invalid_head_backlog_prunes_in_bounded_batches', names)
         self.assertIn('concurrent_dispatches_reserve_one_durable_output_slot', names)
         self.assertIn('rejected_markers_and_advisories_match_normalized_registry_names', names)

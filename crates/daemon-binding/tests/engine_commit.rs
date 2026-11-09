@@ -11,14 +11,14 @@ use workspace_runtime::live_control::{LiveOperation, LiveResult};
 use workspace_runtime::reads::ReadServices;
 use workspace_runtime::repository_scope::RepositoryScope;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 const WAIT: Duration = Duration::from_secs(10);
 const LEASE_CAPACITY: usize = 4;
 const SECRET: [u8; 32] = [7; 32];
 const COMMITTED_KEY: &str = "committed-by-another-handle";
 const COMMITTED_VALUE: &str = "value";
 
-fn commit(engine: &Engine) -> Result<u64, Box<dyn std::error::Error>> {
+fn commit(engine: &Engine) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     let mut set = WriteSet::new();
     set.put(&PROBE_SYNCED, &RecordKey::new().text(COMMITTED_KEY), &COMMITTED_VALUE.to_owned())?;
     Ok(engine.submit(set)?.wait()?.get())
@@ -27,7 +27,7 @@ fn commit(engine: &Engine) -> Result<u64, Box<dyn std::error::Error>> {
 async fn commit_counter(
     client: &RemoteClient<RepositoryOperation, RepositoryResult>,
     after: u64,
-) -> Result<u64, Box<dyn std::error::Error>> {
+) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
     let response = client
         .request(
             client.host_grant().clone(),

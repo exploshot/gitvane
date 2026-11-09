@@ -1,7 +1,9 @@
 use std::error::Error as StdError;
 
+#[cfg(any(test, feature = "test-support"))]
 use diesel::connection::TransactionManager;
 use diesel::result::DatabaseErrorKind;
+#[cfg(any(test, feature = "test-support"))]
 use diesel::{Connection, SqliteConnection};
 use shared_errors::Error;
 
@@ -181,23 +183,27 @@ pub(crate) fn map_backend_error(
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) enum SqlTransactionError {
     Domain(Error),
     Backend(diesel::result::Error),
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl From<diesel::result::Error> for SqlTransactionError {
     fn from(error: diesel::result::Error) -> Self {
         Self::Backend(error)
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 impl From<Error> for SqlTransactionError {
     fn from(error: Error) -> Self {
         Self::Domain(error)
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn unwrap_transaction<T>(
     operation: &'static str,
     subject: &'static str,
@@ -212,21 +218,7 @@ pub(crate) fn unwrap_transaction<T>(
     }
 }
 
-pub(crate) fn transaction<T>(
-    connection: &mut SqliteConnection,
-    operation: &'static str,
-    subject: &'static str,
-    work: impl FnOnce(&mut SqliteConnection) -> shared_errors::Result<T>,
-) -> shared_errors::Result<T> {
-    unwrap_transaction(
-        operation,
-        subject,
-        connection.transaction::<T, SqlTransactionError, _>(|connection| {
-            work(connection).map_err(SqlTransactionError::Domain)
-        }),
-    )
-}
-
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn write_transaction<T>(
     connection: &mut SqliteConnection,
     operation: &'static str,
@@ -242,6 +234,7 @@ pub(crate) fn write_transaction<T>(
     )
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn immediate_transaction<T, E, F>(
     connection: &mut SqliteConnection,
     work: F,

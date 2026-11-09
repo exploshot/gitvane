@@ -1,4 +1,3 @@
-pub(crate) const LIST_OVERFLOW_PROBE_ROWS: i64 = 1;
 pub const DURABLE_RECORD_LIST_LIMIT: i64 = 4_097;
 pub const REPOSITORY_LIST_LIMIT: i64 = 512;
 pub const WORKTREE_LIST_LIMIT: i64 = 512;

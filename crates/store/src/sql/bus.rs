@@ -22,7 +22,6 @@ use crate::sql::tables::SQL_DATABASE_SUBJECT;
 const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
-const SESSION_OPERATION: &str = "store_sync_bus_session";
 const READ_OPERATION: &str = "store_read_bus_delivery";
 const GUI_PRINCIPAL_ID: &str = "gui-human";
 const HUMAN_KIND: &str = "human";

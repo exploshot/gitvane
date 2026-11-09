@@ -48,20 +48,6 @@ pub(crate) fn stage_delete_exact(
     }
 }
 
-pub(crate) fn stage_delete_by_local_repository(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    local_repository_id: &RecordId,
-) -> Result<usize> {
-    match find_by_local_repository(snapshot, local_repository_id)? {
-        Some(record) => {
-            stage_delete(writes, &record)?;
-            Ok(1)
-        }
-        None => Ok(0),
-    }
-}
-
 pub(crate) fn stage_upsert(
     snapshot: &Snapshot,
     writes: &mut WriteSet,

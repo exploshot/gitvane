@@ -647,9 +647,7 @@ pub(crate) fn persist_repository_provider_link(
         repository,
         provider_repository,
         updated_at,
-        false,
-        false,
-        None,
+        LinkWriteMode::Persist,
     )
 }
 
@@ -666,9 +664,7 @@ pub(crate) fn relink_repository_provider_link(
         repository,
         provider_repository,
         updated_at,
-        true,
-        true,
-        None,
+        LinkWriteMode::Relink,
     )
 }
 
@@ -686,10 +682,29 @@ pub(crate) fn relink_repository_provider_link_if_current(
         repository,
         provider_repository,
         updated_at,
-        true,
-        false,
-        Some(expected_link),
+        LinkWriteMode::RelinkIfCurrent(expected_link),
     )
+}
+
+#[derive(Clone, Copy)]
+enum LinkWriteMode<'a> {
+    Persist,
+    Relink,
+    RelinkIfCurrent(&'a RepositoryProviderLinkRecord),
+}
+
+impl LinkWriteMode<'_> {
+    fn replaces_existing(self) -> bool {
+        !matches!(self, Self::Persist)
+    }
+
+    fn replaces_local(self) -> bool {
+        matches!(self, Self::Relink)
+    }
+
+    fn expected_link(self) -> Option<&'static RepositoryProviderLinkRecord> {
+        None
+    }
 }
 
 fn write_repository_provider_link(
@@ -698,10 +713,10 @@ fn write_repository_provider_link(
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
-    replace_existing: bool,
-    replace_local: bool,
-    expected_link: Option<&RepositoryProviderLinkRecord>,
+    mode: LinkWriteMode,
 ) -> Result<RepositoryProviderLinkOutcome> {
+    let replace_existing = mode.replaces_existing();
+    let replace_local = mode.replaces_local();
     let operation = if replace_existing {
         RELINK_REPOSITORY_PROVIDER_LINK_OPERATION
     } else {
@@ -709,7 +724,7 @@ fn write_repository_provider_link(
     };
     let outcome = engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        if let Some(expected) = expected_link {
+        if let Some(expected) = mode.expected_link() {
             let current = repository_provider_link::find_by_provider_repository(
                 snapshot,
                 &provider_repository.id,
@@ -826,11 +841,19 @@ pub fn test_delete_repository_provider_link(
 ) -> Result<usize> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let removed = repository_provider_link::stage_delete_by_local_repository(
+        let removed = match repository_provider_link::find_by_local_repository(
             snapshot,
-            &mut writes,
             local_repository_id,
-        )?;
+        )? {
+            Some(link) => repository_provider_link::stage_delete_exact(
+                snapshot,
+                &mut writes,
+                &link.provider_repository_id,
+                &link.id,
+                &link.local_repository_id,
+            )?,
+            None => 0,
+        };
         Ok((writes, removed))
     })
 }

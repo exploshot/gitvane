@@ -18,7 +18,7 @@ use crate::engine::{
     PREVIEW_VM_OWNERSHIP, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::repositories::pull_request::find_stored;
-use crate::sql::types::{CommitOid, RecordId};
+use crate::{CommitOid, RecordId};
 
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 

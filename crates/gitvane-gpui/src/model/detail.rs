@@ -11,7 +11,6 @@ use crate::theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitHeader {
-    pub sha: String,
     pub short: String,
     pub summary: SharedString,
     pub body: Option<SharedString>,
@@ -22,7 +21,6 @@ pub struct CommitHeader {
 impl CommitHeader {
     pub fn new(node: &CommitNode, date: &str) -> Self {
         Self {
-            sha: node.sha.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: SharedString::from(node.summary.clone()),
             body: node
@@ -45,8 +43,9 @@ impl CommitHeader {
             0 => SharedString::from(copy::DETAIL_ROOT_COMMIT),
             1 => SharedString::from(copy::detail_parents(&self.parents)),
             _ => SharedString::from(format!(
-                "{} · {}",
+                "{}{}{}",
                 copy::DETAIL_MERGE_COMMIT,
+                copy::SEPARATOR,
                 copy::detail_parents(&self.parents)
             )),
         }
@@ -81,8 +80,9 @@ impl Unavailable {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DetailStatus {
+    #[default]
     Idle,
     Loading,
     Ready,
@@ -98,25 +98,13 @@ pub enum DetailEffect {
     Failed(String),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct DetailModel {
     gate: LoadGate,
     status: DetailStatus,
     header: Option<CommitHeader>,
     files: Vec<FileEntry>,
     selected: Option<usize>,
-}
-
-impl Default for DetailModel {
-    fn default() -> Self {
-        Self {
-            gate: LoadGate::default(),
-            status: DetailStatus::Idle,
-            header: None,
-            files: Vec::new(),
-            selected: None,
-        }
-    }
 }
 
 fn entry(file: &DiffFileSummary) -> FileEntry {
@@ -136,8 +124,16 @@ impl DetailModel {
     }
 
     pub fn mark_commit_missing(&mut self) {
+        self.clear(DetailStatus::Unavailable(Unavailable::Commit));
+    }
+
+    pub fn reset(&mut self) {
+        self.clear(DetailStatus::Idle);
+    }
+
+    fn clear(&mut self, status: DetailStatus) {
         self.gate.begin();
-        self.status = DetailStatus::Unavailable(Unavailable::Commit);
+        self.status = status;
         self.header = None;
         self.files.clear();
         self.selected = None;

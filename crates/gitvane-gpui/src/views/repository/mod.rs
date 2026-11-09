@@ -25,8 +25,9 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    CommitHeader, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, GraphModel,
-    LoadGate, PageEffect, RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+    CommitHeader, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, FileLocation,
+    GraphModel, LoadGate, PageEffect, RepositoryData, sidebar_sections, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::empty_state;
 use crate::organisms::{
@@ -148,6 +149,7 @@ impl RepositoryView {
         self.state = match outcome {
             Ok(data) => {
                 self.graph.set_refs(&data.branches);
+                self.clear_selection();
                 self.graph.begin_reload();
                 self.load_page(cx);
                 RepositoryState::Ready(data)
@@ -190,6 +192,7 @@ impl RepositoryView {
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         match self.graph.apply(generation, outcome) {
             PageEffect::Restart => {
+                self.clear_selection();
                 self.graph.begin_reload();
                 self.load_page(cx);
             }
@@ -222,6 +225,11 @@ impl RepositoryView {
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
         cx.notify();
+    }
+
+    fn clear_selection(&mut self) {
+        self.graph_selected = None;
+        self.detail.reset();
     }
 
     fn select_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -270,11 +278,12 @@ impl RepositoryView {
         let Some(file) = self.detail.select(index) else {
             return;
         };
-        match self.diff.file_row(&file.title) {
-            Some(row) => self
+        match self.diff.locate_file(&file.title) {
+            FileLocation::Row(row) => self
                 .diff_scroll
                 .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX))),
-            None => self.messages.update(cx, |messages, cx| {
+            FileLocation::Pending => {}
+            FileLocation::Missing => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, Some(file.title.to_string()), cx)
             }),
         }

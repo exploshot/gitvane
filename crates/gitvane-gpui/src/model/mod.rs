@@ -22,8 +22,8 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use detail::{CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, Unavailable};
 pub use diff::{
-    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImageNotice,
-    ImagePreview, flatten, image_preview,
+    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, FileLocation,
+    ImageNotice, ImagePreview, flatten, image_preview,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};

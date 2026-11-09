@@ -17,7 +17,7 @@ pub fn detail_parents(parents: &[String]) -> String {
 }
 
 pub fn detail_signature(author: &str, date: &str) -> String {
-    format!("{author} · {date}")
+    format!("{author}{}{date}", super::SEPARATOR)
 }
 
 pub fn detail_files(count: usize) -> String {

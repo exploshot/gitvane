@@ -45,6 +45,13 @@ pub enum DiffStatus {
     Ready,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileLocation {
+    Row(usize),
+    Pending,
+    Missing,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileHeader {
     pub title: SharedString,
@@ -360,10 +367,16 @@ impl DiffModel {
         self.rows.is_empty()
     }
 
-    pub fn file_row(&self, title: &str) -> Option<usize> {
-        self.rows
+    pub fn locate_file(&self, title: &str) -> FileLocation {
+        let row = self
+            .rows
             .iter()
-            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title))
+            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title));
+        match (row, self.status) {
+            (Some(row), _) => FileLocation::Row(row),
+            (None, DiffStatus::Loading) => FileLocation::Pending,
+            (None, _) => FileLocation::Missing,
+        }
     }
 
     pub fn visible(&self, window: Range<usize>) -> &[DiffRow] {

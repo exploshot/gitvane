@@ -2,9 +2,10 @@ use std::path::PathBuf;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    CommitHeader, DetailEffect, DetailModel, DetailStatus, DiffModel, GraphModel, Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, DiffModel, FileLocation, GraphModel,
+    Unavailable,
 };
-use gitvane_gpui::theme;
+use gitvane_gpui::{copy, theme};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, GraphLayoutRow, GraphPage,
@@ -106,7 +107,7 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
     let shown = detail.header().unwrap();
     assert_eq!(shown.short.len(), theme::SHORT_SHA_LEN);
     assert_eq!(shown.body.as_ref().map(|body| body.as_ref()), Some("why"));
-    assert!(shown.lineage().contains("Merge commit"));
+    assert!(shown.lineage().contains(copy::DETAIL_MERGE_COMMIT));
     assert_eq!(detail.len(), 2);
     assert_eq!(detail.visible(0..2)[1].title.as_ref(), "old.rs → new.rs");
     assert_eq!(detail.visible(0..2)[1].status, "Renamed");
@@ -117,10 +118,11 @@ fn header_lineage_distinguishes_root_single_parent_and_merge() {
     let graph = graph();
     let lineages: Vec<String> =
         (0..COMMITS).map(|index| header(&graph, index).lineage().to_string()).collect();
-    assert_eq!(lineages.len(), COMMITS);
-    assert!(lineages[0].starts_with("Merge commit"));
-    assert!(lineages[1].starts_with("Parents: "));
-    assert_eq!(lineages[2], "Root commit");
+    assert!(lineages[0].starts_with(copy::DETAIL_MERGE_COMMIT));
+    assert!(lineages[0].contains(copy::SEPARATOR));
+    assert_eq!(lineages[1], copy::detail_parents(&header(&graph, 1).parents));
+    assert_eq!(lineages[2], copy::DETAIL_ROOT_COMMIT);
+    assert_eq!(lineages.len(), graph.len());
     assert!(header(&graph, 1).body.is_none());
     assert!(graph.detail(&sha(COMMITS)).is_none());
 }
@@ -154,6 +156,7 @@ fn unreadable_repository_is_unavailable_and_other_errors_fail() {
         ),
         (Error::Ipc { detail: "closed".to_owned() }, DetailStatus::Failed),
     ];
+    let population = cases.len();
     let mut checked = 0;
     for (error, expected) in cases {
         let generation = detail.begin(header(&graph, 0));
@@ -162,7 +165,8 @@ fn unreadable_repository_is_unavailable_and_other_errors_fail() {
         assert_eq!(matches!(effect, DetailEffect::Failed(_)), expected == DetailStatus::Failed);
         checked += 1;
     }
-    assert_eq!(checked, 3);
+    assert_eq!(checked, population);
+    assert!(population >= 3);
 }
 
 #[test]
@@ -233,7 +237,34 @@ fn diff_locates_the_header_row_of_a_selected_file() {
     let generation = diff.begin("abc1234");
     diff.apply(generation, Ok(vec![file("a.rs"), file("b.rs")]));
     assert_eq!(diff.len(), 4);
-    assert_eq!(diff.file_row("a.rs"), Some(0));
-    assert_eq!(diff.file_row("b.rs"), Some(2));
-    assert_eq!(diff.file_row("c.rs"), None);
+    assert_eq!(diff.locate_file("a.rs"), FileLocation::Row(0));
+    assert_eq!(diff.locate_file("b.rs"), FileLocation::Row(2));
+    assert_eq!(diff.locate_file("c.rs"), FileLocation::Missing);
+}
+
+#[test]
+fn a_file_is_pending_while_the_diff_loads() {
+    let mut diff = DiffModel::default();
+    diff.begin("abc1234");
+    assert_eq!(diff.locate_file("a.rs"), FileLocation::Pending);
+}
+
+#[test]
+fn reset_returns_the_detail_to_idle_and_drops_in_flight_loads() {
+    let graph = graph();
+    let mut detail = DetailModel::default();
+    let generation = detail.begin(header(&graph, 0));
+    detail.reset();
+    assert_eq!(detail.status(), DetailStatus::Idle);
+    assert!(detail.header().is_none());
+    assert_eq!(
+        detail.apply(generation, Ok(vec![summary("a.rs", DiffFileStatus::Added)])),
+        DetailEffect::Stale
+    );
+    assert!(detail.is_empty());
+}
+
+#[test]
+fn separator_joins_the_signature() {
+    assert_eq!(copy::detail_signature("Ada", "today"), format!("Ada{}today", copy::SEPARATOR));
 }

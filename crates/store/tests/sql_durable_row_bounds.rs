@@ -1,17 +1,12 @@
-use diesel::deserialize::QueryableByName;
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
-use store::engine::{RecordKey, StackGroup, TRACKER_BINDINGS};
-
+use store::engine::{RecordKey, TRACKER_BINDINGS};
 use store::{
     DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
-    SqlStore, StackOperationStateRecord, count_raw_durable_blobs_for_test,
-    list_raw_durable_blobs_for_test, list_recoverable_stack_operations, open_app_sql_store,
-    put_raw_durable_blobs_for_test,
+    SqlStore, StackGroup, StackOperationStateRecord, count_raw_durable_blobs_for_test,
+    list_raw_durable_blobs_for_test, open_app_sql_store, put_raw_durable_blobs_for_test,
 };
 
 use crate::sql_support::{
-    STACK_REPOSITORY_IDENTITY, open_in, open_stack_engine, scratch, stack, stack_edge, stack_node,
+    STACK_REPOSITORY_IDENTITY, open_stack_engine, scratch, stack, stack_edge, stack_node,
     stack_operation,
 };
 
@@ -23,12 +18,6 @@ const KEY_PREFIX: &str = "target-";
 const OTHER_PREFIX: &str = "other-";
 const LIST_OPERATION: &str = "durable_list";
 const TRACKER_BINDINGS_SUBJECT: &str = "durable.tracker_bindings";
-
-#[derive(QueryableByName)]
-struct Population {
-    #[diesel(sql_type = BigInt)]
-    population: i64,
-}
 
 fn seed_durable_rows(store: &SqlStore) -> usize {
     let entries: Vec<(RecordKey, String, Vec<u8>)> = (0..SEEDED_DURABLE_ROWS)

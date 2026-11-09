@@ -194,15 +194,20 @@ async fn a_peer_committing_back_to_back_cannot_starve_the_other_writer() {
     let app_store = open_app_sql_store(&app_dir).expect("app store opened");
     let peer_store = Arc::new(open_peer_sql_store(&app_dir).expect("peer store opened"));
     let stop = Arc::new(AtomicBool::new(false));
+    let peer_progress = Arc::new(AtomicU64::new(0));
     let saturator = {
         let peer_store = Arc::clone(&peer_store);
         let stop = Arc::clone(&stop);
+        let peer_progress = Arc::clone(&peer_progress);
         tokio::spawn(async move {
             let mut commits = 0_u64;
             let mut busy = 0_u64;
             while !stop.load(Ordering::SeqCst) {
                 match peer_store.upsert_repository(indexed_repository(PEER_INDEX_BASE)).await {
-                    Ok(()) => commits += 1,
+                    Ok(()) => {
+                        commits += 1;
+                        peer_progress.store(commits, Ordering::SeqCst);
+                    }
                     Err(Error::StoreBusy { .. }) => busy += 1,
                     Err(other) => return Err(other),
                 }
@@ -222,6 +227,14 @@ async fn a_peer_committing_back_to_back_cannot_starve_the_other_writer() {
             Err(other) => panic!("app write failed: {other:?}"),
         }
         slowest = slowest.max(started.elapsed());
+        let seen = peer_progress.load(Ordering::SeqCst);
+        tokio::time::timeout(STARVATION_BOUND, async {
+            while peer_progress.load(Ordering::SeqCst) <= seen {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("peer committed between app writes");
     }
     stop.store(true, Ordering::SeqCst);
     let (peer_commits, peer_busy) =

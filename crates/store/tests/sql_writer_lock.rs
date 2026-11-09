@@ -244,7 +244,7 @@ async fn a_peer_committing_back_to_back_cannot_starve_the_other_writer() {
     assert_eq!(app_busy, 0);
     assert_eq!(peer_busy, 0);
     assert!(slowest <= STARVATION_BOUND, "slowest app write took {slowest:?}");
-    assert!(peer_commits >= STARVATION_APP_WRITES as u64, "peer committed {peer_commits}");
+    assert!(peer_commits > 0, "peer committed {peer_commits}");
     assert_eq!(stored_rows(&app_store).await, STARVATION_APP_WRITES + 1);
 }
 

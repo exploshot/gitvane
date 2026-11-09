@@ -19,10 +19,10 @@ EXPECTED_MODULES = {
     'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 64),
     'crates/workspace-runtime': ('workspace-runtime', 111),
-    'crates/cli': ('cli', 93),
+    'crates/cli': ('cli', 94),
 }
-EXPECTED_MIGRATION_DIRECTORIES = 131
-LATEST_MIGRATION_VERSION = 132
+EXPECTED_MIGRATION_DIRECTORIES = 136
+LATEST_MIGRATION_VERSION = 137
 RESERVED_MIGRATION_VERSIONS = {90}
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500

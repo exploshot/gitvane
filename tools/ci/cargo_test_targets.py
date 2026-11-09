@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
@@ -52,6 +53,12 @@ def selected_targets(arguments):
     return package, before, selected, after
 
 
+def declared_test_targets(package):
+    root, _, _ = PACKAGES[package]
+    manifest = tomllib.loads((Path(root) / 'Cargo.toml').read_text())
+    return {entry['name'] for entry in manifest.get('test', [])}
+
+
 def module_exists(package, module):
     root, directory, _ = PACKAGES[package]
     source = Path(root) / 'tests' / directory / 'main.rs'
@@ -81,7 +88,7 @@ def commands(arguments):
             commands.append(['test', *before, '--lib',
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])
-        elif target == consolidated:
+        elif target == consolidated or target in declared_test_targets(package):
             commands.append(['test', *before, '--test', target,
                              *([positional] if positional else []),
                              *(['--', *after] if after else [])])

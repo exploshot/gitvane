@@ -163,7 +163,7 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
 
 #[test]
 fn a_rejected_binding_fails_install_without_draining_anything() {
-    let (mut installed, result) = install_with("ctrl", || Ok(()));
+    let (mut installed, result) = install_with("cmd-q-x", || Ok(()));
     assert!(matches!(result, Err(Error::Validation { .. })));
     let window = installed.cx.add_empty_window();
     assert!(!window.simulate_close());

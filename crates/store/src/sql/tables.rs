@@ -8,15 +8,9 @@ pub const AGENT_EGRESS_DENIALS_TABLE: &str = "agent_egress_denials";
 pub const AGENT_EGRESS_DENIAL_OVERFLOW_TABLE: &str = "agent_egress_denial_overflow";
 pub const AGENT_EGRESS_ALLOWED_TABLE: &str = "agent_egress_allowed";
 pub const AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE: &str = "agent_egress_allowed_overflow";
-pub const AGENT_EGRESS_HOST_APPROVALS_TABLE: &str = "agent_egress_host_approvals";
 pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
 pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";
-pub const MCP_SERVER_ACTIVATIONS_TABLE: &str = "mcp_server_activations";
-pub const MCP_APPROVAL_SCOPE_TABLE: &str = "mcp_approval_scope";
-pub const MCP_APPROVAL_POLICY_DIGESTS_TABLE: &str = "mcp_approval_policy_digests";
-pub const MCP_APPROVAL_BOUNDARIES_TABLE: &str = "mcp_approval_boundaries";
-pub const MCP_TOOL_APPROVALS_TABLE: &str = "mcp_tool_approvals";
 pub const AGENT_RUN_UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
 pub const AGENT_RUN_INBOX_WAKES_TABLE: &str = "agent_run_inbox_wakes";
 pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
@@ -101,45 +95,8 @@ pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
-pub const FLOW_DEFINITIONS_TABLE: &str = "flow_definitions";
-pub const FLOW_VERSIONS_TABLE: &str = "flow_versions";
-pub const FLOW_SIMULATIONS_TABLE: &str = "flow_simulations";
-pub const FLOW_EXECUTIONS_TABLE: &str = "flow_executions";
-pub const FLOW_EXECUTION_AGENT_RUNS_TABLE: &str = "flow_execution_agent_runs";
-pub const PREVIEW_SETTINGS_TABLE: &str = "preview_settings";
-pub const PREVIEW_SESSIONS_TABLE: &str = "preview_sessions";
-pub const PREVIEW_MAPPING_TABLE: &str = "preview_mapping";
-pub const PREVIEW_VM_OWNERSHIP_TABLE: &str = "preview_vm_ownership";
-pub const MULTIPLAN_TABLE: &str = "multiplan";
-pub const MULTIPLAN_GROUP_TABLE: &str = "multiplan_group";
-pub const MULTIPLAN_PR_TABLE: &str = "multiplan_pr";
-pub const MULTIPLAN_DEPENDENCY_TABLE: &str = "multiplan_dependency";
-pub const MULTIPLAN_QUESTION_TABLE: &str = "multiplan_question";
-pub const MULTIPLAN_DECISION_TABLE: &str = "multiplan_decision";
-pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
-pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
-pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 118] = [
-    MULTIPLAN_TABLE,
-    MULTIPLAN_GROUP_TABLE,
-    MULTIPLAN_PR_TABLE,
-    MULTIPLAN_DEPENDENCY_TABLE,
-    MULTIPLAN_QUESTION_TABLE,
-    MULTIPLAN_DECISION_TABLE,
-    MULTIPLAN_APPROVAL_TABLE,
-    MULTIPLAN_READ_MARK_TABLE,
-    MULTIPLAN_BUILD_WINDOW_TABLE,
-    FLOW_EXECUTIONS_TABLE,
-    FLOW_EXECUTION_AGENT_RUNS_TABLE,
-    PREVIEW_SETTINGS_TABLE,
-    PREVIEW_SESSIONS_TABLE,
-    PREVIEW_MAPPING_TABLE,
-    PREVIEW_VM_OWNERSHIP_TABLE,
-    MCP_APPROVAL_SCOPE_TABLE,
-    MCP_APPROVAL_POLICY_DIGESTS_TABLE,
-    MCP_APPROVAL_BOUNDARIES_TABLE,
-    MCP_TOOL_APPROVALS_TABLE,
+pub const SQL_TABLE_NAMES: [&str; 94] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -149,18 +106,13 @@ pub const SQL_TABLE_NAMES: [&str; 118] = [
     AGENT_EGRESS_DENIAL_OVERFLOW_TABLE,
     AGENT_EGRESS_ALLOWED_TABLE,
     AGENT_EGRESS_ALLOWED_OVERFLOW_TABLE,
-    AGENT_EGRESS_HOST_APPROVALS_TABLE,
     MODEL_ACCOUNT_POOL_TABLE,
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
     POOL_HISTORY_RETENTION_SETTINGS_TABLE,
-    FLOW_DEFINITIONS_TABLE,
-    FLOW_VERSIONS_TABLE,
-    FLOW_SIMULATIONS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,
-    MCP_SERVER_ACTIVATIONS_TABLE,
     AGENT_RUN_UNREAD_OUTPUT_TABLE,
     AGENT_RUN_INBOX_WAKES_TABLE,
     BUS_PRINCIPALS_TABLE,

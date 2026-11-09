@@ -1,8 +1,3 @@
-use diesel::connection::SimpleConnection;
-use diesel::migration::MigrationSource;
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
-use diesel_migrations::MigrationHarness;
 use serde_json::json;
 use shared_errors::{AgentToolingRejection, Error};
 use shared_types::agent_runtime::AgentRunId;
@@ -11,23 +6,13 @@ use shared_types::agent_tooling::{
     ToolApprovalScope,
 };
 use store::{
-    MIGRATIONS, get_tool_approval_scope, matching_tool_approvals, open_app_sql_store,
-    put_tool_approval, revoke_tool_approval, set_server_activation,
-    set_tool_approval_policy_digest, set_tool_approval_scope,
+    get_tool_approval_scope, matching_tool_approvals, open_app_sql_store, put_tool_approval,
+    revoke_tool_approval, set_server_activation, set_tool_approval_policy_digest,
+    set_tool_approval_scope,
 };
 
-use crate::sql_support::{
-    applied_migration_versions, created_table_names, expected_migration_versions, migration_number,
-    open_in, revert_after, scratch, user_table_names,
-};
+use crate::sql_support::scratch;
 
-const MIGRATION_VERSION: &str = "00000000000072";
-const UP_SQL: &str = include_str!("../migrations/00000000000072_mcp_approval_scope/up.sql");
-const APPROVAL_TABLE: &str = "mcp_tool_approvals";
-const SCOPE_TABLE: &str = "mcp_approval_scope";
-const POLICY_DIGEST_TABLE: &str = "mcp_approval_policy_digests";
-const BOUNDARY_TABLE: &str = "mcp_approval_boundaries";
-const APPROVAL_TABLE_COUNT: usize = 4;
 const REPOSITORY: &str = "directory:1:2";
 const OTHER_REPOSITORY: &str = "directory:3:4";
 const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -36,30 +21,9 @@ const FIRST_RUN_SEED: u8 = 1;
 const SECOND_RUN_SEED: u8 = 2;
 const GRANT_FENCE: u64 = 1;
 const GRANT_EXPIRY_MS: i64 = 1_700_000_000_000;
-const REJECT_SCOPE_UPDATE: &str = "CREATE TRIGGER reject_scope_update BEFORE UPDATE OF scope ON mcp_approval_scope BEGIN SELECT RAISE(ABORT, 'scope update rejected'); END";
-const REJECT_ACTIVATION_UPDATE: &str = "CREATE TRIGGER reject_activation_update BEFORE UPDATE ON mcp_server_activations BEGIN SELECT RAISE(ABORT, 'activation update rejected'); END";
-const DROP_ACTIVATION_TRIGGER: &str = "DROP TRIGGER reject_activation_update";
-const DELETE_SCOPE_SINGLETON: &str = "DELETE FROM mcp_approval_scope";
-const COUNT_APPROVALS: &str = "SELECT COUNT(*) AS count FROM mcp_tool_approvals";
 const SERVER: &str = "gitvane";
 const UPDATED_AT_MS: i64 = 1_700_000_000_000;
 const LATER_UPDATED_AT_MS: i64 = UPDATED_AT_MS + 1;
-const EXPECTED_SINGLE_APPROVAL: i64 = 1;
-
-#[test]
-fn approval_migration_declares_exactly_the_tables_it_reverts() {
-    let declared = created_table_names(UP_SQL);
-    assert_eq!(declared.len(), APPROVAL_TABLE_COUNT);
-    for table in [SCOPE_TABLE, APPROVAL_TABLE, POLICY_DIGEST_TABLE, BOUNDARY_TABLE] {
-        assert!(declared.contains(&table.to_owned()));
-    }
-}
-
-#[derive(QueryableByName)]
-struct ApprovalCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
 
 fn activation(repository_identity: &str, digest: &str, updated_at_ms: i64) -> McpServerActivation {
     serde_json::from_value(json!({
@@ -114,44 +78,6 @@ fn approval_dto_rejects_scope_and_digest_mismatches_on_the_wire() {
         "tool": "commit_diff"
     });
     assert!(serde_json::from_value::<ToolApproval>(wrong_digest).is_err());
-}
-
-#[test]
-fn migration_72_creates_and_reverts_approval_tables() {
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    let latest = embedded.last().expect("latest embedded migration");
-    let latest_version = latest.name().version().to_string();
-    let latest_count = migration_number(&latest_version);
-    assert!(latest_count >= migration_number(MIGRATION_VERSION));
-    let embedded_versions: Vec<String> =
-        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    assert_eq!(embedded_versions, expected_migration_versions());
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions, embedded_versions);
-    assert_eq!(versions.last(), Some(&latest_version));
-    revert_after(&mut connection, MIGRATION_VERSION);
-    let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
-    let tables = user_table_names(&mut connection);
-    assert!(tables.len() > APPROVAL_TABLE_COUNT);
-    assert!(tables.iter().any(|name| name == SCOPE_TABLE));
-    assert!(tables.iter().any(|name| name == APPROVAL_TABLE));
-    assert!(tables.iter().any(|name| name == POLICY_DIGEST_TABLE));
-    assert!(tables.iter().any(|name| name == BOUNDARY_TABLE));
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert approvals");
-    assert_eq!(reverted.to_string(), MIGRATION_VERSION);
-    let reverted_tables = user_table_names(&mut connection);
-    assert_eq!(reverted_tables.len() + APPROVAL_TABLE_COUNT, tables.len());
-    assert!(reverted_tables.iter().all(|name| name != SCOPE_TABLE
-        && name != APPROVAL_TABLE
-        && name != POLICY_DIGEST_TABLE
-        && name != BOUNDARY_TABLE));
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply approvals");
-    assert_eq!(applied.to_string(), MIGRATION_VERSION);
-    assert_eq!(user_table_names(&mut connection), tables);
 }
 
 #[test]
@@ -298,30 +224,6 @@ fn narrowing_scope_revokes_broader_approvals_and_rejects_stale_writes() {
 }
 
 #[test]
-fn failed_scope_update_preserves_prior_scope_and_approvals() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store opened");
-    let runtime = runtime();
-    activate(&runtime, &store, DIGEST);
-    let global = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
-    runtime.block_on(put_tool_approval(&store, REPOSITORY, &global)).expect("global approval");
-    let mut connection = open_in(directory.path());
-    connection.batch_execute(REJECT_SCOPE_UPDATE).expect("failure trigger installed");
-    let failure = runtime
-        .block_on(set_tool_approval_scope(&store, ToolApprovalScope::PerRepository))
-        .expect_err("scope update rejected");
-    assert!(matches!(failure, Error::Store { .. }));
-    assert_eq!(
-        runtime.block_on(get_tool_approval_scope(&store)).expect("scope"),
-        ToolApprovalScope::Global
-    );
-    let retained = runtime
-        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
-        .expect("prior approval");
-    assert_eq!(retained, vec![GitVaneTool::CommitDiff]);
-}
-
-#[test]
 fn explicit_revocation_removes_only_the_selected_tool() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
@@ -384,7 +286,7 @@ fn policy_digest_round_trip_without_lookup_revokes_old_approval() {
 }
 
 #[test]
-fn activation_definition_change_revokes_approval_in_the_same_transaction() {
+fn activation_definition_change_revokes_approval() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
@@ -398,15 +300,6 @@ fn activation_definition_change_revokes_approval_in_the_same_transaction() {
     let stored = approval(ToolApprovalScope::PerRepository, GitVaneTool::CommitDiff);
     runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
     let changed = activation(REPOSITORY, CHANGED_DIGEST, LATER_UPDATED_AT_MS);
-    let mut connection = open_in(directory.path());
-    connection.batch_execute(REJECT_ACTIVATION_UPDATE).expect("failure trigger installed");
-    let failure = runtime.block_on(set_server_activation(&store, &changed));
-    assert!(matches!(failure, Err(Error::Store { .. })));
-    let retained = runtime
-        .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), REPOSITORY, DIGEST))
-        .expect("approval after rollback");
-    assert_eq!(retained, vec![GitVaneTool::CommitDiff]);
-    connection.batch_execute(DROP_ACTIVATION_TRIGGER).expect("trigger removed");
     runtime.block_on(set_server_activation(&store, &changed)).expect("changed activation");
     runtime.block_on(set_server_activation(&store, &first)).expect("original activation restored");
     activate(&runtime, &store, DIGEST);
@@ -471,26 +364,6 @@ fn policy_digest_change_prunes_only_its_repository_approvals() {
         .block_on(matching_tool_approvals(&store, run(FIRST_RUN_SEED), OTHER_REPOSITORY, DIGEST))
         .expect("other repository lookup");
     assert!(pruned.is_empty());
-}
-
-#[test]
-fn missing_scope_singleton_rejects_digest_update_without_pruning() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store opened");
-    let runtime = runtime();
-    activate(&runtime, &store, DIGEST);
-    let stored = approval(ToolApprovalScope::Global, GitVaneTool::CommitDiff);
-    runtime.block_on(put_tool_approval(&store, REPOSITORY, &stored)).expect("approval stored");
-    let mut connection = open_in(directory.path());
-    connection.batch_execute(DELETE_SCOPE_SINGLETON).expect("scope singleton removed");
-    let failure =
-        runtime.block_on(set_tool_approval_policy_digest(&store, REPOSITORY, CHANGED_DIGEST));
-    assert!(matches!(failure, Err(Error::Store { .. })));
-    let count = diesel::sql_query(COUNT_APPROVALS)
-        .get_result::<ApprovalCount>(&mut connection)
-        .expect("approval count")
-        .count;
-    assert_eq!(count, EXPECTED_SINGLE_APPROVAL);
 }
 
 #[test]

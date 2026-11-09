@@ -51,6 +51,8 @@ mod job_sequence_ledger;
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
+#[path = "../multiplan.rs"]
+mod multiplan;
 #[path = "../no_raw_sql.rs"]
 mod no_raw_sql;
 #[cfg(unix)]
@@ -64,6 +66,8 @@ mod pinned_range_allocation;
 mod pr_flow_insights_cache;
 #[path = "../pr_inbox_filters.rs"]
 mod pr_inbox_filters;
+#[path = "../preview.rs"]
+mod preview;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]
@@ -122,8 +126,6 @@ mod sql_migration_local_checks;
 mod sql_migration_lock;
 #[path = "../sql_migration_login_case.rs"]
 mod sql_migration_login_case;
-#[path = "../sql_migration_multiplan_rename.rs"]
-mod sql_migration_multiplan_rename;
 #[path = "../sql_migration_page_cap.rs"]
 mod sql_migration_page_cap;
 #[path = "../sql_migration_provider_account_git_host.rs"]
@@ -186,8 +188,6 @@ mod sql_migrations;
 mod sql_model_account_registry;
 #[path = "../sql_model_pool_history.rs"]
 mod sql_model_pool_history;
-#[path = "../sql_multiplan.rs"]
-mod sql_multiplan;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
 #[path = "../sql_peer_migrations.rs"]
@@ -198,8 +198,6 @@ mod sql_permissions;
 mod sql_pr_inbox_filters;
 #[path = "../sql_pr_query_account_scope.rs"]
 mod sql_pr_query_account_scope;
-#[path = "../sql_preview.rs"]
-mod sql_preview;
 #[path = "../sql_provider_account_bounds.rs"]
 mod sql_provider_account_bounds;
 #[path = "../sql_provider_repository_keys.rs"]
@@ -246,8 +244,6 @@ mod sql_schema_conformance;
 mod sql_stack_operation_repository;
 #[path = "../sql_stack_repository.rs"]
 mod sql_stack_repository;
-#[path = "../stack_resolution.rs"]
-mod stack_resolution;
 #[path = "../sql_stack_restack_completion.rs"]
 mod sql_stack_restack_completion;
 #[path = "../sql_stack_revision.rs"]
@@ -265,6 +261,8 @@ mod sql_writer_actor;
 #[cfg(unix)]
 #[path = "../sql_writer_lock.rs"]
 mod sql_writer_lock;
+#[path = "../stack_resolution.rs"]
+mod stack_resolution;
 #[path = "../store_busy_retry.rs"]
 mod store_busy_retry;
 #[path = "../window_bounds.rs"]

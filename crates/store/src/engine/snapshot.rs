@@ -62,6 +62,35 @@ impl Snapshot {
         Ok(records)
     }
 
+    pub fn scan_prefix_from<V: DeserializeOwned>(
+        &self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+        from: &RecordKey,
+        limit: usize,
+    ) -> Result<Vec<(RecordKey, Record<V>)>, Error> {
+        let start = keyspace.physical_key(from);
+        let mut records = Vec::new();
+        for entry in self
+            .records()?
+            .range(start.as_slice()..)
+            .map_err(store_err("range", keyspace.name()))?
+        {
+            if records.len() >= limit {
+                break;
+            }
+            let (key, value) = entry.map_err(store_err("range", keyspace.name()))?;
+            match key.value().strip_prefix(keyspace.prefix().bytes) {
+                Some(record_key) if record_key.starts_with(prefix.as_bytes()) => records.push((
+                    RecordKey::from_encoded(record_key),
+                    keyspace.decode_record(value.value())?,
+                )),
+                Some(_) | None => break,
+            }
+        }
+        Ok(records)
+    }
+
     pub fn commit_counter(&self) -> Result<RecordVersion, Error> {
         commit_counter(&self.records()?)
     }

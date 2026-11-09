@@ -63,10 +63,6 @@ impl GraphRows {
         &self.nodes
     }
 
-    pub fn layout(&self) -> &[GraphLayoutRow] {
-        &self.layout
-    }
-
     pub fn cursor(&self) -> Option<&GraphCursor> {
         self.cursor.as_ref()
     }

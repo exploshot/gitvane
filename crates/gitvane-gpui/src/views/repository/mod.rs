@@ -161,8 +161,13 @@ impl RepositoryView {
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
-        let Some(request) = self.graph.request() else {
-            return;
+        let request = match self.graph.request() {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_history_failure(error.to_string(), cx);
+                return;
+            }
         };
         let generation = request.generation;
         let loading = self.runtime.graph_page(self.path.clone(), request);
@@ -183,12 +188,17 @@ impl RepositoryView {
                 self.graph.begin_reload();
                 self.load_page(cx);
             }
-            PageEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx)
-            }),
-            PageEffect::Stale | PageEffect::Applied | PageEffect::Unavailable => {}
+            PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
+                self.report_history_failure(detail, cx)
+            }
+            PageEffect::Stale | PageEffect::Applied => {}
         }
         cx.notify();
+    }
+
+    fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {

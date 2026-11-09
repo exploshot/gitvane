@@ -1,10 +1,11 @@
 use std::collections::HashMap;
+use std::ops::Range;
 
 use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, RefKind, Signature};
-use workspace_runtime::graph_rows::GraphRows;
+use workspace_runtime::graph_rows::{GraphRows, RowRail};
 
 use crate::copy;
 use crate::model::{LoadGate, RefRowKind, RefRowView};
@@ -12,6 +13,8 @@ use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
 const SNAPSHOT_RESTART_LIMIT: u32 = 4;
+const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
+const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitRowView {
@@ -20,7 +23,7 @@ pub struct CommitRowView {
     pub short: String,
     pub summary: String,
     pub author: String,
-    pub date: Option<String>,
+    pub date: String,
     pub refs: Vec<RefRowView>,
     pub matched: bool,
 }
@@ -49,7 +52,7 @@ pub enum PageEffect {
     Stale,
     Applied,
     Restart,
-    Unavailable,
+    Unavailable(String),
     Failed(String),
 }
 
@@ -63,6 +66,7 @@ pub struct PageRequest {
 #[derive(Debug, Default)]
 pub struct GraphModel {
     rows: GraphRows,
+    dates: Vec<String>,
     refs: HashMap<String, Vec<RefRowView>>,
     gate: LoadGate,
     fresh: bool,
@@ -87,18 +91,19 @@ fn ref_row_view(branch: &BranchRef) -> RefRowView {
     }
 }
 
-fn commit_date(signature: &Signature) -> Option<String> {
-    let offset = FixedOffset::east_opt(signature.offset_minutes.checked_mul(SECONDS_PER_MINUTE)?)?;
-    let time = DateTime::from_timestamp(signature.timestamp, 0)?;
-    Some(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
+fn commit_date(signature: &Signature) -> Result<String> {
+    let invalid = || Error::Validation { reason: INVALID_COMMIT_DATE.to_owned() };
+    let seconds = signature.offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
+    let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
+    let time = DateTime::from_timestamp(signature.timestamp, 0).ok_or_else(invalid)?;
+    Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
 }
 
 fn matches_query(node: &CommitNode, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
     query.is_empty()
-        || node.summary.to_lowercase().contains(&query)
-        || node.author.name.to_lowercase().contains(&query)
-        || node.sha.starts_with(&query)
+        || node.summary.to_lowercase().contains(query)
+        || node.author.name.to_lowercase().contains(query)
+        || node.sha.starts_with(query)
 }
 
 fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
@@ -114,7 +119,7 @@ fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
         | Error::PreviewSourceUnavailable {
             reason: PreviewSourceUnavailableReason::PermissionDenied,
             ..
-        } => PageEffect::Unavailable,
+        } => PageEffect::Unavailable(error.to_string()),
         _ => PageEffect::Failed(error.to_string()),
     }
 }
@@ -154,18 +159,19 @@ impl GraphModel {
         !self.fresh && (!self.rows.has_more() || self.len() >= Self::node_limit())
     }
 
-    pub fn request(&mut self) -> Option<PageRequest> {
+    pub fn request(&mut self) -> Result<Option<PageRequest>> {
         if self.loading || self.failed || self.exhausted() {
-            return None;
+            return Ok(None);
         }
-        self.loading = true;
         let loaded = if self.fresh { 0 } else { self.len() };
-        let remaining = u32::try_from(Self::node_limit() - loaded).ok()?;
-        Some(PageRequest {
+        let remaining = u32::try_from(Self::node_limit().saturating_sub(loaded))
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+        self.loading = true;
+        Ok(Some(PageRequest {
             generation: self.gate.current(),
             cursor: if self.fresh { None } else { self.rows.cursor().cloned() },
             limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
-        })
+        }))
     }
 
     pub fn apply(&mut self, generation: u64, outcome: Result<GraphPage>) -> PageEffect {
@@ -174,10 +180,18 @@ impl GraphModel {
         }
         self.loading = false;
         let appended = outcome.and_then(|page| {
+            let dates = page
+                .nodes
+                .iter()
+                .map(|node| commit_date(&node.author))
+                .collect::<Result<Vec<_>>>()?;
             if self.fresh {
                 self.rows = GraphRows::default();
+                self.dates.clear();
             }
-            self.rows.append(page, Self::node_limit())
+            self.rows.append(page, Self::node_limit())?;
+            self.dates.extend(dates);
+            Ok(())
         });
         match appended {
             Ok(()) => {
@@ -216,17 +230,33 @@ impl GraphModel {
         self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
     }
 
-    pub fn row(&self, index: usize, query: &str) -> Option<CommitRowView> {
-        let node = self.rows.nodes().get(index)?;
-        Some(CommitRowView {
+    pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
+        let query = query.trim().to_lowercase();
+        let nodes = self.rows.nodes();
+        let end = window.end.min(nodes.len());
+        let start = window.start.min(end);
+        let rails = self.rows.rails(start..end);
+        nodes
+            .iter()
+            .zip(&self.dates)
+            .enumerate()
+            .skip(start)
+            .take(end - start)
+            .zip(rails)
+            .map(|((index, (node, date)), rail)| (self.row_view(index, node, date, &query), rail))
+            .collect()
+    }
+
+    fn row_view(&self, index: usize, node: &CommitNode, date: &str, query: &str) -> CommitRowView {
+        CommitRowView {
             index,
             sha: node.sha.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: node.summary.clone(),
             author: node.author.name.clone(),
-            date: commit_date(&node.author),
-            refs: self.refs.get(&node.sha).cloned().unwrap_or_default(),
+            date: date.to_owned(),
+            refs: self.refs.get(&node.sha).into_iter().flatten().cloned().collect(),
             matched: matches_query(node, query),
-        })
+        }
     }
 }

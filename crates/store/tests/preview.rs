@@ -1,9 +1,9 @@
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
-    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity,
-    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
-    PreviewReadiness, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
-    resolve_preview_proposal,
+    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
+    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
+    PreviewProposalLayer, PreviewReadiness, PreviewStartOutcome, PreviewStopReason,
+    PreviewUnavailable, resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::open_app_sql_store;
@@ -31,6 +31,7 @@ const OTHER_PREVIEW_OWNER: &str = "other-preview-owner";
 const LARGE_LAYER_POPULATION: usize = 40;
 const LARGE_LAYER_ARGUMENT_BYTES: usize = 2048;
 const SINGLE_VM_CAPACITY: usize = 1;
+const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
 
 fn identity(repository: &str, provider: &str, pull_request: &str) -> PreviewIdentity {
     PreviewIdentity {

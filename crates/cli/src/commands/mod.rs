@@ -66,7 +66,7 @@ use workspace_runtime::repository_leases::RepositoryLeaseHandoff;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
 const STATUS_ABOUT: &str = "Show the working tree status";
-const STORE_ABOUT: &str = "Inspect, verify and compact the storage engine";
+const STORE_ABOUT: &str = "Inspect, verify, compact, export and import the storage engine";
 const SETTINGS_ABOUT: &str = "Inspect and change application settings";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const SUBMODULE_ABOUT: &str = "Inspect and manage submodules";
@@ -142,7 +142,6 @@ const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
-const STORE_ABOUT: &str = "Export and import the storage engine";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";

@@ -1,6 +1,11 @@
+use std::path::{Path, PathBuf};
+
 use clap::Subcommand;
 use serde::Serialize;
-use store::engine::{EngineCompaction, EngineInspection, VerifyFinding};
+use shared_errors::Error;
+use store::engine::{
+    DEFAULT_COMMIT_LIMITS, Engine, EngineCompaction, EngineInspection, VerifyFinding,
+};
 
 use crate::data_dir;
 use crate::reply::{Failure, Output};
@@ -8,10 +13,15 @@ use crate::reply::{Failure, Output};
 const INSPECT_ABOUT: &str = "List storage engine keyspaces with record counts and decoded samples";
 const VERIFY_ABOUT: &str = "Check engine records, registry and indexes against the file";
 const COMPACT_ABOUT: &str = "Compact the engine file; refused while any other process has it open";
+const EXPORT_ABOUT: &str = "Export the storage engine to a new file";
+const IMPORT_ABOUT: &str = "Import an export file into an empty data directory";
 const INSPECT_COMMAND: &str = "store.inspect";
 const VERIFY_COMMAND: &str = "store.verify";
 const COMPACT_COMMAND: &str = "store.compact";
 const DEFAULT_SAMPLE_LIMIT: usize = 3;
+const EXPORT_COMMAND: &str = "store.export";
+const IMPORT_COMMAND: &str = "store.import";
+const ENGINE_MISSING: &str = "no storage engine exists in the data directory";
 const NO_FINDINGS: &str = "Engine verified: no findings.\n";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
@@ -27,6 +37,16 @@ pub enum StoreCommand {
     Verify,
     #[command(about = COMPACT_ABOUT)]
     Compact,
+    #[command(about = EXPORT_ABOUT)]
+    Export {
+        #[arg(help = "Destination file; it must not exist")]
+        file: PathBuf,
+    },
+    #[command(about = IMPORT_ABOUT)]
+    Import {
+        #[arg(help = "Export file to import")]
+        file: PathBuf,
+    },
 }
 
 #[derive(Serialize)]
@@ -54,6 +74,14 @@ pub fn run(command: StoreCommand) -> Result<Output, Failure> {
         StoreCommand::Compact => {
             let compaction = store::compact_cache_engine(&data_dir)?;
             Output::new(COMPACT_COMMAND, &compaction, compaction_text(&compaction))
+        }
+        StoreCommand::Export { file } => {
+            export(&data_dir, &file)?;
+            Output::new(EXPORT_COMMAND, &file, format!("{}\n", file.display()))
+        }
+        StoreCommand::Import { file } => {
+            Engine::import(&file, &durable_engine_path(&data_dir))?;
+            Output::new(IMPORT_COMMAND, &file, format!("{}\n", file.display()))
         }
     }
 }
@@ -99,4 +127,19 @@ fn compaction_text(compaction: &EngineCompaction) -> String {
         compaction.file_bytes_after,
         if compaction.reclaimed { "reclaimed" } else { "nothing to reclaim" }
     )
+}
+
+fn export(data_dir: &Path, file: &Path) -> Result<(), Error> {
+    let path = durable_engine_path(data_dir);
+    if !path.exists() {
+        return Err(Error::Validation { reason: ENGINE_MISSING.to_owned() });
+    }
+    let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS)?;
+    let exported = engine.export(file);
+    let closed = engine.close();
+    exported.and(closed)
+}
+
+fn durable_engine_path(data_dir: &Path) -> PathBuf {
+    store::durable_engine_path(&data_dir.join(store::SQL_DATABASE_FILE_NAME))
 }

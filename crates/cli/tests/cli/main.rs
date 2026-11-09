@@ -172,6 +172,8 @@ mod stash;
 mod status;
 #[path = "../store_engine.rs"]
 mod store_engine;
+#[path = "../store_transfer.rs"]
+mod store_transfer;
 #[path = "../subprojects.rs"]
 mod subprojects;
 #[path = "../tag.rs"]

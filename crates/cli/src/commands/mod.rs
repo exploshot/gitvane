@@ -142,6 +142,7 @@ const REVIEW_ABOUT: &str = "Manage local reviews and provider review drafts";
 const ACCOUNT_ABOUT: &str = "Manage provider accounts and OAuth availability";
 const AGENT_ABOUT: &str = "Inspect agent runs, messaging, tooling, conflicts and worktree leases";
 const ISSUE_ABOUT: &str = "Inspect provider and issue tracker issues";
+const STORE_ABOUT: &str = "Export and import the storage engine";
 const FEEDBACK_ABOUT: &str = "Inspect feedback kinds and submit feedback";
 const GIT_ABOUT: &str = "Edit files, patches, rebases and conflicts";
 const AGENT_BUS_LOCAL_ONLY: &str = "agent bus commands require a local session";

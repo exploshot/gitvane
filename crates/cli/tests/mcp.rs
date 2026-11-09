@@ -2109,6 +2109,8 @@ fn ungranted_mcp_withholds_repository_provider_tools() {
         "issue.tracker.unbind",
         "issue.tracker.browse",
         "feedback.submit",
+        "store.export",
+        "store.import",
         "review.submit",
         "review.provider.submit",
     ] {
@@ -3186,6 +3188,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "pr.browse",
         "pr.start",
         "feedback.submit",
+        "store.export",
+        "store.import",
         "agent.bus.mode",
         "agent.bus.release",
         "agent.bus.bridge",

@@ -28,6 +28,10 @@ const EXACT_PHASE_QUOTA: u64 = 250;
 const UNBOUNDED_QUOTA: u64 = u64::MAX;
 const P99_LOCK_WAIT_LIMIT: Duration = Duration::from_millis(250);
 const CHAOS_ROUNDS: u32 = 8;
+const FAULT_ACK_TARGET: usize = 10;
+const KILLED_VICTIMS: [u32; 2] = [0, GUI_WORKERS];
+const FAULT_SURVIVORS: [u32; 2] = [GUI_WORKERS + 1, GUI_WORKERS + 2];
+const STOPPED_VICTIM: u32 = 0;
 const WARMUP_KEYS: u64 = 200;
 const PROGRESS_KEYS: u64 = 20;
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -325,6 +329,85 @@ fn compaction_phase() {
     let (database, alone) = compact_within_timeout(database);
     emit(&format!("compaction_alone outcome={alone}"));
     verify(&database, directory.path(), &[id], None);
+}
+
+fn acknowledged_commits(directory: &Path, id: u32) -> usize {
+    read_acknowledgements(directory, id).len()
+}
+
+fn wait_for_commits(directory: &Path, id: u32, target: usize) {
+    let deadline = Instant::now() + PROGRESS_TIMEOUT;
+    while acknowledged_commits(directory, id) < target {
+        assert!(Instant::now() < deadline, "worker {id} stalled before {target} commits");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn survivor_commits(directory: &Path, ids: &[u32]) -> usize {
+    ids.iter().map(|id| acknowledged_commits(directory, *id)).sum()
+}
+
+fn wait_for_survivor_commits(directory: &Path, ids: &[u32], target: usize) {
+    let deadline = Instant::now() + PROGRESS_TIMEOUT;
+    while survivor_commits(directory, ids) < target {
+        assert!(Instant::now() < deadline, "survivors stalled before {target} commits");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+}
+
+fn spawn_unbounded(directory: &Path, ids: &[u32]) -> Vec<Worker> {
+    ids.iter().map(|id| spawn_worker(directory, *id, batch_for(*id), UNBOUNDED_QUOTA)).collect()
+}
+
+#[test]
+fn killed_writers_lose_no_acknowledged_commit_and_survivors_continue() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = create_database(directory.path());
+    let mut ids: Vec<u32> = KILLED_VICTIMS.to_vec();
+    ids.extend(FAULT_SURVIVORS);
+    let mut workers = spawn_unbounded(directory.path(), &ids);
+    assert_eq!(workers.len(), KILLED_VICTIMS.len() + FAULT_SURVIVORS.len());
+    for victim in KILLED_VICTIMS {
+        wait_for_commits(directory.path(), victim, FAULT_ACK_TARGET);
+        let position = workers.iter().position(|worker| worker.id == victim).unwrap();
+        let mut dead = workers.swap_remove(position);
+        dead.child.kill().unwrap();
+        dead.child.wait().unwrap();
+        let acknowledged = acknowledged_commits(directory.path(), victim);
+        assert!(acknowledged >= FAULT_ACK_TARGET);
+        let before = survivor_commits(directory.path(), &FAULT_SURVIVORS);
+        wait_for_survivor_commits(directory.path(), &FAULT_SURVIVORS, before + FAULT_ACK_TARGET);
+        assert_eq!(acknowledged_commits(directory.path(), victim), acknowledged);
+    }
+    assert_eq!(workers.len(), FAULT_SURVIVORS.len());
+    finish_workers(directory.path(), workers, "killed_writers");
+    drop(database);
+    let reopened = open_multi_writer(&database_path(directory.path())).unwrap();
+    let totals = verify(&reopened, directory.path(), &ids, None);
+    emit(&format!("kill9 keys={} acknowledged={}", totals.keys, totals.acknowledged));
+}
+
+#[test]
+fn stopped_writer_does_not_block_or_corrupt_peers() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = create_database(directory.path());
+    let mut ids = vec![STOPPED_VICTIM];
+    ids.extend(FAULT_SURVIVORS);
+    let workers = spawn_unbounded(directory.path(), &ids);
+    assert_eq!(workers.len(), ids.len());
+    wait_for_commits(directory.path(), STOPPED_VICTIM, FAULT_ACK_TARGET);
+    let victim = workers.iter().find(|worker| worker.id == STOPPED_VICTIM).unwrap();
+    signal(victim, Signal::STOP);
+    let before = survivor_commits(directory.path(), &FAULT_SURVIVORS);
+    wait_for_survivor_commits(directory.path(), &FAULT_SURVIVORS, before + FAULT_ACK_TARGET);
+    let stopped_at = acknowledged_commits(directory.path(), STOPPED_VICTIM);
+    signal(victim, Signal::CONT);
+    wait_for_commits(directory.path(), STOPPED_VICTIM, stopped_at + FAULT_ACK_TARGET);
+    finish_workers(directory.path(), workers, "stopped_writer");
+    drop(database);
+    let reopened = open_multi_writer(&database_path(directory.path())).unwrap();
+    let totals = verify(&reopened, directory.path(), &ids, None);
+    emit(&format!("sigstop keys={} acknowledged={}", totals.keys, totals.acknowledged));
 }
 
 #[test]

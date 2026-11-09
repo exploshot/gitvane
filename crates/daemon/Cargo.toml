@@ -36,6 +36,7 @@ git2 = { workspace = true }
 gitvane-cli = { workspace = true }
 libc = { workspace = true }
 redb = { workspace = true }
+store = { workspace = true, features = ["test-fixtures"] }
 tempfile = { workspace = true }
 syn = { workspace = true }
 tokio-tungstenite = { workspace = true }

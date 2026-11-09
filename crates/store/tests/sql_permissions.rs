@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use store::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, open_app_sql_store, sql_database_path};
+use store::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, durable_engine_path, open_app_sql_store};
 
 use crate::sql_support::{repository, scratch};
 
@@ -24,7 +24,7 @@ async fn the_database_directory_and_file_stay_private() {
     let sql_store = open_app_sql_store(&app_data_dir).expect("sql store");
     sql_store.upsert_repository(repository()).await.expect("repository written");
 
-    let database = sql_database_path(&app_data_dir);
+    let database = durable_engine_path(&app_data_dir);
     assert!(database.is_file());
     assert_eq!(mode_of(&app_data_dir), PRIVATE_DIRECTORY_MODE);
     assert_eq!(mode_of(&database), PRIVATE_FILE_MODE);
@@ -46,7 +46,7 @@ async fn owned_existing_app_data_directories_become_private_before_sql_opens() {
 
         let sql_store = open_app_sql_store(&app_data_dir).expect("sql store");
         assert_eq!(mode_of(&app_data_dir), PRIVATE_DIRECTORY_MODE);
-        assert!(sql_database_path(&app_data_dir).is_file());
+        assert!(durable_engine_path(&app_data_dir).is_file());
         drop(sql_store);
     }
 }
@@ -64,5 +64,5 @@ async fn an_app_data_directory_owned_by_another_user_is_refused() {
     fchown(&directory, Some(Uid::from_raw(1)), None).expect("foreign ownership");
 
     assert!(open_app_sql_store(&app_data_dir).is_err());
-    assert!(!sql_database_path(&app_data_dir).exists());
+    assert!(!durable_engine_path(&app_data_dir).exists());
 }

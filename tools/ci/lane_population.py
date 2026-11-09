@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 919),
+    'store': ('store_integration', 920),
     'ngg': ('ngg_integration', 718),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -319,7 +319,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 918),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 919),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -355,6 +355,7 @@ ADDED_TEST_NAMES = {
     ),
     'store': (
         'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
+        'closed_store::reads_and_writes_after_close_return_the_closed_variant',
         'legacy_state_notice::an_absent_file_yields_no_notice_and_no_marker',
         'legacy_state_notice::a_present_file_yields_one_notice_then_none',
         'legacy_state_notice::an_existing_marker_yields_no_notice',

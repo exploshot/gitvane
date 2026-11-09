@@ -7,8 +7,7 @@ use store::{
     PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
     PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, StoredProviderProfile,
     durable_engine_path, get_provider_profile, list_provider_profiles, open_app_sql_store,
-    open_peer_sql_store, put_provider_profile, remove_provider_profile, sql_database_path,
-    validate_provider_profile,
+    open_peer_sql_store, put_provider_profile, remove_provider_profile, validate_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -55,7 +54,7 @@ fn assert_profiles_eq(actual: &[ProviderProfile], expected: &[ProviderProfile]) 
     }
 }
 fn open_engine(root: &std::path::Path) -> Engine {
-    Engine::open(&durable_engine_path(&sql_database_path(root)), DEFAULT_COMMIT_LIMITS).unwrap()
+    Engine::open(&durable_engine_path(root), DEFAULT_COMMIT_LIMITS).unwrap()
 }
 
 fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {

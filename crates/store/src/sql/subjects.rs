@@ -1,5 +1,5 @@
-pub const SQL_RECORD_SUBJECT: &str = "sql_record";
-pub const SQL_DATABASE_SUBJECT: &str = "sql_database";
+pub const RECORD_SUBJECT: &str = "sql_record";
+pub const STORE_SUBJECT: &str = "sql_database";
 pub const AGENT_RUN_USAGE_TABLE: &str = "agent_run_usage";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
 pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";

@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX, AgentEgressDenialRecordInput,
-    open_app_sql_store, sql_database_path,
+    durable_engine_path, open_app_sql_store,
 };
 use tokio::sync::{mpsc, watch};
 use workspace_runtime::agent_run_launch::{LOCAL_TASK_PROFILE, RunLaunchConfig};
@@ -432,7 +432,7 @@ async fn bounded_stdout_and_stderr_reach_validated_output_without_sql_bytes() {
         assert_eq!(output.terminal(), RunTerminal::Completed);
         assert_eq!(output.text().as_str().as_bytes(), COMPLETE_OUTPUT.as_bytes());
         assert!(output.proposals().is_empty());
-        let database_path = sql_database_path(fixture._scratch.path());
+        let database_path = durable_engine_path(fixture._scratch.path());
         let database_name = database_path.file_name().expect("database name").to_string_lossy();
         let files: Vec<_> = std::fs::read_dir(fixture._scratch.path())
             .expect("app data")

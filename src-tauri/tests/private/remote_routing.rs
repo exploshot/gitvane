@@ -2540,6 +2540,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("feedback_snapshot_failed", IpcErrorCode::FeedbackSnapshotFailed),
         ("git_exit", IpcErrorCode::Git),
         ("cli_output_closed", IpcErrorCode::CliOutputClosed),
+        ("store_closed", IpcErrorCode::StoreClosed),
         ("review_precompute_failed", IpcErrorCode::ReviewPrecomputeFailed),
         ("history_pin_retirement_overflow", IpcErrorCode::HistoryPinRetirementOverflow),
         ("structural_helper_cleanup", IpcErrorCode::StructuralHelperCleanup),

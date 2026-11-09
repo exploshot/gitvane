@@ -434,6 +434,9 @@ pub enum Error {
     #[error("CLI stdout pipe is closed")]
     CliOutputClosed,
 
+    #[error("store is closed and serves no further work")]
+    StoreClosed,
+
     #[error("no git repository found at or above '{}'", path.display())]
     RepositoryNotFound { path: PathBuf },
 

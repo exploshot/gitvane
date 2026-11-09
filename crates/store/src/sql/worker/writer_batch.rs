@@ -3,7 +3,7 @@ use std::sync::Arc;
 use shared_errors::Result;
 
 use super::{
-    Job, SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, WRITER_LANE_COUNT, WorkerState,
+    Job, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT, WRITER_LANE_COUNT, WorkerState,
     contain_job_panic,
 };
 use crate::sql::job_budget::{JobBudgetLog, JobKind};
@@ -35,8 +35,8 @@ struct GroupBudget {
 
 impl GroupBudget {
     fn admits(&self, job: &BatchedJob) -> bool {
-        self.jobs < SQL_WRITER_BATCH_JOB_LIMIT
-            && self.payload_bytes.saturating_add(job.payload_bytes) <= SQL_WRITER_BATCH_BYTE_LIMIT
+        self.jobs < WRITER_BATCH_JOB_LIMIT
+            && self.payload_bytes.saturating_add(job.payload_bytes) <= WRITER_BATCH_BYTE_LIMIT
     }
 
     fn charge(&mut self, job: &BatchedJob) {

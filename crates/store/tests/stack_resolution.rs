@@ -3,7 +3,6 @@ use store::engine::{
 };
 use store::{
     durable_engine_path, load_stack_resolution, open_app_sql_store, record_stack_resolution,
-    sql_database_path,
 };
 
 const REPOSITORY_A: &str = "directory:resolution-a";
@@ -68,11 +67,8 @@ fn recorded_resolution_rejects_malformed_tree_ids_on_write() {
 fn recorded_resolution_rejects_a_malformed_persisted_tree_id_on_read() {
     let directory = tempfile::TempDir::new().unwrap();
     drop(open_app_sql_store(directory.path()).unwrap());
-    let engine = Engine::open(
-        &durable_engine_path(&sql_database_path(directory.path())),
-        DEFAULT_COMMIT_LIMITS,
-    )
-    .unwrap();
+    let engine =
+        Engine::open(&durable_engine_path(directory.path()), DEFAULT_COMMIT_LIMITS).unwrap();
     let key = RecordKey::new().text(REPOSITORY_A).text(ANCESTOR).text(OURS).text(THEIRS);
     let mut writes = WriteSet::new();
     writes.put(&STACK_RECORDED_RESOLUTIONS, &key, &SHORT_OID.to_owned()).unwrap();

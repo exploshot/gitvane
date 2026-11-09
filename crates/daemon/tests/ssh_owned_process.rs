@@ -965,7 +965,8 @@ async fn actual_native_coordinator_authenticates_forwarded_git_read_and_joins_cl
     assert!(!local.parent().unwrap().exists());
     assert!(runtime_base.is_dir());
     let state_after_shutdown =
-        fs::symlink_metadata(store::sql_database_path(&runtime_base.join("gitvane-data"))).unwrap();
+        fs::symlink_metadata(store::durable_engine_path(&runtime_base.join("gitvane-data")))
+            .unwrap();
     assert!(state_after_shutdown.is_file());
     assert_ne!(state_after_shutdown.len(), 0);
     assert_eq!(state_after_shutdown.uid(), rustix::process::geteuid().as_raw());

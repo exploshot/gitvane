@@ -22,7 +22,7 @@ use crate::engine::{
     RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
-use crate::sql::subjects::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 
 const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";
@@ -329,12 +329,12 @@ fn validate_delivery_receipt(
     match (state, acked_at_ms) {
         (STATE_ACKED, Some(at_ms)) if at_ms >= 0 => Ok(()),
         (STATE_PENDING | STATE_HELD | STATE_LEASED | STATE_DEAD | STATE_REFUSED, None) => Ok(()),
-        _ => Err(sql_failure(operation, SQL_DATABASE_SUBJECT, INVALID_DELIVERY_RECEIPT.to_owned())),
+        _ => Err(sql_failure(operation, STORE_SUBJECT, INVALID_DELIVERY_RECEIPT.to_owned())),
     }
 }
 
 fn bus_storage_error(detail: &str) -> Error {
-    sql_failure(CLAIM_OPERATION, SQL_DATABASE_SUBJECT, detail.to_owned())
+    sql_failure(CLAIM_OPERATION, STORE_SUBJECT, detail.to_owned())
 }
 
 fn rejection(reason: AgentBusRejection) -> Error {
@@ -2508,7 +2508,7 @@ fn boundary_key(boundary: Boundary) -> RecordKey {
 }
 
 fn retention_cursor_error() -> Error {
-    sql_failure(RETENTION_OPERATION, SQL_DATABASE_SUBJECT, INVALID_RETENTION_CURSOR.to_owned())
+    sql_failure(RETENTION_OPERATION, STORE_SUBJECT, INVALID_RETENTION_CURSOR.to_owned())
 }
 
 fn cursor_state(

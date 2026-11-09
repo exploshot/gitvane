@@ -1,0 +1,29 @@
+use gpui::prelude::*;
+use gpui::{Div, SharedString, div, rgb};
+
+use crate::atoms::{IconName, icon};
+use crate::model::RefRowKind;
+use crate::theme;
+
+pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool) -> Div {
+    let color = if current { theme::TEAL } else { theme::TEXT_MUTED };
+    let glyph = match kind {
+        RefRowKind::LocalBranch | RefRowKind::RemoteBranch => IconName::GitBranch,
+        RefRowKind::Tag => IconName::File,
+        RefRowKind::Stash => IconName::Folder,
+    };
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .rounded_sm()
+        .border_1()
+        .border_color(rgb(color))
+        .font_family(theme::MONO_FONT_FAMILY)
+        .text_xs()
+        .text_color(rgb(color))
+        .child(icon(glyph, color))
+        .child(label.into())
+}

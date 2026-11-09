@@ -126,7 +126,7 @@ pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
     }
 }
 
-fn status_label(status: DiffFileStatus) -> &'static str {
+pub(super) fn status_label(status: DiffFileStatus) -> &'static str {
     match status {
         DiffFileStatus::Added => copy::STATUS_ADDED,
         DiffFileStatus::Modified => copy::STATUS_MODIFIED,
@@ -136,12 +136,16 @@ fn status_label(status: DiffFileStatus) -> &'static str {
     }
 }
 
-fn file_title(file: &DiffFile) -> String {
-    match (&file.old_path, &file.new_path) {
+pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
+    match (old_path, new_path) {
         (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::RENAME_ARROW),
         (_, Some(path)) | (Some(path), None) => path.clone(),
         (None, None) => String::new(),
     }
+}
+
+fn file_title(file: &DiffFile) -> String {
+    path_title(&file.old_path, &file.new_path)
 }
 
 fn line_text(line: &DiffLine) -> &str {
@@ -354,6 +358,12 @@ impl DiffModel {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub fn file_row(&self, title: &str) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, DiffRow::File(header) if header.title.as_ref() == title))
     }
 
     pub fn visible(&self, window: Range<usize>) -> &[DiffRow] {

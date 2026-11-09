@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::{DiffFile, GraphPage, GraphPageRequest, ImageBlobRead};
+use shared_types::{DiffFile, DiffFileSummary, GraphPage, GraphPageRequest, ImageBlobRead};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -257,6 +257,22 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn commit_files(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileSummary>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = commit_diff_target(&sha, &parents);
+            session
+                .read(path, ReadOperation::DiffFiles { target, tracked_only: false })
+                .await?
+                .into_diff_files()
         })
     }
 

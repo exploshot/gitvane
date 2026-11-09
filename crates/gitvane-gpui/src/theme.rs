@@ -102,3 +102,6 @@ pub const DIFF_DELETION_BG: u32 = 0x2f171b;
 pub const DIFF_HUNK_BG: u32 = 0x1b2030;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
+pub const DETAIL_HEIGHT_PX: f32 = 220.0;
+pub const DETAIL_HEADER_WIDTH_PX: f32 = 380.0;
+pub const DETAIL_BODY_MAX_HEIGHT_PX: f32 = 96.0;

@@ -8,7 +8,9 @@ use gpui::{
     WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
-use shared_types::{DiffFile, GraphPage, ImageBlobRead, RepositoryUnavailableReason};
+use shared_types::{
+    DiffFile, DiffFileSummary, GraphPage, ImageBlobRead, RepositoryUnavailableReason,
+};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -18,19 +20,18 @@ use crate::copy;
 use crate::element_ids::{
     GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_DETAIL_SELECTOR, SLOT_STATUS_SELECTOR,
-    SPLIT_HANDLE_ID,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_STATUS_SELECTOR, SPLIT_HANDLE_ID,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    DiffEffect, DiffLayout, DiffModel, GraphModel, LoadGate, PageEffect, RepositoryData,
-    sidebar_sections, unavailable_line, unavailable_reason,
+    CommitHeader, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, GraphModel,
+    LoadGate, PageEffect, RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
 };
 use crate::molecules::empty_state;
 use crate::organisms::{
-    CommitAction, CommitGraph, DiffViewer, LayoutAction, SelectRef, commit_graph, diff_viewer,
-    repository_sidebar,
+    CommitAction, CommitDetail, CommitGraph, DiffViewer, FileAction, LayoutAction, SelectRef,
+    commit_detail, commit_graph, diff_viewer, repository_sidebar,
 };
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
@@ -64,6 +65,8 @@ pub struct RepositoryView {
     graph_menu: Option<String>,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
+    detail: DetailModel,
+    detail_scroll: ScrollHandle,
     sidebar_width: f32,
     drag: Option<(f32, f32)>,
     stop: WatchStop,
@@ -109,6 +112,8 @@ impl RepositoryView {
             graph_menu: None,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
+            detail: DetailModel::default(),
+            detail_scroll: ScrollHandle::new(),
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             drag: None,
             stop,
@@ -223,6 +228,56 @@ impl RepositoryView {
         self.graph_selected = Some(sha.to_owned());
         self.graph_menu = None;
         self.load_diff(sha, cx);
+        self.load_detail(sha, cx);
+        cx.notify();
+    }
+
+    fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let Some((node, date)) = self.graph.detail(sha) else {
+            self.detail.mark_commit_missing();
+            return;
+        };
+        let parents = node.parents.clone();
+        let generation = self.detail.begin(CommitHeader::new(node, date));
+        self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_DETAIL, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_detail(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_detail(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<DiffFileSummary>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let DetailEffect::Failed(detail) = self.detail.apply(generation, outcome) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DETAIL_LOAD_FAILED, Some(detail), cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn select_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(file) = self.detail.select(index) else {
+            return;
+        };
+        match self.diff.file_row(&file.title) {
+            Some(row) => self
+                .diff_scroll
+                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX))),
+            None => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, Some(file.title.to_string()), cx)
+            }),
+        }
         cx.notify();
     }
 
@@ -441,6 +496,16 @@ impl RepositoryView {
             &DiffViewer { model: &self.diff, scroll: &self.diff_scroll, hunk_action: None },
             &on_layout,
         );
+        let on_file: FileAction = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, cx: &mut App| {
+                entity.update(cx, |view, cx| view.select_file(index, cx));
+            })
+        };
+        let detail = commit_detail(
+            &CommitDetail { model: &self.detail, scroll: &self.detail_scroll },
+            &on_file,
+        );
         let sections = sidebar_sections(data, &self.filter);
         let sidebar = repository_sidebar(
             filter,
@@ -477,7 +542,7 @@ impl RepositoryView {
                     .min_h_0()
                     .child(sidebar)
                     .child(handle)
-                    .child(workbench(history, diff)),
+                    .child(workbench(history, diff, detail)),
             )
     }
 }
@@ -493,13 +558,9 @@ fn slot(label: &'static str, selector: &'static str) -> Div {
         .child(muted_text(label))
 }
 
-fn workbench(history: Div, diff: Div) -> Div {
+fn workbench(history: Div, diff: Div, detail: Div) -> Div {
     div().flex().flex_col().flex_1().min_w_0().child(history).child(diff).child(
-        div()
-            .flex()
-            .flex_none()
-            .child(slot(copy::SLOT_DETAIL, SLOT_DETAIL_SELECTOR))
-            .child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
+        div().flex().flex_none().child(detail).child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
     )
 }
 

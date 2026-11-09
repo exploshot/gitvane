@@ -2,79 +2,24 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcCommitDiffPreview from '@/components/organisms/GcCommitDiffPreview.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
-import GcCommitIdentity from '@/components/molecules/GcCommitIdentity.vue'
-import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
-import { diffFilePath, diffStatBar, fileDiffStats } from '@/composables/useDiffStats'
+import { diffFilePath, fileDiffStats } from '@/composables/useDiffStats'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_LAYOUT_OPTIONS } from '@/constants/diffLayout'
 import { DIFF_COPY } from '@/constants/diff'
-import { DIFF_STAT_BAR_SEGMENTS, DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
+import { DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
 import { STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
 import type { DiffFile } from '@/types/generated/bindings'
 import { diffFile, mixedHunk } from './diffFixtures'
-import { authorSignature, FIXTURE_NOW_MS } from './repositoryFixtures'
+import { FIXTURE_NOW_MS } from './repositoryFixtures'
 
-const FILE_COUNT = 4
-const MIXED_STATS = { additions: 3, deletions: 1 }
-const EMPTY_STATS = { additions: 0, deletions: 0 }
 const filePath = diffFilePath(diffFile)
 beforeEach(() => setActivePinia(createPinia()))
 if (filePath === null) throw new Error('The diff fixture must carry a path')
-
-describe('GcCommitIdentity', () => {
-  it('shows the author, their initials and when the commit landed', () => {
-    const wrapper = mount(GcCommitIdentity, { props: { signature: authorSignature, now: FIXTURE_NOW_MS } })
-    expect(wrapper.getComponent(GcUserAvatar).props()).toMatchObject({
-      initials: 'AL',
-      label: authorSignature.name,
-      size: 'detail',
-    })
-    expect(wrapper.text()).toContain(authorSignature.name)
-    expect(wrapper.text()).toContain(
-      REPOSITORY_COPY.committed(relativeLong(authorSignature.timestamp, FIXTURE_NOW_MS)),
-    )
-  })
-
-  it('falls back to the email when the signature carries no name', () => {
-    const anonymous = { ...authorSignature, name: '   ' }
-    const wrapper = mount(GcCommitIdentity, { props: { signature: anonymous, now: FIXTURE_NOW_MS } })
-    expect(wrapper.text()).toContain(anonymous.email)
-    expect(wrapper.getComponent(GcUserAvatar).props('label')).toBe(anonymous.email)
-  })
-})
-
-describe('GcCommitStatSummary', () => {
-  it('summarises files, additions, deletions and paints the proportional bar', () => {
-    const wrapper = mount(GcCommitStatSummary, { props: { fileCount: FILE_COUNT, stats: MIXED_STATS } })
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.files(FILE_COUNT))
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.additions(MIXED_STATS.additions))
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.deletions(MIXED_STATS.deletions))
-    const segments = wrapper.findAll('[data-segment-origin]')
-    expect(segments.length).toBeGreaterThan(0)
-    expect(segments).toHaveLength(DIFF_STAT_BAR_SEGMENTS)
-    expect(segments.map((segment) => segment.attributes('data-segment-origin')))
-      .toEqual(diffStatBar(MIXED_STATS))
-    for (const segment of segments) {
-      const origin = segment.attributes('data-segment-origin')
-      expect(origin === 'addition' || origin === 'deletion').toBe(true)
-      expect(segment.classes()).toContain(DIFF_STAT_BAR_TONES[origin === 'addition' ? 'addition' : 'deletion'])
-    }
-  })
-
-  it('paints no bar for a commit with no line changes', () => {
-    const populated = mount(GcCommitStatSummary, { props: { fileCount: FILE_COUNT, stats: MIXED_STATS } })
-    expect(populated.findAll('[data-segment-origin]').length).toBeGreaterThan(0)
-    const wrapper = mount(GcCommitStatSummary, { props: { fileCount: 0, stats: EMPTY_STATS } })
-    expect(wrapper.findAll('[data-segment-origin]')).toHaveLength(0)
-    expect(wrapper.text()).toContain(REPOSITORY_COPY.files(0))
-  })
-})
 
 describe('GcCommitFileRow', () => {
   it('shows the status letter, path and per-file counts, and emits its path', async () => {

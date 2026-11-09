@@ -1,4 +1,5 @@
 mod attention;
+mod detail;
 mod diff;
 mod footer;
 mod graph;
@@ -19,6 +20,7 @@ use workspace_runtime::dashboard_filter::{
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use detail::{CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, Unavailable};
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImageNotice,
     ImagePreview, flatten, image_preview,

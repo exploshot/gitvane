@@ -230,6 +230,15 @@ impl GraphModel {
         self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
     }
 
+    pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
+        self.rows
+            .nodes()
+            .iter()
+            .zip(&self.dates)
+            .find(|(node, _)| node.sha == sha)
+            .map(|(node, date)| (node, date.as_str()))
+    }
+
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
         let query = query.trim().to_lowercase();
         let nodes = self.rows.nodes();

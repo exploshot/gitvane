@@ -28,7 +28,7 @@ pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
-    format::{ENGINE_FORMAT, MigrationStep, backup_path},
+    format::{ENGINE_FORMAT, MigrationStep, backup_path, backup_staging_path},
     inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
         DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,
@@ -118,6 +118,7 @@ impl Engine {
         refuse_network_filesystem(path)?;
         refuse_newer_format(path, target_format)?;
         let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
+        transfer::sweep_staging(&backup_staging_path(path))?;
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;
         }
@@ -139,6 +140,7 @@ impl Engine {
         peers: Option<PeerDirectory>,
     ) -> Result<Self, Error> {
         let counter = initialise(&database, format)?;
+        let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
@@ -149,7 +151,7 @@ impl Engine {
             published_sender,
             limits,
             Arc::clone(&metrics),
-            peers.clone(),
+            enrollment,
         )?;
         Ok(Self {
             database,

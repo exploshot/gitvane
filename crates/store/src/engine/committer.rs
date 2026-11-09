@@ -14,7 +14,7 @@ use tokio::sync::watch;
 use super::{
     keyspace::{DurabilityClass, RecordVersion},
     metrics::EngineMetrics,
-    peer_metrics::PeerDirectory,
+    peer_metrics::PeerEnrollment,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, write_commit_counter},
     write_set::WriteSet,
 };
@@ -63,7 +63,7 @@ pub(super) fn spawn(
     published: watch::Sender<RecordVersion>,
     limits: CommitLimits,
     metrics: Arc<EngineMetrics>,
-    peers: Option<PeerDirectory>,
+    peers: Option<PeerEnrollment>,
 ) -> Result<JoinHandle<Result<(), Error>>, Error> {
     thread::Builder::new()
         .name(COMMITTER_THREAD.to_owned())
@@ -77,7 +77,7 @@ fn run(
     published: &watch::Sender<RecordVersion>,
     limits: CommitLimits,
     metrics: &EngineMetrics,
-    peers: Option<&PeerDirectory>,
+    peers: Option<&PeerEnrollment>,
 ) -> Result<(), Error> {
     let mut peer_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
@@ -86,10 +86,10 @@ fn run(
         let outcome = apply_batch(database, &batch, metrics);
         deliver(batch, outcome, published, metrics);
         if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
-            peer_outcome = peer_outcome.and(peers.publish(&metrics.snapshot()));
+            peer_outcome = peer_outcome.and(peers.directory.publish(&metrics.snapshot()));
         }
     }
-    peer_outcome.and(peers.map_or(Ok(()), PeerDirectory::retire))
+    peer_outcome.and(peers.map_or(Ok(()), |enrollment| enrollment.directory.retire()))
 }
 
 fn collect_batch(

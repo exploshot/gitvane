@@ -779,21 +779,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_pull_request_projection (generation) {
-        generation -> BigInt,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        title -> Text,
-        state -> Text,
-        base_oid -> Text,
-        head_oid -> Text,
-        revision -> BigInt,
-        revision_oid -> Text,
-        projected_at -> BigInt,
-    }
-}
-
-diesel::table! {
     local_agent_review_reports (run_id) {
         run_id -> Text,
         repository_identity -> Text,
@@ -1165,7 +1150,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_command_options,
     repository_settings,
     review_draft,
-    local_pull_request_projection,
     local_agent_review_reports,
     local_agent_review_suggestions,
     conflict_agent_drafts,

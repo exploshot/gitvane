@@ -30,6 +30,7 @@ use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
 use crate::durable_engine::DurableEngine;
+use crate::local_pull_request_projection;
 use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
@@ -2127,10 +2128,7 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&projection)?, move |connection| {
-            store::upsert_local_pull_request_projection(connection, &projection)
-        })
-        .await
+        local_pull_request_projection::upsert_local_pull_request_projection(self, &projection)
     }
 
     pub async fn upsert_local_pull_request_projection_if_unchanged(
@@ -2138,14 +2136,11 @@ impl SqlStore {
         projection: LocalPullRequestProjectionRecord,
         expected: Option<LocalPullRequestProjectionRecord>,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&(&projection, &expected))?, move |connection| {
-            store::upsert_local_pull_request_projection_if_unchanged(
-                connection,
-                &projection,
-                expected.as_ref(),
-            )
-        })
-        .await
+        local_pull_request_projection::upsert_local_pull_request_projection_if_unchanged(
+            self,
+            &projection,
+            expected.as_ref(),
+        )
     }
 
     pub async fn get_local_pull_request_projection(
@@ -2153,20 +2148,21 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<Option<LocalPullRequestProjectionRecord>> {
-        self.read(move |connection| {
-            store::get_local_pull_request_projection(connection, &repository_identity, &id)
-        })
-        .await
+        local_pull_request_projection::get_local_pull_request_projection(
+            self,
+            &repository_identity,
+            &id,
+        )
     }
 
     pub async fn list_local_pull_request_projections(
         &self,
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
-        self.read(move |connection| {
-            store::list_local_pull_request_projections(connection, &repository_identity)
-        })
-        .await
+        local_pull_request_projection::list_local_pull_request_projections(
+            self,
+            &repository_identity,
+        )
     }
 
     pub async fn delete_local_pull_request_projection(
@@ -2174,20 +2170,21 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
         id: LocalPullRequestId,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&(&id, &repository_identity))?, move |connection| {
-            store::delete_local_pull_request_projection(connection, &repository_identity, &id)
-        })
-        .await
+        local_pull_request_projection::delete_local_pull_request_projection(
+            self,
+            &repository_identity,
+            &id,
+        )
     }
 
     pub async fn delete_local_pull_request_projection_if_unchanged(
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<bool> {
-        self.write(payload_bytes_of(&projection)?, move |connection| {
-            store::delete_local_pull_request_projection_if_unchanged(connection, &projection)
-        })
-        .await
+        local_pull_request_projection::delete_local_pull_request_projection_if_unchanged(
+            self,
+            &projection,
+        )
     }
 
     pub async fn snapshot_review_publication(

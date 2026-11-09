@@ -15,6 +15,7 @@ use shared_types::{
 const HUGE_FILES: usize = 100_000;
 const VIEWPORT_PX: f32 = 220.0;
 const COMMITS: usize = 3;
+const ERROR_CASES: usize = 3;
 const SNAPSHOT: &str = "snapshot";
 
 fn sha(index: usize) -> String {
@@ -120,7 +121,9 @@ fn header_lineage_distinguishes_root_single_parent_and_merge() {
         (0..COMMITS).map(|index| header(&graph, index).lineage().to_string()).collect();
     assert!(lineages[0].starts_with(copy::DETAIL_MERGE_COMMIT));
     assert!(lineages[0].contains(copy::SEPARATOR));
-    assert_eq!(lineages[1], copy::detail_parents(&header(&graph, 1).parents));
+    let only_parent = &sha(2)[..theme::SHORT_SHA_LEN];
+    assert!(lineages[1].ends_with(only_parent));
+    assert_eq!(lineages[1].matches(only_parent).count(), 1);
     assert_eq!(lineages[2], copy::DETAIL_ROOT_COMMIT);
     assert_eq!(lineages.len(), graph.len());
     assert!(header(&graph, 1).body.is_none());
@@ -156,7 +159,7 @@ fn unreadable_repository_is_unavailable_and_other_errors_fail() {
         ),
         (Error::Ipc { detail: "closed".to_owned() }, DetailStatus::Failed),
     ];
-    let population = cases.len();
+    assert_eq!(cases.len(), ERROR_CASES);
     let mut checked = 0;
     for (error, expected) in cases {
         let generation = detail.begin(header(&graph, 0));
@@ -165,8 +168,7 @@ fn unreadable_repository_is_unavailable_and_other_errors_fail() {
         assert_eq!(matches!(effect, DetailEffect::Failed(_)), expected == DetailStatus::Failed);
         checked += 1;
     }
-    assert_eq!(checked, population);
-    assert!(population >= 3);
+    assert_eq!(checked, ERROR_CASES);
 }
 
 #[test]

@@ -15,12 +15,17 @@ use shared_types::user_guest_layer::{UserLayerBuildRequest, UserLayerStatus};
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+use store::engine::RecordVersion;
+use tokio::sync::watch;
 
 pub const MAX_LIVE_EVENTS: usize = 64;
 pub const MAX_LIVE_JOBS: usize = 128;
 pub const LIVE_CAPACITY_REASON: &str = "live job controller capacity reached";
 const OUTPUT_UNAVAILABLE: &str = "live worker output is unavailable";
 const OUTPUT_OWNER: &str = "the running gitvane-daemon process";
+const ENGINE_COMMIT_WAIT: Duration = Duration::from_secs(30);
+const ENGINE_COMMIT_UNAVAILABLE: &str = "engine commit publisher is unavailable";
 const OUTPUT_FULL: &str = "live worker output capacity reached";
 const OUTPUT_SCOPE: &str = "worker output lease does not match the subscription";
 const OUTPUT_TERMINAL: &str = "worker output already completed";
@@ -97,6 +102,7 @@ pub enum LiveOperation {
     UserLayerRemove { name: String },
     Flow { grant_id: RemoteGrantId, repository_path: String, operation: FlowOperation },
     RegisterRepository { label: ProtocolText, repository_path: String },
+    EngineCommit { after: u64 },
 }
 
 impl RpcOperation for LiveOperation {
@@ -109,7 +115,8 @@ impl RpcOperation for LiveOperation {
             Self::CloneProgress { .. }
             | Self::WorkerOutput { .. }
             | Self::LayerStatus
-            | Self::UserLayerStatus => false,
+            | Self::UserLayerStatus
+            | Self::EngineCommit { .. } => false,
             Self::Flow { operation, .. } => operation.interrupted_outcome_unknown(),
             Self::StartLocal { .. }
             | Self::StartRemote { .. }
@@ -173,6 +180,7 @@ pub enum LiveResult {
     UserLayerRemoved,
     Flow(Box<FlowResult>),
     RepositoryRegistered(RegisteredRepository),
+    EngineCommit { counter: u64 },
 }
 
 impl LiveResult {
@@ -204,7 +212,28 @@ impl LiveResult {
                 | (Self::UserLayerActivated(_), LiveOperation::UserLayerActivate { .. })
                 | (Self::UserLayerRemoved, LiveOperation::UserLayerRemove { .. })
                 | (Self::RepositoryRegistered(_), LiveOperation::RegisterRepository { .. })
+                | (Self::EngineCommit { .. }, LiveOperation::EngineCommit { .. })
         )
+    }
+}
+
+pub async fn wait_engine_commit(
+    published: &mut watch::Receiver<RecordVersion>,
+    after: u64,
+) -> Result<u64> {
+    let waited = tokio::time::timeout(
+        ENGINE_COMMIT_WAIT,
+        published.wait_for(|version| version.get() > after),
+    )
+    .await
+    .map(|outcome| outcome.map(|version| version.get()));
+    match waited {
+        Ok(Ok(counter)) => Ok(counter),
+        Ok(Err(_)) => Err(Error::ProcessStateUnavailable {
+            state: ENGINE_COMMIT_UNAVAILABLE,
+            owner: OUTPUT_OWNER,
+        }),
+        Err(_) => Ok(published.borrow().get()),
     }
 }
 

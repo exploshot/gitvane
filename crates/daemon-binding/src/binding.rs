@@ -32,7 +32,7 @@ use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::{FlowService, reconcile_execution};
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::live_control::{LiveOperation, LiveResult};
+use workspace_runtime::live_control::{LiveOperation, LiveResult, wait_engine_commit};
 use workspace_runtime::local_check_remote::{LocalCheckOperation, LocalCheckResult};
 use workspace_runtime::local_checks::{self, BackendGuest, LocalCheckGuest};
 use workspace_runtime::mutations::MutationOperation;
@@ -81,8 +81,10 @@ use shared_types::remote_protocol::{
 };
 use shared_types::{JobCancelRequest, JobCancellationReason, JobId};
 use store::SqlStore;
+use store::engine::RecordVersion;
 use tokio::sync::Notify;
 use tokio::sync::oneshot;
+use tokio::sync::watch;
 use workspace_runtime::clone_operation::{
     CloneJobRegistry, CloneOperation, CloneProgressPublisher, CloneResult,
 };
@@ -112,6 +114,7 @@ const REPOSITORY_IDENTITY_ENCODING: &str = "remote repository identity is not re
 const CAPACITY: &str = "remote session authority capacity reached";
 const RANDOM_FAILED: &str = "remote authority identifier generation failed";
 const DUPLICATE_JOB: &str = "remote request is already executing";
+const ENGINE_COMMITS_ABSENT: &str = "engine commit publication is not configured";
 const CANCELLED: &str = "remote request was cancelled";
 const INDEX_JOIN_FAILED: &str = "remote history index did not stop";
 const CONTROL_JOIN_FAILED: &str = "remote control operation did not finish";
@@ -923,6 +926,7 @@ impl BoundRepository {
 pub struct DaemonReadBinding {
     scope: Arc<RepositoryScope>,
     live_jobs: Arc<LiveJobController>,
+    engine_commits: Option<watch::Receiver<RecordVersion>>,
     scheduler: GitScheduler,
     job_owners: Arc<Mutex<HashMap<JobId, JobOwner>>>,
     services: ReadServices,
@@ -1099,6 +1103,7 @@ impl DaemonReadBinding {
     ) -> Self {
         Self {
             live_jobs: Arc::new(LiveJobController::new(Arc::clone(&scope))),
+            engine_commits: None,
             scope,
             scheduler,
             job_owners: Arc::new(Mutex::new(HashMap::new())),
@@ -1138,6 +1143,11 @@ impl DaemonReadBinding {
 
     pub fn with_conflict_host(mut self, services: Arc<RunServices>, store: Arc<SqlStore>) -> Self {
         self.conflict_host = Some((services, store));
+        self
+    }
+
+    pub fn with_engine_commits(mut self, published: watch::Receiver<RecordVersion>) -> Self {
+        self.engine_commits = Some(published);
         self
     }
 
@@ -1744,6 +1754,16 @@ impl DaemonReadBinding {
             .await
             .map_err(|_| refusal(CONTROL_JOIN_FAILED))??;
             return Ok(RepositoryResult::LiveControl(LiveResult::RepositoryRegistered(registered)));
+        }
+        if let LiveOperation::EngineCommit { after } = operation {
+            let Some(mut published) = self.engine_commits.clone() else {
+                return Err(refusal(ENGINE_COMMITS_ABSENT));
+            };
+            let counter = tokio::select! {
+                counter = wait_engine_commit(&mut published, after) => counter?,
+                () = cancellation.cancelled() => return Err(refusal(CANCELLED)),
+            };
+            return Ok(RepositoryResult::LiveControl(LiveResult::EngineCommit { counter }));
         }
         self.live_jobs.execute(operation).await.map(RepositoryResult::LiveControl)
     }

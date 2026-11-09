@@ -764,15 +764,8 @@ fn criss_cross_lane_merge_resumes_after_resolution() {
     let fixture = criss_cross_fixture();
     let session = fixture.token();
     fixture.resolve();
-    let outcome = git_engine::resume_merge(
-        fixture.path(),
-        &session,
-        &[CONFLICT.to_owned()],
-        None,
-        ENVIRONMENT,
-        POLICY,
-    )
-    .unwrap();
+    let outcome =
+        git_engine::resume_merge(fixture.path(), &session, &[], None, ENVIRONMENT, POLICY).unwrap();
     assert!(matches!(outcome.status, MergeStatus::Merged));
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(commit.parent_count(), 2);

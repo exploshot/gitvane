@@ -84,9 +84,7 @@ use crate::sql::records::{
     RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
     ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
-use crate::sql::repositories::pr_query::{
-    SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
-};
+use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
@@ -772,10 +770,6 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     _wrap: fn(FlowExecutionFileLock) -> T,
 ) -> Result<T> {
     acquire(&path, id)?.ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })
-}
-
-fn stack_branch_index(durable: &DurableEngine) -> Result<StackBranchIndex> {
-    durable.with_engine(|engine| StackGroup::new(engine).branches_by_repository())
 }
 
 impl SqlStore {
@@ -2939,11 +2933,8 @@ impl SqlStore {
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            let stacks = stack_branch_index(&durable)?;
-            store::list_pull_requests_matching_filter(connection, &filter, &stacks)
-        })
-        .await
+        self.read(move |_| store::list_pull_requests_matching_filter(&durable.snapshot()?, &filter))
+            .await
     }
 
     pub async fn list_pull_requests_matching_filter_for_accounts(
@@ -2952,13 +2943,11 @@ impl SqlStore {
         filter: PrQuery,
     ) -> Result<SavedPrViewMatches> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            let stacks = stack_branch_index(&durable)?;
+        self.read(move |_| {
             store::list_pull_requests_matching_filter_for_accounts(
-                connection,
+                &durable.snapshot()?,
                 &account_ids,
                 &filter,
-                &stacks,
             )
         })
         .await
@@ -3266,13 +3255,11 @@ impl SqlStore {
         filter: PrQuery,
     ) -> Result<SavedPrViewMatchCount> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            let stacks = stack_branch_index(&durable)?;
+        self.read(move |_| {
             store::count_pull_requests_matching_filter_for_accounts(
-                connection,
+                &durable.snapshot()?,
                 &account_ids,
                 &filter,
-                &stacks,
             )
         })
         .await
@@ -3312,12 +3299,11 @@ impl SqlStore {
     ) -> Result<SavedPrViewMatches> {
         let durable = self.durable_handle();
         self.read(move |connection| {
-            let stacks = stack_branch_index(&durable)?;
             store::list_pull_requests_matching_saved_view(
                 connection,
                 &scope,
                 &saved_view_id,
-                &stacks,
+                &durable.snapshot()?,
             )
         })
         .await
@@ -3602,11 +3588,12 @@ impl SqlStore {
         bucket: PullRequestInboxBucket,
         started_at: i64,
     ) -> Result<PullRequestInboxSweep> {
+        let durable = self.durable_handle();
         self.maintenance(
             payload_bytes_of(&(&bucket, &provider_account_id, &started_at))?,
-            move |connection| {
+            move |_| {
                 pull_request_inbox::begin_pull_request_inbox_sweep(
-                    connection,
+                    &durable,
                     &provider_account_id,
                     bucket,
                     started_at,
@@ -3622,13 +3609,9 @@ impl SqlStore {
         items: Vec<PullRequestInboxObservation>,
         observed_at: i64,
     ) -> Result<PullRequestInboxPageOutcome> {
+        let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&sweep, &items))?, move |connection| {
-            pull_request_inbox::apply_pull_request_inbox_page(
-                connection,
-                &sweep,
-                &items,
-                observed_at,
-            )
+            store::apply_pull_request_inbox_page(&durable, connection, &sweep, &items, observed_at)
         })
         .await
     }
@@ -3639,9 +3622,10 @@ impl SqlStore {
         outcome: PullRequestInboxSweepOutcome,
         finished_at: i64,
     ) -> Result<PullRequestInboxSweepFinish> {
-        self.maintenance(payload_bytes_of(&(&sweep, &outcome))?, move |connection| {
+        let durable = self.durable_handle();
+        self.maintenance(payload_bytes_of(&(&sweep, &outcome))?, move |_| {
             pull_request_inbox::finish_pull_request_inbox_sweep(
-                connection,
+                &durable,
                 &sweep,
                 outcome,
                 finished_at,
@@ -3658,15 +3642,13 @@ impl SqlStore {
         limit: u32,
     ) -> Result<PullRequestInboxListing> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            let stacks = stack_branch_index(&durable)?;
+        self.read(move |_| {
             pull_request_inbox::list_pull_request_inbox(
-                connection,
+                &durable.snapshot()?,
                 &provider_account_ids,
                 bucket,
                 &filter,
                 limit,
-                &stacks,
             )
         })
         .await

@@ -147,8 +147,8 @@ pub use pull_request_inbox::{
     FIRST_INBOX_SWEEP_GENERATION, LIST_INBOX_OPERATION, PullRequestInboxListing,
     PullRequestInboxObservation, PullRequestInboxPageOutcome, PullRequestInboxRow,
     PullRequestInboxState, PullRequestInboxSweep, PullRequestInboxSweepFinish,
-    PullRequestInboxSweepOutcome, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
-    finish_pull_request_inbox_sweep, list_pull_request_inbox,
+    PullRequestInboxSweepOutcome, begin_pull_request_inbox_sweep, finish_pull_request_inbox_sweep,
+    list_pull_request_inbox,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,
@@ -167,7 +167,7 @@ pub use records::{
     validate_text_field,
 };
 pub use repositories::pr_query::{
-    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository, StackBranchIndex,
+    SavedPrViewMatchCount, SavedPrViewMatches, SavedPrViewRepository,
 };
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
@@ -190,9 +190,9 @@ pub use stack_records::{
     StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
 };
 pub use store::{
-    advance_pull_request_head, append_draft_comment, begin_pull_request_full_refresh,
-    begin_pull_request_refresh, begin_review_analysis_publication, begin_review_draft_submission,
-    cache_provider_repository, complete_review_analysis_publication,
+    advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,
+    begin_pull_request_full_refresh, begin_pull_request_refresh, begin_review_analysis_publication,
+    begin_review_draft_submission, cache_provider_repository, complete_review_analysis_publication,
     confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_saved_pr_view, discard_review_draft, fail_pull_request_refresh,

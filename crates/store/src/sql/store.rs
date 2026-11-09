@@ -13,6 +13,9 @@ use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transacti
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
+use crate::sql::pull_request_inbox::{
+    self, PullRequestInboxObservation, PullRequestInboxPageOutcome, PullRequestInboxSweep,
+};
 use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
     ReviewAnalysisEffect,
@@ -24,9 +27,7 @@ use crate::sql::records::{
     WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
-use crate::sql::repositories::pr_query::{
-    PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
-};
+use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{self, CacheRevisions, HeadReconciliation};
@@ -975,20 +976,18 @@ pub fn list_pull_request_reviewers(
 }
 
 pub fn list_pull_requests_matching_filter(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     filter: &PrQuery,
-    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatches> {
-    PrQueryRepository::list_matching_scoped(connection, None, filter, stacks)
+    pr_query::list_matching_scoped(snapshot, None, filter)
 }
 
 pub fn list_pull_requests_matching_filter_for_accounts(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     account_ids: &[RecordId],
     filter: &PrQuery,
-    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatches> {
-    PrQueryRepository::list_matching_scoped(connection, Some(account_ids), filter, stacks)
+    pr_query::list_matching_scoped(snapshot, Some(account_ids), filter)
 }
 
 pub fn find_pull_request(snapshot: &Snapshot, id: &RecordId) -> Result<Option<PullRequestRecord>> {
@@ -1384,12 +1383,11 @@ pub fn load_saved_pr_views_owned_by_account(
 }
 
 pub fn count_pull_requests_matching_filter_for_accounts(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     account_ids: &[RecordId],
     filter: &PrQuery,
-    stacks: &StackBranchIndex,
 ) -> Result<SavedPrViewMatchCount> {
-    PrQueryRepository::count_matching_scoped(connection, Some(account_ids), filter, stacks)
+    pr_query::count_matching_scoped(snapshot, Some(account_ids), filter)
 }
 
 pub fn load_saved_pr_views(connection: &mut SqliteConnection) -> Result<SavedPrViewLoad> {
@@ -1422,7 +1420,7 @@ pub fn list_pull_requests_matching_saved_view(
     connection: &mut SqliteConnection,
     scope: &RecordId,
     saved_view_id: &RecordId,
-    stacks: &StackBranchIndex,
+    snapshot: &Snapshot,
 ) -> Result<SavedPrViewMatches> {
     let view =
         find_saved_pr_view_for_account(connection, scope, saved_view_id)?.ok_or_else(|| {
@@ -1430,12 +1428,7 @@ pub fn list_pull_requests_matching_saved_view(
                 reason: format!("{SAVED_PR_VIEW_NOT_FOUND}: {}", saved_view_id.as_str()),
             }
         })?;
-    PrQueryRepository::list_matching_scoped(
-        connection,
-        Some(std::slice::from_ref(scope)),
-        &view.filter,
-        stacks,
-    )
+    pr_query::list_matching_scoped(snapshot, Some(std::slice::from_ref(scope)), &view.filter)
 }
 
 pub fn seed_default_presets_once(
@@ -1494,6 +1487,19 @@ pub fn ingest_pull_request_page(
 ) -> Result<PullRequestPageOutcome> {
     let (outcome, effects) = pull_request_sync::ingest_page(engine, page)?;
     apply_review_effects(connection, &effects, page.observed_at)?;
+    Ok(outcome)
+}
+
+pub fn apply_pull_request_inbox_page(
+    engine: &DurableEngine,
+    connection: &mut SqliteConnection,
+    sweep: &PullRequestInboxSweep,
+    items: &[PullRequestInboxObservation],
+    observed_at: i64,
+) -> Result<PullRequestInboxPageOutcome> {
+    let (outcome, effects) =
+        pull_request_inbox::apply_pull_request_inbox_page(engine, sweep, items, observed_at)?;
+    apply_review_effects(connection, &effects, observed_at)?;
     Ok(outcome)
 }
 

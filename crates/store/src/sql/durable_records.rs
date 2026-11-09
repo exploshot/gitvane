@@ -10,10 +10,10 @@ use crate::sql::error::{list_limit_exceeded, sql_err, sql_failure};
 use crate::sql::limits::{DURABLE_RECORD_LIST_LIMIT, LIST_OVERFLOW_PROBE_ROWS};
 use crate::sql::tables::{
     DURABLE_ACCOUNT_REGISTRY_TABLE, DURABLE_APP_SETTINGS_TABLE,
-    DURABLE_AUTHORIZED_REPOSITORIES_TABLE, DURABLE_PROVIDER_PROFILES_TABLE,
-    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE, DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-    DURABLE_TRACKER_BINDINGS_TABLE, DURABLE_TRACKER_CONNECTIONS_TABLE,
-    DURABLE_WORKSPACE_SESSION_TABLE, DURABLE_WORKTREE_VIEW_STATE_TABLE,
+    DURABLE_AUTHORIZED_REPOSITORIES_TABLE, DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+    DURABLE_REPOSITORY_CONFIGURATION_TABLE, DURABLE_TRACKER_BINDINGS_TABLE,
+    DURABLE_TRACKER_CONNECTIONS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE,
+    DURABLE_WORKTREE_VIEW_STATE_TABLE,
 };
 
 diesel::define_sql_function! {
@@ -55,10 +55,6 @@ macro_rules! record_table {
             }
             value if value == DURABLE_APP_SETTINGS_TABLE => {
                 use crate::sql::schema::durable_app_settings as $row;
-                $body
-            }
-            value if value == DURABLE_PROVIDER_PROFILES_TABLE => {
-                use crate::sql::schema::durable_provider_profiles as $row;
                 $body
             }
             value if value == DURABLE_REPOSITORY_CONFIGURATION_TABLE => {

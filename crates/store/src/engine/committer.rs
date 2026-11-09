@@ -13,6 +13,8 @@ use tokio::sync::watch;
 
 use super::{
     keyspace::{DurabilityClass, RecordVersion},
+    metrics::EngineMetrics,
+    peer_metrics::PeerDirectory,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, write_commit_counter},
     write_set::WriteSet,
 };
@@ -25,6 +27,7 @@ pub(super) type Completion = SyncSender<Result<RecordVersion, Error>>;
 pub(super) struct QueuedWrite {
     pub(super) set: WriteSet,
     pub(super) completion: Completion,
+    pub(super) enqueued: Instant,
 }
 
 pub struct PendingCommit {
@@ -59,10 +62,12 @@ pub(super) fn spawn(
     inbox: Receiver<QueuedWrite>,
     published: watch::Sender<RecordVersion>,
     limits: CommitLimits,
-) -> Result<JoinHandle<()>, Error> {
+    metrics: Arc<EngineMetrics>,
+    peers: Option<PeerDirectory>,
+) -> Result<JoinHandle<Result<(), Error>>, Error> {
     thread::Builder::new()
         .name(COMMITTER_THREAD.to_owned())
-        .spawn(move || run(&database, &inbox, &published, limits))
+        .spawn(move || run(&database, &inbox, &published, limits, &metrics, peers.as_ref()))
         .map_err(store_err("spawn_committer", ENGINE_SUBJECT))
 }
 
@@ -71,12 +76,20 @@ fn run(
     inbox: &Receiver<QueuedWrite>,
     published: &watch::Sender<RecordVersion>,
     limits: CommitLimits,
-) {
+    metrics: &EngineMetrics,
+    peers: Option<&PeerDirectory>,
+) -> Result<(), Error> {
+    let mut peer_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
         let batch = collect_batch(first, inbox, limits);
-        let outcome = apply_batch(database, &batch);
-        deliver(batch, outcome, published);
+        batch.iter().for_each(|_| metrics.dequeued());
+        let outcome = apply_batch(database, &batch, metrics);
+        deliver(batch, outcome, published, metrics);
+        if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
+            peer_outcome = peer_outcome.and(peers.publish(&metrics.snapshot()));
+        }
     }
+    peer_outcome.and(peers.map_or(Ok(()), PeerDirectory::retire))
 }
 
 fn collect_batch(
@@ -112,8 +125,14 @@ pub(super) fn begin_immediate(database: &Database) -> Result<WriteTransaction, E
     Ok(transaction)
 }
 
-fn apply_batch(database: &Database, batch: &[QueuedWrite]) -> Result<BatchOutcome, Error> {
+fn apply_batch(
+    database: &Database,
+    batch: &[QueuedWrite],
+    metrics: &EngineMetrics,
+) -> Result<BatchOutcome, Error> {
+    let lock_requested = Instant::now();
     let transaction = begin_immediate(database)?;
+    metrics.lock_waited(lock_requested.elapsed());
     let outcome = {
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
@@ -134,11 +153,17 @@ fn deliver(
     batch: Vec<QueuedWrite>,
     outcome: Result<BatchOutcome, Error>,
     published: &watch::Sender<RecordVersion>,
+    metrics: &EngineMetrics,
 ) {
     match outcome {
         Ok((sequence, outcomes)) => {
             published.send_replace(sequence);
             for (write, result) in batch.into_iter().zip(outcomes) {
+                match &result {
+                    Ok(()) => metrics.committed(write.enqueued.elapsed()),
+                    Err(Error::StoreWriteConflict { .. }) => metrics.conflicted(),
+                    Err(_) => {}
+                }
                 complete(&write.completion, result.map(|()| sequence));
             }
         }

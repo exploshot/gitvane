@@ -109,6 +109,15 @@ pub(super) fn stored_format(database: &impl ReadableDatabase) -> Result<Option<u
     }
 }
 
+pub(super) fn guard_format(database: &Database, target: u32) -> Result<(), Error> {
+    match stored_format(database)? {
+        Some(found) if found != target => {
+            Err(Error::Migration { version_found: found, version_expected: target })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
 pub(super) fn migrate(
     path: &Path,
     database: Database,

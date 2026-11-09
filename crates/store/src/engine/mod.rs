@@ -1,7 +1,12 @@
 mod committer;
+mod compaction;
 mod format;
+mod inspect;
 mod keyspace;
+mod metrics;
+mod peer_metrics;
 mod registry;
+mod retention;
 mod snapshot;
 mod table;
 mod transfer;
@@ -11,6 +16,7 @@ use std::{
     path::Path,
     sync::{Arc, mpsc},
     thread::JoinHandle,
+    time::Instant,
 };
 
 use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
@@ -18,15 +24,23 @@ use shared_errors::Error;
 use tokio::sync::watch;
 
 #[cfg(feature = "test-support")]
-pub use self::registry::{COMMIT_COUNTER, FORMAT_VERSION, PROBE_RELAXED, PROBE_SYNCED};
+pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
+    compaction::{EngineCompaction, compact_exclusive},
     format::{ENGINE_FORMAT, MigrationStep, backup_path},
+    inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
-        DurabilityClass, Keyspace, KeyspacePrefix, MAX_RECORD_BYTES, PrefixCollision, Record,
-        RecordKey, RecordVersion, prefix_collisions,
+        DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,
+        PrefixCollision, Record, RecordKey, RecordVersion, prefix_collisions,
     },
-    registry::{HISTORY_SIZE_REPORT, LEASE_LEDGER, REGISTERED_PREFIXES},
+    metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
+    peer_metrics::PeerDirectory,
+    registry::{
+        AGENT_LOG, COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
+        PROVIDER_PROFILES, REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS,
+    },
+    retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,
@@ -37,6 +51,7 @@ use self::{
         MIGRATION_STEPS, migrate, open_database, refuse_network_filesystem, refuse_newer_format,
         stored_format,
     },
+    metrics::EngineMetrics,
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
     },
@@ -46,8 +61,10 @@ use crate::error::{store_err, store_failure};
 pub struct Engine {
     database: Arc<Database>,
     queue: Option<mpsc::Sender<QueuedWrite>>,
-    committer: Option<JoinHandle<()>>,
+    committer: Option<JoinHandle<Result<(), Error>>>,
     published: watch::Receiver<RecordVersion>,
+    metrics: Arc<EngineMetrics>,
+    peers: Option<PeerDirectory>,
 }
 
 impl Engine {
@@ -74,7 +91,7 @@ impl Engine {
         let database = Database::builder()
             .create_with_backend(backend)
             .map_err(store_err("open", ENGINE_SUBJECT))?;
-        Self::start(database, limits, ENGINE_FORMAT)
+        Self::start(database, limits, ENGINE_FORMAT, None)
     }
 
     fn open_with(
@@ -90,7 +107,7 @@ impl Engine {
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;
         }
-        Self::start(database, limits, target_format)
+        Self::start(database, limits, target_format, Some(PeerDirectory::beside(path)))
     }
 
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
@@ -101,23 +118,71 @@ impl Engine {
         transfer::export(&self.database, destination)
     }
 
-    fn start(database: Database, limits: CommitLimits, format: u32) -> Result<Self, Error> {
+    fn start(
+        database: Database,
+        limits: CommitLimits,
+        format: u32,
+        peers: Option<PeerDirectory>,
+    ) -> Result<Self, Error> {
         let counter = initialise(&database, format)?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
-        let committer = committer::spawn(Arc::clone(&database), inbox, published_sender, limits)?;
-        Ok(Self { database, queue: Some(queue), committer: Some(committer), published })
+        let metrics = Arc::new(EngineMetrics::new());
+        let committer = committer::spawn(
+            Arc::clone(&database),
+            inbox,
+            published_sender,
+            limits,
+            Arc::clone(&metrics),
+            peers.clone(),
+        )?;
+        Ok(Self {
+            database,
+            queue: Some(queue),
+            committer: Some(committer),
+            published,
+            metrics,
+            peers,
+        })
     }
 
     pub fn submit(&self, set: WriteSet) -> Result<PendingCommit, Error> {
         let (completion, receipt) = mpsc::sync_channel(1);
-        self.queue
+        let queue = self
+            .queue
             .as_ref()
-            .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?
-            .send(QueuedWrite { set, completion })
-            .map_err(store_err("submit", ENGINE_SUBJECT))?;
+            .ok_or_else(|| store_failure("submit", ENGINE_SUBJECT, "engine closed"))?;
+        self.metrics.enqueued();
+        queue.send(QueuedWrite { set, completion, enqueued: Instant::now() }).map_err(|error| {
+            self.metrics.dequeued();
+            store_err("submit", ENGINE_SUBJECT)(error)
+        })?;
         Ok(PendingCommit::new(receipt))
+    }
+
+    pub fn metrics(&self) -> MetricsSnapshot {
+        self.metrics.snapshot()
+    }
+
+    pub fn peer_metrics(&self) -> Result<Vec<PeerMetrics>, Error> {
+        self.peers.as_ref().map_or_else(|| Ok(Vec::new()), PeerDirectory::read)
+    }
+
+    pub fn inspect(
+        &self,
+        only: Option<&str>,
+        sample_limit: usize,
+    ) -> Result<EngineInspection, Error> {
+        inspect::inspect(&self.snapshot()?, only, sample_limit)
+    }
+
+    pub fn verify(&self) -> Result<Vec<VerifyFinding>, Error> {
+        inspect::verify(&self.snapshot()?)
+    }
+
+    pub fn trim_agent_log(&self) -> Result<AgentLogTrim, Error> {
+        retention::trim_agent_log(self)
     }
 
     pub fn snapshot(&self) -> Result<Snapshot, Error> {
@@ -143,7 +208,7 @@ impl Engine {
         match self.committer.take() {
             Some(committer) => committer.join().map_err(|_panic| {
                 store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
-            }),
+            })?,
             None => Ok(()),
         }
     }

@@ -2435,9 +2435,10 @@ fn explicit_stack_login_does_not_match_another_users_local_branch() {
     let other = matching(&mut connection, &PrQuery::StackedOnMyBranches(OTHER_AUTHOR.to_string()));
     assert_eq!(other.len(), 1);
     assert_eq!(other[0].id, child.id);
-    let mine = matching(
+    let mine = matching_with_stacks(
         &mut connection,
         &PrQuery::StackedOnMyBranches(CURRENT_ACCOUNT_IDENTITY.to_string()),
+        &stacks,
     );
     assert_eq!(mine.len(), 1);
     assert_eq!(mine[0].id, child.id);

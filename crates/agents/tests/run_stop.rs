@@ -522,7 +522,7 @@ async fn one_vm_exit_wakes_two_waiters_and_late_waiter() {
         .expect("late waiter succeeded");
 }
 
-async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
+async fn settle_vm_exit(outcome: GuestExit) -> AgentRunRecord {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
     let current = running_micro_vm(&store).await;
@@ -531,10 +531,14 @@ async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
     status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(outcome)));
     let lifecycle = RunLifecycle::new(Arc::clone(&store), Arc::new(FakeMicroVmRunner));
     let grant = permit_with_fence(FIRST_FENCE);
-    let settled = lifecycle
+    lifecycle
         .settle(run_id(), current.run.revision, grant.as_ref(), &handle, NEXT_TIME)
         .await
-        .expect("settled run");
+        .expect("settled run")
+}
+
+async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
+    let settled = settle_vm_exit(outcome).await;
     assert_eq!(settled.run.state, RunState::Failed);
     settled.run.failure.expect("typed run failure")
 }
@@ -564,7 +568,6 @@ async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
             GuestExit::Refused { reason: MicroVmRefusal::GuestTaskLaunchFailed },
             RunFailure::RunnerFailed,
         ),
-        (GuestExit::Lost, RunFailure::RunnerLost),
     ];
     let mut observed = 0;
     for (outcome, expected) in cases {
@@ -572,6 +575,13 @@ async fn failed_guest_cli_exit_settles_as_runner_failed_not_lost() {
         observed += 1;
     }
     assert!(observed > 0);
+}
+
+#[tokio::test]
+async fn lost_guest_exit_stays_recovery_blocked_until_stop_is_proven() {
+    let settled = settle_vm_exit(GuestExit::Lost).await;
+    assert_eq!(settled.run.state, RunState::RecoveryBlocked);
+    assert_eq!(settled.run.failure, Some(RunFailure::StopUnconfirmed));
 }
 
 #[test]

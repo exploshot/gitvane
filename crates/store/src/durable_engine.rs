@@ -124,16 +124,19 @@ impl DurableEngine {
         self.handle()?.submit(writes)?.wait().map(drop)
     }
 
-    pub(crate) fn commit_optimistic(
+    pub(crate) fn commit_optimistic<T>(
         &self,
-        mut stage: impl FnMut(&Snapshot) -> Result<WriteSet>,
-    ) -> Result<()> {
+        mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T)>,
+    ) -> Result<T> {
         let engine = self.handle()?;
         let mut remaining = OPTIMISTIC_ATTEMPTS;
         loop {
-            let writes = stage(&engine.snapshot()?)?;
+            let (writes, staged) = stage(&engine.snapshot()?)?;
+            if writes.is_empty() {
+                return Ok(staged);
+            }
             match engine.submit(writes)?.wait() {
-                Ok(_) => return Ok(()),
+                Ok(_) => return Ok(staged),
                 Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
                 Err(error) => return Err(error),
             }

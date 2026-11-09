@@ -312,7 +312,7 @@ pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Resu
             writes.put_if(&PROVIDER_PROFILE_GENERATION, &RecordKey::new(), generation, &())?;
         }
         writes.put_if(&PROVIDER_PROFILES, &key, version, &stored)?;
-        Ok(writes)
+        Ok((writes, ()))
     })
 }
 

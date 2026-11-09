@@ -1,3 +1,4 @@
+use redb::ReadableTable;
 use serde::Serialize;
 use shared_errors::Error;
 
@@ -14,6 +15,7 @@ use crate::error::{store_err, store_failure};
 enum Mutation {
     Put(Vec<u8>),
     Delete,
+    DeletePrefix,
 }
 
 struct StagedWrite {
@@ -66,6 +68,14 @@ impl WriteSet {
         expected: RecordVersion,
     ) -> Result<(), Error> {
         self.stage(keyspace, key, Some(expected), Mutation::Delete)
+    }
+
+    pub fn delete_prefix<V>(&mut self, keyspace: &Keyspace<V>, prefix: &RecordKey) {
+        self.stage(keyspace, prefix, None, Mutation::DeletePrefix);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.writes.is_empty()
     }
 
     pub fn durability(&self) -> DurabilityClass {
@@ -132,8 +142,29 @@ impl WriteSet {
                         .remove(write.physical_key.as_slice())
                         .map_err(store_err("remove", write.keyspace))?;
                 }
+                Mutation::DeletePrefix => {
+                    for physical_key in prefixed_keys(table, write)? {
+                        table
+                            .remove(physical_key.as_slice())
+                            .map_err(store_err("remove", write.keyspace))?;
+                    }
+                }
             }
         }
         Ok(Ok(()))
     }
+}
+
+fn prefixed_keys(table: &EngineTable<'_>, write: &StagedWrite) -> Result<Vec<Vec<u8>>, Error> {
+    let mut keys = Vec::new();
+    for entry in
+        table.range(write.physical_key.as_slice()..).map_err(store_err("range", write.keyspace))?
+    {
+        let (key, _) = entry.map_err(store_err("range", write.keyspace))?;
+        if !key.value().starts_with(&write.physical_key) {
+            break;
+        }
+        keys.push(key.value().to_vec());
+    }
+    Ok(keys)
 }

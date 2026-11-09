@@ -28,8 +28,8 @@ use store::sql_schema::{
     repository_configuration_legacy_keys, repository_provider_link, repository_settings,
     review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
     review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, review_mark, review_mark_head, saved_pr_inbox_filter,
-    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
+    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
     stack_operation_step, stack_provider_binding, stack_recorded_resolution, stack_revision,
     worktree,
@@ -1342,39 +1342,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         )
         .expect("dependency analysis provenance projection");
     assert!(dependency_analysis_provenances.is_empty());
-    covered += 1;
-
-    let review_marks = review_mark::table
-        .select((
-            review_mark::provider_account_id,
-            review_mark::provider_repository_id,
-            review_mark::pull_request_id,
-            review_mark::head_oid,
-            review_mark::node_kind,
-            review_mark::file_id,
-            review_mark::section_id,
-            review_mark::content_anchor,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, String, Option<String>)>(
-            &mut connection,
-        )
-        .expect("review mark projection");
-    assert!(review_marks.is_empty());
-    covered += 1;
-
-    let review_mark_heads = review_mark_head::table
-        .select((
-            review_mark_head::provider_account_id,
-            review_mark_head::provider_repository_id,
-            review_mark_head::pull_request_id,
-            review_mark_head::current_head_oid,
-            review_mark_head::previous_head_oid,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, Option<String>)>(&mut connection)
-        .expect("review mark head projection");
-    assert!(review_mark_heads.is_empty());
     covered += 1;
 
     let _resolutions = stack_recorded_resolution::table

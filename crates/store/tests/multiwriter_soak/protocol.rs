@@ -21,6 +21,10 @@ pub fn ack_path(directory: &Path, id: u32) -> PathBuf {
     directory.join(format!("ack-{id}.bin"))
 }
 
+pub fn pause_path(directory: &Path, id: u32) -> PathBuf {
+    directory.join(format!("pause-{id}"))
+}
+
 pub fn stats_path(directory: &Path, id: u32) -> PathBuf {
     directory.join(format!("stats-{id}.bin"))
 }

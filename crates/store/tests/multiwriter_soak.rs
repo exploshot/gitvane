@@ -15,7 +15,8 @@ use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 mod protocol;
 use protocol::{
     BLIND_TABLE, COUNTER_TABLE, MAX_WORKER_ID, SAMPLE_FIELD_BYTES, SHARED_COUNTER_KEY, STOP_FILE,
-    ack_path, blind_value, database_path, open_multi_writer, stats_path, worker_counter_key,
+    ack_path, blind_value, database_path, open_multi_writer, pause_path, stats_path,
+    worker_counter_key,
 };
 
 const WORKER_BINARY: &str = env!("CARGO_BIN_EXE_multiwriter_soak_worker");
@@ -124,8 +125,8 @@ fn signal(worker: &Worker, signal: Signal) {
     kill_process(pid, signal).unwrap();
 }
 
-fn stop_and_confirm(worker: &Worker) {
-    signal(worker, Signal::STOP);
+fn stop_between_commits(directory: &Path, worker: &Worker) {
+    fs::write(pause_path(directory, worker.id), b"").unwrap();
     let pid = Pid::from_raw(i32::try_from(worker.child.id()).unwrap()).unwrap();
     let (_, status) = waitpid(Some(pid), WaitOptions::UNTRACED).unwrap().unwrap();
     assert!(status.stopped(), "worker {} did not stop: {status:?}", worker.id);
@@ -280,7 +281,7 @@ fn chaos_phase() {
             all_ids.push(id);
             workers.push(spawn_worker(directory.path(), id, batch_for(id), UNBOUNDED_QUOTA));
         } else {
-            stop_and_confirm(&workers[victim]);
+            stop_between_commits(directory.path(), &workers[victim]);
             stops += 1;
             let stopped_at = shared_counter(&database);
             std::thread::sleep(STOP_HOLD);

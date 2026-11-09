@@ -6,12 +6,13 @@ use std::process::ExitCode;
 use std::time::Instant;
 
 use redb::{Database, ReadableDatabase, ReadableTable, Table};
+use rustix::process::{Signal, getpid, kill_process};
 use shared_errors::Error;
 
 mod protocol;
 use protocol::{
     BLIND_TABLE, COUNTER_TABLE, SHARED_COUNTER_KEY, STOP_FILE, ack_path, blind_value,
-    database_path, open_multi_writer, stats_path, worker_counter_key,
+    database_path, open_multi_writer, pause_path, stats_path, worker_counter_key,
 };
 
 const SOAK_SUBJECT: &str = "multiwriter_soak";
@@ -101,6 +102,15 @@ fn nanoseconds(duration: std::time::Duration) -> Result<u64, Error> {
     u64::try_from(duration.as_nanos()).map_err(|error| failure("duration", error))
 }
 
+fn pause_between_commits(arguments: &Arguments) -> Result<(), Error> {
+    let path = pause_path(&arguments.directory, arguments.id);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|error| failure("pause_clear", error))?;
+        kill_process(getpid(), Signal::STOP).map_err(|error| failure("pause", error))?;
+    }
+    Ok(())
+}
+
 fn run(arguments: &Arguments) -> Result<(), Error> {
     let database = open_multi_writer(&database_path(&arguments.directory))
         .map_err(|error| failure("open", error))?;
@@ -111,6 +121,7 @@ fn run(arguments: &Arguments) -> Result<(), Error> {
     let mut observed = 0u64;
     let mut committed = 0u64;
     while committed < arguments.quota && !stop.exists() {
+        pause_between_commits(arguments)?;
         observed = observe_shared_counter(&database, observed)?;
         let started = Instant::now();
         let transaction = database.begin_write().map_err(|error| failure("begin_write", error))?;

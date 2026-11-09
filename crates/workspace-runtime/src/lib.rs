@@ -37,6 +37,7 @@ pub mod flow_live;
 pub mod flow_remote;
 pub mod flow_service;
 pub mod flows;
+pub mod grant_restoration;
 pub mod graph_cache;
 pub mod graph_layout;
 pub mod guest_layers;

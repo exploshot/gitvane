@@ -23,6 +23,7 @@ pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
 pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
+pub const ATTENTION_CLEAR_SELECTOR: &str = "attention-clear";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
 pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
@@ -174,6 +175,12 @@ pub fn summary_tab_id(filter: ViewFilter) -> SharedString {
 pub const PR_CARD_SELECTOR: &str = "pull-request-card";
 pub const PR_SYNC_ACTION_ID: &str = "pull-request-sync";
 pub const PR_SYNC_ACTION_SELECTOR: &str = "pull-request-sync";
+const CONSENT_DETAIL_PREFIX: &str = "consent-detail-";
+
+pub fn consent_detail_selector(label: &str) -> String {
+    format!("{CONSENT_DETAIL_PREFIX}{label}")
+}
+
 pub const CONSENT_DIALOG_SELECTOR: &str = "consent-dialog";
 pub const CONSENT_APPROVE_ID: &str = "consent-approve";
 pub const CONSENT_APPROVE_SELECTOR: &str = "consent-approve";

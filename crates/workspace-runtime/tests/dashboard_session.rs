@@ -1,14 +1,22 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use diesel::{Connection, RunQueryDsl, SqliteConnection};
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::dashboard_session::{
+    DashboardSession, GRANT_RESTORE_TIMEOUT, GrantRestorer, UnsupportedRemoteReopener,
+};
+use workspace_runtime::operational_repository::restore_repository_grant_with_store;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
 const OPENED_ROWS: usize = 1;
+const HUNG_RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
+const RESTORE_REPOSITORIES: usize = 2;
+const FAILING_REPOSITORY: &str = "repository-0";
+const INJECTED_RESTORE_FAILURE: &str = "injected restore failure";
 const REFUSE_RECENT_WRITES: &str = "CREATE TRIGGER refuse_recent_writes BEFORE INSERT ON recent_repository BEGIN SELECT RAISE(ABORT, 'recent writes refused'); END";
 const ALLOW_RECENT_WRITES: &str = "DROP TRIGGER refuse_recent_writes";
 const FUTURE_OPENED_AT_MILLIS: i64 = 4_102_444_800_000;
@@ -307,4 +315,161 @@ async fn concurrent_removals_both_take_effect() {
             .map(|entry| entry.path)
             .collect();
     assert_eq!(remaining, vec![opened[2].clone()]);
+}
+
+async fn open_for_restoration(root: &std::path::Path, count: usize) -> usize {
+    let opener = session_over(root);
+    for index in 0..count {
+        let repository = root.join(format!("repository-{index}"));
+        git2::Repository::init(&repository).expect("repository");
+        opener.open_repository(repository).await.expect("open");
+    }
+    drop(opener);
+    let store = store::open_app_sql_store(root).expect("store");
+    let granted = gui_grants(&store).len();
+    assert_eq!(granted, count);
+    granted
+}
+
+fn restoring_session(
+    root: &std::path::Path,
+    restorer: GrantRestorer,
+    timeout: Duration,
+) -> Arc<DashboardSession> {
+    Arc::new(
+        DashboardSession::open_with_restorer(
+            Arc::new(store::open_app_sql_store(root).expect("store")),
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+            Arc::new(|| {
+                Ok(workspace_runtime::recent_repositories::RemoteSessions::process_without_sessions())
+            }),
+            restorer,
+            timeout,
+        )
+        .expect("session"),
+    )
+}
+
+async fn rows_present_and_idle(session: &DashboardSession, rows: usize) -> DashboardSnapshot {
+    let mut receiver = session.service().subscribe();
+    session.service().activate().await;
+    let wait = receiver.wait_for(|snapshot| snapshot.rows.len() == rows && !snapshot.refreshing);
+    let idle = tokio::time::timeout(SETTLE_TIMEOUT, wait)
+        .await
+        .expect("dashboard idles")
+        .expect("snapshot channel open");
+    idle.clone()
+}
+
+fn state_of<'a>(
+    snapshot: &'a DashboardSnapshot,
+    repository: &str,
+) -> &'a workspace_runtime::dashboard::RowState {
+    let matching: Vec<_> =
+        snapshot.rows.iter().filter(|row| row.path().ends_with(repository)).collect();
+    assert_eq!(matching.len(), 1);
+    &matching[0].state
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn granted_recent_is_pending_while_its_restoration_is_blocked() {
+    let root = tempfile::tempdir().expect("root");
+    let granted = open_for_restoration(root.path(), OPENED_ROWS).await;
+    assert!(granted > 0);
+
+    let (release, gate) = mpsc::channel::<()>();
+    let (entered, started) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let entered = Mutex::new(entered);
+    let restored = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&restored);
+    let session = restoring_session(
+        root.path(),
+        Arc::new(move |store, scope, identity, canonical| {
+            entered.lock().expect("entered").send(()).expect("started");
+            gate.lock().expect("gate").recv().expect("release");
+            counted.fetch_add(1, Ordering::SeqCst);
+            restore_repository_grant_with_store(store, scope, identity, canonical)
+        }),
+        GRANT_RESTORE_TIMEOUT,
+    );
+
+    let background = Arc::clone(&session);
+    let restoring = tokio::spawn(async move { background.restore_grants().await });
+    tokio::task::spawn_blocking(move || started.recv().expect("restorer entered"))
+        .await
+        .expect("join");
+    let interim = rows_present_and_idle(&session, granted).await;
+
+    assert!(interim.rows.iter().all(|row| row.state.phase() == RowPhase::Loading));
+    assert_eq!(restored.load(Ordering::SeqCst), 0);
+    assert!(!restoring.is_finished());
+
+    release.send(()).expect("release");
+    restoring.await.expect("join");
+    let after = settled_rows(&session, granted).await;
+    assert_eq!(restored.load(Ordering::SeqCst), granted);
+    assert!(after.rows.iter().all(|row| row.state.phase() == RowPhase::Ready));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_failed_restoration_is_typed_and_the_others_still_restore() {
+    let root = tempfile::tempdir().expect("root");
+    let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
+    let session = restoring_session(
+        root.path(),
+        Arc::new(|store, scope, identity, canonical| {
+            if canonical.ends_with(FAILING_REPOSITORY) {
+                return Err(Error::Validation { reason: INJECTED_RESTORE_FAILURE.to_owned() });
+            }
+            restore_repository_grant_with_store(store, scope, identity, canonical)
+        }),
+        GRANT_RESTORE_TIMEOUT,
+    );
+
+    session.restore_grants().await;
+    let snapshot = settled_rows(&session, granted).await;
+
+    match state_of(&snapshot, FAILING_REPOSITORY).unavailable_reason() {
+        Some(UnavailableReason::RestoreFailed(failure)) => {
+            assert!(failure.detail.contains(INJECTED_RESTORE_FAILURE));
+        }
+        other => panic!("expected a typed restore failure, got {other:?}"),
+    }
+    assert_eq!(
+        snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
+        granted - 1
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hung_restoration_times_out_without_blocking_the_other_entries() {
+    let root = tempfile::tempdir().expect("root");
+    let granted = open_for_restoration(root.path(), RESTORE_REPOSITORIES).await;
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let session = restoring_session(
+        root.path(),
+        Arc::new(move |store, scope, identity, canonical| {
+            if canonical.ends_with(FAILING_REPOSITORY) {
+                gate.lock().expect("gate").recv().expect("release");
+            }
+            restore_repository_grant_with_store(store, scope, identity, canonical)
+        }),
+        HUNG_RESTORE_TIMEOUT,
+    );
+
+    session.restore_grants().await;
+    let snapshot = settled_rows(&session, granted).await;
+    release.send(()).expect("release");
+
+    assert!(matches!(
+        state_of(&snapshot, FAILING_REPOSITORY).unavailable_reason(),
+        Some(UnavailableReason::RestoreTimedOut)
+    ));
+    assert_eq!(
+        snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
+        granted - 1
+    );
 }

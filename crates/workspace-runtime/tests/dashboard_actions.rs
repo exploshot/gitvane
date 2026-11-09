@@ -52,7 +52,9 @@ fn next_reason(reason: Option<&UnavailableReason>) -> Option<UnavailableReason> 
             Some(UnavailableReason::RemoteHostUnreachable)
         }
         Some(UnavailableReason::RemoteHostUnreachable) => Some(UnavailableReason::AccessNeeded),
-        Some(UnavailableReason::AccessNeeded) => {
+        Some(UnavailableReason::AccessNeeded) => Some(UnavailableReason::RestoreFailed(failure())),
+        Some(UnavailableReason::RestoreFailed(_)) => Some(UnavailableReason::RestoreTimedOut),
+        Some(UnavailableReason::RestoreTimedOut) => {
             Some(UnavailableReason::AccessUnavailable(AccessFailure::GrantsUnreadable))
         }
         Some(UnavailableReason::AccessUnavailable(AccessFailure::GrantsUnreadable)) => {

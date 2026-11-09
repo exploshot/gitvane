@@ -52,6 +52,10 @@ impl PullRequestRuntime {
         }
     }
 
+    pub fn emitter(&self) -> FactRefreshEmitter {
+        Arc::clone(&self.emitter)
+    }
+
     pub fn refreshes(&self) -> Arc<Mutex<UnboundedReceiver<PrFactRefreshEvent>>> {
         Arc::clone(&self.refreshes)
     }

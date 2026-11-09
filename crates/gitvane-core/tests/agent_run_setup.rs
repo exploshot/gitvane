@@ -357,7 +357,7 @@ async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh
     assert_eq!(stored["tokens"]["refresh_token"], "rotated-refresh");
     assert_eq!(success.requests.lock().expect("requests").len(), 1);
 
-    assert_ne!(std::fs::read(&path).expect("base credential"), credential);
+    assert_eq!(std::fs::read(&path).expect("base credential"), credential);
     std::fs::write(&path, &credential).expect("restore expired credential");
     let failed = Arc::new(SelectionRefreshTransport {
         status: StatusCode::UNAUTHORIZED,
@@ -371,6 +371,13 @@ async fn selected_cli_profile_refreshes_expired_token_and_refuses_failed_refresh
         Err(Error::AgentRun { reason: AgentRunError::SubscriptionRefreshFailed })
     ));
     assert_eq!(std::fs::read(&path).expect("stored credential"), credential);
+    let effective = read_selected_cli_credential(
+        AccountToolKind::Codex,
+        &model_provider_profile_root(directory.path()),
+        &selected_path,
+    )
+    .expect("effective credential");
+    assert_eq!(effective, credential);
     assert_eq!(failed.requests.lock().expect("requests").len(), 1);
 }
 

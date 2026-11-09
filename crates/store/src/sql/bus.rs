@@ -5,16 +5,18 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::agent_records::{
-    StoredAgentRun, StoredBusClockState, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+    StoredAgentRun, StoredAgentRunInboxWake, StoredBusClockState, StoredBusDeliveryRow,
+    StoredBusGrant, StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal,
+    StoredBusRetentionCursor, StoredBusThread,
 };
 use crate::durable_engine::DurableEngine;
 use crate::engine::{
-    AGENT_RUNS, BUS_CLOCK_STATE, BUS_DELIVERIES, BUS_DELIVERIES_BY_LEASE_EXPIRY,
-    BUS_DELIVERIES_BY_MESSAGE, BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_MAILBOXES,
-    BUS_MESSAGES, BUS_MESSAGES_BY_ID, BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT,
-    BUS_MESSAGES_BY_SENT_AT, BUS_PRINCIPALS, BUS_PRINCIPALS_BY_RUN, BUS_RETENTION_CURSOR,
-    BUS_THREADS, Keyspace, Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_INBOX_WAKES, AGENT_RUNS, AGENT_RUNS_BY_GROUP, AGENT_RUNS_BY_SESSION, BUS_CLOCK_STATE,
+    BUS_DELIVERIES, BUS_DELIVERIES_BY_LEASE_EXPIRY, BUS_DELIVERIES_BY_MESSAGE,
+    BUS_DELIVERIES_BY_RECIPIENT_STATE, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_MESSAGES_BY_ID,
+    BUS_MESSAGES_BY_IDEMPOTENCY, BUS_MESSAGES_BY_PARENT, BUS_MESSAGES_BY_SENT_AT, BUS_PRINCIPALS,
+    BUS_PRINCIPALS_BY_RUN, BUS_RETENTION_CURSOR, BUS_THREADS, Keyspace, Record, RecordKey,
+    RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
@@ -1012,16 +1014,56 @@ fn refused_delivery(mut row: StoredBusDeliveryRow) -> StoredBusDeliveryRow {
     row
 }
 
-pub(crate) fn sync_session_principal(
+fn stage_run(snapshot: &Snapshot, writes: &mut WriteSet, run: &StoredAgentRun) -> Result<()> {
+    let key = run_key(&run.run_id);
+    let previous = snapshot.get(&AGENT_RUNS, &key)?;
+    let previous_session =
+        previous.as_ref().and_then(|record| record.value.resume_session_id.clone());
+    let version = previous.map_or(RecordVersion::ABSENT, |record| record.version);
+    writes.put_if(&AGENT_RUNS, &key, version, run)?;
+    writes.put(
+        &AGENT_RUNS_BY_GROUP,
+        &RecordKey::new().text(&run.run_group_id).text(&run.run_id),
+        &(),
+    )?;
+    if previous_session != run.resume_session_id {
+        if let Some(session) = &previous_session {
+            writes.delete(
+                &AGENT_RUNS_BY_SESSION,
+                &RecordKey::new().text(session).text(&run.run_id),
+            )?;
+        }
+        if let Some(session) = &run.resume_session_id {
+            writes.put(
+                &AGENT_RUNS_BY_SESSION,
+                &RecordKey::new().text(session).text(&run.run_id),
+                &(),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn mirror_agent_run(durable: &DurableEngine, run: &StoredAgentRun) -> Result<()> {
+    durable.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        stage_run(snapshot, &mut writes, run)?;
+        Ok((writes, ()))
+    })
+}
+
+pub(crate) fn sync_agent_run(
     durable: &DurableEngine,
-    run_id: &str,
+    run: &StoredAgentRun,
     previous_session: Option<&str>,
-    next_session: Option<&str>,
-    terminal: bool,
-    now_ms: i64,
 ) -> Result<()> {
+    let run_id = run.run_id.as_str();
+    let next_session = run.resume_session_id.as_deref();
+    let terminal = is_terminal_run(run);
+    let now_ms = run.updated_at_ms;
     durable.commit_optimistic(|snapshot| {
         let mut tx = Tx::new(snapshot);
+        stage_run(snapshot, &mut tx.writes, run)?;
         let mut entries: BTreeMap<String, PrincipalEntry> = run_principals(snapshot, run_id)?
             .into_iter()
             .map(|record| {
@@ -1056,14 +1098,12 @@ pub(crate) fn sync_session_principal(
         }
         if previous_session != next_session {
             retire_run_principals(&mut entries, AGENT_SESSION_KIND, now_ms);
-            if let Some(session_id) = next_session
-                && let Some(run) = get_run(snapshot, run_id)?
-            {
+            if let Some(session_id) = next_session {
                 let principal_id = format!("{SESSION_PRINCIPAL_PREFIX}{}", new_id()?);
                 let mut principal = new_principal(&principal_id, AGENT_SESSION_KIND, now_ms);
                 principal.run_id = Some(run_id.to_owned());
                 principal.session_id = Some(session_id.to_owned());
-                principal.repository_id = Some(run.repository_id);
+                principal.repository_id = Some(run.repository_id.clone());
                 mailboxes.push(accepting_mailbox(&principal_id, now_ms));
                 entries.insert(
                     principal_id,
@@ -1097,6 +1137,46 @@ pub(crate) fn sync_session_principal(
         }
         Ok((tx.finish()?, ()))
     })
+}
+
+fn run_inbox_key(run_id: &str, delivery_id: &str) -> RecordKey {
+    RecordKey::new().text(run_id).text(delivery_id)
+}
+
+pub(crate) fn record_run_inbox_wake(
+    durable: &DurableEngine,
+    wake: StoredAgentRunInboxWake,
+) -> Result<()> {
+    durable.put(&AGENT_RUN_INBOX_WAKES, &run_inbox_key(&wake.run_id, &wake.delivery_id), &wake)
+}
+
+pub(crate) fn pending_run_inbox_wake(
+    durable: &DurableEngine,
+    run_id: &str,
+    revision: i64,
+) -> Result<Option<String>> {
+    let snapshot = durable.snapshot()?;
+    let Some(run) = get_run(&snapshot, run_id)? else { return Ok(None) };
+    let mut pending: Vec<(i64, String)> = Vec::new();
+    for record in run_principals(&snapshot, run_id)? {
+        let principal = record.value;
+        if principal.retired_at_ms.is_some() || !belongs_to_run(&principal, &run) {
+            continue;
+        }
+        for delivery in deliveries_in_state(&snapshot, &principal.id, STATE_PENDING)? {
+            pending.push((delivery.value.message_seq, delivery.value.id));
+        }
+    }
+    pending.sort_by(|left, right| right.0.cmp(&left.0));
+    for (_, delivery_id) in pending {
+        let wake = snapshot
+            .get(&AGENT_RUN_INBOX_WAKES, &run_inbox_key(run_id, &delivery_id))?
+            .map(|record| record.value.wake_revision);
+        if wake.is_none_or(|wake_revision| wake_revision == revision) {
+            return Ok(Some(delivery_id));
+        }
+    }
+    Ok(None)
 }
 
 fn retire_run_principals(entries: &mut BTreeMap<String, PrincipalEntry>, kind: &str, now_ms: i64) {

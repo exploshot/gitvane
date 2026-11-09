@@ -12,11 +12,14 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::MicroVmState;
 
-use crate::sql::bus::sync_session_principal;
+use crate::agent_records::{StoredAgentRun, StoredAgentRunInboxWake};
+use crate::sql::bus::{
+    mirror_agent_run, pending_run_inbox_wake, record_run_inbox_wake, sync_agent_run,
+};
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
-    agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
-    agent_runs, bus_deliveries, bus_principals, microvm_sessions,
+    agent_run_process_identity, agent_run_steps, agent_run_unread_output, agent_runs,
+    microvm_sessions,
 };
 use crate::sql::tables::AGENT_RUNS_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -53,9 +56,6 @@ struct TransitionOutputPolicy {
     requeue_output: bool,
     admission_capacity: Option<usize>,
 }
-const AGENT_RUN_PRINCIPAL: &str = "agent_run";
-const AGENT_SESSION_PRINCIPAL: &str = "agent_session";
-const PENDING_BUS_DELIVERY: &str = "pending";
 const IDLE_RUN_STATE: &str = "idle";
 const QUEUED_RUN_STATE: &str = "queued";
 const NEXT_INBOX_REVISION: i64 = 1;
@@ -298,6 +298,40 @@ fn validate_record(record: &AgentRunRecord) -> Result<()> {
         return Err(invalid_request());
     }
     Ok(())
+}
+
+fn stored_run(record: &AgentRunRecord) -> Result<StoredAgentRun> {
+    let row = DbAgentRun::from_record(record)?;
+    Ok(StoredAgentRun {
+        run_id: row.run_id,
+        run_group_id: row.run_group_id,
+        repository_id: row.repository_id,
+        worktree_id: row.worktree_id,
+        worktree_path: row.worktree_path,
+        worktree_admin_identity: row.worktree_admin_identity,
+        kind: row.kind,
+        task_ref: row.task_ref,
+        state: row.state,
+        required_isolation: row.required_isolation,
+        actual_isolation: row.actual_isolation,
+        attempt: row.attempt,
+        revision: row.revision,
+        lease_id: row.lease_id,
+        lease_fence: row.lease_fence,
+        owner_instance_id: row.owner_instance_id,
+        disposition: row.disposition,
+        failure_code: row.failure_code,
+        created_at_ms: row.created_at_ms,
+        updated_at_ms: row.updated_at_ms,
+        ended_at_ms: row.ended_at_ms,
+        input_json: row.input_json,
+        source_worktree_path: row.source_worktree_path,
+        waiting_reset_at_ms: row.waiting_reset_at_ms,
+        resume_session_id: row.resume_session_id,
+        display_name: row.display_name,
+        provider: row.provider,
+        ticket_ref: row.ticket_ref,
+    })
 }
 
 impl DbAgentRun {
@@ -1522,45 +1556,7 @@ impl SqlStore {
         run_id: AgentRunId,
         revision: u64,
     ) -> Result<Option<String>> {
-        let revision = positive_i64(revision)?;
-        let run_id = run_id.to_hex();
-        self.write(payload_bytes_of(&(&revision, &run_id))?, move |connection| {
-            bus_deliveries::table
-                .inner_join(
-                    bus_principals::table.on(bus_principals::id.eq(bus_deliveries::recipient_id)),
-                )
-                .inner_join(
-                    agent_runs::table.on(bus_principals::run_id.eq(agent_runs::run_id.nullable())),
-                )
-                .left_join(
-                    agent_run_inbox_wakes::table.on(agent_run_inbox_wakes::run_id
-                        .eq(&run_id)
-                        .and(agent_run_inbox_wakes::delivery_id.eq(bus_deliveries::id))),
-                )
-                .filter(bus_principals::run_id.eq(&run_id))
-                .filter(bus_principals::retired_at_ms.is_null())
-                .filter(
-                    bus_principals::kind
-                        .eq(AGENT_RUN_PRINCIPAL)
-                        .and(bus_principals::id.eq(agent_runs::run_id))
-                        .or(bus_principals::kind
-                            .eq(AGENT_SESSION_PRINCIPAL)
-                            .and(bus_principals::session_id.eq(agent_runs::resume_session_id))),
-                )
-                .filter(bus_deliveries::state.eq(PENDING_BUS_DELIVERY))
-                .filter(
-                    agent_run_inbox_wakes::delivery_id
-                        .is_null()
-                        .or(agent_run_inbox_wakes::wake_revision.eq(revision)),
-                )
-                .order(bus_deliveries::message_seq.desc())
-                .select(bus_deliveries::id)
-                .first::<String>(connection)
-                .optional()
-                .map_err(run_backend_error)
-        })
-        .await
-        .map_err(typed_store_error)
+        pending_run_inbox_wake(self.durable(), &run_id.to_hex(), positive_i64(revision)?)
     }
 
     pub async fn record_agent_run_inbox_wake(
@@ -1569,23 +1565,14 @@ impl SqlStore {
         delivery_id: String,
         revision: u64,
     ) -> Result<()> {
-        let revision = positive_i64(revision)?;
-        self.write(payload_bytes_of(&(&delivery_id, &revision, &run_id))?, move |connection| {
-            diesel::insert_into(agent_run_inbox_wakes::table)
-                .values((
-                    agent_run_inbox_wakes::run_id.eq(run_id.to_hex()),
-                    agent_run_inbox_wakes::delivery_id.eq(delivery_id),
-                    agent_run_inbox_wakes::wake_revision.eq(revision),
-                ))
-                .on_conflict((agent_run_inbox_wakes::run_id, agent_run_inbox_wakes::delivery_id))
-                .do_update()
-                .set(agent_run_inbox_wakes::wake_revision.eq(revision))
-                .execute(connection)
-                .map(|_| ())
-                .map_err(run_backend_error)
-        })
-        .await
-        .map_err(typed_store_error)
+        record_run_inbox_wake(
+            self.durable(),
+            StoredAgentRunInboxWake {
+                run_id: run_id.to_hex(),
+                delivery_id,
+                wake_revision: positive_i64(revision)?,
+            },
+        )
     }
 
     pub async fn agent_run_has_active_inbox_wake(&self, run_id: AgentRunId) -> Result<bool> {
@@ -1666,21 +1653,20 @@ impl SqlStore {
     }
 
     pub async fn insert_agent_run(&self, record: AgentRunRecord) -> Result<()> {
+        let stored = stored_run(&record)?;
         self.write(payload_bytes_of(&record)?, move |connection| {
             AgentRunRepository::insert(connection, &record)
         })
         .await
-        .map_err(typed_store_error)
+        .map_err(typed_store_error)?;
+        mirror_agent_run(self.durable(), &stored)
     }
 
     fn sync_bus_session(&self, current: &AgentRunRecord, next: &AgentRunRecord) -> Result<()> {
-        sync_session_principal(
+        sync_agent_run(
             self.durable(),
-            &next.run.run_id.to_hex(),
+            &stored_run(next)?,
             current.resume_session_id.as_ref().map(CliSessionId::as_str),
-            next.resume_session_id.as_ref().map(CliSessionId::as_str),
-            matches!(next.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled),
-            next.run.updated_at_ms,
         )
     }
 

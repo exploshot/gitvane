@@ -499,7 +499,7 @@ pub const REGISTERED_INDEXES: &[IndexSpec] = &[
 ];
 
 pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
-    let mut keyspaces = vec![
+    let keyspaces = vec![
         COMMIT_COUNTER.descriptor(),
         FORMAT_VERSION.descriptor(),
         LEASE_LEDGER.descriptor(),
@@ -624,12 +624,16 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         DURABLE_ACCOUNT_REGISTRY.descriptor(),
     ];
     #[cfg(feature = "test-support")]
-    keyspaces.extend([
-        PROBE_SYNCED.descriptor(),
-        PROBE_RELAXED.descriptor(),
-        PROBE_INDEXED_SOURCE.descriptor(),
-        PROBE_INDEX.descriptor(),
-    ]);
+    let keyspaces = {
+        let mut keyspaces = keyspaces;
+        keyspaces.extend([
+            PROBE_SYNCED.descriptor(),
+            PROBE_RELAXED.descriptor(),
+            PROBE_INDEXED_SOURCE.descriptor(),
+            PROBE_INDEX.descriptor(),
+        ]);
+        keyspaces
+    };
     keyspaces
 }
 

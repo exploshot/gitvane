@@ -267,7 +267,7 @@ pub(crate) fn run_record(stored: StoredAgentRun) -> Result<AgentRunRecord> {
         display_name: stored.display_name,
         provider: stored.provider,
         ticket_ref: stored.ticket_ref,
-        worktree_id: self
+        worktree_id: stored
             .worktree_id
             .map(WorktreeId::try_from)
             .transpose()
@@ -287,14 +287,14 @@ pub(crate) fn run_record(stored: StoredAgentRun) -> Result<AgentRunRecord> {
     };
     let record = AgentRunRecord {
         run,
-        resume_session_id: self
+        resume_session_id: stored
             .resume_session_id
             .map(CliSessionId::new)
             .transpose()
             .map_err(|_| persistence())?,
         source_worktree_path: stored.source_worktree_path,
         task_ref: stored.task_ref,
-        input: self
+        input: stored
             .input_json
             .map(|json| serde_json::from_str(&json).map_err(|_| persistence()))
             .transpose()?,

@@ -22,15 +22,18 @@ use shared_types::microvm::{EgressDenyReason, EgressHost, MicroVmState};
 use shared_types::user_guest_layer::UserLayerAttachment;
 
 use crate::agent_records::{
-    StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredModelPoolBinding,
+    StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredMicroVmSession,
+    StoredModelPoolBinding,
 };
+use crate::durable_engine::DurableEngine;
 use crate::engine::{
     AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED, AGENT_EGRESS_ALLOWED_OVERFLOW,
     AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_PROCESS_IDENTITY,
     AGENT_RUN_PROVENANCE, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT,
-    AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, DurableEngine,
-    MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE, Record,
-    RecordKey, RecordVersion, Snapshot, WriteSet,
+    AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, Keyspace,
+    MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE,
+    MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES, Record, RecordKey, RecordVersion, Snapshot,
+    WriteSet,
 };
 use crate::secure_fs::{create_private_directory, create_private_staging_file};
 use crate::sql::agent_runs::{
@@ -370,7 +373,7 @@ fn run_detail(
     if allowed_rows.len() > AGENT_EGRESS_ALLOWED_PER_RUN_MAX as usize {
         return Err(unavailable());
     }
-    let mut newest_session = None;
+    let mut newest_session: Option<StoredMicroVmSession> = None;
     for (_, entry) in snapshot.scan_prefix(&MICROVM_SESSIONS_BY_RUN, &run_key(&hex))? {
         let session =
             snapshot.get(&MICROVM_SESSIONS, &run_key(&entry.value))?.ok_or_else(unavailable)?.value;

@@ -12,6 +12,7 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::MicroVmState;
 
+use crate::sql::bus::sync_session_principal;
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
@@ -1672,6 +1673,17 @@ impl SqlStore {
         .map_err(typed_store_error)
     }
 
+    fn sync_bus_session(&self, current: &AgentRunRecord, next: &AgentRunRecord) -> Result<()> {
+        sync_session_principal(
+            self.durable(),
+            &next.run.run_id.to_hex(),
+            current.resume_session_id.as_ref().map(CliSessionId::as_str),
+            next.resume_session_id.as_ref().map(CliSessionId::as_str),
+            matches!(next.run.state, RunState::Completed | RunState::Failed | RunState::Cancelled),
+            next.run.updated_at_ms,
+        )
+    }
+
     pub async fn get_agent_run(&self, run_id: AgentRunId) -> Result<AgentRunRecord> {
         self.read(move |connection| AgentRunRepository::get(connection, run_id))
             .await
@@ -1685,16 +1697,17 @@ impl SqlStore {
         next: AgentRunRecord,
         step: AgentRunStep,
     ) -> Result<AgentRun> {
-        let (run, retired) = self
+        let (run, retired, current, next) = self
             .write(payload_bytes_of(&(&next, &revision, &run_id, &step))?, move |connection| {
                 let current = AgentRunRepository::get(connection, run_id)?;
                 let retired = retires_bus_recipients(&current, &next);
                 let run =
                     AgentRunRepository::transition(connection, run_id, revision, &next, &step)?;
-                Ok((run, retired))
+                Ok((run, retired, current, next))
             })
             .await
             .map_err(typed_store_error)?;
+        self.sync_bus_session(&current, &next)?;
         if retired {
             self.notify_bus_receipt_changes()?;
         }
@@ -1710,22 +1723,27 @@ impl SqlStore {
         capacity: usize,
         output_capacity: usize,
     ) -> Result<AgentRun> {
-        self.write(
-            payload_bytes_of(&(&capacity, &next, &output_capacity, &revision, &run_id, &step))?,
-            move |connection| {
-                AgentRunRepository::transition_admitting(
-                    connection,
-                    run_id,
-                    revision,
-                    &next,
-                    &step,
-                    capacity,
-                    output_capacity,
-                )
-            },
-        )
-        .await
-        .map_err(typed_store_error)
+        let (run, current, next) = self
+            .write(
+                payload_bytes_of(&(&capacity, &next, &output_capacity, &revision, &run_id, &step))?,
+                move |connection| {
+                    let current = AgentRunRepository::get(connection, run_id)?;
+                    let run = AgentRunRepository::transition_admitting(
+                        connection,
+                        run_id,
+                        revision,
+                        &next,
+                        &step,
+                        capacity,
+                        output_capacity,
+                    )?;
+                    Ok((run, current, next))
+                },
+            )
+            .await
+            .map_err(typed_store_error)?;
+        self.sync_bus_session(&current, &next)?;
+        Ok(run)
     }
 
     pub async fn transition_agent_run_requeueing_output(
@@ -1736,7 +1754,7 @@ impl SqlStore {
         step: AgentRunStep,
         retain_unread: bool,
     ) -> Result<AgentRun> {
-        let (run, retired) = self
+        let (run, retired, current, next) = self
             .write(
                 payload_bytes_of(&(&next, &retain_unread, &revision, &run_id, &step))?,
                 move |connection| {
@@ -1750,11 +1768,12 @@ impl SqlStore {
                         &step,
                         retain_unread,
                     )?;
-                    Ok((run, retired))
+                    Ok((run, retired, current, next))
                 },
             )
             .await
             .map_err(typed_store_error)?;
+        self.sync_bus_session(&current, &next)?;
         if retired {
             self.notify_bus_receipt_changes()?;
         }

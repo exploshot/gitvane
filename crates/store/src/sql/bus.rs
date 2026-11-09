@@ -19,27 +19,11 @@ use crate::engine::{
 use crate::sql::error::sql_failure;
 use crate::sql::tables::SQL_DATABASE_SUBJECT;
 
-const SEND_OPERATION: &str = "store_insert_bus_outbox";
 const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
-const ACK_OPERATION: &str = "store_ack_bus_delivery";
-const RELEASE_OPERATION: &str = "store_release_bus_delivery";
-const EXPIRE_OPERATION: &str = "store_expire_bus_leases";
-const CONTEXT_OPERATION: &str = "store_bus_send_context";
 const PAGE_OPERATION: &str = "store_bus_page";
-const PENDING_OPERATION: &str = "store_bus_pending_delivery_sequences";
-const RECEIPT_STATE_OPERATION: &str = "store_bus_gui_receipt_states";
-const RELEASE_HELD_OPERATION: &str = "store_release_held_bus_delivery";
 const RETENTION_OPERATION: &str = "store_sweep_bus_retention";
-const MAILBOX_OPERATION: &str = "store_set_bus_mailbox_mode";
-const GRANT_OPERATION: &str = "store_grant_bus_thread";
-const BIND_RUN_OPERATION: &str = "store_bind_bus_run";
 const SESSION_OPERATION: &str = "store_sync_bus_session";
-const BODY_SIZE_OPERATION: &str = "store_bus_delivery_body_size";
-const GUI_PRINCIPAL_OPERATION: &str = "store_gui_bus_principal";
-const REVIEW_BRIDGE_OPERATION: &str = "store_review_bus_bridge";
 const READ_OPERATION: &str = "store_read_bus_delivery";
-const RUN_INBOX_OPERATION: &str = "store_run_bus_inbox";
-const GUI_ACK_OPERATION: &str = "store_ack_gui_bus_delivery";
 const GUI_PRINCIPAL_ID: &str = "gui-human";
 const HUMAN_KIND: &str = "human";
 const REVIEW_THREAD_KIND: &str = "review_thread";
@@ -823,7 +807,7 @@ fn clock_transaction<T>(
     now_ms: i64,
     mut action: impl FnMut(&mut Tx<'_>) -> Result<T>,
 ) -> Result<T> {
-    let outcome = durable.commit_optimistic(|snapshot| {
+    durable.commit_optimistic(|snapshot| {
         let mut tx = Tx::new(snapshot);
         tx.advance_clock(now_ms)?;
         let advanced = tx.clock.clone();

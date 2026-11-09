@@ -789,7 +789,7 @@ async fn provider_head_delivery_keeps_stack_blocked_until_observed_provider_merg
             host: store::ProviderHost::parse("github.com").expect("host"),
             origin: "https://github.com:443".to_owned(),
             remote_account_id: "account-1".to_owned(),
-            credential_reference: store::CredentialReference::parse("credential-1")
+            credential_reference: store::CredentialReference::parse("keychain:credential-1")
                 .expect("credential"),
             login: None,
         })

@@ -446,6 +446,9 @@ pub enum Error {
     #[error("git operation '{operation}' exceeded its {timeout_milliseconds} ms deadline")]
     GitSubprocessTimeout { operation: &'static str, timeout_milliseconds: u64 },
 
+    #[error("operation '{operation}' exceeded its {budget:?} budget")]
+    OperationTimedOut { operation: &'static str, budget: std::time::Duration },
+
     #[error("git operation '{operation}' exceeded its {limit}-byte output limit")]
     OutputLimitExceeded { operation: &'static str, limit: usize },
 

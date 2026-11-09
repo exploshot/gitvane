@@ -11,6 +11,8 @@ pub const REFRESH_ACTION_SELECTOR: &str = "refresh-repositories";
 pub const OPEN_REPOSITORY_ACTION_ID: &str = "open-repository";
 pub const OPEN_REPOSITORY_ACTION_SELECTOR: &str = "open-repository";
 pub const TOAST_ACTION_ID: &str = "toast-action";
+pub const MESSAGE_ACTION_ID: &str = "message-action";
+const MESSAGE_ACTION_SELECTOR_PREFIX: &str = "message-action-";
 const TOAST_ACTION_SELECTOR_PREFIX: &str = "toast-action-";
 pub const SEARCH_FIELD_ID: &str = "recent-search";
 pub const SEARCH_FIELD_SELECTOR: &str = "recent-search";
@@ -142,6 +144,10 @@ pub fn message_time_selector(id: u64) -> String {
 
 pub fn message_count_selector(id: u64) -> String {
     format!("{MESSAGE_COUNT_PREFIX}{id}")
+}
+
+pub fn message_action_selector(id: u64) -> String {
+    format!("{MESSAGE_ACTION_SELECTOR_PREFIX}{id}")
 }
 
 pub fn toast_action_selector(id: u64) -> String {

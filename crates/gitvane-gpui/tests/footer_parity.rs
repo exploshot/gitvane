@@ -410,7 +410,13 @@ fn informational_notices_are_capped_while_errors_are_kept() {
     mounted.messages.update(&mut *mounted.cx, |messages, cx| {
         messages.push("failure", None, cx);
         for index in 0..pushed {
-            messages.push_severity(MessageSeverity::Info, format!("notice {index}"), None, cx);
+            messages.push_severity(
+                MessageSeverity::Info,
+                format!("notice {index}"),
+                None,
+                None,
+                cx,
+            );
         }
     });
     let (info, errors) = mounted.messages.read_with(&*mounted.cx, |messages, _| {

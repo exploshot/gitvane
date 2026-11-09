@@ -15,7 +15,7 @@ use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement};
+use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -126,6 +126,7 @@ fn main() {
         }
         let (window_bounds, display_id) =
             launch_placement(restored_window.as_ref().ok().and_then(Option::as_ref), cx).unzip();
+        let restore = window_bounds.map(restore_rect);
         let options = WindowOptions {
             window_bounds,
             display_id: display_id.flatten(),
@@ -137,9 +138,8 @@ fn main() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            quit::route_window_close_through_drain(window, cx);
             let messages = cx.new(|_| MessageCentre::new());
-            WindowBoundsSaver::new(window_store, messages.clone()).attach(window, cx);
+            WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {
@@ -167,12 +167,21 @@ fn main() {
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();
-            if let Err(failure) =
-                quit::install(quit_remote, quit_runtime, jobs, messages.clone(), quit_gate, cx)
-            {
-                messages.update(cx, |messages, cx| {
+            let drain = move || quit::drain(&quit_remote, &quit_runtime, quit::QUIT_DRAIN_BUDGET);
+            let installed = quit::install(
+                quit::quit_keystroke(),
+                drain,
+                App::quit,
+                jobs,
+                messages.clone(),
+                quit_gate,
+                cx,
+            );
+            match installed {
+                Ok(()) => quit::route_window_close_through_drain(window, cx),
+                Err(failure) => messages.update(cx, |messages, cx| {
                     messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
-                });
+                }),
             }
             cx.new(|cx| {
                 let shell = AppShell::with_registry(dashboard, messages, registry, cx);

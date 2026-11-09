@@ -259,7 +259,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'times', 1),
     ('gitvane-gpui', 'summary_model', 5),
     ('gitvane-gpui', 'pull_request_card', 11),
-    ('gitvane-gpui', 'window_placement', 3),
+    ('gitvane-gpui', 'window_placement', 5),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'c5b449255d080dc92d5fb75148c449496d0ef05eb6618b82b1af3e8672e01990'
@@ -315,7 +315,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/status_footer': '0a8d4fa05a18194d669943cff6633682c9d86af8ed0c23a8c59a185f034627c2',
     'gitvane-gpui/recent_display': '0b3a3a1aefb23e9770994a19b2c9909e5f1dfb00bd19e20607a71fcde49d3ced',
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
-    'gitvane-gpui/window_placement': '83b0adefa4f8fb4d11afc7f82d2cf740a31aa2c598719e9e4faa6dad765e5db9',
+    'gitvane-gpui/window_placement': '99588abcff378bc99282b5a7a3eaffa97ee8f1549730fcccf0d6953524cd1b91',
     'gitvane-gpui/pull_request_card': 'd3fea61b364939c9fef974132b834cb12c4291a3f86793152c17f424e1209a46',
 }
 MACOS_NAME_DIGESTS = {

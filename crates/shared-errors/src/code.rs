@@ -435,6 +435,7 @@ define_error_codes! {
     Error::MergeCleanupRecovery { .. } => "merge_cleanup_recovery", Refused,
     Error::Git { .. } => "git", Internal,
     Error::GitSubprocessTimeout { .. } => "git_subprocess_timeout", Transport,
+    Error::OperationTimedOut { .. } => "operation_timed_out", Transport,
     Error::OutputLimitExceeded { .. } => "output_limit_exceeded", Refused,
     Error::TagCountLimitExceeded { .. } => "tag_count_limit_exceeded", Refused,
     Error::BranchRemovalBackupRefMalformed { .. } => "branch_removal_backup_ref_malformed", InvalidInput,

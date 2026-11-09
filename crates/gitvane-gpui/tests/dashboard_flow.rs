@@ -397,14 +397,14 @@ impl Mounted<'_> {
 
     fn push(&mut self, severity: MessageSeverity) {
         self.messages.update(&mut *self.cx, |messages, cx| {
-            messages.push_severity(severity, copy::OPEN_FAILED, None, cx)
+            messages.push_severity(severity, copy::OPEN_FAILED, None, None, cx)
         });
         self.redraw();
     }
 
     fn push_message(&mut self, severity: MessageSeverity, summary: &str, detail: &str) {
         self.messages.update(&mut *self.cx, |messages, cx| {
-            messages.push_severity(severity, summary.to_owned(), Some(detail.to_owned()), cx)
+            messages.push_severity(severity, summary.to_owned(), Some(detail.to_owned()), None, cx)
         });
         self.redraw();
     }

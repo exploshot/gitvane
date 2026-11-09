@@ -100,9 +100,10 @@ use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_run_microvm::configured_resource_limits;
 use workspace_runtime::agent_run_remote::{AgentRunOperation, AgentRunResult, execute};
 use workspace_runtime::agent_runs::{
-    AGENT_RUN_REPLAY_CAPACITY, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS, RunGate, RunMcpHost,
-    RunProvenance, RunServices, classify_run_replay, inbox_relay_bind_window_for_test,
-    local_run_start_fence_for_test, require_isolation, validate_active_server_definitions,
+    AGENT_RUN_REPLAY_CAPACITY, AgentRunCleanup, DEFAULT_RUN_CAPACITY, MAX_RETAINED_RUN_OUTPUTS,
+    RunGate, RunMcpHost, RunProvenance, RunServices, classify_run_replay,
+    inbox_relay_bind_window_for_test, local_run_start_fence_for_test, require_isolation,
+    validate_active_server_definitions,
 };
 use workspace_runtime::agent_stats::{aggregate_agent_runs, repository_agent_run_stats};
 use workspace_runtime::agent_tooling::{
@@ -16479,4 +16480,129 @@ fn cli_stderr_tail_redacts_credentials_before_retaining_the_suffix() {
     assert!(!tail.as_str().contains(&secret));
     assert!(tail.as_str().contains("[redacted]"));
     assert!(tail.as_str().ends_with("second stderr line\nlast stderr line"));
+}
+
+const CLEANUP_RUN_FLOOR: usize = 2;
+
+async fn advance_run(
+    fixture: &Fixture,
+    current: &store::AgentRunRecord,
+    transition: RunTransition,
+) -> store::AgentRunRecord {
+    let (next, step) =
+        apply_run_transition(current, &transition, current.run.updated_at_ms).expect("transition");
+    fixture
+        .store
+        .transition_agent_run(current.run.run_id, current.run.revision, next.clone(), step)
+        .await
+        .expect("persist transition");
+    next
+}
+
+async fn run_with_checkout(fixture: &Fixture) -> (store::AgentRunRecord, AgentWorktreeIdentity) {
+    let prepared = prepare_for_restart_with_request(fixture, author_request(&fixture.path)).await;
+    let identity = create_agent_worktree(
+        fixture.path.to_str().expect("repository path"),
+        prepared.run.run_id,
+        WorktreeId::generate().expect("worktree ID"),
+    )
+    .expect("agent worktree");
+    let created =
+        advance_run(fixture, &prepared, RunTransition::WorktreeCreated(identity.clone())).await;
+    (created, identity)
+}
+
+async fn failed_run_with_checkout(
+    fixture: &Fixture,
+) -> (store::AgentRunRecord, AgentWorktreeIdentity) {
+    let (created, identity) = run_with_checkout(fixture).await;
+    let failed = advance_run(fixture, &created, RunTransition::Failed(RunFailure::Admission)).await;
+    let retained =
+        advance_run(fixture, &failed, RunTransition::Cleanup(WorktreeDisposition::RetainedDirty))
+            .await;
+    (retained, identity)
+}
+
+fn registered_worktree_count(fixture: &Fixture) -> usize {
+    git_engine::list_worktrees(fixture.path.to_str().expect("repository path"))
+        .expect("worktrees")
+        .len()
+}
+
+#[tokio::test]
+async fn terminal_run_cleanup_removes_checkout_and_spares_active_run() {
+    let fixture = fixture().await;
+    let baseline = registered_worktree_count(&fixture);
+    let (terminal, terminal_identity) = failed_run_with_checkout(&fixture).await;
+    let (active, active_identity) = run_with_checkout(&fixture).await;
+    assert_eq!(registered_worktree_count(&fixture), baseline + CLEANUP_RUN_FLOOR);
+    assert!(terminal_identity.canonical_path.exists());
+
+    let refused = fixture
+        .services
+        .cleanup_terminal_run(active.run.run_id, active.run.revision)
+        .await
+        .expect_err("active run must not be cleaned");
+    assert!(matches!(
+        refused,
+        Error::AgentRun {
+            reason: AgentRunError::InvalidRequest {
+                site: InvalidRequestSite::TerminalRunCleanupRefused
+            }
+        }
+    ));
+    assert!(active_identity.canonical_path.exists());
+
+    let outcome = fixture
+        .services
+        .cleanup_terminal_run(terminal.run.run_id, terminal.run.revision)
+        .await
+        .expect("terminal run cleanup");
+    let AgentRunCleanup::Removed(run) = outcome else {
+        panic!("terminal checkout must be removed");
+    };
+    assert_eq!(run.disposition, WorktreeDisposition::Removed);
+    assert!(!terminal_identity.canonical_path.exists());
+    assert!(active_identity.canonical_path.exists());
+    assert_eq!(registered_worktree_count(&fixture), baseline + 1);
+}
+
+#[tokio::test]
+async fn terminal_run_cleanup_with_missing_checkout_is_a_no_op_that_prunes_registration() {
+    let fixture = fixture().await;
+    let baseline = registered_worktree_count(&fixture);
+    let (terminal, identity) = failed_run_with_checkout(&fixture).await;
+    assert_eq!(registered_worktree_count(&fixture), baseline + 1);
+    std::fs::remove_dir_all(&identity.canonical_path).expect("checkout removed out of band");
+
+    let outcome = fixture
+        .services
+        .cleanup_terminal_run(terminal.run.run_id, terminal.run.revision)
+        .await
+        .expect("missing checkout cleanup");
+    let AgentRunCleanup::AlreadyAbsent(run) = outcome else {
+        panic!("missing checkout must be a typed no-op");
+    };
+    assert_eq!(run.disposition, WorktreeDisposition::Removed);
+    assert_eq!(registered_worktree_count(&fixture), baseline);
+
+    let again = fixture
+        .services
+        .cleanup_terminal_run(run.run_id, run.revision)
+        .await
+        .expect("repeat cleanup");
+    assert!(matches!(again, AgentRunCleanup::AlreadyAbsent(_)));
+}
+
+#[tokio::test]
+async fn terminal_run_cleanup_requires_the_expected_revision() {
+    let fixture = fixture().await;
+    let (terminal, identity) = failed_run_with_checkout(&fixture).await;
+    let stale = fixture
+        .services
+        .cleanup_terminal_run(terminal.run.run_id, terminal.run.revision + 1)
+        .await
+        .expect_err("stale revision must be refused");
+    assert!(matches!(stale, Error::AgentRun { reason: AgentRunError::RevisionConflict { .. } }));
+    assert!(identity.canonical_path.exists());
 }

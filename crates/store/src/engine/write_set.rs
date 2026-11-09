@@ -3,10 +3,14 @@ use serde::Serialize;
 use shared_errors::Error;
 
 use super::{
-    keyspace::{DurabilityClass, Keyspace, RecordKey, RecordVersion, stored_record},
+    keyspace::{
+        DurabilityClass, Keyspace, MAX_RECORD_BYTES, RECORD_VERSION_BYTES, RecordKey,
+        RecordVersion, stored_record,
+    },
+    registry::ENGINE_RESERVED,
     table::{EngineTable, stored_version},
 };
-use crate::error::store_err;
+use crate::error::{store_err, store_failure};
 
 enum Mutation {
     Put(Vec<u8>),
@@ -39,8 +43,7 @@ impl WriteSet {
         value: &V,
     ) -> Result<(), Error> {
         let encoded = keyspace.encode_value(value)?;
-        self.stage(keyspace, key, None, Mutation::Put(encoded));
-        Ok(())
+        self.stage(keyspace, key, None, Mutation::Put(encoded))
     }
 
     pub fn put_if<V: Serialize>(
@@ -51,12 +54,11 @@ impl WriteSet {
         value: &V,
     ) -> Result<(), Error> {
         let encoded = keyspace.encode_value(value)?;
-        self.stage(keyspace, key, Some(expected), Mutation::Put(encoded));
-        Ok(())
+        self.stage(keyspace, key, Some(expected), Mutation::Put(encoded))
     }
 
-    pub fn delete<V>(&mut self, keyspace: &Keyspace<V>, key: &RecordKey) {
-        self.stage(keyspace, key, None, Mutation::Delete);
+    pub fn delete<V>(&mut self, keyspace: &Keyspace<V>, key: &RecordKey) -> Result<(), Error> {
+        self.stage(keyspace, key, None, Mutation::Delete)
     }
 
     pub fn delete_if<V>(
@@ -64,8 +66,8 @@ impl WriteSet {
         keyspace: &Keyspace<V>,
         key: &RecordKey,
         expected: RecordVersion,
-    ) {
-        self.stage(keyspace, key, Some(expected), Mutation::Delete);
+    ) -> Result<(), Error> {
+        self.stage(keyspace, key, Some(expected), Mutation::Delete)
     }
 
     pub fn delete_prefix<V>(&mut self, keyspace: &Keyspace<V>, prefix: &RecordKey) {
@@ -86,14 +88,26 @@ impl WriteSet {
         key: &RecordKey,
         expected: Option<RecordVersion>,
         mutation: Mutation,
-    ) {
+    ) -> Result<(), Error> {
+        if ENGINE_RESERVED.contains(&keyspace.prefix()) {
+            return Err(Error::StoreReservedKeyspace { keyspace: keyspace.name() });
+        }
+        let physical_key = keyspace.physical_key(key);
+        let stored_bytes = match &mutation {
+            Mutation::Put(value) => value.len() + RECORD_VERSION_BYTES,
+            Mutation::Delete => 0,
+        };
+        if physical_key.len().max(stored_bytes) > MAX_RECORD_BYTES {
+            return Err(store_failure("stage", keyspace.name(), "record exceeds size limit"));
+        }
         self.durability = self.durability.max(keyspace.durability());
         self.writes.push(StagedWrite {
             keyspace: keyspace.name(),
-            physical_key: keyspace.physical_key(key),
+            physical_key,
             expected,
             mutation,
         });
+        Ok(())
     }
 
     pub(super) fn apply(

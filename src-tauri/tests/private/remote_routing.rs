@@ -2406,6 +2406,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("store", IpcErrorCode::Store),
         ("store_busy", IpcErrorCode::StoreBusy),
         ("store_write_conflict", IpcErrorCode::Conflict),
+        ("store_network_filesystem", IpcErrorCode::Store),
+        ("store_reserved_keyspace", IpcErrorCode::Store),
         ("record_not_found", IpcErrorCode::NotFound),
         ("migration", IpcErrorCode::Migration),
         ("peer_database_newer", IpcErrorCode::Migration),

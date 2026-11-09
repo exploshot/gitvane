@@ -1,24 +1,27 @@
 use std::{
-    fs::{File, remove_file},
-    io::{BufRead, BufReader, BufWriter, Read, Write},
+    fs::{File, OpenOptions, remove_file},
+    io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
 };
 
-use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
+use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, backends::FileBackend};
 use shared_errors::Error;
 
 use super::{
-    filesystem::refuse_network_filesystem,
-    format::{ENGINE_FORMAT, open_database, stored_format},
-    table::{ENGINE_RECORDS, ENGINE_SUBJECT},
+    format::{ENGINE_FORMAT, refuse_network_filesystem, stored_format},
+    keyspace::MAX_RECORD_BYTES,
+    table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
 use crate::error::{store_err, store_failure};
 
 pub const EXPORT_MAGIC: &[u8; 8] = b"GVSTORE\0";
 pub const EXPORT_FORMAT: u32 = 1;
-const MAX_CHUNK_BYTES: usize = 64 * 1024 * 1024;
+const RECORD_TOO_LARGE: &str = "record exceeds size limit";
 
 fn write_chunk(writer: &mut impl Write, bytes: &[u8]) -> Result<(), Error> {
+    if bytes.len() > MAX_RECORD_BYTES {
+        return Err(store_failure("export", ENGINE_SUBJECT, RECORD_TOO_LARGE));
+    }
     let length = u32::try_from(bytes.len()).map_err(store_err("export", ENGINE_SUBJECT))?;
     writer.write_all(&length.to_be_bytes()).map_err(store_err("export", ENGINE_SUBJECT))?;
     writer.write_all(bytes).map_err(store_err("export", ENGINE_SUBJECT))
@@ -33,12 +36,26 @@ fn read_array<const N: usize>(reader: &mut impl Read) -> Result<[u8; N], Error> 
 fn read_chunk(reader: &mut impl Read) -> Result<Vec<u8>, Error> {
     let length = usize::try_from(u32::from_be_bytes(read_array(reader)?))
         .map_err(store_err("import", ENGINE_SUBJECT))?;
-    if length > MAX_CHUNK_BYTES {
-        return Err(store_failure("import", ENGINE_SUBJECT, "record exceeds size limit"));
+    if length > MAX_RECORD_BYTES {
+        return Err(store_failure("import", ENGINE_SUBJECT, RECORD_TOO_LARGE));
     }
     let mut chunk = vec![0_u8; length];
     reader.read_exact(&mut chunk).map_err(store_err("import", ENGINE_SUBJECT))?;
     Ok(chunk)
+}
+
+fn with_file(
+    destination: &Path,
+    operation: &'static str,
+    opened: io::Result<File>,
+    fill: impl FnOnce(File) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let file = opened.map_err(store_err(operation, ENGINE_SUBJECT))?;
+    let outcome = fill(file);
+    if outcome.is_err() {
+        remove_file(destination).map_err(store_err("cleanup", ENGINE_SUBJECT))?;
+    }
+    outcome
 }
 
 pub(super) fn export(database: &Database, destination: &Path) -> Result<(), Error> {
@@ -47,7 +64,35 @@ pub(super) fn export(database: &Database, destination: &Path) -> Result<(), Erro
         transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))?;
     let format = stored_format(database)?
         .ok_or_else(|| store_failure("export", ENGINE_SUBJECT, "format version missing"))?;
-    let file = File::create_new(destination).map_err(store_err("export", ENGINE_SUBJECT))?;
+    with_file(destination, "export", File::create_new(destination), |file| {
+        write_records(file, &table, format)
+    })
+}
+
+pub(super) fn backup(database: &Database, destination: &Path) -> Result<(), Error> {
+    let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
+    let source =
+        transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))?;
+    let replaced =
+        OpenOptions::new().read(true).write(true).create(true).truncate(true).open(destination);
+    with_file(destination, "backup", replaced, |file| {
+        write_database(file, |table| {
+            for entry in source.iter().map_err(store_err("iter", ENGINE_SUBJECT))? {
+                let (key, value) = entry.map_err(store_err("iter", ENGINE_SUBJECT))?;
+                table
+                    .insert(key.value(), value.value())
+                    .map_err(store_err("insert", ENGINE_SUBJECT))?;
+            }
+            Ok(())
+        })
+    })
+}
+
+fn write_records(
+    file: File,
+    table: &impl ReadableTable<&'static [u8], &'static [u8]>,
+    format: u32,
+) -> Result<(), Error> {
     let mut writer = BufWriter::new(file);
     let count = table.len().map_err(store_err("len", ENGINE_SUBJECT))?;
     writer.write_all(EXPORT_MAGIC).map_err(store_err("export", ENGINE_SUBJECT))?;
@@ -78,25 +123,24 @@ fn read_header(reader: &mut impl Read) -> Result<u64, Error> {
     Ok(u64::from_be_bytes(read_array(reader)?))
 }
 
-fn insert_records(mut reader: impl BufRead, count: u64, destination: &Path) -> Result<(), Error> {
-    let database = open_database(destination, ConcurrencyMode::ExclusiveWriter)?;
+fn write_database(
+    file: File,
+    fill: impl FnOnce(&mut EngineTable<'_>) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let backend = FileBackend::new(file).map_err(store_err("open", ENGINE_SUBJECT))?;
+    let database = Database::builder()
+        .set_concurrency_mode(ConcurrencyMode::ExclusiveWriter)
+        .create_with_backend(backend)
+        .map_err(store_err("open", ENGINE_SUBJECT))?;
     let transaction = database.begin_write().map_err(store_err("begin_write", ENGINE_SUBJECT))?;
     {
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
             .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        for _ in 0..count {
-            let key = read_chunk(&mut reader)?;
-            let value = read_chunk(&mut reader)?;
-            table
-                .insert(key.as_slice(), value.as_slice())
-                .map_err(store_err("insert", ENGINE_SUBJECT))?;
-        }
+        fill(&mut table)?;
     }
-    if !reader.fill_buf().map_err(store_err("import", ENGINE_SUBJECT))?.is_empty() {
-        return Err(store_failure("import", ENGINE_SUBJECT, "trailing bytes after records"));
-    }
-    transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))
+    transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))?;
+    database.close().map_err(store_err("close", ENGINE_SUBJECT))
 }
 
 pub(super) fn import(source: &Path, destination: &Path) -> Result<(), Error> {
@@ -104,12 +148,23 @@ pub(super) fn import(source: &Path, destination: &Path) -> Result<(), Error> {
     let mut reader =
         BufReader::new(File::open(source).map_err(store_err("import", ENGINE_SUBJECT))?);
     let count = read_header(&mut reader)?;
-    if destination.exists() {
-        return Err(store_failure("import", ENGINE_SUBJECT, "destination already exists"));
-    }
-    let outcome = insert_records(reader, count, destination);
-    if outcome.is_err() {
-        remove_file(destination).map_err(store_err("cleanup", ENGINE_SUBJECT))?;
-    }
-    outcome
+    with_file(destination, "import", File::create_new(destination), |file| {
+        write_database(file, |table| {
+            for _ in 0..count {
+                let key = read_chunk(&mut reader)?;
+                let value = read_chunk(&mut reader)?;
+                table
+                    .insert(key.as_slice(), value.as_slice())
+                    .map_err(store_err("insert", ENGINE_SUBJECT))?;
+            }
+            if !reader.fill_buf().map_err(store_err("import", ENGINE_SUBJECT))?.is_empty() {
+                return Err(store_failure(
+                    "import",
+                    ENGINE_SUBJECT,
+                    "trailing bytes after records",
+                ));
+            }
+            Ok(())
+        })
+    })
 }

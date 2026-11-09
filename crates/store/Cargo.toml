@@ -27,9 +27,6 @@ sha2 = { workspace = true }
 serde_json = { workspace = true }
 jiff = { workspace = true }
 url = { workspace = true }
-diesel = { workspace = true }
-diesel_migrations = { workspace = true }
-rusqlite = { workspace = true }
 getrandom = { workspace = true, features = ["std"] }
 libc = { workspace = true }
 tempfile = { workspace = true }
@@ -46,8 +43,6 @@ shared-errors = { workspace = true }
 shared-types = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
-diesel = { workspace = true }
-diesel_migrations = { workspace = true }
 syn = { workspace = true }
 proc-macro2 = { workspace = true }
 

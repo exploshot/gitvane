@@ -43,7 +43,6 @@ workspace-runtime = { workspace = true }
 agents = { workspace = true, features = ["test-support"] }
 providers = { workspace = true, features = ["test-support"] }
 daemon-binding = { path = "../daemon-binding", features = ["test-support"] }
-diesel = { workspace = true }
 flate2 = { workspace = true }
 git2 = { workspace = true }
 openssl = { workspace = true }

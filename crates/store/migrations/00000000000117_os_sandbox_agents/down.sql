@@ -1,1 +1,0 @@
-ALTER TABLE repository_settings DROP COLUMN os_sandbox_agents_enabled;

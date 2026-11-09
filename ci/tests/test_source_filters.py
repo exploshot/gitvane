@@ -202,7 +202,6 @@ class SourceFilters(unittest.TestCase):
             'src-tauri/**',
             'src-tauri/src/lib.rs',
             'crates/store/src/schema.rs',
-            'crates/store/migrations/**',
             'crates/agents/src/lib.rs',
             'crates/cli/src/commands/mod.rs',
             'src/**',

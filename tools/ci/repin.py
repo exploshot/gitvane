@@ -38,7 +38,6 @@ REQUIRED_ADDITIONAL_TARGETS = (
 )
 DOC_COUNT_PATTERNS = {
     'typed IPC commands': r'(?m)^\| `src-tauri/` \|[^|\n]*?\b(\d+) registered typed IPC commands\b',
-    'Diesel migrations': r'(?m)^\| `store/` — Diesel/SQLite \|[^|\n]*?\b(\d+) Diesel migrations\b',
     'Pinia stores': r'(?m)^`GcAgentsView`, `GcSettingsView`\) over [^\n]*?\b(\d+) Pinia stores\b',
 }
 
@@ -550,11 +549,9 @@ def updated_files(lane):
         raise ValueError('typed IPC command registry missing or ambiguous')
     commands = app.split(marker, 1)[1].split('])', 1)[0]
     registered = re.findall(r'^\s*[A-Za-z_][\w:]*,\s*$', commands, re.M)
-    migrations = list((ROOT / 'crates/store/migrations').glob('*/up.sql'))
     stores = sum(len(re.findall(r'\bdefineStore\s*\(', path.read_text())) for path in (ROOT / 'src/stores').rglob('*.ts'))
     for label, count in (
         ('typed IPC commands', len(registered)),
-        ('Diesel migrations', len(migrations)),
         ('Pinia stores', stores),
     ):
         if count == 0:

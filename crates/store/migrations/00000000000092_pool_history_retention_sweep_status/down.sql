@@ -1,3 +1,0 @@
-ALTER TABLE pool_history_retention_settings DROP COLUMN sweep_failure_reason;
-ALTER TABLE pool_history_retention_settings DROP COLUMN sweep_status;
-ALTER TABLE pool_history_retention_settings DROP COLUMN sweep_generation;

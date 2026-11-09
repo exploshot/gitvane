@@ -1,9 +1,0 @@
-DROP TABLE programme_build_window;
-DROP TABLE programme_read_mark;
-DROP TABLE programme_approval;
-DROP TABLE programme_decision;
-DROP TABLE programme_question;
-DROP TABLE programme_dependency;
-DROP TABLE programme_pr;
-DROP TABLE programme_group;
-DROP TABLE programme;

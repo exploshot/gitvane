@@ -2,19 +2,19 @@
 
 use std::sync::{Barrier, mpsc};
 
-use diesel::prelude::*;
 use shared_errors::{Error, StackRejection};
+use store::engine::Engine;
 use store::{
-    StackImportApplication, StackImportWrite, StackOperationRecord, StackOperationStateRecord,
-    StackProvenanceRecord, StackProviderBindingDetails, StoredProviderKind,
-    StoredProviderRequestState, StoredStackOperationKind, StoredStackStepAction,
-    StoredStackStepState,
+    StackGroup, StackImportApplication, StackImportWrite, StackOperationRecord,
+    StackOperationStateRecord, StackProvenanceRecord, StackProviderBindingDetails,
+    StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
+    StoredStackStepAction, StoredStackStepState,
 };
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY, open_in, scratch,
-    seeded_id, seeded_oid, stack, stack_edge, stack_import_record, stack_native_chain_override,
-    stack_node, stack_operation_id, stack_step,
+    BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY, open_stack_engine,
+    scratch, seeded_id, seeded_oid, stack, stack_edge, stack_import_record,
+    stack_native_chain_override, stack_node, stack_operation_id, stack_step,
 };
 
 const STACK_ID: &str = "stack-dag";
@@ -28,7 +28,7 @@ const RACING_CREATE_COUNT: usize = 2;
 
 fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
     let directory = scratch();
-    let mut writer = open_in(directory.path());
+    let writer = open_stack_engine(directory.path());
     let mut named = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
@@ -36,11 +36,13 @@ fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
         vec![stack_edge("feature", "main", true)],
     );
     named.display_name = Some(DISPLAY_NAME.to_string());
-    assert!(store::create_stack(&mut writer, &named, None).expect("create named stack"));
-    assert!(!store::create_stack(&mut writer, &named, None).expect("reject duplicate"));
+    assert!(StackGroup::new(&writer).create_stack(&named, None).expect("create named stack"));
+    assert!(!StackGroup::new(&writer).create_stack(&named, None).expect("reject duplicate"));
 
-    let mut reader = open_in(directory.path());
-    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+    drop(writer);
+    let reader = open_stack_engine(directory.path());
+    let listed = StackGroup::new(&reader)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
         .expect("reload stacks");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].display_name.as_deref(), Some(DISPLAY_NAME));
@@ -51,7 +53,7 @@ fn verify_named_stack_create_is_atomic_and_visible_after_reopening_store() {
 #[test]
 fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
     let directory = scratch();
-    drop(open_in(directory.path()));
+    let engine = open_stack_engine(directory.path());
     let mut first = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
@@ -69,14 +71,12 @@ fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
     let barrier = Barrier::new(RACING_CREATE_COUNT);
     let outcomes = std::thread::scope(|scope| {
         let first_worker = scope.spawn(|| {
-            let mut connection = open_in(directory.path());
             barrier.wait();
-            store::create_stack(&mut connection, &first, None)
+            StackGroup::new(&engine).create_stack(&first, None)
         });
         let second_worker = scope.spawn(|| {
-            let mut connection = open_in(directory.path());
             barrier.wait();
-            store::create_stack(&mut connection, &second, None)
+            StackGroup::new(&engine).create_stack(&second, None)
         });
         [
             first_worker.join().expect("first create completed"),
@@ -95,8 +95,8 @@ fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
             .count(),
         1,
     );
-    let mut reader = open_in(directory.path());
-    let listed = store::list_stacks_for_repository(&mut reader, STACK_REPOSITORY_IDENTITY)
+    let listed = StackGroup::new(&engine)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
         .expect("reload stacks");
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].nodes.len(), 1);
@@ -106,14 +106,14 @@ fn simultaneous_named_stack_creates_reject_duplicate_branch_membership() {
 #[test]
 fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membership() {
     let directory = scratch();
-    let mut seed = open_in(directory.path());
+    let engine = open_stack_engine(directory.path());
     let initial = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("base", "01")],
         vec![stack_edge("base", "main", true)],
     );
-    store::write_stack(&mut seed, &initial).expect("initial stack written");
+    StackGroup::new(&engine).write_stack(&initial).expect("initial stack written");
     let mut updated = initial.clone();
     updated.nodes.push(stack_node("feature", "02"));
     updated.edges.push(stack_edge("feature", "base", true));
@@ -126,27 +126,25 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
     created.display_name = Some(DISPLAY_NAME.to_string());
     let (checked_sender, checked_receiver) = mpsc::channel();
     let (created_sender, created_receiver) = mpsc::channel();
-    let directory_path = directory.path();
+    let engine = &engine;
     let updated = &updated;
     let created = &created;
     let (create_result, update_result) = std::thread::scope(|scope| {
         let updater = scope.spawn(move || {
-            let mut connection = open_in(directory_path);
-            let observed =
-                store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
-                    .expect("membership precheck");
+            let observed = StackGroup::new(engine)
+                .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
+                .expect("membership precheck");
             assert_eq!(observed.len(), 1);
             assert_eq!(observed[0].id, STACK_ID);
             assert_eq!(observed[0].nodes.len(), 1);
             assert_eq!(observed[0].nodes[0].branch_name, "base");
             checked_sender.send(()).expect("membership checked");
             created_receiver.recv().expect("competing create completed");
-            store::write_stack(&mut connection, updated)
+            StackGroup::new(engine).write_stack(updated)
         });
         let creator = scope.spawn(move || {
             checked_receiver.recv().expect("membership checked before create");
-            let mut connection = open_in(directory_path);
-            let result = store::create_stack(&mut connection, created, None);
+            let result = StackGroup::new(engine).create_stack(created, None);
             created_sender.send(()).expect("create outcome delivered");
             result
         });
@@ -168,63 +166,46 @@ fn named_stack_create_racing_with_stale_update_rejects_duplicate_branch_membersh
             && stack_id == RACING_STACK_ID
             && other_stack_id == STACK_ID
     ));
-    let mut reader = open_in(directory.path());
-    let original = store::load_stack(&mut reader, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let original = StackGroup::new(engine)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("original stack loaded")
         .expect("original stack preserved");
     assert_eq!(original, initial);
-    let competing = store::load_stack(&mut reader, RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let competing = StackGroup::new(engine)
+        .load_stack(RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("new stack loaded")
         .expect("new stack persisted");
     assert_eq!(&competing, created);
 }
 
 #[test]
-fn stack_display_name_migration_is_in_the_embedded_version_inventory() {
-    const DISPLAY_NAME_MIGRATION: &str = "00000000000108";
-
-    let versions = crate::sql_support::expected_migration_versions();
-    assert!(!versions.is_empty());
-    assert_eq!(versions.len(), crate::sql_support::EMBEDDED_MIGRATION_COUNT);
-    assert!(versions.iter().any(|version| version == DISPLAY_NAME_MIGRATION));
-}
-
-#[test]
-fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
-    use diesel_migrations::MigrationHarness;
-
-    const DISPLAY_NAME_MIGRATION: &str = "00000000000108";
-
+fn stack_display_name_persists_renames_and_rejects_a_blank_title() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let mut record = stack(STACK_ID, STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
-    store::write_stack(&mut connection, &record).expect("unnamed stack written");
-    crate::sql_support::revert_after(&mut connection, DISPLAY_NAME_MIGRATION);
-    let reverted =
-        connection.revert_last_migration(store::MIGRATIONS).expect("display name reverted");
-    assert_eq!(reverted.to_string(), DISPLAY_NAME_MIGRATION);
-    let reapplied =
-        connection.run_next_migration(store::MIGRATIONS).expect("display name migration");
-    assert_eq!(reapplied.to_string(), DISPLAY_NAME_MIGRATION);
-    let existing = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&record).expect("unnamed stack written");
+    let existing = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("legacy stack loaded")
         .expect("legacy stack present");
     assert_eq!(existing.display_name, None);
 
-    store::rename_stack(
-        &mut connection,
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        None,
-        DISPLAY_NAME,
-        record.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
-    )
-    .expect("named stack written");
-    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection)
+        .rename_stack(
+            STACK_ID,
+            STACK_REPOSITORY_IDENTITY,
+            None,
+            DISPLAY_NAME,
+            record.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+        )
+        .expect("named stack written");
+    let loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("named stack loaded")
         .expect("named stack present");
     assert_eq!(loaded.display_name.as_deref(), Some(DISPLAY_NAME));
-    let listed = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+    let listed = StackGroup::new(&connection)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
         .expect("stacks listed");
     assert!(!listed.is_empty());
     assert_eq!(listed.len(), 1);
@@ -238,82 +219,83 @@ fn stack_display_name_migration_preserves_existing_rows_and_persists_renames() {
 #[test]
 fn stack_rename_preserves_concurrent_nodes_bindings_and_rejects_a_stale_title() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let initial = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("feature", "02")],
         vec![stack_edge("feature", "main", true)],
     );
-    store::write_stack(&mut connection, &initial).expect("initial stack written");
+    StackGroup::new(&connection).write_stack(&initial).expect("initial stack written");
 
     let mut newer = initial.clone();
     assert_eq!(newer.nodes.len(), 1);
     newer.nodes[0].tip_oid = seeded_oid("03");
     newer.nodes[0].provider_binding = Some(binding());
     newer.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
-    store::write_stack(&mut connection, &newer).expect("concurrent stack edit written");
+    StackGroup::new(&connection).write_stack(&newer).expect("concurrent stack edit written");
 
-    let renamed = store::rename_stack(
-        &mut connection,
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        None,
-        DISPLAY_NAME,
-        newer.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
-    )
-    .expect("title-only rename");
+    let renamed = StackGroup::new(&connection)
+        .rename_stack(
+            STACK_ID,
+            STACK_REPOSITORY_IDENTITY,
+            None,
+            DISPLAY_NAME,
+            newer.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+        )
+        .expect("title-only rename");
     let mut expected = newer.clone();
     expected.display_name = Some(DISPLAY_NAME.to_owned());
     expected.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
     assert_eq!(renamed.stack, expected);
-    let persisted =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("renamed stack loaded")
-            .expect("renamed stack present");
+    let persisted = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("renamed stack loaded")
+        .expect("renamed stack present");
     assert_eq!(persisted.stack, expected);
 
-    let stale = store::rename_stack(
-        &mut connection,
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        None,
-        "Stale title",
-        expected.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
-    )
-    .expect_err("stale title rejected");
+    let stale = StackGroup::new(&connection)
+        .rename_stack(
+            STACK_ID,
+            STACK_REPOSITORY_IDENTITY,
+            None,
+            "Stale title",
+            expected.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+        )
+        .expect_err("stale title rejected");
     assert!(matches!(stale, Error::Stack { reason: StackRejection::StackSyncStale { .. } }));
 }
 
 #[test]
 fn stack_full_update_preserves_a_concurrently_renamed_title() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let initial = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("feature", "02")],
         vec![stack_edge("feature", "main", true)],
     );
-    store::write_stack(&mut connection, &initial).expect("initial stack written");
+    StackGroup::new(&connection).write_stack(&initial).expect("initial stack written");
 
-    store::rename_stack(
-        &mut connection,
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        None,
-        DISPLAY_NAME,
-        initial.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
-    )
-    .expect("concurrent title written");
+    StackGroup::new(&connection)
+        .rename_stack(
+            STACK_ID,
+            STACK_REPOSITORY_IDENTITY,
+            None,
+            DISPLAY_NAME,
+            initial.updated_at_unix_ms + STACK_TIMESTAMP_INCREMENT,
+        )
+        .expect("concurrent title written");
 
     let mut stale_update = initial.clone();
     assert_eq!(stale_update.nodes.len(), 1);
     stale_update.nodes[0].tip_oid = seeded_oid(ADVANCED_TIP);
     stale_update.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
-    store::write_stack(&mut connection, &stale_update).expect("stale payload written");
+    StackGroup::new(&connection).write_stack(&stale_update).expect("stale payload written");
 
-    let saved = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let saved = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("updated stack loaded")
         .expect("updated stack present");
     assert_eq!(saved.display_name.as_deref(), Some(DISPLAY_NAME));
@@ -324,10 +306,10 @@ fn stack_full_update_preserves_a_concurrently_renamed_title() {
 #[test]
 fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let initial =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("feature", "02")], Vec::new());
-    store::write_stack(&mut connection, &initial).expect("stack seeded");
+    StackGroup::new(&connection).write_stack(&initial).expect("stack seeded");
     let mut step = stack_step(0, "feature", StoredStackStepState::Pending);
     step.action = StoredStackStepAction::CreateChangeRequest {
         branch_name: "feature".to_owned(),
@@ -349,45 +331,39 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("submission begun");
-    store::transition_stack_operation_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        &StackOperationStateRecord::Running,
-        BASE_TIMESTAMP + 1,
-    )
-    .expect("submission running");
+    StackGroup::new(&connection).begin_stack_operation(&operation).expect("submission begun");
+    StackGroup::new(&connection)
+        .transition_stack_operation_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Running,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("submission running");
     let mut created = binding();
     created.last_seen_head_oid = seeded_oid("02");
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
         &created,
     );
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Dispatching,
-        BASE_TIMESTAMP + 2,
-    )
-    .expect("creation dispatching");
-    assert!(store::write_stack(&mut connection, &initial).is_err());
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Dispatching,
+            BASE_TIMESTAMP + 2,
+        )
+        .expect("creation dispatching");
+    assert!(StackGroup::new(&connection).write_stack(&initial).is_err());
     let wrong_id = seeded_id("28");
     assert_ne!(wrong_id, operation.id);
+    assert_binding_rejected(&connection, &wrong_id, STACK_REPOSITORY_IDENTITY, "feature", &created);
     assert_binding_rejected(
-        &mut connection,
-        &wrong_id,
-        STACK_REPOSITORY_IDENTITY,
-        "feature",
-        &created,
-    );
-    assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_OTHER_REPOSITORY_IDENTITY,
         "feature",
@@ -396,7 +372,7 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let mut wrong_account = created.clone();
     wrong_account.account_id = "other-account".to_owned();
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
@@ -405,14 +381,14 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let mut wrong_repository = created.clone();
     wrong_repository.remote_repository_id = "other-repository".to_owned();
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
         &wrong_repository,
     );
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "other-branch",
@@ -421,7 +397,7 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let mut wrong_base = created.clone();
     wrong_base.target_branch = "other-base".to_owned();
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
@@ -430,22 +406,23 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let mut wrong_head = created.clone();
     wrong_head.last_seen_head_oid = seeded_oid("03");
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
         &wrong_head,
     );
-    store::record_submission_binding(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        "feature",
-        &created,
-        BASE_TIMESTAMP + 3,
-    )
-    .expect("created request bound during submission");
-    let persisted = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection)
+        .record_submission_binding(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            "feature",
+            &created,
+            BASE_TIMESTAMP + 3,
+        )
+        .expect("created request bound during submission");
+    let persisted = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack loaded")
         .expect("stack retained");
     assert_eq!(persisted.nodes.len(), 1);
@@ -453,23 +430,23 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
     let mut mismatched = created.clone();
     mismatched.target_branch = "other".to_owned();
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
         &mismatched,
     );
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Applied,
-        BASE_TIMESTAMP + 4,
-    )
-    .expect("creation applied");
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Applied,
+            BASE_TIMESTAMP + 4,
+        )
+        .expect("creation applied");
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
@@ -480,10 +457,10 @@ fn submission_creation_records_binding_while_its_write_is_dispatching() {
 #[test]
 fn submission_binding_rejects_other_operation_kind_and_failed_step() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let initial =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("feature", "02")], Vec::new());
-    store::write_stack(&mut connection, &initial).expect("stack seeded");
+    StackGroup::new(&connection).write_stack(&initial).expect("stack seeded");
     let mut created = binding();
     created.last_seen_head_oid = seeded_oid("02");
     let mut operation = StackOperationRecord {
@@ -497,32 +474,32 @@ fn submission_binding_rejects_other_operation_kind_and_failed_step() {
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("restack begun");
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Dispatching,
-        BASE_TIMESTAMP + 1,
-    )
-    .expect("restack dispatching");
+    StackGroup::new(&connection).begin_stack_operation(&operation).expect("restack begun");
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Dispatching,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("restack dispatching");
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
         &created,
     );
 
-    store::transition_stack_operation_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        &StackOperationStateRecord::Failed { detail: "restack failed".to_owned() },
-        BASE_TIMESTAMP + 2,
-    )
-    .expect("restack failed");
+    StackGroup::new(&connection)
+        .transition_stack_operation_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Failed { detail: "restack failed".to_owned() },
+            BASE_TIMESTAMP + 2,
+        )
+        .expect("restack failed");
     operation.id = seeded_id("27");
     operation.kind = StoredStackOperationKind::Submit;
     operation.state = StackOperationStateRecord::Planned;
@@ -535,43 +512,43 @@ fn submission_binding_rejects_other_operation_kind_and_failed_step() {
             remote_repository_id: "repo-1".to_owned(),
         },
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("submission begun");
-    store::transition_stack_operation_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        &StackOperationStateRecord::Running,
-        BASE_TIMESTAMP + 3,
-    )
-    .expect("submission running");
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Dispatching,
-        BASE_TIMESTAMP + 4,
-    )
-    .expect("submission dispatching");
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Failed,
-        BASE_TIMESTAMP + 5,
-    )
-    .expect("submission step failed");
-    store::transition_stack_operation_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        &StackOperationStateRecord::Failed { detail: "submission failed".to_owned() },
-        BASE_TIMESTAMP + 6,
-    )
-    .expect("submission failed");
+    StackGroup::new(&connection).begin_stack_operation(&operation).expect("submission begun");
+    StackGroup::new(&connection)
+        .transition_stack_operation_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Running,
+            BASE_TIMESTAMP + 3,
+        )
+        .expect("submission running");
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Dispatching,
+            BASE_TIMESTAMP + 4,
+        )
+        .expect("submission dispatching");
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Failed,
+            BASE_TIMESTAMP + 5,
+        )
+        .expect("submission step failed");
+    StackGroup::new(&connection)
+        .transition_stack_operation_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Failed { detail: "submission failed".to_owned() },
+            BASE_TIMESTAMP + 6,
+        )
+        .expect("submission failed");
     assert_binding_rejected(
-        &mut connection,
+        &connection,
         &operation.id,
         STACK_REPOSITORY_IDENTITY,
         "feature",
@@ -582,12 +559,12 @@ fn submission_binding_rejects_other_operation_kind_and_failed_step() {
 #[test]
 fn submission_binding_preserves_imported_stack_metadata() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let mut initial =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("feature", "02")], Vec::new());
     initial.provenance = StackProvenanceRecord::Imported;
     let import = stack_import_record();
-    store::import_stack(&mut connection, &initial, &import).expect("stack imported");
+    StackGroup::new(&connection).import_stack(&initial, &import).expect("stack imported");
     let mut step = stack_step(0, "feature", StoredStackStepState::Pending);
     step.action = StoredStackStepAction::CreateChangeRequest {
         branch_name: "feature".to_owned(),
@@ -609,39 +586,39 @@ fn submission_binding_preserves_imported_stack_metadata() {
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("submission begun");
-    store::transition_stack_operation_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        &StackOperationStateRecord::Running,
-        BASE_TIMESTAMP + 1,
-    )
-    .expect("submission running");
-    store::set_stack_operation_step_state(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        0,
-        StoredStackStepState::Dispatching,
-        BASE_TIMESTAMP + 2,
-    )
-    .expect("creation dispatching");
+    StackGroup::new(&connection).begin_stack_operation(&operation).expect("submission begun");
+    StackGroup::new(&connection)
+        .transition_stack_operation_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &StackOperationStateRecord::Running,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("submission running");
+    StackGroup::new(&connection)
+        .set_stack_operation_step_state(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            0,
+            StoredStackStepState::Dispatching,
+            BASE_TIMESTAMP + 2,
+        )
+        .expect("creation dispatching");
     let mut created = binding();
     created.last_seen_head_oid = seeded_oid("02");
-    store::record_submission_binding(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-        "feature",
-        &created,
-        BASE_TIMESTAMP + 3,
-    )
-    .expect("created request bound");
-    let persisted =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("stack loaded")
-            .expect("stack retained");
+    StackGroup::new(&connection)
+        .record_submission_binding(
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            "feature",
+            &created,
+            BASE_TIMESTAMP + 3,
+        )
+        .expect("created request bound");
+    let persisted = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack loaded")
+        .expect("stack retained");
     assert_eq!(persisted.stack.provenance, StackProvenanceRecord::Imported);
     assert_eq!(persisted.stack.nodes.len(), 1);
     assert_eq!(persisted.stack.nodes[0].provider_binding.as_ref(), Some(&created));
@@ -649,21 +626,21 @@ fn submission_binding_preserves_imported_stack_metadata() {
 }
 
 fn assert_binding_rejected(
-    connection: &mut diesel::SqliteConnection,
+    connection: &Engine,
     operation_id: &store::RecordId,
     repository_identity: &str,
     branch_name: &str,
     binding: &StackProviderBindingDetails,
 ) {
-    let error = store::record_submission_binding(
-        connection,
-        operation_id,
-        repository_identity,
-        branch_name,
-        binding,
-        BASE_TIMESTAMP + 3,
-    )
-    .expect_err("binding rejected");
+    let error = StackGroup::new(connection)
+        .record_submission_binding(
+            operation_id,
+            repository_identity,
+            branch_name,
+            binding,
+            BASE_TIMESTAMP + 3,
+        )
+        .expect_err("binding rejected");
     assert!(matches!(error, Error::Validation { .. }));
 }
 
@@ -682,7 +659,7 @@ fn binding() -> StackProviderBindingDetails {
 
 fn assert_stale_source_replacement_preserves_newer_stack(imported: bool) {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let mut bound = stack_node("left", "02");
     bound.provider_binding = Some(binding());
     let mut initial = stack(
@@ -694,22 +671,24 @@ fn assert_stale_source_replacement_preserves_newer_stack(imported: bool) {
     let import = imported.then(stack_import_record);
     if let Some(import_record) = &import {
         initial.provenance = StackProvenanceRecord::Imported;
-        store::import_stack(&mut connection, &initial, import_record).expect("initial import");
+        StackGroup::new(&connection).import_stack(&initial, import_record).expect("initial import");
     } else {
-        store::write_stack(&mut connection, &initial).expect("initial stack");
+        StackGroup::new(&connection).write_stack(&initial).expect("initial stack");
     }
-    let expected =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("initial lookup")
-            .expect("initial stack present");
+    let expected = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("initial lookup")
+        .expect("initial stack present");
 
     let mut newer = expected.stack.clone();
     newer.nodes[1].tip_oid = seeded_oid("03");
     newer.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
     if let Some(import_record) = &import {
-        store::import_stack(&mut connection, &newer, import_record).expect("concurrent import");
+        StackGroup::new(&connection)
+            .import_stack(&newer, import_record)
+            .expect("concurrent import");
     } else {
-        store::write_stack(&mut connection, &newer).expect("concurrent update");
+        StackGroup::new(&connection).write_stack(&newer).expect("concurrent update");
     }
 
     let mut stale_replacement = expected.stack.clone();
@@ -719,16 +698,17 @@ fn assert_stale_source_replacement_preserves_newer_stack(imported: bool) {
         .expect("bound node")
         .source_repository_id = Some(SOURCE_REPOSITORY_ID.to_string());
     stale_replacement.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
-    let error = store::replace_stack_if_unchanged(&mut connection, &expected, &stale_replacement)
+    let error = StackGroup::new(&connection)
+        .replace_stack_if_unchanged(&expected, &stale_replacement)
         .expect_err("stale source update refused");
     assert!(matches!(
         error,
         Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
     ));
-    let persisted =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("latest lookup")
-            .expect("latest stack present");
+    let persisted = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("latest lookup")
+        .expect("latest stack present");
     assert_eq!(persisted.stack, newer);
     assert_eq!(persisted.import, import);
 }
@@ -746,7 +726,7 @@ fn stale_source_replacement_preserves_newer_imported_stack() {
 #[test]
 fn unchanged_imported_stack_accepts_source_replacement_and_preserves_import() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let mut node = stack_node("left", "02");
     node.provider_binding = Some(binding());
     let mut initial = stack(
@@ -757,22 +737,23 @@ fn unchanged_imported_stack_accepts_source_replacement_and_preserves_import() {
     );
     initial.provenance = StackProvenanceRecord::Imported;
     let import = stack_import_record();
-    store::import_stack(&mut connection, &initial, &import).expect("initial import");
-    let expected =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("initial lookup")
-            .expect("initial stack present");
+    StackGroup::new(&connection).import_stack(&initial, &import).expect("initial import");
+    let expected = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("initial lookup")
+        .expect("initial stack present");
     let mut replacement = expected.stack.clone();
     replacement.nodes[0].provider_binding.as_mut().expect("bound node").source_repository_id =
         Some(SOURCE_REPOSITORY_ID.to_string());
     replacement.updated_at_unix_ms += STACK_TIMESTAMP_INCREMENT;
 
-    store::replace_stack_if_unchanged(&mut connection, &expected, &replacement)
+    StackGroup::new(&connection)
+        .replace_stack_if_unchanged(&expected, &replacement)
         .expect("source replacement");
-    let persisted =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("updated lookup")
-            .expect("updated stack present");
+    let persisted = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("updated lookup")
+        .expect("updated stack present");
     assert_eq!(persisted.stack, replacement);
     assert_eq!(persisted.import, Some(import));
 }
@@ -780,7 +761,7 @@ fn unchanged_imported_stack_accepts_source_replacement_and_preserves_import() {
 #[test]
 fn writing_and_loading_a_dag_with_a_join_round_trips_nodes_edges_and_a_binding() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let mut base = stack_node("base", "01");
     let mut left = stack_node("left", "02");
@@ -802,8 +783,9 @@ fn writing_and_loading_a_dag_with_a_join_round_trips_nodes_edges_and_a_binding()
         ],
     );
 
-    store::write_stack(&mut connection, &record).expect("stack written");
-    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&record).expect("stack written");
+    let loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack read")
         .expect("stack present");
 
@@ -832,7 +814,7 @@ fn writing_and_loading_a_dag_with_a_join_round_trips_nodes_edges_and_a_binding()
 #[test]
 fn writing_and_loading_a_dag_round_trips_every_field() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let mut base = stack_node("base", "01");
     base.provider_binding = None;
@@ -851,8 +833,9 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
     record.native_chain_overrides = vec![stack_native_chain_override("left", "right")];
     record.frozen_branches = vec!["left".to_string()];
 
-    store::write_stack(&mut connection, &record).expect("stack written");
-    let mut loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&record).expect("stack written");
+    let mut loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack read")
         .expect("stack present");
 
@@ -886,7 +869,7 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
 #[test]
 fn writing_a_stack_a_second_time_replaces_its_nodes_edges_and_bindings() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let first = stack(
         STACK_ID,
@@ -894,7 +877,7 @@ fn writing_a_stack_a_second_time_replaces_its_nodes_edges_and_bindings() {
         vec![stack_node("base", "01"), stack_node("left", "02")],
         vec![stack_edge("left", "base", true)],
     );
-    store::write_stack(&mut connection, &first).expect("first write");
+    StackGroup::new(&connection).write_stack(&first).expect("first write");
 
     let second = stack(
         STACK_ID,
@@ -902,9 +885,10 @@ fn writing_a_stack_a_second_time_replaces_its_nodes_edges_and_bindings() {
         vec![stack_node("base", "01"), stack_node("right", "06")],
         vec![stack_edge("right", "base", true)],
     );
-    store::write_stack(&mut connection, &second).expect("second write");
+    StackGroup::new(&connection).write_stack(&second).expect("second write");
 
-    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack read")
         .expect("stack present");
     assert_eq!(loaded.nodes.len(), 2);
@@ -917,18 +901,18 @@ fn writing_a_stack_a_second_time_replaces_its_nodes_edges_and_bindings() {
 #[test]
 fn importing_a_stack_writes_the_stack_and_import_row_atomically() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let mut record =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
     record.provenance = StackProvenanceRecord::Imported;
     let import = stack_import_record();
-    store::import_stack(&mut connection, &record, &import).expect("import committed");
+    StackGroup::new(&connection).import_stack(&record, &import).expect("import committed");
 
-    let loaded =
-        store::load_stack_with_import(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("load with import")
-            .expect("present");
+    let loaded = StackGroup::new(&connection)
+        .load_stack_with_import(STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("load with import")
+        .expect("present");
     assert_eq!(loaded.stack.nodes.len(), 1);
     let recorded_import = loaded.import.expect("import recorded alongside the stack");
     assert_eq!(recorded_import.digest, import.digest);
@@ -938,22 +922,23 @@ fn importing_a_stack_writes_the_stack_and_import_row_atomically() {
 #[test]
 fn import_application_transfers_branch_membership_from_rewritten_and_removed_stacks() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let original = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("base", "01"), stack_node("feature", "02")],
         vec![stack_edge("base", "main", true), stack_edge("feature", "base", true)],
     );
-    store::write_stack(&mut connection, &original).expect("original stack written");
+    StackGroup::new(&connection).write_stack(&original).expect("original stack written");
     let removed = stack(
         REMOVED_STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("old", "03")],
         vec![stack_edge("old", "main", true)],
     );
-    store::write_stack(&mut connection, &removed).expect("second source stack written");
-    let revision = store::stack_revision(&mut connection, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&removed).expect("second source stack written");
+    let revision = StackGroup::new(&connection)
+        .stack_revision(STACK_REPOSITORY_IDENTITY)
         .expect("current stack revision");
     let rewritten = stack(
         STACK_ID,
@@ -976,22 +961,25 @@ fn import_application_transfers_branch_membership_from_rewritten_and_removed_sta
         rewritten: vec![rewritten.clone()],
         removed_stack_ids: vec![REMOVED_STACK_ID.to_string()],
     };
-    store::apply_stack_import(&mut connection, &application)
+    StackGroup::new(&connection)
+        .apply_stack_import(&application)
         .expect("branch membership transferred");
 
-    let original_after = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let original_after = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("rewritten stack loaded")
         .expect("rewritten stack persisted");
     assert_eq!(original_after, rewritten);
     assert!(
-        store::load_stack(&mut connection, REMOVED_STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(REMOVED_STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("removed stack lookup")
             .is_none()
     );
-    let imported_after =
-        store::load_stack_with_import(&mut connection, RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
-            .expect("imported stack loaded")
-            .expect("imported stack persisted");
+    let imported_after = StackGroup::new(&connection)
+        .load_stack_with_import(RACING_STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("imported stack loaded")
+        .expect("imported stack persisted");
     assert_eq!(imported_after.stack, imported);
     assert_eq!(imported_after.import, Some(import));
 }
@@ -999,7 +987,7 @@ fn import_application_transfers_branch_membership_from_rewritten_and_removed_sta
 #[test]
 fn importing_an_invalid_import_row_rolls_back_the_stack_write() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let mut record =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
@@ -1007,9 +995,10 @@ fn importing_an_invalid_import_row_rolls_back_the_stack_write() {
     let mut invalid_import = stack_import_record();
     invalid_import.digest = String::new();
 
-    assert!(store::import_stack(&mut connection, &record, &invalid_import).is_err());
+    assert!(StackGroup::new(&connection).import_stack(&record, &invalid_import).is_err());
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("read after rolled-back import")
             .is_none()
     );
@@ -1018,11 +1007,11 @@ fn importing_an_invalid_import_row_rolls_back_the_stack_write() {
 #[test]
 fn writing_a_stack_id_already_owned_by_another_repository_is_rejected() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let owned =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
-    store::write_stack(&mut connection, &owned).expect("owner write");
+    StackGroup::new(&connection).write_stack(&owned).expect("owner write");
 
     let hijack = stack(
         STACK_ID,
@@ -1030,9 +1019,10 @@ fn writing_a_stack_id_already_owned_by_another_repository_is_rejected() {
         vec![stack_node("base", "01")],
         Vec::new(),
     );
-    assert!(store::write_stack(&mut connection, &hijack).is_err());
+    assert!(StackGroup::new(&connection).write_stack(&hijack).is_err());
 
-    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("owner read")
         .expect("owner stack unchanged");
     assert_eq!(loaded.repository_identity, STACK_REPOSITORY_IDENTITY);
@@ -1041,42 +1031,47 @@ fn writing_a_stack_id_already_owned_by_another_repository_is_rejected() {
 #[test]
 fn a_stack_scoped_to_one_repository_is_invisible_and_undeletable_from_another() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let record =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
-    store::write_stack(&mut connection, &record).expect("stack written");
+    StackGroup::new(&connection).write_stack(&record).expect("stack written");
 
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
             .expect("scoped read")
             .is_none()
     );
     assert!(
-        !store::delete_stack(&mut connection, STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
+        !StackGroup::new(&connection)
+            .delete_stack(STACK_ID, STACK_OTHER_REPOSITORY_IDENTITY)
             .expect("scoped delete attempt")
     );
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("owner read")
             .is_some()
     );
 
-    let listed_for_other =
-        store::list_stacks_for_repository(&mut connection, STACK_OTHER_REPOSITORY_IDENTITY)
-            .expect("other repository listing");
+    let listed_for_other = StackGroup::new(&connection)
+        .list_stacks_for_repository(STACK_OTHER_REPOSITORY_IDENTITY)
+        .expect("other repository listing");
     assert!(listed_for_other.is_empty());
-    let listed_for_owner =
-        store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
-            .expect("owner repository listing");
+    let listed_for_owner = StackGroup::new(&connection)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
+        .expect("owner repository listing");
     assert_eq!(listed_for_owner.len(), 1);
 
     assert!(
-        store::delete_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .delete_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("owner delete")
     );
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("post delete read")
             .is_none()
     );
@@ -1084,35 +1079,24 @@ fn a_stack_scoped_to_one_repository_is_invisible_and_undeletable_from_another() 
 
 #[test]
 fn stack_listing_reports_overflow_after_the_repository_limit() {
-    use store::sql_schema::stack::dsl as stack_dsl;
-
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let limit = usize::try_from(store::STACK_LIST_LIMIT).expect("stack limit");
     for index in 0..limit {
         let record =
             stack(&format!("stack-{index}"), STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
-        store::write_stack(&mut connection, &record).expect("stack seeded");
+        StackGroup::new(&connection).write_stack(&record).expect("stack seeded");
     }
-    let exact_population: i64 = stack_dsl::stack
-        .filter(stack_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
-        .count()
-        .get_result(&mut connection)
-        .expect("exact population");
-    assert_eq!(exact_population, store::STACK_LIST_LIMIT);
-    let exact = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+    assert!(limit > 0);
+    let exact = StackGroup::new(&connection)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
         .expect("exact limit listed");
     assert_eq!(exact.len(), limit);
 
     let overflow = stack("overflow-stack", STACK_REPOSITORY_IDENTITY, Vec::new(), Vec::new());
-    store::write_stack(&mut connection, &overflow).expect("overflow stack seeded");
-    let overflow_population: i64 = stack_dsl::stack
-        .filter(stack_dsl::repository_identity.eq(STACK_REPOSITORY_IDENTITY))
-        .count()
-        .get_result(&mut connection)
-        .expect("overflow population");
-    assert!(overflow_population > store::STACK_LIST_LIMIT);
-    let error = store::list_stacks_for_repository(&mut connection, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&overflow).expect("overflow stack seeded");
+    let error = StackGroup::new(&connection)
+        .list_stacks_for_repository(STACK_REPOSITORY_IDENTITY)
         .expect_err("overflow refused");
     assert!(matches!(
         error,
@@ -1125,7 +1109,7 @@ fn stack_listing_reports_overflow_after_the_repository_limit() {
 #[test]
 fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rejected() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let unknown_child = stack(
         STACK_ID,
@@ -1133,7 +1117,7 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
         vec![stack_node("base", "01")],
         vec![stack_edge("missing", "base", true)],
     );
-    assert!(store::write_stack(&mut connection, &unknown_child).is_err());
+    assert!(StackGroup::new(&connection).write_stack(&unknown_child).is_err());
 
     let duplicate_branch = stack(
         STACK_ID,
@@ -1141,10 +1125,11 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
         vec![stack_node("base", "01"), stack_node("base", "02")],
         Vec::new(),
     );
-    assert!(store::write_stack(&mut connection, &duplicate_branch).is_err());
+    assert!(StackGroup::new(&connection).write_stack(&duplicate_branch).is_err());
 
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("read after rejected writes")
             .is_none()
     );
@@ -1153,15 +1138,16 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
 #[test]
 fn a_stack_parent_must_be_a_node_or_the_trunk() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
     let valid = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("feature", "01")],
         vec![stack_edge("feature", "main", true)],
     );
-    store::write_stack(&mut connection, &valid).expect("trunk parent accepted");
-    let before = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    StackGroup::new(&connection).write_stack(&valid).expect("trunk parent accepted");
+    let before = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack read")
         .expect("stack present");
     assert!(!before.edges.is_empty());
@@ -1170,7 +1156,7 @@ fn a_stack_parent_must_be_a_node_or_the_trunk() {
     let mut invalid_primary = valid.clone();
     invalid_primary.edges[0].parent_branch = "missing".to_string();
     assert!(matches!(
-        store::write_stack(&mut connection, &invalid_primary),
+        StackGroup::new(&connection).write_stack(&invalid_primary),
         Err(Error::Stack {
             reason: StackRejection::DanglingParent { branch_name, parent_branch }
         }) if branch_name == "feature" && parent_branch == "missing"
@@ -1179,12 +1165,13 @@ fn a_stack_parent_must_be_a_node_or_the_trunk() {
     let mut invalid_secondary = valid.clone();
     invalid_secondary.edges.push(stack_edge("feature", "missing", false));
     assert!(matches!(
-        store::write_stack(&mut connection, &invalid_secondary),
+        StackGroup::new(&connection).write_stack(&invalid_secondary),
         Err(Error::Stack {
             reason: StackRejection::DanglingParent { branch_name, parent_branch }
         }) if branch_name == "feature" && parent_branch == "missing"
     ));
-    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+    let loaded = StackGroup::new(&connection)
+        .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("stack read")
         .expect("stack present");
     assert_eq!(loaded, before);
@@ -1193,11 +1180,11 @@ fn a_stack_parent_must_be_a_node_or_the_trunk() {
 #[test]
 fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let connection = open_stack_engine(directory.path());
 
     let record =
         stack(STACK_ID, STACK_REPOSITORY_IDENTITY, vec![stack_node("base", "01")], Vec::new());
-    store::write_stack(&mut connection, &record).expect("initial stack write");
+    StackGroup::new(&connection).write_stack(&record).expect("initial stack write");
 
     let operation = StackOperationRecord {
         id: stack_operation_id(),
@@ -1210,9 +1197,9 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    StackGroup::new(&connection).begin_stack_operation(&operation).expect("operation begun");
 
-    let write_error = store::write_stack(&mut connection, &record).unwrap_err();
+    let write_error = StackGroup::new(&connection).write_stack(&record).unwrap_err();
     assert!(matches!(
         write_error,
         Error::Stack { reason: StackRejection::IncompleteOperationsBlockWrite { ref stack_id } }
@@ -1222,7 +1209,8 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
     let mut imported_record = record.clone();
     imported_record.provenance = StackProvenanceRecord::Imported;
     let import = stack_import_record();
-    let import_error = store::import_stack(&mut connection, &imported_record, &import).unwrap_err();
+    let import_error =
+        StackGroup::new(&connection).import_stack(&imported_record, &import).unwrap_err();
     assert!(matches!(
         import_error,
         Error::Stack { reason: StackRejection::IncompleteOperationsBlockWrite { ref stack_id } }
@@ -1230,7 +1218,7 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
     ));
 
     let delete_error =
-        store::delete_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY).unwrap_err();
+        StackGroup::new(&connection).delete_stack(STACK_ID, STACK_REPOSITORY_IDENTITY).unwrap_err();
     assert!(matches!(
         delete_error,
         Error::Stack { reason: StackRejection::IncompleteOperationsBlockDelete { ref stack_id } }
@@ -1238,7 +1226,8 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
     ));
 
     assert!(
-        store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        StackGroup::new(&connection)
+            .load_stack(STACK_ID, STACK_REPOSITORY_IDENTITY)
             .expect("stack survives blocked writes")
             .is_some()
     );

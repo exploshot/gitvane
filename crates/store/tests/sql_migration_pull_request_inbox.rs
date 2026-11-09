@@ -103,6 +103,7 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
         store::PullRequestInboxBucket::Authored,
         &shared_types::PrInboxFilter { query: None, include_drafts: true },
         shared_types::PR_INBOX_LIST_LIMIT,
+        &store::StackBranchIndex::new(),
     )
     .expect("inbox listed after upgrade");
     assert_eq!(pull_request_ids(&mut connection).len(), 1);

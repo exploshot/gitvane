@@ -139,6 +139,7 @@ pub use preview::{
 #[cfg(feature = "test-support")]
 pub use sql::OverBudgetJob;
 pub use sql::READER_SLOT_POISONED;
+pub use sql::StackBranchIndex;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
@@ -286,35 +287,6 @@ pub use sql::network_mount::{
 };
 pub use sql::schema as sql_schema;
 pub use sql::{
-    APPEND_STACK_OPERATION_STEPS, APPLY_STACK_IMPORT_OPERATION, BEGIN_STACK_OPERATION,
-    CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, COMPLETE_STACK_RESTACK, DELETE_STACK_OPERATION,
-    IMPORT_STACK_OPERATION, LEGACY_STACK_STEP_ACTION_VERSION, LOAD_STACK_OPERATION_RESTORE_EDGES,
-    PRUNE_STACK_OPERATION_RETENTION, REPLACE_STACK_IF_UNCHANGED_OPERATION,
-    SET_STACK_OPERATION_STEP_STATE, STACK_EDGE_TABLE, STACK_IMPORT_TABLE,
-    STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
-    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
-    STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE, STACK_OPERATION_RESTORE_EDGE_TABLE,
-    STACK_OPERATION_RETENTION_LIMIT, STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE,
-    STACK_PROVIDER_BINDING_TABLE, STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX, STACK_TABLE,
-    SUBMISSION_STACK_STEP_ACTION_VERSION, StackEdgeRecord, StackImportApplication,
-    StackImportRecord, StackImportWrite, StackNativeChainOverrideRecord, StackNodeRecord,
-    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
-    StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackRestackCompletion,
-    StackWithImport, StoredForeignStackTool, StoredProviderRequestState,
-    StoredStackMergeBaseCollapse, StoredStackOperationKind, StoredStackOperationStateTag,
-    StoredStackPause, StoredStackPauseReason, StoredStackProvenanceTag,
-    StoredStackResolutionDetail, StoredStackResolutionProvenance, StoredStackResolutionTier,
-    StoredStackStepAction, StoredStackStepState, StoredStackSyntheticAnchorVerdict,
-    TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION, append_stack_operation_steps,
-    apply_stack_import, begin_stack_operation, complete_stack_restack, create_stack, delete_stack,
-    find_stack_operation, import_stack, list_incomplete_stack_operations,
-    list_recoverable_stack_operations, list_stacks_for_repository, load_stack,
-    load_stack_operation_restore_edges, load_stack_with_import, prune_stack_operation_retention,
-    record_submission_binding, rename_stack, replace_stack_if_unchanged,
-    set_stack_operation_step_state, stack_operation_in_flight, stack_revision,
-    transition_stack_operation_state, write_stack, write_stack_at_revision,
-};
-pub use sql::{
     APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
     BUSY_TIMEOUT_MILLISECONDS, CONDITIONAL_REQUEST_VALIDATOR_TABLE, CONNECTION_CLOSED,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -433,6 +405,22 @@ pub use sql::{
     StoredBusRecipientContext, StoredBusRefusalKind, StoredBusRefusalReceipt,
     StoredBusRetentionOutcome, StoredBusRunPrincipal, StoredBusSend, StoredBusSendContext,
     StoredBusSendDecision, StoredBusSendOutcome, StoredBusSendRequest, SystemBusClock,
+};
+pub use sql::{
+    CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,
+    STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
+    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
+    STACK_OPERATION_RETENTION_LIMIT, STACK_OPERATION_TABLE,
+    STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX, STACK_TABLE, SUBMISSION_STACK_STEP_ACTION_VERSION,
+    StackEdgeRecord, StackImportApplication, StackImportRecord, StackImportWrite,
+    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
+    StackProviderBindingDetails, StackRecord, StackRestackCompletion, StackWithImport,
+    StoredForeignStackTool, StoredProviderRequestState, StoredStackMergeBaseCollapse,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackPause,
+    StoredStackPauseReason, StoredStackProvenanceTag, StoredStackResolutionDetail,
+    StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepAction,
+    StoredStackStepState, StoredStackSyntheticAnchorVerdict,
 };
 pub use sql::{
     RECENT_REPOSITORY_LIMIT, RECENT_REPOSITORY_PATH_MAX_BYTES, list_recent_repositories,

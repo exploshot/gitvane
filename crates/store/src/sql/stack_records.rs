@@ -780,3 +780,29 @@ mod step_action_codec {
         deserialize_step_action(version, &raw).map_err(D::Error::custom)
     }
 }
+
+pub const STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX: &str = "stack submission recovery observed ";
+
+#[derive(Debug)]
+pub struct StackRestackCompletion {
+    pub operation_id: RecordId,
+    pub repository_identity: String,
+    pub updated_at_unix_ms: i64,
+    pub stack: StackRecord,
+    pub import: Option<StackImportRecord>,
+}
+
+#[derive(Debug)]
+pub struct StackImportWrite {
+    pub stack: StackRecord,
+    pub import: StackImportRecord,
+}
+
+#[derive(Debug)]
+pub struct StackImportApplication {
+    pub repository_identity: String,
+    pub expected_revision: i64,
+    pub imported: Vec<StackImportWrite>,
+    pub rewritten: Vec<StackRecord>,
+    pub removed_stack_ids: Vec<String>,
+}

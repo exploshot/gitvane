@@ -7,7 +7,6 @@ use shared_types::STACK_SCHEMA_VERSION;
 use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftVerdictDto, SaveReviewDraftRequest,
 };
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use store::{
     CommitOid, StackEdgeRecord, StackNodeRecord, StackProvenanceRecord,
@@ -26,15 +25,15 @@ const INITIAL_TIMESTAMP: i64 = 1;
 const SOURCE_TIMESTAMP: i64 = 2;
 const COMMENT_LINE: i32 = 1;
 const CHANGE_REQUEST_NUMBER: i64 = 1;
-static INTERLEAVE_DATABASE_PATH: OnceLock<PathBuf> = OnceLock::new();
+static INTERLEAVE_STORE: OnceLock<Arc<store::SqlStore>> = OnceLock::new();
 
 fn decode_after_newer_stack_write(stored: store::StackWithImport) -> Result<shared_types::Stack> {
-    let database_path = INTERLEAVE_DATABASE_PATH.get().expect("interleave path");
-    let mut connection = store::open_migrated(database_path)?;
+    let interleave = INTERLEAVE_STORE.get().expect("interleave store");
     let mut newer = stored.stack.clone();
     newer.nodes[0].tip_oid = CommitOid::parse(NEWER_OID)?;
     newer.updated_at_unix_ms = SOURCE_TIMESTAMP;
-    store::write_stack(&mut connection, &newer)?;
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::block_in_place(|| runtime.block_on(interleave.write_stack(newer)))?;
     stack_with_import_to_dto(stored)
 }
 
@@ -80,10 +79,10 @@ async fn oversized_draft_comments_are_refused_before_record_conversion() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 async fn source_persistence_refuses_a_stack_changed_after_its_read() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let oid = CommitOid::parse(OID).expect("oid");
     let initial = StackRecord {
         id: STACK_ID.to_string(),
@@ -127,9 +126,7 @@ async fn source_persistence_refuses_a_stack_changed_after_its_read() {
     let mut enriched = stack.clone();
     enriched.nodes[0].provider_binding.as_mut().expect("bound node").source_repository_id =
         Some("fork-1078".to_string());
-    INTERLEAVE_DATABASE_PATH
-        .set(store::sql_database_path(directory.path()))
-        .expect("interleave path set");
+    INTERLEAVE_STORE.set(Arc::clone(&sql)).map_err(|_| ()).expect("interleave store set");
 
     let error = persist_observed_sources(
         &sql,

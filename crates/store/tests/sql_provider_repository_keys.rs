@@ -231,8 +231,12 @@ fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups() {
         .expect("existing pull request history");
     assert!(!history_before.is_empty(), "the fixture must include retained history");
     let open_filter = PrQuery::State(PrQueryState::Open);
-    let view_before = store::list_pull_requests_matching_filter(&mut connection, &open_filter)
-        .expect("existing pull request view");
+    let view_before = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &open_filter,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("existing pull request view");
     assert!(!view_before.pull_requests.is_empty(), "the fixture must appear in the active view");
 
     let replacement = store::supersede_provider_repository_path(
@@ -292,8 +296,12 @@ fn superseded_project_keeps_history_but_leaves_pr_sync_and_active_lookups() {
         .expect("retained pull request history");
     assert!(!history_after.is_empty(), "supersession must retain the prior pull request");
     assert_eq!(history_after, history_before);
-    let view_after = store::list_pull_requests_matching_filter(&mut connection, &open_filter)
-        .expect("active pull request view after supersession");
+    let view_after = store::list_pull_requests_matching_filter(
+        &mut connection,
+        &open_filter,
+        &store::StackBranchIndex::new(),
+    )
+    .expect("active pull request view after supersession");
     assert!(
         view_after.pull_requests.is_empty(),
         "retained history must not claim the replacement path"

@@ -6,6 +6,7 @@ use diesel::prelude::*;
 use diesel::sql_types::Text;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
+use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
 use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
@@ -52,6 +53,12 @@ pub fn scratch() -> TempDir {
 
 pub fn migration_number(version: &str) -> usize {
     version.parse().expect("numeric migration version")
+}
+
+const STACK_ENGINE_FILE: &str = "stack-engine.redb";
+
+pub fn open_stack_engine(directory: &Path) -> Engine {
+    Engine::open(&directory.join(STACK_ENGINE_FILE), DEFAULT_COMMIT_LIMITS).expect("stack engine")
 }
 
 pub fn open_in(directory: &Path) -> SqliteConnection {
@@ -690,49 +697,6 @@ pub fn stack(
 
 // see NGG-593: a restack journalled before migration 38 has no restore-edge
 // table to snapshot into, so its stack must carry no edges.
-pub fn seed_historical_stack_without_edges(
-    connection: &mut SqliteConnection,
-    stack_id: &str,
-    repository_identity: &str,
-) {
-    diesel::sql_query(
-        "INSERT INTO stack (id, repository_identity, trunk_branch, schema_version, provenance, \
-         created_at, updated_at) VALUES (?, ?, 'main', 2, 'native', 1, 1)",
-    )
-    .bind::<Text, _>(stack_id)
-    .bind::<Text, _>(repository_identity)
-    .execute(connection)
-    .expect("historical stack inserted");
-    for (branch_name, oid_seed) in [("base", "01"), ("feature", "02")] {
-        let oid = seeded_oid(oid_seed);
-        diesel::sql_query(
-            "INSERT INTO stack_node (stack_id, branch_name, tip_oid) VALUES (?, ?, ?)",
-        )
-        .bind::<Text, _>(stack_id)
-        .bind::<Text, _>(branch_name)
-        .bind::<Text, _>(oid.as_str())
-        .execute(connection)
-        .expect("historical stack node inserted");
-    }
-}
-
-pub fn seed_historical_stack(
-    connection: &mut SqliteConnection,
-    stack_id: &str,
-    repository_identity: &str,
-) {
-    seed_historical_stack_without_edges(connection, stack_id, repository_identity);
-    let fork_oid = seeded_oid("30");
-    diesel::sql_query(
-        "INSERT INTO stack_edge (stack_id, child_branch, parent_branch, fork_oid, is_primary) \
-         VALUES (?, 'feature', 'base', ?, 1)",
-    )
-    .bind::<Text, _>(stack_id)
-    .bind::<Text, _>(fork_oid.as_str())
-    .execute(connection)
-    .expect("historical stack edge inserted");
-}
-
 pub fn stack_import_record() -> StackImportRecord {
     StackImportRecord {
         tool: StoredForeignStackTool::GhStack,

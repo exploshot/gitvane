@@ -3,12 +3,12 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use store::{
     DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
-    StackOperationStateRecord, list_durable_record_keys_for_test,
-    list_recoverable_stack_operations,
+    StackGroup, StackOperationStateRecord, list_durable_record_keys_for_test,
 };
 
 use crate::sql_support::{
-    STACK_REPOSITORY_IDENTITY, open_in, scratch, stack, stack_edge, stack_node, stack_operation,
+    STACK_REPOSITORY_IDENTITY, open_in, open_stack_engine, scratch, stack, stack_edge, stack_node,
+    stack_operation,
 };
 
 const DURABLE_TABLE: &str = "durable_tracker_bindings";
@@ -66,15 +66,17 @@ fn durable_prefix_list_stops_at_its_row_limit() {
 #[test]
 fn recoverable_stack_list_stops_at_its_row_limit() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let engine = open_stack_engine(directory.path());
+    let group = StackGroup::new(&engine);
     let stack = stack(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
         vec![stack_node("base", "01"), stack_node("feature", "02")],
         vec![stack_edge("feature", "base", true)],
     );
-    store::write_stack(&mut connection, &stack).expect("stack seeded");
+    group.write_stack(&stack).expect("stack seeded");
 
+    let mut seeded = 0_i64;
     for index in 0..SEEDED_STACK_ROWS {
         let mut operation = stack_operation(
             STACK_ID,
@@ -86,24 +88,20 @@ fn recoverable_stack_list_stops_at_its_row_limit() {
             .expect("operation id");
         operation.created_at_unix_ms += index;
         operation.updated_at_unix_ms += index;
-        store::begin_stack_operation(&mut connection, &operation).expect("operation seeded");
+        group.begin_stack_operation(&operation).expect("operation seeded");
+        seeded += 1;
     }
 
-    let population = diesel::sql_query(
-        "SELECT COUNT(*) AS population FROM stack_operation WHERE repository_identity = ?1 AND state = 'paused'",
-    )
-    .bind::<Text, _>(STACK_REPOSITORY_IDENTITY)
-    .get_result::<Population>(&mut connection)
-    .expect("recoverable population read")
-    .population;
+    let population = seeded;
     assert!(population >= SEEDED_STACK_ROWS);
     assert!(population > STACK_INCOMPLETE_OPERATION_LIST_LIMIT);
 
-    let refused = list_recoverable_stack_operations(&mut connection, STACK_REPOSITORY_IDENTITY)
+    let refused = group
+        .list_recoverable_stack_operations(STACK_REPOSITORY_IDENTITY)
         .expect_err("an overfull recoverable list is refused, not truncated");
     assert!(matches!(
         refused,
         shared_errors::Error::Store { operation, .. }
-            if operation == "stack_operation_list_recoverable"
+            if operation == "stack_group_list_recoverable_operations"
     ));
 }

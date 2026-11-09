@@ -7,26 +7,23 @@ use store::sql_schema::{
     agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
     bus_threads, conditional_request_validator, conflict_agent_drafts,
-    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    local_task_launch_profile, microvm_residue, microvm_sessions, model_account_pool_state,
-    model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_command_options,
-    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision, worktree,
+    dependency_analysis_provenance, draft_comment, durable_account_registry, durable_app_settings,
+    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
+    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
+    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
+    local_agent_review_reports, local_agent_review_suggestions, local_check_definitions,
+    local_check_runs, local_pull_request_projection, local_task_launch_profile, microvm_residue,
+    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_command_options, repository_configuration_legacy_keys, repository_provider_link,
+    repository_settings, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -1100,149 +1097,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(team_refreshes.is_empty());
     covered += 1;
 
-    let revisions = stack_revision::table
-        .select((stack_revision::repository_identity, stack_revision::revision))
-        .limit(ZERO_ROWS)
-        .load::<(String, i64)>(&mut connection)
-        .expect("stack revision projection");
-    assert!(revisions.is_empty());
-    covered += 1;
-
-    let stacks = stack::table
-        .select((
-            stack::id,
-            stack::repository_identity,
-            stack::trunk_branch,
-            stack::display_name,
-            stack::schema_version,
-            stack::provenance,
-            stack::discovered_provider,
-            stack::created_at,
-            stack::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, Option<String>, i32, String, Option<String>, i64, i64)>(
-            &mut connection,
-        )
-        .expect("stack projection");
-    assert!(stacks.is_empty());
-    covered += 1;
-
-    let stack_nodes = stack_node::table
-        .select((stack_node::stack_id, stack_node::branch_name, stack_node::tip_oid))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String)>(&mut connection)
-        .expect("stack node projection");
-    assert!(stack_nodes.is_empty());
-    covered += 1;
-
-    let stack_edges = stack_edge::table
-        .select((
-            stack_edge::stack_id,
-            stack_edge::child_branch,
-            stack_edge::parent_branch,
-            stack_edge::fork_oid,
-            stack_edge::is_primary,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, bool)>(&mut connection)
-        .expect("stack edge projection");
-    assert!(stack_edges.is_empty());
-    covered += 1;
-
-    let stack_provider_bindings = stack_provider_binding::table
-        .select((
-            stack_provider_binding::stack_id,
-            stack_provider_binding::branch_name,
-            stack_provider_binding::provider,
-            stack_provider_binding::account_id,
-            stack_provider_binding::remote_repository_id,
-            stack_provider_binding::source_repository_id,
-            stack_provider_binding::change_request_number,
-            stack_provider_binding::last_seen_head_oid,
-            stack_provider_binding::target_branch,
-            stack_provider_binding::state,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, Option<String>, i64, String, String, String)>(
-            &mut connection,
-        )
-        .expect("stack provider binding projection");
-    assert!(stack_provider_bindings.is_empty());
-    covered += 1;
-
-    let stack_imports = stack_import::table
-        .select((
-            stack_import::stack_id,
-            stack_import::tool,
-            stack_import::location,
-            stack_import::detected_format,
-            stack_import::detected_version,
-            stack_import::imported_snapshot_digest,
-            stack_import::imported_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, i64)>(&mut connection)
-        .expect("stack import projection");
-    assert!(stack_imports.is_empty());
-    covered += 1;
-
-    let stack_operations = stack_operation::table
-        .select((
-            stack_operation::id,
-            stack_operation::stack_id,
-            stack_operation::repository_identity,
-            stack_operation::kind,
-            stack_operation::state,
-            stack_operation::paused_json,
-            stack_operation::failure_detail,
-            stack_operation::created_at,
-            stack_operation::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, Option<String>, Option<String>, i64, i64)>(
-            &mut connection,
-        )
-        .expect("stack operation projection");
-    assert!(stack_operations.is_empty());
-    covered += 1;
-
-    let stack_operation_steps = stack_operation_step::table
-        .select((
-            stack_operation_step::operation_id,
-            stack_operation_step::ordinal,
-            stack_operation_step::branch_name,
-            stack_operation_step::action_json,
-            stack_operation_step::state,
-            stack_operation_step::resolution,
-            stack_operation_step::action_version,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, i32, String, String, String, Option<String>, i32)>(&mut connection)
-        .expect("stack operation step projection");
-    assert!(stack_operation_steps.is_empty());
-    covered += 1;
-
-    let stack_native_chain_overrides = stack_native_chain_override::table
-        .select((
-            stack_native_chain_override::stack_id,
-            stack_native_chain_override::fork_branch,
-            stack_native_chain_override::native_child_branch,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String)>(&mut connection)
-        .expect("stack native chain override projection");
-    assert!(stack_native_chain_overrides.is_empty());
-    covered += 1;
-
-    let stack_frozen_branches = stack_frozen_branch::table
-        .select((stack_frozen_branch::stack_id, stack_frozen_branch::branch_name))
-        .limit(ZERO_ROWS)
-        .load::<(String, String)>(&mut connection)
-        .expect("stack frozen branch projection");
-    assert!(stack_frozen_branches.is_empty());
-    covered += 1;
-
     let advisory_corpus_pointers = advisory_corpus_pointer::table
         .select((
             advisory_corpus_pointer::singleton,
@@ -1281,55 +1135,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         )
         .expect("dependency analysis provenance projection");
     assert!(dependency_analysis_provenances.is_empty());
-    covered += 1;
-
-    let restore_edges = stack_operation_restore_edge::table
-        .select((
-            stack_operation_restore_edge::operation_id,
-            stack_operation_restore_edge::child_branch,
-            stack_operation_restore_edge::parent_branch,
-            stack_operation_restore_edge::fork_oid,
-            stack_operation_restore_edge::is_primary,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, bool)>(&mut connection)
-        .expect("stack operation restore edge projection");
-    assert!(restore_edges.is_empty());
-    covered += 1;
-
-    let _dropped = dropped_entity_change::table
-        .select((
-            dropped_entity_change::id,
-            dropped_entity_change::repository_identity,
-            dropped_entity_change::stack_id,
-            dropped_entity_change::branch_name,
-            dropped_entity_change::entity_kind,
-            dropped_entity_change::qualified_name,
-            dropped_entity_change::file_path,
-            dropped_entity_change::trunk_commit_oid,
-            dropped_entity_change::resolved_commit_oid,
-            dropped_entity_change::content_sha256,
-            dropped_entity_change::dropped_text,
-            dropped_entity_change::recorded_at_unix_ms,
-            dropped_entity_change::reviewed_at_unix_ms,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(
-            i64,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            i64,
-            Option<i64>,
-        )>(&mut connection)
-        .expect("dropped entity projection");
     covered += 1;
 
     let cache_revision_rows = pull_request_cache_revision::table

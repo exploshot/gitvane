@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use diesel::dsl::{InnerJoinQuerySource, exists, not};
 use diesel::expression::BoxableExpression;
 use diesel::prelude::*;
@@ -19,8 +21,6 @@ use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 use crate::sql::schema::pull_request_reviewer::dsl as pull_request_reviewer_dsl;
 use crate::sql::schema::repository::dsl as repository_dsl;
 use crate::sql::schema::repository_provider_link::dsl as repository_provider_link_dsl;
-use crate::sql::schema::stack::dsl as stack_dsl;
-use crate::sql::schema::stack_node::dsl as stack_node_dsl;
 use crate::sql::tables::PULL_REQUEST_TABLE;
 use crate::sql::types::{PullRequestReviewerKind, PullRequestReviewerState, RecordId};
 
@@ -52,6 +52,8 @@ pub(crate) type FilterSource = InnerJoinQuerySource<
     crate::sql::schema::provider_repository::table,
 >;
 pub(crate) type FilterPredicate = Box<dyn BoxableExpression<FilterSource, Sqlite, SqlType = Bool>>;
+
+pub type StackBranchIndex = BTreeMap<String, Vec<String>>;
 
 #[derive(Clone, Copy)]
 enum GroupKind {
@@ -85,6 +87,7 @@ impl PrQueryRepository {
         conn: &mut SqliteConnection,
         scope: Option<&[RecordId]>,
         filter: &PrQuery,
+        stacks: &StackBranchIndex,
     ) -> Result<SavedPrViewMatches> {
         filter.validated()?;
         if let Some(accounts) = scope
@@ -96,7 +99,7 @@ impl PrQueryRepository {
                 truncated: false,
             });
         }
-        let predicate = translate(filter)?;
+        let predicate = translate(filter, stacks)?;
         let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT)
             .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
         let query_limit = PULL_REQUEST_LIST_LIMIT + 1;
@@ -142,27 +145,38 @@ impl PrQueryRepository {
         conn: &mut SqliteConnection,
         scope: Option<&[RecordId]>,
         filter: &PrQuery,
+        stacks: &StackBranchIndex,
     ) -> Result<SavedPrViewMatchCount> {
-        let matches = Self::list_matching_scoped(conn, scope, filter)?;
+        let matches = Self::list_matching_scoped(conn, scope, filter, stacks)?;
         let matched = i64::try_from(matches.pull_requests.len())
             .map_err(|_| Error::Validation { reason: PAGE_LIMIT_UNREPRESENTABLE.to_string() })?;
         Ok(SavedPrViewMatchCount { matched, truncated: matches.truncated })
     }
 }
 
-pub(crate) fn translate(query: &PrQuery) -> Result<FilterPredicate> {
-    translate_polarity(query, true)
+pub(crate) fn translate(query: &PrQuery, stacks: &StackBranchIndex) -> Result<FilterPredicate> {
+    translate_polarity(query, true, stacks)
 }
 
-fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate> {
+fn translate_polarity(
+    query: &PrQuery,
+    positive: bool,
+    stacks: &StackBranchIndex,
+) -> Result<FilterPredicate> {
     match query {
-        PrQuery::And(children) => {
-            combine(children, if positive { GroupKind::And } else { GroupKind::Or }, positive)
-        }
-        PrQuery::Or(children) => {
-            combine(children, if positive { GroupKind::Or } else { GroupKind::And }, positive)
-        }
-        PrQuery::Not(inner) => translate_polarity(inner, !positive),
+        PrQuery::And(children) => combine(
+            children,
+            if positive { GroupKind::And } else { GroupKind::Or },
+            positive,
+            stacks,
+        ),
+        PrQuery::Or(children) => combine(
+            children,
+            if positive { GroupKind::Or } else { GroupKind::And },
+            positive,
+            stacks,
+        ),
+        PrQuery::Not(inner) => translate_polarity(inner, !positive, stacks),
         PrQuery::Author(name) => {
             let matched = Box::new(pull_request_dsl::author.eq(name.clone()).assume_not_null());
             let missing = Box::new(pull_request_dsl::author.is_null());
@@ -368,27 +382,10 @@ fn translate_polarity(query: &PrQuery, positive: bool) -> Result<FilterPredicate
                             .eq(pull_request_dsl::base_ref_name),
                     )
                     .filter(parent.field(pull_request_dsl::id).ne(pull_request_dsl::id));
-                let local_match = stack_node_dsl::stack_node
-                    .inner_join(stack_dsl::stack.on(stack_dsl::id.eq(stack_node_dsl::stack_id)))
-                    .inner_join(
-                        repository_dsl::repository
-                            .on(repository_dsl::canonical_git_dir
-                                .eq(stack_dsl::repository_identity)),
-                    )
-                    .inner_join(repository_provider_link_dsl::repository_provider_link.on(
-                        repository_provider_link_dsl::local_repository_id.eq(repository_dsl::id),
-                    ))
-                    .filter(
-                        stack_node_dsl::branch_name.nullable().eq(pull_request_dsl::base_ref_name),
-                    )
-                    .filter(
-                        repository_provider_link_dsl::provider_repository_id
-                            .eq(pull_request_dsl::provider_repository_id),
-                    );
                 let matched = Box::new(
                     pull_request_dsl::base_ref_name
                         .is_not_null()
-                        .and(exists(parent_match).or(exists(local_match))),
+                        .and(exists(parent_match).or(local_stack_match(stacks))),
                 );
                 let missing = Box::new(pull_request_dsl::base_ref_name.is_null());
                 return Ok(three_valued_nullable(matched, missing, positive));
@@ -439,19 +436,45 @@ fn polarity(predicate: FilterPredicate, positive: bool) -> FilterPredicate {
     if positive { predicate } else { Box::new(not(predicate)) }
 }
 
-fn combine(children: &[PrQuery], kind: GroupKind, positive: bool) -> Result<FilterPredicate> {
+fn combine(
+    children: &[PrQuery],
+    kind: GroupKind,
+    positive: bool,
+    stacks: &StackBranchIndex,
+) -> Result<FilterPredicate> {
     let (first, rest) = children
         .split_first()
         .ok_or_else(|| Error::Validation { reason: PR_QUERY_EMPTY_GROUP.to_string() })?;
-    let mut accumulated = translate_polarity(first, positive)?;
+    let mut accumulated = translate_polarity(first, positive, stacks)?;
     for child in rest {
-        let next = translate_polarity(child, positive)?;
+        let next = translate_polarity(child, positive, stacks)?;
         accumulated = match kind {
             GroupKind::And => Box::new(accumulated.and(next)),
             GroupKind::Or => Box::new(accumulated.or(next)),
         };
     }
     Ok(accumulated)
+}
+
+fn local_stack_match(stacks: &StackBranchIndex) -> FilterPredicate {
+    let mut accumulated: FilterPredicate = Box::new(false.into_sql::<Bool>());
+    for (identity, branches) in stacks {
+        let linked =
+            exists(
+                repository_dsl::repository
+                    .inner_join(repository_provider_link_dsl::repository_provider_link.on(
+                        repository_provider_link_dsl::local_repository_id.eq(repository_dsl::id),
+                    ))
+                    .filter(repository_dsl::canonical_git_dir.eq(identity.clone()))
+                    .filter(
+                        repository_provider_link_dsl::provider_repository_id
+                            .eq(pull_request_dsl::provider_repository_id),
+                    ),
+            );
+        let on_branch = pull_request_dsl::base_ref_name.eq_any(branches.clone()).assume_not_null();
+        accumulated = Box::new(accumulated.or(linked.and(on_branch)));
+    }
+    accumulated
 }
 
 fn label_needle(label: &str) -> Result<String> {

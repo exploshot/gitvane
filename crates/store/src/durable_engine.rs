@@ -74,6 +74,10 @@ impl DurableEngine {
             .ok_or_else(|| store_failure("handle", DURABLE_ENGINE_SUBJECT, "engine is closed"))
     }
 
+    pub(crate) fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T>) -> Result<T> {
+        work(&self.handle()?)
+    }
+
     pub(crate) fn snapshot(&self) -> Result<Snapshot> {
         self.handle()?.snapshot()
     }

@@ -1100,7 +1100,7 @@ fn stack_listing_reports_overflow_after_the_repository_limit() {
         .expect_err("overflow refused");
     assert!(matches!(
         error,
-        Error::Store { operation: "stack_list", table, detail }
+        Error::Store { operation: "stack_group_list_stacks", table, detail }
             if table == "stack"
                 && detail == format!("list exceeds {} records", store::STACK_LIST_LIMIT)
     ));

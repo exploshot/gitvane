@@ -310,6 +310,7 @@ fn stage_stack_upsert_overlaid(
             }
         }
     }
+    let mut stored = sorted_stack(record);
     let stored_version = match &existing {
         Some(existing) => {
             for node in &existing.value.nodes {
@@ -317,11 +318,12 @@ fn stage_stack_upsert_overlaid(
                     stage_branch_release(snapshot, writes, overlay, repository, &node.branch_name)?;
                 }
             }
+            stored.display_name.clone_from(&existing.value.display_name);
             existing.version
         }
         None => RecordVersion::ABSENT,
     };
-    writes.put_if(&STACK_RECORDS, &stored_key, stored_version, &sorted_stack(record))?;
+    writes.put_if(&STACK_RECORDS, &stored_key, stored_version, &stored)?;
     bump_counter(snapshot, writes, &STACK_REVISIONS, &repository_key(repository))?;
     bump_counter(snapshot, writes, &STACK_OPERATION_GATES, &gate_key(repository, &record.id))
 }

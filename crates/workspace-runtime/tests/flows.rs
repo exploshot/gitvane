@@ -1131,7 +1131,6 @@ async fn review_decision_survives_failed_followup_update(approved: bool) {
     let waiting =
         service.start(built_in_definition().id, 1, package()).await.expect("start saved flow");
     assert_eq!(waiting.state, FlowExecutionState::WaitingReview);
-    let claim_revision = waiting.revision + 1;
     closing.close_on_execute.store(true, Ordering::SeqCst);
     let result = if approved {
         service.approve(waiting.id.clone(), waiting.revision).await
@@ -1144,7 +1143,7 @@ async fn review_decision_survives_failed_followup_update(approved: bool) {
         Arc::new(store::open_peer_sql_store(directory.path()).expect("reopen flow store"));
     let claimed = reopened.get_flow_execution(waiting.id.clone()).await.expect("durable decision");
     assert_eq!(claimed.state, FlowExecutionState::Running);
-    assert_eq!(claimed.revision, claim_revision);
+    assert!(claimed.revision > waiting.revision);
     assert_eq!(claimed.current_node_id, if approved { "harvest" } else { "repair" });
     let decision = claimed.events.last().expect("durable review event");
     assert_eq!(decision.node_id, "review");

@@ -612,23 +612,38 @@ impl RepositoryScope {
         recorded_identity: &str,
         canonical: &Path,
     ) -> shared_errors::Result<RestoredGrant> {
+        self.restore_authorized_repository_grant(recorded_identity, canonical, || Ok(()))
+    }
+
+    pub fn restore_authorized_repository_grant<Authorization>(
+        &self,
+        recorded_identity: &str,
+        canonical: &Path,
+        authorize: impl FnOnce() -> shared_errors::Result<Authorization>,
+    ) -> shared_errors::Result<RestoredGrant> {
         let recorded = RepositoryIdentity::parse_recorded(recorded_identity)
             .map_err(map_repository_identity_error)?;
         match RepositoryIdentity::from_directory(canonical) {
             Ok(identity) if identity == recorded => {
-                match self.grant_repository_identity(
+                let prepared = match Self::prepare_grant(
                     identity.clone(),
                     canonical,
                     GrantSource::RestoredGrant,
                 ) {
-                    Ok(()) => Ok(RestoredGrant::Granted),
+                    Ok(prepared) => prepared,
                     Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
-                        Ok(RestoredGrant::Unavailable(git_engine::repository_unavailable_reason(
-                            canonical,
-                        )))
+                        return Ok(RestoredGrant::Unavailable(
+                            git_engine::repository_unavailable_reason(canonical),
+                        ));
                     }
-                    Err(error) => Err(error),
+                    Err(error) => return Err(error),
+                };
+                let _authorization = authorize()?;
+                let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+                if !entries.entries.contains_key(&identity) {
+                    Self::insert_prepared(&mut entries, prepared)?;
                 }
+                Ok(RestoredGrant::Granted)
             }
             Ok(_) => Ok(RestoredGrant::IdentityMismatch),
             Err(RepositoryIdentityError::Metadata { .. }) => {

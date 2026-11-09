@@ -60,7 +60,10 @@ pub(crate) fn summary_tabs(
             count: count_of(summary, filter),
             detail: detail_of(summary, filter),
             selected: filter == selected,
-            enabled: summary.selectable(filter),
+            enabled: match filter {
+                ViewFilter::Repositories | ViewFilter::Attention => summary.selectable(filter),
+                ViewFilter::AwaitingReview | ViewFilter::Authored => false,
+            },
         })
         .collect()
 }

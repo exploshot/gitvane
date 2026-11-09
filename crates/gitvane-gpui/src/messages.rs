@@ -173,6 +173,19 @@ impl MessageCentre {
         cx.notify();
     }
 
+    pub fn push_with_action(
+        &mut self,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        action: ToastAction,
+        cx: &mut Context<Self>,
+    ) {
+        let summary = summary.into();
+        let id = self.insert(MessageSeverity::Error, summary.clone(), detail, None);
+        self.show(Toast { id, summary, tone: ToastTone::Failure, action: Some(action) }, cx);
+        cx.notify();
+    }
+
     pub fn confirm_with_action(
         &mut self,
         summary: impl Into<SharedString>,

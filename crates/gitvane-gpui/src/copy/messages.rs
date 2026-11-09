@@ -3,6 +3,7 @@ pub const MESSAGES_EMPTY: &str = "No messages.";
 pub const DISMISS: &str = "Dismiss";
 pub const REMOVED_FROM_RECENTS: &str = "Repository removed from recents.";
 pub const RECENT_FAILED: &str = "Could not load recent repositories";
+pub const RESTORE_REPORTED: &str = "Repository access could not be restored";
 pub const OPEN_FAILED: &str = "The repository could not be opened";
 pub const ATTENTION_ROW_MISSING: &str = "The repository is no longer in the recent list";
 pub const ATTENTION_OPEN_FAILED: &str = "The repository could not be opened for review";

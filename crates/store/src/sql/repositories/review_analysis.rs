@@ -625,7 +625,6 @@ fn capture_values(
 }
 
 fn resolve_publication_selector(
-    connection: &mut SqliteConnection,
     snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<OwnedPullRequest> {
@@ -665,7 +664,7 @@ fn resolve_scope(
         provider_repository_id: scope.provider_repository_id.clone(),
         pull_request_id: scope.pull_request_id.clone(),
     };
-    let owned = resolve_publication_selector(connection, snapshot, &selector)?;
+    let owned = resolve_publication_selector(snapshot, &selector)?;
     if owned.provider_kind != provider_kind(scope.provider_kind) || owned.head_oid != head_oid {
         return Err(invalid(UNKNOWN_OWNERSHIP));
     }
@@ -801,7 +800,7 @@ pub(crate) fn snapshot_review_publication(
     snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<ReviewPublicationBaseline> {
-    let owned = resolve_publication_selector(connection, snapshot, selector)?;
+    let owned = resolve_publication_selector(snapshot, selector)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     Ok(ReviewPublicationBaseline {
         selector: selector.clone(),
@@ -835,7 +834,7 @@ fn verify_capture(
     capture: &ReviewComparisonCapture,
 ) -> Result<DbComparison> {
     let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
-        validate_capture_ownership(connection, snapshot, owned, capture)?;
+        validate_capture_ownership(snapshot, owned, capture)?;
     let current = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -863,7 +862,6 @@ fn verify_capture(
 }
 
 fn validate_capture_ownership(
-    connection: &mut SqliteConnection,
     snapshot: &Snapshot,
     owned: &OwnedScope,
     capture: &ReviewComparisonCapture,
@@ -1086,7 +1084,7 @@ fn save_review_analysis_contents(
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
     if staged {
-        validate_capture_ownership(connection, snapshot, &owned, capture)?;
+        validate_capture_ownership(snapshot, &owned, capture)?;
     } else {
         verify_capture(connection, snapshot, &owned, capture)?;
     }
@@ -2156,7 +2154,7 @@ pub(crate) fn current_review_analysis_scope(
     snapshot: &Snapshot,
     selector: &ReviewPublicationSelector,
 ) -> Result<Option<ReviewAnalysisScope>> {
-    let owned = resolve_publication_selector(connection, snapshot, selector)?;
+    let owned = resolve_publication_selector(snapshot, selector)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())

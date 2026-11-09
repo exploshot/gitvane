@@ -2,7 +2,8 @@
 use shared_errors::{Error, Result};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::engine::{DurableEngine, Snapshot, WriteSet};
+use crate::durable_engine::DurableEngine;
+use crate::engine::{Snapshot, WriteSet};
 use crate::sql::db_models::StoredPullRequest;
 use crate::sql::error::bounded_value;
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};

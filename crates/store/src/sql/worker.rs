@@ -2360,6 +2360,7 @@ impl SqlStore {
         file_id: String,
     ) -> Result<Option<shared_types::ReviewFile>> {
         let cache = Arc::clone(&self.review_page_cache);
+        let durable = self.durable_handle();
         self.read(move |connection| {
             let mut cache = cache.lock().map_err(|_| {
                 sql_failure(
@@ -2369,7 +2370,11 @@ impl SqlStore {
                 )
             })?;
             crate::sql::repositories::review_analysis::get_review_analysis_file_cached(
-                connection, &scope, &file_id, &mut cache,
+                connection,
+                &durable.snapshot()?,
+                &scope,
+                &file_id,
+                &mut cache,
             )
         })
         .await

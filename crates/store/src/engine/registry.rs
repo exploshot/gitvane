@@ -596,7 +596,7 @@ pub const REGISTERED_INDEXES: &[IndexSpec] = &[
 ];
 
 pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
-    let mut keyspaces = vec![
+    let keyspaces = vec![
         COMMIT_COUNTER.descriptor(),
         FORMAT_VERSION.descriptor(),
         LEASE_LEDGER.descriptor(),
@@ -742,14 +742,22 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         PULL_REQUEST_INBOX_ENTRIES.descriptor(),
         PULL_REQUEST_INBOX_STATES.descriptor(),
     ];
-    #[cfg(feature = "test-support")]
-    keyspaces.extend([
+    [keyspaces, probe_keyspaces()].concat()
+}
+
+#[cfg(feature = "test-support")]
+fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
+    vec![
         PROBE_SYNCED.descriptor(),
         PROBE_RELAXED.descriptor(),
         PROBE_INDEXED_SOURCE.descriptor(),
         PROBE_INDEX.descriptor(),
-    ]);
-    keyspaces
+    ]
+}
+
+#[cfg(not(feature = "test-support"))]
+fn probe_keyspaces() -> Vec<KeyspaceDescriptor> {
+    Vec::new()
 }
 
 pub(super) const ENGINE_RESERVED: &[KeyspacePrefix] =

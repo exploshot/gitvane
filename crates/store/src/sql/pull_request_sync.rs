@@ -1,7 +1,10 @@
 // see NGG-226
+use std::collections::HashSet;
+
 use shared_errors::{Error, Result};
 
-use crate::engine::{DurableEngine, PULL_REQUEST_SYNC_STATES, RecordKey, Snapshot, WriteSet};
+use crate::durable_engine::DurableEngine;
+use crate::engine::{PULL_REQUEST_SYNC_STATES, RecordKey, Snapshot, WriteSet};
 use crate::sql::db_models::StoredPullRequestSyncState;
 use crate::sql::error::bounded_value;
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;

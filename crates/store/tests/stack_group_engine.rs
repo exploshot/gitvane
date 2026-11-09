@@ -24,7 +24,7 @@ const TRUNK: &str = "1111111111111111111111111111111111111111";
 const RESOLVED: &str = "2222222222222222222222222222222222222222";
 const DROPPED_TEXT: &str = "fn example() { upstream(); }";
 const REVIEWED_AT: i64 = 1_700_000_000_999;
-const FIRST_GENERATED_ID_SEED: usize = 0x10;
+const FIRST_GENERATED_ID_SEED: usize = 0x50;
 
 fn open(directory: &tempfile::TempDir) -> Engine {
     Engine::open(&directory.path().join(ENGINE_FILE), DEFAULT_COMMIT_LIMITS).expect("engine opened")
@@ -266,7 +266,10 @@ fn a_write_at_a_stale_revision_is_rejected_and_a_current_one_advances_it() {
     let stale = group
         .write_stack_at_revision(&restacked(&original), None, revision - 1)
         .expect_err("stale revision");
-    assert!(matches!(stale, Error::Validation { .. }));
+    assert!(matches!(
+        stale,
+        Error::Stack { reason: StackRejection::StackRecoveryPreviewStale { .. } }
+    ));
     group.write_stack_at_revision(&restacked(&original), None, revision).expect("current revision");
     assert!(group.stack_revision(STACK_REPOSITORY_IDENTITY).expect("revision reread") > revision);
 }

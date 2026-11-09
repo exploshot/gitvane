@@ -272,7 +272,7 @@ fn insert_provider_repository(connection: &mut diesel::sqlite::SqliteConnection)
         .batch_execute(
             "INSERT INTO provider_account \
              (id, provider_kind, deployment, host, origin, remote_account_id, credential_reference, login) \
-             VALUES ('0123456789abcdef0123456789abcdef', 'github', 'cloud', 'github.com', 'https://api.github.com:443', 'account', \
+             VALUES ('0123456789abcdef0123456789abcdef', 'github', 'cloud', 'github.com', 'https://github.com:443', 'account', \
              'keychain://provider-account', 'octocat')",
         )
         .expect("provider account");

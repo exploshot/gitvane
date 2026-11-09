@@ -88,7 +88,10 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use store::{AccountRegistryMutation, AgentRunRepository, NewMicroVmRecord, open_app_sql_store};
+use store::{
+    AccountRegistryMutation, AgentRunRepository, BusFixture, NewMicroVmRecord, StoredBusMailboxRow,
+    StoredBusPrincipal, StoredBusThread, open_app_sql_store,
+};
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{
     AuthorArtifact, MULTIPLAN_AUTHOR_PREFIX, NEW_AUTHOR_PREFIX, REVISION_AUTHOR_PREFIX,
@@ -380,6 +383,16 @@ const INBOX_TEST_EXPECTED_ROWS: usize = 1;
 const INBOX_TEST_SIGNAL_CAPACITY: usize = 4;
 const INBOX_TEST_CREATED_AT_MS: i64 = 1;
 const TEST_MAILBOX_PENDING_CAP: i64 = 50;
+
+fn mailbox_row(principal_id: &str, mode: &str) -> StoredBusMailboxRow {
+    StoredBusMailboxRow {
+        principal_id: principal_id.to_owned(),
+        mode: mode.to_owned(),
+        pending_cap: TEST_MAILBOX_PENDING_CAP,
+        changed_at_ms: INBOX_TEST_CREATED_AT_MS,
+        revision: 0,
+    }
+}
 
 fn model_account_pool() -> Arc<AccountPool> {
     model_account_pool_for(&[MODEL_ACCOUNT_ID])
@@ -5383,19 +5396,10 @@ async fn running_guest_gets_doorbell_from_separate_bus_service_and_can_page_dura
     let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
     let fence = stored.lease_fence.expect("run fence");
     let binding = bus.bind_run(running.run_id, fence).await.expect("run principal");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query(
-        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
-    )
-    .bind::<Text, _>(INBOX_TEST_SENDER)
-    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-    .execute(&mut connection)
-    .expect("human principal");
-    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
-        .bind::<Text, _>(INBOX_TEST_THREAD)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS))
+        .expect("human principal");
+    seed.put_thread(&StoredBusThread::note(INBOX_TEST_THREAD, INBOX_TEST_CREATED_AT_MS))
         .expect("inbox thread");
     let recipient = BusPrincipalId(running.run_id.to_hex());
     tokio::time::timeout(LIVE_STATE_DEADLINE, async {
@@ -5497,15 +5501,9 @@ async fn mailbox_mode_write_during_guest_startup_rings_durable_doorbell() {
     let stored = fixture.store.get_agent_run(running.run_id).await.expect("stored run");
     let fence = stored.lease_fence.expect("run fence");
     bus.bind_run(running.run_id, fence).await.expect("run principal");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query(
-        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
-    )
-    .bind::<Text, _>(INBOX_TEST_SENDER)
-    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-    .execute(&mut connection)
-    .expect("human principal");
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS))
+        .expect("human principal");
     let peer_store =
         Arc::new(store::open_cli_bus_sql_store(fixture._scratch.path()).expect("peer bus store"));
     let peer_bus = BusService::new(peer_store.bus().expect("peer bus handle"));
@@ -5751,19 +5749,10 @@ async fn subscription_inbox_wake_reaches_driver(
     bus.bind_run(running.run_id, stored.lease_fence.expect("run fence"))
         .await
         .expect("run principal");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query(
-        "INSERT INTO bus_principals (id, kind, created_at_ms) VALUES (?, 'human', ?)",
-    )
-    .bind::<Text, _>(INBOX_TEST_SENDER)
-    .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-    .execute(&mut connection)
-    .expect("human principal");
-    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
-        .bind::<Text, _>(INBOX_TEST_THREAD)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS))
+        .expect("human principal");
+    seed.put_thread(&StoredBusThread::note(INBOX_TEST_THREAD, INBOX_TEST_CREATED_AT_MS))
         .expect("inbox thread");
     let recipient = BusPrincipalId(running.run_id.to_hex());
     if send_during_turn {
@@ -8444,20 +8433,13 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
     reviewer.required_isolation = IsolationClass::MicroVm;
     let queued = services.admit_queued_for_test(reviewer.clone()).await.expect("queued guest");
     let recipient = BusPrincipalId(queued.run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?), (?, 'human', NULL, ?)")
-        .bind::<Text, _>(&recipient.0)
-        .bind::<Text, _>(&recipient.0)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .bind::<Text, _>(INBOX_TEST_SENDER)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
-        .expect("bus principals");
-    diesel::sql_query("INSERT INTO bus_threads (id, kind, created_at_ms) VALUES (?, 'note', ?)")
-        .bind::<Text, _>(INBOX_TEST_THREAD)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principals(&[
+        StoredBusPrincipal::agent_run(&recipient.0, None, INBOX_TEST_CREATED_AT_MS),
+        StoredBusPrincipal::human(INBOX_TEST_SENDER, INBOX_TEST_CREATED_AT_MS),
+    ])
+    .expect("bus principals");
+    seed.put_thread(&StoredBusThread::note(INBOX_TEST_THREAD, INBOX_TEST_CREATED_AT_MS))
         .expect("inbox thread");
     bus.set_mailbox_mode_by_human(
         BusPrincipalId(INBOX_TEST_SENDER.to_owned()),
@@ -12599,28 +12581,19 @@ async fn retry_with_same_admission_id_rejects_conflicting_origin() {
 
 #[tokio::test]
 async fn mailbox_mode_write_refuses_grant_revoked_after_admission() {
-    #[derive(QueryableByName)]
-    struct StoredMode {
-        #[diesel(sql_type = Text)]
-        mode: String,
-    }
-
     let fixture = fixture().await;
     let request = request(&fixture.path);
     let run_id = request.run_id;
     fixture.services.admit_queued_for_test(request).await.expect("queued run");
     let principal = BusPrincipalId(run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut connection)
-        .expect("run principal");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', 50, 1)")
-        .bind::<Text, _>(&principal.0)
-        .execute(&mut connection)
-        .expect("run mailbox");
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::agent_run(
+        &principal.0,
+        None,
+        INBOX_TEST_CREATED_AT_MS,
+    ))
+    .expect("run principal");
+    seed.put_mailbox(&mailbox_row(&principal.0, "accept")).expect("run mailbox");
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     bus.register_gui_human().await.expect("GUI human");
     let identity = repository_identity_from_directory(&fixture.path).expect("repository identity");
@@ -12638,10 +12611,12 @@ async fn mailbox_mode_write_refuses_grant_revoked_after_admission() {
         )
         .await;
     assert!(matches!(result, Err(Error::RepositoryNotInSession { .. })));
-    let stored = diesel::sql_query("SELECT mode FROM bus_mailboxes WHERE principal_id = ?")
-        .bind::<Text, _>(&principal.0)
-        .get_result::<StoredMode>(&mut connection)
-        .expect("stored mode");
+    let stored = seed
+        .mailboxes()
+        .expect("mailbox population")
+        .into_iter()
+        .find(|mailbox| mailbox.principal_id == principal.0)
+        .expect("stored mailbox");
     assert_eq!(stored.mode, "accept");
 }
 
@@ -12652,17 +12627,14 @@ async fn mailbox_read_refuses_grant_revoked_after_admission() {
     let run_id = request.run_id;
     fixture.services.admit_queued_for_test(request).await.expect("queued run");
     let principal = BusPrincipalId(run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, 1)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut connection)
-        .expect("run principal");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'hold', 50, 1)")
-        .bind::<Text, _>(&principal.0)
-        .execute(&mut connection)
-        .expect("run mailbox");
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::agent_run(
+        &principal.0,
+        None,
+        INBOX_TEST_CREATED_AT_MS,
+    ))
+    .expect("run principal");
+    seed.put_mailbox(&mailbox_row(&principal.0, "hold")).expect("run mailbox");
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     bus.register_gui_human().await.expect("GUI human");
     let before = fixture
@@ -12707,20 +12679,14 @@ async fn selected_run_mailboxes_refuse_vanished_worktree_after_admission() {
         .await
         .expect("persist worktree identity");
     let principal = BusPrincipalId(run_id.to_hex());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query("INSERT INTO bus_principals (id, kind, run_id, created_at_ms) VALUES (?, 'agent_run', ?, ?)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
-        .expect("run principal");
-    diesel::sql_query("INSERT INTO bus_mailboxes (principal_id, mode, pending_cap, changed_at_ms) VALUES (?, 'accept', ?, ?)")
-        .bind::<Text, _>(&principal.0)
-        .bind::<BigInt, _>(TEST_MAILBOX_PENDING_CAP)
-        .bind::<BigInt, _>(INBOX_TEST_CREATED_AT_MS)
-        .execute(&mut connection)
-        .expect("run mailbox");
+    let seed = BusFixture::open(fixture._scratch.path()).expect("bus fixture");
+    seed.put_principal(&StoredBusPrincipal::agent_run(
+        &principal.0,
+        None,
+        INBOX_TEST_CREATED_AT_MS,
+    ))
+    .expect("run principal");
+    seed.put_mailbox(&mailbox_row(&principal.0, "accept")).expect("run mailbox");
     let bus = BusService::new(fixture.store.bus().expect("bus store"));
     bus.register_gui_human().await.expect("GUI human");
     let before = fixture

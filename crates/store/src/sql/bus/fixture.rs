@@ -2,6 +2,7 @@ use std::path::Path;
 
 use shared_errors::Result;
 
+use super::{AGENT_RUN_KIND, AGENT_SESSION_KIND, HUMAN_KIND, RUN_RUNNING, accepting_mailbox};
 use super::{
     AGENT_RUNS, BUS_DELIVERIES, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_PRINCIPALS,
     BUS_RETENTION_CURSOR, BUS_THREADS, RecordKey, Tx, WriteSet, load_clock, load_cursor,
@@ -10,6 +11,14 @@ use super::{
 };
 
 const FIXTURE_CHUNK: usize = 40;
+const NOTE_THREAD_KIND: &str = "note";
+const FIXTURE_RUN_GROUP: &str = "group";
+const FIXTURE_REPOSITORY: &str = "repo";
+const FIXTURE_RUN_KIND: &str = "local_task";
+const FIXTURE_TASK_REF: &str = "task";
+const FIXTURE_ISOLATION: &str = "micro_vm";
+const FIXTURE_DISPOSITION: &str = "active";
+const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{
     StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
     StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
@@ -49,6 +58,10 @@ impl BusFixture {
             })?;
         }
         Ok(())
+    }
+
+    pub fn put_accepting_mailbox(&self, principal_id: &str, changed_at_ms: i64) -> Result<()> {
+        self.put_mailbox(&accepting_mailbox(principal_id, changed_at_ms))
     }
 
     pub fn put_mailbox(&self, mailbox: &StoredBusMailboxRow) -> Result<()> {
@@ -154,5 +167,98 @@ impl BusFixture {
             writes.put_if(&BUS_RETENTION_CURSOR, &RecordKey::new(), version, cursor)?;
             Ok((writes, ()))
         })
+    }
+}
+
+impl StoredBusPrincipal {
+    pub fn agent_run(run_id: &str, owner: Option<(&str, i64)>, created_at_ms: i64) -> Self {
+        Self {
+            id: run_id.to_owned(),
+            kind: AGENT_RUN_KIND.to_owned(),
+            run_id: Some(run_id.to_owned()),
+            session_id: None,
+            repository_id: None,
+            owner_instance: owner.map(|(instance, _)| instance.to_owned()),
+            owner_fence: owner.map_or(0, |(_, fence)| fence),
+            created_at_ms,
+            retired_at_ms: None,
+        }
+    }
+
+    pub fn agent_session(
+        id: &str,
+        run_id: &str,
+        session_id: &str,
+        owner: Option<(&str, i64)>,
+        created_at_ms: i64,
+    ) -> Self {
+        Self {
+            id: id.to_owned(),
+            kind: AGENT_SESSION_KIND.to_owned(),
+            session_id: Some(session_id.to_owned()),
+            ..Self::agent_run(run_id, owner, created_at_ms)
+        }
+    }
+
+    pub fn human(id: &str, created_at_ms: i64) -> Self {
+        Self {
+            id: id.to_owned(),
+            kind: HUMAN_KIND.to_owned(),
+            run_id: None,
+            session_id: None,
+            repository_id: None,
+            owner_instance: None,
+            owner_fence: 0,
+            created_at_ms,
+            retired_at_ms: None,
+        }
+    }
+}
+
+impl StoredBusThread {
+    pub fn note(id: &str, created_at_ms: i64) -> Self {
+        Self {
+            id: id.to_owned(),
+            kind: NOTE_THREAD_KIND.to_owned(),
+            repository_id: None,
+            review_ref: None,
+            created_at_ms,
+            closed_at_ms: None,
+        }
+    }
+}
+
+impl StoredAgentRun {
+    pub fn running(run_id: &str, owner: &str, fence: i64, resume_session_id: Option<&str>) -> Self {
+        Self {
+            run_id: run_id.to_owned(),
+            run_group_id: FIXTURE_RUN_GROUP.to_owned(),
+            repository_id: FIXTURE_REPOSITORY.to_owned(),
+            worktree_id: None,
+            worktree_path: None,
+            worktree_admin_identity: None,
+            kind: FIXTURE_RUN_KIND.to_owned(),
+            task_ref: FIXTURE_TASK_REF.to_owned(),
+            state: RUN_RUNNING.to_owned(),
+            required_isolation: FIXTURE_ISOLATION.to_owned(),
+            actual_isolation: None,
+            attempt: 0,
+            revision: 0,
+            lease_id: Some(FIXTURE_LEASE.to_owned()),
+            lease_fence: Some(fence),
+            owner_instance_id: Some(owner.to_owned()),
+            disposition: FIXTURE_DISPOSITION.to_owned(),
+            failure_code: None,
+            created_at_ms: 1,
+            updated_at_ms: 1,
+            ended_at_ms: None,
+            input_json: None,
+            source_worktree_path: None,
+            waiting_reset_at_ms: None,
+            resume_session_id: resume_session_id.map(str::to_owned),
+            display_name: None,
+            provider: None,
+            ticket_ref: None,
+        }
     }
 }

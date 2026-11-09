@@ -2,31 +2,30 @@ use diesel::prelude::*;
 use store::SQL_TABLE_NAMES;
 use store::sql_schema::{
     advisory_corpus_pointer, agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
-    agent_egress_denial_overflow, agent_egress_denials, agent_run_inbox_wakes,
-    agent_run_process_identity, agent_run_provenance, agent_run_steps, agent_run_unread_output,
-    agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state,
-    bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
-    bus_threads, conditional_request_validator, conflict_agent_drafts,
-    dependency_analysis_provenance, draft_comment, dropped_entity_change, durable_account_registry,
-    durable_app_settings, durable_authorized_repositories, durable_import_completion,
-    durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
-    durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    local_task_launch_profile, microvm_residue, microvm_sessions, model_account_pool_state,
-    model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
-    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
-    recent_repository, recent_repository_import, repository, repository_command_options,
-    repository_configuration_legacy_keys, repository_provider_link, repository_settings,
-    review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
-    review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision, worktree,
+    agent_egress_denial_overflow, agent_egress_denials, agent_run_process_identity,
+    agent_run_provenance, agent_run_steps, agent_run_unread_output, agent_run_usage,
+    agent_run_user_layers, agent_runs, agent_tool_calls, conditional_request_validator,
+    conflict_agent_drafts, dependency_analysis_provenance, draft_comment, dropped_entity_change,
+    durable_account_registry, durable_app_settings, durable_authorized_repositories,
+    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
+    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
+    durable_workspace_session, durable_worktree_view_state, local_agent_review_reports,
+    local_agent_review_suggestions, local_check_definitions, local_check_runs,
+    local_pull_request_projection, local_task_launch_profile, microvm_residue, microvm_sessions,
+    model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
+    pull_request_sync_state, recent_repository, recent_repository_import, repository,
+    repository_command_options, repository_configuration_legacy_keys, repository_provider_link,
+    repository_settings, review_analysis, review_analysis_chunk,
+    review_analysis_configured_teammate, review_analysis_file_index,
+    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
+    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
+    stack_revision, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -168,18 +167,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String)>(&mut connection)
         .expect("agent run unread output projection");
     assert!(unread_output_rows.is_empty());
-    covered += 1;
-
-    let inbox_wake_rows = agent_run_inbox_wakes::table
-        .select((
-            agent_run_inbox_wakes::run_id,
-            agent_run_inbox_wakes::delivery_id,
-            agent_run_inbox_wakes::wake_revision,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, i64)>(&mut connection)
-        .expect("agent run inbox wake projection");
-    assert!(inbox_wake_rows.is_empty());
     covered += 1;
 
     let artifact_rows = agent_artifacts::table
@@ -328,61 +315,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, i64, i64, String)>(&mut connection)
         .expect("agent tool calls projection");
     assert!(tool_call_rows.is_empty());
-    covered += 1;
-
-    let principal_rows = bus_principals::table
-        .select(bus_principals::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("bus principal projection");
-    assert!(principal_rows.is_empty());
-    covered += 1;
-    let mailbox_rows = bus_mailboxes::table
-        .select(bus_mailboxes::principal_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("bus mailbox projection");
-    assert!(mailbox_rows.is_empty());
-    covered += 1;
-    let grant_rows = bus_grants::table
-        .select(bus_grants::sender_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("bus grant projection");
-    assert!(grant_rows.is_empty());
-    covered += 1;
-    let thread_rows = bus_threads::table
-        .select(bus_threads::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("bus thread projection");
-    assert!(thread_rows.is_empty());
-    covered += 1;
-    let message_rows = bus_messages::table
-        .select(bus_messages::seq)
-        .limit(ZERO_ROWS)
-        .load::<i64>(&mut connection)
-        .expect("bus message projection");
-    assert!(message_rows.is_empty());
-    covered += 1;
-    let delivery_rows = bus_deliveries::table
-        .select(bus_deliveries::message_seq)
-        .limit(ZERO_ROWS)
-        .load::<i64>(&mut connection)
-        .expect("bus delivery sequence projection");
-    assert!(delivery_rows.is_empty());
-    covered += 1;
-    let clock_rows = bus_clock_state::table
-        .select(bus_clock_state::last_seen_ms)
-        .load::<i64>(&mut connection)
-        .expect("bus clock projection");
-    assert_eq!(clock_rows.len(), 1);
-    covered += 1;
-    let retention_cursor_rows = bus_retention_cursor::table
-        .select((bus_retention_cursor::sent_at_ms, bus_retention_cursor::seq))
-        .load::<(i64, i64)>(&mut connection)
-        .expect("bus retention cursor projection");
-    assert_eq!(retention_cursor_rows.len(), 1);
     covered += 1;
 
     let durable_account_registry_rows = durable_account_registry::table

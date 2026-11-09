@@ -41,7 +41,8 @@ pub use self::{
     metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
     registry::{
         AGENT_LOG, COMMIT_COUNTER, ENGINE_METRICS, FORMAT_VERSION, HISTORY_SIZE_REPORT,
-        LEASE_LEDGER, REGISTERED_PREFIXES,
+        LEASE_LEDGER, PROVIDER_PROFILES, REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS,
+        REPOSITORY_SETTINGS,
     },
     retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,

@@ -1,11 +1,8 @@
-use diesel_migrations::MigrationHarness;
 use shared_types::{PullPolicy, RepositoryCommandOptions};
-use store::{MIGRATIONS, get_repository_command_options, put_repository_command_options};
+use store::{get_repository_command_options, put_repository_command_options};
 
-use crate::sql_support::{open_in, revert_after, scratch, user_table_names};
+use crate::sql_support::scratch;
 
-const OPTIONS_TABLE: &str = "repository_command_options";
-const OPTIONS_VERSION: &str = "00000000000130";
 const REPOSITORY_A: &str = "/repo/a/.git";
 const REPOSITORY_B: &str = "/repo/b/.git";
 const REMOTE_ORIGIN: &str = "origin";
@@ -29,26 +26,6 @@ fn merge_without_remotes() -> RepositoryCommandOptions {
         pull_policy: PullPolicy::Merge,
         push_remote: None,
     }
-}
-
-#[test]
-fn command_options_migration_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let before = user_table_names(&mut connection);
-    assert!(!before.is_empty());
-    assert!(before.iter().any(|name| name == OPTIONS_TABLE));
-
-    revert_after(&mut connection, OPTIONS_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert options migration");
-    assert_eq!(reverted.to_string(), OPTIONS_VERSION);
-    let without_table = user_table_names(&mut connection);
-    assert!(!without_table.is_empty());
-    assert!(!without_table.iter().any(|name| name == OPTIONS_TABLE));
-
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply options migration");
-    assert_eq!(applied.to_string(), OPTIONS_VERSION);
-    assert_eq!(user_table_names(&mut connection), before);
 }
 
 #[test]

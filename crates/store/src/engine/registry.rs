@@ -1,10 +1,12 @@
-use shared_types::repository_insights::HistorySizeReport;
+use shared_types::{
+    RepositoryCommandOptions, RepositorySettings, repository_insights::HistorySizeReport,
+};
 
 use super::{
     keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix},
     metrics::MetricsSnapshot,
 };
-use crate::lease_ledger::LeaseLedger;
+use crate::{lease_ledger::LeaseLedger, provider_profiles::StoredProviderProfile};
 
 pub const COMMIT_COUNTER: Keyspace<()> =
     Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
@@ -16,13 +18,22 @@ pub const ENGINE_METRICS: Keyspace<MetricsSnapshot> =
     Keyspace::new("engine.metrics", &[0x00, 0x03], 1, DurabilityClass::Relaxed);
 
 pub const AGENT_LOG: Keyspace<String> =
-    Keyspace::new("durable.agent_log", &[0x30, 0x01], 1, DurabilityClass::Synced);
+    Keyspace::new("durable.agent_log", &[0x3D, 0x01], 1, DurabilityClass::Synced);
 
 pub const LEASE_LEDGER: Keyspace<LeaseLedger> =
     Keyspace::new("durable.lease_ledger", &[0x10, 0x01], 1, DurabilityClass::Synced);
 
 pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
     Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
+
+pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
+    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 1, DurabilityClass::Synced);
+
+pub const REPOSITORY_COMMAND_OPTIONS: Keyspace<RepositoryCommandOptions> =
+    Keyspace::new("durable.repository_command_options", &[0x30, 0x02], 1, DurabilityClass::Synced);
+
+pub const PROVIDER_PROFILES: Keyspace<StoredProviderProfile> =
+    Keyspace::new("durable.provider_profiles", &[0x30, 0x03], 1, DurabilityClass::Synced);
 
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
@@ -58,6 +69,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         LEASE_LEDGER.descriptor(),
         HISTORY_SIZE_REPORT.descriptor(),
         AGENT_LOG.descriptor(),
+        REPOSITORY_SETTINGS.descriptor(),
+        REPOSITORY_COMMAND_OPTIONS.descriptor(),
+        PROVIDER_PROFILES.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -76,6 +90,9 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     LEASE_LEDGER.prefix(),
     HISTORY_SIZE_REPORT.prefix(),
     AGENT_LOG.prefix(),
+    REPOSITORY_SETTINGS.prefix(),
+    REPOSITORY_COMMAND_OPTIONS.prefix(),
+    PROVIDER_PROFILES.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

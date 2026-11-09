@@ -51,6 +51,8 @@ mod job_sequence_ledger;
 mod mcp_approvals;
 #[path = "../migration_seam.rs"]
 mod migration_seam;
+#[path = "../multiplan.rs"]
+mod multiplan;
 #[path = "../no_raw_sql.rs"]
 mod no_raw_sql;
 #[cfg(unix)]

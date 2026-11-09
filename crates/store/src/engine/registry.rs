@@ -100,6 +100,9 @@ pub const MULTIPLANS: Keyspace<StoredMultiplan> =
 pub const MULTIPLAN_REPOSITORY_PRS: Keyspace<(String, String)> =
     Keyspace::new("durable.multiplan_repository_prs", &[0x39, 0x02], 1, DurabilityClass::Synced);
 
+pub const MULTIPLAN_ENTITY_OWNERS: Keyspace<String> =
+    Keyspace::new("durable.multiplan_entity_owners", &[0x39, 0x03], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -136,6 +139,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     FLOW_EXECUTIONS_BY_MULTIPLAN_PR.prefix(),
     MULTIPLANS.prefix(),
     MULTIPLAN_REPOSITORY_PRS.prefix(),
+    MULTIPLAN_ENTITY_OWNERS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

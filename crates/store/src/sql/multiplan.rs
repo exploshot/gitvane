@@ -19,15 +19,21 @@ use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
 use crate::engine::{
-    MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, RecordKey, RecordVersion, Snapshot, WriteSet,
+    MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, RecordKey, RecordVersion,
+    Snapshot, WriteSet,
 };
-use crate::sql::error::map_backend_error;
+use crate::sql::error::{map_backend_error, sql_failure};
 use crate::sql::schema::{provider_repository, repository, repository_provider_link};
 use crate::sql::tables::{
     PROVIDER_REPOSITORY_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
 };
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
+const GROUP_ENTITY: &str = "multiplan_group";
+const PR_ENTITY: &str = "multiplan_pr";
+const QUESTION_ENTITY: &str = "multiplan_question";
+const DEPENDENCY_ENTITY: &str = "multiplan_dependency";
+const ENTITY_ID_TAKEN: &str = "row violates a uniqueness constraint";
 const SAVE: &str = "save_multiplan";
 const LOAD: &str = "load_multiplan";
 const DELETE: &str = "delete_multiplan";
@@ -1234,6 +1240,44 @@ fn repository_pr_keys(stored: &StoredMultiplan) -> HashSet<(String, String, Stri
         .collect()
 }
 
+fn entity_owner_key(entity: &str, id: &str) -> RecordKey {
+    RecordKey::new().text(entity).text(id)
+}
+
+fn entity_ids(stored: &StoredMultiplan) -> HashSet<(&'static str, String)> {
+    let groups = stored.groups.iter().map(|row| (GROUP_ENTITY, row.id.clone()));
+    let prs = stored.prs.iter().map(|row| (PR_ENTITY, row.id.clone()));
+    let questions = stored.questions.iter().map(|row| (QUESTION_ENTITY, row.id.clone()));
+    let dependencies = stored.dependencies.iter().map(|row| (DEPENDENCY_ENTITY, row.id.clone()));
+    groups.chain(prs).chain(questions).chain(dependencies).collect()
+}
+
+fn stage_entity_owners(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    previous: Option<&LoadedMultiplan>,
+    stored: &StoredMultiplan,
+) -> Result<()> {
+    let before = previous.map(|loaded| entity_ids(&loaded.stored)).unwrap_or_default();
+    let after = entity_ids(stored);
+    for (entity, id) in before.difference(&after) {
+        writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, id));
+    }
+    for (entity, id) in after.difference(&before) {
+        let key = entity_owner_key(entity, id);
+        if snapshot.get(&MULTIPLAN_ENTITY_OWNERS, &key)?.is_some() {
+            return Err(sql_failure(SAVE, entity, format!("{ENTITY_ID_TAKEN}: {entity}.id")));
+        }
+        writes.put_if(
+            &MULTIPLAN_ENTITY_OWNERS,
+            &key,
+            RecordVersion::ABSENT,
+            &stored.multiplan.id,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn stage_multiplan(
     writes: &mut WriteSet,
     previous: Option<&LoadedMultiplan>,
@@ -1335,6 +1379,7 @@ pub fn save_multiplan_at_revision(
                 });
             }
             let mut writes = WriteSet::new();
+            stage_entity_owners(engine_snapshot, &mut writes, previous.as_ref(), &stored)?;
             stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
             Ok((writes, ()))
         })
@@ -1504,6 +1549,9 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
             };
             let mut writes = WriteSet::new();
             writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version);
+            for (entity, entity_id) in entity_ids(&loaded.stored) {
+                writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id));
+            }
             for (repository_id, multiplan_id, pr_id) in repository_pr_keys(&loaded.stored) {
                 writes.delete(
                     &MULTIPLAN_REPOSITORY_PRS,

@@ -362,6 +362,46 @@ async fn saved_versions_remain_immutable_when_the_draft_changes() {
     assert_eq!(record.draft, revised);
 }
 
+fn require_node_role(draft: &FlowDefinition) -> shared_errors::Result<()> {
+    if draft.nodes[1].settings.role.is_none() {
+        return Err(Error::Flow { reason: FlowRejection::Settings });
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn version_save_prevents_draft_replacement_between_validation_and_write() {
+    const COMPETING_ROUNDS: usize = 16;
+    let directory = scratch();
+    let store = Arc::new(open_store(directory.path()));
+    let flow = seeded_flow(&store).await;
+    let mut invalid = flow.clone();
+    invalid.nodes[1].settings.role = None;
+    let mut attempts = 0;
+    for _ in 0..COMPETING_ROUNDS {
+        let saving = {
+            let store = Arc::clone(&store);
+            let id = flow.id.clone();
+            tokio::spawn(async move { store.save_flow_version(id, require_node_role).await })
+        };
+        let replacing = {
+            let store = Arc::clone(&store);
+            let invalid = invalid.clone();
+            tokio::spawn(async move { store.save_flow_draft(invalid).await })
+        };
+        replacing.await.expect("replacement joined").expect("replacement saved");
+        saving.await.expect("version joined").ok();
+        store.save_flow_draft(flow.clone()).await.expect("restore draft");
+        attempts += 1;
+    }
+    assert_eq!(attempts, COMPETING_ROUNDS);
+    let record = store.get_flow(flow.id.clone()).await.expect("read flow");
+    assert!(record.versions.len() >= 2);
+    assert!(
+        record.versions.iter().all(|version| version.definition.nodes[1].settings.role.is_some())
+    );
+}
+
 #[tokio::test]
 async fn archive_restore_preserves_versions_and_simulations() {
     let directory = scratch();

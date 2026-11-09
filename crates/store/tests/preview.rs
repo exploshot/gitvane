@@ -1,9 +1,9 @@
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
-    GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
-    PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
-    PreviewProposalLayer, PreviewReadiness, PreviewStartOutcome, PreviewStopReason,
-    PreviewUnavailable, resolve_preview_proposal,
+    PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure, PreviewIdentity,
+    PreviewLocalAuthorization, PreviewPhase, PreviewProposal, PreviewProposalLayer,
+    PreviewReadiness, PreviewStartOutcome, PreviewStopReason, PreviewUnavailable,
+    resolve_preview_proposal,
 };
 use shared_types::repository_configuration::{ConfigurationScope, ResolutionContext};
 use store::open_app_sql_store;

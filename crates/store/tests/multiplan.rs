@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use diesel::prelude::*;
+use diesel::{connection::SimpleConnection, prelude::*};
 use shared_errors::{Error, ErrorClass, MultiplanRejection};
 use shared_types::flow::{FlowExecutionState, MultiplanFlowApproval};
 use shared_types::multiplan::{
@@ -16,8 +16,8 @@ use shared_types::multiplan::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
     SqlStore, delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store,
-    pr_content_hash, question_content_hash, refresh_multiplan_content_hashes,
-    save_multiplan_at_revision, sql_schema, with_multiplan_revision_guard,
+    pr_content_hash, refresh_multiplan_content_hashes, save_multiplan_at_revision, sql_schema,
+    with_multiplan_revision_guard,
 };
 
 use crate::sql_flows::{definition, execution};

@@ -1,14 +1,18 @@
 use std::{
-    fs::{File, OpenOptions, remove_file},
+    fs::{File, remove_file},
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
     path::Path,
 };
 
 use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, backends::FileBackend};
 use shared_errors::Error;
+use tempfile::NamedTempFile;
 
 use super::{
-    format::{ENGINE_FORMAT, refuse_network_filesystem, stored_format},
+    format::{
+        ENGINE_FORMAT, containing_directory, refuse_network_filesystem, stored_format,
+        sync_containing_directory,
+    },
     keyspace::MAX_RECORD_BYTES,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
@@ -51,7 +55,7 @@ fn with_file(
     fill: impl FnOnce(File) -> Result<(), Error>,
 ) -> Result<(), Error> {
     let file = opened.map_err(store_err(operation, ENGINE_SUBJECT))?;
-    let outcome = fill(file);
+    let outcome = fill(file).and_then(|()| sync_containing_directory(destination, operation));
     if outcome.is_err() {
         remove_file(destination).map_err(store_err("cleanup", ENGINE_SUBJECT))?;
     }
@@ -73,19 +77,22 @@ pub(super) fn backup(database: &Database, destination: &Path) -> Result<(), Erro
     let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
     let source =
         transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))?;
-    let replaced =
-        OpenOptions::new().read(true).write(true).create(true).truncate(true).open(destination);
-    with_file(destination, "backup", replaced, |file| {
-        write_database(file, |table| {
-            for entry in source.iter().map_err(store_err("iter", ENGINE_SUBJECT))? {
-                let (key, value) = entry.map_err(store_err("iter", ENGINE_SUBJECT))?;
-                table
-                    .insert(key.value(), value.value())
-                    .map_err(store_err("insert", ENGINE_SUBJECT))?;
-            }
-            Ok(())
-        })
-    })
+    let staged = containing_directory(destination)
+        .and_then(NamedTempFile::new_in)
+        .map_err(store_err("backup", ENGINE_SUBJECT))?;
+    let file = staged.as_file().try_clone().map_err(store_err("backup", ENGINE_SUBJECT))?;
+    write_database(file, |table| {
+        for entry in source.iter().map_err(store_err("iter", ENGINE_SUBJECT))? {
+            let (key, value) = entry.map_err(store_err("iter", ENGINE_SUBJECT))?;
+            table
+                .insert(key.value(), value.value())
+                .map_err(store_err("insert", ENGINE_SUBJECT))?;
+        }
+        Ok(())
+    })?;
+    staged.as_file().sync_all().map_err(store_err("backup", ENGINE_SUBJECT))?;
+    staged.persist(destination).map_err(store_err("backup", ENGINE_SUBJECT))?;
+    sync_containing_directory(destination, "backup")
 }
 
 fn write_records(

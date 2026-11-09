@@ -4,14 +4,14 @@ use std::{
     path::{self, Path, PathBuf},
 };
 
-use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase, WriteTransaction};
+use redb::{ConcurrencyMode, Database, DatabaseError, ReadableDatabase};
 use shared_errors::Error;
 
 use super::{
     committer::begin_immediate,
     keyspace::RecordKey,
     registry::FORMAT_VERSION,
-    table::{ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_format_version},
+    table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable, typed_record, write_format_version},
     transfer,
 };
 use crate::{
@@ -21,7 +21,7 @@ use crate::{
 
 pub const ENGINE_FORMAT: u32 = 1;
 
-pub type MigrationStep = fn(&WriteTransaction) -> Result<(), Error>;
+pub type MigrationStep = fn(&mut EngineTable<'_>) -> Result<(), Error>;
 
 pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[];
 
@@ -63,7 +63,7 @@ fn resolved_location(path: &Path) -> io::Result<PathBuf> {
     }
 }
 
-fn containing_directory(path: &Path) -> io::Result<PathBuf> {
+pub(super) fn containing_directory(path: &Path) -> io::Result<PathBuf> {
     path::absolute(path)?
         .parent()
         .map(Path::to_path_buf)
@@ -71,18 +71,30 @@ fn containing_directory(path: &Path) -> io::Result<PathBuf> {
 }
 
 pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error> {
-    if !path.try_exists().map_err(store_err("open", ENGINE_SUBJECT))? {
+    if !holds_records(path)? {
         return Ok(());
     }
-    let probe = Database::builder()
+    let probe = match Database::builder()
         .set_concurrency_mode(ConcurrencyMode::MultiWriter)
         .open_read_only(path)
-        .map_err(open_error)?;
+    {
+        Ok(probe) => probe,
+        Err(DatabaseError::RepairAborted) => return Ok(()),
+        Err(error) => return Err(open_error(error)),
+    };
     match stored_format(&probe)? {
         Some(found) if found > target => {
             Err(Error::Migration { version_found: found, version_expected: target })
         }
         Some(_) | None => Ok(()),
+    }
+}
+
+fn holds_records(path: &Path) -> Result<bool, Error> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.len() > 0),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(store_err("open", ENGINE_SUBJECT)(error)),
     }
 }
 
@@ -106,22 +118,22 @@ pub(super) fn migrate(
     database.close().map_err(store_err("close", ENGINE_SUBJECT))?;
     let exclusive = open_database(path, ConcurrencyMode::ExclusiveWriter)?;
     if let Some(from) = stored_format(&exclusive)?.filter(|stored| *stored < target) {
-        write_backup(&exclusive, &backup_path(path, from))?;
+        transfer::backup(&exclusive, &backup_path(path, from))?;
         let transaction = begin_immediate(&exclusive)?;
-        for version in from..target {
-            let index = version
-                .checked_sub(1)
-                .and_then(|index| usize::try_from(index).ok())
-                .ok_or(Error::Migration { version_found: version, version_expected: target })?;
-            let step = steps.get(index).ok_or_else(|| {
-                store_failure("migrate", ENGINE_SUBJECT, "migration step missing")
-            })?;
-            step(&transaction)?;
-        }
         {
             let mut table = transaction
                 .open_table(ENGINE_RECORDS)
                 .map_err(store_err("open_table", ENGINE_SUBJECT))?;
+            for version in from..target {
+                let index = version
+                    .checked_sub(1)
+                    .and_then(|index| usize::try_from(index).ok())
+                    .ok_or(Error::Migration { version_found: version, version_expected: target })?;
+                let step = steps.get(index).ok_or_else(|| {
+                    store_failure("migrate", ENGINE_SUBJECT, "migration step missing")
+                })?;
+                step(&mut table)?;
+            }
             write_format_version(&mut table, target)?;
         }
         transaction.commit().map_err(store_err("commit", ENGINE_SUBJECT))?;
@@ -130,10 +142,9 @@ pub(super) fn migrate(
     open_database(path, ConcurrencyMode::MultiWriter)
 }
 
-fn write_backup(database: &Database, backup: &Path) -> Result<(), Error> {
-    transfer::backup(database, backup)?;
-    containing_directory(backup)
+pub(super) fn sync_containing_directory(path: &Path, operation: &'static str) -> Result<(), Error> {
+    containing_directory(path)
         .and_then(File::open)
         .and_then(|directory| directory.sync_all())
-        .map_err(store_err("backup", ENGINE_SUBJECT))
+        .map_err(store_err(operation, ENGINE_SUBJECT))
 }

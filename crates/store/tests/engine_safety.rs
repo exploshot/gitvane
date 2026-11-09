@@ -1,14 +1,15 @@
 use std::{
-    fs::OpenOptions,
-    io,
+    fs::{File, OpenOptions},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
 };
 
-use redb::{Database, ReadableDatabase, StorageBackend, TableDefinition, WriteTransaction};
+use redb::{Database, ReadableDatabase, StorageBackend, Table, TableDefinition};
 use shared_errors::Error;
 use store::engine::{
     COMMIT_COUNTER, DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine,
@@ -22,6 +23,11 @@ const MARKER_VALUE: &[u8] = b"yes";
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const OVERSIZED_EXPORT_FORMAT: u32 = 99;
 const RECORD_COUNT: u64 = 3;
+const CRASH_CHILD_PATH: &str = "NGG2343_ENGINE_CRASH_CHILD_PATH";
+const CRASH_TEST: &str = "engine_safety::an_acknowledged_write_survives_a_killed_writer";
+const CRASH_ACKNOWLEDGED: &str = "engine-crash-child-acknowledged";
+const CRASH_VALUE: &str = "acknowledged";
+const STALE_BACKUP: &[u8] = b"stale";
 
 fn engine_file(directory: &tempfile::TempDir) -> PathBuf {
     directory.path().join("engine.redb")
@@ -37,13 +43,12 @@ fn read(engine: &Engine, key: &RecordKey) -> Option<String> {
     engine.snapshot().expect("snapshot").get(&PROBE_SYNCED, key).expect("get").map(|r| r.value)
 }
 
-fn add_marker(transaction: &WriteTransaction) -> Result<(), Error> {
-    let mut table = transaction.open_table(RAW_RECORDS).expect("table");
+fn add_marker(table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
     table.insert(MARKER_KEY, MARKER_VALUE).expect("insert");
     Ok(())
 }
 
-fn refuse_step(_transaction: &WriteTransaction) -> Result<(), Error> {
+fn refuse_step(_table: &mut Table<'_, &'static [u8], &'static [u8]>) -> Result<(), Error> {
     Err(Error::Migration { version_found: ENGINE_FORMAT, version_expected: NEXT_FORMAT })
 }
 
@@ -336,4 +341,63 @@ fn dropping_an_engine_releases_the_file_for_an_immediate_reopen() {
     let reopened = open_at(&path, ENGINE_FORMAT, &[]).expect("reopen right after drop");
     assert_eq!(read(&reopened, &RecordKey::new()).as_deref(), Some("kept"));
     reopened.close().expect("close");
+}
+
+#[test]
+fn an_acknowledged_write_survives_a_killed_writer() {
+    let key = RecordKey::new().text("crash");
+    if let Some(path) = std::env::var_os(CRASH_CHILD_PATH) {
+        let engine = Engine::open(Path::new(&path), DEFAULT_COMMIT_LIMITS).expect("child open");
+        put(&engine, &key, CRASH_VALUE);
+        println!("{CRASH_ACKNOWLEDGED}");
+        io::stdout().flush().expect("flush");
+        io::stdin().read_exact(&mut [0_u8]).expect("killed before release");
+        return;
+    }
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let mut child = Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--exact", CRASH_TEST, "--nocapture"])
+        .env(CRASH_CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("spawn writer");
+    let output = BufReader::new(child.stdout.take().expect("writer stdout"));
+    let acknowledged = output
+        .lines()
+        .map(|line| line.expect("writer line"))
+        .any(|line| line.contains(CRASH_ACKNOWLEDGED));
+    assert!(acknowledged, "writer never acknowledged its write");
+    child.kill().expect("kill writer");
+    assert!(!child.wait().expect("reap writer").success());
+    let reopened = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("reopen after a crash");
+    assert_eq!(read(&reopened, &key).as_deref(), Some(CRASH_VALUE));
+    reopened.close().expect("close");
+}
+
+#[test]
+fn an_empty_file_left_by_an_interrupted_create_is_initialised() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    File::create(&path).expect("empty file");
+    let engine = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open empty file");
+    put(&engine, &RecordKey::new(), "kept");
+    engine.close().expect("close");
+    let reopened = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("reopen");
+    assert_eq!(read(&reopened, &RecordKey::new()).as_deref(), Some("kept"));
+    reopened.close().expect("close");
+}
+
+#[test]
+fn a_backup_replace_leaves_an_open_stale_backup_intact() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open").close().expect("close");
+    let backup = backup_path(&path, ENGINE_FORMAT);
+    std::fs::write(&backup, STALE_BACKUP).expect("stale backup");
+    let stale = File::open(&backup).expect("hold stale backup");
+    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate").close().expect("close");
+    assert_eq!(std::io::read_to_string(&stale).expect("read stale").as_bytes(), STALE_BACKUP);
+    Engine::open(&backup, DEFAULT_COMMIT_LIMITS).expect("backup opens").close().expect("close");
 }

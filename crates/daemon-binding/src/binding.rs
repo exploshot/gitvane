@@ -152,7 +152,6 @@ impl OnDemandSqlStore {
     async fn get(&self) -> Result<Arc<SqlStore>> {
         let store =
             self.store.get_or_try_init(|| open_retrying_store_busy(Arc::clone(&self.open))).await?;
-        store.ensure_schema_compatible().await?;
         Ok(Arc::clone(store))
     }
 }
@@ -245,12 +244,6 @@ impl AgentRunHost {
         })?;
         *state = AgentRunHostState::Ready(services, store);
         Ok(())
-    }
-
-    pub async fn compatible(&self) -> Result<(Arc<RunServices>, Arc<SqlStore>)> {
-        let (services, store) = self.current()?;
-        store.ensure_schema_compatible().await?;
-        Ok((services, store))
     }
 
     pub fn current(&self) -> Result<(Arc<RunServices>, Arc<SqlStore>)> {
@@ -1877,7 +1870,7 @@ impl DaemonReadBinding {
                         micro_vm_refusal: None,
                     },
                 })?;
-                let (runs, store) = host.compatible().await?;
+                let (runs, store) = host.current()?;
                 let guest =
                     self.workers.as_ref().and_then(|host| host.backend.as_ref()).map(|backend| {
                         Arc::new(BackendGuest::new(Arc::clone(backend))) as Arc<dyn LocalCheckGuest>
@@ -3162,7 +3155,7 @@ impl ReadHandler for DaemonReadBinding {
             RepositoryOperation::AgentRun(operation) => {
                 stop.checkpoint()?;
                 let services = match &self.agent_run_host {
-                    Some(host) => host.compatible().await?.0,
+                    Some(host) => host.current()?.0,
                     None => {
                         Arc::clone(self.agent_runs.as_ref().ok_or_else(|| Error::AgentRun {
                             reason: shared_errors::AgentRunError::IsolationUnavailable {
@@ -3184,7 +3177,7 @@ impl ReadHandler for DaemonReadBinding {
             } => {
                 stop.checkpoint()?;
                 let (services, store) = match &self.agent_run_host {
-                    Some(host) => host.compatible().await?,
+                    Some(host) => host.current()?,
                     None => {
                         let (services, store) =
                             self.conflict_host.as_ref().ok_or_else(|| Error::AgentRun {

@@ -8,7 +8,7 @@ use crate::sql::error::bounded_value;
 use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
 use crate::sql::records::{ProviderAccountRecord, fold_login};
 use crate::sql::repositories::engine_limits::within_limit;
-use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
+use crate::sql::subjects::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::{ProviderHost, RecordId, StoredProviderKind};
 
 const UPSERT_OPERATION: &str = "provider_account_upsert";

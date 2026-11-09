@@ -6,8 +6,8 @@ use super::{AGENT_RUN_KIND, AGENT_SESSION_KIND, HUMAN_KIND, RUN_RUNNING, accepti
 use super::{
     AGENT_RUNS, BUS_DELIVERIES, BUS_GRANTS, BUS_MAILBOXES, BUS_MESSAGES, BUS_PRINCIPALS,
     BUS_RETENTION_CURSOR, BUS_THREADS, RecordKey, Tx, WriteSet, load_clock, load_cursor,
-    message_record_by_id, principal_key, stage_message, stage_message_delete, stage_new_principal,
-    stage_run,
+    message_record_by_id, principal_key, run_key, stage_message, stage_message_delete,
+    stage_new_principal, stage_run,
 };
 
 const FIXTURE_CHUNK: usize = 40;
@@ -22,12 +22,16 @@ const FIXTURE_ISOLATION: &str = "micro_vm";
 const FIXTURE_DISPOSITION: &str = "active";
 const FIXTURE_LEASE: &str = "lease";
 pub use crate::agent_records::{
-    StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow, StoredBusMessage,
-    StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread, StoredMicroVmSession,
-    StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolHistoryRetention,
+    StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
+    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredPoolHistoryRetention,
 };
 use crate::durable_engine::DurableEngine;
-use crate::engine::{MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES};
+use crate::engine::{
+    AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES,
+    RecordVersion,
+};
 use crate::sql::microvm::stage_session_insert;
 use crate::sql::model_account_pool::{capacity_sample_key, stage_binding_put};
 use crate::sql::open::sql_database_path;
@@ -201,6 +205,27 @@ impl BusFixture {
             .into_iter()
             .map(|(_, r)| r.value)
             .collect())
+    }
+
+    pub fn put_artifacts(&self, artifacts: &[StoredAgentArtifact]) -> Result<()> {
+        self.durable.commit_optimistic(|_| {
+            let mut writes = WriteSet::new();
+            for artifact in artifacts {
+                writes.put_if(
+                    &AGENT_ARTIFACTS,
+                    &RecordKey::new().text(&artifact.id),
+                    RecordVersion::ABSENT,
+                    artifact,
+                )?;
+                writes.put_if(
+                    &AGENT_ARTIFACTS_BY_RUN,
+                    &run_key(&artifact.run_id).text(&artifact.id),
+                    RecordVersion::ABSENT,
+                    &artifact.id,
+                )?;
+            }
+            Ok((writes, ()))
+        })
     }
 
     pub fn clear_capacity_samples(&self) -> Result<()> {

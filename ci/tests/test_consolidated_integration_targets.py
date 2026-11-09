@@ -14,16 +14,13 @@ ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODULES = {
     'crates/agent-mcp': ('agent-mcp', 4),
     'crates/git-engine': ('git-engine', 164),
-    'crates/store': ('store', 106),
+    'crates/store': ('store', 93),
     'src-tauri': ('ngg', 93),
     'crates/providers': ('providers', 58),
     'crates/shared-types': ('shared-types', 64),
     'crates/workspace-runtime': ('workspace-runtime', 111),
     'crates/cli': ('cli', 94),
 }
-EXPECTED_MIGRATION_DIRECTORIES = 136
-LATEST_MIGRATION_VERSION = 137
-RESERVED_MIGRATION_VERSIONS = {90}
 MIN_CONSOLIDATED_CRATES = 8
 MIN_MODULE_FILES = 500
 MIN_ACCOUNT_POOL_TESTS = 15
@@ -43,21 +40,6 @@ REPIN_SPEC.loader.exec_module(repin)
 
 
 class ConsolidatedIntegrationTargets(unittest.TestCase):
-    def test_store_migration_directory_count_and_reserved_versions(self):
-        directories = sorted(
-            path for path in (ROOT / 'crates/store/migrations').iterdir()
-            if path.is_dir() and path.name[:14].isdigit()
-        )
-        self.assertGreater(len(directories), 0)
-        self.assertEqual(len(directories), EXPECTED_MIGRATION_DIRECTORIES)
-        versions = [int(path.name[:14]) for path in directories]
-        self.assertEqual(len(set(versions)), len(directories))
-        self.assertEqual(max(versions), LATEST_MIGRATION_VERSION)
-        self.assertEqual(
-            set(range(1, LATEST_MIGRATION_VERSION + 1)) - set(versions),
-            RESERVED_MIGRATION_VERSIONS,
-        )
-
     def test_gitlab_token_scope_map_tests_are_in_the_pinned_core_target(self):
         tests = ROOT / 'crates/gitvane-core/tests'
         module_names = repin.source_tests(tests / 'gitlab_token_scope_map.rs')

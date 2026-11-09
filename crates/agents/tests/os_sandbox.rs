@@ -244,7 +244,7 @@ const MINIMUM_PRESENT_READ_ROOTS: usize = 1;
 const SANDBOX_PROFILE_FLAG: &str = "-p";
 
 fn database_in(directory: &Path) -> PathBuf {
-    directory.join(store::SQL_DATABASE_FILE_NAME)
+    store::sql_database_path(directory)
 }
 
 #[test]
@@ -252,10 +252,11 @@ fn profile_lock_sidecars_are_derived_from_the_store_suffixes() {
     let (root, _worktree, _outside, _ssh) = fixture();
     let database = database_in(root.path());
     let sidecars = os_sandbox::profile_lock_sidecars(&database);
-    let expected: Vec<PathBuf> = [store::WRITER_LOCK_SUFFIX, store::PEER_PRESENCE_LOCK_SUFFIX]
-        .iter()
-        .map(|suffix| store::sidecar_path(&database, suffix))
-        .collect();
+    let expected: Vec<PathBuf> =
+        [store::GUI_OWNER_LOCK_SUFFIX, store::REVIEW_SUBMISSION_LOCK_SUFFIX]
+            .iter()
+            .map(|suffix| store::sidecar_path(&database, suffix))
+            .collect();
     assert_eq!(sidecars.len(), EXPECTED_SIDECAR_COUNT);
     assert_eq!(sidecars, expected);
     assert_ne!(sidecars[0], sidecars[1]);
@@ -348,7 +349,7 @@ fn linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_r
 fn sandbox_refuses_relative_profile_lock_sidecars() {
     let (_root, worktree, _outside, _ssh) = fixture();
     let executable = std::env::current_exe().expect("test executable");
-    let relative = vec![PathBuf::from(store::SQL_DATABASE_FILE_NAME)];
+    let relative = vec![PathBuf::from(store::DURABLE_ENGINE_FILE_NAME)];
     assert!(matches!(
         os_sandbox::command(&worktree, &executable, &[], &relative),
         Err(Error::AgentRun {

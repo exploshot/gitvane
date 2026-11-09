@@ -1,7 +1,3 @@
-use diesel::migration::MigrationSource;
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
-use diesel_migrations::MigrationHarness;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use shared_errors::{AgentToolingRejection, Error};
@@ -12,27 +8,12 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
 use shared_types::repository_configuration::{ConfigurationScope, SCOPE_KEY_SEPARATOR};
 use store::{
-    AgentRunRecord, MIGRATIONS, append_tool_call, list_server_activations, list_tool_calls,
-    open_app_sql_store, open_migrated, put_model_provenance, put_raw_durable_blob_for_test,
-    set_server_activation, sql_database_path,
+    AgentRunRecord, append_tool_call, list_server_activations, list_tool_calls, open_app_sql_store,
+    put_model_provenance, put_raw_durable_blob_for_test, set_server_activation,
 };
 
-use crate::sql_support::{
-    applied_migration_versions, migration_number, open_in, revert_after, scratch, user_table_names,
-};
+use crate::sql_support::scratch;
 
-const MIGRATION_VERSION: &str = "00000000000071";
-const PREVIOUS_MIGRATION_VERSION: &str = "00000000000070";
-const APPROVAL_MIGRATION_VERSION: &str = "00000000000072";
-const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
-const ADDED_TABLES: [&str; 4] = [
-    "agent_run_provenance",
-    "agent_tool_calls",
-    "mcp_server_activations",
-    "repository_configuration_legacy_keys",
-];
-const REPOSITORY_CONFIGURATION_TABLES: [&str; 2] =
-    ["durable_repository_configuration", "repository_configuration_legacy_keys"];
 const REPOSITORY_IDENTITY: &str = "directory:1:2";
 const SERVER: &str = "gitvane";
 const TOOL: &str = "commit_diff";
@@ -48,20 +29,6 @@ const TOOL_ELAPSED_MS: u64 = 12;
 const EXPECTED_SINGLE_ROW: i64 = 1;
 const ENCODING_ONE: u8 = 1;
 const ENCODING_TWO: u8 = 2;
-
-#[derive(QueryableByName)]
-struct PayloadRow {
-    #[diesel(sql_type = Binary)]
-    payload: Vec<u8>,
-}
-
-#[derive(QueryableByName)]
-struct LegacyPayloadRow {
-    #[diesel(sql_type = Binary)]
-    original_payload: Vec<u8>,
-    #[diesel(sql_type = Binary)]
-    upgraded_payload: Vec<u8>,
-}
 
 fn configuration_key() -> String {
     format!(
@@ -105,24 +72,6 @@ fn schema_two_configuration(include_server: bool) -> Vec<u8> {
     let mut bytes = vec![ENCODING_TWO];
     bytes.extend(serde_json::to_vec(&payload).expect("schema two configuration fixture"));
     bytes
-}
-
-fn insert_configuration(connection: &mut diesel::SqliteConnection, key: &str, payload: &[u8]) {
-    diesel::sql_query(
-        "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)",
-    )
-    .bind::<Text, _>(key)
-    .bind::<Binary, _>(payload)
-    .execute(connection)
-    .expect("configuration fixture inserted");
-}
-
-fn stored_configuration(connection: &mut diesel::SqliteConnection, key: &str) -> Vec<u8> {
-    diesel::sql_query("SELECT payload FROM durable_repository_configuration WHERE record_key = ?")
-        .bind::<Text, _>(key)
-        .get_result::<PayloadRow>(connection)
-        .expect("configuration fixture read")
-        .payload
 }
 
 fn run_record() -> AgentRunRecord {
@@ -179,158 +128,6 @@ fn call_record_with_sequence(decision: Value, digest: &str, sequence: u64) -> To
     .expect("tool call fixture")
 }
 
-#[test]
-fn tooling_migration_rejects_unknown_field_in_prefix_one_payload() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    let mut payload: Value =
-        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
-    payload["scope"]["unexpected"] = json!(true);
-    let mut invalid = vec![ENCODING_ONE];
-    invalid.extend(serde_json::to_vec(&payload).expect("unknown field fixture"));
-    insert_configuration(&mut connection, &key, &invalid);
-    assert!(connection.run_next_migration(MIGRATIONS).is_err());
-    assert_eq!(stored_configuration(&mut connection, &key), invalid);
-    let versions = applied_migration_versions(&mut connection);
-    assert!(!versions.is_empty());
-    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
-}
-
-#[test]
-fn tooling_migration_rejects_allow_as_default_decision() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    let mut payload: Value =
-        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
-    payload["mcpPolicy"]["defaultDecision"] = json!("allow");
-    let mut invalid = vec![ENCODING_ONE];
-    invalid.extend(serde_json::to_vec(&payload).expect("allow default fixture"));
-    insert_configuration(&mut connection, &key, &invalid);
-    assert!(connection.run_next_migration(MIGRATIONS).is_err());
-    assert_eq!(stored_configuration(&mut connection, &key), invalid);
-    let versions = applied_migration_versions(&mut connection);
-    assert!(!versions.is_empty());
-    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
-}
-
-#[test]
-fn tooling_migration_rejects_unknown_policy_entry_decision() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    let mut payload: Value =
-        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
-    payload["mcpPolicy"]["entries"][0]["decision"] = json!("ask");
-    let mut invalid = vec![ENCODING_ONE];
-    invalid.extend(serde_json::to_vec(&payload).expect("unknown decision fixture"));
-    insert_configuration(&mut connection, &key, &invalid);
-    assert!(connection.run_next_migration(MIGRATIONS).is_err());
-    assert_eq!(stored_configuration(&mut connection, &key), invalid);
-    let versions = applied_migration_versions(&mut connection);
-    assert!(!versions.is_empty());
-    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
-}
-
-#[test]
-fn tooling_migration_restores_encoding_one_schema_two_bytes_on_downgrade() {
-    for include_server in [false, true] {
-        let directory = scratch();
-        let mut connection = open_in(directory.path());
-        revert_after(&mut connection, MIGRATION_VERSION);
-        connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-        let key = configuration_key();
-        let mut original = schema_two_configuration(include_server);
-        original[0] = ENCODING_ONE;
-        insert_configuration(&mut connection, &key, &original);
-        connection.run_next_migration(MIGRATIONS).expect("apply tooling");
-        let upgraded = stored_configuration(&mut connection, &key);
-        assert_eq!(upgraded.first(), Some(&ENCODING_TWO));
-        assert_eq!(&upgraded[1..], &original[1..]);
-        let legacy = diesel::sql_query(
-            "SELECT original_payload, upgraded_payload \
-             FROM repository_configuration_legacy_keys WHERE record_key = ?",
-        )
-        .bind::<Text, _>(&key)
-        .get_result::<LegacyPayloadRow>(&mut connection)
-        .expect("original payload recorded");
-        assert_eq!(legacy.original_payload, original);
-        assert_eq!(legacy.upgraded_payload, upgraded);
-        connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
-        assert_eq!(stored_configuration(&mut connection, &key), original);
-    }
-}
-
-#[test]
-fn tooling_migration_preserves_schema_two_payload_on_downgrade() {
-    for include_server in [false, true] {
-        let directory = scratch();
-        let mut connection = open_in(directory.path());
-        revert_after(&mut connection, MIGRATION_VERSION);
-        connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-        let key = configuration_key();
-        let original = schema_two_configuration(include_server);
-        insert_configuration(&mut connection, &key, &original);
-        connection.run_next_migration(MIGRATIONS).expect("apply tooling");
-        assert_eq!(stored_configuration(&mut connection, &key), original);
-        connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
-        assert_eq!(stored_configuration(&mut connection, &key), original);
-    }
-}
-
-#[test]
-fn tooling_migration_restores_noncanonical_schema_one_bytes_on_downgrade() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    let payload: Value =
-        serde_json::from_slice(&legacy_configuration()[1..]).expect("legacy configuration JSON");
-    let mut original = vec![ENCODING_ONE];
-    original.extend(serde_json::to_vec_pretty(&payload).expect("spaced configuration fixture"));
-    assert_ne!(original, legacy_configuration());
-    insert_configuration(&mut connection, &key, &original);
-    connection.run_next_migration(MIGRATIONS).expect("apply tooling");
-    let upgraded = stored_configuration(&mut connection, &key);
-    assert_eq!(upgraded.first(), Some(&ENCODING_TWO));
-    assert_ne!(upgraded, original);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling again");
-    assert_eq!(stored_configuration(&mut connection, &key), original);
-}
-
-#[test]
-fn tooling_migration_rejects_downgrade_after_upgraded_payload_changes() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    insert_configuration(&mut connection, &key, &legacy_configuration());
-    connection.run_next_migration(MIGRATIONS).expect("apply tooling");
-    let mut edited = stored_configuration(&mut connection, &key);
-    edited.push(b' ');
-    diesel::sql_query(
-        "UPDATE durable_repository_configuration SET payload = ? WHERE record_key = ?",
-    )
-    .bind::<Binary, _>(edited.as_slice())
-    .bind::<Text, _>(&key)
-    .execute(&mut connection)
-    .expect("edit upgraded configuration");
-    assert!(connection.revert_last_migration(MIGRATIONS).is_err());
-    assert_eq!(stored_configuration(&mut connection, &key), edited);
-    let versions = applied_migration_versions(&mut connection);
-    assert!(!versions.is_empty());
-    assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
-}
-
 fn provenance(model: &str) -> ModelProvenance {
     serde_json::from_value(json!({
         "runId": run_record().run.run_id.to_hex(),
@@ -347,73 +144,6 @@ fn provenance(model: &str) -> ModelProvenance {
 
 fn runtime() -> tokio::runtime::Runtime {
     tokio::runtime::Builder::new_current_thread().build().expect("runtime")
-}
-
-#[test]
-fn tooling_migration_upgrades_nonempty_v1_policy_and_survives_reopen() {
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    assert_eq!(embedded.len(), MIGRATION_COUNT);
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, APPROVAL_MIGRATION_VERSION);
-    let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
-    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    assert_eq!(reverted.to_string(), MIGRATION_VERSION);
-    let key = configuration_key();
-    insert_configuration(&mut connection, &key, &legacy_configuration());
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply tooling");
-    assert_eq!(applied.to_string(), MIGRATION_VERSION);
-    let legacy = diesel::sql_query(
-        "SELECT original_payload, upgraded_payload \
-         FROM repository_configuration_legacy_keys WHERE record_key = ?",
-    )
-    .bind::<Text, _>(&key)
-    .get_result::<LegacyPayloadRow>(&mut connection)
-    .expect("legacy payload recorded");
-    assert_eq!(legacy.original_payload, legacy_configuration());
-    assert_eq!(legacy.upgraded_payload, stored_configuration(&mut connection, &key));
-    let tables = user_table_names(&mut connection);
-    assert!(tables.len() >= ADDED_TABLES.len());
-    for table in ADDED_TABLES {
-        assert!(tables.iter().any(|name| name == table));
-    }
-    drop(connection);
-
-    let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
-    let reopened_tables = user_table_names(&mut reopened);
-    assert!(!reopened_tables.is_empty());
-    for table in REPOSITORY_CONFIGURATION_TABLES {
-        assert!(reopened_tables.iter().all(|name| name != table));
-    }
-}
-
-#[test]
-fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, APPROVAL_MIGRATION_VERSION);
-    let approval = connection.revert_last_migration(MIGRATIONS).expect("revert approval scope");
-    assert_eq!(approval.to_string(), APPROVAL_MIGRATION_VERSION);
-    connection.revert_last_migration(MIGRATIONS).expect("revert tooling");
-    let key = configuration_key();
-    let valid = legacy_configuration();
-    insert_configuration(&mut connection, &key, &valid);
-    let invalid_key = format!("other{SCOPE_KEY_SEPARATOR}repository");
-    let invalid = vec![9, b'{', b'}'];
-    insert_configuration(&mut connection, &invalid_key, &invalid);
-    assert!(connection.run_next_migration(MIGRATIONS).is_err());
-    assert_eq!(stored_configuration(&mut connection, &key), valid);
-    assert_eq!(stored_configuration(&mut connection, &invalid_key), invalid);
-    let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.len(), migration_number(PREVIOUS_MIGRATION_VERSION));
-    assert_eq!(versions.last().map(String::as_str), Some(PREVIOUS_MIGRATION_VERSION));
-    let tables = user_table_names(&mut connection);
-    assert!(tables.len() >= ADDED_TABLES.len());
-    for table in ADDED_TABLES {
-        assert!(tables.iter().all(|name| name != table));
-    }
 }
 
 #[test]

@@ -1,1 +1,0 @@
-DROP TABLE local_pull_request_projection;

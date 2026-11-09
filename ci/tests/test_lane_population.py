@@ -724,11 +724,6 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'npm', 'install', '--prefix', 'ci'", lane)
         self.assertIn(".withExec(['node', '--test', 'ci/tests/daemon-cross.test.mjs'])\n        .withExec(['node', '--test', 'ci/tests/cli-cross.test.mjs']),\n      runId,", lane)
 
-    def test_the_store_sql_lane_runs_the_schema_conformance_test(self):
-        body = self.lane('storeSqlTests')
-        self.assertIn("'--test', 'store_integration'", body)
-        self.assertIn("'sql_schema_conformance::'", body)
-
     def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
         body = self.lane('reviewContracts')
         self.assertIn("...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'", body)

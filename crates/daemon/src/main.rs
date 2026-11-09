@@ -375,7 +375,7 @@ async fn serve_claimed(
                 .with_transport_credentials(credentials)
                 .with_preview_mapping_opener(move || {
                     let data_dir = daemon_data_directory(&store_config_directory, owned)?;
-                    store::try_open_peer_sql_store(&data_dir).map(Arc::new)
+                    store::open_peer_sql_store(&data_dir).map(Arc::new)
                 })
                 .with_agent_run_host(run_host);
             match graph_cache.cache_engine() {
@@ -472,7 +472,7 @@ async fn initialize_agent_runs(
     owned: bool,
 ) -> Result<(Arc<RunServices>, Arc<store::SqlStore>)> {
     let app_data_dir = daemon_data_directory(config_directory, owned)?;
-    let store = Arc::new(store::try_open_cli_bus_sql_store(&app_data_dir)?);
+    let store = Arc::new(store::open_cli_bus_sql_store(&app_data_dir)?);
     let bus = BusService::new(store.bus()?);
     let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
     let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);

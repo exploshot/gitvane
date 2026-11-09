@@ -1,1 +1,0 @@
-DROP INDEX bus_principals_current_session;

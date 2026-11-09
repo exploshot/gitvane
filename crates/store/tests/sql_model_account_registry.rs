@@ -1,78 +1,29 @@
-use diesel::connection::SimpleConnection;
-use diesel::prelude::*;
-use diesel::sql_types::{Binary, Text};
-use diesel_migrations::MigrationHarness;
 use shared_errors::{AccountRegistryRejection as Rejection, Error};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountSelection,
     AccountToolKind, ToolAccountSelection,
 };
 use std::sync::{Arc, Barrier};
-use store::{
-    AccountRegistryMutation, MIGRATIONS, open_app_sql_store, open_peer_sql_store, sql_database_path,
-};
+use store::engine::{DEFAULT_COMMIT_LIMITS, DURABLE_ACCOUNT_REGISTRY, Engine, RecordKey, WriteSet};
+use store::{AccountRegistryMutation, open_app_sql_store, open_peer_sql_store, sql_database_path};
 
-use crate::sql_support::{open_in, revert_after, scratch};
+use crate::sql_support::scratch;
 
 const FIRST_ID: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
 const SECOND_ID: &str = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const CREATED_AT: i64 = 1_757_000_000;
 const CONCURRENCY: usize = 1;
 const INCREASED_CONCURRENCY: usize = 2;
-const RESTORED_CONCURRENCY: usize = 3;
 const REGISTRY_ENCODING_VERSION: u8 = 1;
-const REGISTRY_KEY: &str = "current";
-const CONCURRENCY_MIGRATION: &str = "00000000000079";
-const CARRY_MIGRATION: &str = "00000000000080";
-const EMPTY_POOL_STATE: &str = "{\"accounts\":[],\"leases\":{}}";
 
 #[test]
-fn model_pool_compare_reports_busy_and_recovers_after_writer_releases() {
+fn malformed_pool_state_is_rejected() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("sql store");
-    let path = sql_database_path(directory.path());
-    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("writer connection");
-    writer.batch_execute("PRAGMA busy_timeout = 0").expect("busy timeout");
-    writer
-        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
-            let error = store
-                .compare_model_account_pool_state(None, EMPTY_POOL_STATE.to_owned())
-                .expect_err("second writer must be busy");
-            assert!(matches!(error, Error::StoreBusy { .. }));
-            assert_eq!(error.code(), "store_busy");
-            assert_eq!(error.class(), shared_errors::ErrorClass::Busy);
-            assert!(!error.to_string().contains("constraint"));
-            Ok(())
-        })
-        .expect("writer release");
-    assert!(
-        store
-            .compare_model_account_pool_state(None, EMPTY_POOL_STATE.to_owned())
-            .expect("compare after release")
-    );
-}
-
-#[test]
-fn malformed_pool_state_is_rejected_before_writer_reservation() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let path = sql_database_path(directory.path());
-    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("writer connection");
-    writer.batch_execute("PRAGMA busy_timeout = 0").expect("busy timeout");
-    writer
-        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
-            let error = store
-                .compare_model_account_pool_state(None, "{".to_owned())
-                .expect_err("malformed pool state");
-            assert!(matches!(
-                error,
-                Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }
-            ));
-            Ok(())
-        })
-        .expect("writer release");
+    let error = store
+        .compare_model_account_pool_state(None, "{".to_owned())
+        .expect_err("malformed pool state");
+    assert!(matches!(error, Error::AgentRun { reason: shared_errors::AgentRunError::Persistence }));
 }
 
 fn id(value: &str) -> AccountId {
@@ -178,15 +129,14 @@ fn removing_selected_default_promotes_fallback() {
         Vec::new(),
     )
     .expect("registry with fallback");
-    let mut connection = open_in(directory.path());
     let mut payload = vec![REGISTRY_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&registry).expect("encoded registry"));
-    diesel::sql_query("INSERT INTO durable_account_registry (record_key, payload) VALUES (?, ?)")
-        .bind::<Text, _>(REGISTRY_KEY)
-        .bind::<Binary, _>(&payload)
-        .execute(&mut connection)
-        .expect("seed registry");
-    drop(connection);
+    let engine = Engine::open(&sql_database_path(directory.path()), DEFAULT_COMMIT_LIMITS)
+        .expect("durable engine");
+    let mut seed = WriteSet::new();
+    seed.put(&DURABLE_ACCOUNT_REGISTRY, &RecordKey::new(), &payload).expect("stage registry");
+    engine.submit(seed).expect("submit registry").wait().expect("seed registry");
+    engine.close().expect("close durable engine");
     let store = open_app_sql_store(directory.path()).expect("sql store");
     let (_, revision) = store.load_configured_account_registry_revision().expect("registry");
     store
@@ -402,38 +352,6 @@ fn lease_replacement_rechecks_registry_eligibility() {
         Err(Error::AgentRun { reason: shared_errors::AgentRunError::PoolNoAccounts })
     ));
     assert_eq!(store.load_model_account_pool_state().expect("pool state"), Some(before));
-}
-
-#[test]
-fn concurrency_cap_survives_migration_down_up_round_trip() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("sql store");
-    let (_, revision) = store.load_configured_account_registry_revision().expect("empty");
-    let mut account = profile(FIRST_ID);
-    account.concurrency_cap = RESTORED_CONCURRENCY;
-    store
-        .mutate_configured_account_registry(revision, AccountRegistryMutation::Add(account))
-        .expect("account added");
-    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close owner");
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, CARRY_MIGRATION);
-    let carry = connection.revert_last_migration(MIGRATIONS).expect("revert cap carry");
-    assert_eq!(carry.to_string(), CARRY_MIGRATION);
-    let cap = connection.revert_last_migration(MIGRATIONS).expect("revert cap schema");
-    assert_eq!(cap.to_string(), CONCURRENCY_MIGRATION);
-    assert_eq!(
-        connection.run_next_migration(MIGRATIONS).expect("apply cap schema").to_string(),
-        cap.to_string()
-    );
-    assert_eq!(
-        connection.run_next_migration(MIGRATIONS).expect("apply cap carry").to_string(),
-        carry.to_string()
-    );
-    drop(connection);
-    let restored = open_app_sql_store(directory.path()).expect("restored sql store");
-    let registry = restored.load_configured_account_registry().expect("restored registry");
-    assert_eq!(registry.accounts().len(), 1);
-    assert_eq!(registry.accounts()[0].concurrency_cap, RESTORED_CONCURRENCY);
 }
 
 #[test]

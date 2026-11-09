@@ -1,5 +1,3 @@
-use diesel::deserialize::FromSqlRow;
-use diesel::expression::AsExpression;
 use shared_errors::{Error, Result};
 
 use crate::sql::error::bounded_value;
@@ -10,8 +8,7 @@ pub const LONG_OID_LENGTH: usize = 64;
 
 const INVALID_OID: &str = "commit oid must be 40 or 64 lowercase hexadecimal characters";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CommitOid(String);
 
 impl CommitOid {

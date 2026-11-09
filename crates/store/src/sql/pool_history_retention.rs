@@ -147,7 +147,7 @@ fn finish_sweep(
 impl SqlStore {
     pub fn load_pool_history_retention_outcome(&self) -> Result<PoolHistoryRetentionOutcome> {
         let durable = self.durable_handle();
-        self.read_blocking(move |_| {
+        self.read_blocking(move || {
             let Some(record) = load_record(&durable.snapshot()?)? else {
                 return Ok(PoolHistoryRetentionOutcome {
                     settings: DEFAULT_POOL_HISTORY_RETENTION,
@@ -161,7 +161,7 @@ impl SqlStore {
 
     pub fn pending_pool_history_retention_generation(&self) -> Result<Option<u64>> {
         let durable = self.durable_handle();
-        self.read_blocking(move |_| {
+        self.read_blocking(move || {
             let Some(record) = load_record(&durable.snapshot()?)? else {
                 return Ok(None);
             };
@@ -178,7 +178,7 @@ impl SqlStore {
     ) -> Result<(PoolHistoryRetentionSettings, u64)> {
         let settings = validate(settings)?;
         let durable = self.durable_handle();
-        self.maintenance_blocking(payload_bytes_of(&settings)?, move |_| {
+        self.maintenance_blocking(payload_bytes_of(&settings)?, move || {
             durable.commit_optimistic(|snapshot| {
                 let previous = load_record(snapshot)?;
                 let mut row =
@@ -203,7 +203,7 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
         let durable = self.durable_handle();
-        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move |_| {
+        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move || {
             durable.commit_optimistic(|snapshot| {
                 Ok((finish_sweep(snapshot, generation, status, &reason, false)?, ()))
             })
@@ -218,7 +218,7 @@ impl SqlStore {
         let generation = i64::try_from(generation).map_err(|_| unavailable())?;
         let (status, reason) = sweep_status_fields(status);
         let durable = self.durable_handle();
-        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move |_| {
+        self.maintenance_blocking(payload_bytes_of(&(&generation, &reason, &status))?, move || {
             durable.commit_optimistic(|snapshot| {
                 Ok((finish_sweep(snapshot, generation, status, &reason, true)?, ()))
             })
@@ -227,7 +227,7 @@ impl SqlStore {
 
     pub fn load_pool_history_retention(&self) -> Result<PoolHistoryRetentionSettings> {
         let durable = self.durable_handle();
-        self.read_blocking(move |_| load_settings(&durable.snapshot()?))
+        self.read_blocking(move || load_settings(&durable.snapshot()?))
     }
 
     pub fn set_pool_history_retention(
@@ -236,7 +236,7 @@ impl SqlStore {
     ) -> Result<PoolHistoryRetentionSettings> {
         let settings = validate(settings)?;
         let durable = self.durable_handle();
-        self.write_blocking(payload_bytes_of(&settings)?, move |_| {
+        self.write_blocking(payload_bytes_of(&settings)?, move || {
             durable.commit_optimistic(|snapshot| {
                 let previous = load_record(snapshot)?;
                 let row = with_settings(settings, previous.as_ref().map(|record| &record.value));

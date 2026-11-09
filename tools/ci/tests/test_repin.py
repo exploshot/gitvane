@@ -216,7 +216,6 @@ fn unix_only() {}
     def test_documented_counts_refuse_unrelated_examples_when_targets_change(self):
         cases = (
             ('typed IPC commands', '| `src-tauri/` | shell with changed wording | future |'),
-            ('Diesel migrations', '| `store/` — Diesel/SQLite | changed wording | future |'),
             ('Pinia stores', '`GcAgentsView`, `GcSettingsView`) over ~190 components with a changed count.'),
         )
         for label, target in cases:

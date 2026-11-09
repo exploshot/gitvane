@@ -1,9 +1,0 @@
-DROP TABLE agent_run_inbox_wakes;
-DROP TABLE bus_retention_cursor;
-DROP TABLE bus_clock_state;
-DROP TABLE bus_deliveries;
-DROP TABLE bus_messages;
-DROP TABLE bus_threads;
-DROP TABLE bus_grants;
-DROP TABLE bus_mailboxes;
-DROP TABLE bus_principals;

@@ -16,7 +16,7 @@ use crate::engine::{
     Record, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
 use crate::error::store_failure;
-use crate::sql::tables::MICROVM_SESSIONS_TABLE;
+use crate::sql::subjects::MICROVM_SESSIONS_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const INSERT_OPERATION: &str = "microvm_insert";
@@ -235,7 +235,7 @@ fn touch(
 impl SqlStore {
     pub async fn get_microvm_record(&self, id: MicroVmSessionId) -> Result<Option<MicroVmRecord>> {
         let durable = self.durable_handle();
-        self.read(move |_| {
+        self.read(move || {
             let snapshot = durable.snapshot()?;
             snapshot
                 .get(&MICROVM_SESSIONS, &session_key(id.as_str()))?
@@ -253,7 +253,7 @@ impl SqlStore {
         run_id: AgentRunId,
     ) -> Result<Option<MicroVmRecord>> {
         let durable = self.durable_handle();
-        self.read(move |_| {
+        self.read(move || {
             let snapshot = durable.snapshot()?;
             let mut latest: Option<StoredMicroVmSession> = None;
             for (_, entry) in snapshot
@@ -282,7 +282,7 @@ impl SqlStore {
             attachment.validate().map_err(|_| invalid_input())?;
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move |_| {
+        self.write(payload_bytes_of(&record)?, move || {
             durable.commit_optimistic(|snapshot| {
                 if snapshot.get(&AGENT_RUNS, &RecordKey::new().text(&row.run_id))?.is_none() {
                     return Err(store_failure(
@@ -328,7 +328,7 @@ impl SqlStore {
             return Err(invalid_input());
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&expected, &id, &next))?, move |_| {
+        self.write(payload_bytes_of(&(&expected, &id, &next))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let record = load_session(snapshot, &id)?;
                 if decode::<MicroVmState>(record.value.state.clone())? != expected {
@@ -360,7 +360,7 @@ impl SqlStore {
             return Err(invalid_input());
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&id, &identity))?, move |_| {
+        self.write(payload_bytes_of(&(&id, &identity))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let record = load_session(snapshot, &id)?;
                 if !matches!(
@@ -389,7 +389,7 @@ impl SqlStore {
             return Err(invalid_input());
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&expected_identity, &id, &stopped_identity))?, move |_| {
+        self.write(payload_bytes_of(&(&expected_identity, &id, &stopped_identity))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let record = load_session(snapshot, &id)?;
                 if !matches!(
@@ -411,7 +411,7 @@ impl SqlStore {
 
     pub async fn record_microvm_profile_revoked(&self, id: MicroVmSessionId) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&id)?, move |_| {
+        self.write(payload_bytes_of(&id)?, move || {
             durable.commit_optimistic(|snapshot| {
                 let record = load_session(snapshot, &id)?;
                 if decode::<MicroVmState>(record.value.state.clone())? == MicroVmState::Stopped {
@@ -438,7 +438,7 @@ impl SqlStore {
             return Err(invalid_input());
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&id, &items))?, move |_| {
+        self.write(payload_bytes_of(&(&id, &items))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let record = load_session(snapshot, &id)?;
                 if decode::<MicroVmState>(record.value.state.clone())? == MicroVmState::Stopped {
@@ -472,7 +472,7 @@ impl SqlStore {
 
     pub async fn list_unsettled_microvms(&self) -> Result<Vec<MicroVmRecord>> {
         let durable = self.durable_handle();
-        self.read(move |_| {
+        self.read(move || {
             let snapshot = durable.snapshot()?;
             let stopped = encode(&MicroVmState::Stopped)?;
             let mut sessions: Vec<StoredMicroVmSession> = snapshot

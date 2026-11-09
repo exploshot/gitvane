@@ -28,7 +28,7 @@ if sys.platform == 'darwin':
     base = Path(os.environ['HOME']) / 'Library' / 'Application Support'
 else:
     base = Path(os.environ['XDG_DATA_HOME'])
-store = base / '{IDENTIFIER}' / 'state.sqlite3'
+store = base / '{IDENTIFIER}' / 'durable.engine.redb'
 if mode == 'record':
     with (Path(sys.argv[2])).open('a') as handle:
         handle.write(str(store.exists()) + '\\n')
@@ -110,8 +110,8 @@ class DesktopSmokeTests(unittest.TestCase):
 
     def test_state_path_follows_the_platform_data_directory(self):
         environment = {'HOME': '/home/fixture', 'XDG_DATA_HOME': '/data/fixture'}
-        cases = [('linux', Path('/data/fixture') / IDENTIFIER / 'state.sqlite3'),
-                 ('darwin', Path('/home/fixture/Library/Application Support') / IDENTIFIER / 'state.sqlite3')]
+        cases = [('linux', Path('/data/fixture') / IDENTIFIER / 'durable.engine.redb'),
+                 ('darwin', Path('/home/fixture/Library/Application Support') / IDENTIFIER / 'durable.engine.redb')]
         self.assertEqual(len(cases), 2)
         for platform, expected in cases:
             with self.subTest(platform=platform):

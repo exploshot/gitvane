@@ -7,7 +7,7 @@ use crate::engine::{
     PROVIDER_ACCOUNT_TEAM_REFRESHES, PROVIDER_ACCOUNT_TEAMS, RecordKey, Snapshot, WriteSet,
 };
 use crate::sql::repositories::provider_account;
-use crate::sql::tables::PROVIDER_ACCOUNT_TABLE;
+use crate::sql::subjects::PROVIDER_ACCOUNT_TABLE;
 use crate::sql::types::RecordId;
 
 const ACCOUNT_NOT_RECORDED: &str = "provider account for viewer teams is not recorded";

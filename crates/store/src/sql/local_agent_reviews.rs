@@ -137,7 +137,7 @@ pub async fn save_local_agent_review(
                 &report,
                 &repository_identity,
             ))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let mut writes = WriteSet::new();
                     stage_expired_removal(snapshot, &mut writes, created_at_ms)?;
@@ -195,7 +195,7 @@ pub async fn list_local_agent_reviews(
     store
         .write(
             payload_bytes_of(&(&local_pull_request_id, &now_ms, &repository_identity))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let mut writes = WriteSet::new();
                     stage_expired_removal(snapshot, &mut writes, now_ms)?;
@@ -231,7 +231,7 @@ pub async fn get_local_agent_suggestion(
 ) -> Result<Option<LocalAgentSuggestion>> {
     let durable = store.durable_handle();
     store
-        .read(move |_| {
+        .read(move || {
             let snapshot = durable.snapshot()?;
             let Some(run_id) = indexed_run(&snapshot, &suggestion_id)? else { return Ok(None) };
             let Some(loaded) = load_report(&snapshot, run_id)? else { return Ok(None) };
@@ -254,7 +254,7 @@ pub async fn settle_local_agent_suggestion(
 ) -> Result<bool> {
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&accepted, &suggestion_id))?, move |_| {
+        .write(payload_bytes_of(&(&accepted, &suggestion_id))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let Some(run_id) = indexed_run(snapshot, &suggestion_id)? else {
                     return Ok((WriteSet::new(), false));
@@ -293,7 +293,7 @@ pub async fn settle_and_carry_local_agent_suggestion(
                 &stale_suggestion_ids,
                 &suggestion_id,
             ))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let Some((mut loaded, index)) =
                         locate_pending(snapshot, run_id, &suggestion_id)?

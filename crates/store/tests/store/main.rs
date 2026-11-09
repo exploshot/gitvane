@@ -59,8 +59,6 @@ mod mcp_approvals;
 mod migration_seam;
 #[path = "../multiplan.rs"]
 mod multiplan;
-#[path = "../no_raw_sql.rs"]
-mod no_raw_sql;
 #[cfg(unix)]
 #[path = "../owned_remote_data.rs"]
 mod owned_remote_data;
@@ -94,8 +92,6 @@ mod sql_agent_egress_host_approvals;
 mod sql_agent_retention_sweep;
 #[path = "../sql_agent_runs.rs"]
 mod sql_agent_runs;
-#[path = "../sql_backup.rs"]
-mod sql_backup;
 #[path = "../sql_conflict_agent_drafts.rs"]
 mod sql_conflict_agent_drafts;
 #[path = "../sql_dropped_entity_change.rs"]
@@ -120,20 +116,12 @@ mod sql_local_checks;
 mod sql_local_pull_request_projection;
 #[path = "../sql_microvm.rs"]
 mod sql_microvm;
-#[path = "../sql_migration_dependency_insights.rs"]
-mod sql_migration_dependency_insights;
-#[path = "../sql_migration_lock.rs"]
-mod sql_migration_lock;
-#[path = "../sql_migrations.rs"]
-mod sql_migrations;
 #[path = "../sql_model_account_registry.rs"]
 mod sql_model_account_registry;
 #[path = "../sql_model_pool_history.rs"]
 mod sql_model_pool_history;
 #[path = "../sql_ngg_1160_regression.rs"]
 mod sql_ngg_1160_regression;
-#[path = "../sql_peer_migrations.rs"]
-mod sql_peer_migrations;
 #[path = "../sql_permissions.rs"]
 mod sql_permissions;
 #[path = "../sql_pr_inbox_filters.rs"]
@@ -154,10 +142,6 @@ mod sql_pull_request_reviewer;
 mod sql_pull_request_sync;
 #[path = "../sql_pull_request_team_review.rs"]
 mod sql_pull_request_team_review;
-#[path = "../sql_reader_pool_lifecycle.rs"]
-mod sql_reader_pool_lifecycle;
-#[path = "../sql_reader_slot_poison.rs"]
-mod sql_reader_slot_poison;
 #[path = "../sql_recent_repositories.rs"]
 mod sql_recent_repositories;
 #[path = "../sql_repository_command_options.rs"]
@@ -176,12 +160,6 @@ mod sql_roundtrip;
 mod sql_saved_pr_view_scope;
 #[path = "../sql_saved_view_filter.rs"]
 mod sql_saved_view_filter;
-#[path = "../sql_schema.rs"]
-mod sql_schema;
-#[path = "../sql_schema_compatibility.rs"]
-mod sql_schema_compatibility;
-#[path = "../sql_schema_conformance.rs"]
-mod sql_schema_conformance;
 #[path = "../sql_stack_operation_repository.rs"]
 mod sql_stack_operation_repository;
 #[path = "../sql_stack_repository.rs"]
@@ -198,11 +176,6 @@ mod sql_types;
 mod sql_validation;
 #[path = "../sql_worker.rs"]
 mod sql_worker;
-#[path = "../sql_writer_actor.rs"]
-mod sql_writer_actor;
-#[cfg(unix)]
-#[path = "../sql_writer_lock.rs"]
-mod sql_writer_lock;
 #[path = "../stack_group_engine.rs"]
 mod stack_group_engine;
 #[path = "../stack_resolution.rs"]

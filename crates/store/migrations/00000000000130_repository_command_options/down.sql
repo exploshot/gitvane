@@ -1,1 +1,0 @@
-DROP TABLE repository_command_options;

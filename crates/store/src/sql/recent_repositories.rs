@@ -150,7 +150,7 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<RecentRepositoryEntry>> {
         let durable = self.durable_handle();
-        self.read(move |_| list_recent_repositories(durable.handle()?.as_ref(), profile)).await
+        self.read(move || list_recent_repositories(durable.handle()?.as_ref(), profile)).await
     }
 
     pub async fn replace_recent_repositories(
@@ -163,7 +163,7 @@ impl SqlStore {
             return Err(Error::Validation { reason: WRITES_REFUSED.to_string() });
         }
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&entries, &profile))?, move |_| {
+        self.write(payload_bytes_of(&(&entries, &profile))?, move || {
             replace_recent_repositories(durable.handle()?.as_ref(), profile, &entries)
         })
         .await

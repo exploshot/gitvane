@@ -533,7 +533,6 @@ impl FlowService {
         {
             return Err(rejected(FlowRejection::ExecutionChanged));
         }
-        self.store.ensure_schema_compatible().await?;
         reconcile_running(self.store.as_ref()).await?;
         if let Some(gate) = &package.multiplan_approval {
             reconcile_multiplan_builds(self.store.as_ref(), &gate.multiplan_id).await?;

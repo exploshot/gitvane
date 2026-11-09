@@ -1,1 +1,0 @@
-DROP TABLE stack_operation_restore_edge;

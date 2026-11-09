@@ -1,5 +1,3 @@
-use diesel::connection::SimpleConnection;
-use diesel::prelude::*;
 use shared_errors::Error;
 use store::{
     AnchorState, MAX_DRAFT_COMMENTS_PER_DRAFT, RecordId, RepositoryProviderLinkOutcome,
@@ -15,9 +13,6 @@ use crate::sql_support::{
 const FIRST_HEAD_SEED: &str = "aa";
 const SECOND_HEAD_SEED: &str = "bb";
 const SECOND_COMMENT_SEED: &str = "29";
-const ALIEN_DATABASE_FILE: &str = "foreign.sqlite3";
-const ALIEN_TABLE_STATEMENT: &str =
-    "CREATE TABLE alien_ledger (id TEXT PRIMARY KEY NOT NULL) STRICT;";
 const OVERLONG_RECORD_ID_CHARS: usize = 8_192;
 const MAX_RENDERED_ERROR_CHARS: usize = 256;
 const SECOND_COMMENT_LINE_START: i32 = 40;
@@ -338,22 +333,6 @@ async fn the_comment_ceiling_is_enforced_inside_the_writing_transaction() {
 
     assert_eq!(store.count_draft_comments(draft.id.clone()).await.expect("comment count"), NO_ROWS);
     assert_eq!(store.find_review_draft(draft.id.clone()).await.expect("draft lookup"), None);
-}
-
-#[test]
-fn a_populated_database_without_a_migration_table_is_refused() {
-    let directory = scratch();
-    let path = directory.path().join(ALIEN_DATABASE_FILE);
-    let rendered = path.to_str().expect("database path is utf-8").to_string();
-    let mut alien = SqliteConnection::establish(&rendered).expect("alien database");
-    alien.batch_execute(ALIEN_TABLE_STATEMENT).expect("alien table created");
-    drop(alien);
-
-    match store::open_migrated(&path) {
-        Ok(_) => panic!("a foreign database was adopted instead of refused"),
-        Err(Error::Store { .. }) => (),
-        Err(other) => panic!("a foreign database produced the wrong variant: {other:?}"),
-    }
 }
 
 #[tokio::test]

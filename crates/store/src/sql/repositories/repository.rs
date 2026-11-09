@@ -5,7 +5,7 @@ use crate::sql::error::bounded_value;
 use crate::sql::limits::REPOSITORY_LIST_LIMIT;
 use crate::sql::records::RepositoryRecord;
 use crate::sql::repositories::engine_limits::within_limit;
-use crate::sql::tables::REPOSITORY_TABLE;
+use crate::sql::subjects::REPOSITORY_TABLE;
 use crate::sql::types::{LocalDirectoryPath, RecordId};
 
 const LIST_OPERATION: &str = "repository_list";

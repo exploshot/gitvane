@@ -16,11 +16,8 @@ macro_rules! labelled_enum {
             PartialOrd,
             Ord,
             Hash,
-            diesel::expression::AsExpression,
-            diesel::deserialize::FromSqlRow,
         )]
-        #[diesel(sql_type = diesel::sql_types::Text)]
-        pub enum $name {
+                pub enum $name {
             $($variant),+
         }
 
@@ -130,19 +127,8 @@ impl PullRequestProviderFailure {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    PartialOrd,
-    Ord,
-    Hash,
-    diesel::expression::AsExpression,
-    diesel::deserialize::FromSqlRow,
-    serde::Serialize,
-    serde::Deserialize,
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
 )]
-#[diesel(sql_type = diesel::sql_types::Text)]
 pub enum PullRequestSyncFailure {
     Offline,
     Authentication,

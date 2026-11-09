@@ -154,7 +154,7 @@ pub async fn record_conflict_agent_run(
                 &repository_identity,
                 &run_id,
             ))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     Ok((
                         stage_record(
@@ -186,7 +186,7 @@ pub async fn save_conflict_agent_draft(
     store
         .write(
             payload_bytes_of(&(&bundle_json, &proposal_json, &repository_identity, &run_id))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     Ok((
                         stage_save(
@@ -210,7 +210,7 @@ pub async fn get_conflict_agent_draft(
 ) -> Result<Option<StoredConflictAgentDraft>> {
     let durable = store.durable_handle();
     store
-        .read(move |_| {
+        .read(move || {
             durable
                 .snapshot()?
                 .get(&CONFLICT_AGENT_DRAFTS, &draft_key(run_id))?
@@ -228,7 +228,7 @@ pub async fn latest_conflict_agent_draft(
 ) -> Result<Option<StoredConflictAgentDraft>> {
     let durable = store.durable_handle();
     store
-        .read(move |_| {
+        .read(move || {
             let snapshot = durable.snapshot()?;
             let prefix = operation_prefix(&repository_identity, &operation_id, &branch_name);
             let indexed = snapshot.scan_prefix(&CONFLICT_AGENT_DRAFT_BY_OPERATION, &prefix)?;
@@ -251,7 +251,7 @@ pub async fn settle_conflict_agent_draft(
 ) -> Result<bool> {
     let durable = store.durable_handle();
     store
-        .write(payload_bytes_of(&(&accepted, &run_id))?, move |_| {
+        .write(payload_bytes_of(&(&accepted, &run_id))?, move || {
             durable.commit_optimistic(|snapshot| stage_settle(snapshot, run_id))
         })
         .await

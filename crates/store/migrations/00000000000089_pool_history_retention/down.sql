@@ -1,1 +1,0 @@
-DROP TABLE pool_history_retention_settings;

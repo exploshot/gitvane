@@ -22,7 +22,7 @@ use crate::engine::{
     RecordVersion, Snapshot, WriteSet,
 };
 use crate::sql::error::sql_failure;
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::SQL_DATABASE_SUBJECT;
 
 const CLAIM_OPERATION: &str = "store_claim_bus_delivery";
 const PAGE_OPERATION: &str = "store_bus_page";

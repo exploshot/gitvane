@@ -170,10 +170,6 @@ pub use repositories::pr_query::{
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 #[cfg(feature = "test-fixtures")]
-pub use repositories::review_analysis::backfill_review_analysis_file_index;
-#[cfg(feature = "test-fixtures")]
-pub use repositories::review_analysis::backfill_review_analysis_sections;
-#[cfg(feature = "test-fixtures")]
 pub use repositories::review_analysis::take_review_analysis_page_decode_count;
 pub use repositories::review_analysis::{
     ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
@@ -188,12 +184,10 @@ pub use stack_records::{
     StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
 };
 pub use store::{
-    append_draft_comment, begin_review_analysis_publication, begin_review_draft_submission,
-    complete_review_analysis_publication, confirm_review_draft_submission, count_draft_comments,
-    count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
-    delete_draft_comment, delete_saved_pr_view, discard_review_draft,
-    find_linked_repositories_by_accounts_and_full_path, find_provider_account,
-    find_provider_account_by_natural_key, find_provider_accounts_by_host,
+    append_draft_comment, begin_review_draft_submission, confirm_review_draft_submission,
+    count_draft_comments, count_pull_requests_matching_filter_for_accounts, delete_draft_comment,
+    delete_saved_pr_view, discard_review_draft, find_linked_repositories_by_accounts_and_full_path,
+    find_provider_account, find_provider_account_by_natural_key, find_provider_accounts_by_host,
     find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_provider_repository_history, find_pull_request,
@@ -202,21 +196,15 @@ pub use store::{
     find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft,
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
-    find_worktree, get_review_analysis_file, get_review_analysis_manifest,
-    get_review_analysis_order_rule_digest, get_review_analysis_page, has_review_analysis,
-    list_configured_review_teammates, list_draft_comments, list_provider_accounts,
-    list_provider_repositories, list_pull_request_reviewers, list_pull_requests,
-    list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
-    list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
-    list_review_drafts_for_pull_request, list_worktrees, load_review_node_expansions,
-    load_saved_pr_views, load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    publish_review_analysis, publish_review_analysis_stack, relocate_draft_comment,
+    find_worktree, list_draft_comments, list_provider_accounts, list_provider_repositories,
+    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
+    load_saved_pr_views_owned_by_account, relocate_draft_comment,
     relocate_draft_comment_if_current, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
-    replace_configured_review_teammates, replace_current_review_comparison, review_density,
-    save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
-    set_review_density, set_review_node_expanded, set_review_nodes_expanded,
-    snapshot_review_publication, transition_review_draft_state, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account,
+    save_review_draft, seed_default_presets, seed_default_presets_once,
+    transition_review_draft_state, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
 };
 pub use tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,

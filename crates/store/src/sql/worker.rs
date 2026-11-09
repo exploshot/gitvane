@@ -87,7 +87,8 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline, ReviewPublicationSelector,
+    self, ReviewComparisonCapture, ReviewPageCache, ReviewPublicationBaseline,
+    ReviewPublicationSelector,
 };
 use crate::sql::stack_group::StackGroup;
 use crate::sql::stack_records::{
@@ -2230,8 +2231,8 @@ impl SqlStore {
         selector: ReviewPublicationSelector,
     ) -> Result<ReviewPublicationBaseline> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&selector)?, move |connection| {
-            store::snapshot_review_publication(connection, &durable.snapshot()?, &selector)
+        self.read(move |_| {
+            review_analysis::snapshot_review_publication(&durable.snapshot()?, &selector)
         })
         .await
     }
@@ -2245,15 +2246,9 @@ impl SqlStore {
         saved_at: i64,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move |connection| {
-            store::publish_review_analysis(
-                connection,
-                &durable.snapshot()?,
-                &baseline,
-                &analysis,
-                &inventory,
-                &capture,
-                saved_at,
+        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move |_| {
+            review_analysis::publish_review_analysis(
+                &durable, &baseline, &analysis, &inventory, &capture, saved_at,
             )
         })
         .await
@@ -2268,15 +2263,9 @@ impl SqlStore {
         saved_at: i64,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move |connection| {
-            store::begin_review_analysis_publication(
-                connection,
-                &durable.snapshot()?,
-                &baseline,
-                &analysis,
-                &inventory,
-                &capture,
-                saved_at,
+        self.write(payload_bytes_of(&(&analysis, &inventory, &capture))?, move |_| {
+            review_analysis::begin_review_analysis_publication(
+                &durable, &baseline, &analysis, &inventory, &capture, saved_at,
             )
         })
         .await
@@ -2288,8 +2277,8 @@ impl SqlStore {
         page: ReviewAnalysisPage,
     ) -> Result<shared_types::ReviewAnalysisManifest> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&page)?, move |connection| {
-            store::publish_review_analysis_stack(connection, &durable.snapshot()?, &scope, &page)
+        self.write(payload_bytes_of(&page)?, move |_| {
+            review_analysis::publish_review_analysis_stack(&durable, &scope, &page)
         })
         .await
     }
@@ -2298,14 +2287,13 @@ impl SqlStore {
         &self,
         scope: ReviewAnalysisScope,
         generation: String,
-        capture: crate::sql::repositories::review_analysis::ReviewComparisonCapture,
+        capture: ReviewComparisonCapture,
         expected_link: Option<RepositoryProviderLinkRecord>,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&capture, &expected_link))?, move |connection| {
-            store::complete_review_analysis_publication(
-                connection,
-                &durable.snapshot()?,
+        self.write(payload_bytes_of(&(&capture, &expected_link))?, move |_| {
+            review_analysis::complete_review_analysis_publication(
+                &durable,
                 &scope,
                 &generation,
                 &capture,
@@ -2325,8 +2313,8 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
     ) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::get_review_analysis_manifest(connection, &durable.snapshot()?, &scope)
+        self.read(move |_| {
+            review_analysis::get_review_analysis_manifest(&durable.snapshot()?, &scope)
         })
         .await
     }
@@ -2336,8 +2324,8 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
     ) -> Result<Option<String>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::get_review_analysis_order_rule_digest(connection, &durable.snapshot()?, &scope)
+        self.read(move |_| {
+            review_analysis::get_review_analysis_order_rule_digest(&durable.snapshot()?, &scope)
         })
         .await
     }
@@ -2348,8 +2336,8 @@ impl SqlStore {
         ordinal: u32,
     ) -> Result<Option<shared_types::ReviewAnalysisPage>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::get_review_analysis_page(connection, &durable.snapshot()?, &scope, ordinal)
+        self.read(move |_| {
+            review_analysis::get_review_analysis_page(&durable.snapshot()?, &scope, ordinal)
         })
         .await
     }
@@ -2361,7 +2349,7 @@ impl SqlStore {
     ) -> Result<Option<shared_types::ReviewFile>> {
         let cache = Arc::clone(&self.review_page_cache);
         let durable = self.durable_handle();
-        self.read(move |connection| {
+        self.read(move |_| {
             let mut cache = cache.lock().map_err(|_| {
                 sql_failure(
                     REVIEW_ANALYSIS_DECODE_OPERATION,
@@ -2369,8 +2357,7 @@ impl SqlStore {
                     "review analysis page cache lock is poisoned".to_owned(),
                 )
             })?;
-            crate::sql::repositories::review_analysis::get_review_analysis_file_cached(
-                connection,
+            review_analysis::get_review_analysis_file_cached(
                 &durable.snapshot()?,
                 &scope,
                 &file_id,
@@ -2382,10 +2369,7 @@ impl SqlStore {
 
     pub async fn has_review_analysis(&self, scope: ReviewAnalysisScope) -> Result<bool> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::has_review_analysis(connection, &durable.snapshot()?, &scope)
-        })
-        .await
+        self.read(move |_| review_analysis::has_review_analysis(&durable.snapshot()?, &scope)).await
     }
 
     #[cfg(feature = "test-fixtures")]
@@ -2412,7 +2396,7 @@ impl SqlStore {
 
     #[cfg(feature = "test-fixtures")]
     pub fn review_analysis_page_cache_budget_bytes(&self) -> usize {
-        crate::sql::repositories::review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
+        review_analysis::REVIEW_DECODED_PAGE_CACHE_BUDGET_BYTES
     }
 
     pub async fn current_review_analysis_scope(
@@ -2420,8 +2404,8 @@ impl SqlStore {
         selector: ReviewPublicationSelector,
     ) -> Result<Option<ReviewAnalysisScope>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::current_review_analysis_scope(connection, &durable.snapshot()?, &selector)
+        self.read(move |_| {
+            review_analysis::current_review_analysis_scope(&durable.snapshot()?, &selector)
         })
         .await
     }
@@ -2432,16 +2416,16 @@ impl SqlStore {
         ordinal: u32,
     ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::load_review_node_expansions(connection, &durable.snapshot()?, &scope, ordinal)
+        self.read(move |_| {
+            review_analysis::load_review_node_expansions(&durable.snapshot()?, &scope, ordinal)
         })
         .await
     }
 
     pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&request)?, move |connection| {
-            store::set_review_density(connection, &durable.snapshot()?, &request)
+        self.write(payload_bytes_of(&request)?, move |_| {
+            review_analysis::set_review_density(&durable, &request)
         })
         .await
     }
@@ -2451,8 +2435,8 @@ impl SqlStore {
         provider_account_id: String,
     ) -> Result<Option<ReviewDensity>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::review_density(connection, &durable.snapshot()?, &provider_account_id)
+        self.read(move |_| {
+            review_analysis::review_density(&durable.snapshot()?, &provider_account_id)
         })
         .await
     }
@@ -2463,10 +2447,9 @@ impl SqlStore {
         logins: Vec<String>,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&logins)?, move |connection| {
-            store::replace_configured_review_teammates(
-                connection,
-                &durable.snapshot()?,
+        self.write(payload_bytes_of(&logins)?, move |_| {
+            review_analysis::replace_configured_review_teammates(
+                &durable,
                 &provider_account_id,
                 &logins,
             )
@@ -2479,9 +2462,8 @@ impl SqlStore {
         provider_account_id: String,
     ) -> Result<Vec<String>> {
         let durable = self.durable_handle();
-        self.read(move |connection| {
-            store::list_configured_review_teammates(
-                connection,
+        self.read(move |_| {
+            review_analysis::list_configured_review_teammates(
                 &durable.snapshot()?,
                 &provider_account_id,
             )
@@ -2494,8 +2476,8 @@ impl SqlStore {
         request: SetReviewNodeExpandedRequest,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&request)?, move |connection| {
-            store::set_review_node_expanded(connection, &durable.snapshot()?, &request)
+        self.write(payload_bytes_of(&request)?, move |_| {
+            review_analysis::set_review_node_expanded(&durable, &request)
         })
         .await
     }
@@ -2505,8 +2487,8 @@ impl SqlStore {
         request: SetReviewNodesExpandedRequest,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&request)?, move |connection| {
-            store::set_review_nodes_expanded(connection, &durable.snapshot()?, &request)
+        self.write(payload_bytes_of(&request)?, move |_| {
+            review_analysis::set_review_nodes_expanded(&durable, &request)
         })
         .await
     }
@@ -2888,8 +2870,8 @@ impl SqlStore {
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_pull_request(&durable, connection, &record)
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::upsert_pull_request(&durable, &record)
         })
         .await
     }
@@ -2899,8 +2881,8 @@ impl SqlStore {
         record: PullRequestRecord,
     ) -> Result<RecordId> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            store::insert_review_pull_request_if_missing(&durable, connection, &record)
+        self.write(payload_bytes_of(&record)?, move |_| {
+            store::insert_review_pull_request_if_missing(&durable, &record)
         })
         .await
     }
@@ -2912,18 +2894,9 @@ impl SqlStore {
         observed_at: i64,
     ) -> Result<HeadReconciliation> {
         let durable = self.durable_handle();
-        self.write(
-            payload_bytes_of(&(&head_oid, &observed_at, &pull_request_id))?,
-            move |connection| {
-                store::advance_pull_request_head(
-                    &durable,
-                    connection,
-                    &pull_request_id,
-                    &head_oid,
-                    observed_at,
-                )
-            },
-        )
+        self.write(payload_bytes_of(&(&head_oid, &observed_at, &pull_request_id))?, move |_| {
+            store::advance_pull_request_head(&durable, &pull_request_id, &head_oid, observed_at)
+        })
         .await
     }
 
@@ -3357,8 +3330,8 @@ impl SqlStore {
         page: PullRequestPage,
     ) -> Result<PullRequestPageOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&page)?, move |connection| {
-            store::ingest_pull_request_page(&durable, connection, &page)
+        self.write(payload_bytes_of(&page)?, move |_| {
+            store::ingest_pull_request_page(&durable, &page)
         })
         .await
     }
@@ -3618,8 +3591,8 @@ impl SqlStore {
         observed_at: i64,
     ) -> Result<PullRequestInboxPageOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&sweep, &items))?, move |connection| {
-            store::apply_pull_request_inbox_page(&durable, connection, &sweep, &items, observed_at)
+        self.write(payload_bytes_of(&(&sweep, &items))?, move |_| {
+            store::apply_pull_request_inbox_page(&durable, &sweep, &items, observed_at)
         })
         .await
     }

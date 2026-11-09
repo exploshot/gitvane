@@ -1,8 +1,6 @@
 // see NGG-2350
 use std::collections::BTreeSet;
 
-use diesel::dsl::count_star;
-use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::review_marks::{ReviewMark, ReviewMarkSet};
@@ -12,10 +10,9 @@ use crate::SqlStore;
 use crate::engine::{
     REVIEW_MARK_HEADS, REVIEW_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-use crate::sql::error::sql_err;
-use crate::sql::schema::{
-    provider_account, provider_repository, pull_request, pull_request_review_comparison,
-};
+use crate::sql::RecordId;
+use crate::sql::repositories::review_analysis;
+use crate::sql::store::{find_provider_repository, find_pull_request};
 
 pub const MAX_REVIEW_MARK_NODE_ID_BYTES: usize = 256;
 pub const MAX_REVIEW_MARKS_PER_PR: usize = 4096;
@@ -23,11 +20,6 @@ pub const RETAINED_REVIEW_MARK_HEADS: usize = 2;
 
 const MAX_HEAD_OID_BYTES: usize = 64;
 const CONTENT_ANCHOR_HEX_BYTES: usize = 64;
-const OWNER_SUBJECT: &str = "pull_request";
-const SET_OPERATION: &str = "set_review_mark";
-const CLEAR_OPERATION: &str = "clear_review_mark";
-const LIST_OPERATION: &str = "list_review_marks";
-const PRUNE_OPERATION: &str = "prune_review_marks";
 const INVALID_NODE: &str = "review mark node id is empty or too long";
 const INVALID_HEAD: &str = "review mark head oid is empty or too long";
 const INVALID_ANCHOR: &str = "review mark content anchor is invalid";
@@ -37,7 +29,6 @@ const STALE_SCOPE: &str = "review mark scope is no longer current";
 const FILE_KIND: &str = "file";
 const SECTION_KIND: &str = "section";
 const EMPTY_SECTION: &str = "";
-const EXPECTED_SCOPE_OWNER_ROWS: i64 = 1;
 
 const _: () = assert!(RETAINED_REVIEW_MARK_HEADS == 2);
 const _: () = assert!(MAX_REVIEW_MARKS_PER_PR > 0);
@@ -191,69 +182,48 @@ fn retain(
     Ok(Retained { writes, marks, pruned })
 }
 
-fn owner_count(
-    connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-    operation: &'static str,
-) -> Result<i64> {
-    pull_request::table
-        .inner_join(
-            provider_repository::table
-                .on(pull_request::provider_repository_id.eq(provider_repository::id)),
-        )
-        .inner_join(
-            provider_account::table
-                .on(provider_repository::provider_account_id.eq(provider_account::id)),
-        )
-        .filter(pull_request::id.eq(&scope.pull_request_id))
-        .filter(provider_repository::id.eq(&scope.provider_repository_id))
-        .filter(provider_account::id.eq(&scope.provider_account_id))
-        .select(count_star())
-        .get_result(connection)
-        .map_err(sql_err(operation, OWNER_SUBJECT))
+fn owner_matches(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<bool> {
+    let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
+    let Some(pull_request) = find_pull_request(snapshot, &pull_request_id)? else {
+        return Ok(false);
+    };
+    let Some(repository) =
+        find_provider_repository(snapshot, &pull_request.provider_repository_id)?
+    else {
+        return Ok(false);
+    };
+    Ok(repository.id.as_str() == scope.provider_repository_id
+        && repository.provider_account_id.as_str() == scope.provider_account_id)
 }
 
 fn current_comparison(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<(String, String)>> {
-    pull_request::table
-        .inner_join(
-            provider_repository::table
-                .on(pull_request::provider_repository_id.eq(provider_repository::id)),
-        )
-        .inner_join(
-            provider_account::table
-                .on(provider_repository::provider_account_id.eq(provider_account::id)),
-        )
-        .inner_join(
-            pull_request_review_comparison::table
-                .on(pull_request_review_comparison::pull_request_id.eq(pull_request::id)),
-        )
-        .filter(pull_request::id.eq(&scope.pull_request_id))
-        .filter(provider_repository::id.eq(&scope.provider_repository_id))
-        .filter(provider_account::id.eq(&scope.provider_account_id))
-        .filter(pull_request::head_oid.eq(pull_request_review_comparison::head_oid))
-        .select((
-            pull_request_review_comparison::head_oid,
-            pull_request_review_comparison::effective_base_oid,
-        ))
-        .first(connection)
-        .optional()
-        .map_err(sql_err(SET_OPERATION, OWNER_SUBJECT))
+    if !owner_matches(snapshot, scope)? {
+        return Ok(None);
+    }
+    let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
+    let Some(pull_request) = find_pull_request(snapshot, &pull_request_id)? else {
+        return Ok(None);
+    };
+    Ok(review_analysis::current_comparison(snapshot, &pull_request_id)?
+        .filter(|comparison| comparison.head_oid == pull_request.head_oid)
+        .map(|comparison| {
+            (
+                comparison.head_oid.as_str().to_owned(),
+                comparison.effective_base_oid.as_str().to_owned(),
+            )
+        }))
 }
 
 impl SqlStore {
-    async fn require_owned_scope(
-        &self,
-        scope: &ReviewAnalysisScope,
-        operation: &'static str,
-    ) -> Result<()> {
+    async fn require_owned_scope(&self, scope: &ReviewAnalysisScope) -> Result<()> {
         validate_head(scope)?;
         let owned = scope.clone();
-        let owners =
-            self.read(move |connection| owner_count(connection, &owned, operation)).await?;
-        if owners != EXPECTED_SCOPE_OWNER_ROWS {
+        let durable = self.durable_handle();
+        let owner_found = self.read(move |_| owner_matches(&durable.snapshot()?, &owned)).await?;
+        if !owner_found {
             return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
         }
         Ok(())
@@ -262,7 +232,8 @@ impl SqlStore {
     async fn require_current_scope(&self, scope: &ReviewAnalysisScope) -> Result<()> {
         validate_head(scope)?;
         let owned = scope.clone();
-        let current = self.read(move |connection| current_comparison(connection, &owned)).await?;
+        let durable = self.durable_handle();
+        let current = self.read(move |_| current_comparison(&durable.snapshot()?, &owned)).await?;
         match current {
             Some((head_oid, base_oid))
                 if head_oid == scope.head_oid && base_oid == scope.base_oid =>
@@ -306,7 +277,7 @@ impl SqlStore {
     ) -> Result<()> {
         let parts = node_parts(&node_id)?;
         validate_anchor(&parts, content_anchor.as_deref())?;
-        self.require_owned_scope(&scope, SET_OPERATION).await?;
+        self.require_owned_scope(&scope).await?;
         self.put_mark(&scope, &parts, content_anchor)
     }
 
@@ -328,7 +299,7 @@ impl SqlStore {
         node_id: ReviewNodeId,
     ) -> Result<()> {
         let parts = node_parts(&node_id)?;
-        self.require_owned_scope(&scope, CLEAR_OPERATION).await?;
+        self.require_owned_scope(&scope).await?;
         self.durable().commit_optimistic(|snapshot| {
             let mut retained = retain(snapshot, &scope, HeadWrite::Always)?;
             for (key, mark) in &retained.marks {
@@ -344,7 +315,7 @@ impl SqlStore {
     }
 
     pub async fn list_review_marks(&self, scope: ReviewAnalysisScope) -> Result<ReviewMarkSet> {
-        self.require_owned_scope(&scope, LIST_OPERATION).await?;
+        self.require_owned_scope(&scope).await?;
         let marks = self.durable().commit_optimistic(|snapshot| {
             let retained = retain(snapshot, &scope, HeadWrite::WhenChanged)?;
             Ok((retained.writes, retained.marks))
@@ -369,7 +340,7 @@ impl SqlStore {
     }
 
     pub async fn prune_review_marks(&self, scope: ReviewAnalysisScope) -> Result<usize> {
-        self.require_owned_scope(&scope, PRUNE_OPERATION).await?;
+        self.require_owned_scope(&scope).await?;
         self.durable().commit_optimistic(|snapshot| {
             let retained = retain(snapshot, &scope, HeadWrite::WhenChanged)?;
             Ok((retained.writes, retained.pruned))

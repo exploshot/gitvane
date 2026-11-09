@@ -1,12 +1,8 @@
 use std::collections::HashSet;
 
 use diesel::prelude::*;
-use shared_errors::{Error, Result, ReviewRepositoryRejection, SavedPrViewRejection};
-use shared_types::{
-    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
-    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    SetReviewNodesExpandedRequest,
-};
+use shared_errors::{Error, Result, SavedPrViewRejection};
+use shared_types::PrQuery;
 
 use crate::durable_engine::DurableEngine;
 use crate::engine::{Snapshot, WriteSet};
@@ -35,16 +31,12 @@ use crate::sql::repositories::pull_request::{self, CacheRevisions, HeadReconcili
 use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
-use crate::sql::repositories::review_analysis::{
-    self, ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
-};
+use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
+    DRAFT_COMMENT_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
@@ -55,7 +47,6 @@ const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_reposito
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
 const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
     "repository provider link changed during automatic relink";
-const APPLY_REVIEW_EFFECTS_OPERATION: &str = "store_apply_pull_request_review_effects";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
@@ -76,285 +67,8 @@ const DELETE_SAVED_PR_VIEW_OPERATION: &str = "store_delete_saved_pr_view";
 const REORDER_SAVED_PR_VIEWS_OPERATION: &str = "store_reorder_saved_pr_views";
 const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
     "saved view account limit is unrepresentable as usize";
-const REPLACE_REVIEW_COMPARISON_OPERATION: &str = "store_replace_review_comparison";
-const SAVE_REVIEW_ANALYSIS_OPERATION: &str = "store_save_review_analysis";
-const PUBLISH_REVIEW_ANALYSIS_OPERATION: &str = "store_publish_review_analysis";
-const SET_REVIEW_DENSITY_OPERATION: &str = "store_set_review_density";
-const REPLACE_REVIEW_TEAMMATES_OPERATION: &str = "store_replace_review_teammates";
-const SET_REVIEW_NODE_EXPANDED_OPERATION: &str = "store_set_review_node_expanded";
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
     "provider repository path matches multiple rows in one account";
-
-pub fn replace_current_review_comparison(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    capture: &ReviewComparisonCapture,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        REPLACE_REVIEW_COMPARISON_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            review_analysis::replace_current_review_comparison(connection, snapshot, scope, capture)
-        },
-    )
-}
-
-pub fn save_review_analysis(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    capture: &ReviewComparisonCapture,
-    saved_at: i64,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        SAVE_REVIEW_ANALYSIS_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            review_analysis::save_review_analysis(
-                connection, snapshot, analysis, inventory, capture, saved_at,
-            )
-        },
-    )
-}
-
-pub fn snapshot_review_publication(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    selector: &ReviewPublicationSelector,
-) -> Result<ReviewPublicationBaseline> {
-    review_analysis::snapshot_review_publication(connection, snapshot, selector)
-}
-
-pub fn publish_review_analysis(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    baseline: &ReviewPublicationBaseline,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    capture: &ReviewComparisonCapture,
-    saved_at: i64,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        PUBLISH_REVIEW_ANALYSIS_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            review_analysis::publish_review_analysis(
-                connection, snapshot, baseline, analysis, inventory, capture, saved_at,
-            )
-        },
-    )
-}
-
-pub fn begin_review_analysis_publication(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    baseline: &ReviewPublicationBaseline,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    capture: &ReviewComparisonCapture,
-    saved_at: i64,
-) -> Result<shared_types::ReviewAnalysisManifest> {
-    write_transaction(
-        connection,
-        PUBLISH_REVIEW_ANALYSIS_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            review_analysis::begin_review_analysis_publication(
-                connection, snapshot, baseline, analysis, inventory, capture, saved_at,
-            )
-        },
-    )
-}
-
-pub fn publish_review_analysis_stack(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    page: &ReviewAnalysisPage,
-) -> Result<shared_types::ReviewAnalysisManifest> {
-    write_transaction(
-        connection,
-        PUBLISH_REVIEW_ANALYSIS_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            review_analysis::publish_review_analysis_stack(connection, snapshot, scope, page)
-        },
-    )
-}
-
-pub fn complete_review_analysis_publication(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    generation: &str,
-    capture: &ReviewComparisonCapture,
-    expected_link: Option<&RepositoryProviderLinkRecord>,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        PUBLISH_REVIEW_ANALYSIS_OPERATION,
-        REVIEW_ANALYSIS_TABLE,
-        |connection| {
-            if let Some(expected_link) = expected_link {
-                let current = repository_provider_link::find_by_provider_repository(
-                    snapshot,
-                    &expected_link.provider_repository_id,
-                )?;
-                if expected_link.provider_repository_id.as_str()
-                    != scope.provider_repository_id.as_str()
-                    || current.as_ref() != Some(expected_link)
-                {
-                    return Err(Error::ReviewRepository {
-                        reason: ReviewRepositoryRejection::IdentityMismatch,
-                    });
-                }
-            }
-            review_analysis::complete_review_analysis_publication(
-                connection, snapshot, scope, generation, capture,
-            )
-        },
-    )
-}
-
-pub fn get_review_analysis_manifest(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<shared_types::ReviewAnalysisManifest>> {
-    review_analysis::get_review_analysis_manifest(connection, snapshot, scope)
-}
-
-pub fn get_review_analysis_order_rule_digest(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-) -> Result<Option<String>> {
-    review_analysis::get_review_analysis_order_rule_digest(connection, snapshot, scope)
-}
-
-pub fn get_review_analysis_page(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    ordinal: u32,
-) -> Result<Option<shared_types::ReviewAnalysisPage>> {
-    review_analysis::get_review_analysis_page(connection, snapshot, scope, ordinal)
-}
-
-pub fn get_review_analysis_file(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    file_id: &str,
-) -> Result<Option<shared_types::ReviewFile>> {
-    review_analysis::get_review_analysis_file(connection, snapshot, scope, file_id)
-}
-
-pub fn has_review_analysis(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-) -> Result<bool> {
-    review_analysis::has_review_analysis(connection, snapshot, scope)
-}
-
-pub fn current_review_analysis_scope(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    selector: &ReviewPublicationSelector,
-) -> Result<Option<ReviewAnalysisScope>> {
-    review_analysis::current_review_analysis_scope(connection, snapshot, selector)
-}
-
-pub fn load_review_node_expansions(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-    ordinal: u32,
-) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
-    review_analysis::load_review_node_expansions(connection, snapshot, scope, ordinal)
-}
-
-pub fn set_review_density(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    request: &SetReviewDensityRequest,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        SET_REVIEW_DENSITY_OPERATION,
-        REVIEW_ANALYSIS_SETTINGS_TABLE,
-        |connection| review_analysis::set_review_density(connection, snapshot, request),
-    )
-}
-
-pub fn review_density(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    provider_account_id: &str,
-) -> Result<Option<ReviewDensity>> {
-    review_analysis::review_density(connection, snapshot, provider_account_id)
-}
-
-pub fn replace_configured_review_teammates(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    provider_account_id: &str,
-    logins: &[String],
-) -> Result<()> {
-    write_transaction(
-        connection,
-        REPLACE_REVIEW_TEAMMATES_OPERATION,
-        REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-        |connection| {
-            review_analysis::replace_configured_review_teammates(
-                connection,
-                snapshot,
-                provider_account_id,
-                logins,
-            )
-        },
-    )
-}
-
-pub fn list_configured_review_teammates(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    provider_account_id: &str,
-) -> Result<Vec<String>> {
-    review_analysis::list_configured_review_teammates(connection, snapshot, provider_account_id)
-}
-
-pub fn set_review_node_expanded(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    request: &SetReviewNodeExpandedRequest,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        SET_REVIEW_NODE_EXPANDED_OPERATION,
-        REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-        |connection| review_analysis::set_review_node_expanded(connection, snapshot, request),
-    )
-}
-
-pub fn set_review_nodes_expanded(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    request: &SetReviewNodesExpandedRequest,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        SET_REVIEW_NODE_EXPANDED_OPERATION,
-        REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-        |connection| review_analysis::set_review_nodes_expanded(connection, snapshot, request),
-    )
-}
 
 #[cfg(feature = "test-fixtures")]
 pub(crate) fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
@@ -858,36 +572,8 @@ pub fn test_delete_repository_provider_link(
     })
 }
 
-fn apply_review_effects(
-    connection: &mut SqliteConnection,
-    effects: &[ReviewAnalysisEffect],
-    observed_at: i64,
-) -> Result<()> {
-    unwrap_transaction(
-        APPLY_REVIEW_EFFECTS_OPERATION,
-        PULL_REQUEST_TABLE,
-        connection.transaction::<(), SqlTransactionError, _>(|connection| {
-            for effect in effects {
-                review_analysis::register_review_publication_for_pull_request(
-                    connection,
-                    &effect.pull_request_id,
-                    effect.inserted,
-                )?;
-                review_analysis::invalidate_review_comparison_for_head_change(
-                    connection,
-                    &effect.pull_request_id,
-                    effect.invalidates_comparison,
-                    observed_at,
-                )?;
-            }
-            Ok(())
-        }),
-    )
-}
-
 pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     record: &PullRequestRecord,
 ) -> Result<HeadReconciliation> {
     let change = engine.commit_optimistic(|snapshot| {
@@ -919,8 +605,8 @@ pub(crate) fn upsert_pull_request(
         }
         Ok((writes, ()))
     })?;
-    apply_review_effects(
-        connection,
+    review_analysis::apply_review_effects(
+        engine,
         &[ReviewAnalysisEffect {
             pull_request_id: record.id.clone(),
             inserted: change.inserted,
@@ -937,7 +623,6 @@ pub(crate) fn upsert_pull_request(
 
 pub(crate) fn insert_review_pull_request_if_missing(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     record: &PullRequestRecord,
 ) -> Result<RecordId> {
     let (id, created) = engine.commit_optimistic(|snapshot| {
@@ -959,8 +644,8 @@ pub(crate) fn insert_review_pull_request_if_missing(
         Ok((writes, (id, created)))
     })?;
     if created {
-        apply_review_effects(
-            connection,
+        review_analysis::apply_review_effects(
+            engine,
             &[ReviewAnalysisEffect {
                 pull_request_id: id.clone(),
                 inserted: true,
@@ -974,7 +659,6 @@ pub(crate) fn insert_review_pull_request_if_missing(
 
 pub(crate) fn advance_pull_request_head(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
     head_oid: &CommitOid,
     observed_at: i64,
@@ -991,8 +675,8 @@ pub(crate) fn advance_pull_request_head(
         )?;
         Ok((writes, head_changed))
     })?;
-    apply_review_effects(
-        connection,
+    review_analysis::apply_review_effects(
+        engine,
         &[ReviewAnalysisEffect {
             pull_request_id: pull_request_id.clone(),
             inserted: false,
@@ -1524,24 +1208,22 @@ pub(crate) fn begin_pull_request_full_refresh(
 
 pub(crate) fn ingest_pull_request_page(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     page: &PullRequestPage,
 ) -> Result<PullRequestPageOutcome> {
     let (outcome, effects) = pull_request_sync::ingest_page(engine, page)?;
-    apply_review_effects(connection, &effects, page.observed_at)?;
+    review_analysis::apply_review_effects(engine, &effects, page.observed_at)?;
     Ok(outcome)
 }
 
 pub(crate) fn apply_pull_request_inbox_page(
     engine: &DurableEngine,
-    connection: &mut SqliteConnection,
     sweep: &PullRequestInboxSweep,
     items: &[PullRequestInboxObservation],
     observed_at: i64,
 ) -> Result<PullRequestInboxPageOutcome> {
     let (outcome, effects) =
         pull_request_inbox::apply_pull_request_inbox_page(engine, sweep, items, observed_at)?;
-    apply_review_effects(connection, &effects, observed_at)?;
+    review_analysis::apply_review_effects(engine, &effects, observed_at)?;
     Ok(outcome)
 }
 

@@ -94,7 +94,31 @@ fn queued() -> AgentRunRecord {
 }
 
 async fn prepared(store: &SqlStore, with_worktree: bool) -> AgentRunRecord {
-    let initial = queued();
+    prepared_from(store, queued(), with_worktree).await
+}
+
+async fn running_micro_vm(store: &SqlStore) -> AgentRunRecord {
+    let mut initial = queued();
+    initial.run.required_isolation = IsolationClass::MicroVm;
+    let recorded = prepared_from(store, initial, true).await;
+    let (started, step) = apply_run_transition(
+        &recorded,
+        &RunTransition::Started(IsolationClass::MicroVm),
+        NEXT_TIME,
+    )
+    .expect("start");
+    store
+        .transition_agent_run(run_id(), recorded.run.revision, started.clone(), step)
+        .await
+        .expect("persist start");
+    started
+}
+
+async fn prepared_from(
+    store: &SqlStore,
+    initial: AgentRunRecord,
+    with_worktree: bool,
+) -> AgentRunRecord {
     store.insert_agent_run(initial.clone()).await.expect("insert");
     let transition = RunTransition::Prepare {
         lease_id: LEASE_ID.to_owned(),
@@ -501,15 +525,7 @@ async fn one_vm_exit_wakes_two_waiters_and_late_waiter() {
 async fn settle_vm_exit_failure(outcome: GuestExit) -> RunFailure {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let mut current = queued();
-    current.run.state = RunState::Running;
-    current.run.required_isolation = IsolationClass::MicroVm;
-    current.run.actual_isolation = Some(IsolationClass::MicroVm);
-    current.run.attempt = RunAttempt::new(FIRST_FENCE);
-    current.lease_id = Some(LEASE_ID.to_owned());
-    current.lease_fence = Some(FIRST_FENCE);
-    current.owner_instance_id = Some(OWNER.to_owned());
-    store.insert_agent_run(current.clone()).await.expect("insert running run");
+    let current = running_micro_vm(&store).await;
     let (backend, status) = fake_micro_vm(IsolationClass::MicroVm, teardown(Vec::new()));
     let handle = RunHandle::micro_vm(run_id(), current.run.attempt, backend).expect("handle");
     status.send_replace(RunnerLiveness::Exited(agents::RunnerExitEvidence::MicroVm(outcome)));
@@ -611,15 +627,7 @@ async fn subscription_refresh_vm_exit_persists_typed_run_failure() {
 async fn pre_stopped_vm_preserves_successful_exit_through_settlement() {
     let scratch = tempfile::tempdir().expect("scratch");
     let store = Arc::new(open_app_sql_store(scratch.path()).expect("store"));
-    let mut current = queued();
-    current.run.state = RunState::Running;
-    current.run.required_isolation = IsolationClass::MicroVm;
-    current.run.actual_isolation = Some(IsolationClass::MicroVm);
-    current.run.attempt = RunAttempt::new(FIRST_FENCE);
-    current.lease_id = Some(LEASE_ID.to_owned());
-    current.lease_fence = Some(FIRST_FENCE);
-    current.owner_instance_id = Some(OWNER.to_owned());
-    store.insert_agent_run(current.clone()).await.expect("insert running run");
+    let current = running_micro_vm(&store).await;
     let (status, _) = watch::channel(RunnerLiveness::Alive);
     let exit = agents::RunnerExitEvidence::MicroVm(GuestExit::Code { code: SUCCESS_EXIT_CODE });
     status.send_replace(RunnerLiveness::Exited(exit.clone()));

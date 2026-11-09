@@ -1,5 +1,5 @@
 use std::fs::{File, create_dir_all, remove_file};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -46,7 +46,7 @@ const FORGED_LINE_END: u32 = 100;
 const DRAFT_ANCHOR_PATH: &str = "src/lib.rs";
 
 struct SavingClock {
-    database_path: PathBuf,
+    store: Arc<store::SqlStore>,
     draft: ReviewDraftRecord,
     comment: DraftCommentRecord,
     saved: AtomicBool,
@@ -55,12 +55,21 @@ struct SavingClock {
 impl Clock for SavingClock {
     fn unix_seconds(&self) -> shared_errors::Result<i64> {
         if !self.saved.swap(true, Ordering::SeqCst) {
-            let mut connection = store::open_migrated(&self.database_path)?;
-            store::save_review_draft(
-                &mut connection,
-                &self.draft,
-                std::slice::from_ref(&self.comment),
-            )?;
+            let store = Arc::clone(&self.store);
+            let draft = self.draft.clone();
+            let comment = self.comment.clone();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("clock runtime")
+                            .block_on(store.save_review_draft(draft, vec![comment]))
+                    })
+                    .join()
+                    .expect("clock thread")
+            })?;
         }
         Ok(INITIAL_TIMESTAMP + 1)
     }
@@ -261,14 +270,14 @@ async fn deleted_draft_comment_is_not_reported_as_relocated() {
     assert!(matches!(
         result,
         Err(Error::RecordNotFound { table, detail })
-            if table == store::DRAFT_COMMENT_TABLE && detail.contains(comment_id.as_str())
+            if table == store::engine::DRAFT_COMMENTS.name() && detail.contains(comment_id.as_str())
     ));
 }
 
 #[tokio::test]
 async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     let root = tempfile::tempdir().expect("fixture root");
-    let sql = store::open_app_sql_store(root.path()).expect("fixture store");
+    let sql = Arc::new(store::open_app_sql_store(root.path()).expect("fixture store"));
     let local_id = RecordId::generate().expect("local repository id");
     sql.upsert_repository(RepositoryRecord {
         id: local_id.clone(),
@@ -357,7 +366,7 @@ async fn reconciliation_does_not_overwrite_a_replacement_draft_anchor() {
     replacement_comment.anchor_head_oid = CommitOid::parse(HEAD_OID).expect("head oid");
     replacement_comment.updated_at = INITIAL_TIMESTAMP + 1;
     let clock = SavingClock {
-        database_path: store::sql_database_path(root.path()),
+        store: Arc::clone(&sql),
         draft: replacement_draft,
         comment: replacement_comment,
         saved: AtomicBool::new(false),

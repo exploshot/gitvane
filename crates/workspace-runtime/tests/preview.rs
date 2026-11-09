@@ -1300,7 +1300,6 @@ async fn preview_start_reports_a_vanished_granted_repository() {
 #[test]
 fn local_approval_is_bound_to_the_current_proposal_digest() {
     let data = tempfile::tempdir().expect("app data");
-    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
     let identity = PreviewIdentity {
         repository_identity: "directory:1:2".to_owned(),
@@ -2581,14 +2580,8 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
         display: Default::default(),
     };
     let data = tempfile::tempdir().expect("app data");
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(data.path())).expect("database");
-    store::upsert_repository(&mut connection, &local).expect("repository row");
-    store::upsert_provider_account(&mut connection, &account).expect("account row");
-    store::upsert_provider_repository(&mut connection, &provider).expect("provider row");
-    store::upsert_pull_request(&mut connection, &pull_request).expect("pull request row");
-    store::persist_repository_provider_link(&mut connection, &local, &provider, 1).expect("link");
-    drop(connection);
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    seed_preview_rows(&store, local, account, provider, pull_request);
     let identity = PreviewIdentity {
         repository_identity: repository_identity.as_str().to_owned(),
         provider_repository_id: provider_id.as_str().to_owned(),
@@ -2940,6 +2933,41 @@ struct LaunchFixture {
     request: shared_types::preview::StartPreviewRequest,
 }
 
+fn run_blocking<F>(future: F) -> F::Output
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("seed runtime")
+                    .block_on(future)
+            })
+            .join()
+            .expect("seed thread")
+    })
+}
+
+fn seed_preview_rows(
+    store: &store::SqlStore,
+    local: store::RepositoryRecord,
+    account: store::ProviderAccountRecord,
+    provider: store::ProviderRepositoryRecord,
+    pull_request: store::PullRequestRecord,
+) {
+    run_blocking(async {
+        store.upsert_repository(local.clone()).await.expect("repository row");
+        store.upsert_provider_account(account).await.expect("account row");
+        store.upsert_provider_repository(provider.clone()).await.expect("provider row");
+        store.upsert_pull_request(pull_request).await.expect("pull request row");
+        store.persist_repository_provider_link(local, provider, 1).await.expect("link");
+    });
+}
+
 fn launch_fixture(launcher: Arc<FakeLauncher>, clock: Arc<FakeClock>) -> LaunchFixture {
     launch_fixture_with_proposal(launcher, clock, proposal())
 }
@@ -3010,21 +3038,14 @@ fn launch_fixture_with_proposal(
         display: Default::default(),
     };
     let data = tempfile::tempdir().expect("app data");
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(data.path())).expect("database");
-    store::upsert_repository(&mut connection, &local).expect("repository row");
-    store::upsert_provider_account(&mut connection, &account).expect("account row");
-    store::upsert_provider_repository(&mut connection, &provider).expect("provider row");
-    store::upsert_pull_request(&mut connection, &pull_request).expect("pull request row");
-    store::persist_repository_provider_link(&mut connection, &local, &provider, 1).expect("link");
-    drop(connection);
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    seed_preview_rows(&store, local, account, provider, pull_request);
     let identity = PreviewIdentity {
         repository_identity: repository_identity.as_str().to_owned(),
         provider_repository_id: provider_id.as_str().to_owned(),
         pull_request_id: pull_id.as_str().to_owned(),
         revision: revision.to_string(),
     };
-    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service =
         Arc::new(PreviewService::with_launcher_and_clock(Arc::clone(&store), launcher, clock));
     service
@@ -3534,10 +3555,8 @@ async fn completed_preview_logs_are_evicted_and_active_logs_share_budget() {
         facts: Default::default(),
         display: Default::default(),
     };
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
-    store::upsert_pull_request(&mut connection, &second_pull_request).expect("second pull request");
-    drop(connection);
+    run_blocking(fixture.store.upsert_pull_request(second_pull_request))
+        .expect("second pull request");
     let configured = proposal();
     let repository = Repository::open(fixture._repository.path()).expect("repository");
     fixture

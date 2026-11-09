@@ -1,6 +1,5 @@
-use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use gitvane_core::cli_provider::{
     require_draft_comment_for_checkout_impl, require_draft_for_checkout_impl,
@@ -46,7 +45,7 @@ const MIN_COMMENTS: usize = 1;
 const PULL_REQUEST_CONFLICT: &str = "review draft pull request cannot change after creation";
 
 struct SavingClock {
-    database_path: PathBuf,
+    store: Arc<store::SqlStore>,
     draft: ReviewDraftRecord,
     comment: DraftCommentRecord,
     calls: AtomicUsize,
@@ -55,12 +54,21 @@ struct SavingClock {
 impl Clock for SavingClock {
     fn unix_seconds(&self) -> Result<i64> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            let mut connection = store::open_migrated(&self.database_path)?;
-            store::save_review_draft(
-                &mut connection,
-                &self.draft,
-                std::slice::from_ref(&self.comment),
-            )?;
+            let store = Arc::clone(&self.store);
+            let draft = self.draft.clone();
+            let comment = self.comment.clone();
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("clock runtime")
+                            .block_on(store.save_review_draft(draft, vec![comment]))
+                    })
+                    .join()
+                    .expect("clock thread")
+            })?;
         }
         Ok(NOW)
     }
@@ -122,7 +130,7 @@ impl ReviewDraftProvider for CapturingProvider {
 #[tokio::test]
 async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_transition() {
     let directory = tempfile::tempdir().expect("fixture directory");
-    let sql = store::open_app_sql_store(directory.path()).expect("fixture store");
+    let sql = Arc::new(store::open_app_sql_store(directory.path()).expect("fixture store"));
     let local_repository_id = RecordId::generate().expect("local repository id");
     sql.upsert_repository(RepositoryRecord {
         id: local_repository_id.clone(),
@@ -262,7 +270,7 @@ async fn submission_uses_the_draft_and_comments_saved_immediately_before_the_tra
     let mut updated_comment = comment;
     updated_comment.body = UPDATED_COMMENT.to_owned();
     let clock = SavingClock {
-        database_path: store::sql_database_path(directory.path()),
+        store: Arc::clone(&sql),
         draft: updated_draft,
         comment: updated_comment,
         calls: AtomicUsize::new(0),

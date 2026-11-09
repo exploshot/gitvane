@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use diesel::SqliteConnection;
-use diesel::prelude::*;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
@@ -396,8 +395,6 @@ pub mod catalog {
         }
     }
 }
-
-pub const TABLE_OBJECT_TYPE: &str = "table";
 
 pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
     use diesel::prelude::*;

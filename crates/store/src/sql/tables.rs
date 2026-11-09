@@ -46,7 +46,6 @@ pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
 pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const LOCAL_AGENT_REVIEW_REPORTS_TABLE: &str = "local_agent_review_reports";
 pub const LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE: &str = "local_agent_review_suggestions";
-pub const CONFLICT_AGENT_DRAFTS_TABLE: &str = "conflict_agent_drafts";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_CHUNK_TABLE: &str = "review_analysis_chunk";
 pub const REVIEW_ANALYSIS_FILE_INDEX_TABLE: &str = "review_analysis_file_index";
@@ -77,7 +76,6 @@ pub const STACK_OPERATION_RESTORE_EDGE_TABLE: &str = "stack_operation_restore_ed
 pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
 pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
 pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
-pub const LOCAL_TASK_LAUNCH_PROFILE_TABLE: &str = "local_task_launch_profile";
 pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
 pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
 pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
@@ -129,7 +127,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     RECENT_REPOSITORY_IMPORT_TABLE,
     DROPPED_ENTITY_CHANGE_TABLE,
     DURABLE_APP_SETTINGS_TABLE,
-    LOCAL_TASK_LAUNCH_PROFILE_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
     DURABLE_PROVIDER_PROFILES_TABLE,
@@ -160,7 +157,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     LOCAL_CHECK_RUNS_TABLE,
     LOCAL_AGENT_REVIEW_REPORTS_TABLE,
     LOCAL_AGENT_REVIEW_SUGGESTIONS_TABLE,
-    CONFLICT_AGENT_DRAFTS_TABLE,
     REVIEW_ANALYSIS_TABLE,
     REVIEW_ANALYSIS_CHUNK_TABLE,
     REVIEW_ANALYSIS_FILE_INDEX_TABLE,

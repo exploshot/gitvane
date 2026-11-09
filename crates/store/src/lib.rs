@@ -44,6 +44,7 @@ mod cache_roles;
 mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
+mod conflict_agent_drafts;
 mod db;
 mod durable;
 mod durable_engine;
@@ -64,6 +65,7 @@ mod gitlab_review_lock;
 mod history_size_cache;
 mod job_sequence_ledger;
 pub mod lease_ledger;
+mod local_task_launch_profile;
 mod mcp_approvals;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
@@ -148,7 +150,7 @@ pub use sql::agent_history::{
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
 };
-pub use sql::conflict_agent_drafts::{
+pub use conflict_agent_drafts::{
     StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
     record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
@@ -232,7 +234,7 @@ pub use schema::{
     SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
 };
-pub use sql::{
+pub use local_task_launch_profile::{
     LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
     put_local_task_launch_override,
 };

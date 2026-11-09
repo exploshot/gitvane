@@ -249,7 +249,7 @@ fn multiplan_pr_round_trip_with_missing_repository_state() {
     assert!(loaded.prs.iter().all(|pr| pr.repository_state == not_opened_locally()));
 }
 
-const PROVIDER_ACCOUNT_ID: &str = "provider-account";
+const PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
 const PROVIDER_REPOSITORY_ID: &str = "provider-repository";
 const LOCAL_REPOSITORY_ID: &str = "local-repository";
 const PROVIDER_FULL_PATH: &str = "acme-org/widgets";
@@ -272,7 +272,7 @@ fn insert_provider_repository(connection: &mut diesel::sqlite::SqliteConnection)
         .batch_execute(
             "INSERT INTO provider_account \
              (id, provider_kind, deployment, host, origin, remote_account_id, credential_reference, login) \
-             VALUES ('provider-account', 'github', 'cloud', 'github.com', 'https://api.github.com:443', 'account', \
+             VALUES ('0123456789abcdef0123456789abcdef', 'github', 'cloud', 'github.com', 'https://github.com:443', 'account', \
              'keychain://provider-account', 'octocat')",
         )
         .expect("provider account");
@@ -677,6 +677,7 @@ fn cross_repository_stack_is_refused_but_other_dependency_kinds_are_saved() {
     let mut snapshot = fixture();
     snapshot.multiplan.repository_ids.push("other-repository".to_owned());
     snapshot.prs[1].repository_id = "other-repository".to_owned();
+    snapshot.prs[1].repository = MultiplanRepository::unresolved("other-repository");
     snapshot.dependencies[0].kind = MultiplanDependencyKind::Production;
     refresh_multiplan_content_hashes(&mut snapshot).expect("production hash");
     save_multiplan_at_revision(&store, snapshot.clone(), None)

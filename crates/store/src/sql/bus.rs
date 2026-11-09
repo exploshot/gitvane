@@ -1214,7 +1214,7 @@ pub(crate) fn pending_run_inbox_wake(
             pending.push((delivery.value.message_seq, delivery.value.id));
         }
     }
-    pending.sort_by(|left, right| right.0.cmp(&left.0));
+    pending.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (_, delivery_id) in pending {
         let wake = snapshot
             .get(&AGENT_RUN_INBOX_WAKES, &run_inbox_key(run_id, &delivery_id))?

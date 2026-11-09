@@ -2,7 +2,8 @@ use shared_errors::{Error, Result};
 
 use crate::engine::{
     PROVIDER_ACCOUNTS, PROVIDER_REPOSITORIES, PROVIDER_REPOSITORIES_BY_FULL_PATH,
-    PROVIDER_REPOSITORIES_BY_REMOTE_ID, RecordKey, Snapshot, WriteSet,
+    PROVIDER_REPOSITORIES_BY_REMOTE_ID, PULL_REQUEST_CACHE_REVISIONS, RecordKey, Snapshot,
+    WriteSet,
 };
 use crate::sql::error::bounded_value;
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
@@ -88,8 +89,9 @@ pub(crate) fn stage_upsert(
             reason: format!("{FULL_PATH_OWNED_ELSEWHERE}: {}", bounded_value(&record.full_path)),
         });
     }
-    if let Some(prior) = prior {
-        stage_release(writes, &prior.repository)?;
+    match prior {
+        Some(prior) => stage_release(writes, &prior.repository)?,
+        None => writes.put(&PULL_REQUEST_CACHE_REVISIONS, &repository_key(&record.id), &0)?,
     }
     writes.put(
         &PROVIDER_REPOSITORIES,

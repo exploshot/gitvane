@@ -61,6 +61,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub inserted: bool,
     pub base_changed: bool,
     pub head_changed: bool,
+    pub data_changed: bool,
     pub previous_repository_id: Option<RecordId>,
 }
 
@@ -446,6 +447,13 @@ fn stage_metadata(
         inserted: previous.is_none(),
         base_changed: previous.is_some_and(|stored| stored.base_oid != record.base_oid),
         head_changed: previous.is_some_and(|stored| stored.head_oid != record.head_oid),
+        data_changed: previous.is_none_or(|stored| {
+            let mut comparable = stored.clone();
+            comparable.fetched_at = next.fetched_at;
+            comparable.facts_refreshed_at = next.facts_refreshed_at;
+            comparable.is_stacked = next.is_stacked;
+            comparable != next
+        }),
         previous_repository_id: previous.and_then(|stored| {
             (stored.provider_repository_id != record.provider_repository_id)
                 .then(|| stored.provider_repository_id.clone())

@@ -98,8 +98,9 @@ pub(crate) struct DbSavedPrView {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredPullRequestInboxEntry {
+    pub(crate) pull_request_id: RecordId,
     pub(crate) is_draft: bool,
     pub(crate) sweep_generation: i64,
 }

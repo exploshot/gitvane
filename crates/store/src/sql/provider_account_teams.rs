@@ -58,6 +58,20 @@ fn stage_replace(
     writes.put(&PROVIDER_ACCOUNT_TEAM_REFRESHES, &account_key(provider_account_id), &refreshed_at)
 }
 
+pub(crate) fn has_team(
+    snapshot: &Snapshot,
+    provider_account_id: &RecordId,
+    organization_login: &str,
+    team_slug: &str,
+) -> Result<bool> {
+    Ok(snapshot
+        .get(
+            &PROVIDER_ACCOUNT_TEAMS,
+            &team_key(provider_account_id, organization_login, team_slug),
+        )?
+        .is_some())
+}
+
 fn current_refresh(snapshot: &Snapshot, provider_account_id: &RecordId) -> Result<Option<i64>> {
     Ok(snapshot
         .get(&PROVIDER_ACCOUNT_TEAM_REFRESHES, &account_key(provider_account_id))?

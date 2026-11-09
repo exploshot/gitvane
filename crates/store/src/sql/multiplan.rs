@@ -36,7 +36,6 @@ const DEPENDENCY_ENTITY: &str = "multiplan_dependency";
 const ENTITY_ID_TAKEN: &str = "row violates a uniqueness constraint";
 const SAVE: &str = "save_multiplan";
 const LOAD: &str = "load_multiplan";
-const DELETE: &str = "delete_multiplan";
 const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;

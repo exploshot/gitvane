@@ -75,7 +75,7 @@ impl DurableEngine {
     }
 
     pub(crate) fn with_engine<T>(&self, work: impl FnOnce(&Engine) -> Result<T>) -> Result<T> {
-        work(&self.handle()?)
+        work(self.handle()?.as_ref())
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot> {

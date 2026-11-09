@@ -363,31 +363,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    pull_request_review_comparison (pull_request_id) {
-        pull_request_id -> Text,
-        provider_account_id -> Text,
-        provider_repository_id -> Text,
-        target_provider_repository_id -> Text,
-        target_ref -> Text,
-        target_tip_oid -> Text,
-        head_oid -> Text,
-        effective_base_oid -> Text,
-        reconciliation_digest -> Text,
-        candidate_metadata -> Text,
-        captured_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    pull_request_review_publication_state (pull_request_id) {
-        pull_request_id -> Text,
-        lifetime_epoch -> BigInt,
-        publication_generation -> BigInt,
-        projection_generation -> BigInt,
-    }
-}
-
-diesel::table! {
     pull_request_inbox_entry (provider_account_id, bucket, pull_request_id) {
         provider_account_id -> Text,
         bucket -> Text,
@@ -501,78 +476,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    review_analysis (id) {
-        id -> Text,
-        provider_account_id -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        effective_base_oid -> Text,
-        head_oid -> Text,
-        schema_version -> Text,
-        is_valid -> Bool,
-        payload -> Binary,
-        payload_bytes -> Integer,
-        reconciliation_digest -> Text,
-        candidate_metadata -> Text,
-        saved_at -> BigInt,
-        invalidated_at -> Nullable<BigInt>,
-        generation -> Text,
-        order_rule_digest -> Text,
-    }
-}
-
-diesel::table! {
-    review_analysis_chunk (review_analysis_id, ordinal) {
-        review_analysis_id -> Text,
-        ordinal -> Integer,
-        stack_id -> Text,
-        payload -> Binary,
-        payload_bytes -> Integer,
-    }
-}
-
-diesel::table! {
-    review_analysis_file_index (review_analysis_id, file_id) {
-        review_analysis_id -> Text,
-        file_id -> Text,
-        ordinal -> Integer,
-    }
-}
-
-diesel::table! {
-    review_analysis_sections (review_analysis_id, section_node_id) {
-        review_analysis_id -> Text,
-        section_node_id -> Text,
-        file_id -> Text,
-        ordinal -> Integer,
-    }
-}
-
-diesel::table! {
-    review_analysis_configured_teammate (provider_account_id, login) {
-        provider_account_id -> Text,
-        login -> Text,
-    }
-}
-
-diesel::table! {
-    review_analysis_node_expansion (id) {
-        id -> BigInt,
-        review_analysis_id -> Text,
-        node_kind -> Text,
-        file_id -> Text,
-        section_id -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    review_analysis_settings (provider_account_id) {
-        provider_account_id -> Text,
-        density -> Text,
-    }
-}
-
-diesel::table! {
     saved_pr_view (id) {
         id -> Text,
         provider_account_id -> Nullable<Text>,
@@ -606,9 +509,6 @@ diesel::joinable!(provider_account_team_refresh -> provider_account (provider_ac
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
 diesel::joinable!(pull_request -> provider_repository (provider_repository_id));
 diesel::joinable!(pull_request_cache_revision -> provider_repository (provider_repository_id));
-diesel::joinable!(pull_request_review_comparison -> provider_account (provider_account_id));
-diesel::joinable!(pull_request_review_comparison -> provider_repository (provider_repository_id));
-diesel::joinable!(pull_request_review_comparison -> pull_request (pull_request_id));
 diesel::joinable!(pull_request_inbox_entry -> provider_account (provider_account_id));
 diesel::joinable!(pull_request_inbox_entry -> pull_request (pull_request_id));
 diesel::joinable!(pull_request_inbox_state -> provider_account (provider_account_id));
@@ -619,15 +519,6 @@ diesel::joinable!(repository_provider_link -> provider_repository (provider_repo
 diesel::joinable!(review_draft -> pull_request (pull_request_id));
 diesel::joinable!(review_draft -> repository (local_repository_id));
 diesel::joinable!(review_draft -> worktree (worktree_id));
-diesel::joinable!(review_analysis -> provider_account (provider_account_id));
-diesel::joinable!(review_analysis -> provider_repository (provider_repository_id));
-diesel::joinable!(review_analysis -> pull_request (pull_request_id));
-diesel::joinable!(review_analysis_chunk -> review_analysis (review_analysis_id));
-diesel::joinable!(review_analysis_file_index -> review_analysis (review_analysis_id));
-diesel::joinable!(review_analysis_sections -> review_analysis (review_analysis_id));
-diesel::joinable!(review_analysis_configured_teammate -> provider_account (provider_account_id));
-diesel::joinable!(review_analysis_node_expansion -> review_analysis (review_analysis_id));
-diesel::joinable!(review_analysis_settings -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view -> provider_account (provider_account_id));
 diesel::joinable!(saved_pr_view_preset_seed -> provider_account (provider_account_id));
 diesel::joinable!(worktree -> repository (repository_id));
@@ -677,8 +568,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_repository,
     pull_request,
     pull_request_cache_revision,
-    pull_request_review_comparison,
-    pull_request_review_publication_state,
     pull_request_inbox_entry,
     pull_request_inbox_state,
     pull_request_reviewer,
@@ -688,13 +577,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_command_options,
     repository_settings,
     review_draft,
-    review_analysis,
-    review_analysis_chunk,
-    review_analysis_file_index,
-    review_analysis_sections,
-    review_analysis_configured_teammate,
-    review_analysis_node_expansion,
-    review_analysis_settings,
     saved_pr_view,
     saved_pr_view_preset_seed,
     worktree,

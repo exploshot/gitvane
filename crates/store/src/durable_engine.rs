@@ -1,6 +1,7 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -18,24 +19,49 @@ pub fn durable_engine_path(sql_database_path: &Path) -> PathBuf {
     sql_database_path.with_file_name(DURABLE_ENGINE_FILE_NAME)
 }
 
+type EngineRegistry = HashMap<PathBuf, Weak<Engine>>;
+
+static ENGINE_REGISTRY: OnceLock<Mutex<EngineRegistry>> = OnceLock::new();
+
+fn lock_registry(operation: &'static str) -> Result<MutexGuard<'static, EngineRegistry>> {
+    ENGINE_REGISTRY
+        .get_or_init(Mutex::default)
+        .lock()
+        .map_err(|_| store_failure(operation, DURABLE_ENGINE_SUBJECT, "engine registry poisoned"))
+}
+
 pub(crate) struct DurableEngine {
+    path: PathBuf,
     engine: Mutex<Option<Arc<Engine>>>,
 }
 
 impl DurableEngine {
     pub(crate) fn open(sql_database_path: &Path) -> Result<Self> {
-        let engine = Engine::open(&durable_engine_path(sql_database_path), DEFAULT_COMMIT_LIMITS)?;
-        Ok(Self { engine: Mutex::new(Some(Arc::new(engine))) })
+        let path = durable_engine_path(sql_database_path);
+        let mut registry = lock_registry("open")?;
+        let engine = match registry.get(&path).and_then(Weak::upgrade) {
+            Some(shared) => shared,
+            None => {
+                let opened = Arc::new(Engine::open(&path, DEFAULT_COMMIT_LIMITS)?);
+                registry.insert(path.clone(), Arc::downgrade(&opened));
+                opened
+            }
+        };
+        Ok(Self { path, engine: Mutex::new(Some(engine)) })
     }
 
     pub(crate) fn close(&self) -> Result<()> {
+        let mut registry = lock_registry("close")?;
         let engine = self
             .engine
             .lock()
             .map_err(|_| store_failure("close", DURABLE_ENGINE_SUBJECT, "engine lock poisoned"))?
             .take();
         match engine.and_then(Arc::into_inner) {
-            Some(engine) => engine.close(),
+            Some(engine) => {
+                registry.remove(&self.path);
+                engine.close()
+            }
             None => Ok(()),
         }
     }

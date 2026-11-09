@@ -76,3 +76,23 @@ pub const REF_ROW_HEIGHT_PX: f32 = 26.0;
 pub const REF_ROW_INDENT_PX: f32 = 12.0;
 pub const REF_ROW_GAP_PX: f32 = 8.0;
 pub const OPERATION_BANNER_PADDING_Y_PX: f32 = 6.0;
+pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
+pub const COMMIT_OVERSCAN_ROWS: usize = 8;
+pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
+pub const COMMIT_PREFETCH_ROWS: usize = 200;
+pub const GRAPH_LANE_WIDTH_PX: f32 = 10.0;
+pub const GRAPH_VISIBLE_LANES: usize = 12;
+pub const GRAPH_RAIL_WIDTH_PX: f32 = GRAPH_LANE_WIDTH_PX * (GRAPH_VISIBLE_LANES as f32 + 1.0);
+pub const GRAPH_NODE_RADIUS_PX: f32 = 4.0;
+pub const GRAPH_EDGE_WIDTH_PX: f32 = 1.5;
+pub const GRAPH_LANE_COLORS: [u32; 12] = [
+    0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
+    0xa3e635, 0xe879f9, 0x2dd4bf,
+];
+pub const COMMIT_AUTHOR_WIDTH_PX: f32 = 140.0;
+pub const COMMIT_SHA_WIDTH_PX: f32 = 64.0;
+pub const COMMIT_DATE_WIDTH_PX: f32 = 120.0;
+pub const REF_CHIP_LIMIT: usize = 3;
+pub const GRAPH_MENU_MAX_HEIGHT_PX: f32 = 240.0;
+pub const SHORT_SHA_LEN: usize = 7;
+pub const GRAPH_MENU_WIDTH_PX: f32 = 240.0;

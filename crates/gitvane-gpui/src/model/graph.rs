@@ -1,0 +1,258 @@
+use std::collections::HashMap;
+use std::ops::Range;
+
+use chrono::{DateTime, FixedOffset};
+use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
+use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
+use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, RefKind, Signature};
+use workspace_runtime::graph_rows::{GraphRows, RowRail};
+
+use crate::copy;
+use crate::model::{LoadGate, RefRowKind, RefRowView};
+use crate::theme;
+
+const SECONDS_PER_MINUTE: i32 = 60;
+const SNAPSHOT_RESTART_LIMIT: u32 = 4;
+const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
+const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitRowView {
+    pub index: usize,
+    pub sha: String,
+    pub short: String,
+    pub summary: String,
+    pub author: String,
+    pub date: String,
+    pub refs: Vec<RefRowView>,
+    pub matched: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphStatus {
+    Loading,
+    Empty,
+    Complete,
+    Limited,
+    Failed,
+}
+
+impl GraphStatus {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::Loading => copy::HISTORY_LOADING,
+            Self::Empty => copy::HISTORY_EMPTY,
+            Self::Complete => copy::HISTORY_COMPLETE,
+            Self::Limited => copy::HISTORY_LIMITED,
+            Self::Failed => copy::HISTORY_LOAD_FAILED,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageEffect {
+    Stale,
+    Applied,
+    Restart,
+    Unavailable(String),
+    Failed(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageRequest {
+    pub generation: u64,
+    pub cursor: Option<GraphCursor>,
+    pub limit: u32,
+}
+
+#[derive(Debug, Default)]
+pub struct GraphModel {
+    rows: GraphRows,
+    dates: Vec<String>,
+    refs: HashMap<String, Vec<RefRowView>>,
+    gate: LoadGate,
+    fresh: bool,
+    loading: bool,
+    failed: bool,
+    restarts: u32,
+}
+
+fn ref_row_view(branch: &BranchRef) -> RefRowView {
+    let kind = match branch.kind {
+        RefKind::LocalBranch => RefRowKind::LocalBranch,
+        RefKind::RemoteBranch => RefRowKind::RemoteBranch,
+        RefKind::Tag => RefRowKind::Tag,
+    };
+    RefRowView {
+        id: branch.full_name.clone(),
+        kind,
+        label: branch.name.clone(),
+        current: branch.is_head,
+        ahead: branch.ahead,
+        behind: branch.behind,
+    }
+}
+
+fn commit_date(signature: &Signature) -> Result<String> {
+    let invalid = || Error::Validation { reason: INVALID_COMMIT_DATE.to_owned() };
+    let seconds = signature.offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
+    let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
+    let time = DateTime::from_timestamp(signature.timestamp, 0).ok_or_else(invalid)?;
+    Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
+}
+
+fn matches_query(node: &CommitNode, query: &str) -> bool {
+    query.is_empty()
+        || node.summary.to_lowercase().contains(query)
+        || node.author.name.to_lowercase().contains(query)
+        || node.sha.starts_with(query)
+}
+
+fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
+    match error {
+        Error::GraphCursorExpired { .. } | Error::GraphCursorRejected { .. }
+            if *restarts < SNAPSHOT_RESTART_LIMIT =>
+        {
+            *restarts += 1;
+            PageEffect::Restart
+        }
+        Error::RepositoryNotFound { .. }
+        | Error::RepositoryPathUnavailable { .. }
+        | Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            ..
+        } => PageEffect::Unavailable(error.to_string()),
+        _ => PageEffect::Failed(error.to_string()),
+    }
+}
+
+impl GraphModel {
+    pub fn len(&self) -> usize {
+        self.rows.nodes().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.nodes().is_empty()
+    }
+
+    pub fn set_refs(&mut self, branches: &[BranchRef]) {
+        self.refs.clear();
+        for branch in branches {
+            self.refs.entry(branch.target_sha.clone()).or_default().push(ref_row_view(branch));
+        }
+    }
+
+    pub fn begin_reload(&mut self) -> u64 {
+        self.fresh = true;
+        self.loading = false;
+        self.failed = false;
+        self.gate.begin()
+    }
+
+    fn node_limit() -> usize {
+        DEFAULT_GRAPH_NODE_LIMIT as usize
+    }
+
+    fn exhausted(&self) -> bool {
+        !self.fresh && (!self.rows.has_more() || self.len() >= Self::node_limit())
+    }
+
+    pub fn request(&mut self) -> Result<Option<PageRequest>> {
+        if self.loading || self.failed || self.exhausted() {
+            return Ok(None);
+        }
+        let loaded = if self.fresh { 0 } else { self.len() };
+        let remaining = u32::try_from(Self::node_limit().saturating_sub(loaded))
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+        self.loading = true;
+        Ok(Some(PageRequest {
+            generation: self.gate.current(),
+            cursor: if self.fresh { None } else { self.rows.cursor().cloned() },
+            limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
+        }))
+    }
+
+    pub fn apply(&mut self, generation: u64, outcome: Result<GraphPage>) -> PageEffect {
+        if !self.gate.admits(generation) {
+            return PageEffect::Stale;
+        }
+        self.loading = false;
+        let appended = outcome.and_then(|page| {
+            let dates = page
+                .nodes
+                .iter()
+                .map(|node| commit_date(&node.author))
+                .collect::<Result<Vec<_>>>()?;
+            if self.fresh {
+                self.rows = GraphRows::default();
+                self.dates.clear();
+            }
+            self.rows.append(page, Self::node_limit())?;
+            self.dates.extend(dates);
+            Ok(())
+        });
+        match appended {
+            Ok(()) => {
+                self.fresh = false;
+                self.restarts = 0;
+                PageEffect::Applied
+            }
+            Err(error) => {
+                let effect = classify(&error, &mut self.restarts);
+                self.failed = effect != PageEffect::Restart;
+                effect
+            }
+        }
+    }
+
+    pub fn status(&self) -> GraphStatus {
+        if self.failed {
+            GraphStatus::Failed
+        } else if self.loading || self.fresh && self.is_empty() {
+            GraphStatus::Loading
+        } else if self.is_empty() {
+            GraphStatus::Empty
+        } else if self.rows.has_more() {
+            GraphStatus::Limited
+        } else {
+            GraphStatus::Complete
+        }
+    }
+
+    pub fn wants_more(&self, window_end: usize) -> bool {
+        !self.loading
+            && !self.failed
+            && !self.exhausted()
+            && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
+    }
+
+    pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
+        let query = query.trim().to_lowercase();
+        let nodes = self.rows.nodes();
+        let end = window.end.min(nodes.len());
+        let start = window.start.min(end);
+        let rails = self.rows.rails(start..end);
+        nodes
+            .iter()
+            .zip(&self.dates)
+            .enumerate()
+            .skip(start)
+            .take(end - start)
+            .zip(rails)
+            .map(|((index, (node, date)), rail)| (self.row_view(index, node, date, &query), rail))
+            .collect()
+    }
+
+    fn row_view(&self, index: usize, node: &CommitNode, date: &str, query: &str) -> CommitRowView {
+        CommitRowView {
+            index,
+            sha: node.sha.clone(),
+            short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
+            summary: node.summary.clone(),
+            author: node.author.name.clone(),
+            date: date.to_owned(),
+            refs: self.refs.get(&node.sha).into_iter().flatten().cloned().collect(),
+            matched: matches_query(node, query),
+        }
+    }
+}

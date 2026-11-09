@@ -249,7 +249,6 @@ pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
 pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
-pub const SLOT_GRAPH_SELECTOR: &str = "slot-graph";
 pub const SLOT_DETAIL_SELECTOR: &str = "slot-detail";
 pub const SLOT_STATUS_SELECTOR: &str = "slot-status";
 const REF_ROW_PREFIX: &str = "ref-row-";
@@ -260,4 +259,27 @@ pub fn ref_row_selector(id: &str) -> String {
 
 pub fn ref_row_id(id: &str) -> SharedString {
     SharedString::from(ref_row_selector(id))
+}
+
+pub const GRAPH_SEARCH_ID: &str = "graph-search";
+pub const GRAPH_SEARCH_SELECTOR: &str = "graph-search";
+pub const GRAPH_LIST_ID: &str = "graph-list";
+pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
+pub const GRAPH_STATUS_SELECTOR: &str = "graph-status";
+pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
+pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
+pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
+const COMMIT_ROW_PREFIX: &str = "commit-row-";
+const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
+
+pub fn commit_row_selector(sha: &str) -> String {
+    format!("{COMMIT_ROW_PREFIX}{sha}")
+}
+
+pub fn commit_row_id(sha: &str) -> SharedString {
+    SharedString::from(commit_row_selector(sha))
+}
+
+pub fn commit_overflow_id(sha: &str) -> SharedString {
+    SharedString::from(format!("{COMMIT_OVERFLOW_PREFIX}{sha}"))
 }

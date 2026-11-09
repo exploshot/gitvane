@@ -4,28 +4,31 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, SharedString, WeakEntity,
-    Window, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
+    WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::Result;
-use shared_types::RepositoryUnavailableReason;
+use shared_types::{GraphPage, RepositoryUnavailableReason};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
-use crate::atoms::{action_button, edited_query, muted_text, search_field, split_handle};
+use crate::atoms::{
+    action_button, edited_query, muted_text, scrolled_rows, search_field, split_handle,
+};
 use crate::copy;
 use crate::element_ids::{
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
+    GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_DETAIL_SELECTOR, SLOT_GRAPH_SELECTOR,
-    SLOT_STATUS_SELECTOR, SPLIT_HANDLE_ID,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SLOT_DETAIL_SELECTOR, SLOT_STATUS_SELECTOR,
+    SPLIT_HANDLE_ID,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    LoadGate, RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+    GraphModel, LoadGate, PageEffect, RepositoryData, sidebar_sections, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::empty_state;
-use crate::organisms::{SelectRef, repository_sidebar};
+use crate::organisms::{CommitAction, CommitGraph, SelectRef, commit_graph, repository_sidebar};
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
 
@@ -50,6 +53,12 @@ pub struct RepositoryView {
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
+    graph: GraphModel,
+    graph_scroll: ScrollHandle,
+    graph_query: String,
+    graph_focus: FocusHandle,
+    graph_selected: Option<String>,
+    graph_menu: Option<String>,
     sidebar_width: f32,
     drag: Option<(f32, f32)>,
     stop: WatchStop,
@@ -87,6 +96,12 @@ impl RepositoryView {
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
+            graph: GraphModel::default(),
+            graph_scroll: ScrollHandle::new(),
+            graph_query: String::new(),
+            graph_focus: cx.focus_handle(),
+            graph_selected: None,
+            graph_menu: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             drag: None,
             stop,
@@ -119,7 +134,12 @@ impl RepositoryView {
             return;
         }
         self.state = match outcome {
-            Ok(data) => RepositoryState::Ready(data),
+            Ok(data) => {
+                self.graph.set_refs(&data.branches);
+                self.graph.begin_reload();
+                self.load_page(cx);
+                RepositoryState::Ready(data)
+            }
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) => RepositoryState::Unavailable(reason),
                 None => {
@@ -131,6 +151,47 @@ impl RepositoryView {
             },
         };
         cx.notify();
+    }
+
+    fn load_page(&mut self, cx: &mut Context<Self>) {
+        let request = match self.graph.request() {
+            Ok(Some(request)) => request,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_history_failure(error.to_string(), cx);
+                return;
+            }
+        };
+        let generation = request.generation;
+        let loading = self.runtime.graph_page(self.path.clone(), request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_HISTORY, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+        match self.graph.apply(generation, outcome) {
+            PageEffect::Restart => {
+                self.graph.begin_reload();
+                self.load_page(cx);
+            }
+            PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
+                self.report_history_failure(detail, cx)
+            }
+            PageEffect::Stale | PageEffect::Applied => {}
+        }
+        cx.notify();
+    }
+
+    fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
@@ -148,6 +209,18 @@ impl RepositoryView {
 
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
+        cx.notify();
+    }
+
+    fn select_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+        self.graph_selected = Some(sha.to_owned());
+        self.graph_menu = None;
+        cx.notify();
+    }
+
+    fn toggle_menu(&mut self, sha: &str, cx: &mut Context<Self>) {
+        self.graph_menu =
+            if self.graph_menu.as_deref() == Some(sha) { None } else { Some(sha.to_owned()) };
         cx.notify();
     }
 
@@ -206,8 +279,9 @@ impl RepositoryView {
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
+        let select_entity = entity.clone();
         let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
-            entity.update(cx, |view, cx| view.select(id, cx));
+            select_entity.update(cx, |view, cx| view.select(id, cx));
         });
         let focused = self.filter_focus.is_focused(window);
         let filter = div().debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned()).child(
@@ -230,6 +304,48 @@ impl RepositoryView {
                     cx.notify();
                 }
             })),
+        );
+        let focused = self.graph_focus.is_focused(window);
+        let search = search_field(
+            GRAPH_SEARCH_ID,
+            &self.graph_query,
+            copy::HISTORY_SEARCH_PLACEHOLDER,
+            focused,
+        )
+        .track_focus(&self.graph_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.graph_focus, cx)),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if let Some(query) = edited_query(&this.graph_query, &event.keystroke) {
+                this.graph_query = query;
+                cx.notify();
+            }
+        }));
+        let on_commit: CommitAction = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.select_commit(sha, cx));
+            })
+        };
+        let on_menu: CommitAction = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
+            })
+        };
+        let history = commit_graph(
+            div().child(search),
+            &CommitGraph {
+                model: &self.graph,
+                query: &self.graph_query,
+                scroll: &self.graph_scroll,
+                selected: self.graph_selected.as_deref(),
+                menu: self.graph_menu.as_deref(),
+            },
+            &on_commit,
+            &on_menu,
         );
         let sections = sidebar_sections(data, &self.filter);
         let sidebar = repository_sidebar(
@@ -267,7 +383,7 @@ impl RepositoryView {
                     .min_h_0()
                     .child(sidebar)
                     .child(handle)
-                    .child(workbench_slots()),
+                    .child(workbench(history)),
             )
     }
 }
@@ -283,20 +399,14 @@ fn slot(label: &'static str, selector: &'static str) -> Div {
         .child(muted_text(label))
 }
 
-fn workbench_slots() -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(slot(copy::SLOT_GRAPH, SLOT_GRAPH_SELECTOR))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .child(slot(copy::SLOT_DETAIL, SLOT_DETAIL_SELECTOR))
-                .child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
-        )
+fn workbench(history: Div) -> Div {
+    div().flex().flex_col().flex_1().min_w_0().child(history).child(
+        div()
+            .flex()
+            .flex_1()
+            .child(slot(copy::SLOT_DETAIL, SLOT_DETAIL_SELECTOR))
+            .child(slot(copy::SLOT_STATUS, SLOT_STATUS_SELECTOR)),
+    )
 }
 
 async fn follow(
@@ -332,6 +442,12 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(self.state, RepositoryState::Ready(_)) {
+            let window = scrolled_rows(&self.graph_scroll, self.graph.len());
+            if self.graph.wants_more(window.end) {
+                self.load_page(cx);
+            }
+        }
         let body = match &self.state {
             RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_LOADING,

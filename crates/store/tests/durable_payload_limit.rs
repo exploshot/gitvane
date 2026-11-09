@@ -10,7 +10,6 @@ use store::{
 use crate::sql_support::revert_after;
 
 const DURABLE_PAYLOAD_LIMIT_VERSION: &str = "00000000000041";
-const OVERSIZED_KEY_BYTES: usize = DURABLE_RECORD_BUDGET_BYTES + 1;
 
 const DURABLE_TABLES: [(&str, bool); 10] = [
     ("durable_app_settings", false),

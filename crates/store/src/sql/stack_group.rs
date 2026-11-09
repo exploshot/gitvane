@@ -299,7 +299,7 @@ fn stage_prune(
             ));
         }
     }
-    terminal.sort_by(|left, right| right.1.cmp(&left.1));
+    terminal.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     let retained = bound(STACK_OPERATION_RETENTION_LIMIT)?;
     for (key, _, id) in terminal.into_iter().skip(retained) {
         if overlay.is_some_and(|overlay| overlay.id.as_str() == id) {

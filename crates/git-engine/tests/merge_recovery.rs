@@ -773,7 +773,7 @@ fn criss_cross_lane_merge_resumes_after_resolution() {
         POLICY,
     )
     .unwrap();
-    assert!(matches!(outcome.status, MergeStatus::Completed));
+    assert!(matches!(outcome.status, MergeStatus::Merged));
     let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
     assert_eq!(commit.parent_count(), 2);
     assert_eq!(commit.parent_id(0).unwrap(), fixture.ours);

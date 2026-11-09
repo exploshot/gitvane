@@ -1049,10 +1049,7 @@ fn install_fixture_corpus(data: &Path) {
             &[],
         )
         .expect("install fixture advisory");
-    let mut state =
-        store::advisory::StateConnection::open(&data.join(store::SQL_DATABASE_FILE_NAME))
-            .expect("fixture state");
-    corpus.update_pointer(&mut state, now).expect("publish fixture corpus");
+    corpus.update_pointer(now).expect("publish fixture corpus");
 }
 
 fn digest(bytes: &[u8]) -> String {

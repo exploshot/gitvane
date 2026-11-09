@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use semver::Version;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
-use store::advisory::{AdvisoryStore, StateConnection};
+use store::advisory::AdvisoryStore;
 
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
@@ -30,7 +30,6 @@ pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundl
 
 pub fn match_pair(
     store: &mut AdvisoryStore,
-    state: &mut StateConnection,
     base: &[DependencyInsight],
     head: &[DependencyInsight],
     now_millis: i64,
@@ -53,7 +52,7 @@ pub fn match_pair(
                 && row.resolution_state == ResolutionState::Resolved
                 && evidence.freshness == AdvisoryFreshness::Fresh
             {
-                store.lookup(state, row.identity.ecosystem, &row.identity.name, now_millis)?
+                store.lookup(row.identity.ecosystem, &row.identity.name, now_millis)?
             } else {
                 Vec::new()
             };
@@ -62,7 +61,6 @@ pub fn match_pair(
                 && evidence.freshness == AdvisoryFreshness::Fresh
             {
                 let identifiers = store.rejected_identifiers(
-                    state,
                     row.identity.ecosystem,
                     &row.identity.name,
                     now_millis,

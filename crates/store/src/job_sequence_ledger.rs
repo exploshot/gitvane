@@ -1,74 +1,25 @@
-use std::cell::RefCell;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
-use diesel::prelude::*;
-use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
+use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use tempfile::TempDir;
 
+use crate::engine::{
+    DEFAULT_COMMIT_LIMITS, Engine, Keyspace, LEDGER_ARCHIVED_MARKS, LEDGER_HIGH_WATER,
+    LEDGER_MARKS, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
 use crate::error::store_err;
-use crate::secure_fs::{
-    create_private_directory, create_private_sqlite_file, restrict_existing_sqlite_file,
-};
-use crate::sql::error::write_transaction;
-
-mod ledger_schema {
-    diesel::table! {
-        job_sequence_high_water (singleton) {
-            singleton -> BigInt,
-            sequence -> BigInt,
-            rejection_floor -> BigInt,
-        }
-    }
-
-    diesel::table! {
-        job_sequence_marks (query_key) {
-            query_key -> Text,
-            sequence -> BigInt,
-        }
-    }
-
-    diesel::table! {
-        job_sequence_archived_marks (query_key) {
-            query_key -> Text,
-            sequence -> BigInt,
-        }
-    }
-
-    diesel::table! {
-        #[sql_name = "job_sequences"]
-        history_job_sequences (query_key) {
-            query_key -> Text,
-            sequence -> BigInt,
-        }
-    }
-
-    diesel::table! {
-        #[sql_name = "job_sequence_high_water"]
-        history_job_sequence_high_water (singleton) {
-            singleton -> BigInt,
-            sequence -> BigInt,
-        }
-    }
-}
-
-use ledger_schema::{
-    history_job_sequence_high_water, history_job_sequences, job_sequence_archived_marks,
-    job_sequence_high_water, job_sequence_marks,
-};
+use crate::secure_fs::create_private_directory;
 
 const TABLE: &str = "job_sequence_high_water";
 const OPEN: &str = "open";
-const CREATE: &str = "create";
-const READ: &str = "read";
+#[cfg(feature = "test-support")]
 const WRITE: &str = "write";
-const DATABASE_FILE: &str = "sequences.sqlite";
-const HISTORY_FILE: &str = "sequence_history.sqlite";
+const DATABASE_FILE: &str = "sequences.redb";
 const LEDGER_DIRECTORY: &str = "job-sequences";
-const HIGH_WATER_SINGLETON: i64 = 1;
 const JOB_SEQUENCE_EXHAUSTED: &str = "job sequence is exhausted";
 pub const MAX_ADMITTED_QUERY_KEYS: i64 = 1_024;
-const MAX_ARCHIVED_QUERY_KEYS: i64 = MAX_ADMITTED_QUERY_KEYS;
+const MAX_ARCHIVED_QUERY_KEYS: usize = MAX_ADMITTED_QUERY_KEYS as usize;
 const MAX_JOB_QUERY_KEY_BYTES: usize = 256;
 const REPOSITORY_SEQUENCE_SCOPE_BYTES: usize = "repository".len();
 const SHA256_HEX_BYTES: usize = 64;
@@ -76,17 +27,51 @@ const MAX_QUERY_KEY_BYTES: usize =
     REPOSITORY_SEQUENCE_SCOPE_BYTES + SHA256_HEX_BYTES + 2 + MAX_JOB_QUERY_KEY_BYTES;
 #[cfg(feature = "test-support")]
 const INJECTED_WRITE_FAILURE: &str = "injected sequence write failure";
-const CURRENT_MIGRATIONS: EmbeddedMigrations = embed_migrations!("ledger_migrations/current");
-const HISTORY_MIGRATIONS: EmbeddedMigrations = embed_migrations!("ledger_migrations/history");
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LedgerHighWater {
+    pub sequence: u32,
+    pub rejection_floor: u32,
+}
 
 pub struct JobSequenceLedger {
-    connection: RefCell<SqliteConnection>,
+    engine: Engine,
     issued_only: bool,
     #[cfg(feature = "test-support")]
     fail_next_write: bool,
     #[cfg(feature = "test-support")]
     fail_next_accept_write: bool,
     _owned_directory: Option<TempDir>,
+}
+
+fn mark_key(query_key: &str) -> RecordKey {
+    RecordKey::new().text(query_key)
+}
+
+fn high_water(snapshot: &Snapshot) -> Result<(RecordVersion, LedgerHighWater), Error> {
+    Ok(match snapshot.get(&LEDGER_HIGH_WATER, &RecordKey::new())? {
+        Some(record) => (record.version, record.value),
+        None => (RecordVersion::ABSENT, LedgerHighWater::default()),
+    })
+}
+
+fn ordered_marks(
+    snapshot: &Snapshot,
+    keyspace: &Keyspace<u32>,
+) -> Result<BTreeSet<(u32, Vec<u8>)>, Error> {
+    Ok(snapshot
+        .scan_prefix(keyspace, &RecordKey::new())?
+        .into_iter()
+        .map(|(key, record)| (record.value, key.as_bytes().to_vec()))
+        .collect())
+}
+
+fn sequence_for_key(snapshot: &Snapshot, query_key: &str) -> Result<Option<u32>, Error> {
+    let key = mark_key(query_key);
+    if let Some(active) = snapshot.get(&LEDGER_MARKS, &key)? {
+        return Ok(Some(active.value));
+    }
+    Ok(snapshot.get(&LEDGER_ARCHIVED_MARKS, &key)?.map(|record| record.value))
 }
 
 impl JobSequenceLedger {
@@ -102,51 +87,8 @@ impl JobSequenceLedger {
 
     fn open_in(directory: &Path, owned: Option<TempDir>, issued_only: bool) -> Result<Self, Error> {
         create_private_directory(directory)?;
-        let database_path = directory.join(DATABASE_FILE);
-        let history_path = directory.join(HISTORY_FILE);
-        let connection = crate::sql::with_migration_lock(&database_path, || {
-            create_private_sqlite_file(&database_path)?;
-            let mut connection = Self::establish(&database_path)?;
-            restrict_existing_sqlite_file(&database_path)?;
-            crate::sql::restrict_sidecars(&database_path)?;
-            connection
-                .run_pending_migrations(CURRENT_MIGRATIONS)
-                .map_err(store_err(CREATE, TABLE))?;
-            crate::sql::restrict_sidecars(&database_path)?;
-            let history_exists = match std::fs::symlink_metadata(&history_path) {
-                Ok(_) => true,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                Err(error) => return Err(store_err(READ, TABLE)(error)),
-            };
-            if history_exists {
-                restrict_existing_sqlite_file(&history_path)?;
-                let mut history = Self::establish(&history_path)?;
-                restrict_existing_sqlite_file(&history_path)?;
-                crate::sql::restrict_sidecars(&history_path)?;
-                history
-                    .run_pending_migrations(HISTORY_MIGRATIONS)
-                    .map_err(store_err(CREATE, TABLE))?;
-                crate::sql::restrict_sidecars(&history_path)?;
-                let archived: Option<i64> = history_job_sequences::table
-                    .select(diesel::dsl::max(history_job_sequences::sequence))
-                    .first(&mut history)
-                    .map_err(store_err(READ, TABLE))?;
-                let prior: Option<i64> = history_job_sequence_high_water::table
-                    .filter(history_job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-                    .select(history_job_sequence_high_water::sequence)
-                    .first(&mut history)
-                    .optional()
-                    .map_err(store_err(READ, TABLE))?;
-                let maximum = archived.into_iter().chain(prior).fold(0, i64::max);
-                Self::advance_high_water(&mut connection, maximum)?;
-                drop(history);
-                restrict_existing_sqlite_file(&history_path)?;
-                std::fs::remove_file(&history_path).map_err(store_err(WRITE, TABLE))?;
-            }
-            Ok(connection)
-        })?;
         Ok(Self {
-            connection: RefCell::new(connection),
+            engine: Engine::open(&directory.join(DATABASE_FILE), DEFAULT_COMMIT_LIMITS)?,
             issued_only,
             #[cfg(feature = "test-support")]
             fail_next_write: false,
@@ -156,43 +98,8 @@ impl JobSequenceLedger {
         })
     }
 
-    fn establish(path: &Path) -> Result<SqliteConnection, Error> {
-        let path = path.to_str().ok_or_else(|| Error::Validation {
-            reason: "job sequence database path is not UTF-8".to_owned(),
-        })?;
-        let mut connection = SqliteConnection::establish(path).map_err(store_err(OPEN, TABLE))?;
-        crate::sql::connection::apply_busy_timeout(&mut connection)?;
-        Ok(connection)
-    }
-
-    fn advance_high_water(connection: &mut SqliteConnection, sequence: i64) -> Result<(), Error> {
-        let (current, rejection_floor): (i64, i64) = job_sequence_high_water::table
-            .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-            .select((job_sequence_high_water::sequence, job_sequence_high_water::rejection_floor))
-            .first(connection)
-            .map_err(store_err(READ, TABLE))?;
-        u32::try_from(current).map_err(store_err(READ, TABLE))?;
-        u32::try_from(rejection_floor).map_err(store_err(READ, TABLE))?;
-        if sequence > current || sequence > rejection_floor {
-            diesel::update(job_sequence_high_water::table)
-                .set((
-                    job_sequence_high_water::sequence.eq(current.max(sequence)),
-                    job_sequence_high_water::rejection_floor.eq(rejection_floor.max(sequence)),
-                ))
-                .execute(connection)
-                .map_err(store_err(WRITE, TABLE))?;
-        }
-        Ok(())
-    }
-
     pub fn max_sequence(&self) -> Result<u32, Error> {
-        let mut connection = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
-        let sequence: i64 = job_sequence_high_water::table
-            .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-            .select(job_sequence_high_water::sequence)
-            .first(&mut *connection)
-            .map_err(store_err(READ, TABLE))?;
-        u32::try_from(sequence).map_err(store_err(READ, TABLE))
+        Ok(high_water(&self.engine.snapshot()?)?.1.sequence)
     }
 
     pub fn validate_issued(&self, sequence: u32) -> Result<(), Error> {
@@ -205,30 +112,7 @@ impl JobSequenceLedger {
     }
 
     pub fn last_sequence(&self, query_key: &str) -> Result<Option<u32>, Error> {
-        let mut connection = self.connection.try_borrow_mut().map_err(store_err(READ, TABLE))?;
-        let sequence = Self::sequence_for_key(&mut connection, query_key)?;
-        sequence.map(|value| u32::try_from(value).map_err(store_err(READ, TABLE))).transpose()
-    }
-
-    fn sequence_for_key(
-        connection: &mut SqliteConnection,
-        query_key: &str,
-    ) -> Result<Option<i64>, Error> {
-        let active: Option<i64> = job_sequence_marks::table
-            .filter(job_sequence_marks::query_key.eq(query_key))
-            .select(job_sequence_marks::sequence)
-            .first(connection)
-            .optional()
-            .map_err(store_err(READ, TABLE))?;
-        if active.is_some() {
-            return Ok(active);
-        }
-        job_sequence_archived_marks::table
-            .filter(job_sequence_archived_marks::query_key.eq(query_key))
-            .select(job_sequence_archived_marks::sequence)
-            .first(connection)
-            .optional()
-            .map_err(store_err(READ, TABLE))
+        sequence_for_key(&self.engine.snapshot()?, query_key)
     }
 
     pub fn accept(&mut self, query_key: &str, sequence: u32) -> Result<bool, Error> {
@@ -240,105 +124,47 @@ impl JobSequenceLedger {
         #[cfg(feature = "test-support")]
         let fail_write = std::mem::take(&mut self.fail_next_accept_write);
         let issued_only = self.issued_only;
-        write_transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
-            let (rejection_floor, high_water): (i64, i64) = job_sequence_high_water::table
-                .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-                .select((
-                    job_sequence_high_water::rejection_floor,
-                    job_sequence_high_water::sequence,
-                ))
-                .first(connection)
-                .map_err(store_err(READ, TABLE))?;
-            if issued_only && (sequence == 0 || i64::from(sequence) > high_water) {
+        self.engine.commit_optimistic(|snapshot| {
+            let (version, mut water) = high_water(snapshot)?;
+            if issued_only && (sequence == 0 || sequence > water.sequence) {
                 return Err(Error::Validation {
                     reason: "job sequence was not issued by this ledger".to_owned(),
                 });
             }
-            if i64::from(sequence) <= rejection_floor {
-                return Ok(false);
+            if sequence <= water.rejection_floor
+                || sequence_for_key(snapshot, query_key)?.is_some_and(|current| current >= sequence)
+            {
+                return Ok((WriteSet::new(), false));
             }
-            let current = Self::sequence_for_key(connection, query_key)?;
-            if current.is_some_and(|value| value >= i64::from(sequence)) {
-                return Ok(false);
-            }
-            diesel::insert_into(job_sequence_marks::table)
-                .values((
-                    job_sequence_marks::query_key.eq(query_key),
-                    job_sequence_marks::sequence.eq(i64::from(sequence)),
-                ))
-                .on_conflict(job_sequence_marks::query_key)
-                .do_update()
-                .set(job_sequence_marks::sequence.eq(i64::from(sequence)))
-                .execute(connection)
-                .map_err(store_err(WRITE, TABLE))?;
-            diesel::delete(
-                job_sequence_archived_marks::table
-                    .filter(job_sequence_archived_marks::query_key.eq(query_key)),
-            )
-            .execute(connection)
-            .map_err(store_err(WRITE, TABLE))?;
             #[cfg(feature = "test-support")]
             if fail_write {
                 return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
             }
-            let tracked: i64 = job_sequence_marks::table
-                .count()
-                .get_result(connection)
-                .map_err(store_err(READ, TABLE))?;
-            if tracked > MAX_ADMITTED_QUERY_KEYS {
-                let (oldest_key, oldest_sequence): (String, i64) = job_sequence_marks::table
-                    .order((
-                        job_sequence_marks::sequence.asc(),
-                        job_sequence_marks::query_key.asc(),
-                    ))
-                    .select((job_sequence_marks::query_key, job_sequence_marks::sequence))
-                    .first(connection)
-                    .map_err(store_err(READ, TABLE))?;
-                diesel::insert_into(job_sequence_archived_marks::table)
-                    .values((
-                        job_sequence_archived_marks::query_key.eq(&oldest_key),
-                        job_sequence_archived_marks::sequence.eq(oldest_sequence),
-                    ))
-                    .execute(connection)
-                    .map_err(store_err(WRITE, TABLE))?;
-                diesel::delete(
-                    job_sequence_marks::table.filter(job_sequence_marks::query_key.eq(oldest_key)),
-                )
-                .execute(connection)
-                .map_err(store_err(WRITE, TABLE))?;
-                let archived: i64 = job_sequence_archived_marks::table
-                    .count()
-                    .get_result(connection)
-                    .map_err(store_err(READ, TABLE))?;
-                if archived > MAX_ARCHIVED_QUERY_KEYS {
-                    let (expired_key, expired_sequence): (String, i64) =
-                        job_sequence_archived_marks::table
-                            .order((
-                                job_sequence_archived_marks::sequence.asc(),
-                                job_sequence_archived_marks::query_key.asc(),
-                            ))
-                            .select((
-                                job_sequence_archived_marks::query_key,
-                                job_sequence_archived_marks::sequence,
-                            ))
-                            .first(connection)
-                            .map_err(store_err(READ, TABLE))?;
-                    diesel::update(job_sequence_high_water::table)
-                        .set(
-                            job_sequence_high_water::rejection_floor
-                                .eq(rejection_floor.max(expired_sequence)),
-                        )
-                        .execute(connection)
-                        .map_err(store_err(WRITE, TABLE))?;
-                    diesel::delete(
-                        job_sequence_archived_marks::table
-                            .filter(job_sequence_archived_marks::query_key.eq(expired_key)),
-                    )
-                    .execute(connection)
-                    .map_err(store_err(WRITE, TABLE))?;
+            let key = mark_key(query_key);
+            let mut set = WriteSet::new();
+            set.put(&LEDGER_MARKS, &key, &sequence)?;
+            set.delete(&LEDGER_ARCHIVED_MARKS, &key)?;
+            let mut active = ordered_marks(snapshot, &LEDGER_MARKS)?;
+            active.retain(|(_, existing)| existing != key.as_bytes());
+            active.insert((sequence, key.as_bytes().to_vec()));
+            if active.len() > MAX_ADMITTED_QUERY_KEYS as usize
+                && let Some(evicted) = active.pop_first()
+            {
+                let evicted_key = RecordKey::from_encoded(&evicted.1);
+                set.delete(&LEDGER_MARKS, &evicted_key)?;
+                set.put(&LEDGER_ARCHIVED_MARKS, &evicted_key, &evicted.0)?;
+                let mut archived = ordered_marks(snapshot, &LEDGER_ARCHIVED_MARKS)?;
+                archived.retain(|(_, existing)| existing != key.as_bytes());
+                archived.insert(evicted);
+                if archived.len() > MAX_ARCHIVED_QUERY_KEYS
+                    && let Some(expired) = archived.pop_first()
+                {
+                    set.delete(&LEDGER_ARCHIVED_MARKS, &RecordKey::from_encoded(&expired.1))?;
+                    water.rejection_floor = water.rejection_floor.max(expired.0);
                 }
             }
-            Ok(true)
+            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+            Ok((set, true))
         })
     }
 
@@ -347,24 +173,16 @@ impl JobSequenceLedger {
         if std::mem::take(&mut self.fail_next_write) {
             return Err(store_err(WRITE, TABLE)(INJECTED_WRITE_FAILURE));
         }
-        write_transaction(self.connection.get_mut(), WRITE, TABLE, |connection| {
-            let current: i64 = job_sequence_high_water::table
-                .filter(job_sequence_high_water::singleton.eq(HIGH_WATER_SINGLETON))
-                .select(job_sequence_high_water::sequence)
-                .first(connection)
-                .map_err(store_err(READ, TABLE))?;
-            u32::try_from(current).map_err(store_err(READ, TABLE))?;
-            let next = current
-                .max(i64::from(floor))
-                .checked_add(1)
-                .ok_or_else(|| Error::Validation { reason: JOB_SEQUENCE_EXHAUSTED.to_owned() })?;
-            let issued = u32::try_from(next)
-                .map_err(|_| Error::Validation { reason: JOB_SEQUENCE_EXHAUSTED.to_owned() })?;
-            diesel::update(job_sequence_high_water::table)
-                .set(job_sequence_high_water::sequence.eq(next))
-                .execute(connection)
-                .map_err(store_err(WRITE, TABLE))?;
-            Ok(issued)
+        self.engine.commit_optimistic(|snapshot| {
+            let (version, mut water) = high_water(snapshot)?;
+            let issued =
+                water.sequence.max(floor).checked_add(1).ok_or_else(|| Error::Validation {
+                    reason: JOB_SEQUENCE_EXHAUSTED.to_owned(),
+                })?;
+            water.sequence = issued;
+            let mut set = WriteSet::new();
+            set.put_if(&LEDGER_HIGH_WATER, &RecordKey::new(), version, &water)?;
+            Ok((set, issued))
         })
     }
 

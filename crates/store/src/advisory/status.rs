@@ -1,4 +1,3 @@
-use diesel::SqliteConnection;
 use shared_errors::Result;
 use shared_types::{
     AdvisoryCorpusStatus, AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind,
@@ -6,10 +5,9 @@ use shared_types::{
 };
 
 use super::{
-    ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, check_budget, invalid,
-    pointer, queries, read_provenance,
+    AdvisoryStore, INVALID_STATE, check_budget, invalid, pointer, queries, read_provenance,
 };
-use crate::sql::error::transaction;
+use crate::engine::Snapshot;
 
 impl AdvisoryStore {
     pub fn status(&mut self, now_millis: i64) -> Result<AdvisoryCorpusStatus> {
@@ -22,22 +20,20 @@ impl AdvisoryStore {
         ecosystems: &[Ecosystem],
     ) -> Result<AdvisoryCorpusStatus> {
         let budget = self.budget_bytes;
-        transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
-            read_status_for_ecosystems(connection, budget, now_millis, ecosystems)
-        })
+        read_status_for_ecosystems(&self.engine.snapshot()?, budget, now_millis, ecosystems)
     }
 }
 
 pub(super) fn read_status(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     budget_bytes: u64,
     now_millis: i64,
 ) -> Result<AdvisoryCorpusStatus> {
-    read_status_for_ecosystems(connection, budget_bytes, now_millis, &DEPENDENCY_ECOSYSTEMS)
+    read_status_for_ecosystems(snapshot, budget_bytes, now_millis, &DEPENDENCY_ECOSYSTEMS)
 }
 
 pub(super) fn read_status_for_ecosystems(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     budget_bytes: u64,
     now_millis: i64,
     ecosystems: &[Ecosystem],
@@ -58,7 +54,7 @@ pub(super) fn read_status_for_ecosystems(
     let mut counts_by_ecosystem = Vec::new();
     let mut total = 0u64;
     for ecosystem in ecosystems {
-        let provenance = read_provenance(connection, *ecosystem, now_millis)?;
+        let provenance = read_provenance(snapshot, *ecosystem, now_millis)?;
         freshness = match (freshness, provenance.freshness) {
             (AdvisoryFreshness::Invalid, _) | (_, AdvisoryFreshness::Invalid) => {
                 AdvisoryFreshness::Invalid
@@ -71,7 +67,8 @@ pub(super) fn read_status_for_ecosystems(
             }
             (AdvisoryFreshness::Fresh, AdvisoryFreshness::Fresh) => AdvisoryFreshness::Fresh,
         };
-        let count = queries::ecosystem_count(connection, *ecosystem)?;
+        let count =
+            queries::provenance(snapshot, *ecosystem)?.map_or(0, |record| record.advisory_count);
         if (count == 0) != (provenance.freshness == AdvisoryFreshness::Absent) {
             return Err(invalid(INVALID_STATE));
         }
@@ -79,10 +76,10 @@ pub(super) fn read_status_for_ecosystems(
         counts_by_ecosystem.push(EcosystemAdvisoryCount { ecosystem: *ecosystem, count });
     }
     let record_count = total;
-    let occupied_bytes = queries::occupied_bytes(connection)?;
+    let occupied_bytes = queries::occupied_bytes(snapshot)?;
     check_budget(occupied_bytes, budget_bytes)?;
     let (bundle_revision_sha256, fetched_at_millis) =
-        pointer::corpus_identity_for_ecosystems(connection, ecosystems)?;
+        pointer::corpus_identity_for_ecosystems(snapshot, ecosystems)?;
     Ok(AdvisoryCorpusStatus {
         provenance: AdvisoryProvenance {
             source: AdvisorySourceKind::OsvBulkExport,

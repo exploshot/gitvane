@@ -9,14 +9,13 @@ use shared_types::{
 };
 
 use crate::engine::{DurableEngine, Snapshot, WriteSet};
-use crate::sql::error::{
-    SqlTransactionError, immediate_transaction, unwrap_transaction, write_transaction,
-};
+use crate::sql::error::{SqlTransactionError, unwrap_transaction, write_transaction};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
 use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
+    ReviewAnalysisEffect,
 };
 use crate::sql::records::{
     DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
@@ -30,7 +29,7 @@ use crate::sql::repositories::pr_query::{
 };
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
-use crate::sql::repositories::pull_request::{self, HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::pull_request::{self, CacheRevisions, HeadReconciliation};
 use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
@@ -41,10 +40,9 @@ use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_PROVIDER_LINK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
+    DRAFT_COMMENT_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
@@ -55,8 +53,7 @@ const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_reposito
 const RELINK_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_relink_repository_provider_link";
 const EXPECTED_REPOSITORY_PROVIDER_LINK_CHANGED: &str =
     "repository provider link changed during automatic relink";
-const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
-const ADVANCE_HEAD_OPERATION: &str = "store_advance_pull_request_head";
+const APPLY_REVIEW_EFFECTS_OPERATION: &str = "store_apply_pull_request_review_effects";
 const SAVE_REVIEW_DRAFT_OPERATION: &str = "store_save_review_draft";
 const APPEND_DRAFT_COMMENT_OPERATION: &str = "store_append_draft_comment";
 const TRANSITION_REVIEW_DRAFT_STATE_OPERATION: &str = "store_transition_review_draft_state";
@@ -818,104 +815,149 @@ pub fn test_delete_repository_provider_link(
     })
 }
 
+fn apply_review_effects(
+    connection: &mut SqliteConnection,
+    effects: &[ReviewAnalysisEffect],
+    observed_at: i64,
+) -> Result<()> {
+    unwrap_transaction(
+        APPLY_REVIEW_EFFECTS_OPERATION,
+        PULL_REQUEST_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|connection| {
+            for effect in effects {
+                review_analysis::register_review_publication_for_pull_request(
+                    connection,
+                    &effect.pull_request_id,
+                    effect.inserted,
+                )?;
+                review_analysis::invalidate_review_comparison_for_head_change(
+                    connection,
+                    &effect.pull_request_id,
+                    effect.invalidates_comparison,
+                    observed_at,
+                )?;
+            }
+            Ok(())
+        }),
+    )
+}
+
 pub fn upsert_pull_request(
+    engine: &DurableEngine,
     connection: &mut SqliteConnection,
     record: &PullRequestRecord,
 ) -> Result<HeadReconciliation> {
-    unwrap_transaction(
-        UPSERT_PULL_REQUEST_OPERATION,
-        PULL_REQUEST_TABLE,
-        connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
-            let metadata_change = PullRequestRepository::upsert_metadata(connection, record, true)?;
-            review_analysis::register_review_publication_for_pull_request(
-                connection,
-                &record.id,
-                metadata_change.inserted,
+    let change = engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let change = pull_request::stage_upsert_metadata(
+            snapshot,
+            &mut writes,
+            &mut CacheRevisions::new(),
+            record,
+        )?;
+        Ok((writes, change))
+    })?;
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let mut revisions = CacheRevisions::new();
+        pull_request::stage_recompute_stack_membership(
+            snapshot,
+            &mut writes,
+            &mut revisions,
+            &record.provider_repository_id,
+        )?;
+        if let Some(previous_repository_id) = &change.previous_repository_id {
+            pull_request::stage_recompute_stack_membership(
+                snapshot,
+                &mut writes,
+                &mut revisions,
+                previous_repository_id,
             )?;
-            let reconciliation = PullRequestRepository::reconcile_head(
-                connection,
-                &record.id,
-                &record.head_oid,
-                record.fetched_at,
-            )?;
-            review_analysis::invalidate_review_comparison_for_head_change(
-                connection,
-                &record.id,
-                reconciliation.head_changed || metadata_change.base_changed,
-                record.fetched_at,
-            )?;
-            PullRequestRepository::recompute_stack_membership(
-                connection,
-                &record.provider_repository_id,
-            )?;
-            if let Some(previous_repository_id) = metadata_change.previous_repository_id {
-                PullRequestRepository::recompute_stack_membership(
-                    connection,
-                    &previous_repository_id,
-                )?;
-            }
-            Ok(reconciliation)
-        }),
-    )
+        }
+        Ok((writes, ()))
+    })?;
+    apply_review_effects(
+        connection,
+        &[ReviewAnalysisEffect {
+            pull_request_id: record.id.clone(),
+            inserted: change.inserted,
+            invalidates_comparison: change.head_changed || change.base_changed,
+        }],
+        record.fetched_at,
+    )?;
+    Ok(HeadReconciliation {
+        advanced_drafts: 0,
+        staled_comments: 0,
+        head_changed: change.head_changed,
+    })
 }
 
 pub fn insert_review_pull_request_if_missing(
+    engine: &DurableEngine,
     connection: &mut SqliteConnection,
     record: &PullRequestRecord,
 ) -> Result<RecordId> {
-    unwrap_transaction(
-        UPSERT_PULL_REQUEST_OPERATION,
-        PULL_REQUEST_TABLE,
-        immediate_transaction::<RecordId, SqlTransactionError, _>(connection, |connection| {
-            if let Some(existing) = PullRequestRepository::find_by_provider_repository_and_number(
-                connection,
-                &record.provider_repository_id,
-                record.number,
-            )? {
-                return Ok(existing.id);
-            }
-            let id = PullRequestRepository::insert_for_review_identity(connection, record)?;
-            if id == record.id {
-                review_analysis::register_review_publication_for_pull_request(
-                    connection, &id, true,
-                )?;
-                PullRequestRepository::reconcile_head(
-                    connection,
-                    &id,
-                    &record.head_oid,
-                    record.fetched_at,
-                )?;
-            }
-            Ok(id)
-        }),
-    )
+    let (id, created) = engine.commit_optimistic(|snapshot| {
+        if let Some(existing) = pull_request::find_by_provider_repository_and_number(
+            snapshot,
+            &record.provider_repository_id,
+            record.number,
+        )? {
+            return Ok((WriteSet::new(), (existing.id, false)));
+        }
+        let mut writes = WriteSet::new();
+        let id = pull_request::stage_insert_for_review_identity(
+            snapshot,
+            &mut writes,
+            &mut CacheRevisions::new(),
+            record,
+        )?;
+        let created = id == record.id;
+        Ok((writes, (id, created)))
+    })?;
+    if created {
+        apply_review_effects(
+            connection,
+            &[ReviewAnalysisEffect {
+                pull_request_id: id.clone(),
+                inserted: true,
+                invalidates_comparison: false,
+            }],
+            record.fetched_at,
+        )?;
+    }
+    Ok(id)
 }
 
 pub fn advance_pull_request_head(
+    engine: &DurableEngine,
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
     head_oid: &CommitOid,
     observed_at: i64,
 ) -> Result<HeadReconciliation> {
-    unwrap_transaction(
-        ADVANCE_HEAD_OPERATION,
-        PULL_REQUEST_TABLE,
-        connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
-            let reconciliation = PullRequestRepository::reconcile_head(
-                connection,
-                pull_request_id,
-                head_oid,
-                observed_at,
-            )?;
-            review_analysis::invalidate_review_comparison_for_head_change(
-                connection,
-                pull_request_id,
-                reconciliation.head_changed,
-                observed_at,
-            )?;
-            Ok(reconciliation)
-        }),
-    )
+    let head_changed = engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let head_changed = pull_request::stage_reconcile_head(
+            snapshot,
+            &mut writes,
+            &mut CacheRevisions::new(),
+            pull_request_id,
+            head_oid,
+            observed_at,
+        )?;
+        Ok((writes, head_changed))
+    })?;
+    apply_review_effects(
+        connection,
+        &[ReviewAnalysisEffect {
+            pull_request_id: pull_request_id.clone(),
+            inserted: false,
+            invalidates_comparison: head_changed,
+        }],
+        observed_at,
+    )?;
+    Ok(HeadReconciliation { advanced_drafts: 0, staled_comments: 0, head_changed })
 }
 
 pub fn list_pull_requests(
@@ -1430,77 +1472,45 @@ pub fn seed_default_presets(
 }
 
 pub fn begin_pull_request_refresh(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     started_at: i64,
 ) -> Result<PullRequestSyncState> {
-    unwrap_transaction(
-        pull_request_sync::BEGIN_REFRESH_OPERATION,
-        PULL_REQUEST_SYNC_STATE_TABLE,
-        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
-            let state = pull_request_sync::begin(connection, scope, started_at, false)?;
-            Ok(state)
-        }),
-    )
+    pull_request_sync::begin(engine, scope, started_at, false)
 }
 
 pub fn begin_pull_request_full_refresh(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     started_at: i64,
 ) -> Result<PullRequestSyncState> {
-    unwrap_transaction(
-        pull_request_sync::BEGIN_REFRESH_OPERATION,
-        PULL_REQUEST_SYNC_STATE_TABLE,
-        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
-            let state = pull_request_sync::begin(connection, scope, started_at, true)?;
-            Ok(state)
-        }),
-    )
+    pull_request_sync::begin(engine, scope, started_at, true)
 }
 
 pub fn ingest_pull_request_page(
+    engine: &DurableEngine,
     connection: &mut SqliteConnection,
     page: &PullRequestPage,
 ) -> Result<PullRequestPageOutcome> {
-    unwrap_transaction(
-        pull_request_sync::INGEST_PAGE_OPERATION,
-        PULL_REQUEST_SYNC_STATE_TABLE,
-        connection.transaction::<PullRequestPageOutcome, SqlTransactionError, _>(|connection| {
-            let outcome = pull_request_sync::ingest_page(connection, page)?;
-            Ok(outcome)
-        }),
-    )
+    let (outcome, effects) = pull_request_sync::ingest_page(engine, page)?;
+    apply_review_effects(connection, &effects, page.observed_at)?;
+    Ok(outcome)
 }
 
 pub fn fail_pull_request_refresh(
-    connection: &mut SqliteConnection,
+    engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     generation: i64,
     expected_revision: i64,
     failure: PullRequestSyncFailure,
     failed_at: i64,
 ) -> Result<PullRequestSyncState> {
-    unwrap_transaction(
-        pull_request_sync::FAIL_REFRESH_OPERATION,
-        PULL_REQUEST_SYNC_STATE_TABLE,
-        connection.transaction::<PullRequestSyncState, SqlTransactionError, _>(|connection| {
-            let state = pull_request_sync::fail(
-                connection,
-                scope,
-                generation,
-                expected_revision,
-                failure,
-                failed_at,
-            )?;
-            Ok(state)
-        }),
-    )
+    pull_request_sync::fail(engine, scope, generation, expected_revision, failure, failed_at)
 }
 
 pub fn find_pull_request_sync_state(
-    connection: &mut SqliteConnection,
+    snapshot: &Snapshot,
     scope: &PullRequestSyncScope,
 ) -> Result<Option<PullRequestSyncState>> {
-    pull_request_sync::find_state(connection, scope)
+    pull_request_sync::find_state(snapshot, scope)
 }

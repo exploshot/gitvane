@@ -2885,8 +2885,9 @@ impl SqlStore {
         &self,
         record: PullRequestRecord,
     ) -> Result<HeadReconciliation> {
+        let durable = self.durable_handle();
         self.write(payload_bytes_of(&record)?, move |connection| {
-            store::upsert_pull_request(connection, &record)
+            store::upsert_pull_request(&durable, connection, &record)
         })
         .await
     }
@@ -2895,8 +2896,9 @@ impl SqlStore {
         &self,
         record: PullRequestRecord,
     ) -> Result<RecordId> {
+        let durable = self.durable_handle();
         self.write(payload_bytes_of(&record)?, move |connection| {
-            store::insert_review_pull_request_if_missing(connection, &record)
+            store::insert_review_pull_request_if_missing(&durable, connection, &record)
         })
         .await
     }
@@ -2907,10 +2909,12 @@ impl SqlStore {
         head_oid: CommitOid,
         observed_at: i64,
     ) -> Result<HeadReconciliation> {
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&head_oid, &observed_at, &pull_request_id))?,
             move |connection| {
                 store::advance_pull_request_head(
+                    &durable,
                     connection,
                     &pull_request_id,
                     &head_oid,
@@ -3335,8 +3339,9 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.write(payload_bytes_of(&(&scope, &started_at))?, move |connection| {
-            store::begin_pull_request_refresh(connection, &scope, started_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&scope, &started_at))?, move |_| {
+            store::begin_pull_request_refresh(&durable, &scope, started_at)
         })
         .await
     }
@@ -3346,8 +3351,9 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         started_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.write(payload_bytes_of(&(&scope, &started_at))?, move |connection| {
-            store::begin_pull_request_full_refresh(connection, &scope, started_at)
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&(&scope, &started_at))?, move |_| {
+            store::begin_pull_request_full_refresh(&durable, &scope, started_at)
         })
         .await
     }
@@ -3356,8 +3362,9 @@ impl SqlStore {
         &self,
         page: PullRequestPage,
     ) -> Result<PullRequestPageOutcome> {
+        let durable = self.durable_handle();
         self.write(payload_bytes_of(&page)?, move |connection| {
-            store::ingest_pull_request_page(connection, &page)
+            store::ingest_pull_request_page(&durable, connection, &page)
         })
         .await
     }
@@ -3370,9 +3377,10 @@ impl SqlStore {
         failure: PullRequestSyncFailure,
         failed_at: i64,
     ) -> Result<PullRequestSyncState> {
-        self.write(payload_bytes_of(&failure)?, move |connection| {
+        let durable = self.durable_handle();
+        self.write(payload_bytes_of(&failure)?, move |_| {
             store::fail_pull_request_refresh(
-                connection,
+                &durable,
                 &scope,
                 generation,
                 expected_revision,
@@ -3387,7 +3395,8 @@ impl SqlStore {
         &self,
         scope: PullRequestSyncScope,
     ) -> Result<Option<PullRequestSyncState>> {
-        self.read(move |connection| store::find_pull_request_sync_state(connection, &scope)).await
+        let durable = self.durable_handle();
+        self.read(move |_| store::find_pull_request_sync_state(&durable.snapshot()?, &scope)).await
     }
 
     pub async fn register_provider_account(
@@ -3429,8 +3438,13 @@ impl SqlStore {
         scope: PullRequestSyncScope,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.read(move |connection| {
-            pull_request_cache::read_pull_request_cache(connection, &scope, after.as_ref())
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            pull_request_cache::read_pull_request_cache(
+                &durable.snapshot()?,
+                &scope,
+                after.as_ref(),
+            )
         })
         .await
     }
@@ -3441,9 +3455,10 @@ impl SqlStore {
         state: Option<PullRequestState>,
         after: Option<PullRequestCacheCursor>,
     ) -> Result<PullRequestCacheSnapshot> {
-        self.read(move |connection| {
+        let durable = self.durable_handle();
+        self.read(move |_| {
             pull_request_cache::read_pull_request_cache_filtered(
-                connection,
+                &durable.snapshot()?,
                 &scope,
                 state,
                 after.as_ref(),
@@ -3456,8 +3471,12 @@ impl SqlStore {
         &self,
         after: Option<PullRequestCacheTargetCursor>,
     ) -> Result<PullRequestCacheTargets> {
-        self.read(move |connection| {
-            pull_request_cache::list_pull_request_cache_targets(connection, after.as_ref())
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            pull_request_cache::list_pull_request_cache_targets(
+                &durable.snapshot()?,
+                after.as_ref(),
+            )
         })
         .await
     }
@@ -3466,8 +3485,12 @@ impl SqlStore {
         &self,
         provider_account_id: RecordId,
     ) -> Result<Option<i64>> {
-        self.read(move |connection| {
-            pull_request_cache::next_conflict_retry_after(connection, &provider_account_id)
+        let durable = self.durable_handle();
+        self.read(move |_| {
+            pull_request_cache::next_conflict_retry_after(
+                &durable.snapshot()?,
+                &provider_account_id,
+            )
         })
         .await
     }

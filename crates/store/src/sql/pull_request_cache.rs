@@ -333,10 +333,9 @@ pub(crate) fn register_pull_request_cache(
     registration: &PullRequestCacheRegistration,
 ) -> Result<RegisteredPullRequestCache> {
     registration.validated()?;
-    let account_registration = registration.account();
+    let account = register_provider_account(engine, &registration.account())?;
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let account = stage_register_account(snapshot, &mut writes, &account_registration)?;
         let repository = provider_repository::stage_register(
             snapshot,
             &mut writes,
@@ -346,7 +345,7 @@ pub(crate) fn register_pull_request_cache(
             &registration.full_path,
             None,
         )?;
-        Ok((writes, RegisteredPullRequestCache { account, repository }))
+        Ok((writes, RegisteredPullRequestCache { account: account.clone(), repository }))
     })
 }
 

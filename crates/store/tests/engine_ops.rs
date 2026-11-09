@@ -218,7 +218,7 @@ fn compaction_is_refused_while_a_peer_is_open_and_runs_alone() {
     }
     for index in 0..CHURN_RECORDS {
         let mut set = WriteSet::new();
-        set.delete(&PROBE_SYNCED, &probe_key(index));
+        set.delete(&PROBE_SYNCED, &probe_key(index)).unwrap();
         engine.submit(set).unwrap().wait().unwrap();
     }
     assert!(matches!(compact_exclusive(&path), Err(Error::StoreBusy { .. })));

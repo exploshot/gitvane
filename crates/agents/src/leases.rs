@@ -566,27 +566,28 @@ impl LeaseService {
         &self,
         worktree: &WorktreeHandle,
     ) -> LeaseResult<RepositoryMutationPermit> {
-        self.reserve_repository_checking(worktree, &worktree.path)
+        self.reserve_repository_checking(worktree, None)
     }
     pub fn reserve_repository_for_cleanup(
         &self,
         worktree: &WorktreeHandle,
         cleanup_path: &Path,
     ) -> LeaseResult<RepositoryMutationPermit> {
-        self.reserve_repository_checking(worktree, cleanup_path)
+        self.reserve_repository_checking(worktree, Some(cleanup_path))
     }
     fn reserve_repository_checking(
         &self,
         worktree: &WorktreeHandle,
-        occupied_path: &Path,
+        occupied_path: Option<&Path>,
     ) -> LeaseResult<RepositoryMutationPermit> {
         same_core(&self.core, &worktree.core)?;
         validate_authority(&worktree.authority, &worktree.path, &worktree.common)?;
         self.core.now()?;
         let id = LeaseId::create()?;
         self.core.transact(&worktree.ledger, |ledger| {
-            if let Some(lease) = ledger.leases.iter().find(|lease| lease.worktree == occupied_path)
-            {
+            if let Some(lease) = ledger.leases.iter().find(|lease| {
+                occupied_path.is_none_or(|occupied_path| lease.worktree == occupied_path)
+            }) {
                 return Err(occupied_by(lease));
             }
             ledger.holds.push(LedgerHold { id: id.0, holder: self.core.process });

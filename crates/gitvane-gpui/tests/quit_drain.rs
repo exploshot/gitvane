@@ -145,9 +145,9 @@ fn a_failed_drain_keeps_a_force_quit_on_the_stored_message_until_used() {
     request_quit(window);
     assert_eq!((installed.drains.get(), installed.quits.get()), (1, 0));
     assert!(!installed.gate.drained());
-    let finished = installed.jobs.read_with(&installed.cx, |jobs, _| jobs.finished().to_vec());
+    let finished = installed.jobs.read_with(&*window, |jobs, _| jobs.finished().to_vec());
     assert_eq!(finished.iter().map(|job| job.outcome).collect::<Vec<_>>(), [JobOutcome::Failed]);
-    let entries = installed.messages.read_with(&installed.cx, |m, _| m.entries().to_vec());
+    let entries = installed.messages.read_with(&*window, |m, _| m.entries().to_vec());
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].severity, MessageSeverity::Error);
     assert_eq!(entries[0].summary.as_ref(), copy::QUIT_DRAIN_FAILED);

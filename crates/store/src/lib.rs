@@ -69,6 +69,7 @@ mod provider_profiles;
 mod repository_command_options;
 mod repository_settings;
 mod review_marks;
+mod stack_resolution;
 pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
 pub use pr_inbox_filters::{
     PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
@@ -80,6 +81,7 @@ pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
+pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,

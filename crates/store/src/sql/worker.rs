@@ -94,7 +94,6 @@ use crate::sql::stack_records::{
     StackEdgeRecord, StackImportRecord, StackOperationRecord, StackOperationStateRecord,
     StackOperationStepRecord, StackRecord, StackWithImport,
 };
-use crate::sql::stack_resolution;
 use crate::sql::store;
 use crate::sql::tables::{DURABLE_REPOSITORY_CONFIGURATION_TABLE, SQL_DATABASE_SUBJECT};
 use crate::sql::types::{
@@ -1913,55 +1912,6 @@ impl SqlStore {
                 reviewed_at_unix_ms,
             )
         })
-        .await
-    }
-
-    pub async fn load_stack_resolution(
-        &self,
-        repository_identity: String,
-        ancestor_tree_oid: String,
-        ours_tree_oid: String,
-        theirs_tree_oid: String,
-    ) -> Result<Option<String>> {
-        self.read(move |connection| {
-            stack_resolution::load(
-                connection,
-                &repository_identity,
-                &ancestor_tree_oid,
-                &ours_tree_oid,
-                &theirs_tree_oid,
-            )
-        })
-        .await
-    }
-
-    pub async fn record_stack_resolution(
-        &self,
-        repository_identity: String,
-        ancestor_tree_oid: String,
-        ours_tree_oid: String,
-        theirs_tree_oid: String,
-        resolved_tree_oid: String,
-    ) -> Result<()> {
-        self.write(
-            payload_bytes_of(&(
-                &repository_identity,
-                &ancestor_tree_oid,
-                &ours_tree_oid,
-                &theirs_tree_oid,
-                &resolved_tree_oid,
-            ))?,
-            move |connection| {
-                stack_resolution::record(
-                    connection,
-                    &repository_identity,
-                    &ancestor_tree_oid,
-                    &ours_tree_oid,
-                    &theirs_tree_oid,
-                    &resolved_tree_oid,
-                )
-            },
-        )
         .await
     }
 

@@ -80,7 +80,6 @@ pub const STACK_IMPORT_TABLE: &str = "stack_import";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
 pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
 pub const STACK_OPERATION_RESTORE_EDGE_TABLE: &str = "stack_operation_restore_edge";
-pub const STACK_RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
 pub const DROPPED_ENTITY_CHANGE_TABLE: &str = "dropped_entity_change";
 pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
 pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
@@ -121,7 +120,7 @@ pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
 pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
 pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 119] = [
+pub const SQL_TABLE_NAMES: [&str; 118] = [
     MULTIPLAN_TABLE,
     MULTIPLAN_GROUP_TABLE,
     MULTIPLAN_PR_TABLE,
@@ -237,7 +236,6 @@ pub const SQL_TABLE_NAMES: [&str; 119] = [
     STACK_OPERATION_TABLE,
     STACK_OPERATION_STEP_TABLE,
     STACK_OPERATION_RESTORE_EDGE_TABLE,
-    STACK_RECORDED_RESOLUTION_TABLE,
     STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
     ADVISORY_CORPUS_POINTER_TABLE,
     DEPENDENCY_ANALYSIS_PROVENANCE_TABLE,

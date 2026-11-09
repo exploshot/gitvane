@@ -42,6 +42,9 @@ pub const REVIEW_MARK_HEADS: Keyspace<StoredReviewMarkHead> =
 pub const REVIEW_MARKS: Keyspace<StoredReviewMark> =
     Keyspace::new("durable.review_marks", &[0x33, 0x02], 1, DurabilityClass::Synced);
 
+pub const STACK_RECORDED_RESOLUTIONS: Keyspace<String> =
+    Keyspace::new("durable.stack_recorded_resolutions", &[0x35, 0x01], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -62,6 +65,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
+    STACK_RECORDED_RESOLUTIONS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

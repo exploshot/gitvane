@@ -82,11 +82,7 @@ pub fn commit_row(
                 .text_color(rgb(theme::TEXT_MUTED))
                 .child(SharedString::from(view.short.clone())),
         )
-        .children(
-            view.date.as_ref().map(|date| {
-                text_cell(theme::COMMIT_DATE_WIDTH_PX, SharedString::from(date.clone()))
-            }),
-        );
+        .child(text_cell(theme::COMMIT_DATE_WIDTH_PX, SharedString::from(view.date.clone())));
     let select = handlers.select;
     pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
         select(event, window, cx)

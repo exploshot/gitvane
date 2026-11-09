@@ -44,32 +44,30 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
 fn list(props: &CommitGraph, on_select: &CommitAction, on_menu: &CommitAction) -> Stateful<Div> {
     let total = props.model.len();
     let window = scrolled_rows(props.scroll, total);
-    let rails = props.model.rows().rails(window.clone());
-    let first = window.start;
-    virtual_list(GRAPH_LIST_ID, props.scroll, total, |index| {
-        let Some(view) = props.model.row(index, props.query) else {
-            return div().into_any_element();
-        };
-        let Some(rail) = rails.get(index - first).cloned() else {
-            return div().into_any_element();
-        };
-        let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view));
-        let select = Rc::clone(on_select);
-        let overflow = Rc::clone(on_menu);
-        let (select_sha, overflow_sha) = (view.sha.clone(), view.sha.clone());
-        commit_row(
-            &view,
-            rail,
-            props.selected == Some(view.sha.as_str()),
-            menu,
-            CommitRowHandlers {
-                select: Box::new(move |_, _, cx| select(&select_sha, cx)),
-                overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
-            },
-        )
-        .into_any_element()
-    })
-    .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
+    let rows = props
+        .model
+        .visible(window.clone(), props.query)
+        .into_iter()
+        .map(|(view, rail)| {
+            let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view));
+            let select = Rc::clone(on_select);
+            let overflow = Rc::clone(on_menu);
+            let (select_sha, overflow_sha) = (view.sha.clone(), view.sha.clone());
+            commit_row(
+                &view,
+                rail,
+                props.selected == Some(view.sha.as_str()),
+                menu,
+                CommitRowHandlers {
+                    select: Box::new(move |_, _, cx| select(&select_sha, cx)),
+                    overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+                },
+            )
+            .into_any_element()
+        })
+        .collect();
+    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, rows)
+        .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
 }
 
 pub fn commit_graph(

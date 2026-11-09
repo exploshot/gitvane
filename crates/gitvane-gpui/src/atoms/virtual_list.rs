@@ -31,9 +31,9 @@ pub fn virtual_list(
     id: impl Into<ElementId>,
     handle: &ScrollHandle,
     total: usize,
-    row: impl Fn(usize) -> AnyElement,
+    window: Range<usize>,
+    rows: Vec<AnyElement>,
 ) -> Stateful<Div> {
-    let window = scrolled_rows(handle, total);
     div()
         .id(id)
         .track_scroll(handle)
@@ -44,9 +44,8 @@ pub fn virtual_list(
         .flex_col()
         .child(spacer(window.start))
         .children(
-            window.clone().map(|index| {
-                div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(row(index))
-            }),
+            rows.into_iter()
+                .map(|row| div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(row)),
         )
-        .child(spacer(total - window.end))
+        .child(spacer(total.saturating_sub(window.end)))
 }

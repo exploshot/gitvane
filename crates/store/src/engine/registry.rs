@@ -36,8 +36,9 @@ use crate::{
     sql::{
         ProviderAccountRecord, ProviderRepositoryHistoryRecord, PullRequestInboxState,
         PullRequestReviewer, RecordId, RepositoryProviderLinkRecord, RepositoryRecord,
-        StackImportRecord, StackOperationRecord, StackRecord, StoredPullRequest,
-        StoredPullRequestInboxEntry, StoredPullRequestSyncState, WorktreeRecord,
+        StackImportRecord, StackOperationRecord, StackRecord, StoredDraftComment,
+        StoredPullRequest, StoredPullRequestInboxEntry, StoredPullRequestSyncState,
+        StoredReviewDraft, StoredSavedPrView, WorktreeRecord,
         conditional_validators::StoredConditionalValidator, flow_executions::StoredFlowExecution,
         flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
         recent_repositories::StoredRecentRepository, stack_group::StoredDroppedChange,
@@ -620,6 +621,28 @@ pub const REVIEW_COMPARISONS: Keyspace<StoredReviewComparison> =
 pub const REVIEW_PUBLICATION_STATES: Keyspace<StoredReviewPublicationState> =
     Keyspace::new("durable.review_publication_states", &[0x70, 0x20], 1, DurabilityClass::Synced);
 
+pub const REVIEW_DRAFTS: Keyspace<StoredReviewDraft> =
+    Keyspace::new("durable.review_drafts", &[0x70, 0x21], 1, DurabilityClass::Synced);
+
+pub const REVIEW_DRAFTS_BY_PULL_REQUEST: Keyspace<RecordId> = Keyspace::new(
+    "durable.review_drafts_by_pull_request",
+    &[0x70, 0x22],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const DRAFT_COMMENTS: Keyspace<StoredDraftComment> =
+    Keyspace::new("durable.draft_comments", &[0x70, 0x23], 1, DurabilityClass::Synced);
+
+pub const DRAFT_COMMENT_OWNERS: Keyspace<RecordId> =
+    Keyspace::new("durable.draft_comment_owners", &[0x70, 0x24], 1, DurabilityClass::Synced);
+
+pub const SAVED_PR_VIEWS: Keyspace<StoredSavedPrView> =
+    Keyspace::new("durable.saved_pr_views", &[0x70, 0x25], 1, DurabilityClass::Synced);
+
+pub const SAVED_PR_VIEW_PRESET_SEEDS: Keyspace<i64> =
+    Keyspace::new("durable.saved_pr_view_preset_seeds", &[0x70, 0x26], 1, DurabilityClass::Synced);
+
 pub struct IndexSpec {
     pub source: KeyspacePrefix,
     pub index: KeyspacePrefix,
@@ -785,6 +808,12 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         REVIEW_ANALYSIS_SETTINGS.descriptor(),
         REVIEW_COMPARISONS.descriptor(),
         REVIEW_PUBLICATION_STATES.descriptor(),
+        REVIEW_DRAFTS.descriptor(),
+        REVIEW_DRAFTS_BY_PULL_REQUEST.descriptor(),
+        DRAFT_COMMENTS.descriptor(),
+        DRAFT_COMMENT_OWNERS.descriptor(),
+        SAVED_PR_VIEWS.descriptor(),
+        SAVED_PR_VIEW_PRESET_SEEDS.descriptor(),
     ];
     [keyspaces, probe_keyspaces()].concat()
 }
@@ -961,6 +990,12 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     REVIEW_ANALYSIS_SETTINGS.prefix(),
     REVIEW_COMPARISONS.prefix(),
     REVIEW_PUBLICATION_STATES.prefix(),
+    REVIEW_DRAFTS.prefix(),
+    REVIEW_DRAFTS_BY_PULL_REQUEST.prefix(),
+    DRAFT_COMMENTS.prefix(),
+    DRAFT_COMMENT_OWNERS.prefix(),
+    SAVED_PR_VIEWS.prefix(),
+    SAVED_PR_VIEW_PRESET_SEEDS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

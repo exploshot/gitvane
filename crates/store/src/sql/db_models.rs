@@ -1,18 +1,12 @@
-use diesel::prelude::*;
 use shared_errors::Result;
 use shared_types::pull_request_change_size::ChangeSizeStatus;
 
 use crate::sql::filter::{SavedPrViewRecord, parse_persisted_filter, validate_supported};
 use crate::sql::pull_request_sync::PullRequestSyncState;
 use crate::sql::records::{
-    DraftCommentRecord, PullRequestRecord, ReviewDraftRecord, StoredDraftComment,
-    deserialize_labels, serialize_labels,
+    PullRequestRecord, ReviewDraftRecord, deserialize_labels, serialize_labels,
 };
-use crate::sql::schema::{draft_comment, review_draft, saved_pr_view};
-use crate::sql::types::{
-    AnchorState, CommitOid, DiffSide, PullRequestReviewDecision, PullRequestState, RecordId,
-    RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
-};
+use crate::sql::types::{CommitOid, PullRequestReviewDecision, PullRequestState, RecordId};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredPullRequest {
@@ -53,43 +47,14 @@ pub struct StoredPullRequest {
     pub(crate) display_json: Option<String>,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = review_draft)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbReviewDraft {
-    pub(crate) id: RecordId,
-    pub(crate) pull_request_id: RecordId,
-    pub(crate) local_repository_id: RecordId,
-    pub(crate) worktree_id: Option<RecordId>,
-    pub(crate) base_oid: CommitOid,
-    pub(crate) head_oid: CommitOid,
-    pub(crate) state: ReviewDraftState,
-    pub(crate) verdict: ReviewDraftVerdict,
-    pub(crate) body: String,
-    pub(crate) updated_at: i64,
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredReviewDraft {
+    pub(crate) record: ReviewDraftRecord,
+    pub(crate) submission_started_at: Option<i64>,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = draft_comment)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbDraftComment {
-    pub(crate) id: RecordId,
-    pub(crate) review_draft_id: RecordId,
-    pub(crate) path: RepoRelativePath,
-    pub(crate) side: DiffSide,
-    pub(crate) line_start: i32,
-    pub(crate) line_end: i32,
-    pub(crate) context_hash: String,
-    pub(crate) body: String,
-    pub(crate) anchor_head_oid: CommitOid,
-    pub(crate) anchor_state: AnchorState,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
-#[diesel(table_name = saved_pr_view)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbSavedPrView {
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoredSavedPrView {
     pub(crate) id: RecordId,
     pub(crate) provider_account_id: Option<RecordId>,
     pub(crate) name: String,
@@ -235,79 +200,7 @@ impl StoredPullRequest {
     }
 }
 
-impl DbReviewDraft {
-    pub(crate) fn into_record(self) -> ReviewDraftRecord {
-        ReviewDraftRecord {
-            id: self.id,
-            pull_request_id: self.pull_request_id,
-            local_repository_id: self.local_repository_id,
-            worktree_id: self.worktree_id,
-            base_oid: self.base_oid,
-            head_oid: self.head_oid,
-            state: self.state,
-            verdict: self.verdict,
-            body: self.body,
-            updated_at: self.updated_at,
-        }
-    }
-}
-
-impl DbReviewDraft {
-    pub(crate) fn from_record(record: &ReviewDraftRecord) -> Self {
-        Self {
-            id: record.id.clone(),
-            pull_request_id: record.pull_request_id.clone(),
-            local_repository_id: record.local_repository_id.clone(),
-            worktree_id: record.worktree_id.clone(),
-            base_oid: record.base_oid.clone(),
-            head_oid: record.head_oid.clone(),
-            state: record.state,
-            verdict: record.verdict,
-            body: record.body.clone(),
-            updated_at: record.updated_at,
-        }
-    }
-}
-
-impl DbDraftComment {
-    pub(crate) fn into_record(self) -> StoredDraftComment {
-        StoredDraftComment {
-            anchor_state: self.anchor_state,
-            comment: DraftCommentRecord {
-                id: self.id,
-                review_draft_id: self.review_draft_id,
-                path: self.path,
-                side: self.side,
-                line_start: self.line_start,
-                line_end: self.line_end,
-                context_hash: self.context_hash,
-                body: self.body,
-                anchor_head_oid: self.anchor_head_oid,
-                updated_at: self.updated_at,
-            },
-        }
-    }
-}
-
-impl DbDraftComment {
-    pub(crate) fn from_record(record: &DraftCommentRecord, anchor_state: AnchorState) -> Self {
-        Self {
-            id: record.id.clone(),
-            review_draft_id: record.review_draft_id.clone(),
-            path: record.path.clone(),
-            side: record.side,
-            line_start: record.line_start,
-            line_end: record.line_end,
-            context_hash: record.context_hash.clone(),
-            body: record.body.clone(),
-            anchor_head_oid: record.anchor_head_oid.clone(),
-            anchor_state,
-            updated_at: record.updated_at,
-        }
-    }
-}
-
-impl DbSavedPrView {
+impl StoredSavedPrView {
     pub(crate) fn into_record(self) -> Result<SavedPrViewRecord> {
         let record = self.into_record_allowing_unsupported()?;
         validate_supported(&record.filter)?;
@@ -327,7 +220,7 @@ impl DbSavedPrView {
     }
 }
 
-impl DbSavedPrView {
+impl StoredSavedPrView {
     pub(crate) fn from_record(record: &SavedPrViewRecord) -> Result<Self> {
         Ok(Self {
             id: record.id.clone(),

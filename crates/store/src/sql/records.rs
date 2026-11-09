@@ -380,7 +380,7 @@ pub struct PullRequestReviewer {
     pub state: PullRequestReviewerState,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReviewDraftRecord {
     pub id: RecordId,
     pub pull_request_id: RecordId,
@@ -394,7 +394,7 @@ pub struct ReviewDraftRecord {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DraftCommentRecord {
     pub id: RecordId,
     pub review_draft_id: RecordId,
@@ -408,7 +408,7 @@ pub struct DraftCommentRecord {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StoredDraftComment {
     pub comment: DraftCommentRecord,
     pub anchor_state: AnchorState,

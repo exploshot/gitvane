@@ -71,7 +71,7 @@ fn incomplete_operation_listing_reports_overflow_before_recovery_can_miss_a_row(
         StackGroup::new(&connection).list_incomplete_stack_operations(STACK_REPOSITORY_IDENTITY);
     assert!(matches!(
         result,
-        Err(shared_errors::Error::Store { operation: "stack_operation_list_incomplete", detail, .. })
+        Err(shared_errors::Error::Store { operation: "stack_group_list_incomplete_operations", detail, .. })
             if detail.contains("list exceeds")
     ));
 }

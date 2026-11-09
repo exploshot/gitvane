@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Mutex, MutexGuard, mpsc};
 use std::time::{Duration, Instant};
 
 use redb::{Database, ReadableDatabase, ReadableTable};
@@ -32,6 +32,8 @@ const FAULT_ACK_TARGET: usize = 10;
 const KILLED_VICTIMS: [u32; 2] = [0, GUI_WORKERS];
 const FAULT_SURVIVORS: [u32; 2] = [GUI_WORKERS + 1, GUI_WORKERS + 2];
 const STOPPED_VICTIM: u32 = 0;
+static SOAK_SERIAL: Mutex<()> = Mutex::new(());
+
 const WARMUP_KEYS: u64 = 200;
 const PROGRESS_KEYS: u64 = 20;
 const PROGRESS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -331,6 +333,10 @@ fn compaction_phase() {
     verify(&database, directory.path(), &[id], None);
 }
 
+fn serialize() -> MutexGuard<'static, ()> {
+    SOAK_SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn acknowledged_commits(directory: &Path, id: u32) -> usize {
     read_acknowledgements(directory, id).len()
 }
@@ -361,6 +367,7 @@ fn spawn_unbounded(directory: &Path, ids: &[u32]) -> Vec<Worker> {
 
 #[test]
 fn killed_writers_lose_no_acknowledged_commit_and_survivors_continue() {
+    let _serial = serialize();
     let directory = tempfile::tempdir().unwrap();
     let database = create_database(directory.path());
     let mut ids: Vec<u32> = KILLED_VICTIMS.to_vec();
@@ -389,6 +396,7 @@ fn killed_writers_lose_no_acknowledged_commit_and_survivors_continue() {
 
 #[test]
 fn stopped_writer_does_not_block_or_corrupt_peers() {
+    let _serial = serialize();
     let directory = tempfile::tempdir().unwrap();
     let database = create_database(directory.path());
     let mut ids = vec![STOPPED_VICTIM];
@@ -412,6 +420,7 @@ fn stopped_writer_does_not_block_or_corrupt_peers() {
 
 #[test]
 fn multiwriter_soak() {
+    let _serial = serialize();
     exact_phase();
     chaos_phase();
     compaction_phase();

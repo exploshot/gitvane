@@ -504,13 +504,7 @@ async fn corrupt_profile_does_not_hide_a_valid_restored_account_or_touch_its_cre
     let directory = tempfile::tempdir().unwrap();
     let database = sql_store(&directory);
     store::put_provider_profile(&database, &profile(1)).unwrap();
-    rusqlite::Connection::open(directory.path().join(SQL_APP_DIRECTORY).join("state.sqlite3"))
-        .unwrap()
-        .execute(
-            "INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2)",
-            ("corrupt", vec![99_u8]),
-        )
-        .unwrap();
+    store::put_raw_provider_profile_for_test(&database, "corrupt", &[99_u8]).unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
     let service =

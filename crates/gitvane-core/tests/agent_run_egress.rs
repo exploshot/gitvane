@@ -771,8 +771,6 @@ const LOCAL_GITLAB_API_ORIGIN: &str = "https://localhost:443/api/v4";
 const LOCAL_GITLAB_WEB_ORIGIN: &str = "https://localhost:443";
 const LOCAL_GITLAB_REQUEST_URL: &str = "https://localhost/api/v4/projects";
 const INVALID_PROFILE_VERSION: u8 = u8::MAX;
-const INVALID_PROFILE_UPDATE: &str =
-    "UPDATE durable_provider_profiles SET payload = ?1 WHERE record_key = ?2";
 
 fn profile(proxy: Option<&str>) -> ProviderProfile {
     ProviderProfile {
@@ -1006,17 +1004,14 @@ fn configured_gateway_refuses_unavailable_profile_metadata() {
     let store = Arc::new(store::open_app_sql_store(root.path()).expect("store"));
     let connected = profile(None);
     store::put_provider_profile(&store, &connected).expect("connected profile");
-    let sql = rusqlite::Connection::open(store::sql_database_path(root.path()))
-        .expect("profile database");
-    let updated = sql
-        .execute(
-            INVALID_PROFILE_UPDATE,
-            rusqlite::params![vec![INVALID_PROFILE_VERSION], connected.account.connection_id],
-        )
-        .expect("corrupt profile metadata");
-    assert_eq!(updated, 1);
+    store::put_raw_provider_profile_for_test(
+        &store,
+        &connected.account.connection_id,
+        &[INVALID_PROFILE_VERSION],
+    )
+    .expect("corrupt profile metadata");
     let loaded = store::list_provider_profiles(&store).expect("loaded profiles");
-    assert_eq!(loaded.unavailable.len(), updated);
+    assert_eq!(loaded.unavailable.len(), 1);
     let gateway = ProviderSessionGateway::configured(store);
     let session = MicroVmSessionId::try_from(SESSION_ONE.to_owned()).expect("session");
     assert!(matches!(

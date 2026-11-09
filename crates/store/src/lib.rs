@@ -269,6 +269,8 @@ pub use schema::repository_configuration_identity;
 pub use sql::AccountRegistryMutation;
 
 pub use job_sequence_ledger::{JobSequenceLedger, LedgerHighWater, MAX_ADMITTED_QUERY_KEYS};
+#[cfg(feature = "test-fixtures")]
+pub use provider_profiles::put_raw_provider_profile_for_test;
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{

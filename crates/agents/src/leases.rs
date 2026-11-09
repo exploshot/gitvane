@@ -164,6 +164,7 @@ struct Core {
     capacity: usize,
     clock: Arc<dyn LeaseClock>,
     last: AtomicU64,
+    clock_gate: Mutex<()>,
     process: LedgerProcess,
     ledgers: Mutex<HashMap<PathBuf, Arc<LeaseLedgerStore>>>,
     admitted: Mutex<usize>,
@@ -171,6 +172,7 @@ struct Core {
 }
 impl Core {
     fn now(&self) -> LeaseResult<u64> {
+        let _gate = self.clock_gate.lock().map_err(|_| LeaseError::StateUnavailable)?;
         let now = nanos(self.clock.now()?)?;
         if self.last.fetch_max(now, Ordering::AcqRel) > now {
             return Err(LeaseError::InvalidClock);
@@ -425,6 +427,7 @@ impl LeaseService {
                 capacity,
                 clock,
                 last: AtomicU64::new(last),
+                clock_gate: Mutex::new(()),
                 process: LedgerProcess { pid, start_time },
                 ledgers: Mutex::new(HashMap::new()),
                 admitted: Mutex::new(0),

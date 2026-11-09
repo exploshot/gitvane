@@ -419,6 +419,7 @@ fn shared_ingestion_records_are_consumed_without_provider_dependency() {
     assert_eq!(found[0], record.finding);
 }
 
+#[test]
 fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
     let dir = TempDir::new().expect("directory");
     let mut store = AdvisoryStore::open(dir.path()).expect("open");

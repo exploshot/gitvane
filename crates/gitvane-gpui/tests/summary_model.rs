@@ -87,7 +87,11 @@ fn tabs_cover_every_filter_with_counts_and_unknown_pull_request_chips() {
         let tab = by(filter);
         assert_eq!(tab.as_ref().map(|tab| tab.count.as_str()), Some(copy::UNKNOWN));
         assert_eq!(tab.as_ref().map(|tab| tab.detail.as_str()), Some(copy::UNKNOWN));
+        assert_eq!(tab.map(|tab| tab.enabled), Some(false));
     }
+    let enabled: Vec<ViewFilter> =
+        model.tabs.iter().filter(|tab| tab.enabled).map(|tab| tab.filter).collect();
+    assert_eq!(enabled, vec![ViewFilter::Repositories, ViewFilter::Attention]);
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -8,28 +8,44 @@ use std::time::Duration;
 
 mod support;
 
+use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    ATTENTION_FOOTER_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
+    ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_SELECTOR, CONSENT_APPROVE_SELECTOR,
+    CONSENT_DECLINE_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
     FOOTER_BRANCH_SELECTOR, FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     FOOTER_SYNC_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
     MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR,
     REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR,
-    attention_action_selector, column_label_selector, footer_badge_selector, message_copy_selector,
-    message_count_selector, message_dismiss_selector, message_entry_selector,
-    message_time_selector, repository_action_selector, repository_card_selector,
-    repository_current_selector, repository_menu_selector, row_cell_selector, summary_tab_selector,
-    toast_action_selector, unavailable_state_selector,
+    attention_action_selector, column_label_selector, consent_detail_selector,
+    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
+    repository_card_selector, repository_current_selector, repository_menu_selector,
+    row_cell_selector, summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
-use gitvane_gpui::model::RowBody;
+use gitvane_gpui::model::{AttentionState, RowBody};
+use gitvane_gpui::organisms::consent_dialog;
+use gitvane_gpui::pull_requests::PullRequestRuntime;
+use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::theme::{self, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
-use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{BackgroundExecutor, Entity, TestAppContext, VisualTestContext};
+use gitvane_gpui::views::{
+    AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel,
+};
+use gpui::{
+    AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, ParentElement,
+    Render, TestAppContext, VisualTestContext, Window, div,
+};
 use shared_errors::{Error, RemoteConnectError};
+use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
+use shared_types::remote_consent::{
+    RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+};
+use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use shared_types::{BranchRef, RepositoryStatus};
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
@@ -38,11 +54,23 @@ use workspace_runtime::dashboard::{
     RowFailureSource,
 };
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
-use workspace_runtime::dashboard_filter::EmptyReason;
+use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use workspace_runtime::dashboard_view::ViewFilter;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
+const CONSENT_HOST: &str = "builder.test";
+const CONSENT_USER: &str = "deploy";
+const CONSENT_SSH_PORT: u16 = 22;
+const CONSENT_PROXY_COMMAND_VALUE: &str = "nc -X 5 proxy.test %h %p";
+const CONSENT_PROXY_JUMP_VALUE: &str = "jump.test";
+const CONSENT_BINARY_VERSION: &str = "0.1.0";
+const CONSENT_ARTIFACT_BYTES: u64 = 4096;
+const SHA256_HEX_LENGTH: usize = 64;
+const PROVIDER_ACCOUNT: &str = "account-1";
+const SYNC_ERROR_CODE: &str = "rate_limited";
+const NON_REMOTE_CONSENT_PATH: &str = "/work/not-remote";
+const UNBOUND_KEYSTROKE: &str = "ctrl-j";
 const PRESENT: &str = "/work/present";
 const SECOND_PRESENT: &str = "/work/second-present";
 const FIRST_TOAST: u64 = 0;
@@ -64,8 +92,10 @@ const SYNC_AHEAD: u32 = 154;
 const SYNC_BEHIND: u32 = 344;
 const CARD_BOUND_TOLERANCE: f32 = 0.5;
 
+type RecentList = Arc<Mutex<Vec<RecentRepositoryEntry>>>;
+
 struct FakeSource {
-    recent: Vec<RecentRepositoryEntry>,
+    recent: RecentList,
     present: HashSet<String>,
     detached: bool,
     recent_reads: Arc<AtomicUsize>,
@@ -93,7 +123,7 @@ fn remote_entry() -> RecentRepositoryEntry {
 impl DashboardSource for FakeSource {
     fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>> {
         self.recent_reads.fetch_add(1, Ordering::SeqCst);
-        let recent = self.recent.clone();
+        let recent = self.recent.lock().expect("recent lock").clone();
         let hold = Arc::clone(&self.hold_recent);
         Box::pin(async move {
             while hold.load(Ordering::SeqCst) {
@@ -160,11 +190,12 @@ impl RemoteReopener for HeldReopener {
     }
 }
 
-#[derive(Default)]
 struct FakeActions {
     fail_open: AtomicBool,
     opened: Mutex<Vec<PathBuf>>,
     restored: Mutex<Vec<RecentRepositoryEntry>>,
+    recent: RecentList,
+    service: DashboardService,
 }
 
 impl FakeActions {
@@ -192,13 +223,27 @@ impl RepositoryActions for SharedActions {
     }
 
     fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
-        Box::pin(async move { Ok(local_entry(&path)) })
+        let actions = Arc::clone(&self.0);
+        Box::pin(async move {
+            let removed = {
+                let mut recent = actions.recent.lock().expect("recent lock");
+                let position = recent
+                    .iter()
+                    .position(|entry| entry.path == path)
+                    .ok_or_else(|| Error::RepositoryNotFound { path: PathBuf::from(&path) })?;
+                recent.remove(position)
+            };
+            actions.service.refresh().await;
+            Ok(removed)
+        })
     }
 
     fn restore(&self, entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
         let actions = Arc::clone(&self.0);
         Box::pin(async move {
-            actions.restored.lock().expect("restored lock").push(entry);
+            actions.restored.lock().expect("restored lock").push(entry.clone());
+            actions.recent.lock().expect("recent lock").push(entry);
+            actions.service.refresh().await;
             Ok(())
         })
     }
@@ -222,8 +267,9 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
     let present = HashSet::from([PRESENT.to_owned(), SECOND_PRESENT.to_owned()]);
     let recent_reads = Arc::new(AtomicUsize::new(0));
     let hold_recent = Arc::new(AtomicBool::new(false));
+    let recent = Arc::new(Mutex::new(recent));
     let source = Arc::new(FakeSource {
-        recent,
+        recent: Arc::clone(&recent),
         present,
         detached,
         recent_reads: Arc::clone(&recent_reads),
@@ -236,8 +282,13 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
         Arc::clone(&reopener) as Arc<dyn RemoteReopener>,
         RetryPolicy::STANDARD,
     ));
-    let actions =
-        Arc::new(FakeActions { fail_open: AtomicBool::new(true), ..FakeActions::default() });
+    let actions = Arc::new(FakeActions {
+        fail_open: AtomicBool::new(true),
+        opened: Mutex::new(Vec::new()),
+        restored: Mutex::new(Vec::new()),
+        recent,
+        service: service.clone(),
+    });
     let runtime = DashboardRuntime::new(
         tokio.handle().clone(),
         service,
@@ -307,6 +358,18 @@ impl Mounted<'_> {
         self.dashboard.read_with(&*self.cx, |view, _| view.model().empty)
     }
 
+    fn attention(&mut self) -> AttentionState {
+        self.dashboard.read_with(&*self.cx, |view, _| view.model().attention)
+    }
+
+    fn query(&mut self) -> String {
+        self.dashboard.read_with(&*self.cx, |view, _| view.filter().query.clone())
+    }
+
+    fn recent_reads_settled(&mut self) -> bool {
+        self.dashboard.read_with(&*self.cx, |view, _| !view.model().refreshing)
+    }
+
     fn set_query(&mut self, query: &str) {
         self.dashboard.update(&mut *self.cx, |view, cx| view.set_query(query.to_owned(), cx));
         self.redraw();
@@ -334,14 +397,14 @@ impl Mounted<'_> {
 
     fn push(&mut self, severity: MessageSeverity) {
         self.messages.update(&mut *self.cx, |messages, cx| {
-            messages.push_severity(severity, copy::OPEN_FAILED, None, cx)
+            messages.push_severity(severity, copy::OPEN_FAILED, None, None, cx)
         });
         self.redraw();
     }
 
     fn push_message(&mut self, severity: MessageSeverity, summary: &str, detail: &str) {
         self.messages.update(&mut *self.cx, |messages, cx| {
-            messages.push_severity(severity, summary.to_owned(), Some(detail.to_owned()), cx)
+            messages.push_severity(severity, summary.to_owned(), Some(detail.to_owned()), None, cx)
         });
         self.redraw();
     }
@@ -604,8 +667,12 @@ fn remove_then_undo_restores_the_removed_entry() {
     });
     assert_eq!(mounted.toast_summaries(), vec![copy::REMOVED_FROM_RECENTS.to_owned()]);
     assert!(mounted.message_summaries().is_empty());
+    mounted.wait_until("row leaves the list", |mounted| mounted.row_paths().is_empty());
     mounted.click(toast_action_selector(FIRST_TOAST));
     mounted.wait_until("entry restored", |_| fixture.actions.restored().len() == 1);
+    mounted.wait_until("row returns to the list", |mounted| {
+        mounted.row_paths() == vec![PRESENT.to_owned()]
+    });
     let restored = fixture.actions.restored();
     assert_eq!(restored.len(), 1);
     assert_eq!(restored[0].path, PRESENT);
@@ -1063,4 +1130,411 @@ fn recents_table_is_one_line_from_1280_and_inside_the_window_from_900() {
         mounted.redraw();
         assert_table_fits(&mut mounted, width);
     }
+}
+
+#[test]
+fn all_clean_local_rows_show_the_clear_state_and_checking_hides_it() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("clear state", |mounted| mounted.attention() == AttentionState::Clear);
+    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
+    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_some());
+    fixture.hold_recent.store(true, Ordering::SeqCst);
+    mounted.click(REFRESH_ACTION_SELECTOR.to_owned());
+    mounted.wait_until("checking state", |mounted| mounted.attention() == AttentionState::Checking);
+    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_none());
+    fixture.hold_recent.store(false, Ordering::SeqCst);
+    mounted.wait_until("clear again", |mounted| mounted.attention() == AttentionState::Clear);
+    assert!(mounted.bounds(ATTENTION_CLEAR_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn typing_in_the_focused_search_field_narrows_rows_and_backspace_widens_them() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(EXTRA_MISSING)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert_eq!(mounted.row_paths().len(), 2);
+    mounted.click(SEARCH_FIELD_SELECTOR.to_owned());
+    mounted.cx.simulate_input("extra");
+    mounted.redraw();
+    assert_eq!(mounted.query(), "extra");
+    assert_eq!(mounted.row_paths(), vec![EXTRA_MISSING.to_owned()]);
+    mounted.cx.simulate_keystrokes("backspace");
+    mounted.redraw();
+    assert_eq!(mounted.query(), "extr");
+    assert_eq!(mounted.row_paths(), vec![EXTRA_MISSING.to_owned()]);
+    mounted.cx.simulate_keystrokes(UNBOUND_KEYSTROKE);
+    mounted.redraw();
+    assert_eq!(mounted.query(), "extr");
+    mounted.cx.simulate_keystrokes("backspace backspace backspace backspace");
+    mounted.redraw();
+    assert_eq!(mounted.query(), "");
+    assert_eq!(mounted.row_paths().len(), 2);
+}
+
+#[test]
+fn empty_recent_list_reports_loading_until_the_first_read_returns() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    fixture.hold_recent.store(true, Ordering::SeqCst);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("first read started", |_| fixture.recent_reads.load(Ordering::SeqCst) > 0);
+    mounted.wait_until("loading state", |mounted| {
+        mounted.empty_reason() == Some(EmptyReason::Loading)
+    });
+    assert!(mounted.row_paths().is_empty());
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
+    fixture.hold_recent.store(false, Ordering::SeqCst);
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert_eq!(mounted.empty_reason(), None);
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn status_issues_scope_over_clean_rows_is_empty_with_a_clearing_scope_control() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
+    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
+    mounted
+        .dashboard
+        .update(&mut *mounted.cx, |view, cx| view.show_scope(RecentScope::StatusIssues, cx));
+    mounted.redraw();
+    assert_eq!(mounted.empty_reason(), Some(EmptyReason::StatusFilterClear));
+    assert!(mounted.row_paths().is_empty());
+    assert!(mounted.bounds(RECENTS_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(SCOPE_CLEAR_SELECTOR.to_owned()).is_some());
+    mounted.click(SCOPE_CLEAR_SELECTOR.to_owned());
+    assert_eq!(mounted.empty_reason(), None);
+    assert_eq!(mounted.row_paths(), vec![PRESENT.to_owned()]);
+}
+
+#[test]
+fn pull_request_tabs_are_disabled_and_clicking_them_keeps_the_selected_filter() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
+    let enabled: Vec<ViewFilter> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
+        view.model().tabs.iter().filter(|tab| tab.enabled).map(|tab| tab.filter).collect()
+    });
+    assert_eq!(enabled, vec![ViewFilter::Repositories]);
+    for filter in [ViewFilter::AwaitingReview, ViewFilter::Authored] {
+        mounted.click(summary_tab_selector(filter));
+        let selected = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.filter().view);
+        assert_eq!(selected, ViewFilter::Repositories);
+    }
+}
+
+#[test]
+fn window_activation_refreshes_the_recent_list_and_deactivation_does_not() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    mounted.wait_until("refresh settled", |mounted| mounted.recent_reads_settled());
+    let before = fixture.recent_reads.load(Ordering::SeqCst);
+    assert!(before > 0);
+    mounted.cx.deactivate_window();
+    mounted.redraw();
+    assert_eq!(fixture.recent_reads.load(Ordering::SeqCst), before);
+    mounted.cx.update(|window, _| window.activate_window());
+    mounted.wait_until("refresh after activation", |_| {
+        fixture.recent_reads.load(Ordering::SeqCst) > before
+    });
+}
+
+#[test]
+fn deactivating_the_runtime_stops_refreshing_and_later_refreshes_read_nothing() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    fixture.hold_recent.store(true, Ordering::SeqCst);
+    fixture.runtime.activate();
+    let deadline = POLL_ATTEMPTS;
+    let mut attempts = 0;
+    while fixture.recent_reads.load(Ordering::SeqCst) == 0 {
+        attempts += 1;
+        assert!(attempts < deadline, "first read never started");
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    let snapshots = fixture.runtime.subscribe();
+    assert!(snapshots.borrow().refreshing);
+    let stopped = fixture.runtime.deactivate();
+    fixture._tokio.block_on(stopped).expect("deactivate task");
+    assert!(!snapshots.borrow().refreshing);
+    let reads = fixture.recent_reads.load(Ordering::SeqCst);
+    fixture.runtime.refresh();
+    std::thread::sleep(POLL_INTERVAL * 10);
+    assert_eq!(fixture.recent_reads.load(Ordering::SeqCst), reads);
+    assert!(!snapshots.borrow().refreshing);
+}
+
+struct ConsentHost {
+    request: Option<RemoteDeploymentConsentRequest>,
+    deciding: bool,
+    approvals: Rc<Cell<usize>>,
+    declines: Rc<Cell<usize>>,
+}
+
+impl Render for ConsentHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let approvals = Rc::clone(&self.approvals);
+        let declines = Rc::clone(&self.declines);
+        div().child(consent_dialog(
+            self.request.as_ref(),
+            self.deciding,
+            Box::new(move |_: &ClickEvent, _, _| approvals.set(approvals.get() + 1)),
+            Box::new(move |_: &ClickEvent, _, _| declines.set(declines.get() + 1)),
+        ))
+    }
+}
+
+fn consent_request(
+    proxy_command: Option<&str>,
+    proxy_jump: Option<&str>,
+) -> RemoteDeploymentConsentRequest {
+    let target = RemoteDeploymentTarget::new(
+        CONSENT_HOST.to_owned(),
+        Some(CONSENT_USER.to_owned()),
+        CONSENT_SSH_PORT,
+    )
+    .and_then(|target| target.with_proxy_command(proxy_command.map(str::to_owned)))
+    .and_then(|target| target.with_proxy_jump(proxy_jump.map(str::to_owned)))
+    .expect("valid target");
+    let artifact = RemoteConsentArtifact {
+        target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+        binary_version: CONSENT_BINARY_VERSION.to_owned(),
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        sha256: "a".repeat(SHA256_HEX_LENGTH),
+        byte_length: CONSENT_ARTIFACT_BYTES,
+    };
+    RemoteDeploymentConsentRequest::new(target, vec![artifact]).expect("valid request")
+}
+
+struct MountedConsent {
+    host: Entity<ConsentHost>,
+    approvals: Rc<Cell<usize>>,
+    declines: Rc<Cell<usize>>,
+}
+
+fn mount_consent(
+    cx: &mut TestAppContext,
+    request: Option<RemoteDeploymentConsentRequest>,
+    deciding: bool,
+) -> (MountedConsent, &mut VisualTestContext) {
+    let approvals = Rc::new(Cell::new(0));
+    let declines = Rc::new(Cell::new(0));
+    let host_approvals = Rc::clone(&approvals);
+    let host_declines = Rc::clone(&declines);
+    let (host, window_cx) = cx.add_window_view(move |_, _| ConsentHost {
+        request,
+        deciding,
+        approvals: host_approvals,
+        declines: host_declines,
+    });
+    support::redraw(window_cx);
+    (MountedConsent { host, approvals, declines }, window_cx)
+}
+
+#[test]
+fn consent_dialog_shows_the_proxy_command_row_only_when_the_request_has_one() {
+    let mut cx = TestAppContext::single();
+    let (_, window) = mount_consent(
+        &mut cx,
+        Some(consent_request(Some(CONSENT_PROXY_COMMAND_VALUE), None)),
+        false,
+    );
+    assert!(support::bounds(window, consent_detail_selector(copy::CONSENT_HOST)).is_some());
+    assert!(
+        support::bounds(window, consent_detail_selector(copy::CONSENT_PROXY_COMMAND)).is_some()
+    );
+    assert!(support::bounds(window, consent_detail_selector(copy::CONSENT_PROXY_JUMP)).is_none());
+}
+
+#[test]
+fn consent_dialog_shows_the_proxy_jump_row_only_when_the_request_has_one() {
+    let mut cx = TestAppContext::single();
+    let (_, window) =
+        mount_consent(&mut cx, Some(consent_request(None, Some(CONSENT_PROXY_JUMP_VALUE))), false);
+    assert!(support::bounds(window, consent_detail_selector(copy::CONSENT_PROXY_JUMP)).is_some());
+    assert!(
+        support::bounds(window, consent_detail_selector(copy::CONSENT_PROXY_COMMAND)).is_none()
+    );
+}
+
+#[test]
+fn consent_dialog_without_a_request_declines_but_cannot_approve() {
+    let mut cx = TestAppContext::single();
+    let (consent, window) = mount_consent(&mut cx, None, false);
+    assert!(support::bounds(window, consent_detail_selector(copy::CONSENT_HOST)).is_none());
+    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    assert_eq!(consent.approvals.get(), 0);
+    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    assert_eq!(consent.declines.get(), 1);
+    assert!(consent.host.read_with(&*window, |host, _| host.request.is_none()));
+}
+
+#[test]
+fn consent_dialog_disables_both_buttons_while_a_decision_is_in_flight() {
+    let mut cx = TestAppContext::single();
+    let (consent, window) = mount_consent(&mut cx, Some(consent_request(None, None)), true);
+    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    assert_eq!(consent.approvals.get(), 0);
+    assert_eq!(consent.declines.get(), 0);
+}
+
+#[test]
+fn consent_dialog_with_a_request_approves_and_declines_through_its_handlers() {
+    let mut cx = TestAppContext::single();
+    let (consent, window) = mount_consent(&mut cx, Some(consent_request(None, None)), false);
+    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    assert_eq!(consent.approvals.get(), 1);
+    assert_eq!(consent.declines.get(), 1);
+}
+
+#[test]
+fn declining_before_the_preview_arrives_closes_at_once_and_a_failed_prepare_is_reported() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data dir");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
+    let remote = Arc::new(RemoteRuntime::build(tokio.handle().clone(), store).expect("remote"));
+    let mut cx = TestAppContext::single();
+    cx.executor().allow_parking();
+    let messages = cx.new(|_| MessageCentre::new());
+    let closed = Rc::new(Cell::new(0));
+    let approved = Rc::new(Cell::new(0));
+    let dialog_messages = messages.clone();
+    let dialog = cx.new(|cx| {
+        ConsentDialog::new(remote, dialog_messages, NON_REMOTE_CONSENT_PATH.to_owned(), cx)
+    });
+    let observed_closed = Rc::clone(&closed);
+    let observed_approved = Rc::clone(&approved);
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&dialog, move |_, outcome: &ConsentOutcome, _| match outcome {
+            ConsentOutcome::Closed => observed_closed.set(observed_closed.get() + 1),
+            ConsentOutcome::Approved(_) => observed_approved.set(observed_approved.get() + 1),
+        })
+    });
+    dialog.update(&mut cx, |dialog, cx| dialog.decline(cx));
+    assert_eq!(closed.get(), 1);
+    for _ in 0..POLL_ATTEMPTS {
+        cx.run_until_parked();
+        let reported = messages.read_with(&cx, |messages, _| {
+            messages
+                .entries()
+                .iter()
+                .any(|entry| entry.summary.as_ref() == copy::CONSENT_PREPARE_FAILED)
+        });
+        if reported {
+            break;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    let summaries = messages.read_with(&cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect::<Vec<_>>()
+    });
+    assert!(summaries.contains(&copy::CONSENT_PREPARE_FAILED.to_owned()), "{summaries:?}");
+    assert!(closed.get() >= 1);
+    assert_eq!(approved.get(), 0);
+}
+
+struct PanelHarness {
+    _tokio: Runtime,
+    _data: tempfile::TempDir,
+    runtime: Arc<PullRequestRuntime>,
+    messages: Entity<MessageCentre>,
+    _panel: Entity<PullRequestPanel>,
+}
+
+fn mount_panel(cx: &mut TestAppContext) -> PanelHarness {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let data = tempfile::tempdir().expect("data dir");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("store"));
+    let environment = Arc::new(ProviderEnvironment::from_store(store).expect("environment"));
+    let runtime = Arc::new(PullRequestRuntime::new(tokio.handle().clone(), environment));
+    cx.executor().allow_parking();
+    let messages = cx.new(|_| MessageCentre::new());
+    let panel_runtime = Arc::clone(&runtime);
+    let panel_messages = messages.clone();
+    let panel = cx.new(|cx| PullRequestPanel::new(panel_runtime, panel_messages, cx));
+    PanelHarness { _tokio: tokio, _data: data, runtime, messages, _panel: panel }
+}
+
+fn emit_refresh(harness: &PanelHarness, outcome: PrFactRefreshOutcome) {
+    let emitter = harness.runtime.emitter();
+    emitter(PrFactRefreshEvent { provider_account_id: PROVIDER_ACCOUNT.to_owned(), outcome })
+        .expect("refresh delivered");
+}
+
+fn wait_for_summaries(
+    cx: &mut TestAppContext,
+    harness: &PanelHarness,
+    ready: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let mut summaries = Vec::new();
+    for _ in 0..POLL_ATTEMPTS {
+        cx.run_until_parked();
+        summaries = harness.messages.read_with(cx, |messages, _| {
+            messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+        });
+        if ready(&summaries) {
+            return summaries;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    summaries
+}
+
+#[test]
+fn fact_refresh_sync_failure_reaches_the_message_centre_through_the_forwarder() {
+    let mut cx = TestAppContext::single();
+    let harness = mount_panel(&mut cx);
+    emit_refresh(
+        &harness,
+        PrFactRefreshOutcome::SyncFailed { error_code: Some(SYNC_ERROR_CODE.to_owned()) },
+    );
+    let summaries = wait_for_summaries(&mut cx, &harness, |summaries| {
+        summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
+    });
+    assert!(summaries.contains(&copy::PR_SYNC_FAILED.to_owned()), "{summaries:?}");
+}
+
+#[test]
+fn fact_refresh_target_listing_failure_reaches_the_message_centre() {
+    let mut cx = TestAppContext::single();
+    let harness = mount_panel(&mut cx);
+    emit_refresh(&harness, PrFactRefreshOutcome::TargetListingFailed);
+    let summaries = wait_for_summaries(&mut cx, &harness, |summaries| {
+        summaries.iter().any(|summary| summary == copy::PR_TARGET_LISTING_FAILED)
+    });
+    assert!(summaries.contains(&copy::PR_TARGET_LISTING_FAILED.to_owned()), "{summaries:?}");
+}
+
+#[test]
+fn fact_refresh_success_dismisses_the_accounts_earlier_failures() {
+    let mut cx = TestAppContext::single();
+    let harness = mount_panel(&mut cx);
+    emit_refresh(&harness, PrFactRefreshOutcome::SyncFailed { error_code: None });
+    let failed = wait_for_summaries(&mut cx, &harness, |summaries| {
+        summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
+    });
+    assert!(failed.contains(&copy::PR_SYNC_FAILED.to_owned()), "{failed:?}");
+    emit_refresh(&harness, PrFactRefreshOutcome::Succeeded);
+    let cleared = wait_for_summaries(&mut cx, &harness, |summaries| {
+        !summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
+    });
+    assert!(!cleared.contains(&copy::PR_SYNC_FAILED.to_owned()), "{cleared:?}");
 }

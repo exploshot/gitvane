@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -8,12 +9,13 @@ use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECT
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
+use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
-use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement};
+use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
 use gpui_platform::application;
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -29,7 +31,6 @@ const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
-const STAGE_SHUTDOWN: &str = "remote session shutdown failed";
 const STAGE_SETTINGS: &str = "application settings failed";
 const STAGE_SESSION: &str = "dashboard session failed";
 const STAGE_WINDOW: &str = "window creation failed";
@@ -98,16 +99,24 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
-    let runtime = DashboardRuntime::from_session(handle, session);
+    let restoring = Arc::clone(&session);
+    let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
+    handle.spawn(async move { restoring.restore_grants().await });
     let lifecycle = runtime.clone();
+    let gate = Rc::new(QuitGate::default());
+    let lifecycle_gate = Rc::clone(&gate);
     application().with_assets(IconAssets).run(move |cx: &mut App| {
-        let quitting = Arc::clone(&remote);
+        // see NGG-2056
+        let fallback_remote = Arc::clone(&remote);
+        let fallback_gate = Rc::clone(&gate);
         cx.on_app_quit(move |_| {
-            let shutdown = quitting.shutdown();
+            let shutdown = (!fallback_gate.drained()).then(|| fallback_remote.shutdown());
             async move {
-                if let Err(error) = shutdown.await {
-                    eprintln!("{WINDOW_TITLE}: {STAGE_SHUTDOWN}: {error}");
+                if let Some(shutdown) = shutdown
+                    && let Err(error) = shutdown.await
+                {
+                    tracing::warn!(%error, "remote session shutdown did not complete");
                 }
             }
         })
@@ -117,6 +126,7 @@ fn main() {
         }
         let (window_bounds, display_id) =
             launch_placement(restored_window.as_ref().ok().and_then(Option::as_ref), cx).unzip();
+        let restore = window_bounds.map(restore_rect);
         let options = WindowOptions {
             window_bounds,
             display_id: display_id.flatten(),
@@ -129,7 +139,7 @@ fn main() {
         };
         let opened = cx.open_window(options, |window, cx| {
             let messages = cx.new(|_| MessageCentre::new());
-            WindowBoundsSaver::new(window_store, messages.clone()).attach(window, cx);
+            WindowBoundsSaver::new(window_store, messages.clone(), restore).attach(window, cx);
             if let Err(error) = restored_window {
                 let detail = Some(error.to_string());
                 messages.update(cx, |messages, cx| {
@@ -149,11 +159,30 @@ fn main() {
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
             let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
+            let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
+            let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
                     .with_pull_requests(panel)
                     .with_remote(remote)
             });
+            let jobs = dashboard.read(cx).jobs().clone();
+            let drain = move || quit::drain(&quit_remote, &quit_runtime, quit::QUIT_DRAIN_BUDGET);
+            let installed = quit::install(
+                quit::quit_keystroke(),
+                drain,
+                App::quit,
+                jobs,
+                messages.clone(),
+                quit_gate,
+                cx,
+            );
+            match installed {
+                Ok(()) => quit::route_window_close_through_drain(window, cx),
+                Err(failure) => messages.update(cx, |messages, cx| {
+                    messages.push(SHORTCUTS_BINDINGS_REJECTED, Some(failure.to_string()), cx)
+                }),
+            }
             cx.new(|cx| {
                 let shell = AppShell::with_registry(dashboard, messages, registry, cx);
                 shell.watch_profile_writer(cx);
@@ -165,7 +194,9 @@ fn main() {
             Err(error) => fail(STAGE_WINDOW, error),
         }
     });
-    if let Err(error) = tokio_runtime.block_on(lifecycle.deactivate()) {
+    if !lifecycle_gate.drained()
+        && let Err(error) = tokio_runtime.block_on(lifecycle.deactivate())
+    {
         tracing::warn!(%error, "dashboard deactivation did not complete");
     }
 }

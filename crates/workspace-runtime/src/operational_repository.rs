@@ -314,13 +314,32 @@ fn record_grant(
     ledger.touch(identity.as_str())
 }
 
+fn require_recorded_grant(store: &store::SqlStore, identity: &str, canonical: &Path) -> Result<()> {
+    let text =
+        canonical.to_str().ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
+    let recorded = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?
+        .grants
+        .iter()
+        .any(|grant| grant.identity == identity && grant.canonical_path == text);
+    if recorded {
+        Ok(())
+    } else {
+        Err(Error::RepositoryNotInSession { path: Some(canonical.to_path_buf()) })
+    }
+}
+
 pub fn restore_repository_grant_with_store(
     store: &store::SqlStore,
     scope: &RepositoryScope,
     recorded_identity: &str,
     canonical: &Path,
 ) -> Result<RestoredGrant> {
-    let restored = scope.restore_repository_grant(recorded_identity, canonical)?;
+    let restored =
+        scope.restore_authorized_repository_grant(recorded_identity, canonical, || {
+            let ledger = lock_grants()?;
+            require_recorded_grant(store, recorded_identity, canonical)?;
+            Ok(ledger)
+        })?;
     #[cfg(target_os = "macos")]
     if restored == RestoredGrant::IdentityMismatch {
         let recorded = shared_types::RepositoryIdentity::parse_recorded(recorded_identity)
@@ -355,7 +374,7 @@ pub fn restore_repository_grant_with_store(
     Ok(restored)
 }
 
-pub fn list_repository_grants(
+pub fn list_scoped_repository_grants(
     store: &store::SqlStore,
     scope: &RepositoryScope,
 ) -> Result<RepositoryGrantList> {
@@ -364,41 +383,44 @@ pub fn list_repository_grants(
     let grants = load
         .grants
         .into_iter()
-        .map(|grant| -> Result<RepositoryGrantView> {
-            let is_active = active.iter().any(|identity| identity == &grant.identity);
-            let identity_changed = if is_active {
-                false
-            } else {
-                match shared_types::RepositoryIdentity::from_directory(Path::new(
-                    &grant.canonical_path,
-                )) {
-                    Ok(identity) => identity.as_str() != grant.identity,
-                    Err(shared_types::RepositoryIdentityError::Metadata {
-                        kind:
-                            std::io::ErrorKind::NotFound
-                            | std::io::ErrorKind::NotADirectory
-                            | std::io::ErrorKind::PermissionDenied,
-                        ..
-                    }) => false,
-                    Err(error) => {
-                        return Err(Error::Repo {
-                            operation: OPEN_OPERATION,
-                            path: Some(PathBuf::from(&grant.canonical_path)),
-                            detail: format!("repository identity could not be read: {error:?}"),
-                        });
-                    }
-                }
-            };
-            Ok(RepositoryGrantView {
-                active: is_active,
-                identity_changed,
-                identity: grant.identity,
-                canonical_path: grant.canonical_path,
-                granted_at_unix_seconds: grant.granted_at_unix_seconds,
-            })
+        .map(|grant| RepositoryGrantView {
+            active: active.iter().any(|identity| identity == &grant.identity),
+            identity_changed: false,
+            identity: grant.identity,
+            canonical_path: grant.canonical_path,
+            granted_at_unix_seconds: grant.granted_at_unix_seconds,
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect();
     Ok(RepositoryGrantList { grants, unreadable_count: load.recoveries.len() })
+}
+
+fn live_identity_differs(grant: &RepositoryGrantView) -> Result<bool> {
+    match shared_types::RepositoryIdentity::from_directory(Path::new(&grant.canonical_path)) {
+        Ok(identity) => Ok(identity.as_str() != grant.identity),
+        Err(shared_types::RepositoryIdentityError::Metadata {
+            kind:
+                std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::NotADirectory
+                | std::io::ErrorKind::PermissionDenied,
+            ..
+        }) => Ok(false),
+        Err(error) => Err(Error::Repo {
+            operation: OPEN_OPERATION,
+            path: Some(PathBuf::from(&grant.canonical_path)),
+            detail: format!("repository identity could not be read: {error:?}"),
+        }),
+    }
+}
+
+pub fn list_repository_grants(
+    store: &store::SqlStore,
+    scope: &RepositoryScope,
+) -> Result<RepositoryGrantList> {
+    let mut list = list_scoped_repository_grants(store, scope)?;
+    for grant in list.grants.iter_mut().filter(|grant| !grant.active) {
+        grant.identity_changed = live_identity_differs(grant)?;
+    }
+    Ok(list)
 }
 
 pub fn revoke_repository_grant(

@@ -5,11 +5,13 @@ use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::{BranchRef, RepositoryStatus};
+use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
 use crate::dashboard::{DashboardFuture, DashboardSource};
+use crate::grant_restoration::GrantRestoration;
 use crate::jobs::GitScheduler;
-use crate::operational_repository::{RepositoryGrantList, list_repository_grants};
+use crate::operational_repository::{RepositoryGrantList, list_scoped_repository_grants};
 use crate::path_probe::repository_path_exists;
 use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use crate::recent_repositories::{self, RemoteSessions};
@@ -29,6 +31,7 @@ pub struct RuntimeDashboardSource {
     pub profile: RecentRepositoryProfile,
     pub grantee: store::DurableGrantee,
     pub sessions: RemoteSessionsProvider,
+    pub restoration: watch::Receiver<GrantRestoration>,
 }
 
 fn dashboard_error(path: Option<PathBuf>, detail: &str) -> Error {
@@ -71,7 +74,13 @@ impl DashboardSource for RuntimeDashboardSource {
     fn grants(&self) -> DashboardFuture<'_, RepositoryGrantList> {
         let store = Arc::clone(&self.store);
         let scope = Arc::clone(&self.scope);
-        Box::pin(run_blocking(DASHBOARD_OPERATION, move || list_repository_grants(&store, &scope)))
+        Box::pin(run_blocking(DASHBOARD_OPERATION, move || {
+            list_scoped_repository_grants(&store, &scope)
+        }))
+    }
+
+    fn restoration(&self) -> GrantRestoration {
+        self.restoration.borrow().clone()
     }
 
     fn probe(&self, path: String) -> DashboardFuture<'_, bool> {

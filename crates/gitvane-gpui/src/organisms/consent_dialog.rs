@@ -7,12 +7,14 @@ use crate::atoms::{action_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     CONSENT_APPROVE_ID, CONSENT_APPROVE_SELECTOR, CONSENT_DECLINE_ID, CONSENT_DECLINE_SELECTOR,
-    CONSENT_DIALOG_SELECTOR,
+    CONSENT_DIALOG_SELECTOR, consent_detail_selector,
 };
 use crate::theme;
 
 fn detail(label: &str, value: String) -> Div {
+    let selector = consent_detail_selector(label);
     div()
+        .debug_selector(move || selector)
         .flex()
         .gap_2()
         .child(muted_text(SharedString::from(format!("{label}:"))))

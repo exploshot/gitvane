@@ -14,6 +14,7 @@ use shared_types::{BranchRef, RefKind, RepositoryStatus, StatusEntry, WorkingTre
 use tokio::sync::{Mutex, watch};
 use tokio::task::JoinHandle;
 
+use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::operational_repository::RepositoryGrantList;
 
 pub const DASHBOARD_REFRESH_CONCURRENCY: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
@@ -26,6 +27,9 @@ pub type DashboardFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T>> + Send 
 pub trait DashboardSource: Send + Sync + 'static {
     fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>>;
     fn grants(&self) -> DashboardFuture<'_, RepositoryGrantList>;
+    fn restoration(&self) -> GrantRestoration {
+        GrantRestoration::default()
+    }
     fn probe(&self, path: String) -> DashboardFuture<'_, bool>;
     fn status(&self, path: String) -> DashboardFuture<'_, RepositoryStatus>;
     fn branches(&self, path: String) -> DashboardFuture<'_, Vec<BranchRef>>;
@@ -141,6 +145,8 @@ pub enum UnavailableReason {
     RemoteSessionExpired,
     RemoteHostUnreachable,
     AccessNeeded,
+    RestoreFailed(DashboardFailure),
+    RestoreTimedOut,
     AccessUnavailable(AccessFailure),
     StatusUnavailable(DashboardFailure),
     NotChecked,
@@ -616,11 +622,27 @@ async fn read_repository(
     RowState::Ready(RepositoryReport::new(status, branches, SystemTime::now()))
 }
 
+fn ungranted_state(
+    restoration: &GrantRestoration,
+    path: &str,
+    previous: Option<RepositoryReport>,
+) -> RowState {
+    match restoration.status(path) {
+        EntryRestoration::Pending => RowState::Loading { previous },
+        EntryRestoration::Failed(failure) => {
+            RowState::Unavailable(UnavailableReason::RestoreFailed(failure))
+        }
+        EntryRestoration::TimedOut => RowState::Unavailable(UnavailableReason::RestoreTimedOut),
+        EntryRestoration::Settled => RowState::Unavailable(UnavailableReason::AccessNeeded),
+    }
+}
+
 pub async fn evaluate_local(
     source: &dyn DashboardSource,
     policy: RetryPolicy,
     entry: &RecentRepositoryEntry,
     grants: &GrantIndex,
+    restoration: &GrantRestoration,
     previous: Option<RepositoryReport>,
 ) -> RowState {
     let path = entry.path.as_str();
@@ -638,7 +660,7 @@ pub async fn evaluate_local(
     }
     match grants.access(path) {
         RepositoryAccess::Granted => read_repository(source, policy, path, previous).await,
-        RepositoryAccess::NotGranted => RowState::Unavailable(UnavailableReason::AccessNeeded),
+        RepositoryAccess::NotGranted => ungranted_state(restoration, path, previous),
         RepositoryAccess::Unavailable(failure) => {
             RowState::Unavailable(UnavailableReason::AccessUnavailable(failure))
         }
@@ -735,12 +757,15 @@ impl ServiceInner {
         if local.is_empty() {
             return;
         }
+        let restoration = source.restoration();
+        let restoration = &restoration;
         let grants =
             GrantIndex::from_result(&retry_transient(retry, move || source.grants()).await);
         let grants = &grants;
         let mut evaluated = stream::iter(local)
             .map(move |(entry, report)| async move {
-                let state = evaluate_local(source, retry, &entry, grants, report).await;
+                let state =
+                    evaluate_local(source, retry, &entry, grants, restoration, report).await;
                 (entry.path, state)
             })
             .buffer_unordered(self.policy.concurrency.get());

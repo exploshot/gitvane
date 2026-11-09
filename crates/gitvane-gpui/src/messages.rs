@@ -31,6 +31,7 @@ pub enum MessageKind {
     ProfileWriterRefreshFailed,
     ProfileWriterTransition,
     CopyUnavailable,
+    WindowBoundsSaveFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub struct Message {
     pub summary: SharedString,
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
+    pub action: Option<ToastAction>,
 }
 
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -88,7 +90,30 @@ impl ToastAction {
     pub fn new(label: &'static str, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         Self { label, handler: Rc::new(handler) }
     }
+
+    pub fn label(&self) -> &'static str {
+        self.label
+    }
+
+    pub fn run(&self, window: &mut Window, cx: &mut App) {
+        (self.handler)(window, cx);
+    }
 }
+
+impl std::fmt::Debug for ToastAction {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("ToastAction").field("label", &self.label).finish()
+    }
+}
+
+impl PartialEq for ToastAction {
+    fn eq(&self, other: &Self) -> bool {
+        self.label == other.label
+            && std::ptr::addr_eq(Rc::as_ptr(&self.handler), Rc::as_ptr(&other.handler))
+    }
+}
+
+impl Eq for ToastAction {}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ToastTone {
@@ -157,7 +182,7 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        self.push_severity(MessageSeverity::Error, summary, detail, cx);
+        self.push_severity(MessageSeverity::Error, summary, detail, None, cx);
     }
 
     pub fn push_severity(
@@ -165,11 +190,12 @@ impl MessageCentre {
         severity: MessageSeverity,
         summary: impl Into<SharedString>,
         detail: Option<String>,
+        action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
         let summary = summary.into();
-        let id = self.insert(severity, summary.clone(), detail, None);
-        self.show(Toast { id, summary, tone: severity.toast_tone(), action: None }, cx);
+        let id = self.insert(severity, summary.clone(), detail, None, action.clone());
+        self.show(Toast { id, summary, tone: severity.toast_tone(), action }, cx);
         cx.notify();
     }
 
@@ -209,7 +235,7 @@ impl MessageCentre {
             return;
         }
         let summary = summary.into();
-        let id = self.insert(severity, summary.clone(), detail, Some(key));
+        let id = self.insert(severity, summary.clone(), detail, Some(key), None);
         self.show(Toast { id, summary, tone: severity.toast_tone(), action: None }, cx);
         cx.notify();
     }
@@ -232,6 +258,7 @@ impl MessageCentre {
         summary: SharedString,
         detail: Option<String>,
         key: Option<MessageKey>,
+        action: Option<ToastAction>,
     ) -> u64 {
         let id = self.next_toast_id();
         self.entries.push(Message {
@@ -241,6 +268,7 @@ impl MessageCentre {
             summary,
             detail: detail.map(SharedString::from),
             key,
+            action,
         });
         self.evict_notices();
         id

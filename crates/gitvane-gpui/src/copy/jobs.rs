@@ -17,3 +17,7 @@ pub fn more_jobs(others: usize) -> String {
 pub fn percent_label(percent: u8) -> String {
     format!("{percent}%")
 }
+pub const JOB_QUIT_DRAIN: &str = "Closing GitVane";
+pub const QUIT_DRAIN_FAILED: &str = "GitVane could not finish closing its work";
+pub const QUIT_DEACTIVATE_FAILED: &str = "dashboard deactivation did not complete";
+pub const FORCE_QUIT: &str = "Force quit";

@@ -2,18 +2,19 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    App, AppContext, AsyncApp, Bounds, Context, DisplayId, Entity, Task, Window, WindowBounds,
-    point, px, size,
+    App, AppContext, AsyncApp, Bounds, Context, DisplayId, Entity, Task, WeakEntity, Window,
+    WindowBounds, point, px, size,
 };
 use shared_errors::Error;
 use store::{SavedWindowBounds, SqlStore, WindowMode, WindowRect, put_window_bounds};
 
 use crate::copy::WINDOW_BOUNDS_SAVE_FAILED;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, MessageKey, MessageKind};
 
 pub const SETTLE: Duration = Duration::from_millis(400);
 pub const FIRST_LAUNCH_FRACTION: f32 = 0.85;
 const CENTRE_MARGIN_FACTOR: f32 = 0.5;
+const SAVE_FAILED_GROUP: &str = "window-bounds";
 
 type Placement = (WindowBounds, Option<DisplayId>);
 
@@ -71,10 +72,17 @@ fn to_window_bounds(saved: &SavedWindowBounds) -> WindowBounds {
     }
 }
 
+pub fn restore_rect(bounds: WindowBounds) -> WindowRect {
+    to_saved(bounds, None).rect
+}
+
+fn display_id(display: &dyn gpui::PlatformDisplay) -> Option<String> {
+    display.uuid().ok().map(|uuid| uuid.to_string())
+}
+
 fn display_area(display: &dyn gpui::PlatformDisplay) -> DisplayArea {
-    let id = display.uuid().ok().map(|uuid| uuid.to_string());
-    let visible = to_saved(WindowBounds::Windowed(display.visible_bounds()), None).rect;
-    DisplayArea { id, visible }
+    let visible = restore_rect(WindowBounds::Windowed(display.visible_bounds()));
+    DisplayArea { id: display_id(display), visible }
 }
 
 pub fn launch_placement(saved: Option<&SavedWindowBounds>, cx: &App) -> Option<Placement> {
@@ -83,13 +91,16 @@ pub fn launch_placement(saved: Option<&SavedWindowBounds>, cx: &App) -> Option<P
     let areas: Vec<DisplayArea> = displays.iter().map(|d| display_area(d.as_ref())).collect();
     let resolved = resolve_placement(saved, &areas, &primary)?;
     let id = resolved.display_id.as_ref();
-    let display =
-        displays.iter().find(|d| id.is_some() && display_area(d.as_ref()).id.as_ref() == id);
-    Some((to_window_bounds(&resolved), display.map(|display| display.id())))
+    let display = displays
+        .iter()
+        .zip(&areas)
+        .find(|(_, area)| id.is_some() && area.id.as_ref() == id)
+        .map(|(display, _)| display.id());
+    Some((to_window_bounds(&resolved), display))
 }
 
 pub fn capture(window: &Window, cx: &App) -> SavedWindowBounds {
-    let display_id = window.display(cx).and_then(|display| display_area(display.as_ref()).id);
+    let display_id = window.display(cx).and_then(|display| display_id(display.as_ref()));
     let bounds = match window.window_bounds() {
         WindowBounds::Windowed(bounds) if window.is_maximized() => WindowBounds::Maximized(bounds),
         bounds => bounds,
@@ -100,45 +111,64 @@ pub fn capture(window: &Window, cx: &App) -> SavedWindowBounds {
 pub struct WindowBoundsSaver {
     store: Arc<SqlStore>,
     messages: Entity<MessageCentre>,
+    restore: Option<WindowRect>,
     unwritten: Option<SavedWindowBounds>,
+    failed: Arc<tokio::sync::Mutex<Option<SavedWindowBounds>>>,
     settle: Option<Task<()>>,
 }
 
 impl WindowBoundsSaver {
-    pub fn new(store: Arc<SqlStore>, messages: Entity<MessageCentre>) -> Self {
-        Self { store, messages, unwritten: None, settle: None }
+    pub fn new(
+        store: Arc<SqlStore>,
+        messages: Entity<MessageCentre>,
+        restore: Option<WindowRect>,
+    ) -> Self {
+        let failed = Arc::new(tokio::sync::Mutex::new(None));
+        Self { store, messages, restore, unwritten: None, failed, settle: None }
     }
 
-    pub fn record(&mut self, bounds: SavedWindowBounds, cx: &mut Context<Self>) {
+    pub fn record(&mut self, mut bounds: SavedWindowBounds, cx: &mut Context<Self>) {
+        match (bounds.mode, self.restore) {
+            (WindowMode::Windowed, _) => self.restore = Some(bounds.rect),
+            (WindowMode::Maximized, Some(restore)) => bounds.rect = restore,
+            _ => {}
+        }
         self.unwritten = Some(bounds);
-        let saver = cx.entity();
-        self.settle = Some(cx.spawn(async move |_, cx: &mut AsyncApp| {
+        self.settle = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(SETTLE).await;
-            let write = saver.update(cx, |saver, cx| saver.write_unwritten(cx));
-            if let Err(failed) = write.await {
-                let (bounds, error) = *failed;
-                saver.update(cx, |saver, cx| saver.save_failed(bounds, error, cx));
+            let Some(write) =
+                this.upgrade().map(|saver| saver.update(cx, |saver, cx| saver.write_unwritten(cx)))
+            else {
+                return;
+            };
+            if let Err(error) = write.await
+                && let Some(saver) = this.upgrade()
+            {
+                saver.update(cx, |saver, cx| saver.save_failed(error, cx));
             }
         }));
     }
 
-    fn save_failed(&mut self, bounds: SavedWindowBounds, error: Error, cx: &mut Context<Self>) {
-        self.unwritten = self.unwritten.take().or(Some(bounds));
+    fn save_failed(&mut self, error: Error, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: SAVE_FAILED_GROUP.to_owned(),
+            kind: MessageKind::WindowBoundsSaveFailed,
+            code: None,
+        };
         let detail = Some(error.to_string());
-        self.messages.update(cx, |centre, cx| centre.push(WINDOW_BOUNDS_SAVE_FAILED, detail, cx));
+        self.messages
+            .update(cx, |centre, cx| centre.push_keyed(key, WINDOW_BOUNDS_SAVE_FAILED, detail, cx));
     }
 
-    pub fn write_unwritten(
-        &mut self,
-        cx: &App,
-    ) -> Task<Result<(), Box<(SavedWindowBounds, Error)>>> {
+    pub fn write_unwritten(&mut self, cx: &App) -> Task<Result<(), Error>> {
         let store = Arc::clone(&self.store);
+        let failed = Arc::clone(&self.failed);
         let unwritten = self.unwritten.take();
         cx.background_executor().spawn(async move {
-            let write = unwritten.map(|bounds| {
-                put_window_bounds(&store, &bounds).map_err(|error| Box::new((bounds, error)))
-            });
-            write.transpose().map(drop)
+            let mut failed = failed.lock().await;
+            let retry = failed.take();
+            let Some(bounds) = unwritten.or(retry) else { return Ok(()) };
+            put_window_bounds(&store, &bounds).inspect_err(|_| *failed = Some(bounds))
         })
     }
 
@@ -153,8 +183,7 @@ impl WindowBoundsSaver {
         cx.on_app_quit(move |cx| {
             let write = saver.update(cx, |saver, cx| saver.write_unwritten(cx));
             async move {
-                if let Err(failed) = write.await {
-                    let error = failed.1;
+                if let Err(error) = write.await {
                     // see NGG-2331
                     tracing::warn!(%error, "{WINDOW_BOUNDS_SAVE_FAILED}");
                 }

@@ -37,7 +37,6 @@ use self::{
         MIGRATION_STEPS, migrate, open_database, refuse_network_filesystem, refuse_newer_format,
         stored_format,
     },
-    registry::{COMMIT_COUNTER, FORMAT_VERSION},
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
     },

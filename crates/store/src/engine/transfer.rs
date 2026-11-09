@@ -4,10 +4,7 @@ use std::{
     path::Path,
 };
 
-use redb::{
-    ConcurrencyMode, Database, ReadableDatabase, ReadableTable, ReadableTableMetadata,
-    backends::FileBackend,
-};
+use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, backends::FileBackend};
 use shared_errors::Error;
 
 use super::{

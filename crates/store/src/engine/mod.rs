@@ -26,13 +26,7 @@ pub use self::{
         DurabilityClass, Keyspace, KeyspacePrefix, MAX_RECORD_BYTES, PrefixCollision, Record,
         RecordKey, RecordVersion, prefix_collisions,
     },
-<<<<<<< HEAD
-    registry::REGISTERED_PREFIXES,
-||||||| fe3033b96
-    registry::{COMMIT_COUNTER, FORMAT_VERSION, REGISTERED_PREFIXES},
-=======
-    registry::{COMMIT_COUNTER, FORMAT_VERSION, HISTORY_SIZE_REPORT, REGISTERED_PREFIXES},
->>>>>>> p4/ngg-2344-cache-engine
+    registry::{HISTORY_SIZE_REPORT, REGISTERED_PREFIXES},
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,

@@ -1098,17 +1098,6 @@ pub(crate) fn seed_default_presets_once(
     })
 }
 
-pub(crate) fn seed_default_presets(
-    engine: &DurableEngine,
-    account: &ProviderAccountRecord,
-) -> Result<presets::DefaultPresetSeed> {
-    engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let seed = presets::stage_seed_default_presets(snapshot, &mut writes, account)?;
-        Ok((writes, seed))
-    })
-}
-
 pub(crate) fn begin_pull_request_refresh(
     engine: &DurableEngine,
     scope: &PullRequestSyncScope,

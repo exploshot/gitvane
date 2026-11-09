@@ -120,15 +120,6 @@ pub fn default_presets(account: &ProviderAccountRecord) -> Result<Vec<SavedPrVie
     Ok(vec![assigned, review, failing_ci, stacked])
 }
 
-pub fn stage_seed_default_presets(
-    snapshot: &Snapshot,
-    writes: &mut WriteSet,
-    account: &ProviderAccountRecord,
-) -> Result<DefaultPresetSeed> {
-    let (seed, _) = stage_seed_within_limit(snapshot, writes, account)?;
-    Ok(seed)
-}
-
 pub fn stage_seed_default_presets_once(
     snapshot: &Snapshot,
     writes: &mut WriteSet,

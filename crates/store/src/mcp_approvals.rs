@@ -193,7 +193,7 @@ fn stage_scope(snapshot: &Snapshot, scope: ToolApprovalScope) -> Result<WriteSet
     if current == scope {
         return Ok(writes);
     }
-    writes.delete_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new());
+    writes.delete_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?;
     writes.put_if(&MCP_APPROVAL_SCOPE, &singleton_key(), version, &scope)?;
     Ok(writes)
 }

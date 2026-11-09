@@ -320,7 +320,8 @@ fn delete_prefix_removes_only_the_prefix_and_leaves_siblings() {
     let everything = before.scan_prefix(&PROBE_RELAXED, &RecordKey::new()).expect("scan");
     assert_eq!(everything.len(), doomed.len() + 1);
     let mut set = WriteSet::new();
-    set.delete_prefix(&PROBE_RELAXED, &RecordKey::new().text("prune"));
+    set.delete_prefix(&PROBE_RELAXED, &RecordKey::new().text("prune"))
+        .expect("stage prefix delete");
     assert!(!set.is_empty());
     engine.submit(set).expect("submit").wait().expect("commit");
     let after = engine.snapshot().expect("snapshot");

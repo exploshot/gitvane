@@ -49,8 +49,8 @@ use crate::sql::job_budget::{JobBudgetLog, JobKind};
 use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
 use crate::sql::open::{
-    GuiOwnerLock, acquire_gui_owner_lock, acquire_review_submission_lock, sidecar_path,
-    sql_database_path,
+    GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
+    sidecar_path, sql_database_path,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::profile_changes::ProfileChangeWatcher;
@@ -192,6 +192,7 @@ impl ReaderState {
 }
 
 struct WorkerState {
+    path: PathBuf,
     gui_owner_lock: Option<GuiOwnerLock>,
     closed: bool,
     lifecycle: Arc<PoolLifecycle>,
@@ -885,7 +886,12 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
     let bus_enabled = gui_owner_lock.is_some();
     let worker = spawn_worker(
         Arc::clone(&writer_lanes),
-        WorkerState { gui_owner_lock, closed: false, lifecycle: Arc::clone(&lifecycle) },
+        WorkerState {
+            path: path.clone(),
+            gui_owner_lock,
+            closed: false,
+            lifecycle: Arc::clone(&lifecycle),
+        },
     )?;
     let readers = spawn_readers(&read_lane, &lifecycle)?;
     let profile_changes = ProfileChangeWatcher::new(Arc::clone(&durable));

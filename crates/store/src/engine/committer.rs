@@ -9,13 +9,12 @@ use std::{
 
 use redb::{Database, Durability, WriteTransaction};
 use shared_errors::Error;
-use tokio::sync::watch;
 
 use super::{
-    foreign_commits::advance,
     keyspace::{DurabilityClass, RecordVersion},
     metrics::EngineMetrics,
     peer_metrics::PeerEnrollment,
+    published::PublishedCounter,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, commit_counter, write_commit_counter},
     write_set::WriteSet,
 };
@@ -61,7 +60,7 @@ type BatchOutcome = (RecordVersion, Vec<Result<(), Error>>);
 pub(super) fn spawn(
     database: Arc<Database>,
     inbox: Receiver<QueuedWrite>,
-    published: Arc<watch::Sender<RecordVersion>>,
+    published: Arc<PublishedCounter>,
     limits: CommitLimits,
     metrics: Arc<EngineMetrics>,
     peers: Option<PeerEnrollment>,
@@ -75,22 +74,25 @@ pub(super) fn spawn(
 fn run(
     database: &Database,
     inbox: &Receiver<QueuedWrite>,
-    published: &watch::Sender<RecordVersion>,
+    published: &PublishedCounter,
     limits: CommitLimits,
     metrics: &EngineMetrics,
     peers: Option<&PeerEnrollment>,
 ) -> Result<(), Error> {
     let mut peer_outcome = Ok(());
+    let mut publish_outcome = Ok(());
     while let Ok(first) = inbox.recv() {
         let batch = collect_batch(first, inbox, limits);
         batch.iter().for_each(|_| metrics.dequeued());
         let outcome = apply_batch(database, &batch, metrics);
-        deliver(batch, outcome, published, metrics);
+        publish_outcome = publish_outcome.and(deliver(batch, outcome, published, metrics));
         if let Some(peers) = peers.filter(|_| metrics.publish_due()) {
             peer_outcome = peer_outcome.and(peers.directory.publish(&metrics.snapshot()));
         }
     }
-    peer_outcome.and(peers.map_or(Ok(()), |enrollment| enrollment.directory.retire()))
+    publish_outcome
+        .and(peer_outcome)
+        .and(peers.map_or(Ok(()), |enrollment| enrollment.directory.retire()))
 }
 
 fn collect_batch(
@@ -153,12 +155,12 @@ fn apply_batch(
 fn deliver(
     batch: Vec<QueuedWrite>,
     outcome: Result<BatchOutcome, Error>,
-    published: &watch::Sender<RecordVersion>,
+    published: &PublishedCounter,
     metrics: &EngineMetrics,
-) {
+) -> Result<(), Error> {
     match outcome {
         Ok((sequence, outcomes)) => {
-            advance(published, sequence);
+            let published_outcome = published.advance(sequence);
             for (write, result) in batch.into_iter().zip(outcomes) {
                 match &result {
                     Ok(()) => metrics.committed(write.enqueued.elapsed()),
@@ -167,11 +169,13 @@ fn deliver(
                 }
                 complete(&write.completion, result.map(|()| sequence));
             }
+            published_outcome
         }
         Err(error) => {
             for write in batch {
                 complete(&write.completion, Err(error.clone()));
             }
+            Ok(())
         }
     }
 }

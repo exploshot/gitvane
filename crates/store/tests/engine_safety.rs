@@ -117,6 +117,7 @@ fn two_engines_share_one_file() {
 
 const FOREIGN_COMMIT_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 const FOREIGN_COMMITS: u64 = 3;
+const FOREIGN_BURST: u64 = 200;
 
 #[tokio::test]
 async fn a_commit_from_another_handle_advances_the_subscribed_counter() {
@@ -139,6 +140,32 @@ async fn a_commit_from_another_handle_advances_the_subscribed_counter() {
     .expect("observer still publishing");
     assert!(reached.get() >= target, "{} < {target}", reached.get());
     assert_eq!(observer.snapshot().expect("snapshot").commit_counter().expect("counter"), *reached);
+    drop(reached);
+    writer.close().expect("close writer");
+    observer.close().expect("close observer");
+}
+
+#[tokio::test]
+async fn a_burst_of_foreign_commits_is_published_up_to_the_last_one() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let observer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("observer open");
+    let writer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("writer open");
+    let mut published = observer.subscribe();
+    let before = *published.borrow_and_update();
+    let mut last = before;
+    for index in 0..FOREIGN_BURST {
+        last = put(&writer, &RecordKey::new().text(&index.to_string()), "burst");
+    }
+    assert!(last.get() >= before.get() + FOREIGN_BURST, "{} < {}", last.get(), before.get());
+    let reached = tokio::time::timeout(
+        FOREIGN_COMMIT_DEADLINE,
+        published.wait_for(|counter| *counter >= last),
+    )
+    .await
+    .expect("burst published before the deadline")
+    .expect("observer still publishing");
+    assert_eq!(*reached, last);
     drop(reached);
     writer.close().expect("close writer");
     observer.close().expect("close observer");

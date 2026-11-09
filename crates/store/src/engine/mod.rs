@@ -6,6 +6,7 @@ mod inspect;
 mod keyspace;
 mod metrics;
 mod peer_metrics;
+mod published;
 mod registry;
 mod retention;
 mod snapshot;
@@ -99,6 +100,7 @@ use self::{
         stored_format,
     },
     metrics::EngineMetrics,
+    published::PublishedCounter,
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
     },
@@ -180,7 +182,16 @@ impl Engine {
         let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
-        let published_sender = Arc::new(published_sender);
+        let published_sender = Arc::new(PublishedCounter::new(published_sender));
+        let foreign_commits = path
+            .map(|path| {
+                ForeignCommitWatch::start(
+                    path,
+                    Arc::clone(&database),
+                    Arc::clone(&published_sender),
+                )
+            })
+            .transpose()?;
         let (queue, inbox) = mpsc::channel();
         let metrics = Arc::new(EngineMetrics::new());
         let committer = committer::spawn(
@@ -191,15 +202,6 @@ impl Engine {
             Arc::clone(&metrics),
             enrollment,
         )?;
-        let foreign_commits = path
-            .map(|path| {
-                ForeignCommitWatch::start(
-                    path,
-                    Arc::clone(&database),
-                    Arc::clone(&published_sender),
-                )
-            })
-            .transpose()?;
         Ok(Self {
             database,
             queue: Some(queue),

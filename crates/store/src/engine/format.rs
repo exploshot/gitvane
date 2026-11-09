@@ -23,15 +23,22 @@ use crate::{
 pub const ENGINE_FORMAT: u32 = 2;
 pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
+const BACKUP_SUFFIX: &str = ".bak";
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MigrationBackup {
+    Retain,
+    Skip,
+}
 
 pub type MigrationStep = fn(&mut EngineTable<'_>) -> Result<(), Error>;
 
 pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[migrate_repository_settings];
 
-pub fn backup_path(path: &Path, from_format: u32) -> PathBuf {
+pub fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
-    name.push(format!(".v{from_format}.bak"));
+    name.push(BACKUP_SUFFIX);
     PathBuf::from(name)
 }
 
@@ -133,11 +140,14 @@ pub(super) fn migrate(
     database: Database,
     target: u32,
     steps: &[MigrationStep],
+    backup: MigrationBackup,
 ) -> Result<Database, Error> {
     database.close().map_err(store_err("close", ENGINE_SUBJECT))?;
     let exclusive = open_database(path, ConcurrencyMode::ExclusiveWriter)?;
     if let Some(from) = stored_format(&exclusive)?.filter(|stored| *stored < target) {
-        transfer::backup(&exclusive, &backup_staging_path(path), &backup_path(path, from))?;
+        if backup == MigrationBackup::Retain {
+            transfer::backup(&exclusive, &backup_staging_path(path), &backup_path(path))?;
+        }
         let transaction = begin_immediate(&exclusive)?;
         {
             let mut table = transaction

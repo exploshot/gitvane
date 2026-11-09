@@ -2,8 +2,8 @@ use redb::{Database, TableDefinition};
 use shared_errors::Error;
 use shared_types::RepositorySettings;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, REPOSITORY_SETTINGS,
-    RecordKey,
+    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, MigrationBackup,
+    REPOSITORY_SETTINGS, RecordKey,
 };
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
@@ -19,10 +19,16 @@ fn engine_file(directory: &tempfile::TempDir) -> std::path::PathBuf {
 }
 
 fn create_legacy_file(path: &std::path::Path) {
-    Engine::open_at(path, DEFAULT_COMMIT_LIMITS, LEGACY_ENGINE_FORMAT, &[])
-        .expect("create legacy engine")
-        .close()
-        .expect("close");
+    Engine::open_at(
+        path,
+        DEFAULT_COMMIT_LIMITS,
+        LEGACY_ENGINE_FORMAT,
+        &[],
+        MigrationBackup::Retain,
+    )
+    .expect("create legacy engine")
+    .close()
+    .expect("close");
 }
 
 fn insert_legacy_record(path: &std::path::Path, repository: &str, payload: &[u8]) {
@@ -96,8 +102,14 @@ fn a_format_one_export_imports_through_the_format_migration() {
     let source = engine_file(&directory);
     create_legacy_file(&source);
     insert_legacy_record(&source, REPOSITORY_ONE, &[0x01, 0x00]);
-    let legacy = Engine::open_at(&source, DEFAULT_COMMIT_LIMITS, LEGACY_ENGINE_FORMAT, &[])
-        .expect("open legacy");
+    let legacy = Engine::open_at(
+        &source,
+        DEFAULT_COMMIT_LIMITS,
+        LEGACY_ENGINE_FORMAT,
+        &[],
+        MigrationBackup::Retain,
+    )
+    .expect("open legacy");
     let dump = directory.path().join("legacy.export");
     legacy.export(&dump).expect("export");
     legacy.close().expect("close");

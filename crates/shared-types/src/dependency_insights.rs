@@ -698,7 +698,7 @@ pub struct SyncAdvisoryCorpusRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct DependencyInsightSettings {
     pub offline_only: bool,
     pub enabled_ecosystems: Vec<Ecosystem>,

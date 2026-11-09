@@ -807,21 +807,3 @@ pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
         .load::<String>(connection)
         .expect("catalog listing")
 }
-
-pub const LEGACY_FEATURE_NAME: &str = "programme";
-
-pub fn legacy_sql(sql: &str) -> String {
-    sql.replace("multiplan", LEGACY_FEATURE_NAME)
-}
-
-pub fn legacy_execute(connection: &mut SqliteConnection, sql: &str) -> usize {
-    diesel::sql_query(legacy_sql(sql)).execute(connection).expect("legacy statement")
-}
-
-pub fn legacy_count(connection: &mut SqliteConnection, table: &str) -> i64 {
-    diesel::dsl::sql::<diesel::sql_types::BigInt>(&legacy_sql(&format!(
-        "SELECT count(*) FROM {table}"
-    )))
-    .get_result(connection)
-    .expect("legacy count")
-}

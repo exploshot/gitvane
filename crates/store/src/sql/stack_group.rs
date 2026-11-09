@@ -23,7 +23,7 @@ use crate::sql::stack_records::{
     StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackRestackCompletion,
     StackWithImport, StoredStackStepAction, validate_step_timestamp, validate_steps_from,
 };
-use crate::sql::tables::{DROPPED_ENTITY_CHANGE_TABLE, STACK_OPERATION_TABLE, STACK_TABLE};
+use crate::sql::subjects::{DROPPED_ENTITY_CHANGE_TABLE, STACK_OPERATION_TABLE, STACK_TABLE};
 use crate::sql::types::{
     RecordId, StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
     StoredStackOperationStateTag, StoredStackStepState,

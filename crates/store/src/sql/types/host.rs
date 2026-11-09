@@ -1,7 +1,5 @@
 use std::net::Ipv6Addr;
 
-use diesel::deserialize::FromSqlRow;
-use diesel::expression::AsExpression;
 use shared_errors::{Error, Result};
 
 use crate::sql::types::text_column;
@@ -19,8 +17,7 @@ const MALFORMED_PROVIDER_HOST: &str =
 
 // see NGG-344: one normalization shared by the write and the lookup side, so a
 // stored host never drifts out of SQLite BINARY equality with a remote host.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProviderHost(String);
 
 impl ProviderHost {

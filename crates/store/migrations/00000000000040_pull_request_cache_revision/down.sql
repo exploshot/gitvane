@@ -1,5 +1,0 @@
-DROP TRIGGER pull_request_cache_revision_update;
-DROP TRIGGER pull_request_cache_revision_delete;
-DROP TRIGGER pull_request_cache_revision_insert;
-DROP TRIGGER pull_request_cache_revision_repository_insert;
-DROP TABLE pull_request_cache_revision;

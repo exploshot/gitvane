@@ -1,18 +1,16 @@
-use std::path::{Path, PathBuf};
 #[cfg(feature = "test-support")]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use shared_errors::Result;
 use tokio::sync::watch;
 
-use crate::sql::connection::establish_reader;
+use crate::durable_engine::DurableEngine;
+use crate::engine::RecordVersion;
 use crate::sql::error::{sql_err, sql_failure};
-use crate::sql::tables::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::SQL_DATABASE_SUBJECT;
 
 pub const BUS_CROSS_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(250);
 const PROFILE_CHANGE_RETRY_INITIAL_BACKOFF: Duration = BUS_CROSS_PROCESS_POLL_INTERVAL;
@@ -21,19 +19,15 @@ const PROFILE_CHANGE_RETRY_GROWTH: u32 = 2;
 const PROFILE_CHANGE_THREAD_NAME: &str = "ngg-profile-changes";
 const PROFILE_CHANGE_OPERATION: &str = "sql_profile_change_watch";
 const PROFILE_CHANGE_SPAWN_OPERATION: &str = "sql_profile_change_spawn";
-// see NGG-1951 NGG-2249
-const DATA_VERSION_PRAGMA: &str = "PRAGMA data_version";
 const CONTROL_POISONED: &str = "profile change watcher control lock is poisoned";
 const WORKER_POISONED: &str = "profile change watcher worker lock is poisoned";
 const ACTIVATION_EXHAUSTED: &str = "profile change watcher activations exhausted";
 const ACTIVATION_UNDERFLOW: &str = "profile change watcher deactivated without an activation";
-const REOPEN_EXHAUSTED: &str = "profile change watcher reopen generation exhausted";
 const REVISION_EXHAUSTED: &str = "profile change revision exhausted";
 const WORKER_PANICKED: &str = "profile change watcher thread panicked";
 #[cfg(feature = "test-support")]
 const INJECTED_FAULT: &str = "profile change watcher injected test fault";
 const INITIAL_REVISION: u64 = 0;
-const INITIAL_GENERATION: u64 = 0;
 const _: () = assert!(!BUS_CROSS_PROCESS_POLL_INTERVAL.is_zero());
 const _: () = assert!(!PROFILE_CHANGE_RETRY_INITIAL_BACKOFF.is_zero());
 const _: () = assert!(
@@ -41,16 +35,9 @@ const _: () = assert!(
 );
 const _: () = assert!(PROFILE_CHANGE_RETRY_GROWTH > 1);
 
-#[derive(QueryableByName)]
-struct DataVersion {
-    #[diesel(sql_type = BigInt)]
-    data_version: i64,
-}
-
 struct Control {
     active: usize,
     stopped: bool,
-    reopen_generation: u64,
 }
 
 struct Shared {
@@ -67,7 +54,7 @@ struct Probe {
 
 #[derive(Clone)]
 struct Poller {
-    path: PathBuf,
+    durable: Arc<DurableEngine>,
     shared: Arc<Shared>,
     changes: watch::Sender<u64>,
     status: watch::Sender<Result<()>>,
@@ -81,18 +68,14 @@ pub(crate) struct ProfileChangeWatcher {
 }
 
 impl ProfileChangeWatcher {
-    pub(crate) fn new(path: PathBuf) -> Self {
+    pub(crate) fn new(durable: Arc<DurableEngine>) -> Self {
         let (changes, _) = watch::channel(INITIAL_REVISION);
         let (status, _) = watch::channel(Ok(()));
         Self {
             poller: Poller {
-                path,
+                durable,
                 shared: Arc::new(Shared {
-                    control: Mutex::new(Control {
-                        active: 0,
-                        stopped: false,
-                        reopen_generation: INITIAL_GENERATION,
-                    }),
+                    control: Mutex::new(Control { active: 0, stopped: false }),
                     wake: Condvar::new(),
                 }),
                 changes,
@@ -148,15 +131,6 @@ impl ProfileChangeWatcher {
             self.poller.report(error);
         }
         self.poller.shared.wake.notify_all();
-    }
-
-    pub(crate) fn reopen(&self) -> Result<()> {
-        let mut control = lock(&self.poller.shared)?;
-        control.reopen_generation =
-            control.reopen_generation.checked_add(1).ok_or_else(|| failure(REOPEN_EXHAUSTED))?;
-        drop(control);
-        self.poller.shared.wake.notify_all();
-        Ok(())
     }
 
     pub(crate) fn stop(&self) -> Result<()> {
@@ -218,9 +192,7 @@ impl Poller {
     }
 
     fn watch(&self) -> Result<()> {
-        let mut connection = None;
         let mut observed = None;
-        let mut generation = INITIAL_GENERATION;
         let mut backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
         let mut control = lock(&self.shared)?;
         loop {
@@ -228,20 +200,13 @@ impl Poller {
                 return Ok(());
             }
             if control.active == 0 {
-                connection = None;
                 observed = None;
                 backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
                 control = self.shared.wake.wait(control).map_err(|_| failure(CONTROL_POISONED))?;
                 continue;
             }
-            if control.reopen_generation != generation {
-                generation = control.reopen_generation;
-                connection = None;
-                observed = None;
-                backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
-            }
             drop(control);
-            let pause = match self.poll(&mut connection) {
+            let pause = match self.poll() {
                 Ok(current) => {
                     backoff = PROFILE_CHANGE_RETRY_INITIAL_BACKOFF;
                     self.recover();
@@ -263,7 +228,7 @@ impl Poller {
             };
             self.count_poll()?;
             control = lock(&self.shared)?;
-            if control.stopped || control.active == 0 || control.reopen_generation != generation {
+            if control.stopped || control.active == 0 {
                 continue;
             }
             control = self
@@ -275,27 +240,28 @@ impl Poller {
         }
     }
 
-    fn poll(&self, connection: &mut Option<SqliteConnection>) -> Result<i64> {
-        self.injected_fault(connection)?;
-        read_data_version(&self.path, connection)
+    fn poll(&self) -> Result<RecordVersion> {
+        self.injected_fault()?;
+        self.durable
+            .with_engine(|engine| Ok(*engine.subscribe().borrow()))
+            .map_err(|error| failure(&error.to_string()))
     }
 
     #[cfg(feature = "test-support")]
-    fn injected_fault(&self, connection: &mut Option<SqliteConnection>) -> Result<()> {
+    fn injected_fault(&self) -> Result<()> {
         if self
             .probe
             .faults
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |faults| faults.checked_sub(1))
             .is_ok()
         {
-            *connection = None;
             return Err(failure(INJECTED_FAULT));
         }
         Ok(())
     }
 
     #[cfg(not(feature = "test-support"))]
-    fn injected_fault(&self, _connection: &mut Option<SqliteConnection>) -> Result<()> {
+    fn injected_fault(&self) -> Result<()> {
         Ok(())
     }
 
@@ -322,18 +288,6 @@ impl Poller {
             failed
         });
     }
-}
-
-fn read_data_version(path: &Path, slot: &mut Option<SqliteConnection>) -> Result<i64> {
-    let mut connection = match slot.take() {
-        Some(connection) => connection,
-        None => establish_reader(path)?,
-    };
-    let row: DataVersion = diesel::sql_query(DATA_VERSION_PRAGMA)
-        .get_result(&mut connection)
-        .map_err(sql_err(PROFILE_CHANGE_OPERATION, SQL_DATABASE_SUBJECT))?;
-    *slot = Some(connection);
-    Ok(row.data_version)
 }
 
 fn bump(changes: &watch::Sender<u64>) -> Result<()> {

@@ -63,7 +63,7 @@ fn program_functional() -> bool {
 }
 
 pub fn profile_lock_sidecars(database_path: &Path) -> Vec<PathBuf> {
-    [store::WRITER_LOCK_SUFFIX, store::PEER_PRESENCE_LOCK_SUFFIX]
+    [store::GUI_OWNER_LOCK_SUFFIX, store::REVIEW_SUBMISSION_LOCK_SUFFIX]
         .iter()
         .map(|suffix| store::sidecar_path(database_path, suffix))
         .collect()

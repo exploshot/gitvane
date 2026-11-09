@@ -1,1 +1,0 @@
-ALTER TABLE preview_sessions ADD COLUMN stop_requested INTEGER NOT NULL DEFAULT 0;

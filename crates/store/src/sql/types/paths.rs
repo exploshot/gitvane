@@ -1,5 +1,3 @@
-use diesel::deserialize::FromSqlRow;
-use diesel::expression::AsExpression;
 use shared_errors::{Error, Result};
 
 use crate::sql::types::text_column;
@@ -28,12 +26,10 @@ const GIT_DIRECTORY_COMPONENT: &str =
     "repository relative path must not descend into the git metadata directory";
 const RELATIVE_LOCAL_PATH: &str = "local path must be absolute";
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RepoRelativePath(String);
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, AsExpression, FromSqlRow)]
-#[diesel(sql_type = diesel::sql_types::Text)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LocalDirectoryPath(String);
 
 impl RepoRelativePath {

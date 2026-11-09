@@ -2,8 +2,6 @@ use agents::{
     AccountLease, AccountLeaseGuard, AccountPool, AccountPoolClock, CoolingUntil,
     MAX_POOL_BACKOFF_MS, MIN_POOL_BACKOFF_MS, ModelAccount, PoolAdmission, PoolPackage,
 };
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use shared_errors::{AgentRunError, Error, InvalidRequestSite, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -15,7 +13,8 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
-    AccountRegistryMutation, MAX_POOL_CAPACITY_SAMPLE_LIMIT, SqlStore, open_app_sql_store,
+    AccountRegistryMutation, BusFixture, MAX_POOL_CAPACITY_SAMPLE_LIMIT, SqlStore, StoredAgentRun,
+    open_app_sql_store,
 };
 
 const FIRST_ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
@@ -36,21 +35,10 @@ const ACQUIRED_SAMPLE_COUNT: i64 = 1;
 const LIMITED_SAMPLE_COUNT: i64 = 2;
 const REFRESHED_SAMPLE_COUNT: i64 = 3;
 
-#[derive(QueryableByName)]
-struct SampleCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
 fn sample_count(directory: &std::path::Path) -> i64 {
-    let path = store::sql_database_path(directory);
-    let mut connection = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("database connection");
-    let row: SampleCount =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
-            .get_result(&mut connection)
-            .expect("sample count");
-    row.count
+    let samples =
+        BusFixture::open(directory).expect("fixture").capacity_samples().expect("capacity samples");
+    i64::try_from(samples.len()).expect("sample count")
 }
 
 struct FakeClock(AtomicI64);
@@ -226,19 +214,25 @@ fn configured_pool_history_retention_survives_restart() {
         pool.release(&held).expect("release");
     }
     assert_eq!(sample_count(directory.path()), i64::from(SAMPLE_LIMIT));
-    let mut connection = diesel::SqliteConnection::establish(
-        store::sql_database_path(directory.path()).to_str().expect("database path"),
-    )
-    .expect("connection");
+    let fixture = BusFixture::open(directory.path()).expect("fixture");
     for (index, run) in [FIRST_RUN_ID, SECOND_RUN_ID].into_iter().enumerate() {
-        diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', ?, ?)")
-            .bind::<diesel::sql_types::Text, _>(AgentRunId::from_bytes([run; RUN_ID_BYTES]).to_hex())
-            .bind::<BigInt, _>(NOW_MS + index as i64)
-            .bind::<BigInt, _>(NOW_MS + index as i64)
-            .execute(&mut connection)
+        let timestamp = NOW_MS + index as i64;
+        let run_id = AgentRunId::from_bytes([run; RUN_ID_BYTES]).to_hex();
+        fixture
+            .put_run(&StoredAgentRun {
+                repository_id: "repository".to_owned(),
+                state: "completed".to_owned(),
+                required_isolation: "direct_process".to_owned(),
+                disposition: "none".to_owned(),
+                lease_id: None,
+                lease_fence: None,
+                owner_instance_id: None,
+                created_at_ms: timestamp,
+                updated_at_ms: timestamp,
+                ..StoredAgentRun::running(&run_id, "owner", 0, None)
+            })
             .expect("terminal run");
     }
-    drop(connection);
     let runtime =
         tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     let outcome = runtime

@@ -140,7 +140,6 @@ dependencies = [
  "agents",
  "base64 0.22.1",
  "block2 0.6.2",
- "diesel",
  "dispatch2",
  "getrandom 0.3.4",
  "git-engine",
@@ -1874,7 +1873,6 @@ version = "0.1.0"
 dependencies = [
  "agents",
  "daemon-binding",
- "diesel",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -2117,17 +2115,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "diesel_migrations"
-version = "2.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28d0f4a98124ba6d4ca75da535f65984badec16a003b6e2f94a01e31a79490b8"
-dependencies = [
- "diesel",
- "migrations_internals",
- "migrations_macros",
 ]
 
 [[package]]
@@ -3279,7 +3266,6 @@ dependencies = [
  "clap",
  "daemon-binding",
  "dependency-insights",
- "diesel",
  "flate2",
  "getrandom 0.3.4",
  "git-engine",
@@ -3324,7 +3310,6 @@ dependencies = [
  "providers-remote",
  "reqwest",
  "review-analysis",
- "rusqlite",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3348,7 +3333,6 @@ dependencies = [
  "agents",
  "clap",
  "daemon-binding",
- "diesel",
  "futures-util",
  "getrandom 0.3.4",
  "git-engine",
@@ -5657,27 +5641,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "migrations_internals"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36c791ecdf977c99f45f23280405d7723727470f6689a5e6dbf513ac547ae10d"
-dependencies = [
- "serde",
- "toml 0.9.12+spec-1.1.0",
-]
-
-[[package]]
-name = "migrations_macros"
-version = "2.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36fc5ac76be324cfd2d3f2cf0fdf5d5d3c4f14ed8aaebadb09e304ba42282703"
-dependencies = [
- "migrations_internals",
- "proc-macro2",
- "quote",
-]
-
-[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5862,7 +5825,6 @@ dependencies = [
  "block2 0.6.2",
  "cairo-rs",
  "dependency-insights",
- "diesel",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -9299,8 +9261,6 @@ name = "store"
 version = "0.1.0"
 dependencies = [
  "bincode",
- "diesel",
- "diesel_migrations",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
@@ -9309,7 +9269,6 @@ dependencies = [
  "postcard",
  "proc-macro2",
  "redb",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -12417,7 +12376,6 @@ dependencies = [
  "agents",
  "base64 0.22.1",
  "dependency-insights",
- "diesel",
  "flate2",
  "futures-util",
  "getrandom 0.3.4",

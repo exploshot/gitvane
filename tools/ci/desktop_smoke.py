@@ -10,7 +10,7 @@ import tempfile
 import time
 from pathlib import Path
 
-STATE_FILE_NAME = 'state.sqlite3'
+STATE_FILE_NAME = 'durable.engine.redb'
 LOG_TAIL_BYTES = 4000
 POLL_SECONDS = 0.25
 TERMINATE_SECONDS = 15

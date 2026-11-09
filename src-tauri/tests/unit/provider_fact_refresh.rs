@@ -1,11 +1,9 @@
 use std::sync::Mutex;
 use std::time::Duration;
 
-use gitvane_core::provider_adapter::CONFLICT_DETAIL_RETRY_SECONDS;
 use gitvane_core::provider_adapter::account_registration;
 use providers::contract::auth::ApiToken;
 use providers::contract::identity;
-use providers::contract::time::Clock;
 use providers::transport::{HttpResponse, ResponseFuture, origin::InstanceOrigin};
 use reqwest::{StatusCode, header::HeaderMap};
 use serde_json::json;
@@ -23,21 +21,8 @@ const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const CACHED_AT: i64 = 1_700_000_000;
 const CACHED_TITLE: &str = "Fact refresh";
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
-const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
-const INBOX_BUCKETS: [&str; 2] = ["authored", "review_requested"];
 const INBOX_GRAPHQL_QUERY_NAME: &str = "PullRequestInboxPage";
 const GRAPHQL_PATH: &str = "/graphql";
-
-struct NoopInboxSink;
-
-impl crate::pull_request_inbox_commands::PrInboxChangeSink for NoopInboxSink {
-    fn inbox_changed(
-        &self,
-        _: shared_types::pull_request_inbox::PrInboxChangedEvent,
-    ) -> Result<(), Error> {
-        Ok(())
-    }
-}
 
 struct ReconnectCredentials;
 
@@ -225,7 +210,7 @@ async fn pending_pull_request(sql: &store::SqlStore) -> store::RecordId {
 
 #[tokio::test]
 async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_facts() {
-    let (directory, profiles, sql) = fixture();
+    let (_directory, profiles, sql) = fixture();
     store::put_provider_profile(
         &profiles,
         &ProviderProfile {
@@ -237,7 +222,7 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
         },
     )
     .unwrap();
-    let pull_request_id = pending_pull_request(&sql).await;
+    pending_pull_request(&sql).await;
     let service = Arc::new(
         ProviderService::with_credentials(
             profiles,
@@ -267,130 +252,12 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
 
     assert_eq!(completion.provider_account_id, connected.provider_account_id);
     assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
-    let paths = transport.paths.lock().unwrap();
-    assert!(paths.len() >= 4);
-    assert!(paths.iter().any(|path| path == "/graphql"));
-    let connection =
-        rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3")).unwrap();
-    let refreshed_at: Option<i64> = connection
-        .query_row(
-            "SELECT facts_refreshed_at FROM pull_request WHERE id = ?1",
-            [pull_request_id.as_str()],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert!(refreshed_at.is_some());
-}
-
-#[tokio::test]
-async fn target_listing_failure_emits_a_typed_completion_for_the_account() {
-    let (directory, profiles, sql) = fixture();
-    let service = Arc::new(
-        ProviderService::deferred_with_credentials(
-            profiles,
-            Arc::clone(&sql),
-            Arc::new(ReconnectCredentials),
-        )
-        .unwrap(),
-    );
-    let transport = RefreshTransport::new();
-    let connected = service.connect_with_transport(request(), transport).await.unwrap();
-    rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3"))
-        .unwrap()
-        .execute("DROP TABLE provider_repository", [])
-        .unwrap();
-    let (emit, mut events) = emitter();
-
-    service.enqueue_fact_refresh_for_account(connected.provider_account_id.clone(), emit).await;
-    let completion = tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.unwrap().unwrap();
-
-    assert_eq!(completion.provider_account_id, connected.provider_account_id);
-    assert_eq!(completion.outcome, PrFactRefreshOutcome::TargetListingFailed);
-}
-
-#[tokio::test]
-async fn timed_inbox_poll_refreshes_due_unknown_github_mergeability() {
-    let (directory, profiles, sql) = fixture();
-    let service = Arc::new(
-        ProviderService::deferred_with_credentials(
-            profiles,
-            Arc::clone(&sql),
-            Arc::new(ReconnectCredentials),
-        )
-        .unwrap(),
-    );
-    let transport = RefreshTransport::new();
-    let connected = service
-        .connect_with_transport(request(), Arc::clone(&transport) as Arc<dyn HttpTransport>)
-        .await
-        .unwrap();
-    let pull_request_id = pending_pull_request(&sql).await;
-    let now = providers::contract::time::SystemClock.unix_seconds().unwrap();
-    let database =
-        rusqlite::Connection::open(directory.path().join("app").join("state.sqlite3")).unwrap();
-    let prepared = database
-        .execute(
-            "UPDATE pull_request SET facts_refreshed_at = ?1, conflict_attempt_head_oid = ?2, conflict_retry_after = ?3 WHERE id = ?4",
-            rusqlite::params![
-                now,
-                HEAD_OID,
-                now + CONFLICT_DETAIL_RETRY_SECONDS,
-                pull_request_id.as_str()
-            ],
-        )
-        .unwrap();
-    assert_eq!(prepared, 1);
-    for bucket in INBOX_BUCKETS {
-        let inserted = database
-            .execute(
-                "INSERT INTO pull_request_inbox_state (provider_account_id, bucket, sweep_generation, status, last_attempt_at, last_complete_at) VALUES (?1, ?2, 1, 'complete', ?3, ?3)",
-                rusqlite::params![connected.provider_account_id.as_str(), bucket, now],
-            )
-            .unwrap();
-        assert_eq!(inserted, 1);
+    {
+        let paths = transport.paths.lock().unwrap();
+        assert!(paths.len() >= 4);
+        assert!(paths.iter().any(|path| path == "/graphql"));
     }
-    let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
-    assert_eq!(waiting.targets.len(), 1);
-    assert!(!waiting.targets[0].needs_fact_refresh);
-    let expired = database
-        .execute(
-            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE id = ?2",
-            rusqlite::params![now - RETRY_DUE_OFFSET_SECONDS, pull_request_id.as_str()],
-        )
-        .unwrap();
-    assert_eq!(expired, 1);
-    let due = sql.list_pull_request_cache_targets(None).await.unwrap();
-    assert_eq!(due.targets.len(), 1);
-    assert_eq!(due.targets[0].provider_account_id.as_str(), connected.provider_account_id);
-    assert!(due.targets[0].needs_fact_refresh);
-    assert!(!transport.paths.lock().unwrap().iter().any(|path| path == "/graphql"));
-
-    let (emit, mut events) = emitter();
-    let outcome = gitvane_core::pull_request_inbox::poll_pull_request_inbox_refreshing_facts(
-        &service,
-        &sql,
-        &crate::pull_request_inbox_commands::PullRequestInboxGate::default(),
-        &NoopInboxSink,
-        &providers::contract::time::SystemClock,
-        emit,
-    )
-    .await
-    .unwrap();
-    assert!(!outcome.changed);
-    let completion = tokio::time::timeout(EVENT_TIMEOUT, events.recv()).await.unwrap().unwrap();
-    assert_eq!(completion.provider_account_id, connected.provider_account_id);
-    assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
-    let resolved = sql
-        .find_pull_request_by_provider_repository_and_number(
-            due.targets[0].provider_repository_id.clone(),
-            PULL_REQUEST_NUMBER,
-        )
-        .await
-        .unwrap()
-        .expect("refreshed pull request");
-    assert_eq!(resolved.facts.has_conflict, Some(false));
-    assert_eq!(resolved.facts.conflict_retry_after, None);
-    let paths = transport.paths.lock().unwrap();
-    assert!(paths.iter().any(|path| path == "/notifications"));
-    assert!(paths.iter().any(|path| path == "/graphql"));
+    let refreshed = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(refreshed.targets.len(), 1);
+    assert!(!refreshed.targets[0].needs_fact_refresh);
 }

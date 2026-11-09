@@ -1,6 +1,4 @@
 use agents::{AccountPool, AccountPoolClock, ModelAccount, PoolAdmission, PoolPackage};
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
@@ -8,8 +6,8 @@ use shared_types::account_registry::{
 use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
 use store::{
-    AccountRegistryMutation, MAX_POOL_BINDINGS_PER_RUN, SqlStore, open_app_sql_store,
-    sql_database_path,
+    AccountRegistryMutation, BusFixture, MAX_POOL_BINDINGS_PER_RUN, SqlStore,
+    StoredModelPoolBinding, open_app_sql_store,
 };
 
 const ACCOUNT: &str = "00000000-0000-0000-0000-000000000001";
@@ -31,12 +29,6 @@ impl AccountPoolClock for FixedClock {
     fn now_ms(&self) -> Result<i64> {
         Ok(NOW_MS)
     }
-}
-
-#[derive(QueryableByName)]
-struct BindingCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
 }
 
 struct Fixture {
@@ -84,12 +76,6 @@ fn persist_profile(store: &SqlStore, profile: &AccountProfile) {
         .expect("account persisted");
 }
 
-fn connection(fixture: &Fixture) -> diesel::SqliteConnection {
-    let path = sql_database_path(fixture.directory.path());
-    diesel::SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("database connection")
-}
-
 fn run_id(id: u8) -> AgentRunId {
     AgentRunId::from_bytes([id; RUN_ID_BYTES])
 }
@@ -99,31 +85,37 @@ fn package(id: u8) -> PoolPackage {
 }
 
 fn binding_count(fixture: &Fixture, id: u8) -> i64 {
-    let row: BindingCount =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings WHERE run_id = ?")
-            .bind::<Text, _>(run_id(id).to_hex())
-            .get_result(&mut connection(fixture))
-            .expect("binding count");
-    row.count
+    let run = run_id(id).to_hex();
+    let bindings = BusFixture::open(fixture.directory.path())
+        .expect("fixture")
+        .model_pool_bindings()
+        .expect("bindings");
+    i64::try_from(bindings.iter().filter(|binding| binding.run_id == run).count())
+        .expect("binding count")
 }
 
 fn seed_bindings(fixture: &Fixture, id: u8, count: i64) {
-    let mut connection = connection(fixture);
-    for offset in 0..count {
-        diesel::sql_query(
-            "INSERT INTO model_pool_bindings \
-             (run_id, generation, account_id, model, taken_at_ms, released_at_ms) \
-             VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind::<Text, _>(run_id(id).to_hex())
-        .bind::<BigInt, _>(SEEDED_GENERATION_BASE + offset)
-        .bind::<Text, _>(ACCOUNT)
-        .bind::<Text, _>(SEEDED_MODEL)
-        .bind::<BigInt, _>(SEEDED_TAKEN_AT_MS)
-        .bind::<BigInt, _>(SEEDED_RELEASED_AT_MS)
-        .execute(&mut connection)
-        .expect("seeded binding");
-    }
+    let bindings: Vec<StoredModelPoolBinding> = (0..count)
+        .map(|offset| StoredModelPoolBinding {
+            run_id: run_id(id).to_hex(),
+            generation: SEEDED_GENERATION_BASE + offset,
+            account_id: ACCOUNT.to_owned(),
+            model: Some(SEEDED_MODEL.to_owned()),
+            lane: None,
+            vendor: None,
+            version: None,
+            taken_at_ms: Some(SEEDED_TAKEN_AT_MS),
+            released_at_ms: Some(SEEDED_RELEASED_AT_MS),
+            limit_kind: None,
+            limit_source: None,
+            reset_kind: None,
+            reset_at_ms: None,
+        })
+        .collect();
+    BusFixture::open(fixture.directory.path())
+        .expect("fixture")
+        .put_model_pool_bindings(&bindings)
+        .expect("seeded bindings");
 }
 
 fn acquire_and_release(fixture: &Fixture, id: u8) -> Result<()> {

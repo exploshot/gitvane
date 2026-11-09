@@ -201,7 +201,7 @@ pub fn put_tracker_connection(store: &SqlStore, connection: &TrackerConnection) 
     let base_url = canonical.base_url.clone();
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, &connection_id)?;
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&base_url, &bytes, &connection_id))?, move || {
         durable.commit_optimistic(|snapshot| {
             let existing = stored_connection(snapshot, &connection_id)?;
             let count = connection_count(snapshot)?;
@@ -235,7 +235,7 @@ pub fn remove_tracker_connection(store: &SqlStore, id: &str) -> Result<()> {
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, id)?;
     let id = id.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&id)?, move |_| {
+    store.write_blocking(payload_bytes_of(&id)?, move || {
         durable.commit_optimistic(|snapshot| {
             connection_count(snapshot)?;
             stored_connection(snapshot, &id)?.ok_or_else(|| invalid(CONNECTION_MISSING))?;
@@ -337,7 +337,7 @@ pub fn put_repository_tracker_binding(
     let _preview_update =
         crate::tracker_preview_version::begin_data_update(store, &record.binding.connection_id)?;
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&bytes, &key))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&bytes, &key))?, move || {
         durable.commit_optimistic(|snapshot| {
             connection_count(snapshot)?;
             stored_connection(snapshot, &record.binding.connection_id)?
@@ -389,7 +389,7 @@ pub fn remove_repository_tracker_binding(
     let record_key = binding_record_key(repository.identity.as_str(), connection_id);
     let _preview_update = crate::tracker_preview_version::begin_data_update(store, connection_id)?;
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&key)?, move |_| {
+    store.write_blocking(payload_bytes_of(&key)?, move || {
         if !durable.delete_if_present(&TRACKER_BINDINGS, &record_key)? {
             return Err(invalid(INVALID_BINDING));
         }

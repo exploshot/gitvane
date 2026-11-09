@@ -5,7 +5,7 @@ use crate::sql::limits::WORKTREE_LIST_LIMIT;
 use crate::sql::records::WorktreeRecord;
 use crate::sql::repositories::engine_limits::within_limit;
 use crate::sql::repositories::repository;
-use crate::sql::tables::{REPOSITORY_TABLE, WORKTREE_TABLE};
+use crate::sql::subjects::{REPOSITORY_TABLE, WORKTREE_TABLE};
 use crate::sql::types::RecordId;
 
 const LIST_OPERATION: &str = "worktree_list";

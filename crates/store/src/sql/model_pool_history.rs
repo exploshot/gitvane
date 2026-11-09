@@ -349,6 +349,6 @@ impl SqlStore {
     ) -> Result<ModelPoolObservability> {
         let window_start_ms = window_start_from(now_ms)?;
         let durable = self.durable_handle();
-        self.read(move |_| read_observability(&durable.snapshot()?, run_id, window_start_ms)).await
+        self.read(move || read_observability(&durable.snapshot()?, run_id, window_start_ms)).await
     }
 }

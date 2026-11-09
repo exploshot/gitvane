@@ -38,11 +38,11 @@ objc2-virtualization = { workspace = true }
 
 [dev-dependencies]
 agents = { path = ".", features = ["test-support"] }
-diesel = { workspace = true }
 git2 = { workspace = true }
 gitvane-core = { workspace = true }
 providers = { workspace = true }
 reqwest = { workspace = true }
+store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
 

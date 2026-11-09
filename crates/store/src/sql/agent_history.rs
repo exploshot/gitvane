@@ -683,7 +683,7 @@ impl SqlStore {
         F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
     {
         let durable = self.durable_handle();
-        self.read(move |_| work(&durable.snapshot()?)).await
+        self.read(move || work(&durable.snapshot()?)).await
     }
 
     pub async fn agent_artifact_run_id(&self, artifact_id: String) -> Result<AgentRunId> {
@@ -753,7 +753,7 @@ impl SqlStore {
                 let durable = self.durable_handle();
                 self.maintenance(payload_bytes_of(&name)?, {
                     let id = name;
-                    move |_| {
+                    move || {
                         Ok(durable.snapshot()?.get(&AGENT_ARTIFACTS, &artifact_key(&id))?.is_some())
                     }
                 })
@@ -825,7 +825,7 @@ impl SqlStore {
                 &seen_at_ms,
                 &step,
             ))?,
-            move |_| {
+            move || {
                 commit_staged(&durable, |snapshot, writes| {
                     let current = get_record(snapshot, run_id)?;
                     if current.run.revision != revision {
@@ -905,7 +905,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&elapsed_ms, &host, &observed_at_ms, &run_id, &status))?,
-            move |_| {
+            move || {
                 commit_staged(&durable, |snapshot, writes| {
                     if get_record(snapshot, run_id)?.run.state != RunState::Running {
                         return Err(invalid());
@@ -1089,7 +1089,7 @@ impl SqlStore {
         let result = self
             .write(
                 payload_bytes_of(&(&failure_artifact, &rows, &run_id, &transition))?,
-                move |_| {
+                move || {
                     commit_staged(&durable, |snapshot, writes| {
                         match &transition {
                             Some((revision, next, step)) => {
@@ -1254,7 +1254,7 @@ impl SqlStore {
         let root = artifact_root(app_data_dir)?;
         let durable = self.durable_handle();
         let RetentionApplied { removed, paths, has_more } = self
-            .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move |_| {
+            .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move || {
                 commit_staged(&durable, |snapshot, writes| {
                     stage_retention(snapshot, writes, policy, now_ms, batch_limit)
                 })

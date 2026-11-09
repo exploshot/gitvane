@@ -9,17 +9,12 @@ mod merge_recovery;
 mod profile_writers;
 use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
-use diesel::connection::SimpleConnection;
-use diesel::prelude::*;
 use futures_util::{SinkExt, StreamExt};
 use gitvane_cli::{
     Cli, commands,
     reply::{Failure, Reply},
 };
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, TransportLimits};
-use shared_types::account_registry::{
-    AccountCredentialReference, AccountId, AccountProfile, AccountToolKind,
-};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
     IsolationClass, RunKind, RunState,
@@ -30,10 +25,8 @@ use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, REMOTE_PROTOCOL_VERSION, RpcResponse,
 };
 use shared_types::repository_settings::RepositorySettingsOperation;
-use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Read};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt, symlink};
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -69,12 +62,6 @@ const TASK_INPUT: &str = "Wait for cancellation";
 const LIFECYCLE_DEADLINE: Duration = Duration::from_secs(60);
 const APP_DATA_DIRECTORY_ENVIRONMENT: &str = "GITVANE_DATA_DIR";
 const EMPTY_APP_DATA_ERROR: &str = "GITVANE_DATA_DIR must not be empty";
-const BUSY_ACCOUNT_ID: &str = "0f7a1c2d-3b4e-4f5a-8b9c-0d1e2f3a4b5c";
-const BUSY_ACCOUNT_TIMESTAMP: i64 = 1_757_000_000;
-const BUSY_ACCOUNT_CONCURRENCY: usize = 1;
-const MIGRATION_LOCK_SUFFIX: &str = "-migration.lock";
-const MIGRATION_APP_DATA_DIRECTORY_MODE: u32 = 0o700;
-const MIGRATION_LOCK_FILE_MODE: u32 = 0o600;
 const FIXTURE_AUTHOR_NAME: &str = "Fixture";
 const FIXTURE_AUTHOR_EMAIL: &str = "fixture@example.test";
 const DEFAULT_CODEX_CLI: &[u8] = b"#!/bin/sh\n: > \"$HOME/uncontrolled-cli-started\"\nexit 0\n";
@@ -420,150 +407,6 @@ async fn wait_for_run_host(root: &Path) {
     })
     .await
     .expect("run host ready timeout");
-}
-
-#[tokio::test]
-async fn busy_store_recovers_daemon_run_host_through_remote_requests() {
-    let root = setup();
-    let data = root.path().join("app-data");
-    let initial_store = store::open_app_sql_store(&data).expect("initial sql store");
-    let (registry, revision) =
-        initial_store.load_configured_account_registry_revision().expect("empty account registry");
-    assert!(registry.accounts().is_empty());
-    let account = AccountProfile {
-        id: AccountId::try_from(BUSY_ACCOUNT_ID.to_owned()).expect("account id"),
-        tool: AccountToolKind::Codex,
-        label: "Busy store fixture".to_owned(),
-        credential: AccountCredentialReference::SubscriptionProfile,
-        enabled: true,
-        concurrency_cap: BUSY_ACCOUNT_CONCURRENCY,
-        created_at_unix_seconds: BUSY_ACCOUNT_TIMESTAMP,
-        updated_at_unix_seconds: BUSY_ACCOUNT_TIMESTAMP,
-    };
-    let (registry, _) = initial_store
-        .mutate_configured_account_registry(revision, store::AccountRegistryMutation::Add(account))
-        .expect("configured account");
-    assert_eq!(registry.accounts().len(), 1);
-    initial_store.close().await.expect("close initial sql store");
-    drop(initial_store);
-    let path = store::sql_database_path(&data);
-    let mut writer = diesel::SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("writer connection");
-    writer.batch_execute("BEGIN IMMEDIATE").expect("writer lock");
-    let mut daemon = Running(
-        daemon_command(root.path(), None)
-            .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-            .spawn()
-            .expect("daemon process"),
-    );
-    let stdout = daemon.0.stdout.take().expect("daemon stdout");
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).expect("ready line");
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready)
-            .await
-            .expect("ready timeout")
-            .expect("ready task")
-            .trim(),
-        "GitVane daemon ready"
-    );
-    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
-        loop {
-            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
-            if reply["code"] == "agent_run_host_busy" {
-                assert_eq!(reply["status"], "failure", "{reply}");
-                break;
-            }
-            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .expect("typed busy state timeout");
-    writer.batch_execute("COMMIT").expect("writer release");
-    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
-        loop {
-            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
-            if reply["status"] == "success" {
-                break;
-            }
-            assert_eq!(reply["code"], "agent_run_host_busy", "{reply}");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .expect("run host recovery timeout");
-}
-
-#[tokio::test]
-async fn migration_lock_busy_recovers_daemon_run_host_through_remote_requests() {
-    let root = setup();
-    let data = root.path().join("app-data");
-    std::fs::create_dir(&data).expect("app data directory");
-    std::fs::set_permissions(
-        &data,
-        std::fs::Permissions::from_mode(MIGRATION_APP_DATA_DIRECTORY_MODE),
-    )
-    .expect("private app data directory");
-    let path = store::sql_database_path(&data);
-    let lock_path = store::sidecar_path(&path, MIGRATION_LOCK_SUFFIX);
-    let lock = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(MIGRATION_LOCK_FILE_MODE)
-        .open(&lock_path)
-        .expect("migration lock file");
-    assert_eq!(unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }, 0);
-    let mut daemon = Running(
-        daemon_command(root.path(), None)
-            .env(APP_DATA_DIRECTORY_ENVIRONMENT, &data)
-            .spawn()
-            .expect("daemon process"),
-    );
-    let stdout = daemon.0.stdout.take().expect("daemon stdout");
-    let ready = tokio::task::spawn_blocking(move || {
-        let mut line = String::new();
-        BufReader::new(stdout).read_line(&mut line).expect("ready line");
-        line
-    });
-    assert_eq!(
-        tokio::time::timeout(DEADLINE, ready)
-            .await
-            .expect("ready timeout")
-            .expect("ready task")
-            .trim(),
-        "GitVane daemon ready"
-    );
-    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
-        loop {
-            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
-            if reply["code"] == "agent_run_host_busy" {
-                assert_eq!(reply["status"], "failure", "{reply}");
-                break;
-            }
-            assert_eq!(reply["code"], "agent_run_host_starting", "{reply}");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .expect("migration lock busy state timeout");
-    drop(lock);
-    tokio::time::timeout(LIFECYCLE_DEADLINE, async {
-        loop {
-            let reply = gv_remote(root.path(), &["agent", "run", "list"]).await;
-            if reply["status"] == "success" {
-                break;
-            }
-            assert_eq!(reply["code"], "agent_run_host_busy", "{reply}");
-            tokio::time::sleep(POLL).await;
-        }
-    })
-    .await
-    .expect("migration lock run host recovery timeout");
 }
 
 async fn gv_run(root: &Path, command: &[&str]) -> AgentRun {

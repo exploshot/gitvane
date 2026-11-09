@@ -1,8 +1,5 @@
 use crate::common;
 
-use diesel::deserialize::QueryableByName;
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -41,8 +38,8 @@ const MODEL_ACCOUNT_ID: &str = "00000000-0000-0000-0000-000000001541";
 const REVIEW_MODEL_ID: &str = "gpt-4.1-mini";
 const GUEST_PROGRAM: &str = "codex";
 const RESOURCE_DIR_ENV: &str = "GITVANE_RESOURCE_DIR";
-const EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 0;
-const EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS: i64 = 1;
+const EXPECTED_UNAVAILABLE_SANDBOX_REVIEW_RUNS: usize = 0;
+const EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS: usize = 1;
 const CHECK_TIMEOUT_SECONDS: u64 = 5;
 const CHECK_SESSION_ID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const CHECK_EXIT_SEQUENCE: u64 = 1;
@@ -54,12 +51,6 @@ const REVIEW_HUMAN_REPORT_LIMIT_BYTES: usize = 32_768;
 const DEPENDENCY_HUMAN_REPORT_LIMIT_BYTES: usize = 160 * 256;
 const HUMAN_REPORT_TRUNCATION_NOTICE: &str =
     "[report truncated; use --json to inspect the structured result]";
-
-#[derive(QueryableByName)]
-struct RunCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
 
 struct FakeReviewer;
 
@@ -1244,15 +1235,9 @@ async fn local_review_agent_without_guest_follows_host_isolation_availability() 
     let refused: Value = serde_json::from_slice(&output.stdout).expect("review refusal JSON");
     assert_eq!(refused["result"]["data"]["kind"], "unavailable", "{refused}");
     assert_eq!(refused["result"]["data"]["data"], "runtimeUnavailable", "{refused}");
-    let database = store::sql_database_path(&data);
-    let mut connection =
-        diesel::SqliteConnection::establish(database.to_str().expect("database path"))
-            .expect("shared store");
-    let runs: RunCount = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
-        .get_result(&mut connection)
-        .expect("review runs");
+    let runs = store::BusFixture::open(&data).expect("shared store").runs().expect("review runs");
     assert_eq!(
-        runs.count,
+        runs.len(),
         if sandbox_available {
             EXPECTED_AVAILABLE_SANDBOX_REVIEW_RUNS
         } else {

@@ -90,7 +90,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
         })?;
 
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&canonical, &key))?, move || {
         durable.commit_optimistic(|snapshot| {
             let rows = read_view_state_rows(snapshot)?;
             let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
@@ -111,7 +111,7 @@ pub fn patch_worktree_view_state(store: &SqlStore, patch: &WorktreeViewPatch) ->
         })?;
     let changes = patch.changes.clone();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&canonical_path, &changes, &key))?, move || {
         durable.commit_optimistic(|snapshot| {
             let rows = read_view_state_rows(snapshot)?;
             let stamp = next_persisted_nanos(rows.iter().map(|row| row.payload.as_slice()))?;
@@ -256,7 +256,7 @@ pub fn get_worktree_view_state(
     let requested_path = std::fs::canonicalize(worktree_path)
         .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move |_| {
+    store.write_blocking(payload_bytes_of(&(&key, &requested_path))?, move || {
         durable.commit_optimistic(|snapshot| {
             let decoded = read_view_state_row(snapshot, &key)?.map(|bytes| {
                 let state =
@@ -302,7 +302,7 @@ pub fn get_worktree_view_state(
 
 pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&())?, move |_| {
+    store.write_blocking(payload_bytes_of(&())?, move || {
         durable.commit_optimistic(|snapshot| {
             let mut writes = WriteSet::new();
             let mut states = Vec::new();

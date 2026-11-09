@@ -9,7 +9,7 @@ use crate::engine::{AGENT_RUN_PROVENANCE, AGENT_RUNS, AGENT_TOOL_CALLS, RecordKe
 use crate::error::store_failure;
 use crate::sql::agent_runs::run_key;
 use crate::sql::error::list_limit_exceeded;
-use crate::sql::tables::{AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE};
+use crate::sql::subjects::{AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const APPEND_OPERATION: &str = "agent_tool_call_append";

@@ -160,7 +160,6 @@ pub use preview::{
 };
 #[cfg(feature = "test-support")]
 pub use sql::OverBudgetJob;
-pub use sql::READER_SLOT_POISONED;
 pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
@@ -176,8 +175,6 @@ pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
-#[cfg(all(unix, feature = "test-fixtures"))]
-pub use sql::with_migration_lock_for_test;
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
     ModelPoolBindingLane, PoolTransitionContext,
@@ -186,10 +183,8 @@ pub use sql::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
     validate_pool_history_retention,
 };
-#[cfg(all(unix, feature = "test-fixtures"))]
-pub use sql::{HeldWriterLock, hold_writer_lock_for_test};
+pub use sql::{GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX};
 pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
-pub use sql::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};
 mod view_state;
 
 pub use authorized_repository::{
@@ -292,15 +287,13 @@ pub use sql::network_mount::{
     is_local_linux_filesystem, is_local_macos_filesystem, require_local_linux_filesystem,
     require_local_macos_filesystem,
 };
-pub use sql::schema as sql_schema;
 #[cfg(feature = "test-fixtures")]
 pub use sql::take_review_analysis_page_decode_count;
 pub use sql::{
-    APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION,
-    BUSY_TIMEOUT_MILLISECONDS, CONNECTION_CLOSED, CREDENTIAL_REFERENCE_MAX_BYTES,
-    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY,
-    CommitOid, CredentialReference, DATABASE_REPLACED, DEFAULT_PRESET_COUNT,
-    DIESEL_MIGRATION_TABLE, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
+    APPLY_INBOX_PAGE_OPERATION, AnchorState, BEGIN_INBOX_SWEEP_OPERATION, CONNECTION_CLOSED,
+    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
+    CREDENTIAL_REFERENCE_SCHEME, CURRENT_ACCOUNT_IDENTITY, CommitOid, CredentialReference,
+    DEFAULT_PRESET_COUNT, DRAFT_COMMENT_LIST_LIMIT, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
     DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
     FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
     LIST_INBOX_OPERATION, LONG_OID_LENGTH, LocalDirectoryPath, LocalPullRequestProjectionRecord,
@@ -309,21 +302,19 @@ pub use sql::{
     MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
     MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
-    MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIGRATIONS, MIN_LINE_NUMBER,
+    MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIN_LINE_NUMBER,
     PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
     PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX, PRESET_LOGIN_ABSENT,
     PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
     PRESET_STACKED_ON_MY_BRANCHES_SLOT, PROVIDER_ACCOUNT_LIST_LIMIT,
-    PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
-    PROVIDER_ACCOUNT_TEAM_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_INBOX_ENTRY_TABLE, PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_LIST_LIMIT,
-    PULL_REQUEST_REVIEWER_LIST_LIMIT, PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
-    PULL_REQUEST_TABLE, PresetSeedOutcome, ProviderAccountRecord, ProviderAccountRegistration,
-    ProviderAccountTeamRefresh, ProviderHost, ProviderRepositoryHistoryRecord,
-    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestCacheCursor,
-    PullRequestCacheRegistration, PullRequestCacheSnapshot, PullRequestCacheTarget,
-    PullRequestCacheTargetCursor, PullRequestCacheTargets, PullRequestFacts,
-    PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
+    PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT,
+    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEWER_LIST_LIMIT,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, PresetSeedOutcome, ProviderAccountRecord,
+    ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
+    ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestCacheCursor, PullRequestCacheRegistration, PullRequestCacheSnapshot,
+    PullRequestCacheTarget, PullRequestCacheTargetCursor, PullRequestCacheTargets,
+    PullRequestFacts, PullRequestInboxBucket, PullRequestInboxListing, PullRequestInboxObservation,
     PullRequestInboxPageOutcome, PullRequestInboxPollClaim, PullRequestInboxRow,
     PullRequestInboxState, PullRequestInboxStatus, PullRequestInboxSweep,
     PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome, PullRequestObservation,
@@ -338,17 +329,16 @@ pub use sql::{
     ReviewDraftVerdict, ReviewPublicationBaseline, ReviewPublicationSelector,
     ReviewSubmissionGuard, ReviewerReplacement, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
     SAVED_PR_VIEW_LIST_LIMIT, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHM_SIDECAR_SUFFIX, SHORT_OID_LENGTH, SQL_DATABASE_FILE_NAME,
-    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY,
-    SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, SQLITE_INTERNAL_TABLE_PATTERN,
+    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHORT_OID_LENGTH, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT,
+    SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT,
     SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad, SavedPrViewMatchCount,
     SavedPrViewMatches, SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore,
     StoredDeployment, StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE,
     UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
-    UNSUPPORTED_PREDICATE_MESSAGE, UnsupportedPredicate, WAL_AUTOCHECKPOINT_PAGES,
-    WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE, WorktreePresence, WorktreeRecord,
-    contain_job_panic, count_draft_comments, count_pull_requests_matching_filter_for_accounts,
-    default_presets, delete_conditional_validator, delete_conditional_validators_for_scope,
+    UNSUPPORTED_PREDICATE_MESSAGE, UnsupportedPredicate, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
+    WorktreePresence, WorktreeRecord, contain_job_panic, count_draft_comments,
+    count_pull_requests_matching_filter_for_accounts, default_presets,
+    delete_conditional_validator, delete_conditional_validators_for_scope,
     find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
     find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
@@ -367,11 +357,10 @@ pub use sql::{
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_saved_pr_views,
     load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    next_conflict_retry_after, open_app_sql_store, open_cli_bus_sql_store, open_migrated,
-    open_peer_sql_store, parse_persisted_filter, preset_id, put_local_check_definition,
-    read_pull_request_cache, read_pull_request_cache_filtered, record_local_check_run,
-    remove_local_check_definition, sidecar_path, sql_database_path, try_open_cli_bus_sql_store,
-    try_open_peer_sql_store, unsupported_predicate, unsupported_predicate_error,
+    next_conflict_retry_after, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
+    parse_persisted_filter, preset_id, put_local_check_definition, read_pull_request_cache,
+    read_pull_request_cache_filtered, record_local_check_run, remove_local_check_definition,
+    sidecar_path, sql_database_path, unsupported_predicate, unsupported_predicate_error,
     upsert_conditional_validator, validate_body_field, validate_local_check_definition,
     validate_supported, validate_text_field,
 };
@@ -386,9 +375,9 @@ pub use sql::{
 };
 #[cfg(feature = "test-support")]
 pub use sql::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant,
+    StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor,
+    StoredBusThread, StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
     StoredPoolHistoryRetention,
 };
 pub use sql::{

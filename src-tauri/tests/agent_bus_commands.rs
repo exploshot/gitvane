@@ -1,6 +1,4 @@
 use agents::{LeaseService, SystemLeaseClock};
-use diesel::prelude::*;
-use diesel::sql_types::{Nullable, Text};
 use ngg::agent_bus_commands;
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{AgentBusRejection, Error};
@@ -9,7 +7,6 @@ use shared_types::agent_bus::{
     BusDeliveryId, BusMessageKind, BusPageRequest, BusPrincipalId, MailboxMode,
     SendBusMessageRequest,
 };
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use store::{
@@ -63,7 +60,7 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
     let run_id = AgentRunId::from_bytes([HELD_RUN_SEED; 16]);
     let principal = BusPrincipalId(run_id.to_hex());
     let seed = BusFixture::open(directory.path()).expect("bus fixture");
-    seed_engine_run(directory.path(), &seed, run_id, &repository_id, None);
+    seed_engine_run(&seed, run_id, &repository_id, None);
     seed.put_principal(&StoredBusPrincipal::agent_run(&run_id.to_hex(), None, SEEDED_AT_MS))
         .expect("principal population");
     seed.put_accepting_mailbox(&principal.0, SEEDED_AT_MS).expect("mailbox population");
@@ -159,7 +156,6 @@ async fn held_run_delivery_can_be_listed_and_released_after_accept() {
 }
 
 fn seed_engine_run(
-    app_data_dir: &Path,
     seed: &BusFixture,
     run_id: AgentRunId,
     repository_id: &str,
@@ -170,14 +166,6 @@ fn seed_engine_run(
         ..StoredAgentRun::running(&run_id.to_hex(), SEEDED_RUN_OWNER, SEEDED_RUN_FENCE, session)
     };
     seed.put_run(&run).expect("engine run population");
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(app_data_dir)).expect("bus SQL database");
-    diesel::sql_query("INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms, resume_session_id) VALUES (?, 'group', ?, 'localTask', 'task', 'running', 'microVm', 0, 0, 'active', 1, 1, ?)")
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(repository_id)
-        .bind::<Nullable<Text>, _>(session)
-        .execute(&mut connection)
-        .expect("SQL run population");
 }
 
 fn stored_message(id: &str, thread_id: &str, sender_id: &str, key: &str) -> StoredBusMessage {
@@ -275,8 +263,8 @@ async fn gui_cannot_change_unowned_or_retired_mailbox() {
     let run_id = AgentRunId::from_bytes([5; 16]);
     let other_run = AgentRunId::from_bytes([6; 16]);
     let seed = BusFixture::open(directory.path()).expect("bus fixture");
-    seed_engine_run(directory.path(), &seed, run_id, &repository_id, Some("session"));
-    seed_engine_run(directory.path(), &seed, other_run, &repository_id, None);
+    seed_engine_run(&seed, run_id, &repository_id, Some("session"));
+    seed_engine_run(&seed, other_run, &repository_id, None);
     let retired_session = StoredBusPrincipal {
         retired_at_ms: Some(RETIRED_AT_MS),
         ..StoredBusPrincipal::agent_session(
@@ -351,7 +339,6 @@ async fn gui_cannot_read_change_or_release_from_unadmitted_repository() {
     let principal_id = BusPrincipalId(run_id.to_hex());
     let seed = BusFixture::open(directory.path()).expect("bus fixture");
     seed_engine_run(
-        directory.path(),
         &seed,
         run_id,
         foreign_repository_id.to_str().expect("UTF-8 common directory"),

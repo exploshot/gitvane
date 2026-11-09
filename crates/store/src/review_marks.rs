@@ -222,7 +222,7 @@ impl SqlStore {
         validate_head(scope)?;
         let owned = scope.clone();
         let durable = self.durable_handle();
-        let owner_found = self.read(move |_| owner_matches(&durable.snapshot()?, &owned)).await?;
+        let owner_found = self.read(move || owner_matches(&durable.snapshot()?, &owned)).await?;
         if !owner_found {
             return Err(Error::Validation { reason: INVALID_SCOPE.to_owned() });
         }
@@ -233,7 +233,7 @@ impl SqlStore {
         validate_head(scope)?;
         let owned = scope.clone();
         let durable = self.durable_handle();
-        let current = self.read(move |_| current_comparison(&durable.snapshot()?, &owned)).await?;
+        let current = self.read(move || current_comparison(&durable.snapshot()?, &owned)).await?;
         match current {
             Some((head_oid, base_oid))
                 if head_oid == scope.head_oid && base_oid == scope.base_oid =>

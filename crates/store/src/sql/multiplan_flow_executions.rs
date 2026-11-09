@@ -273,7 +273,7 @@ impl SqlStore {
         pr_id: String,
     ) -> Result<Vec<FlowExecution>> {
         let durable = self.durable_handle();
-        self.read(move |_| multiplan_executions(&durable.snapshot()?, &multiplan_id, &pr_id)).await
+        self.read(move || multiplan_executions(&durable.snapshot()?, &multiplan_id, &pr_id)).await
     }
 
     pub async fn admit_multiplan_flow_execution(
@@ -286,7 +286,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&execution, &expected_multiplan_revision, &synchronize))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let mut writes = WriteSet::new();
                     if synchronize {
@@ -322,7 +322,7 @@ impl SqlStore {
         expected_multiplan_revision: i64,
     ) -> Result<FlowExecution> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution, &expected_multiplan_revision))?, move |_| {
+        self.write(payload_bytes_of(&(&execution, &expected_multiplan_revision))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let mut writes = WriteSet::new();
                 let mut plan = PlanState::load(snapshot, &approval(&execution)?.multiplan_id)?;
@@ -348,7 +348,7 @@ impl SqlStore {
         status: MultiplanPrStatus,
     ) -> Result<FlowExecution> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution, &expected_revision, &status))?, move |_| {
+        self.write(payload_bytes_of(&(&execution, &expected_revision, &status))?, move || {
             durable.commit_optimistic(|snapshot| {
                 let mut writes = WriteSet::new();
                 stage_update_multiplan_execution(
@@ -374,7 +374,7 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&execution, &expected_multiplan_revision, &expected_revision))?,
-            move |_| {
+            move || {
                 durable.commit_optimistic(|snapshot| {
                     let mut writes = WriteSet::new();
                     stage_update_multiplan_execution(
@@ -398,7 +398,7 @@ impl SqlStore {
         status: MultiplanPrStatus,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution, &status))?, move |_| {
+        self.write(payload_bytes_of(&(&execution, &status))?, move || {
             durable.commit_optimistic(|snapshot| {
                 require_latest(snapshot, &execution)?;
                 let current = get_flow_execution(snapshot, &execution.id)?;
@@ -421,7 +421,7 @@ impl SqlStore {
         updated_at_ms: i64,
     ) -> Result<()> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&execution_id, &updated_at_ms))?, move |_| {
+        self.write(payload_bytes_of(&(&execution_id, &updated_at_ms))?, move || {
             set_latest_status(
                 &durable,
                 &execution_id,

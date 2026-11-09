@@ -1236,7 +1236,7 @@ impl SqlStore {
         F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
     {
         let durable = self.durable_handle();
-        self.read(move |_| work(&durable.snapshot()?)).await.map_err(typed_store_error)
+        self.read(move || work(&durable.snapshot()?)).await.map_err(typed_store_error)
     }
 
     pub(crate) async fn commit_runs<T, F>(&self, payload: PayloadBytes, mut stage: F) -> Result<T>
@@ -1245,7 +1245,7 @@ impl SqlStore {
         F: FnMut(&Snapshot, &mut WriteSet) -> Result<T> + Send + 'static,
     {
         let durable = self.durable_handle();
-        self.write(payload, move |_| {
+        self.write(payload, move || {
             durable.commit_optimistic(|snapshot| {
                 let mut writes = WriteSet::new();
                 let value = stage(snapshot, &mut writes)?;

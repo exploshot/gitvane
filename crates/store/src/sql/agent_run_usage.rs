@@ -5,7 +5,7 @@ use shared_types::repository_insights::AgentRunUsage;
 use crate::agent_records::StoredAgentRunUsage;
 use crate::engine::{AGENT_RUN_USAGE, AGENT_RUNS, RecordKey, RecordVersion};
 use crate::error::store_failure;
-use crate::sql::tables::AGENT_RUN_USAGE_TABLE;
+use crate::sql::subjects::AGENT_RUN_USAGE_TABLE;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const RECORD: &str = "record_agent_run_usage";

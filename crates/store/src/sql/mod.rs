@@ -62,6 +62,11 @@ pub(crate) mod writer_lock;
 #[path = "../../tests/unit/sql_error.rs"]
 mod sql_error_tests;
 
+#[cfg(feature = "test-support")]
+pub use bus::fixture::{
+    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
+    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+};
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,
     StoredBusAck, StoredBusClaim, StoredBusConversationReceipt, StoredBusConversationRow,

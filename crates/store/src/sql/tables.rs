@@ -12,15 +12,6 @@ pub const AGENT_RUN_STEPS_TABLE: &str = "agent_run_steps";
 pub const AGENT_RUN_PROVENANCE_TABLE: &str = "agent_run_provenance";
 pub const AGENT_TOOL_CALLS_TABLE: &str = "agent_tool_calls";
 pub const AGENT_RUN_UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
-pub const AGENT_RUN_INBOX_WAKES_TABLE: &str = "agent_run_inbox_wakes";
-pub const BUS_PRINCIPALS_TABLE: &str = "bus_principals";
-pub const BUS_MAILBOXES_TABLE: &str = "bus_mailboxes";
-pub const BUS_GRANTS_TABLE: &str = "bus_grants";
-pub const BUS_THREADS_TABLE: &str = "bus_threads";
-pub const BUS_MESSAGES_TABLE: &str = "bus_messages";
-pub const BUS_DELIVERIES_TABLE: &str = "bus_deliveries";
-pub const BUS_CLOCK_STATE_TABLE: &str = "bus_clock_state";
-pub const BUS_RETENTION_CURSOR_TABLE: &str = "bus_retention_cursor";
 pub const MICROVM_SESSIONS_TABLE: &str = "microvm_sessions";
 pub const AGENT_RUN_USER_LAYERS_TABLE: &str = "agent_run_user_layers";
 pub const MICROVM_RESIDUE_TABLE: &str = "microvm_residue";
@@ -96,7 +87,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 94] = [
+pub const SQL_TABLE_NAMES: [&str; 85] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -114,15 +105,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,
     AGENT_RUN_UNREAD_OUTPUT_TABLE,
-    AGENT_RUN_INBOX_WAKES_TABLE,
-    BUS_PRINCIPALS_TABLE,
-    BUS_MAILBOXES_TABLE,
-    BUS_GRANTS_TABLE,
-    BUS_THREADS_TABLE,
-    BUS_MESSAGES_TABLE,
-    BUS_DELIVERIES_TABLE,
-    BUS_CLOCK_STATE_TABLE,
-    BUS_RETENTION_CURSOR_TABLE,
     MICROVM_SESSIONS_TABLE,
     MICROVM_RESIDUE_TABLE,
     RECENT_REPOSITORY_TABLE,

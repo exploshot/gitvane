@@ -163,19 +163,21 @@ pub(crate) fn stage_delete_by_id(
     Ok(true)
 }
 
-fn relocated(
-    stored: StoredDraftComment,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    updated_at: i64,
-) -> StoredDraftComment {
+#[derive(Clone, Copy)]
+pub(crate) struct CommentPlacement<'a> {
+    pub(crate) line_start: i32,
+    pub(crate) line_end: i32,
+    pub(crate) anchor_head_oid: &'a CommitOid,
+    pub(crate) updated_at: i64,
+}
+
+fn relocated(stored: StoredDraftComment, placement: CommentPlacement<'_>) -> StoredDraftComment {
     StoredDraftComment {
         comment: DraftCommentRecord {
-            line_start,
-            line_end,
-            anchor_head_oid: anchor_head_oid.clone(),
-            updated_at,
+            line_start: placement.line_start,
+            line_end: placement.line_end,
+            anchor_head_oid: placement.anchor_head_oid.clone(),
+            updated_at: placement.updated_at,
             ..stored.comment
         },
         anchor_state: AnchorState::Fresh,
@@ -186,20 +188,13 @@ pub(crate) fn stage_relocate(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
     comment_id: &RecordId,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    updated_at: i64,
+    placement: CommentPlacement<'_>,
 ) -> Result<bool> {
     let Some(stored) = find_owned(snapshot, comment_id)? else {
         return Ok(false);
     };
     review_draft::ensure_content_mutable(snapshot, &stored.comment.review_draft_id)?;
-    stage_put(
-        writes,
-        &relocated(stored, line_start, line_end, anchor_head_oid, updated_at),
-        false,
-    )?;
+    stage_put(writes, &relocated(stored, placement), false)?;
     Ok(true)
 }
 
@@ -208,10 +203,7 @@ pub(crate) fn stage_relocate_if_current(
     writes: &mut WriteSet,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
-    line_start: i32,
-    line_end: i32,
-    anchor_head_oid: &CommitOid,
-    updated_at: i64,
+    placement: CommentPlacement<'_>,
 ) -> Result<bool> {
     review_draft::ensure_content_mutable(snapshot, &expected_draft.id)?;
     let draft_matches = review_draft::find(snapshot, &expected_draft.id)?
@@ -224,11 +216,7 @@ pub(crate) fn stage_relocate_if_current(
     if !comment_matches {
         return Ok(false);
     }
-    stage_put(
-        writes,
-        &relocated(expected_comment.clone(), line_start, line_end, anchor_head_oid, updated_at),
-        false,
-    )?;
+    stage_put(writes, &relocated(expected_comment.clone(), placement), false)?;
     Ok(true)
 }
 

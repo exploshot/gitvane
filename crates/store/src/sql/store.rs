@@ -712,7 +712,7 @@ pub fn find_pull_request_by_provider_repository_and_number(
     pull_request::find_by_provider_repository_and_number(snapshot, provider_repository_id, number)
 }
 
-pub fn save_review_draft(
+pub(crate) fn save_review_draft(
     engine: &DurableEngine,
     draft: &ReviewDraftRecord,
     comments: &[DraftCommentRecord],
@@ -760,7 +760,7 @@ pub fn list_review_drafts_by_state(
     review_draft::list_by_state(snapshot, state)
 }
 
-pub fn append_draft_comment(
+pub(crate) fn append_draft_comment(
     engine: &DurableEngine,
     comment: &DraftCommentRecord,
 ) -> Result<AnchorState> {
@@ -782,7 +782,7 @@ pub fn count_draft_comments(snapshot: &Snapshot, review_draft_id: &RecordId) -> 
     draft_comment::count_for_draft(snapshot, review_draft_id)
 }
 
-pub fn transition_review_draft_state(
+pub(crate) fn transition_review_draft_state(
     engine: &DurableEngine,
     id: &RecordId,
     expected: ReviewDraftState,
@@ -803,7 +803,7 @@ pub fn transition_review_draft_state(
     })
 }
 
-pub fn begin_review_draft_submission(
+pub(crate) fn begin_review_draft_submission(
     engine: &DurableEngine,
     id: &RecordId,
     expected_pull_request_id: &RecordId,
@@ -848,7 +848,7 @@ pub fn recover_interrupted_review_draft_submissions(
     })
 }
 
-pub fn discard_review_draft(
+pub(crate) fn discard_review_draft(
     engine: &DurableEngine,
     id: &RecordId,
     discarded_at: i64,
@@ -872,7 +872,7 @@ pub fn discard_review_draft(
 }
 
 // NGG-343: the only deliberate, user-driven exits from Unconfirmed.
-pub fn confirm_review_draft_submission(
+pub(crate) fn confirm_review_draft_submission(
     engine: &DurableEngine,
     id: &RecordId,
     confirmed_at: i64,
@@ -886,7 +886,7 @@ pub fn confirm_review_draft_submission(
     )
 }
 
-pub fn reopen_unconfirmed_review_draft(
+pub(crate) fn reopen_unconfirmed_review_draft(
     engine: &DurableEngine,
     id: &RecordId,
     reopened_at: i64,
@@ -900,7 +900,7 @@ pub fn reopen_unconfirmed_review_draft(
     )
 }
 
-pub fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Result<bool> {
+pub(crate) fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Result<bool> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         let deleted = draft_comment::stage_delete_by_id(snapshot, &mut writes, comment_id)?;
@@ -908,7 +908,7 @@ pub fn delete_draft_comment(engine: &DurableEngine, comment_id: &RecordId) -> Re
     })
 }
 
-pub fn relocate_draft_comment(
+pub(crate) fn relocate_draft_comment(
     engine: &DurableEngine,
     comment_id: &RecordId,
     line_start: i32,
@@ -922,16 +922,18 @@ pub fn relocate_draft_comment(
             snapshot,
             &mut writes,
             comment_id,
-            line_start,
-            line_end,
-            anchor_head_oid,
-            relocated_at,
+            draft_comment::CommentPlacement {
+                line_start,
+                line_end,
+                anchor_head_oid,
+                updated_at: relocated_at,
+            },
         )?;
         Ok((writes, relocated))
     })
 }
 
-pub fn relocate_draft_comment_if_current(
+pub(crate) fn relocate_draft_comment_if_current(
     engine: &DurableEngine,
     expected_draft: &ReviewDraftRecord,
     expected_comment: &StoredDraftComment,
@@ -947,16 +949,21 @@ pub fn relocate_draft_comment_if_current(
             &mut writes,
             expected_draft,
             expected_comment,
-            line_start,
-            line_end,
-            anchor_head_oid,
-            relocated_at,
+            draft_comment::CommentPlacement {
+                line_start,
+                line_end,
+                anchor_head_oid,
+                updated_at: relocated_at,
+            },
         )?;
         Ok((writes, relocated))
     })
 }
 
-pub fn upsert_saved_pr_view(engine: &DurableEngine, record: &SavedPrViewRecord) -> Result<()> {
+pub(crate) fn upsert_saved_pr_view(
+    engine: &DurableEngine,
+    record: &SavedPrViewRecord,
+) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         saved_pr_view::stage_upsert(snapshot, &mut writes, record)?;
@@ -964,7 +971,7 @@ pub fn upsert_saved_pr_view(engine: &DurableEngine, record: &SavedPrViewRecord) 
     })
 }
 
-pub fn upsert_saved_pr_view_for_account(
+pub(crate) fn upsert_saved_pr_view_for_account(
     engine: &DurableEngine,
     account_id: &RecordId,
     record: &SavedPrViewRecord,
@@ -995,7 +1002,7 @@ pub fn upsert_saved_pr_view_for_account(
     })
 }
 
-pub fn delete_saved_pr_view(
+pub(crate) fn delete_saved_pr_view(
     engine: &DurableEngine,
     account_id: &RecordId,
     id: &RecordId,
@@ -1007,7 +1014,7 @@ pub fn delete_saved_pr_view(
     })
 }
 
-pub fn reorder_saved_pr_views(
+pub(crate) fn reorder_saved_pr_views(
     engine: &DurableEngine,
     account_id: &RecordId,
     ordered_ids: &[RecordId],
@@ -1078,7 +1085,7 @@ pub fn list_pull_requests_matching_saved_view(
     pr_query::list_matching_scoped(snapshot, Some(std::slice::from_ref(scope)), &view.filter)
 }
 
-pub fn seed_default_presets_once(
+pub(crate) fn seed_default_presets_once(
     engine: &DurableEngine,
     account: &ProviderAccountRecord,
     seeded_at: i64,
@@ -1091,7 +1098,7 @@ pub fn seed_default_presets_once(
     })
 }
 
-pub fn seed_default_presets(
+pub(crate) fn seed_default_presets(
     engine: &DurableEngine,
     account: &ProviderAccountRecord,
 ) -> Result<presets::DefaultPresetSeed> {

@@ -187,10 +187,9 @@ pub use stack_records::{
     StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
 };
 pub use store::{
-    append_draft_comment, begin_review_draft_submission, confirm_review_draft_submission,
-    count_draft_comments, count_pull_requests_matching_filter_for_accounts, delete_draft_comment,
-    delete_saved_pr_view, discard_review_draft, find_linked_repositories_by_accounts_and_full_path,
-    find_provider_account, find_provider_account_by_natural_key, find_provider_accounts_by_host,
+    count_draft_comments, count_pull_requests_matching_filter_for_accounts,
+    find_linked_repositories_by_accounts_and_full_path, find_provider_account,
+    find_provider_account_by_natural_key, find_provider_accounts_by_host,
     find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_provider_repository_history, find_pull_request,
@@ -204,10 +203,7 @@ pub use store::{
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_saved_pr_views, load_saved_pr_views_for_account,
-    load_saved_pr_views_owned_by_account, relocate_draft_comment,
-    relocate_draft_comment_if_current, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
-    save_review_draft, seed_default_presets, seed_default_presets_once,
-    transition_review_draft_state, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
+    load_saved_pr_views_owned_by_account,
 };
 pub use tables::{
     PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE,

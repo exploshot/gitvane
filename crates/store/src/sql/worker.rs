@@ -30,6 +30,9 @@ use shared_types::{DroppedEntityChange, NewDroppedEntityChange};
 use tokio::sync::{oneshot, watch};
 
 use crate::durable_engine::DurableEngine;
+use crate::pr_inbox_filters::{
+    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
+};
 use crate::secure_fs::{
     create_private_directory, create_private_staging_file, restrict_existing_sqlite_file,
 };
@@ -67,9 +70,6 @@ use crate::sql::pull_request_cache::{
 use crate::sql::pull_request_inbox::{
     self, PullRequestInboxListing, PullRequestInboxObservation, PullRequestInboxPageOutcome,
     PullRequestInboxSweep, PullRequestInboxSweepFinish, PullRequestInboxSweepOutcome,
-};
-use crate::sql::pull_request_inbox_filters::{
-    self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
 use crate::sql::pull_request_inbox_poll::{self, PullRequestInboxPollClaim};
 use crate::sql::pull_request_sync::{
@@ -3561,37 +3561,28 @@ impl SqlStore {
         &self,
         record: SavedPrInboxFilterRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            pull_request_inbox_filters::upsert_saved_pr_inbox_filter(connection, &record)
-        })
-        .await
+        pr_inbox_filters::upsert_saved_pr_inbox_filter(self, &record)
     }
 
     pub async fn load_saved_pr_inbox_filters(&self) -> Result<SavedPrInboxFilterLoad> {
-        self.read(pull_request_inbox_filters::load_saved_pr_inbox_filters).await
+        pr_inbox_filters::load_saved_pr_inbox_filters(self)
     }
 
     pub async fn delete_saved_pr_inbox_filter(&self, id: RecordId) -> Result<()> {
-        self.write(payload_bytes_of(&id)?, move |connection| {
-            pull_request_inbox_filters::delete_saved_pr_inbox_filter(connection, &id)
-        })
-        .await
+        pr_inbox_filters::delete_saved_pr_inbox_filter(self, &id)
     }
 
     pub async fn get_pr_inbox_last_used_filter(
         &self,
     ) -> Result<Option<PrInboxLastUsedFilterRecord>> {
-        self.read(pull_request_inbox_filters::get_pr_inbox_last_used_filter).await
+        pr_inbox_filters::get_pr_inbox_last_used_filter(self)
     }
 
     pub async fn set_pr_inbox_last_used_filter(
         &self,
         record: PrInboxLastUsedFilterRecord,
     ) -> Result<()> {
-        self.write(payload_bytes_of(&record)?, move |connection| {
-            pull_request_inbox_filters::set_pr_inbox_last_used_filter(connection, &record)
-        })
-        .await
+        pr_inbox_filters::set_pr_inbox_last_used_filter(self, &record)
     }
 
     pub async fn replace_provider_account_teams(

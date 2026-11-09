@@ -46,7 +46,6 @@ pub use preview::{
     DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
     StoredPreviewMapping,
 };
-pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod recent_repositories;
 mod records;
@@ -161,14 +160,6 @@ pub use pull_request_inbox::{
     PullRequestInboxState, PullRequestInboxSweep, PullRequestInboxSweepFinish,
     PullRequestInboxSweepOutcome, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     finish_pull_request_inbox_sweep, list_pull_request_inbox,
-};
-pub use pull_request_inbox_filters::{
-    DELETE_SAVED_INBOX_FILTER_OPERATION, GET_LAST_USED_INBOX_FILTER_OPERATION,
-    LAST_USED_INBOX_FILTER_SLOT, LOAD_SAVED_INBOX_FILTERS_OPERATION, PrInboxLastUsedFilterRecord,
-    SET_LAST_USED_INBOX_FILTER_OPERATION, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
-    UPSERT_SAVED_INBOX_FILTER_OPERATION, delete_saved_pr_inbox_filter,
-    get_pr_inbox_last_used_filter, load_saved_pr_inbox_filters, set_pr_inbox_last_used_filter,
-    upsert_saved_pr_inbox_filter,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,

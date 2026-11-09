@@ -7,7 +7,8 @@ use store::{
     PROVIDER_PROFILE_BUDGET_BYTES, PROVIDER_PROFILE_ENCODING_VERSION,
     PROVIDER_PROFILE_LEGACY_ENCODING_VERSION, PROVIDER_PROFILE_LIMIT, StoredProviderProfile,
     durable_engine_path, get_provider_profile, list_provider_profiles, open_app_sql_store,
-    put_provider_profile, remove_provider_profile, sql_database_path, validate_provider_profile,
+    open_peer_sql_store, put_provider_profile, remove_provider_profile, sql_database_path,
+    validate_provider_profile,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -233,4 +234,41 @@ fn oauth_profile_pairing_is_validated_without_breaking_issued_token_profiles() {
             .oauth,
         valid.oauth
     );
+}
+
+#[test]
+fn concurrent_profile_inserts_from_peer_stores_never_exceed_the_limit() {
+    let root = tempfile::tempdir().unwrap();
+    let stores = [
+        std::sync::Arc::new(store(root.path())),
+        std::sync::Arc::new(open_peer_sql_store(root.path()).unwrap()),
+    ];
+    let contenders = PROVIDER_PROFILE_LIMIT * 2;
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(contenders as usize));
+    let writers: Vec<_> = (0..contenders)
+        .map(|id| {
+            let sql = std::sync::Arc::clone(&stores[id as usize % stores.len()]);
+            let barrier = std::sync::Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                barrier.wait();
+                put_provider_profile(&sql, &profile(id))
+            })
+        })
+        .collect();
+    let outcomes: Vec<_> = writers.into_iter().map(|writer| writer.join().unwrap()).collect();
+    assert_eq!(outcomes.len() as u64, contenders);
+    assert!(contenders > PROVIDER_PROFILE_LIMIT);
+    let accepted = outcomes.iter().filter(|outcome| outcome.is_ok()).count() as u64;
+    assert_eq!(accepted, PROVIDER_PROFILE_LIMIT);
+    assert!(
+        outcomes
+            .iter()
+            .filter_map(|outcome| outcome.as_ref().err())
+            .all(|error| { error.to_string().contains("provider profile limit reached") })
+    );
+    for sql in &stores {
+        let loaded = list_provider_profiles(sql).unwrap();
+        assert_eq!(loaded.profiles.len() as u64, PROVIDER_PROFILE_LIMIT);
+        assert!(loaded.unavailable.is_empty());
+    }
 }

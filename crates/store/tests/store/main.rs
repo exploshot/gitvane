@@ -68,6 +68,8 @@ mod ownership_gaps_cache;
 mod pinned_range_allocation;
 #[path = "../pr_flow_insights_cache.rs"]
 mod pr_flow_insights_cache;
+#[path = "../pr_inbox_filters.rs"]
+mod pr_inbox_filters;
 #[path = "../provider_profiles.rs"]
 mod provider_profiles;
 #[path = "../provider_refresh_lock.rs"]

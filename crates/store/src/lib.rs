@@ -279,7 +279,6 @@ pub use sql::agent_runs::{
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
 };
-pub use sql::cache_provider_repository;
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};
 pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
 pub use sql::multiplan::{

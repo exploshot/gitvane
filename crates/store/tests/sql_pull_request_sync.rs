@@ -598,6 +598,7 @@ async fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
         .await
         .expect("sync state lookup")
         .expect("sync state exists");
+    assert_eq!(fenced.revision, first_page.state.revision + 1);
     let pending =
         store.list_pull_request_cache_targets(None).await.expect("pending refresh targets");
     let target_population = pending.targets.len();

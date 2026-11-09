@@ -2,16 +2,17 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
-use shared_types::DiffLineOrigin;
+use shared_types::{DiffFile, DiffLine, DiffLineOrigin};
 
-use crate::atoms::{diff_line, muted_text, text_action, virtual_list};
+use crate::atoms::{diff_line, muted_text, scrolled_rows, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LIST_ID,
     DIFF_LIST_SELECTOR,
 };
 use crate::model::{
-    DiffLayout, DiffModel, DiffRow, DiffStatus, file_title, line_text, status_label,
+    DiffLayout, DiffModel, DiffRowView, DiffStatus, ImagePreview, SplitSide, file_title, line_text,
+    status_label,
 };
 use crate::molecules::{empty_state, hunk_header, image_compare};
 use crate::theme;
@@ -25,10 +26,7 @@ pub struct DiffViewer<'a> {
     pub hunk_action: Option<&'a HunkAction>,
 }
 
-fn file_row(model: &DiffModel, file: usize) -> Div {
-    let Some(entry) = model.file(file) else {
-        return div();
-    };
+fn file_row(file: &DiffFile) -> Div {
     div()
         .flex()
         .flex_1()
@@ -39,16 +37,11 @@ fn file_row(model: &DiffModel, file: usize) -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .bg(rgb(theme::SURFACE_RAISED))
         .text_sm()
-        .child(div().truncate().child(SharedString::from(file_title(entry))))
-        .child(muted_text(status_label(entry.status)))
+        .child(div().truncate().child(SharedString::from(file_title(file))))
+        .child(muted_text(status_label(file.status)))
 }
 
-fn image_slice(model: &DiffModel, file: usize, slice: usize) -> Div {
-    let Some(entry) = model.file(file) else {
-        return div();
-    };
-    let before = model.preview(entry.old_blob.as_ref());
-    let after = model.preview(entry.new_blob.as_ref());
+fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&ImagePreview>) -> Div {
     div().relative().flex_1().h_full().overflow_hidden().child(
         div()
             .absolute()
@@ -59,10 +52,7 @@ fn image_slice(model: &DiffModel, file: usize, slice: usize) -> Div {
     )
 }
 
-fn side(model: &DiffModel, file: usize, hunk: usize, index: Option<usize>, old: bool) -> Div {
-    let Some(line) = index.and_then(|index| model.line(file, hunk, index)) else {
-        return diff_line(&[None], None, "");
-    };
+fn line_side(line: &DiffLine, old: bool) -> Div {
     let number = if old { line.old_lineno } else { line.new_lineno };
     let origin = match line.origin {
         DiffLineOrigin::Context => None,
@@ -71,38 +61,43 @@ fn side(model: &DiffModel, file: usize, hunk: usize, index: Option<usize>, old: 
     diff_line(&[number], origin, line_text(line))
 }
 
-fn row(model: &DiffModel, index: usize, props: &DiffViewer) -> AnyElement {
-    let Some(entry) = model.row(index) else {
-        return div().into_any_element();
-    };
-    match entry {
-        DiffRow::File(file) => file_row(model, file).into_any_element(),
-        DiffRow::Hunk { file, hunk } => {
+fn side(side: SplitSide, old: bool) -> Div {
+    match side {
+        SplitSide::Empty => diff_line(&[None], None, ""),
+        SplitSide::Line(line) => line_side(line, old),
+        SplitSide::Missing => diff_line(&[None], None, copy::DIFF_ROW_UNAVAILABLE),
+    }
+}
+
+fn row(view: DiffRowView, props: &DiffViewer) -> AnyElement {
+    match view {
+        DiffRowView::File(file) => file_row(file).into_any_element(),
+        DiffRowView::Hunk { file, hunk, header } => {
             let action = props.hunk_action.and_then(|build| build(file, hunk));
-            match model.hunk(file, hunk) {
-                Some(body) => hunk_header(body.header.trim_end(), action).into_any_element(),
-                None => div().into_any_element(),
-            }
+            hunk_header(header, action).into_any_element()
         }
-        DiffRow::Unified { file, hunk, line } => match model.line(file, hunk, line) {
-            Some(body) => {
-                diff_line(&[body.old_lineno, body.new_lineno], Some(body.origin), line_text(body))
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
-        },
-        DiffRow::Split { file, hunk, old, new } => div()
+        DiffRowView::Unified(body) => {
+            diff_line(&[body.old_lineno, body.new_lineno], Some(body.origin), line_text(body))
+                .into_any_element()
+        }
+        DiffRowView::Split { old, new } => div()
             .flex()
             .flex_1()
             .h_full()
-            .child(side(model, file, hunk, old, true))
-            .child(side(model, file, hunk, new, false))
+            .child(side(old, true))
+            .child(side(new, false))
             .into_any_element(),
-        DiffRow::Binary(_) => div()
+        DiffRowView::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
-        DiffRow::ImageSlice { file, slice } => image_slice(model, file, slice).into_any_element(),
+        DiffRowView::ImageSlice { slice, before, after } => {
+            image_slice(slice, before, after).into_any_element()
+        }
+        DiffRowView::Missing => div()
+            .px(px(theme::PANEL_PADDING_X_PX))
+            .child(muted_text(copy::DIFF_ROW_UNAVAILABLE))
+            .into_any_element(),
     }
 }
 
@@ -137,7 +132,11 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let body = match notice {
         Some(line) => empty_state(line, None, DIFF_EMPTY_SELECTOR).p_3().into_any_element(),
         None => {
-            virtual_list(DIFF_LIST_ID, props.scroll, model.len(), |index| row(model, index, props))
+            let total = model.len();
+            let window = scrolled_rows(props.scroll, total);
+            let rows =
+                model.visible(window.clone()).into_iter().map(|view| row(view, props)).collect();
+            virtual_list(DIFF_LIST_ID, props.scroll, total, window, rows)
                 .debug_selector(|| DIFF_LIST_SELECTOR.to_owned())
                 .into_any_element()
         }

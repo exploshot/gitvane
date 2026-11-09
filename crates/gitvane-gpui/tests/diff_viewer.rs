@@ -1,7 +1,7 @@
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, ImageNotice, ImagePreview, flatten,
-    image_preview,
+    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffRowView, DiffStatus, ImageNotice, ImagePreview,
+    SplitSide, flatten, image_preview,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
@@ -196,4 +196,64 @@ fn a_root_commit_diffs_against_the_empty_tree() {
         child,
         DiffTarget::TreeToTree { old_sha, new_sha } if old_sha == "c1" && new_sha == "c2"
     ));
+}
+
+#[test]
+fn the_visible_window_is_clamped_and_typed() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
+    let total = model.len();
+    let views = model.visible(0..total + 50);
+    assert_eq!(views.len(), total);
+    assert!(matches!(views[0], DiffRowView::File(_)));
+    assert!(matches!(views[1], DiffRowView::Hunk { file: 0, hunk: 0, .. }));
+    assert!(matches!(views[2], DiffRowView::Unified(_)));
+    assert_eq!(model.visible(2..4).len(), 2);
+    assert!(model.visible(total + 3..total + 9).is_empty());
+    assert!(model.visible(4..2).is_empty());
+}
+
+#[test]
+fn split_rows_distinguish_empty_sides_from_missing_lines() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
+    model.set_layout(DiffLayout::Split);
+    let views = model.visible(0..model.len());
+    let sides: Vec<_> = views
+        .iter()
+        .filter_map(|view| match view {
+            DiffRowView::Split { old, new } => Some((*old, *new)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sides.len(), 4);
+    assert!(matches!(sides[2], (SplitSide::Line(_), SplitSide::Empty)));
+    assert!(sides.iter().all(|(old, new)| {
+        !matches!(old, SplitSide::Missing) && !matches!(new, SplitSide::Missing)
+    }));
+}
+
+#[test]
+fn image_slices_carry_their_preview_state_until_the_blobs_land() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![image_file()]));
+    let views = model.visible(0..model.len());
+    let slices = views
+        .iter()
+        .filter(|view| {
+            matches!(
+                view,
+                DiffRowView::ImageSlice {
+                    before: Some(ImagePreview::Notice(ImageNotice::Loading)),
+                    after: Some(ImagePreview::Notice(ImageNotice::Loading)),
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(slices, theme::DIFF_IMAGE_BLOCK_ROWS);
+    assert!(!views.iter().any(|view| matches!(view, DiffRowView::Missing)));
 }

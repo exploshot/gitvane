@@ -25,3 +25,4 @@ pub const RENAME_ARROW: &str = " → ";
 pub fn diff_summary(short: &str, files: usize) -> String {
     format!("{short} · {files} files")
 }
+pub const DIFF_ROW_UNAVAILABLE: &str = "Row unavailable";

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{Image, ImageFormat};
@@ -49,6 +50,24 @@ pub enum DiffRow {
     Split { file: usize, hunk: usize, old: Option<usize>, new: Option<usize> },
     Binary(usize),
     ImageSlice { file: usize, slice: usize },
+}
+
+#[derive(Clone, Copy)]
+pub enum SplitSide<'a> {
+    Empty,
+    Line(&'a DiffLine),
+    Missing,
+}
+
+#[derive(Clone, Copy)]
+pub enum DiffRowView<'a> {
+    File(&'a DiffFile),
+    Hunk { file: usize, hunk: usize, header: &'a str },
+    Unified(&'a DiffLine),
+    Split { old: SplitSide<'a>, new: SplitSide<'a> },
+    Binary,
+    ImageSlice { slice: usize, before: Option<&'a ImagePreview>, after: Option<&'a ImagePreview> },
+    Missing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -318,23 +337,59 @@ impl DiffModel {
         self.rows.is_empty()
     }
 
-    pub fn row(&self, index: usize) -> Option<DiffRow> {
-        self.rows.get(index).copied()
+    pub fn visible(&self, window: Range<usize>) -> Vec<DiffRowView<'_>> {
+        let end = window.end.min(self.rows.len());
+        let start = window.start.min(end);
+        self.rows[start..end].iter().map(|row| self.view(*row)).collect()
     }
 
-    pub fn file(&self, index: usize) -> Option<&DiffFile> {
-        self.files.get(index)
+    fn view(&self, row: DiffRow) -> DiffRowView<'_> {
+        match row {
+            DiffRow::File(file) => {
+                self.files.get(file).map_or(DiffRowView::Missing, DiffRowView::File)
+            }
+            DiffRow::Hunk { file, hunk } => {
+                self.hunk(file, hunk).map_or(DiffRowView::Missing, |body| DiffRowView::Hunk {
+                    file,
+                    hunk,
+                    header: body.header.trim_end(),
+                })
+            }
+            DiffRow::Unified { file, hunk, line } => {
+                self.line(file, hunk, line).map_or(DiffRowView::Missing, DiffRowView::Unified)
+            }
+            DiffRow::Split { file, hunk, old, new } => DiffRowView::Split {
+                old: self.side(file, hunk, old),
+                new: self.side(file, hunk, new),
+            },
+            DiffRow::Binary(_) => DiffRowView::Binary,
+            DiffRow::ImageSlice { file, slice } => match self.files.get(file) {
+                Some(entry) => DiffRowView::ImageSlice {
+                    slice,
+                    before: self.preview(entry.old_blob.as_ref()),
+                    after: self.preview(entry.new_blob.as_ref()),
+                },
+                None => DiffRowView::Missing,
+            },
+        }
     }
 
-    pub fn hunk(&self, file: usize, hunk: usize) -> Option<&DiffHunk> {
+    fn side(&self, file: usize, hunk: usize, index: Option<usize>) -> SplitSide<'_> {
+        match index {
+            None => SplitSide::Empty,
+            Some(line) => self.line(file, hunk, line).map_or(SplitSide::Missing, SplitSide::Line),
+        }
+    }
+
+    fn hunk(&self, file: usize, hunk: usize) -> Option<&DiffHunk> {
         self.files.get(file)?.hunks.get(hunk)
     }
 
-    pub fn line(&self, file: usize, hunk: usize, line: usize) -> Option<&DiffLine> {
+    fn line(&self, file: usize, hunk: usize, line: usize) -> Option<&DiffLine> {
         self.hunk(file, hunk)?.lines.get(line)
     }
 
-    pub fn preview(&self, blob: Option<&DiffBlob>) -> Option<&ImagePreview> {
+    fn preview(&self, blob: Option<&DiffBlob>) -> Option<&ImagePreview> {
         self.images.get(blob?.oid.as_ref()?)
     }
 }

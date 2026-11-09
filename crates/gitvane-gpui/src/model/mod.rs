@@ -20,8 +20,8 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use diff::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, ImageNotice, ImagePreview, file_title,
-    flatten, image_preview, line_text, status_label,
+    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffRowView, DiffStatus, ImageNotice, ImagePreview,
+    SplitSide, file_title, flatten, image_preview, line_text, status_label,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};

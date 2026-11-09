@@ -357,7 +357,7 @@ pub fn set_review_nodes_expanded(
 }
 
 #[cfg(feature = "test-fixtures")]
-pub fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
+pub(crate) fn upsert_repository(engine: &DurableEngine, record: &RepositoryRecord) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         repository::stage_upsert(snapshot, &mut writes, record)?;
@@ -380,7 +380,7 @@ pub fn find_repository_by_canonical_git_dir(
     repository::find_by_canonical_git_dir(snapshot, canonical_git_dir)
 }
 
-pub fn upsert_worktree(engine: &DurableEngine, record: &WorktreeRecord) -> Result<()> {
+pub(crate) fn upsert_worktree(engine: &DurableEngine, record: &WorktreeRecord) -> Result<()> {
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         worktree::stage_upsert(snapshot, &mut writes, record)?;
@@ -399,7 +399,7 @@ pub fn find_worktree(snapshot: &Snapshot, id: &RecordId) -> Result<Option<Worktr
     worktree::find(snapshot, id)
 }
 
-pub fn upsert_provider_account(
+pub(crate) fn upsert_provider_account(
     engine: &DurableEngine,
     record: &ProviderAccountRecord,
 ) -> Result<()> {
@@ -432,7 +432,7 @@ pub fn find_provider_account_by_natural_key(
 }
 
 #[cfg(feature = "test-fixtures")]
-pub fn upsert_provider_repository(
+pub(crate) fn upsert_provider_repository(
     engine: &DurableEngine,
     record: &ProviderRepositoryRecord,
 ) -> Result<()> {
@@ -443,7 +443,7 @@ pub fn upsert_provider_repository(
     })
 }
 
-pub fn cache_provider_repository(
+pub(crate) fn cache_provider_repository(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
@@ -480,7 +480,7 @@ pub fn cache_provider_repository(
     })
 }
 
-pub fn rename_provider_repository(
+pub(crate) fn rename_provider_repository(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     remote_repository_id: &str,
@@ -499,7 +499,7 @@ pub fn rename_provider_repository(
     })
 }
 
-pub fn supersede_provider_repository_path(
+pub(crate) fn supersede_provider_repository_path(
     engine: &DurableEngine,
     cached: &ProviderRepositoryRecord,
     remote_repository_id: &str,
@@ -634,14 +634,16 @@ pub fn find_repository_provider_link_by_local_repository(
     repository_provider_link::find_by_local_repository(snapshot, local_repository_id)
 }
 
-pub fn persist_repository_provider_link(
+pub(crate) fn persist_repository_provider_link(
     engine: &DurableEngine,
+    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
+        connection,
         repository,
         provider_repository,
         updated_at,
@@ -651,14 +653,16 @@ pub fn persist_repository_provider_link(
     )
 }
 
-pub fn relink_repository_provider_link(
+pub(crate) fn relink_repository_provider_link(
     engine: &DurableEngine,
+    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
+        connection,
         repository,
         provider_repository,
         updated_at,
@@ -668,8 +672,9 @@ pub fn relink_repository_provider_link(
     )
 }
 
-pub fn relink_repository_provider_link_if_current(
+pub(crate) fn relink_repository_provider_link_if_current(
     engine: &DurableEngine,
+    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
@@ -677,6 +682,7 @@ pub fn relink_repository_provider_link_if_current(
 ) -> Result<RepositoryProviderLinkOutcome> {
     write_repository_provider_link(
         engine,
+        connection,
         repository,
         provider_repository,
         updated_at,
@@ -688,6 +694,7 @@ pub fn relink_repository_provider_link_if_current(
 
 fn write_repository_provider_link(
     engine: &DurableEngine,
+    connection: &mut SqliteConnection,
     repository: &RepositoryRecord,
     provider_repository: &ProviderRepositoryRecord,
     updated_at: i64,
@@ -700,7 +707,7 @@ fn write_repository_provider_link(
     } else {
         PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION
     };
-    engine.commit_optimistic(|snapshot| {
+    let outcome = engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         if let Some(expected) = expected_link {
             let current = repository_provider_link::find_by_provider_repository(
@@ -779,10 +786,21 @@ fn write_repository_provider_link(
         };
         repository_provider_link::stage_upsert(snapshot, &mut writes, &record)?;
         Ok((writes, RepositoryProviderLinkOutcome::Linked(record)))
-    })
+    })?;
+    if let RepositoryProviderLinkOutcome::Linked(link) = &outcome {
+        write_transaction(connection, operation, REVIEW_DRAFT_TABLE, |connection| {
+            ReviewDraftRepository::rebind_for_provider_repository(
+                connection,
+                &link.provider_repository_id,
+                &link.local_repository_id,
+            )
+            .map(|_| ())
+        })?;
+    }
+    Ok(outcome)
 }
 
-pub fn remove_repository_provider_link(
+pub(crate) fn remove_repository_provider_link(
     engine: &DurableEngine,
     provider_repository_id: &RecordId,
     link_id: &RecordId,
@@ -844,7 +862,7 @@ fn apply_review_effects(
     )
 }
 
-pub fn upsert_pull_request(
+pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
     connection: &mut SqliteConnection,
     record: &PullRequestRecord,
@@ -894,7 +912,7 @@ pub fn upsert_pull_request(
     })
 }
 
-pub fn insert_review_pull_request_if_missing(
+pub(crate) fn insert_review_pull_request_if_missing(
     engine: &DurableEngine,
     connection: &mut SqliteConnection,
     record: &PullRequestRecord,
@@ -931,7 +949,7 @@ pub fn insert_review_pull_request_if_missing(
     Ok(id)
 }
 
-pub fn advance_pull_request_head(
+pub(crate) fn advance_pull_request_head(
     engine: &DurableEngine,
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
@@ -1465,7 +1483,7 @@ pub fn seed_default_presets(
     )
 }
 
-pub fn begin_pull_request_refresh(
+pub(crate) fn begin_pull_request_refresh(
     engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     started_at: i64,
@@ -1473,7 +1491,7 @@ pub fn begin_pull_request_refresh(
     pull_request_sync::begin(engine, scope, started_at, false)
 }
 
-pub fn begin_pull_request_full_refresh(
+pub(crate) fn begin_pull_request_full_refresh(
     engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     started_at: i64,
@@ -1481,7 +1499,7 @@ pub fn begin_pull_request_full_refresh(
     pull_request_sync::begin(engine, scope, started_at, true)
 }
 
-pub fn ingest_pull_request_page(
+pub(crate) fn ingest_pull_request_page(
     engine: &DurableEngine,
     connection: &mut SqliteConnection,
     page: &PullRequestPage,
@@ -1491,7 +1509,7 @@ pub fn ingest_pull_request_page(
     Ok(outcome)
 }
 
-pub fn apply_pull_request_inbox_page(
+pub(crate) fn apply_pull_request_inbox_page(
     engine: &DurableEngine,
     connection: &mut SqliteConnection,
     sweep: &PullRequestInboxSweep,
@@ -1504,7 +1522,7 @@ pub fn apply_pull_request_inbox_page(
     Ok(outcome)
 }
 
-pub fn fail_pull_request_refresh(
+pub(crate) fn fail_pull_request_refresh(
     engine: &DurableEngine,
     scope: &PullRequestSyncScope,
     generation: i64,

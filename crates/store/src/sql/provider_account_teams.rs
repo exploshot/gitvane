@@ -12,7 +12,6 @@ use crate::sql::types::RecordId;
 
 const ACCOUNT_NOT_RECORDED: &str = "provider account for viewer teams is not recorded";
 
-const TEAM_COUNT_UNREPRESENTABLE: &str = "stored viewer team count is unrepresentable as usize";
 const RESERVED_TEAM_REFRESH_TIMESTAMP: &str = "viewer team refresh timestamp is reserved";
 pub const UNAVAILABLE_TEAM_REFRESH_TIMESTAMP: i64 = i64::MAX;
 
@@ -78,7 +77,7 @@ fn current_refresh(snapshot: &Snapshot, provider_account_id: &RecordId) -> Resul
         .map(|record| record.value))
 }
 
-pub fn replace_provider_account_teams(
+pub(crate) fn replace_provider_account_teams(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     teams: &ViewerTeams,
@@ -94,7 +93,7 @@ pub fn replace_provider_account_teams(
     })
 }
 
-pub fn replace_provider_account_teams_if_newer(
+pub(crate) fn replace_provider_account_teams_if_newer(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     teams: &ViewerTeams,

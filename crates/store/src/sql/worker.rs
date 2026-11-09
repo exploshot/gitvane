@@ -2795,9 +2795,10 @@ impl SqlStore {
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
             store::persist_repository_provider_link(
                 &durable,
+                connection,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2813,9 +2814,10 @@ impl SqlStore {
         updated_at: i64,
     ) -> Result<RepositoryProviderLinkOutcome> {
         let durable = self.durable_handle();
-        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |_| {
+        self.write(payload_bytes_of(&(&repository, &provider_repository))?, move |connection| {
             store::relink_repository_provider_link(
                 &durable,
+                connection,
                 &repository,
                 &provider_repository,
                 updated_at,
@@ -2834,9 +2836,10 @@ impl SqlStore {
         let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&repository, &provider_repository, &expected_link))?,
-            move |_| {
+            move |connection| {
                 store::relink_repository_provider_link_if_current(
                     &durable,
+                    connection,
                     &repository,
                     &provider_repository,
                     updated_at,

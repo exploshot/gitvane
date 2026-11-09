@@ -18,9 +18,6 @@ use crate::sql::types::{
     StoredProviderKind,
 };
 
-pub const REGISTER_ACCOUNT_OPERATION: &str = "provider_account_register";
-pub const REBIND_ACCOUNT_OPERATION: &str = "pull_request_cache_rebind_account";
-
 const DEPLOYMENT_MISMATCH: &str = "provider account deployment mismatch";
 const CREDENTIAL_REFERENCE_MISMATCH: &str = "provider account credential reference mismatch";
 const ACCOUNT_NOT_FOUND: &str = "provider account not found";
@@ -262,7 +259,7 @@ pub fn next_conflict_retry_after(
     if unscheduled { Ok(Some(current_unix_seconds()?)) } else { Ok(earliest) }
 }
 
-pub fn register_provider_account(
+pub(crate) fn register_provider_account(
     engine: &DurableEngine,
     registration: &ProviderAccountRegistration,
 ) -> Result<ProviderAccountRecord> {
@@ -331,7 +328,7 @@ fn stage_register_account(
     }
 }
 
-pub fn register_pull_request_cache(
+pub(crate) fn register_pull_request_cache(
     engine: &DurableEngine,
     registration: &PullRequestCacheRegistration,
 ) -> Result<RegisteredPullRequestCache> {
@@ -354,7 +351,7 @@ pub fn register_pull_request_cache(
 }
 
 // see NGG-226: composition must revoke and join account before calling rebind
-pub fn rebind_pull_request_cache_account(
+pub(crate) fn rebind_pull_request_cache_account(
     engine: &DurableEngine,
     expected: &ProviderAccountRecord,
     replacement: &CredentialReference,

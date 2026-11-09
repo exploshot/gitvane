@@ -22,8 +22,6 @@ use crate::sql::types::{
     PullRequestSyncStatus, RecordId,
 };
 
-pub const INGEST_PAGE_OPERATION: &str = "pull_request_sync_ingest_page";
-
 const NEGATIVE_TIMESTAMP: &str = "timestamp must not be negative";
 const NON_POSITIVE_GENERATION: &str = "generation must be positive";
 const NEGATIVE_REVISION: &str = "revision must not be negative";

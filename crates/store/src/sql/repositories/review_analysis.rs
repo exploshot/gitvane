@@ -652,11 +652,7 @@ fn resolve_publication_selector(
     })
 }
 
-fn resolve_scope(
-    connection: &mut SqliteConnection,
-    snapshot: &Snapshot,
-    scope: &ReviewAnalysisScope,
-) -> Result<OwnedScope> {
+fn resolve_scope(snapshot: &Snapshot, scope: &ReviewAnalysisScope) -> Result<OwnedScope> {
     let base_oid = CommitOid::parse(&scope.base_oid)?;
     let head_oid = CommitOid::parse(&scope.head_oid)?;
     let selector = ReviewPublicationSelector {
@@ -991,7 +987,7 @@ pub(crate) fn replace_current_review_comparison(
     scope: &ReviewAnalysisScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<()> {
-    let owned = resolve_scope(connection, snapshot, scope)?;
+    let owned = resolve_scope(snapshot, scope)?;
     let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
         capture_values(capture)?;
     if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
@@ -1061,25 +1057,39 @@ pub(crate) fn save_review_analysis(
     saved_at: i64,
 ) -> Result<()> {
     save_review_analysis_contents(
-        connection, snapshot, analysis, inventory, capture, saved_at, true, false,
+        connection,
+        snapshot,
+        ReviewAnalysisSave {
+            analysis,
+            inventory,
+            capture,
+            saved_at,
+            publish_pages: true,
+            staged: false,
+        },
     )?;
     Ok(())
+}
+
+struct ReviewAnalysisSave<'a> {
+    analysis: &'a ReviewAnalysis,
+    inventory: &'a ReviewAnalysisInventory,
+    capture: &'a ReviewComparisonCapture,
+    saved_at: i64,
+    publish_pages: bool,
+    staged: bool,
 }
 
 fn save_review_analysis_contents(
     connection: &mut SqliteConnection,
     snapshot: &Snapshot,
-    analysis: &ReviewAnalysis,
-    inventory: &ReviewAnalysisInventory,
-    capture: &ReviewComparisonCapture,
-    saved_at: i64,
-    publish_pages: bool,
-    staged: bool,
+    save: ReviewAnalysisSave<'_>,
 ) -> Result<String> {
+    let ReviewAnalysisSave { analysis, inventory, capture, saved_at, publish_pages, staged } = save;
     if saved_at < 0 {
         return Err(invalid("review analysis saved timestamp is invalid"));
     }
-    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
+    let owned = resolve_scope(snapshot, &analysis.scope)?;
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
@@ -1322,7 +1332,7 @@ pub(crate) fn publish_review_analysis(
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
-    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
+    let owned = resolve_scope(snapshot, &analysis.scope)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
@@ -1344,13 +1354,22 @@ pub(crate) fn begin_review_analysis_publication(
     if saved_at < 0 || inventory.scope != analysis.scope {
         return Err(invalid("review analysis publication input is invalid"));
     }
-    let owned = resolve_scope(connection, snapshot, &analysis.scope)?;
+    let owned = resolve_scope(snapshot, &analysis.scope)?;
     let state = publication_state(connection, &owned.pull_request_id)?;
     if !baseline_matches(baseline, &owned, &state) {
         return Err(invalid(STALE_COMPARISON));
     }
     let generation = save_review_analysis_contents(
-        connection, snapshot, analysis, inventory, capture, saved_at, false, true,
+        connection,
+        snapshot,
+        ReviewAnalysisSave {
+            analysis,
+            inventory,
+            capture,
+            saved_at,
+            publish_pages: false,
+            staged: true,
+        },
     )?;
     advance_publication_generation(connection, &state, state.projection_generation)?;
     let row =
@@ -1531,7 +1550,7 @@ fn fetch_review_analysis_generation_row(
     scope: &ReviewAnalysisScope,
     generation: &str,
 ) -> Result<Option<DbReviewAnalysis>> {
-    let owned = resolve_scope(connection, snapshot, scope)?;
+    let owned = resolve_scope(snapshot, scope)?;
     review_analysis::table
         .filter(review_analysis::provider_account_id.eq(&owned.account_id))
         .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
@@ -1550,7 +1569,7 @@ fn fetch_review_analysis_row(
     snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<DbReviewAnalysis>> {
-    let owned = resolve_scope(connection, snapshot, scope)?;
+    let owned = resolve_scope(snapshot, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())
@@ -1609,7 +1628,7 @@ fn fetch_review_analysis_file_header(
     snapshot: &Snapshot,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<DbReviewAnalysisFileHeader>> {
-    let owned = resolve_scope(connection, snapshot, scope)?;
+    let owned = resolve_scope(snapshot, scope)?;
     let comparison: Option<DbComparison> = pull_request_review_comparison::table
         .find(&owned.pull_request_id)
         .select(DbComparison::as_select())

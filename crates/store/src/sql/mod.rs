@@ -132,23 +132,20 @@ pub use presets::{
 pub use profile_changes::BUS_CROSS_PROCESS_POLL_INTERVAL;
 pub use provider_account_teams::{
     ProviderAccountTeamRefresh, UNAVAILABLE_TEAM_REFRESH_TIMESTAMP,
-    find_provider_account_team_refresh, replace_provider_account_teams,
-    replace_provider_account_teams_if_newer,
+    find_provider_account_team_refresh,
 };
 pub use pull_request_cache::{
     ProviderAccountRegistration, PullRequestCacheCursor, PullRequestCacheRegistration,
     PullRequestCacheSnapshot, PullRequestCacheTarget, PullRequestCacheTargetCursor,
     PullRequestCacheTargets, RegisteredPullRequestCache, list_pull_request_cache_targets,
     next_conflict_retry_after, read_pull_request_cache, read_pull_request_cache_filtered,
-    rebind_pull_request_cache_account, register_provider_account, register_pull_request_cache,
 };
 pub use pull_request_inbox::{
     APPLY_INBOX_PAGE_OPERATION, BEGIN_INBOX_SWEEP_OPERATION, FINISH_INBOX_SWEEP_OPERATION,
     FIRST_INBOX_SWEEP_GENERATION, LIST_INBOX_OPERATION, PullRequestInboxListing,
     PullRequestInboxObservation, PullRequestInboxPageOutcome, PullRequestInboxRow,
     PullRequestInboxState, PullRequestInboxSweep, PullRequestInboxSweepFinish,
-    PullRequestInboxSweepOutcome, begin_pull_request_inbox_sweep, finish_pull_request_inbox_sweep,
-    list_pull_request_inbox,
+    PullRequestInboxSweepOutcome, list_pull_request_inbox,
 };
 pub use pull_request_sync::{
     PullRequestObservation, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope,
@@ -190,12 +187,10 @@ pub use stack_records::{
     StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
 };
 pub use store::{
-    advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,
-    begin_pull_request_full_refresh, begin_pull_request_refresh, begin_review_analysis_publication,
-    begin_review_draft_submission, cache_provider_repository, complete_review_analysis_publication,
-    confirm_review_draft_submission, count_draft_comments,
+    append_draft_comment, begin_review_analysis_publication, begin_review_draft_submission,
+    complete_review_analysis_publication, confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
-    delete_draft_comment, delete_saved_pr_view, discard_review_draft, fail_pull_request_refresh,
+    delete_draft_comment, delete_saved_pr_view, discard_review_draft,
     find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_accounts_by_host,
     find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
@@ -208,26 +203,20 @@ pub use store::{
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
     find_worktree, get_review_analysis_file, get_review_analysis_manifest,
     get_review_analysis_order_rule_digest, get_review_analysis_page, has_review_analysis,
-    ingest_pull_request_page, insert_review_pull_request_if_missing,
     list_configured_review_teammates, list_draft_comments, list_provider_accounts,
     list_provider_repositories, list_pull_request_reviewers, list_pull_requests,
     list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
     list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
     list_review_drafts_for_pull_request, list_worktrees, load_review_node_expansions,
     load_saved_pr_views, load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
-    persist_repository_provider_link, publish_review_analysis, publish_review_analysis_stack,
-    relink_repository_provider_link, relink_repository_provider_link_if_current,
-    relocate_draft_comment, relocate_draft_comment_if_current, remove_repository_provider_link,
-    rename_provider_repository, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
+    publish_review_analysis, publish_review_analysis_stack, relocate_draft_comment,
+    relocate_draft_comment_if_current, reopen_unconfirmed_review_draft, reorder_saved_pr_views,
     replace_configured_review_teammates, replace_current_review_comparison, review_density,
     save_review_analysis, save_review_draft, seed_default_presets, seed_default_presets_once,
     set_review_density, set_review_node_expanded, set_review_nodes_expanded,
-    snapshot_review_publication, supersede_provider_repository_path, transition_review_draft_state,
-    upsert_provider_account, upsert_pull_request, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account, upsert_worktree,
+    snapshot_review_publication, transition_review_draft_state, upsert_saved_pr_view,
+    upsert_saved_pr_view_for_account,
 };
-#[cfg(feature = "test-fixtures")]
-pub use store::{upsert_provider_repository, upsert_repository};
 pub use tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,

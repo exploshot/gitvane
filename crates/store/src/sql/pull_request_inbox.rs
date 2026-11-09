@@ -247,7 +247,7 @@ fn is_not_older(recorded: Option<i64>, incoming: Option<i64>) -> bool {
     }
 }
 
-pub fn begin_pull_request_inbox_sweep(
+pub(crate) fn begin_pull_request_inbox_sweep(
     engine: &DurableEngine,
     provider_account_id: &RecordId,
     bucket: PullRequestInboxBucket,
@@ -515,7 +515,7 @@ pub(crate) fn apply_pull_request_inbox_page(
     Ok((staged.outcome, staged.effects))
 }
 
-pub fn finish_pull_request_inbox_sweep(
+pub(crate) fn finish_pull_request_inbox_sweep(
     engine: &DurableEngine,
     sweep: &PullRequestInboxSweep,
     outcome: PullRequestInboxSweepOutcome,

@@ -79,13 +79,6 @@ pub(crate) struct ReviewPageCache {
 }
 
 impl ReviewPageCache {
-    pub(crate) fn clear(&mut self) {
-        self.pages.clear();
-        self.recency.clear();
-        self.analyses.clear();
-        self.bytes = 0;
-    }
-
     #[cfg(feature = "test-fixtures")]
     pub(crate) fn decode_count(&self) -> usize {
         self.decodes

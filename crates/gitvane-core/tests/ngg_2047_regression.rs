@@ -274,9 +274,10 @@ async fn zero_account_startup(runner: Arc<dyn AgentRunner>) -> ZeroAccountStartu
         },
     )
     .expect("desktop run services");
-    let Ok(services) = Arc::try_unwrap(services) else {
+    let Ok(mut services) = Arc::try_unwrap(services) else {
         panic!("desktop startup returns uniquely owned run services");
     };
+    services.set_micro_vm_refusal(None);
     let services = services.with_runner_for_test(runner).with_launch_for_test(local_task_launch());
     assert_eq!(
         services.lane_profile_root_for_test(),

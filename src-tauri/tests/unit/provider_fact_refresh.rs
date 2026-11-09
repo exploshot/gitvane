@@ -24,17 +24,6 @@ const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const INBOX_GRAPHQL_QUERY_NAME: &str = "PullRequestInboxPage";
 const GRAPHQL_PATH: &str = "/graphql";
 
-struct NoopInboxSink;
-
-impl crate::pull_request_inbox_commands::PrInboxChangeSink for NoopInboxSink {
-    fn inbox_changed(
-        &self,
-        _: shared_types::pull_request_inbox::PrInboxChangedEvent,
-    ) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
 struct ReconnectCredentials;
 
 impl ApiCredentialStore for ReconnectCredentials {
@@ -263,9 +252,11 @@ async fn disconnected_upgrade_backfill_runs_after_reconnect_and_updates_cached_f
 
     assert_eq!(completion.provider_account_id, connected.provider_account_id);
     assert_eq!(completion.outcome, PrFactRefreshOutcome::Succeeded);
-    let paths = transport.paths.lock().unwrap();
-    assert!(paths.len() >= 4);
-    assert!(paths.iter().any(|path| path == "/graphql"));
+    {
+        let paths = transport.paths.lock().unwrap();
+        assert!(paths.len() >= 4);
+        assert!(paths.iter().any(|path| path == "/graphql"));
+    }
     let refreshed = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(refreshed.targets.len(), 1);
     assert!(!refreshed.targets[0].needs_fact_refresh);

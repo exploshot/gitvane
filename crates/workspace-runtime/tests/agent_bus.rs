@@ -149,7 +149,7 @@ impl BusClock for TestClock {
 }
 
 struct Fixture {
-    directory: TempDir,
+    _directory: TempDir,
     connection: BusFixture,
     store: Arc<SqlStore>,
     service: BusService,
@@ -188,7 +188,7 @@ fn fixture() -> Fixture {
     let store = Arc::new(open_app_sql_store(directory.path()).expect("GUI store"));
     let bus = store.bus_with_test_clock(clock.clone()).expect("bus handle");
     let service = BusService::with_clock(bus, clock.clone());
-    Fixture { directory, connection, store, service, clock }
+    Fixture { _directory: directory, connection, store, service, clock }
 }
 
 fn request(recipient: &str, key: &str) -> SendBusMessageRequest {

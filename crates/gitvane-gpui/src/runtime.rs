@@ -5,11 +5,12 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::{GraphPage, GraphPageRequest};
+use shared_types::{DiffFile, GraphPage, GraphPageRequest, ImageBlobRead};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
@@ -243,6 +244,26 @@ impl RepositoryRuntime {
                 limit: request.limit,
             };
             session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
+        })
+    }
+
+    pub fn commit_diff(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = commit_diff_target(&sha, &parents);
+            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::ImageBlob { oid }).await?.into_image_blob()
         })
     }
 

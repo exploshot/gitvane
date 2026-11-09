@@ -166,8 +166,8 @@ fn initialise(database: &Database, format: u32) -> Result<RecordVersion, Error> 
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
             .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        let stored = typed_record(&table, &FORMAT_VERSION, &RecordKey::new())?;
-        let counter = typed_record(&table, &COMMIT_COUNTER, &RecordKey::new())?;
+        let stored = typed_record(&table, &registry::FORMAT_VERSION, &RecordKey::new())?;
+        let counter = typed_record(&table, &registry::COMMIT_COUNTER, &RecordKey::new())?;
         match (stored.map(|record| record.value), counter.map(|record| record.version)) {
             (Some(found), _) if found != format => {
                 return Err(Error::Migration { version_found: found, version_expected: format });

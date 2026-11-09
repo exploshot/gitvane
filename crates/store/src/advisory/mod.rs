@@ -50,7 +50,7 @@ fn open_engine(path: &Path) -> Result<Arc<Engine>> {
         return Ok(engine);
     }
     create_private_file(path)?;
-    let engine = Arc::new(Engine::open(path, DEFAULT_COMMIT_LIMITS)?);
+    let engine = Arc::new(Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)?);
     open.insert(path.to_path_buf(), Arc::downgrade(&engine));
     Ok(engine)
 }

@@ -24,7 +24,7 @@ pub fn open_cache_engine(app_data_dir: &Path) -> Result<Engine> {
         .map_err(store_err("canonicalize_directory", CACHE_ENGINE_SUBJECT))?;
     open_private_directory(&directory)?;
     let path = cache_engine_path(&directory);
-    match Engine::open(&path, DEFAULT_COMMIT_LIMITS) {
+    match Engine::open_rebuildable(&path, DEFAULT_COMMIT_LIMITS) {
         Err(Error::Store { .. } | Error::Migration { .. }) => rebuild(&path),
         opened => opened,
     }
@@ -32,7 +32,7 @@ pub fn open_cache_engine(app_data_dir: &Path) -> Result<Engine> {
 
 fn rebuild(path: &Path) -> Result<Engine> {
     std::fs::remove_file(path).map_err(store_err("remove_cache", CACHE_ENGINE_SUBJECT))?;
-    Engine::open(path, DEFAULT_COMMIT_LIMITS)
+    Engine::open_rebuildable(path, DEFAULT_COMMIT_LIMITS)
 }
 
 pub fn inspect_cache_engine(
@@ -68,7 +68,8 @@ fn with_existing_engine<T>(
     app_data_dir: &Path,
     read: impl FnOnce(&Engine) -> Result<T>,
 ) -> Result<T> {
-    let engine = Engine::open(&existing_engine_path(app_data_dir)?, DEFAULT_COMMIT_LIMITS)?;
+    let engine =
+        Engine::open_rebuildable(&existing_engine_path(app_data_dir)?, DEFAULT_COMMIT_LIMITS)?;
     let outcome = read(&engine);
     engine.close()?;
     outcome

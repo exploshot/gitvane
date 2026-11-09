@@ -1,18 +1,15 @@
 use std::{
-    fs::{File, remove_file},
+    fs::{File, OpenOptions, remove_file, rename},
     io::{self, BufRead, BufReader, BufWriter, Read, Write},
+    os::unix::fs::OpenOptionsExt,
     path::Path,
 };
 
 use redb::{ConcurrencyMode, Database, ReadableDatabase, ReadableTable, backends::FileBackend};
 use shared_errors::Error;
-use tempfile::NamedTempFile;
 
 use super::{
-    format::{
-        ENGINE_FORMAT, containing_directory, refuse_network_filesystem, stored_format,
-        sync_containing_directory,
-    },
+    format::{ENGINE_FORMAT, refuse_network_filesystem, stored_format, sync_containing_directory},
     keyspace::MAX_RECORD_BYTES,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable},
 };
@@ -21,6 +18,7 @@ use crate::error::{store_err, store_failure};
 pub const EXPORT_MAGIC: &[u8; 8] = b"GVSTORE\0";
 pub const EXPORT_FORMAT: u32 = 1;
 const RECORD_TOO_LARGE: &str = "record exceeds size limit";
+const STAGING_FILE_MODE: u32 = 0o600;
 
 fn write_chunk(writer: &mut impl Write, bytes: &[u8]) -> Result<(), Error> {
     if bytes.len() > MAX_RECORD_BYTES {
@@ -73,14 +71,26 @@ pub(super) fn export(database: &Database, destination: &Path) -> Result<(), Erro
     })
 }
 
-pub(super) fn backup(database: &Database, destination: &Path) -> Result<(), Error> {
+pub(super) fn sweep_staging(staging: &Path) -> Result<(), Error> {
+    match remove_file(staging) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(store_err("sweep", ENGINE_SUBJECT)(error)),
+    }
+}
+
+pub(super) fn backup(database: &Database, staging: &Path, destination: &Path) -> Result<(), Error> {
     let transaction = database.begin_read().map_err(store_err("begin_read", ENGINE_SUBJECT))?;
     let source =
         transaction.open_table(ENGINE_RECORDS).map_err(store_err("open_table", ENGINE_SUBJECT))?;
-    let staged = containing_directory(destination)
-        .and_then(NamedTempFile::new_in)
+    let staged = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(STAGING_FILE_MODE)
+        .open(staging)
         .map_err(store_err("backup", ENGINE_SUBJECT))?;
-    let file = staged.as_file().try_clone().map_err(store_err("backup", ENGINE_SUBJECT))?;
+    let file = staged.try_clone().map_err(store_err("backup", ENGINE_SUBJECT))?;
     write_database(file, |table| {
         for entry in source.iter().map_err(store_err("iter", ENGINE_SUBJECT))? {
             let (key, value) = entry.map_err(store_err("iter", ENGINE_SUBJECT))?;
@@ -90,8 +100,8 @@ pub(super) fn backup(database: &Database, destination: &Path) -> Result<(), Erro
         }
         Ok(())
     })?;
-    staged.as_file().sync_all().map_err(store_err("backup", ENGINE_SUBJECT))?;
-    staged.persist(destination).map_err(store_err("backup", ENGINE_SUBJECT))?;
+    staged.sync_all().map_err(store_err("backup", ENGINE_SUBJECT))?;
+    rename(staging, destination).map_err(store_err("backup", ENGINE_SUBJECT))?;
     sync_containing_directory(destination, "backup")
 }
 

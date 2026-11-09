@@ -433,14 +433,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_task_launch_profile (singleton) {
-        singleton -> Integer,
-        version -> Integer,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
     durable_authorized_repositories (grantee, record_key) {
         grantee -> Text,
         record_key -> Text,
@@ -530,17 +522,6 @@ diesel::table! {
         body -> Text,
         anchor_head_oid -> Text,
         anchor_state -> Text,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    pr_inbox_last_used_filter (slot) {
-        slot -> Integer,
-        bucket -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        saved_filter_id -> Nullable<Text>,
         updated_at -> BigInt,
     }
 }
@@ -763,60 +744,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_pull_request_projection (generation) {
-        generation -> BigInt,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        title -> Text,
-        state -> Text,
-        base_oid -> Text,
-        head_oid -> Text,
-        revision -> BigInt,
-        revision_oid -> Text,
-        projected_at -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_agent_review_reports (run_id) {
-        run_id -> Text,
-        repository_identity -> Text,
-        local_pull_request_id -> Text,
-        source_revision_oid -> Text,
-        dependency_audit -> Text,
-        api_audit -> Text,
-        created_at_ms -> BigInt,
-        expires_at_ms -> BigInt,
-    }
-}
-
-diesel::table! {
-    local_agent_review_suggestions (id) {
-        id -> Text,
-        run_id -> Text,
-        file_path -> Text,
-        side -> Text,
-        line -> BigInt,
-        body -> Text,
-        replacement -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
-    conflict_agent_drafts (run_id) {
-        run_id -> Text,
-        rowid -> BigInt,
-        repository_identity -> Text,
-        operation_id -> Text,
-        branch_name -> Text,
-        bundle_json -> Text,
-        proposal_json -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
     review_analysis (id) {
         id -> Text,
         provider_account_id -> Text,
@@ -889,17 +816,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    saved_pr_inbox_filter (id) {
-        id -> Text,
-        name -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        sort_order -> Integer,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
     saved_pr_view (id) {
         id -> Text,
         provider_account_id -> Nullable<Text>,
@@ -928,8 +844,6 @@ diesel::table! {
 }
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
-diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
-diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
 diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
@@ -1013,7 +927,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     dependency_analysis_provenance,
     durable_account_registry,
     durable_app_settings,
-    local_task_launch_profile,
     durable_authorized_repositories,
     durable_import_completion,
     durable_provider_profiles,
@@ -1025,7 +938,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     durable_worktree_view_state,
     conditional_request_validator,
     draft_comment,
-    pr_inbox_last_used_filter,
     provider_account,
     provider_account_team,
     provider_account_team_refresh,
@@ -1043,10 +955,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_command_options,
     repository_settings,
     review_draft,
-    local_pull_request_projection,
-    local_agent_review_reports,
-    local_agent_review_suggestions,
-    conflict_agent_drafts,
     review_analysis,
     review_analysis_chunk,
     review_analysis_file_index,
@@ -1054,7 +962,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,
-    saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,
     worktree,

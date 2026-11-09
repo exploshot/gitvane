@@ -5,7 +5,10 @@ use shared_types::{
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
+    conflict_agent_drafts::StoredDraftRow,
     lease_ledger::LeaseLedger,
+    local_pull_request_projection::StoredLocalPullRequestProjection,
+    local_task_launch_profile::LocalTaskLaunchOverride,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
     preview::{
@@ -15,7 +18,8 @@ use crate::{
     review_marks::{StoredReviewMark, StoredReviewMarkHead},
     sql::{
         StackImportRecord, StackOperationRecord, StackRecord, flow_executions::StoredFlowExecution,
-        flows::StoredFlow, multiplan::StoredMultiplan, stack_group::StoredDroppedChange,
+        flows::StoredFlow, local_agent_reviews::StoredLocalAgentReport, multiplan::StoredMultiplan,
+        stack_group::StoredDroppedChange,
     },
 };
 
@@ -55,6 +59,21 @@ pub const PR_INBOX_LAST_USED_FILTER: Keyspace<StoredPrInboxLastUsedFilter> =
 pub const SAVED_PR_INBOX_FILTER_GENERATION: Keyspace<()> = Keyspace::new(
     "durable.saved_pr_inbox_filter_generation",
     &[0x31, 0x03],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const LOCAL_PULL_REQUEST_PROJECTIONS: Keyspace<StoredLocalPullRequestProjection> =
+    Keyspace::new(
+        "durable.local_pull_request_projections",
+        &[0x50, 0x01],
+        1,
+        DurabilityClass::Synced,
+    );
+
+pub const LOCAL_PULL_REQUEST_PROJECTION_GENERATION: Keyspace<i64> = Keyspace::new(
+    "durable.local_pull_request_projection_generation",
+    &[0x50, 0x02],
     1,
     DurabilityClass::Synced,
 );
@@ -138,6 +157,19 @@ pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
 pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
     Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
 
+pub const LOCAL_TASK_LAUNCH_PROFILE: Keyspace<LocalTaskLaunchOverride> =
+    Keyspace::new("durable.local_task_launch_profile", &[0x4A, 0x01], 1, DurabilityClass::Synced);
+
+pub const CONFLICT_AGENT_DRAFTS: Keyspace<StoredDraftRow> =
+    Keyspace::new("durable.conflict_agent_drafts", &[0x4A, 0x02], 1, DurabilityClass::Synced);
+
+pub const CONFLICT_AGENT_DRAFT_BY_OPERATION: Keyspace<String> = Keyspace::new(
+    "durable.conflict_agent_draft_by_operation",
+    &[0x4A, 0x03],
+    1,
+    DurabilityClass::Synced,
+);
+
 pub const STACK_RECORDS: Keyspace<StackRecord> =
     Keyspace::new("durable.stack_records", &[0x3B, 0x01], 1, DurabilityClass::Synced);
 
@@ -175,6 +207,19 @@ pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
     1,
     DurabilityClass::Synced,
 );
+
+pub const LOCAL_AGENT_REVIEW_REPORTS: Keyspace<StoredLocalAgentReport> =
+    Keyspace::new("durable.local_agent_review_reports", &[0x53, 0x01], 1, DurabilityClass::Synced);
+
+pub const LOCAL_AGENT_REPORTS_BY_SCOPE: Keyspace<String> = Keyspace::new(
+    "durable.local_agent_reports_by_scope",
+    &[0x53, 0x02],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const LOCAL_AGENT_SUGGESTION_RUNS: Keyspace<String> =
+    Keyspace::new("durable.local_agent_suggestion_runs", &[0x53, 0x03], 1, DurabilityClass::Synced);
 
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
@@ -216,6 +261,8 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         SAVED_PR_INBOX_FILTERS.descriptor(),
         PR_INBOX_LAST_USED_FILTER.descriptor(),
         SAVED_PR_INBOX_FILTER_GENERATION.descriptor(),
+        LOCAL_PULL_REQUEST_PROJECTIONS.descriptor(),
+        LOCAL_PULL_REQUEST_PROJECTION_GENERATION.descriptor(),
         REVIEW_MARK_HEADS.descriptor(),
         REVIEW_MARKS.descriptor(),
         STACK_RECORDED_RESOLUTIONS.descriptor(),
@@ -241,6 +288,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MCP_TOOL_APPROVALS.descriptor(),
         MCP_SERVER_ACTIVATIONS.descriptor(),
         AGENT_EGRESS_HOST_APPROVALS.descriptor(),
+        LOCAL_TASK_LAUNCH_PROFILE.descriptor(),
+        CONFLICT_AGENT_DRAFTS.descriptor(),
+        CONFLICT_AGENT_DRAFT_BY_OPERATION.descriptor(),
         STACK_RECORDS.descriptor(),
         STACK_IDENTITIES.descriptor(),
         STACK_BRANCH_OWNERS.descriptor(),
@@ -251,6 +301,9 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         STACK_OPERATION_RESTORE_EDGES.descriptor(),
         STACK_DROPPED_CHANGES.descriptor(),
         STACK_DROPPED_CHANGE_SEQUENCE.descriptor(),
+        LOCAL_AGENT_REVIEW_REPORTS.descriptor(),
+        LOCAL_AGENT_REPORTS_BY_SCOPE.descriptor(),
+        LOCAL_AGENT_SUGGESTION_RUNS.descriptor(),
     ];
     #[cfg(feature = "test-support")]
     keyspaces.extend([
@@ -278,6 +331,8 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     SAVED_PR_INBOX_FILTERS.prefix(),
     PR_INBOX_LAST_USED_FILTER.prefix(),
     SAVED_PR_INBOX_FILTER_GENERATION.prefix(),
+    LOCAL_PULL_REQUEST_PROJECTIONS.prefix(),
+    LOCAL_PULL_REQUEST_PROJECTION_GENERATION.prefix(),
     REVIEW_MARK_HEADS.prefix(),
     REVIEW_MARKS.prefix(),
     STACK_RECORDED_RESOLUTIONS.prefix(),
@@ -303,6 +358,9 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MCP_TOOL_APPROVALS.prefix(),
     MCP_SERVER_ACTIVATIONS.prefix(),
     AGENT_EGRESS_HOST_APPROVALS.prefix(),
+    LOCAL_TASK_LAUNCH_PROFILE.prefix(),
+    CONFLICT_AGENT_DRAFTS.prefix(),
+    CONFLICT_AGENT_DRAFT_BY_OPERATION.prefix(),
     STACK_RECORDS.prefix(),
     STACK_IDENTITIES.prefix(),
     STACK_BRANCH_OWNERS.prefix(),
@@ -313,6 +371,9 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     STACK_OPERATION_RESTORE_EDGES.prefix(),
     STACK_DROPPED_CHANGES.prefix(),
     STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
+    LOCAL_AGENT_REVIEW_REPORTS.prefix(),
+    LOCAL_AGENT_REPORTS_BY_SCOPE.prefix(),
+    LOCAL_AGENT_SUGGESTION_RUNS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

@@ -6,24 +6,22 @@ use store::sql_schema::{
     agent_run_process_identity, agent_run_provenance, agent_run_steps, agent_run_unread_output,
     agent_run_usage, agent_run_user_layers, agent_runs, agent_tool_calls, bus_clock_state,
     bus_deliveries, bus_grants, bus_mailboxes, bus_messages, bus_principals, bus_retention_cursor,
-    bus_threads, conditional_request_validator, conflict_agent_drafts,
-    dependency_analysis_provenance, draft_comment, durable_account_registry, durable_app_settings,
-    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
-    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
-    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    local_agent_review_reports, local_agent_review_suggestions, local_check_definitions,
-    local_check_runs, local_pull_request_projection, local_task_launch_profile, microvm_residue,
-    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
+    bus_threads, conditional_request_validator, dependency_analysis_provenance, draft_comment,
+    durable_account_registry, durable_app_settings, durable_authorized_repositories,
+    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
+    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
+    durable_workspace_session, durable_worktree_view_state, local_check_definitions,
+    local_check_runs, microvm_residue, microvm_sessions, model_account_pool_state,
+    model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
+    provider_account, provider_account_team, provider_account_team_refresh, provider_repository,
+    pull_request, pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
     pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
     pull_request_sync_state, recent_repository, recent_repository_import, repository,
     repository_command_options, repository_configuration_legacy_keys, repository_provider_link,
     repository_settings, review_analysis, review_analysis_chunk,
     review_analysis_configured_teammate, review_analysis_file_index,
     review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
-    review_draft, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, worktree,
+    review_draft, saved_pr_view, saved_pr_view_preset_seed, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -396,17 +394,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("durable_app_settings projection");
     assert!(durable_app_settings_rows.is_empty());
     covered += 1;
-    let local_task_launch_profile_rows = local_task_launch_profile::table
-        .select((
-            local_task_launch_profile::singleton,
-            local_task_launch_profile::version,
-            local_task_launch_profile::payload,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i32, i32, Vec<u8>)>(&mut connection)
-        .expect("local task launch profile projection");
-    assert!(local_task_launch_profile_rows.is_empty());
-    covered += 1;
     let durable_authorized_repositories_rows = durable_authorized_repositories::table
         .select((
             durable_authorized_repositories::grantee,
@@ -690,24 +677,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(review_drafts.is_empty());
     covered += 1;
 
-    let local_pull_request_projections = local_pull_request_projection::table
-        .select((
-            local_pull_request_projection::repository_identity,
-            local_pull_request_projection::local_pull_request_id,
-            local_pull_request_projection::title,
-            local_pull_request_projection::state,
-            local_pull_request_projection::base_oid,
-            local_pull_request_projection::head_oid,
-            local_pull_request_projection::revision,
-            local_pull_request_projection::revision_oid,
-            local_pull_request_projection::projected_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, i64, String, i64)>(&mut connection)
-        .expect("local pull request projection projection");
-    assert!(local_pull_request_projections.is_empty());
-    covered += 1;
-
     let local_check_definition_rows = local_check_definitions::table
         .select((
             local_check_definitions::repository_identity,
@@ -735,58 +704,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String, i64, i64, String)>(&mut connection)
         .expect("local check runs projection");
     assert!(local_check_run_rows.is_empty());
-    covered += 1;
-
-    let agent_review_reports = local_agent_review_reports::table
-        .select((
-            local_agent_review_reports::run_id,
-            local_agent_review_reports::repository_identity,
-            local_agent_review_reports::local_pull_request_id,
-            local_agent_review_reports::source_revision_oid,
-            local_agent_review_reports::dependency_audit,
-            local_agent_review_reports::api_audit,
-            local_agent_review_reports::created_at_ms,
-            local_agent_review_reports::expires_at_ms,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, i64, i64)>(&mut connection)
-        .expect("local agent review reports projection");
-    assert!(agent_review_reports.is_empty());
-    covered += 1;
-
-    let agent_review_suggestions = local_agent_review_suggestions::table
-        .select((
-            local_agent_review_suggestions::id,
-            local_agent_review_suggestions::run_id,
-            local_agent_review_suggestions::file_path,
-            local_agent_review_suggestions::side,
-            local_agent_review_suggestions::line,
-            local_agent_review_suggestions::body,
-            local_agent_review_suggestions::replacement,
-            local_agent_review_suggestions::state,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i64, String, Option<String>, String)>(
-            &mut connection,
-        )
-        .expect("local agent review suggestions projection");
-    assert!(agent_review_suggestions.is_empty());
-    covered += 1;
-
-    let conflict_drafts = conflict_agent_drafts::table
-        .select((
-            conflict_agent_drafts::run_id,
-            conflict_agent_drafts::repository_identity,
-            conflict_agent_drafts::operation_id,
-            conflict_agent_drafts::branch_name,
-            conflict_agent_drafts::bundle_json,
-            conflict_agent_drafts::proposal_json,
-            conflict_agent_drafts::state,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, Option<String>, String)>(&mut connection)
-        .expect("conflict agent draft projection");
-    assert!(conflict_drafts.is_empty());
     covered += 1;
 
     let review_analyses = review_analysis::table
@@ -1028,36 +945,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, i64, String, Option<String>, i64, Option<i64>)>(&mut connection)
         .expect("pull request inbox state projection");
     assert!(inbox_states.is_empty());
-    covered += 1;
-
-    let saved_inbox_filters = saved_pr_inbox_filter::table
-        .select((
-            saved_pr_inbox_filter::id,
-            saved_pr_inbox_filter::name,
-            saved_pr_inbox_filter::validated_filter_json,
-            saved_pr_inbox_filter::include_drafts,
-            saved_pr_inbox_filter::sort_order,
-            saved_pr_inbox_filter::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Option<String>, bool, i32, i64)>(&mut connection)
-        .expect("saved pr inbox filter projection");
-    assert!(saved_inbox_filters.is_empty());
-    covered += 1;
-
-    let last_used_filters = pr_inbox_last_used_filter::table
-        .select((
-            pr_inbox_last_used_filter::slot,
-            pr_inbox_last_used_filter::bucket,
-            pr_inbox_last_used_filter::validated_filter_json,
-            pr_inbox_last_used_filter::include_drafts,
-            pr_inbox_last_used_filter::saved_filter_id,
-            pr_inbox_last_used_filter::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i32, String, Option<String>, bool, Option<String>, i64)>(&mut connection)
-        .expect("pr inbox last used filter projection");
-    assert!(last_used_filters.is_empty());
     covered += 1;
 
     let validators = conditional_request_validator::table

@@ -28,7 +28,7 @@ pub use self::registry::{PROBE_INDEX, PROBE_INDEXED_SOURCE, PROBE_RELAXED, PROBE
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
     compaction::{EngineCompaction, compact_exclusive},
-    format::{ENGINE_FORMAT, MigrationStep, backup_path},
+    format::{ENGINE_FORMAT, MigrationStep, backup_path, backup_staging_path},
     inspect::{EngineInspection, KeyspaceReport, RecordSample, VerifyFinding},
     keyspace::{
         DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix, MAX_RECORD_BYTES,
@@ -37,20 +37,22 @@ pub use self::{
     metrics::{LatencyPercentiles, METRIC_SAMPLE_WINDOW, MetricsSnapshot, PeerMetrics},
     peer_metrics::PeerDirectory,
     registry::{
-        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, COMMIT_COUNTER, FLOW_DEFINITIONS,
-        FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS, FLOW_EXECUTIONS_BY_FLOW,
-        FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS, FLOW_SIMULATIONS, FLOW_VERSIONS,
-        FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER, MCP_APPROVAL_BOUNDARIES,
-        MCP_APPROVAL_POLICY_DIGESTS, MCP_APPROVAL_SCOPE, MCP_SERVER_ACTIVATIONS,
-        MCP_TOOL_APPROVALS, MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLANS,
-        PR_INBOX_LAST_USED_FILTER, PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS,
-        PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP, PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES,
-        REGISTERED_PREFIXES, REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS, REVIEW_MARK_HEADS,
-        REVIEW_MARKS, SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS,
-        STACK_BRANCH_OWNERS, STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES,
-        STACK_GROUP_IMPORTS, STACK_IDENTITIES, STACK_OPERATION_GATES,
-        STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS, STACK_RECORDED_RESOLUTIONS, STACK_RECORDS,
-        STACK_REVISIONS,
+        AGENT_EGRESS_HOST_APPROVALS, AGENT_LOG, COMMIT_COUNTER, CONFLICT_AGENT_DRAFT_BY_OPERATION,
+        CONFLICT_AGENT_DRAFTS, FLOW_DEFINITIONS, FLOW_EXECUTION_RUNS, FLOW_EXECUTIONS,
+        FLOW_EXECUTIONS_BY_FLOW, FLOW_EXECUTIONS_BY_MULTIPLAN_PR, FLOW_RUNNING_EXECUTIONS,
+        FLOW_SIMULATIONS, FLOW_VERSIONS, FORMAT_VERSION, HISTORY_SIZE_REPORT, LEASE_LEDGER,
+        LOCAL_AGENT_REPORTS_BY_SCOPE, LOCAL_AGENT_REVIEW_REPORTS, LOCAL_AGENT_SUGGESTION_RUNS,
+        LOCAL_PULL_REQUEST_PROJECTION_GENERATION, LOCAL_PULL_REQUEST_PROJECTIONS,
+        LOCAL_TASK_LAUNCH_PROFILE, MCP_APPROVAL_BOUNDARIES, MCP_APPROVAL_POLICY_DIGESTS,
+        MCP_APPROVAL_SCOPE, MCP_SERVER_ACTIVATIONS, MCP_TOOL_APPROVALS, MULTIPLAN_ENTITY_OWNERS,
+        MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, PR_INBOX_LAST_USED_FILTER, PREVIEW_CAPACITY_GUARD,
+        PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP,
+        PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES, REGISTERED_PREFIXES,
+        REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS, REVIEW_MARK_HEADS, REVIEW_MARKS,
+        SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS, STACK_BRANCH_OWNERS,
+        STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES, STACK_GROUP_IMPORTS,
+        STACK_IDENTITIES, STACK_OPERATION_GATES, STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS,
+        STACK_RECORDED_RESOLUTIONS, STACK_RECORDS, STACK_REVISIONS,
     },
     retention::{AGENT_LOG_MAX_BYTES, AGENT_LOG_MAX_RECORDS, AgentLogTrim},
     snapshot::Snapshot,
@@ -118,6 +120,7 @@ impl Engine {
         refuse_network_filesystem(path)?;
         refuse_newer_format(path, target_format)?;
         let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
+        transfer::sweep_staging(&backup_staging_path(path))?;
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;
         }
@@ -139,6 +142,7 @@ impl Engine {
         peers: Option<PeerDirectory>,
     ) -> Result<Self, Error> {
         let counter = initialise(&database, format)?;
+        let enrollment = peers.as_ref().map(PeerDirectory::enroll).transpose()?;
         let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
@@ -149,7 +153,7 @@ impl Engine {
             published_sender,
             limits,
             Arc::clone(&metrics),
-            peers.clone(),
+            enrollment,
         )?;
         Ok(Self {
             database,

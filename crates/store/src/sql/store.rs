@@ -3,9 +3,9 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use shared_errors::{Error, Result, ReviewRepositoryRejection, SavedPrViewRejection};
 use shared_types::{
-    LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisPage, ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, SetReviewNodesExpandedRequest,
+    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisPage, ReviewAnalysisScope,
+    ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    SetReviewNodesExpandedRequest,
 };
 
 use crate::sql::error::{
@@ -18,13 +18,12 @@ use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
-    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer,
-    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
-    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
+    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
+    WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
-use crate::sql::repositories::local_pull_request_projection::LocalPullRequestProjectionRepository;
 use crate::sql::repositories::pr_query::{
     PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches, StackBranchIndex,
 };
@@ -44,11 +43,10 @@ use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
 #[cfg(feature = "test-fixtures")]
 use crate::sql::tables::REPOSITORY_TABLE;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
-    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
-    WORKTREE_TABLE,
+    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
+    REPOSITORY_PROVIDER_LINK_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
@@ -97,85 +95,8 @@ const PUBLISH_REVIEW_ANALYSIS_OPERATION: &str = "store_publish_review_analysis";
 const SET_REVIEW_DENSITY_OPERATION: &str = "store_set_review_density";
 const REPLACE_REVIEW_TEAMMATES_OPERATION: &str = "store_replace_review_teammates";
 const SET_REVIEW_NODE_EXPANDED_OPERATION: &str = "store_set_review_node_expanded";
-const UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
-    "store_upsert_local_pull_request_projection";
-const DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
-    "store_delete_local_pull_request_projection";
 const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
     "provider repository path matches multiple rows in one account";
-
-pub fn upsert_local_pull_request_projection(
-    connection: &mut SqliteConnection,
-    projection: &LocalPullRequestProjectionRecord,
-) -> Result<()> {
-    write_transaction(
-        connection,
-        UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
-        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-        |connection| LocalPullRequestProjectionRepository::upsert(connection, projection),
-    )
-}
-
-pub fn upsert_local_pull_request_projection_if_unchanged(
-    connection: &mut SqliteConnection,
-    projection: &LocalPullRequestProjectionRecord,
-    expected: Option<&LocalPullRequestProjectionRecord>,
-) -> Result<bool> {
-    write_transaction(
-        connection,
-        UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
-        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-        |connection| {
-            LocalPullRequestProjectionRepository::upsert_if_unchanged(
-                connection, projection, expected,
-            )
-        },
-    )
-}
-
-pub fn get_local_pull_request_projection(
-    connection: &mut SqliteConnection,
-    repository_identity: &LocalRepositoryIdentity,
-    id: &LocalPullRequestId,
-) -> Result<Option<LocalPullRequestProjectionRecord>> {
-    LocalPullRequestProjectionRepository::get(connection, repository_identity, id)
-}
-
-pub fn list_local_pull_request_projections(
-    connection: &mut SqliteConnection,
-    repository_identity: &LocalRepositoryIdentity,
-) -> Result<Vec<LocalPullRequestProjectionRecord>> {
-    LocalPullRequestProjectionRepository::list(connection, repository_identity)
-}
-
-pub fn delete_local_pull_request_projection(
-    connection: &mut SqliteConnection,
-    repository_identity: &LocalRepositoryIdentity,
-    id: &LocalPullRequestId,
-) -> Result<bool> {
-    write_transaction(
-        connection,
-        DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
-        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-        |connection| {
-            LocalPullRequestProjectionRepository::delete(connection, repository_identity, id)
-        },
-    )
-}
-
-pub fn delete_local_pull_request_projection_if_unchanged(
-    connection: &mut SqliteConnection,
-    projection: &LocalPullRequestProjectionRecord,
-) -> Result<bool> {
-    write_transaction(
-        connection,
-        DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
-        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-        |connection| {
-            LocalPullRequestProjectionRepository::delete_if_unchanged(connection, projection)
-        },
-    )
-}
 
 pub fn replace_current_review_comparison(
     connection: &mut SqliteConnection,

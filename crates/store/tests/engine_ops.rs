@@ -11,6 +11,7 @@ const PROBE_COUNT: u32 = 3;
 const SAMPLE_LIMIT: usize = 2;
 const METRIC_WRITES: u32 = 40;
 const PUBLISH_FLOOR: u64 = 9;
+const DEAD_PEER_PROCESS: u32 = 4_000_000_000;
 const UNREGISTERED_KEY: &[u8] = &[0x7E, 0x00, 0x01];
 const PROBE_SYNCED_PREFIX: &[u8] = &[0x7F, 0x01];
 const VERSION_AHEAD: u64 = 9_999;
@@ -130,6 +131,28 @@ fn verify_reports_unregistered_undecodable_and_future_versioned_records() {
         f,
         VerifyFinding::VersionAheadOfCounter { version, .. } if *version == VERSION_AHEAD
     )));
+    engine.close().unwrap();
+}
+
+#[test]
+fn a_peer_file_without_a_held_lock_is_not_reported_and_is_retired() {
+    let directory = tempfile::tempdir().unwrap();
+    let engine = open(&directory);
+    for index in 0..METRIC_WRITES {
+        put(&engine, &PROBE_SYNCED, &probe_key(index), "value");
+    }
+    let peers_directory = directory.path().join("engine.peers");
+    let dead_file = peers_directory.join(format!("{DEAD_PEER_PROCESS}.json"));
+    std::fs::write(&dead_file, serde_json::to_vec(&engine.metrics()).unwrap()).unwrap();
+    let json_files = std::fs::read_dir(&peers_directory)
+        .unwrap()
+        .filter(|entry| entry.as_ref().unwrap().path().extension().is_some_and(|e| e == "json"))
+        .count();
+    assert_eq!(json_files, 2);
+    let reported = engine.peer_metrics().unwrap();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].process_id, std::process::id());
+    assert!(!dead_file.exists());
     engine.close().unwrap();
 }
 

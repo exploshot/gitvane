@@ -21,9 +21,9 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 136;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 138;
 pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
-pub const LATEST_MIGRATION_VERSION: usize = 137;
+pub const LATEST_MIGRATION_VERSION: usize = 139;
 
 pub fn latest_migration_version() -> String {
     format!("{LATEST_MIGRATION_VERSION:014}")

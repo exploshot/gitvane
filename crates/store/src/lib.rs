@@ -44,6 +44,7 @@ mod cache_roles;
 mod ci_insights;
 mod commit_graph;
 mod commit_nodes;
+mod conflict_agent_drafts;
 mod db;
 mod durable;
 mod durable_engine;
@@ -64,6 +65,8 @@ mod gitlab_review_lock;
 mod history_size_cache;
 mod job_sequence_ledger;
 pub mod lease_ledger;
+mod local_pull_request_projection;
+mod local_task_launch_profile;
 mod mcp_approvals;
 mod ownership_gaps;
 mod pr_flow_insights_cache;
@@ -75,6 +78,12 @@ mod repository_settings;
 mod review_marks;
 mod stack_resolution;
 pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
+pub use local_pull_request_projection::{
+    StoredLocalPullRequestProjection, StoredLocalPullRequestState,
+    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
+    get_local_pull_request_projection, list_local_pull_request_projections,
+    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
+};
 pub use pr_inbox_filters::{
     PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
     StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter, delete_saved_pr_inbox_filter,
@@ -127,6 +136,10 @@ pub use tracker_preview_version::{
 #[path = "../tests/unit/secure_fs.rs"]
 mod secure_fs_tests;
 mod sql;
+pub use conflict_agent_drafts::{
+    StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
+    record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
+};
 pub use mcp_approvals::{
     get_tool_approval_scope, list_server_activations, matching_tool_approvals, put_tool_approval,
     revoke_tool_approval, set_server_activation, set_tool_approval_policy_digest,
@@ -148,10 +161,6 @@ pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
     AgentEgressAllowedRecordInput, AgentEgressDenialRecordInput,
-};
-pub use sql::conflict_agent_drafts::{
-    StoredConflictAgentDraft, get_conflict_agent_draft, latest_conflict_agent_draft,
-    record_conflict_agent_run, save_conflict_agent_draft, settle_conflict_agent_draft,
 };
 pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
@@ -220,6 +229,10 @@ pub use durable::{
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};
+pub use local_task_launch_profile::{
+    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
+    put_local_task_launch_override,
+};
 pub use ownership_gaps::{get_ownership_gaps, put_ownership_gaps};
 pub use provider_refresh_lock::ProviderRefreshLock;
 pub use pull_request_inbox_lock::{PullRequestInboxLock, PullRequestInboxLockGuard};
@@ -232,10 +245,6 @@ pub use schema::{
     COMMIT_NODE_CACHE_TABLE, META_TABLE, OWNERSHIP_GAPS_CACHE_TABLE, PR_FLOW_INSIGHTS_CACHE_TABLE,
     SCHEMA_VERSION, SCHEMA_VERSION_KEY, STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
     WORKTREE_VIEW_STATE_TABLE, commit_graph_cache_key, worktree_view_state_key,
-};
-pub use sql::{
-    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
-    put_local_task_launch_override,
 };
 pub use view_state::{
     WORKTREE_VIEW_STATE_ROW_LIMIT, WORKTREE_VIEW_STATE_VALUE_BUDGET_BYTES, WorktreeViewStateLoad,
@@ -296,25 +305,24 @@ pub use sql::{
     DRAFT_COMMENT_LIST_LIMIT, DRAFT_COMMENT_TABLE, DURABLE_RECORD_LIST_LIMIT, DefaultPresetSeed,
     DiffSide, DraftCommentRecord, FINISH_INBOX_SWEEP_OPERATION, FIRST_INBOX_SWEEP_GENERATION,
     FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, HeadReconciliation,
-    LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION,
-    LOCAL_PULL_REQUEST_PROJECTION_TABLE, LONG_OID_LENGTH, LocalDirectoryPath,
-    LocalPullRequestProjectionRecord, MAX_BODY_BYTES, MAX_CONFIGURED_REVIEW_TEAMMATES,
-    MAX_DRAFT_COMMENTS_PER_DRAFT, MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES,
-    MAX_LOCAL_CHECK_RUNS_PER_HEAD, MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES,
-    MAX_PULL_REQUEST_LABELS, MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
+    LIST_INBOX_OPERATION, LOAD_CONDITIONAL_VALIDATORS_OPERATION, LONG_OID_LENGTH,
+    LocalDirectoryPath, LocalPullRequestProjectionRecord, MAX_BODY_BYTES,
+    MAX_CONFIGURED_REVIEW_TEAMMATES, MAX_DRAFT_COMMENTS_PER_DRAFT,
+    MAX_DROPPED_ENTITY_CHANGES_PER_STACK, MAX_LABEL_BYTES, MAX_LOCAL_CHECK_RUNS_PER_HEAD,
+    MAX_PATH_BYTES, MAX_PR_INBOX_ACCOUNTS, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_LABELS,
+    MAX_PULL_REQUEST_PAGE_SIZE, MAX_PULL_REQUEST_REVIEWERS,
     MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     MAX_SERIALIZED_LABELS_JSON_BYTES, MAX_TEXT_FIELD_BYTES, MIGRATIONS, MIN_LINE_NUMBER,
-    PR_INBOX_LAST_USED_FILTER_TABLE, PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT,
-    PRESET_FAILING_CI_NAME, PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX,
-    PRESET_LOGIN_ABSENT, PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT,
-    PRESET_STACKED_ON_MY_BRANCHES_NAME, PRESET_STACKED_ON_MY_BRANCHES_SLOT,
-    PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE,
-    PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE,
-    PROVIDER_REPOSITORY_LIST_LIMIT, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_INBOX_ENTRY_TABLE,
-    PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_LIST_LIMIT, PULL_REQUEST_REVIEW_COMPARISON_TABLE,
-    PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, PULL_REQUEST_REVIEWER_LIST_LIMIT,
-    PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    PresetSeedOutcome, ProviderAccountRecord, ProviderAccountRegistration,
+    PRESET_ASSIGNED_TO_ME_NAME, PRESET_ASSIGNED_TO_ME_SLOT, PRESET_FAILING_CI_NAME,
+    PRESET_FAILING_CI_SLOT, PRESET_FAILING_CI_VALUE, PRESET_ID_PREFIX, PRESET_LOGIN_ABSENT,
+    PRESET_REVIEW_REQUESTED_NAME, PRESET_REVIEW_REQUESTED_SLOT, PRESET_STACKED_ON_MY_BRANCHES_NAME,
+    PRESET_STACKED_ON_MY_BRANCHES_SLOT, PROVIDER_ACCOUNT_LIST_LIMIT,
+    PROVIDER_ACCOUNT_PER_HOST_LIMIT, PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,
+    PROVIDER_ACCOUNT_TEAM_TABLE, PROVIDER_REPOSITORY_LIST_LIMIT, PROVIDER_REPOSITORY_TABLE,
+    PULL_REQUEST_INBOX_ENTRY_TABLE, PULL_REQUEST_INBOX_STATE_TABLE, PULL_REQUEST_LIST_LIMIT,
+    PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
+    PULL_REQUEST_REVIEWER_LIST_LIMIT, PULL_REQUEST_REVIEWER_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
+    PULL_REQUEST_TABLE, PresetSeedOutcome, ProviderAccountRecord, ProviderAccountRegistration,
     ProviderAccountTeamRefresh, ProviderHost, ProviderRepositoryHistoryRecord,
     ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestCacheCursor,
     PullRequestCacheRegistration, PullRequestCacheSnapshot, PullRequestCacheTarget,
@@ -335,15 +343,15 @@ pub use sql::{
     RepositoryRecord, ReviewComparisonCapture, ReviewDraftRecord, ReviewDraftState,
     ReviewDraftVerdict, ReviewPublicationBaseline, ReviewPublicationSelector,
     ReviewSubmissionGuard, ReviewerReplacement, SAVED_PR_INBOX_FILTER_LIST_LIMIT,
-    SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_PRESET_SEED_TABLE,
-    SAVED_PR_VIEW_TABLE, SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH,
-    SAVED_VIEW_FILTER_MAX_TEXT_BYTES, SHM_SIDECAR_SUFFIX, SHORT_OID_LENGTH, SQL_DATABASE_FILE_NAME,
-    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY,
-    SQL_WRITER_BATCH_BYTE_LIMIT, SQL_WRITER_BATCH_JOB_LIMIT, SQLITE_INTERNAL_TABLE_PATTERN,
-    SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad, SavedPrViewMatchCount,
-    SavedPrViewMatches, SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore,
-    StoredDeployment, StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE,
-    UNSUPPORTED_ASSIGNEE, UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
+    SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,
+    SAVED_VIEW_FILTER_MAX_CLAUSES, SAVED_VIEW_FILTER_MAX_DEPTH, SAVED_VIEW_FILTER_MAX_TEXT_BYTES,
+    SHM_SIDECAR_SUFFIX, SHORT_OID_LENGTH, SQL_DATABASE_FILE_NAME, SQL_DATABASE_SUBJECT,
+    SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT,
+    SQL_WRITER_BATCH_JOB_LIMIT, SQLITE_INTERNAL_TABLE_PATTERN, SavedPrViewDefect,
+    SavedPrViewFailure, SavedPrViewLoad, SavedPrViewMatchCount, SavedPrViewMatches,
+    SavedPrViewRecord, SavedPrViewRepository, SavedViewFilter, SqlStore, StoredDeployment,
+    StoredDraftComment, StoredProviderKind, UNDECODABLE_FILTER_MESSAGE, UNSUPPORTED_ASSIGNEE,
+    UNSUPPORTED_CI_STATUS, UNSUPPORTED_HAS_CONFLICT, UNSUPPORTED_IS_STACKED,
     UNSUPPORTED_PREDICATE_MESSAGE, UPSERT_CONDITIONAL_VALIDATOR_OPERATION, UnsupportedPredicate,
     WAL_AUTOCHECKPOINT_PAGES, WAL_SIDECAR_SUFFIX, WORKTREE_LIST_LIMIT, WORKTREE_TABLE,
     WorktreePresence, WorktreeRecord, advance_pull_request_head, append_draft_comment,
@@ -352,9 +360,8 @@ pub use sql::{
     complete_review_analysis_publication, confirm_review_draft_submission, contain_job_panic,
     count_draft_comments, count_pull_requests_matching_filter_for_accounts,
     current_review_analysis_scope, default_presets, delete_conditional_validator,
-    delete_conditional_validators_for_scope, delete_draft_comment,
-    delete_local_pull_request_projection, delete_local_pull_request_projection_if_unchanged,
-    delete_saved_pr_view, discard_review_draft, fail_pull_request_refresh,
+    delete_conditional_validators_for_scope, delete_draft_comment, delete_saved_pr_view,
+    discard_review_draft, fail_pull_request_refresh,
     find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
     find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
@@ -365,14 +372,13 @@ pub use sql::{
     find_repository_provider_link_by_local_repository,
     find_repository_provider_link_by_provider_repository, find_review_draft,
     find_review_draft_submission_started_at, find_saved_pr_view, find_saved_pr_view_for_account,
-    find_worktree, finish_pull_request_inbox_sweep, get_local_pull_request_projection,
-    get_review_analysis_file, get_review_analysis_manifest, get_review_analysis_order_rule_digest,
-    get_review_analysis_page, has_review_analysis, ingest_pull_request_page,
-    insert_review_pull_request_if_missing, latest_local_check_run, latest_local_check_verdict,
-    list_configured_review_teammates, list_draft_comments, list_local_check_definitions,
-    list_local_pull_request_projections, list_provider_accounts, list_provider_repositories,
-    list_pull_request_cache_targets, list_pull_request_inbox, list_pull_request_reviewers,
-    list_pull_requests, list_pull_requests_matching_filter,
+    find_worktree, finish_pull_request_inbox_sweep, get_review_analysis_file,
+    get_review_analysis_manifest, get_review_analysis_order_rule_digest, get_review_analysis_page,
+    has_review_analysis, ingest_pull_request_page, insert_review_pull_request_if_missing,
+    latest_local_check_run, latest_local_check_verdict, list_configured_review_teammates,
+    list_draft_comments, list_local_check_definitions, list_provider_accounts,
+    list_provider_repositories, list_pull_request_cache_targets, list_pull_request_inbox,
+    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
     list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_review_node_expansions, load_saved_pr_views,
@@ -392,7 +398,6 @@ pub use sql::{
     snapshot_review_publication, sql_database_path, supersede_provider_repository_path,
     transition_review_draft_state, try_open_cli_bus_sql_store, try_open_peer_sql_store,
     unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
-    upsert_local_pull_request_projection, upsert_local_pull_request_projection_if_unchanged,
     upsert_provider_account, upsert_pull_request, upsert_saved_pr_view,
     upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
     validate_local_check_definition, validate_supported, validate_text_field,

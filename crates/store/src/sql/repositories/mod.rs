@@ -1,5 +1,4 @@
 pub(crate) mod draft_comment;
-pub(crate) mod local_pull_request_projection;
 pub(crate) mod pr_query;
 pub(crate) mod preset_seed;
 pub(crate) mod provider_account;

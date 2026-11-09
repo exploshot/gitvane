@@ -869,6 +869,7 @@ async fn multi_item_page_sets_fact_refresh_per_conflict_attempt() {
         observation_item("pr-attempted", 23, "attempted", PullRequestState::Open, &head);
     attempted.facts.presence.has_conflict = true;
     attempted.facts.conflict_attempt_head_oid = Some(head.clone());
+    attempted.facts.conflict_retry_after = Some(FUTURE_RETRY_TIMESTAMP);
     let outcome = settled
         .ingest_pull_request_page(PullRequestPage {
             scope: scope.clone(),

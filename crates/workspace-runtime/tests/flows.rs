@@ -1112,6 +1112,7 @@ async fn review_decision_survives_failed_followup_update(approved: bool) {
             STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_ACCEPTED,
             STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_PASSED,
             STUB_OUTCOME_CLEANUP,
         ][..]
@@ -1120,6 +1121,7 @@ async fn review_decision_survives_failed_followup_update(approved: bool) {
             STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_ACCEPTED,
+            STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_COMPLETED,
             STUB_OUTCOME_ACCEPTED,
         ][..]

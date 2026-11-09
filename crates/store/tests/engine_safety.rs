@@ -1,4 +1,5 @@
 use std::{
+    fs::OpenOptions,
     io,
     path::{Path, PathBuf},
     sync::{
@@ -10,16 +11,15 @@ use std::{
 use redb::{Database, ReadableDatabase, StorageBackend, TableDefinition, WriteTransaction};
 use shared_errors::Error;
 use store::engine::{
-    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, MigrationStep,
-    NETWORK_FILESYSTEM_MAGICS, NETWORK_FILESYSTEM_TYPE_NAMES, PROBE_SYNCED, RecordKey,
-    RecordVersion, WriteSet, backup_path, network_filesystem_magic, network_filesystem_type_name,
+    COMMIT_COUNTER, DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine,
+    FORMAT_VERSION, MAX_RECORD_BYTES, MigrationStep, PROBE_SYNCED, RecordKey, RecordVersion,
+    WriteSet, backup_path,
 };
 
 const NEXT_FORMAT: u32 = ENGINE_FORMAT + 1;
 const MARKER_KEY: &[u8] = b"migrated";
 const MARKER_VALUE: &[u8] = b"yes";
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
-const EXT4_MAGIC: u64 = 0xEF53;
 const OVERSIZED_EXPORT_FORMAT: u32 = 99;
 const RECORD_COUNT: u64 = 3;
 
@@ -98,13 +98,78 @@ fn failed_migration_keeps_the_old_format_and_the_backup() {
 }
 
 #[test]
+fn two_engines_share_one_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    let key = RecordKey::new().text("shared");
+    let first = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("first open");
+    let second = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("second open");
+    put(&second, &key, "from second");
+    assert_eq!(read(&first, &key).as_deref(), Some("from second"));
+    second.close().expect("close second");
+    first.close().expect("close first");
+}
+
+#[test]
 fn migration_refuses_while_another_handle_is_open() {
     let directory = tempfile::tempdir().expect("tempdir");
     let path = engine_file(&directory);
     let holder = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("open");
+    let peer = Engine::open(&path, DEFAULT_COMMIT_LIMITS).expect("probe admits a peer");
+    peer.close().expect("close peer");
     let refused = open_at(&path, NEXT_FORMAT, &[add_marker]);
     assert!(matches!(refused, Err(Error::StoreBusy { .. })), "{:?}", refused.err());
+    assert!(!backup_path(&path, ENGINE_FORMAT).exists());
     holder.close().expect("close");
+    open_at(&path, NEXT_FORMAT, &[add_marker]).expect("migrate once alone").close().expect("close");
+}
+
+#[test]
+fn initialise_refuses_a_format_the_probe_did_not_see() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let path = engine_file(&directory);
+    open_at(&path, NEXT_FORMAT, &[]).expect("create newer").close().expect("close");
+    let file = OpenOptions::new().read(true).write(true).open(&path).expect("reopen file");
+    let backend = redb::backends::FileBackend::new(file).expect("backend");
+    let refused = Engine::open_on_backend(backend, DEFAULT_COMMIT_LIMITS);
+    assert!(matches!(
+        refused,
+        Err(Error::Migration { version_found: NEXT_FORMAT, version_expected: ENGINE_FORMAT })
+    ));
+}
+
+#[test]
+fn backup_names_are_unique_per_database_file() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let names = ["engine.redb", "engine.db"].map(|name| directory.path().join(name));
+    let backups = names.map(|name| backup_path(&name, ENGINE_FORMAT));
+    assert_eq!(backups.len(), 2);
+    assert_ne!(backups[0], backups[1]);
+}
+
+#[test]
+fn engine_keyspaces_are_refused_by_write_sets() {
+    let key = RecordKey::new();
+    let mut set = WriteSet::new();
+    let refusals = [
+        set.put(&FORMAT_VERSION, &key, &NEXT_FORMAT),
+        set.put_if(&FORMAT_VERSION, &key, RecordVersion::ABSENT, &NEXT_FORMAT),
+        set.delete(&FORMAT_VERSION, &key),
+        set.delete_if(&COMMIT_COUNTER, &key, RecordVersion::ABSENT),
+        set.put(&COMMIT_COUNTER, &key, &()),
+    ];
+    assert_eq!(refusals.len(), 5);
+    for refusal in refusals {
+        assert!(matches!(refusal, Err(Error::StoreReservedKeyspace { .. })), "{refusal:?}");
+    }
+}
+
+#[test]
+fn records_over_the_export_limit_are_refused_when_staged() {
+    let oversized = "x".repeat(MAX_RECORD_BYTES);
+    let mut set = WriteSet::new();
+    let refused = set.put(&PROBE_SYNCED, &RecordKey::new().text("huge"), &oversized);
+    assert!(matches!(refused, Err(Error::Store { .. })), "{refused:?}");
 }
 
 #[test]
@@ -117,7 +182,10 @@ fn export_then_import_round_trips_every_record() {
     }
     let dump = directory.path().join("dump.gvstore");
     source.export(&dump).expect("export");
-    assert!(source.export(&dump).is_err());
+    let occupied = directory.path().join("occupied");
+    std::fs::write(&occupied, b"keep").expect("write");
+    assert!(source.export(&occupied).is_err());
+    assert_eq!(std::fs::read(&occupied).expect("read"), b"keep");
     let imported_path = directory.path().join("imported.redb");
     Engine::import(&dump, &imported_path).expect("import");
     assert!(Engine::import(&dump, &imported_path).is_err());
@@ -151,17 +219,18 @@ fn import_rejects_foreign_and_newer_exports() {
 }
 
 #[test]
-fn network_filesystem_identifiers_are_classified() {
-    assert!(NETWORK_FILESYSTEM_MAGICS.len() >= 5);
-    assert!(NETWORK_FILESYSTEM_TYPE_NAMES.len() >= 5);
-    for (magic, name) in NETWORK_FILESYSTEM_MAGICS {
-        assert_eq!(network_filesystem_magic(*magic), Some(*name));
-    }
-    for name in NETWORK_FILESYSTEM_TYPE_NAMES {
-        assert_eq!(network_filesystem_type_name(name), Some(*name));
-    }
-    assert_eq!(network_filesystem_magic(EXT4_MAGIC), None);
-    assert_eq!(network_filesystem_type_name("apfs"), None);
+fn dangling_symlink_is_resolved_and_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let link = engine_file(&directory);
+    std::os::unix::fs::symlink(directory.path().join("missing").join("x.redb"), &link)
+        .expect("symlink");
+    let refused = Engine::open(&link, DEFAULT_COMMIT_LIMITS);
+    assert!(
+        matches!(refused, Err(Error::Store { operation: "resolve", .. })),
+        "{:?}",
+        refused.err()
+    );
+    assert!(!directory.path().join("missing").exists());
 }
 
 #[test]

@@ -550,8 +550,11 @@ pub enum Error {
     #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
     StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
 
-    #[error("store file '{path}' is on network filesystem '{filesystem}', which is not supported")]
-    StoreNetworkFilesystem { path: String, filesystem: String },
+    #[error("store file '{path}' is not on a supported local filesystem")]
+    StoreNetworkFilesystem { path: String },
+
+    #[error("store keyspace '{keyspace}' is reserved for the engine")]
+    StoreReservedKeyspace { keyspace: &'static str },
 
     #[error("{detail}")]
     RecordNotFound { table: &'static str, detail: String },

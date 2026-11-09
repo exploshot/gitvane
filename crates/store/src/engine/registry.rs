@@ -14,6 +14,9 @@ pub const PROBE_SYNCED: Keyspace<String> =
 pub const PROBE_RELAXED: Keyspace<String> =
     Keyspace::new("engine.probe_relaxed", &[0x7F, 0x02], 1, DurabilityClass::Relaxed);
 
+pub(super) const ENGINE_RESERVED: &[KeyspacePrefix] =
+    &[COMMIT_COUNTER.prefix(), FORMAT_VERSION.prefix()];
+
 pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     COMMIT_COUNTER.prefix(),
     FORMAT_VERSION.prefix(),

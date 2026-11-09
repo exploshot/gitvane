@@ -1,5 +1,4 @@
 mod committer;
-mod filesystem;
 mod format;
 mod keyspace;
 mod registry;
@@ -14,32 +13,31 @@ use std::{
     thread::JoinHandle,
 };
 
-use redb::{ConcurrencyMode, Database, ReadableTableMetadata, StorageBackend};
+use redb::{ConcurrencyMode, Database, ReadableTableMetadata};
 use shared_errors::Error;
 use tokio::sync::watch;
 
 #[cfg(feature = "test-support")]
-pub use self::registry::{PROBE_RELAXED, PROBE_SYNCED};
+pub use self::registry::{COMMIT_COUNTER, FORMAT_VERSION, PROBE_RELAXED, PROBE_SYNCED};
 pub use self::{
     committer::{CommitLimits, DEFAULT_COMMIT_LIMITS, MAX_BATCH_DELAY, PendingCommit},
-    filesystem::{
-        NETWORK_FILESYSTEM_MAGICS, NETWORK_FILESYSTEM_TYPE_NAMES, network_filesystem_magic,
-        network_filesystem_type_name,
-    },
-    format::{ENGINE_FORMAT, MIGRATION_STEPS, MigrationStep, backup_path},
+    format::{ENGINE_FORMAT, MigrationStep, backup_path},
     keyspace::{
-        DurabilityClass, Keyspace, KeyspacePrefix, PrefixCollision, Record, RecordKey,
-        RecordVersion, prefix_collisions,
+        DurabilityClass, Keyspace, KeyspacePrefix, MAX_RECORD_BYTES, PrefixCollision, Record,
+        RecordKey, RecordVersion, prefix_collisions,
     },
-    registry::{COMMIT_COUNTER, FORMAT_VERSION, REGISTERED_PREFIXES},
+    registry::REGISTERED_PREFIXES,
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
     write_set::WriteSet,
 };
 use self::{
     committer::{QueuedWrite, begin_immediate},
-    filesystem::refuse_network_filesystem,
-    format::{guard_format, migrate, open_database, refuse_newer_format, stored_format},
+    format::{
+        MIGRATION_STEPS, migrate, open_database, refuse_network_filesystem, refuse_newer_format,
+        stored_format,
+    },
+    registry::{COMMIT_COUNTER, FORMAT_VERSION},
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
     },
@@ -55,10 +53,32 @@ pub struct Engine {
 
 impl Engine {
     pub fn open(path: &Path, limits: CommitLimits) -> Result<Self, Error> {
-        Self::open_at(path, limits, ENGINE_FORMAT, MIGRATION_STEPS)
+        Self::open_with(path, limits, ENGINE_FORMAT, MIGRATION_STEPS)
     }
 
+    #[cfg(feature = "test-support")]
     pub fn open_at(
+        path: &Path,
+        limits: CommitLimits,
+        target_format: u32,
+        steps: &[MigrationStep],
+    ) -> Result<Self, Error> {
+        Self::open_with(path, limits, target_format, steps)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn open_on_backend(
+        backend: impl redb::StorageBackend,
+        limits: CommitLimits,
+    ) -> Result<Self, Error> {
+        validate(limits)?;
+        let database = Database::builder()
+            .create_with_backend(backend)
+            .map_err(store_err("open", ENGINE_SUBJECT))?;
+        Self::start(database, limits, ENGINE_FORMAT)
+    }
+
+    fn open_with(
         path: &Path,
         limits: CommitLimits,
         target_format: u32,
@@ -74,17 +94,6 @@ impl Engine {
         Self::start(database, limits, target_format)
     }
 
-    pub fn open_on_backend(
-        backend: impl StorageBackend,
-        limits: CommitLimits,
-    ) -> Result<Self, Error> {
-        validate(limits)?;
-        let database = Database::builder()
-            .create_with_backend(backend)
-            .map_err(store_err("open", ENGINE_SUBJECT))?;
-        Self::start(database, limits, ENGINE_FORMAT)
-    }
-
     pub fn import(source: &Path, destination: &Path) -> Result<(), Error> {
         transfer::import(source, destination)
     }
@@ -94,9 +103,8 @@ impl Engine {
     }
 
     fn start(database: Database, limits: CommitLimits, format: u32) -> Result<Self, Error> {
-        guard_format(&database, format)?;
-        let database = Arc::new(database);
         let counter = initialise(&database, format)?;
+        let database = Arc::new(database);
         let (published_sender, published) = watch::channel(counter);
         let (queue, inbox) = mpsc::channel();
         let committer = committer::spawn(Arc::clone(&database), inbox, published_sender, limits)?;
@@ -120,11 +128,15 @@ impl Engine {
     }
 
     pub fn close(self) -> Result<(), Error> {
-        let Self { queue, committer, .. } = self;
+        let Self { database, queue, committer, .. } = self;
         drop(queue);
-        committer
-            .join()
-            .map_err(|_panic| store_failure("close", ENGINE_SUBJECT, "committer thread panicked"))
+        committer.join().map_err(|_panic| {
+            store_failure("close", ENGINE_SUBJECT, "committer thread panicked")
+        })?;
+        Arc::into_inner(database)
+            .ok_or_else(|| store_failure("close", ENGINE_SUBJECT, "database still shared"))?
+            .close()
+            .map_err(store_err("close", ENGINE_SUBJECT))
     }
 }
 
@@ -145,25 +157,20 @@ fn initialise(database: &Database, format: u32) -> Result<RecordVersion, Error> 
         let mut table = transaction
             .open_table(ENGINE_RECORDS)
             .map_err(store_err("open_table", ENGINE_SUBJECT))?;
-        let fresh = table.is_empty().map_err(store_err("is_empty", ENGINE_SUBJECT))?;
-        match typed_record(&table, &COMMIT_COUNTER, &RecordKey::new())? {
-            Some(record) => {
-                typed_record(&table, &FORMAT_VERSION, &RecordKey::new())?.ok_or_else(|| {
-                    store_failure("open", ENGINE_SUBJECT, "records without format version")
-                })?;
-                record.version
+        let stored = typed_record(&table, &FORMAT_VERSION, &RecordKey::new())?;
+        let counter = typed_record(&table, &COMMIT_COUNTER, &RecordKey::new())?;
+        match (stored.map(|record| record.value), counter.map(|record| record.version)) {
+            (Some(found), _) if found != format => {
+                return Err(Error::Migration { version_found: found, version_expected: format });
             }
-            None if fresh => {
+            (Some(_), Some(counter)) => counter,
+            (None, None) if table.is_empty().map_err(store_err("is_empty", ENGINE_SUBJECT))? => {
                 write_commit_counter(&mut table, RecordVersion::ABSENT)?;
                 write_format_version(&mut table, format)?;
                 RecordVersion::ABSENT
             }
-            None => {
-                return Err(store_failure(
-                    "open",
-                    ENGINE_SUBJECT,
-                    "records without commit counter",
-                ));
+            (Some(_), None) | (None, _) => {
+                return Err(store_failure("open", ENGINE_SUBJECT, "engine records incomplete"));
             }
         }
     };

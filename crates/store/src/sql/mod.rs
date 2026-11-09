@@ -41,11 +41,6 @@ pub mod pull_request_cache;
 pub mod pull_request_inbox;
 mod pull_request_inbox_poll;
 pub use pull_request_inbox_poll::PullRequestInboxPollClaim;
-mod preview;
-pub use preview::{
-    DurablePreviewSession, PREVIEW_LOG_CAPACITY_BYTES, PreviewRecoveryWorkspace,
-    StoredPreviewMapping,
-};
 pub mod pull_request_sync;
 mod recent_repositories;
 mod records;
@@ -55,7 +50,6 @@ mod sqlite_catalog;
 pub mod stack;
 pub mod stack_operation;
 mod stack_records;
-mod stack_resolution;
 mod store;
 pub(crate) mod tables;
 mod types;

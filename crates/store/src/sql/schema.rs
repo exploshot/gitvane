@@ -1,73 +1,6 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
-    preview_settings (repository_identity, provider_repository_id, pull_request_id, revision) {
-        repository_identity -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        revision -> Text,
-        schema_version -> Integer,
-        proposal_json -> Text,
-        local_authorization_json -> Nullable<Text>,
-        proposal_layers_json -> Text,
-    }
-}
-
-diesel::table! {
-    preview_sessions (repository_identity, provider_repository_id, pull_request_id, revision) {
-        repository_identity -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        revision -> Text,
-        generation -> BigInt,
-        phase -> Text,
-        connection -> Text,
-        failure -> Nullable<Text>,
-        stop_reason -> Nullable<Text>,
-        cleanup_error -> Integer,
-        worktree_common_path -> Nullable<Text>,
-        worktree_name -> Nullable<Text>,
-        worktree_path -> Nullable<Text>,
-        snapshot_path -> Nullable<Text>,
-        owner_process_identity -> Nullable<Text>,
-        session_id -> Nullable<Text>,
-        logs -> Binary,
-        dropped_log_bytes -> BigInt,
-        stop_requested -> Integer,
-        endpoint -> Nullable<Text>,
-        repository_path -> Nullable<Text>,
-    }
-}
-
-diesel::table! {
-    preview_mapping (repository_identity, provider_repository_id, pull_request_id, revision) {
-        repository_identity -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        revision -> Text,
-        generation -> BigInt,
-        source_prefix -> Text,
-        adapter_json -> Text,
-        changed_paths_json -> Text,
-    }
-}
-
-diesel::table! {
-    preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision) {
-        repository_identity -> Text,
-        provider_repository_id -> Text,
-        pull_request_id -> Text,
-        revision -> Text,
-        generation -> BigInt,
-        session_id -> Text,
-        share_path -> Text,
-        scratch_path -> Text,
-        owner_process_identity -> Nullable<Text>,
-        guest_liveness_json -> Text,
-    }
-}
-
-diesel::table! {
     flow_definitions (id) {
         id -> Text,
         name -> Text,
@@ -556,16 +489,6 @@ diesel::table! {
         program -> Text,
         args_json -> Text,
         timeout_secs -> BigInt,
-    }
-}
-
-diesel::table! {
-    stack_recorded_resolution (repository_identity, ancestor_tree_oid, ours_tree_oid, theirs_tree_oid) {
-        repository_identity -> Text,
-        ancestor_tree_oid -> Text,
-        ours_tree_oid -> Text,
-        theirs_tree_oid -> Text,
-        resolved_tree_oid -> Text,
     }
 }
 
@@ -1430,10 +1353,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     multiplan_approval,
     multiplan_read_mark,
     multiplan_build_window,
-    preview_settings,
-    preview_sessions,
-    preview_mapping,
-    preview_vm_ownership,
     flow_definitions,
     flow_versions,
     flow_simulations,
@@ -1477,7 +1396,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     recent_repository,
     recent_repository_import,
     dropped_entity_change,
-    stack_recorded_resolution,
     local_check_definitions,
     local_check_runs,
     advisory_corpus_pointer,

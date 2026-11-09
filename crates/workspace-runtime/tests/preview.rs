@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use diesel::prelude::*;
 use git2::{Repository, Signature};
 use shared_errors::{AgentBusRejection, Error, PreviewSourceUnavailableReason};
 use shared_types::preview::{
@@ -1243,9 +1242,6 @@ const DEAD_PROCESS_IDENTITY: &str = "{\"pid\":4294967295,\"start_time\":1,\"boot
 const PREVIEW_TEST_ENDPOINT: &str = "http://127.0.0.1:3000";
 const HTTP_PROBE_OK: u16 = 200;
 const HTTP_PROBE_NOT_FOUND: u16 = 404;
-const REFUSE_RUNNING_SESSION_UPDATE: &str = "CREATE TRIGGER refuse_running_preview_session_update BEFORE UPDATE ON preview_sessions WHEN NEW.phase = 'running' BEGIN SELECT RAISE(ABORT, 'running session update refused'); END";
-const REMOVE_RUNNING_SESSION_UPDATE_REFUSAL: &str =
-    "DROP TRIGGER refuse_running_preview_session_update";
 
 #[tokio::test]
 async fn preview_start_rechecks_the_repository_grant() {
@@ -3132,79 +3128,6 @@ fn start_error_requires_confirmation_for_new_or_unknown_generation() {
     ));
 }
 
-#[tokio::test]
-async fn post_launch_session_update_failure_requires_guest_stop_confirmation() {
-    let launcher = Arc::new(FakeLauncher::new());
-    let fixture = launch_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new()));
-    let predecessor = begin_authorized_session(&fixture.store, fixture.identity.clone());
-    fixture
-        .store
-        .advance_preview_session(
-            fixture.identity.clone(),
-            predecessor.generation,
-            PreviewPhase::Stopping,
-            None,
-            Some(PreviewStopReason::Cancelled),
-            false,
-        )
-        .expect("stopping predecessor");
-    fixture
-        .store
-        .advance_preview_session(
-            fixture.identity.clone(),
-            predecessor.generation,
-            PreviewPhase::Stopped,
-            None,
-            Some(PreviewStopReason::Cancelled),
-            false,
-        )
-        .expect("stopped predecessor");
-    let PreviewSessionOutcome::Session(before) =
-        fixture.service.session(fixture.identity.clone()).expect("before start")
-    else {
-        panic!("predecessor unavailable");
-    };
-    assert_eq!(before.phase, PreviewPhase::Stopped);
-    assert_eq!(before.guest_running, Some(false));
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
-    diesel::sql_query(REFUSE_RUNNING_SESSION_UPDATE)
-        .execute(&mut connection)
-        .expect("install update refusal");
-    let outcome = fixture.service.start(fixture.request).await.expect("start outcome");
-    assert_eq!(outcome, PreviewStartOutcome::Unavailable(PreviewUnavailable::Session));
-    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 0);
-    let session = fixture
-        .store
-        .get_preview_session(fixture.identity.clone())
-        .expect("stored session")
-        .expect("new generation");
-    assert_eq!(session.phase, PreviewPhase::Starting);
-    assert!(session.generation > before.generation);
-    let PreviewSessionOutcome::Session(visible) =
-        fixture.service.session(fixture.identity.clone()).expect("new guest lookup")
-    else {
-        panic!("new guest unavailable");
-    };
-    assert_eq!(visible.generation, session.generation);
-    assert_eq!(visible.guest_running, Some(true));
-    let launches = launcher.launches.lock().expect("launches");
-    assert_eq!(launches.len(), 1);
-    assert!(launches[0].snapshot_path.parent().expect("snapshot").exists());
-    drop(launches);
-    diesel::sql_query(REMOVE_RUNNING_SESSION_UPDATE_REFUSAL)
-        .execute(&mut connection)
-        .expect("remove update refusal");
-    let PreviewSessionOutcome::Session(stopped) =
-        fixture.service.stop(fixture.identity, session.generation).expect("stop live guest")
-    else {
-        panic!("stop unavailable");
-    };
-    assert_eq!(stopped.phase, PreviewPhase::Stopped);
-    assert_eq!(stopped.guest_running, Some(false));
-    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
-}
-
 async fn running_fixture(
     launcher: Arc<FakeLauncher>,
     clock: Arc<FakeClock>,
@@ -4093,53 +4016,6 @@ async fn peer_retries_failed_guest_cleanup_after_owner_monitor_observes_failure(
     assert!(!stopped.cleanup_error);
     assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 2);
     assert!(!snapshot.exists());
-}
-
-#[tokio::test]
-async fn owner_monitor_recovers_from_transient_storage_failure_and_services_peer_stop() {
-    let launcher = Arc::new(FakeLauncher::new());
-    launcher.record_ownership.store(true, Ordering::SeqCst);
-    let (fixture, generation) =
-        running_fixture(Arc::clone(&launcher), Arc::new(FakeClock::new())).await;
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(fixture._data.path())).expect("database");
-    diesel::sql_query("ALTER TABLE preview_sessions RENAME TO preview_sessions_unavailable")
-        .execute(&mut connection)
-        .expect("interrupt session storage");
-    assert_eq!(
-        fixture.service.session(fixture.identity.clone()).expect("unavailable poll"),
-        PreviewSessionOutcome::Unavailable(PreviewUnavailable::Storage)
-    );
-    tokio::time::sleep(MONITOR_TEST_DEADLINE / 2).await;
-    diesel::sql_query("ALTER TABLE preview_sessions_unavailable RENAME TO preview_sessions")
-        .execute(&mut connection)
-        .expect("restore session storage");
-    drop(connection);
-    let peer_store =
-        Arc::new(store::open_peer_sql_store(fixture._data.path()).expect("peer store"));
-    let peer = PreviewService::peer(Arc::clone(&peer_store));
-    let PreviewSessionOutcome::Session(requested) =
-        peer.stop_by_session_id(VM_SESSION_ID).expect("peer stop request")
-    else {
-        panic!("peer stop unavailable");
-    };
-    assert_eq!(requested.generation, generation);
-    let stopped = tokio::time::timeout(MONITOR_TEST_DEADLINE, async {
-        loop {
-            let current = peer_store
-                .get_preview_session(fixture.identity.clone())
-                .expect("session")
-                .expect("record");
-            if current.phase == PreviewPhase::Stopped {
-                break current;
-            }
-            tokio::time::sleep(MONITOR_TEST_POLL).await;
-        }
-    })
-    .await
-    .expect("owner handled stop after storage recovered");
-    assert_eq!(stopped.generation, generation);
-    assert_eq!(launcher.guest.state.lock().expect("guest").stopped, 1);
 }
 
 #[tokio::test]

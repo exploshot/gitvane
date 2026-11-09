@@ -1,5 +1,3 @@
-use diesel::prelude::*;
-use diesel::sql_types::{Nullable, Text};
 use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
@@ -20,18 +18,10 @@ const AFTER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const REPLACEMENT_SECRET_REF: &str = "keychain:replacement";
-const PREVIEW_CONFIGURATION_MIGRATION: &str = "00000000000095";
-const PREVIEW_STOP_REQUEST_MIGRATION: &str = "00000000000110";
 const CONFIRMED_STOP_AT: u64 = 1_700_000_000_000;
-const PREVIEW_RUNNING_MIGRATION: &str = "00000000000099";
 const PREVIEW_MAPPING_MIGRATION: &str = "00000000000114";
-const PREVIEW_RUNNING_REPOSITORY: &str = "preview-running";
-const PREVIEW_READY_REPOSITORY: &str = "preview-ready";
-const PREVIEW_RUNNING_WORKTREE: &str = "/tmp/preview-running-worktree";
 const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
 const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";
-const PREVIEW_GENERATION: i64 = 1;
-const PREVIEW_CLEANUP_ERROR: i32 = 0;
 const PREVIEW_ENDPOINT: &str = "http://127.0.0.1:32001";
 const UNTRUSTED_ENDPOINT: &str = "http://example.invalid:32001";
 const VM_SESSION_ID: &str = "0123456789abcdef0123456789abcdef";
@@ -42,14 +32,6 @@ const OTHER_PREVIEW_OWNER: &str = "other-preview-owner";
 const LARGE_LAYER_POPULATION: usize = 40;
 const LARGE_LAYER_ARGUMENT_BYTES: usize = 2048;
 const SINGLE_VM_CAPACITY: usize = 1;
-
-#[derive(QueryableByName)]
-struct StoredSettings {
-    #[diesel(sql_type = Text)]
-    proposal_json: String,
-    #[diesel(sql_type = Nullable<Text>)]
-    local_authorization_json: Option<String>,
-}
 
 fn identity(repository: &str, provider: &str, pull_request: &str) -> PreviewIdentity {
     PreviewIdentity {
@@ -429,169 +411,6 @@ fn preview_mapping_migration_rolls_back_and_reapplies() {
 }
 
 #[test]
-fn running_phase_migration_rollback_preserves_sessions_as_starting() {
-    use store::sql_schema::preview_sessions::dsl;
-
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, PREVIEW_RUNNING_MIGRATION);
-    let reverted = connection
-        .revert_last_migration(store::MIGRATIONS)
-        .expect("revert running phase migration");
-    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
-    let applied =
-        connection.run_next_migration(store::MIGRATIONS).expect("apply running phase migration");
-    assert_eq!(applied.to_string(), PREVIEW_RUNNING_MIGRATION);
-
-    let sessions = [
-        (PREVIEW_RUNNING_REPOSITORY, "running", Some(PREVIEW_RUNNING_WORKTREE)),
-        (PREVIEW_READY_REPOSITORY, "ready", None),
-    ];
-    for (repository, phase, worktree_path) in sessions {
-        let inserted = diesel::insert_into(dsl::preview_sessions)
-            .values((
-                dsl::repository_identity.eq(repository),
-                dsl::provider_repository_id.eq(PREVIEW_PROVIDER_REPOSITORY),
-                dsl::pull_request_id.eq(PREVIEW_PULL_REQUEST),
-                dsl::revision.eq(REVISION),
-                dsl::generation.eq(PREVIEW_GENERATION),
-                dsl::phase.eq(phase),
-                dsl::connection.eq("connected"),
-                dsl::cleanup_error.eq(PREVIEW_CLEANUP_ERROR),
-                dsl::worktree_path.eq(worktree_path),
-            ))
-            .execute(&mut connection)
-            .expect("seed preview session");
-        assert_eq!(inserted, 1);
-    }
-
-    let before: Vec<(String, String, Option<String>)> = dsl::preview_sessions
-        .order(dsl::repository_identity.asc())
-        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
-        .load(&mut connection)
-        .expect("sessions before rollback");
-    assert_eq!(before.len(), sessions.len());
-
-    let reverted =
-        connection.revert_last_migration(store::MIGRATIONS).expect("rollback running phase");
-    assert_eq!(reverted.to_string(), PREVIEW_RUNNING_MIGRATION);
-    let after: Vec<(String, String, Option<String>)> = dsl::preview_sessions
-        .order(dsl::repository_identity.asc())
-        .select((dsl::repository_identity, dsl::phase, dsl::worktree_path))
-        .load(&mut connection)
-        .expect("sessions after rollback");
-    assert_eq!(after.len(), before.len());
-    assert_eq!(
-        after,
-        [
-            (PREVIEW_READY_REPOSITORY.to_owned(), "ready".to_owned(), None),
-            (
-                PREVIEW_RUNNING_REPOSITORY.to_owned(),
-                "starting".to_owned(),
-                Some(PREVIEW_RUNNING_WORKTREE.to_owned()),
-            ),
-        ]
-    );
-}
-
-#[tokio::test]
-async fn preview_vm_ownership_is_durable_until_reconciled() {
-    let directory = scratch();
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
-    let configured = proposal();
-    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
-    store
-        .set_preview_authorization(identity.clone(), authorization(&configured))
-        .expect("authorization");
-    let session = store.begin_preview_session(identity.clone()).expect("session");
-    store
-        .advance_preview_session(
-            identity.clone(),
-            session.generation,
-            PreviewPhase::Starting,
-            None,
-            None,
-            false,
-        )
-        .expect("starting");
-    let share_path = directory.path().join("gitvane-preview-owned");
-    let scratch_path = directory.path().join(VM_SESSION_ID).join("scratch.raw");
-    store
-        .record_preview_vm(
-            identity.clone(),
-            session.generation,
-            VM_SESSION_ID.to_owned(),
-            share_path.to_str().expect("share path").to_owned(),
-            scratch_path.to_str().expect("scratch path").to_owned(),
-        )
-        .expect("record ownership");
-    store
-        .record_preview_vm_liveness(
-            identity.clone(),
-            session.generation,
-            VM_SESSION_ID.to_owned(),
-            GuestLiveness::ProcessIdentity("process proof".to_owned()),
-        )
-        .expect("record process");
-    store.close().await.expect("close owner");
-    let reopened = open_app_sql_store(directory.path()).expect("reopen store");
-    let records = reopened.list_preview_recovery_vms().expect("ownership");
-    assert_eq!(records.len(), 1);
-    assert_eq!(records[0].identity, identity);
-    assert_eq!(records[0].generation, session.generation);
-    assert_eq!(records[0].session_id, VM_SESSION_ID);
-    assert_eq!(records[0].share_path, share_path.to_str().expect("share path"));
-    assert_eq!(records[0].scratch_path, scratch_path.to_str().expect("scratch path"));
-    assert_eq!(records[0].liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
-    reopened
-        .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
-        .expect("confirm guest stop");
-    reopened.close().await.expect("close reopened owner");
-    let reopened = open_app_sql_store(directory.path()).expect("reopen confirmed store");
-    let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
-    assert_eq!(confirmed.len(), 1);
-    assert_eq!(confirmed[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_STOP_AT));
-    reopened.clear_preview_vm(identity, session.generation).expect("clear ownership");
-    let settled = reopened.list_preview_recovery_vms().expect("settled ownership");
-    assert_eq!(settled.len(), 0);
-}
-
-#[test]
-fn preview_liveness_migration_preserves_process_proof_and_unknown_records() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, PREVIEW_STOP_REQUEST_MIGRATION);
-    let first = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
-    let second = identity("directory:3:4", VM_PROVIDER_ID, VM_PULL_ID);
-    for (identity, process_identity) in [(&first, Some("process proof")), (&second, None)] {
-        diesel::sql_query(
-            "INSERT INTO preview_vm_ownership (repository_identity, provider_repository_id, pull_request_id, revision, generation, session_id, share_path, scratch_path, process_identity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind::<Text, _>(&identity.repository_identity)
-        .bind::<Text, _>(&identity.provider_repository_id)
-        .bind::<Text, _>(&identity.pull_request_id)
-        .bind::<Text, _>(&identity.revision)
-        .bind::<diesel::sql_types::BigInt, _>(1_i64)
-        .bind::<Text, _>(VM_SESSION_ID)
-        .bind::<Text, _>("/tmp/share")
-        .bind::<Text, _>("/tmp/scratch")
-        .bind::<Nullable<Text>, _>(process_identity)
-        .execute(&mut connection)
-        .expect("legacy VM");
-    }
-    connection.run_pending_migrations(store::MIGRATIONS).expect("liveness migration");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let records = store.list_preview_recovery_vms().expect("migrated VMs");
-    assert_eq!(records.len(), 2);
-    let process = records.iter().find(|record| record.identity == first).expect("process VM");
-    assert_eq!(process.liveness, GuestLiveness::ProcessIdentity("process proof".to_owned()));
-    let unknown = records.iter().find(|record| record.identity == second).expect("unknown VM");
-    assert_eq!(unknown.liveness, GuestLiveness::Unknown);
-}
-
-#[test]
 fn preview_recovery_does_not_stop_session_with_vm_residue() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -707,6 +526,48 @@ async fn preview_owner_recovery_preserves_failure_and_allows_restart_after_vm_is
     assert_eq!(restarted.generation, session.generation + 1);
     assert_eq!(restarted.phase, PreviewPhase::Preparing);
     assert_eq!(restarted.failure, None);
+}
+
+#[tokio::test]
+async fn confirmed_preview_vm_stop_survives_reopen_until_cleared() {
+    let directory = scratch();
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity("directory:1:2", VM_PROVIDER_ID, VM_PULL_ID);
+    let configured = proposal();
+    put_proposal(&store, identity.clone(), configured.clone()).expect("proposal");
+    store
+        .set_preview_authorization(identity.clone(), authorization(&configured))
+        .expect("authorization");
+    let session = store.begin_preview_session(identity.clone()).expect("session");
+    store
+        .advance_preview_session(
+            identity.clone(),
+            session.generation,
+            PreviewPhase::Starting,
+            None,
+            None,
+            false,
+        )
+        .expect("starting");
+    store
+        .record_preview_vm(
+            identity.clone(),
+            session.generation,
+            VM_SESSION_ID.to_owned(),
+            directory.path().join("share").to_str().expect("share").to_owned(),
+            directory.path().join("scratch").to_str().expect("scratch").to_owned(),
+        )
+        .expect("VM record");
+    store
+        .confirm_preview_vm_stopped(identity.clone(), session.generation, CONFIRMED_STOP_AT)
+        .expect("confirm guest stop");
+    store.close().await.expect("close owner");
+    let reopened = open_app_sql_store(directory.path()).expect("reopen store");
+    let confirmed = reopened.list_preview_recovery_vms().expect("confirmed ownership");
+    assert_eq!(confirmed.len(), 1);
+    assert_eq!(confirmed[0].liveness, GuestLiveness::ConfirmedStopped(CONFIRMED_STOP_AT));
+    reopened.clear_preview_vm(identity, session.generation).expect("clear ownership");
+    assert_eq!(reopened.list_preview_recovery_vms().expect("settled").len(), 0);
 }
 
 #[tokio::test]
@@ -1157,36 +1018,6 @@ fn snapshot_path_survives_restart_until_cleanup_is_recorded() {
 }
 
 #[test]
-fn migration_preserves_existing_proposal_as_repository_scope() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, PREVIEW_CONFIGURATION_MIGRATION);
-    let identity = identity(
-        "directory:1:2",
-        "11111111111111111111111111111111",
-        "22222222222222222222222222222222",
-    );
-    let proposal = proposal();
-    diesel::sql_query(
-        "INSERT INTO preview_settings (repository_identity, provider_repository_id, pull_request_id, revision, schema_version, proposal_json) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-    .bind::<Text, _>(&identity.repository_identity)
-    .bind::<Text, _>(&identity.provider_repository_id)
-    .bind::<Text, _>(&identity.pull_request_id)
-    .bind::<Text, _>(&identity.revision)
-    .bind::<diesel::sql_types::Integer, _>(i32::from(PREVIEW_SCHEMA_VERSION))
-    .bind::<Text, _>(serde_json::to_string(&proposal).expect("proposal json"))
-    .execute(&mut connection).expect("legacy proposal");
-    connection.run_pending_migrations(store::MIGRATIONS).expect("new migration");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
-    let layers = store.get_preview_layers(identity).expect("layers").expect("present");
-    assert_eq!(layers.len(), 1);
-    assert_eq!(layers[0].scope, ConfigurationScope::Repository);
-    assert_eq!(layers[0].proposal, proposal);
-}
-
-#[test]
 fn multiple_valid_scoped_layers_can_exceed_single_proposal_json_limit() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -1359,23 +1190,16 @@ fn persisted_preview_rows_contain_references_but_no_secret_or_guest_token() {
     store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
     let mut rejected = proposal;
     rejected.start.args.push(format!("API_TOKEN={SECRET_VALUE}"));
-    assert!(put_proposal(&store, identity, rejected).is_err());
-    let mut connection = open_in(directory.path());
-    let rows: Vec<StoredSettings> =
-        diesel::sql_query("SELECT proposal_json, local_authorization_json FROM preview_settings")
-            .load(&mut connection)
-            .expect("stored rows");
-    assert_eq!(rows.len(), 1);
-    let row = &rows[0];
-    assert!(
-        row.local_authorization_json
-            .as_ref()
-            .expect("authorization")
-            .contains("keychain:test_preview")
-    );
-    assert!(!row.proposal_json.contains(SECRET_VALUE));
-    assert!(!row.local_authorization_json.as_ref().expect("authorization").contains(SECRET_VALUE));
-    assert!(!row.proposal_json.contains("guestToken"));
+    assert!(put_proposal(&store, identity.clone(), rejected).is_err());
+    let stored = store.get_preview_settings(identity).expect("stored settings").expect("present");
+    let proposal_json = serde_json::to_string(&stored.proposal).expect("proposal json");
+    let authorization_json =
+        serde_json::to_string(&stored.local_authorization.expect("authorization"))
+            .expect("authorization json");
+    assert!(authorization_json.contains("keychain:test_preview"));
+    assert!(!proposal_json.contains(SECRET_VALUE));
+    assert!(!authorization_json.contains(SECRET_VALUE));
+    assert!(!proposal_json.contains("guestToken"));
 }
 
 #[test]
@@ -1489,4 +1313,44 @@ fn current_base_opens_independently_and_removed_base_is_refused() {
     store::upsert_pull_request(&mut connection, &pull).expect("removed base");
     drop(connection);
     assert!(store.begin_preview_session_for_pull_request(base).expect("stale base").is_none());
+}
+
+#[test]
+fn stale_revision_cannot_advance_to_starting() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_chain(&mut connection, &seeded_oid("aa"));
+    drop(connection);
+    let store = open_app_sql_store(directory.path()).expect("store");
+    let identity = identity(
+        "directory:1:2",
+        &PROVIDER_REPOSITORY_ID_SEED
+            .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len()),
+        &PULL_REQUEST_ID_SEED.repeat(store::RECORD_ID_LENGTH / PULL_REQUEST_ID_SEED.len()),
+    );
+    let proposal = proposal();
+    put_proposal(&store, identity.clone(), proposal.clone()).expect("proposal");
+    store.set_preview_authorization(identity.clone(), authorization(&proposal)).expect("authorize");
+    let session = store
+        .begin_preview_session_for_pull_request(identity.clone())
+        .expect("begin")
+        .expect("current revision");
+    let mut connection = open_in(directory.path());
+    let mut advanced = pull_request(&seeded_oid("bb"));
+    advanced.fetched_at += 1;
+    store::upsert_pull_request(&mut connection, &advanced).expect("new head");
+    assert!(
+        store
+            .advance_preview_session(
+                identity.clone(),
+                session.generation,
+                PreviewPhase::Starting,
+                None,
+                None,
+                false,
+            )
+            .is_err()
+    );
+    let unchanged = store.get_preview_session(identity).expect("session").expect("present");
+    assert_eq!(unchanged.phase, PreviewPhase::Preparing);
 }

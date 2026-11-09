@@ -3,8 +3,8 @@ use std::path::Path;
 
 use diesel::prelude::*;
 use jiff::tz::TimeZone;
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::multiplan::{
@@ -18,16 +18,12 @@ use shared_types::multiplan::{
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 
 use crate::durable::DURABLE_RECORD_BUDGET_BYTES;
-use crate::sql::error::{map_backend_error, transaction, write_transaction};
-use crate::sql::schema::{
-    multiplan, multiplan_approval, multiplan_build_window, multiplan_decision,
-    multiplan_dependency, multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
-    provider_repository, repository, repository_provider_link,
+use crate::engine::{
+    MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
+use crate::sql::error::map_backend_error;
+use crate::sql::schema::{provider_repository, repository, repository_provider_link};
 use crate::sql::tables::{
-    MULTIPLAN_APPROVAL_TABLE, MULTIPLAN_BUILD_WINDOW_TABLE, MULTIPLAN_DECISION_TABLE,
-    MULTIPLAN_DEPENDENCY_TABLE, MULTIPLAN_GROUP_TABLE, MULTIPLAN_PR_TABLE,
-    MULTIPLAN_QUESTION_TABLE, MULTIPLAN_READ_MARK_TABLE, MULTIPLAN_TABLE,
     PROVIDER_REPOSITORY_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
 };
 use crate::sql::worker::{SqlStore, payload_bytes_of};
@@ -39,7 +35,6 @@ const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;
 const MAX_MULTIPLAN_ENTRIES: usize = 4_096;
-const MULTIPLAN_QUERY_LIMIT: i64 = (MAX_MULTIPLAN_ENTRIES + 1) as i64;
 const SHA256_HEX_BYTES: usize = 64;
 const MIN_WEEKDAY: i32 = 0;
 const MAX_WEEKDAY: i32 = 6;
@@ -48,35 +43,32 @@ const HOURS_PER_DAY: u8 = 24;
 const MINUTES_PER_HOUR: u8 = 60;
 const INVALIDATED_APPROVAL_PREFIX: &str = "invalidated:";
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan)]
-struct MultiplanRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct MultiplanRow {
     id: String,
     title: String,
-    revision: i64,
+    pub(crate) revision: i64,
     content_hash: String,
     repository_ids_json: String,
     agent_questions_enabled: i32,
     created_at_ms: i64,
-    updated_at_ms: i64,
+    pub(crate) updated_at_ms: i64,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_group)]
-struct GroupRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct GroupRow {
     id: String,
     multiplan_id: String,
     label: String,
     sort_order: i64,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_pr)]
-struct PrRow {
-    id: String,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct PrRow {
+    pub(crate) id: String,
     multiplan_id: String,
     key: String,
-    provider_account_id: Option<String>,
+    pub(crate) provider_account_id: Option<String>,
     repository_remote_id: Option<String>,
     remote_pull_request_id: Option<String>,
     local_branch_ref: Option<String>,
@@ -85,19 +77,18 @@ struct PrRow {
     title: String,
     stack_id: Option<String>,
     stack_position: Option<i64>,
-    status: String,
+    pub(crate) status: String,
     ci: String,
-    content_hash: String,
+    pub(crate) content_hash: String,
     steps_json: String,
     verify_checks_json: String,
     size: String,
     estimated_minutes: Option<i64>,
-    updated_at_ms: i64,
+    pub(crate) updated_at_ms: i64,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_dependency)]
-struct DependencyRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct DependencyRow {
     multiplan_id: String,
     from_pr_id: String,
     to_pr_id: String,
@@ -106,9 +97,8 @@ struct DependencyRow {
     id: String,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_question)]
-struct QuestionRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct QuestionRow {
     id: String,
     multiplan_id: String,
     pr_id: Option<String>,
@@ -123,9 +113,8 @@ struct QuestionRow {
     state: String,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_decision)]
-struct DecisionRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct DecisionRow {
     question_id: String,
     option_id: String,
     note: Option<String>,
@@ -134,28 +123,25 @@ struct DecisionRow {
     question_content_hash: String,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_approval)]
-struct ApprovalRow {
-    pr_id: String,
-    approved_content_hash: String,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ApprovalRow {
+    pub(crate) pr_id: String,
+    pub(crate) approved_content_hash: String,
     approved_by: String,
     approved_at_ms: i64,
     decisions_json: String,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_read_mark)]
-struct ReadMarkRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ReadMarkRow {
     pr_id: String,
     read_content_hash: String,
     read_by: String,
     read_at_ms: i64,
 }
 
-#[derive(Queryable, Selectable, Insertable)]
-#[diesel(table_name = multiplan_build_window)]
-struct BuildWindowRow {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct BuildWindowRow {
     multiplan_id: String,
     zone: String,
     local_start: String,
@@ -1208,6 +1194,121 @@ impl BuildWindowRow {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StoredMultiplan {
+    pub(crate) multiplan: MultiplanRow,
+    groups: Vec<GroupRow>,
+    pub(crate) prs: Vec<PrRow>,
+    dependencies: Vec<DependencyRow>,
+    questions: Vec<QuestionRow>,
+    decisions: Vec<DecisionRow>,
+    pub(crate) approvals: Vec<ApprovalRow>,
+    read_marks: Vec<ReadMarkRow>,
+    build_window: Option<BuildWindowRow>,
+}
+
+pub(crate) struct LoadedMultiplan {
+    pub(crate) stored: StoredMultiplan,
+    pub(crate) version: RecordVersion,
+}
+
+fn multiplan_key(id: &str) -> RecordKey {
+    RecordKey::new().text(id)
+}
+
+fn repository_pr_key(repository_id: &str, multiplan_id: &str, pr_id: &str) -> RecordKey {
+    RecordKey::new().text(repository_id).text(multiplan_id).text(pr_id)
+}
+
+pub(crate) fn load_stored(snapshot: &Snapshot, id: &str) -> Result<Option<LoadedMultiplan>> {
+    Ok(snapshot
+        .get(&MULTIPLANS, &multiplan_key(id))?
+        .map(|record| LoadedMultiplan { stored: record.value, version: record.version }))
+}
+
+fn repository_pr_keys(stored: &StoredMultiplan) -> HashSet<(String, String, String)> {
+    stored
+        .prs
+        .iter()
+        .map(|pr| (pr.repository_id.clone(), stored.multiplan.id.clone(), pr.id.clone()))
+        .collect()
+}
+
+pub(crate) fn stage_multiplan(
+    writes: &mut WriteSet,
+    previous: Option<&LoadedMultiplan>,
+    stored: &StoredMultiplan,
+) -> Result<()> {
+    let key = multiplan_key(&stored.multiplan.id);
+    let expected = previous.map_or(RecordVersion::ABSENT, |loaded| loaded.version);
+    writes.put_if(&MULTIPLANS, &key, expected, stored)?;
+    let before = previous.map(|loaded| repository_pr_keys(&loaded.stored)).unwrap_or_default();
+    let after = repository_pr_keys(stored);
+    for (repository_id, multiplan_id, pr_id) in before.difference(&after) {
+        writes.delete(
+            &MULTIPLAN_REPOSITORY_PRS,
+            &repository_pr_key(repository_id, multiplan_id, pr_id),
+        );
+    }
+    for (repository_id, multiplan_id, pr_id) in after.difference(&before) {
+        writes.put(
+            &MULTIPLAN_REPOSITORY_PRS,
+            &repository_pr_key(repository_id, multiplan_id, pr_id),
+            &(multiplan_id.clone(), pr_id.clone()),
+        )?;
+    }
+    Ok(())
+}
+
+fn stored_from(snapshot: MultiplanSnapshot) -> Result<StoredMultiplan> {
+    let mut dependencies = snapshot.dependencies;
+    dependencies.sort_by(|left, right| {
+        (
+            &left.from_pr_id,
+            &left.to_pr_id,
+            left.kind,
+            left.evidence.is_none(),
+            &left.evidence,
+            &left.id,
+        )
+            .cmp(&(
+                &right.from_pr_id,
+                &right.to_pr_id,
+                right.kind,
+                right.evidence.is_none(),
+                &right.evidence,
+                &right.id,
+            ))
+    });
+    let mut dependency_identities = HashSet::new();
+    dependencies.retain(|dependency| {
+        dependency_identities.insert((
+            dependency.from_pr_id.clone(),
+            dependency.to_pr_id.clone(),
+            dependency_text(dependency.kind),
+        ))
+    });
+    Ok(StoredMultiplan {
+        multiplan: MultiplanRow::try_from(snapshot.multiplan)?,
+        groups: snapshot.groups.into_iter().map(GroupRow::from).collect(),
+        prs: snapshot.prs.into_iter().map(PrRow::from_pr).collect::<Result<_>>()?,
+        dependencies: dependencies.into_iter().map(DependencyRow::from).collect(),
+        questions: snapshot
+            .questions
+            .into_iter()
+            .map(QuestionRow::from_question)
+            .collect::<Result<_>>()?,
+        decisions: snapshot.decisions.into_iter().map(DecisionRow::from).collect(),
+        approvals: snapshot
+            .approvals
+            .into_iter()
+            .map(ApprovalRow::from_approval)
+            .collect::<Result<_>>()?,
+        read_marks: snapshot.read_marks.into_iter().map(ReadMarkRow::from).collect(),
+        build_window: snapshot.build_window.map(BuildWindowRow::from_window).transpose()?,
+    })
+}
+
 pub fn save_multiplan_at_revision(
     store: &SqlStore,
     snapshot: MultiplanSnapshot,
@@ -1220,106 +1321,22 @@ pub fn save_multiplan_at_revision(
     }) {
         return Err(invalid());
     }
-    store.write_blocking(payload_bytes_of(&snapshot)?, move |connection| {
-        write_transaction(connection, SAVE, MULTIPLAN_TABLE, |connection| {
-            let actual_revision: Option<i64> = multiplan::table
-                .find(&snapshot.multiplan.id)
-                .select(multiplan::revision)
-                .first(connection)
-                .optional()
-                .map_err(|error| map_backend_error(SAVE, MULTIPLAN_TABLE, error))?;
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&snapshot)?, move |_| {
+        let stored = stored_from(snapshot)?;
+        durable.commit_optimistic(|engine_snapshot| {
+            let previous = load_stored(engine_snapshot, &stored.multiplan.id)?;
+            let actual_revision = previous.as_ref().map(|loaded| loaded.stored.multiplan.revision);
             if actual_revision != expected_revision {
                 return Err(Error::MultiplanRevisionStale {
-                    multiplan_id: snapshot.multiplan.id.clone(),
+                    multiplan_id: stored.multiplan.id.clone(),
                     expected_revision,
                     actual_revision,
                 });
             }
-            diesel::delete(multiplan::table.filter(multiplan::id.eq(&snapshot.multiplan.id)))
-                .execute(connection)
-                .map_err(|error| map_backend_error(SAVE, MULTIPLAN_TABLE, error))?;
-            diesel::insert_into(multiplan::table)
-                .values(MultiplanRow::try_from(snapshot.multiplan)?)
-                .execute(connection)
-                .map_err(|error| map_backend_error(SAVE, MULTIPLAN_TABLE, error))?;
-            for group in snapshot.groups {
-                diesel::insert_into(multiplan_group::table)
-                    .values(GroupRow::from(group))
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_GROUP_TABLE, error))?;
-            }
-            for pr in snapshot.prs {
-                diesel::insert_into(multiplan_pr::table)
-                    .values(PrRow::from_pr(pr)?)
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_PR_TABLE, error))?;
-            }
-            let mut dependencies = snapshot.dependencies;
-            dependencies.sort_by(|left, right| {
-                (
-                    &left.from_pr_id,
-                    &left.to_pr_id,
-                    left.kind,
-                    left.evidence.is_none(),
-                    &left.evidence,
-                    &left.id,
-                )
-                    .cmp(&(
-                        &right.from_pr_id,
-                        &right.to_pr_id,
-                        right.kind,
-                        right.evidence.is_none(),
-                        &right.evidence,
-                        &right.id,
-                    ))
-            });
-            let mut dependency_identities = HashSet::new();
-            for dependency in dependencies {
-                if !dependency_identities.insert((
-                    dependency.from_pr_id.clone(),
-                    dependency.to_pr_id.clone(),
-                    dependency_text(dependency.kind),
-                )) {
-                    continue;
-                }
-                diesel::insert_into(multiplan_dependency::table)
-                    .values(DependencyRow::from(dependency))
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_DEPENDENCY_TABLE, error))?;
-            }
-            for question in snapshot.questions {
-                diesel::insert_into(multiplan_question::table)
-                    .values(QuestionRow::from_question(question)?)
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_QUESTION_TABLE, error))?;
-            }
-            for decision in snapshot.decisions {
-                diesel::insert_into(multiplan_decision::table)
-                    .values(DecisionRow::from(decision))
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_DECISION_TABLE, error))?;
-            }
-            for approval in snapshot.approvals {
-                diesel::insert_into(multiplan_approval::table)
-                    .values(ApprovalRow::from_approval(approval)?)
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_APPROVAL_TABLE, error))?;
-            }
-            for mark in snapshot.read_marks {
-                diesel::insert_into(multiplan_read_mark::table)
-                    .values(ReadMarkRow::from(mark))
-                    .execute(connection)
-                    .map_err(|error| map_backend_error(SAVE, MULTIPLAN_READ_MARK_TABLE, error))?;
-            }
-            if let Some(window) = snapshot.build_window {
-                diesel::insert_into(multiplan_build_window::table)
-                    .values(BuildWindowRow::from_window(window)?)
-                    .execute(connection)
-                    .map_err(|error| {
-                        map_backend_error(SAVE, MULTIPLAN_BUILD_WINDOW_TABLE, error)
-                    })?;
-            }
-            Ok(())
+            let mut writes = WriteSet::new();
+            stage_multiplan(&mut writes, previous.as_ref(), &stored)?;
+            Ok((writes, ()))
         })
     })
 }
@@ -1332,18 +1349,169 @@ pub fn multiplan_prs_for_repository(
         return Err(invalid());
     }
     let repository_id = repository_id.to_owned();
-    store.read_blocking(move |connection| {
-        let ids = multiplan_pr::table
-            .filter(multiplan_pr::repository_id.eq(repository_id))
-            .order(multiplan_pr::id.asc())
-            .limit(MULTIPLAN_QUERY_LIMIT)
-            .select((multiplan_pr::multiplan_id, multiplan_pr::id))
-            .load::<(String, String)>(connection)
-            .map_err(|error| map_backend_error(LOAD, MULTIPLAN_PR_TABLE, error))?;
-        if ids.len() > MAX_MULTIPLAN_ENTRIES {
+    let durable = store.durable_handle();
+    store.read_blocking(move |_| {
+        let entries = durable
+            .snapshot()?
+            .scan_prefix(&MULTIPLAN_REPOSITORY_PRS, &RecordKey::new().text(&repository_id))?;
+        if entries.len() > MAX_MULTIPLAN_ENTRIES {
             return Err(invalid());
         }
+        let mut ids: Vec<(String, String)> =
+            entries.into_iter().map(|(_, record)| record.value).collect();
+        ids.sort_by(|left, right| (&left.1, &left.0).cmp(&(&right.1, &right.0)));
         Ok(ids)
+    })
+}
+
+fn build_snapshot(
+    connection: &mut diesel::sqlite::SqliteConnection,
+    stored: StoredMultiplan,
+) -> Result<MultiplanSnapshot> {
+    let mut groups: Vec<MultiplanGroup> =
+        stored.groups.into_iter().map(MultiplanGroup::from).collect();
+    groups.sort_by(|left, right| (left.order, &left.id).cmp(&(right.order, &right.id)));
+    let mut pr_rows = stored.prs;
+    pr_rows.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut prs = Vec::with_capacity(pr_rows.len());
+    for pr in pr_rows {
+        let (repository, state) = multiplan_repository(connection, &pr.repository_id)?;
+        prs.push(pr.into_pr(repository, state)?);
+    }
+    let mut dependencies = stored
+        .dependencies
+        .into_iter()
+        .map(MultiplanDependency::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    dependencies.sort_by(|left, right| {
+        (&left.from_pr_id, &left.to_pr_id, dependency_text(left.kind)).cmp(&(
+            &right.from_pr_id,
+            &right.to_pr_id,
+            dependency_text(right.kind),
+        ))
+    });
+    let mut questions =
+        stored.questions.into_iter().map(QuestionRow::into_question).collect::<Result<Vec<_>>>()?;
+    questions.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut decisions: Vec<MultiplanDecision> =
+        stored.decisions.into_iter().map(MultiplanDecision::from).collect();
+    decisions.sort_by(|left, right| left.question_id.cmp(&right.question_id));
+    let mut approvals =
+        stored.approvals.into_iter().map(ApprovalRow::into_approval).collect::<Result<Vec<_>>>()?;
+    approvals.sort_by(|left, right| left.pr_id.cmp(&right.pr_id));
+    let mut read_marks: Vec<MultiplanReadMark> =
+        stored.read_marks.into_iter().map(MultiplanReadMark::from).collect();
+    read_marks
+        .sort_by(|left, right| (&left.pr_id, &left.read_by).cmp(&(&right.pr_id, &right.read_by)));
+    Ok(MultiplanSnapshot {
+        multiplan: Multiplan::try_from(stored.multiplan)?,
+        groups,
+        prs,
+        dependencies,
+        questions,
+        decisions,
+        approvals,
+        read_marks,
+        build_window: stored.build_window.map(BuildWindowRow::into_window).transpose()?,
+    })
+}
+
+pub fn load_multiplan(store: &SqlStore, id: &str) -> Result<Option<MultiplanSnapshot>> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
+        durable.commit_optimistic(|engine_snapshot| {
+            let Some(loaded) = load_stored(engine_snapshot, &id)? else {
+                return Ok((WriteSet::new(), None));
+            };
+            let mut snapshot = build_snapshot(connection, loaded.stored.clone())?;
+            let mut writes = WriteSet::new();
+            if migrate_loaded_hashes(&mut snapshot)? {
+                let migrated = stored_from(snapshot.clone())?;
+                stage_multiplan(&mut writes, Some(&loaded), &migrated)?;
+            }
+            Ok((writes, Some(snapshot)))
+        })
+    })
+}
+
+fn migrate_loaded_hashes(snapshot: &mut MultiplanSnapshot) -> Result<bool> {
+    let mut question_changes = Vec::new();
+    for question in &mut snapshot.questions {
+        let hash = question_content_hash(question)?;
+        if question.content_hash != hash {
+            question_changes.push((
+                question.id.clone(),
+                question.content_hash.clone(),
+                hash.clone(),
+            ));
+            question.content_hash = hash;
+        }
+    }
+    for decision in &mut snapshot.decisions {
+        if let Some((_, _, hash)) = question_changes.iter().find(|(id, old, _)| {
+            id == &decision.question_id && old == &decision.question_content_hash
+        }) {
+            decision.question_content_hash = hash.clone();
+        }
+    }
+    let mut pr_changed = false;
+    for pr_id in snapshot.prs.iter().map(|pr| pr.id.clone()).collect::<Vec<_>>() {
+        let hash = pr_content_hash(snapshot, &pr_id)?;
+        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == pr_id).ok_or_else(invalid)?;
+        if pr.content_hash != hash {
+            pr.content_hash = hash;
+            pr_changed = true;
+        }
+    }
+    let old_multiplan_hash = snapshot.multiplan.content_hash.clone();
+    snapshot.multiplan.content_hash = multiplan_hash(snapshot)?;
+    Ok(!question_changes.is_empty()
+        || pr_changed
+        || snapshot.multiplan.content_hash != old_multiplan_hash)
+}
+
+pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
+    let durable = store.durable_handle();
+    store.read_blocking(move |_| {
+        let entries = durable.snapshot()?.scan_prefix(&MULTIPLANS, &RecordKey::new())?;
+        if entries.len() > MAX_MULTIPLAN_ENTRIES {
+            return Err(invalid());
+        }
+        let mut rows: Vec<MultiplanRow> =
+            entries.into_iter().map(|(_, record)| record.value.multiplan).collect();
+        rows.sort_by(|left, right| {
+            (std::cmp::Reverse(left.updated_at_ms), &left.id)
+                .cmp(&(std::cmp::Reverse(right.updated_at_ms), &right.id))
+        });
+        rows.into_iter().map(Multiplan::try_from).collect()
+    })
+}
+
+pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
+    if !id_ok(id) {
+        return Err(invalid());
+    }
+    let id = id.to_owned();
+    let durable = store.durable_handle();
+    store.write_blocking(payload_bytes_of(&id)?, move |_| {
+        durable.commit_optimistic(|snapshot| {
+            let Some(loaded) = load_stored(snapshot, &id)? else {
+                return Ok((WriteSet::new(), false));
+            };
+            let mut writes = WriteSet::new();
+            writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version);
+            for (repository_id, multiplan_id, pr_id) in repository_pr_keys(&loaded.stored) {
+                writes.delete(
+                    &MULTIPLAN_REPOSITORY_PRS,
+                    &repository_pr_key(&repository_id, &multiplan_id, &pr_id),
+                );
+            }
+            Ok((writes, true))
+        })
     })
 }
 
@@ -1394,45 +1562,38 @@ where
     if !id_ok(&multiplan_id) {
         return Err(invalid());
     }
+    let durable = store.durable_handle();
     std::thread::scope(|scope| {
         let (admitted, admission) = std::sync::mpsc::sync_channel(0);
         let (completed, completion) = std::sync::mpsc::sync_channel(0);
         let guard = std::thread::Builder::new()
             .spawn_scoped(scope, move || {
-                store.exclusive_write_blocking(move |connection| {
-                    write_transaction(connection, SAVE, MULTIPLAN_TABLE, |connection| {
-                        let current: Option<i64> = multiplan::table
-                            .find(&multiplan_id)
-                            .select(multiplan::revision)
-                            .first(connection)
-                            .optional()
-                            .map_err(|error| map_backend_error(LOAD, MULTIPLAN_TABLE, error))?;
-                        if current != Some(expected_revision) {
-                            return Err(Error::Multiplan {
-                                reason: MultiplanRejection::StaleRevision,
-                            });
-                        }
-                        if let Some((execution_id, _)) = &merge {
-                            crate::sql::multiplan_flow_executions::require_merge_execution(
-                                connection,
-                                &multiplan_id,
-                                execution_id,
-                            )?;
-                        }
-                        admitted.send(()).map_err(|_| invalid())?;
-                        let merged = completion.recv().map_err(|_| invalid())?;
-                        if merged {
-                            let (execution_id, at_ms) = merge.ok_or_else(invalid)?;
-                            crate::sql::multiplan_flow_executions::set_latest_status(
-                                connection,
-                                &execution_id,
-                                MultiplanPrStatus::Merged,
-                                at_ms,
-                                true,
-                            )?;
-                        }
-                        Ok(())
-                    })
+                store.exclusive_write_blocking(move |_| {
+                    let current = load_stored(&durable.snapshot()?, &multiplan_id)?
+                        .map(|loaded| loaded.stored.multiplan.revision);
+                    if current != Some(expected_revision) {
+                        return Err(Error::Multiplan { reason: MultiplanRejection::StaleRevision });
+                    }
+                    if let Some((execution_id, _)) = &merge {
+                        crate::sql::multiplan_flow_executions::require_merge_execution(
+                            &durable.snapshot()?,
+                            &multiplan_id,
+                            execution_id,
+                        )?;
+                    }
+                    admitted.send(()).map_err(|_| invalid())?;
+                    let merged = completion.recv().map_err(|_| invalid())?;
+                    if merged {
+                        let (execution_id, at_ms) = merge.ok_or_else(invalid)?;
+                        crate::sql::multiplan_flow_executions::set_latest_status(
+                            &durable,
+                            &execution_id,
+                            MultiplanPrStatus::Merged,
+                            at_ms,
+                            true,
+                        )?;
+                    }
+                    Ok(())
                 })
             })
             .map_err(|_| invalid())?;
@@ -1447,233 +1608,5 @@ where
         };
         guard.join().map_err(|_| invalid())??;
         outcome.ok_or_else(invalid)?
-    })
-}
-
-pub fn load_multiplan(store: &SqlStore, id: &str) -> Result<Option<MultiplanSnapshot>> {
-    if !id_ok(id) {
-        return Err(invalid());
-    }
-    let id = id.to_owned();
-    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
-        transaction(connection, LOAD, MULTIPLAN_TABLE, |connection| {
-            let row: Option<MultiplanRow> = multiplan::table
-                .find(&id)
-                .select(MultiplanRow::as_select())
-                .first(connection)
-                .optional()
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_TABLE, error))?;
-            let Some(row) = row else {
-                return Ok(None);
-            };
-            let groups = multiplan_group::table
-                .filter(multiplan_group::multiplan_id.eq(&id))
-                .order((multiplan_group::sort_order.asc(), multiplan_group::id.asc()))
-                .select(GroupRow::as_select())
-                .load::<GroupRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_GROUP_TABLE, error))?
-                .into_iter()
-                .map(MultiplanGroup::from)
-                .collect();
-            let pr_rows = multiplan_pr::table
-                .filter(multiplan_pr::multiplan_id.eq(&id))
-                .order(multiplan_pr::id.asc())
-                .select(PrRow::as_select())
-                .load::<PrRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_PR_TABLE, error))?;
-            let mut prs = Vec::with_capacity(pr_rows.len());
-            for pr in pr_rows {
-                let (repository, state) = multiplan_repository(connection, &pr.repository_id)?;
-                prs.push(pr.into_pr(repository, state)?);
-            }
-            let dependencies = multiplan_dependency::table
-                .filter(multiplan_dependency::multiplan_id.eq(&id))
-                .order((
-                    multiplan_dependency::from_pr_id.asc(),
-                    multiplan_dependency::to_pr_id.asc(),
-                    multiplan_dependency::kind.asc(),
-                ))
-                .select(DependencyRow::as_select())
-                .load::<DependencyRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_DEPENDENCY_TABLE, error))?
-                .into_iter()
-                .map(MultiplanDependency::try_from)
-                .collect::<Result<Vec<_>>>()?;
-            let questions = multiplan_question::table
-                .filter(multiplan_question::multiplan_id.eq(&id))
-                .order(multiplan_question::id.asc())
-                .select(QuestionRow::as_select())
-                .load::<QuestionRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_QUESTION_TABLE, error))?
-                .into_iter()
-                .map(QuestionRow::into_question)
-                .collect::<Result<Vec<_>>>()?;
-            let question_ids: Vec<&str> =
-                questions.iter().map(|question| question.id.as_str()).collect();
-            let decisions = multiplan_decision::table
-                .filter(multiplan_decision::question_id.eq_any(&question_ids))
-                .order(multiplan_decision::question_id.asc())
-                .select(DecisionRow::as_select())
-                .load::<DecisionRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_DECISION_TABLE, error))?
-                .into_iter()
-                .map(MultiplanDecision::from)
-                .collect();
-            let pr_ids: Vec<&str> = prs.iter().map(|pr| pr.id.as_str()).collect();
-            let approvals = multiplan_approval::table
-                .filter(multiplan_approval::pr_id.eq_any(&pr_ids))
-                .order(multiplan_approval::pr_id.asc())
-                .select(ApprovalRow::as_select())
-                .load::<ApprovalRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_APPROVAL_TABLE, error))?
-                .into_iter()
-                .map(ApprovalRow::into_approval)
-                .collect::<Result<Vec<_>>>()?;
-            let read_marks = multiplan_read_mark::table
-                .filter(multiplan_read_mark::pr_id.eq_any(&pr_ids))
-                .order((multiplan_read_mark::pr_id.asc(), multiplan_read_mark::read_by.asc()))
-                .select(ReadMarkRow::as_select())
-                .load::<ReadMarkRow>(connection)
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_READ_MARK_TABLE, error))?
-                .into_iter()
-                .map(MultiplanReadMark::from)
-                .collect();
-            let build_window: Option<BuildWindowRow> = multiplan_build_window::table
-                .find(&id)
-                .select(BuildWindowRow::as_select())
-                .first(connection)
-                .optional()
-                .map_err(|error| map_backend_error(LOAD, MULTIPLAN_BUILD_WINDOW_TABLE, error))?;
-            let mut snapshot = MultiplanSnapshot {
-                multiplan: Multiplan::try_from(row)?,
-                groups,
-                prs,
-                dependencies,
-                questions,
-                decisions,
-                approvals,
-                read_marks,
-                build_window: build_window.map(BuildWindowRow::into_window).transpose()?,
-            };
-            migrate_loaded_hashes(connection, &mut snapshot)?;
-            Ok(Some(snapshot))
-        })
-    })
-}
-
-fn migrate_loaded_hashes(
-    connection: &mut diesel::sqlite::SqliteConnection,
-    snapshot: &mut MultiplanSnapshot,
-) -> Result<()> {
-    let mut question_changes = Vec::new();
-    for question in &mut snapshot.questions {
-        let hash = question_content_hash(question)?;
-        if question.content_hash != hash {
-            question_changes.push((
-                question.id.clone(),
-                question.content_hash.clone(),
-                hash.clone(),
-            ));
-            question.content_hash = hash;
-        }
-    }
-    for decision in &mut snapshot.decisions {
-        if let Some((_, _, hash)) = question_changes.iter().find(|(id, old, _)| {
-            id == &decision.question_id && old == &decision.question_content_hash
-        }) {
-            decision.question_content_hash = hash.clone();
-        }
-    }
-    let mut pr_changes = Vec::new();
-    for pr_id in snapshot.prs.iter().map(|pr| pr.id.clone()).collect::<Vec<_>>() {
-        let hash = pr_content_hash(snapshot, &pr_id)?;
-        let pr = snapshot.prs.iter_mut().find(|pr| pr.id == pr_id).ok_or_else(invalid)?;
-        if pr.content_hash != hash {
-            pr_changes.push((pr.id.clone(), pr.content_hash.clone(), hash.clone()));
-            pr.content_hash = hash;
-        }
-    }
-    let old_multiplan_hash = snapshot.multiplan.content_hash.clone();
-    snapshot.multiplan.content_hash = multiplan_hash(snapshot)?;
-    if question_changes.is_empty()
-        && pr_changes.is_empty()
-        && snapshot.multiplan.content_hash == old_multiplan_hash
-    {
-        return Ok(());
-    }
-    transaction(connection, SAVE, MULTIPLAN_TABLE, |connection| {
-        for (id, old, hash) in question_changes {
-            let changed = diesel::update(
-                multiplan_question::table
-                    .find(&id)
-                    .filter(multiplan_question::content_hash.eq(&old)),
-            )
-            .set(multiplan_question::content_hash.eq(&hash))
-            .execute(connection)
-            .map_err(|error| map_backend_error(SAVE, MULTIPLAN_QUESTION_TABLE, error))?;
-            if changed != 1 {
-                return Err(Error::Multiplan { reason: MultiplanRejection::StaleRevision });
-            }
-            diesel::update(
-                multiplan_decision::table
-                    .filter(multiplan_decision::question_id.eq(&id))
-                    .filter(multiplan_decision::question_content_hash.eq(&old)),
-            )
-            .set(multiplan_decision::question_content_hash.eq(&hash))
-            .execute(connection)
-            .map_err(|error| map_backend_error(SAVE, MULTIPLAN_DECISION_TABLE, error))?;
-        }
-        for (id, old, hash) in pr_changes {
-            let changed = diesel::update(
-                multiplan_pr::table.find(&id).filter(multiplan_pr::content_hash.eq(&old)),
-            )
-            .set(multiplan_pr::content_hash.eq(&hash))
-            .execute(connection)
-            .map_err(|error| map_backend_error(SAVE, MULTIPLAN_PR_TABLE, error))?;
-            if changed != 1 {
-                return Err(Error::Multiplan { reason: MultiplanRejection::StaleRevision });
-            }
-        }
-        let changed = diesel::update(
-            multiplan::table
-                .find(&snapshot.multiplan.id)
-                .filter(multiplan::revision.eq(snapshot.multiplan.revision))
-                .filter(multiplan::content_hash.eq(&old_multiplan_hash)),
-        )
-        .set(multiplan::content_hash.eq(&snapshot.multiplan.content_hash))
-        .execute(connection)
-        .map_err(|error| map_backend_error(SAVE, MULTIPLAN_TABLE, error))?;
-        if changed != 1 {
-            return Err(Error::Multiplan { reason: MultiplanRejection::StaleRevision });
-        }
-        Ok(())
-    })
-}
-
-pub fn list_multiplans(store: &SqlStore) -> Result<Vec<Multiplan>> {
-    store.read_blocking(|connection| {
-        let rows = multiplan::table
-            .order((multiplan::updated_at_ms.desc(), multiplan::id.asc()))
-            .limit(MULTIPLAN_QUERY_LIMIT)
-            .select(MultiplanRow::as_select())
-            .load::<MultiplanRow>(connection)
-            .map_err(|error| map_backend_error(LOAD, MULTIPLAN_TABLE, error))?;
-        if rows.len() > MAX_MULTIPLAN_ENTRIES {
-            return Err(invalid());
-        }
-        rows.into_iter().map(Multiplan::try_from).collect()
-    })
-}
-
-pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
-    if !id_ok(id) {
-        return Err(invalid());
-    }
-    let id = id.to_owned();
-    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
-        let deleted = diesel::delete(multiplan::table.filter(multiplan::id.eq(&id)))
-            .execute(connection)
-            .map_err(|error| map_backend_error(DELETE, MULTIPLAN_TABLE, error))?;
-        Ok(deleted != 0)
     })
 }

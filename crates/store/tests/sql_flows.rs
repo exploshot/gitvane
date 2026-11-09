@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 #[cfg(unix)]
 use std::future::Future;
 #[cfg(unix)]
@@ -15,9 +14,6 @@ use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
-use diesel::connection::SimpleConnection;
-use diesel::sql_types::{BigInt, Text};
-use diesel::{Connection, QueryableByName, RunQueryDsl, SqliteConnection, sql_query};
 use shared_errors::{Error, FlowRejection};
 use shared_types::flow::{
     FlowDefinition, FlowEdge, FlowExecution, FlowExecutionEvent, FlowExecutionState, FlowLimits,
@@ -25,46 +21,37 @@ use shared_types::flow::{
     FlowPosition, FlowSimulation, FlowSimulationEvent,
 };
 use shared_types::remote_protocol::MAX_RESPONSE_BYTES;
-use store::{
-    FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, create_flow, create_flow_execution,
-    get_flow, list_flow_executions, list_flow_executions_page, list_running_flow_executions,
-    record_flow_simulation, save_flow_draft, save_flow_version, set_flow_archived,
-    sql_database_path, update_flow_execution,
-};
+use store::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES, SqlStore, sql_database_path};
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::scratch;
 
-const REPLACE_DRAFT_SQL: &str = "UPDATE flow_definitions SET draft_json = ? WHERE id = ?";
 const _: [(); 1] =
     [(); (FLOW_EXECUTION_PAGE_SIZE * MAX_EXECUTION_JSON_BYTES <= MAX_RESPONSE_BYTES / 2) as usize];
 
 #[cfg(unix)]
 type FlowLockWait<'a> = Pin<Box<dyn Future<Output = Result<(), Error>> + 'a>>;
 
-thread_local! {
-    static DRAFT_REPLACEMENT: RefCell<Option<(PathBuf, String, bool)>> = const { RefCell::new(None) };
+fn open_store(directory: &std::path::Path) -> SqlStore {
+    store::open_app_sql_store(directory).expect("store")
 }
 
-fn validate_while_attempting_draft_replacement(
-    draft: &FlowDefinition,
-) -> shared_errors::Result<()> {
-    if draft.nodes[1].settings.role.is_none() {
-        return Err(Error::Flow { reason: FlowRejection::Settings });
+async fn seeded_flow(store: &SqlStore) -> FlowDefinition {
+    let flow = definition();
+    store.create_flow(flow.clone()).await.expect("create flow");
+    store.save_flow_version(flow.id.clone(), |_| Ok(())).await.expect("save flow version");
+    flow
+}
+
+fn evidence_event() -> FlowExecutionEvent {
+    FlowExecutionEvent {
+        sequence: 1,
+        node_id: "worker".to_owned(),
+        state: FlowNodeState::Completed,
+        outcome: Some("completed".to_owned()),
+        refusal: None,
+        attempt: 1,
+        at_ms: 11,
     }
-    DRAFT_REPLACEMENT.with(|attempt| {
-        let mut attempt = attempt.borrow_mut();
-        let (path, replacement, succeeded) = attempt.as_mut().expect("replacement configured");
-        let database_path = path.to_str().expect("database path");
-        let mut competitor =
-            SqliteConnection::establish(database_path).expect("competing connection");
-        competitor.batch_execute("PRAGMA busy_timeout = 0").expect("nonblocking write");
-        *succeeded = sql_query(REPLACE_DRAFT_SQL)
-            .bind::<Text, _>(&*replacement)
-            .bind::<Text, _>(&draft.id)
-            .execute(&mut competitor)
-            .is_ok();
-    });
-    Ok(())
 }
 
 pub(crate) fn definition() -> FlowDefinition {
@@ -122,12 +109,6 @@ pub(crate) fn definition() -> FlowDefinition {
     }
 }
 
-#[derive(QueryableByName)]
-struct ExecutionCount {
-    #[diesel(sql_type = BigInt)]
-    value: i64,
-}
-
 pub(crate) fn execution(
     flow: &FlowDefinition,
     id: String,
@@ -159,69 +140,53 @@ pub(crate) fn execution(
     }
 }
 
-#[test]
-fn execution_history_paginates_beyond_one_page() {
+#[tokio::test]
+async fn execution_history_paginates_beyond_one_page() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let flow = definition();
-    create_flow(&mut connection, &flow).expect("create flow");
-    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save flow version");
-    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits SQL integer");
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits integer");
     for index in 0..=page_size {
-        let execution =
+        let saved =
             execution(&flow, format!("execution-{index:03}"), index, FlowExecutionState::Completed);
-        create_flow_execution(&mut connection, &execution).expect("save flow execution");
+        store.create_flow_execution(saved).await.expect("save flow execution");
     }
-    let stored: ExecutionCount =
-        sql_query("SELECT COUNT(*) AS value FROM flow_executions WHERE flow_id = 'flow-example'")
-            .get_result(&mut connection)
-            .expect("count stored executions");
-    assert_eq!(stored.value, page_size + 1);
-    assert!(stored.value > page_size);
-
-    let first = list_flow_executions_page(&mut connection, &flow.id, 0).expect("first page");
-    let second = list_flow_executions_page(
-        &mut connection,
-        &flow.id,
-        u64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits offset"),
-    )
-    .expect("second page");
-    let all = list_flow_executions(&mut connection, &flow.id).expect("complete history");
+    let first = store.list_flow_executions_page(flow.id.clone(), 0).await.expect("first page");
+    let second = store
+        .list_flow_executions_page(
+            flow.id.clone(),
+            u64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits offset"),
+        )
+        .await
+        .expect("second page");
+    let all = store.list_flow_executions(flow.id.clone()).await.expect("complete history");
     assert_eq!(first.len(), FLOW_EXECUTION_PAGE_SIZE);
     assert_eq!(second.len(), 1);
-    assert_eq!(all.len(), usize::try_from(stored.value).expect("stored count fits usize"));
+    assert_eq!(all.len(), FLOW_EXECUTION_PAGE_SIZE + 1);
     assert_eq!(first[0].id, format!("execution-{page_size:03}"));
     assert_eq!(second[0].id, "execution-000");
-    assert_eq!(all[0].id, first[0].id);
     assert_eq!(all[FLOW_EXECUTION_PAGE_SIZE].id, second[0].id);
 }
 
-#[test]
-fn execution_history_of_unknown_flow_is_empty() {
+#[tokio::test]
+async fn execution_history_of_unknown_flow_is_empty() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let store = open_store(directory.path());
     let missing = definition().id;
-    assert!(list_flow_executions(&mut connection, &missing).expect("unknown history").is_empty());
-    assert!(
-        list_flow_executions_page(&mut connection, &missing, 0)
-            .expect("unknown history page")
-            .is_empty()
-    );
+    assert!(store.list_flow_executions(missing.clone()).await.expect("history").is_empty());
+    assert!(store.list_flow_executions_page(missing, 0).await.expect("page").is_empty());
 }
 
-#[test]
-fn running_execution_recovery_scans_all_pages_and_archived_flows() {
+#[tokio::test]
+async fn running_execution_recovery_lists_only_running_across_archived_flows() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let archived_flow = definition();
+    let store = open_store(directory.path());
+    let archived_flow = seeded_flow(&store).await;
     let mut active_flow = definition();
     active_flow.id = "flow-active".to_owned();
-    create_flow(&mut connection, &archived_flow).expect("create archived flow");
-    save_flow_version(&mut connection, &archived_flow.id, |_| Ok(()))
-        .expect("save archived version");
-    create_flow(&mut connection, &active_flow).expect("create active flow");
-    save_flow_version(&mut connection, &active_flow.id, |_| Ok(())).expect("save active version");
-    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits SQL integer");
+    store.create_flow(active_flow.clone()).await.expect("create active flow");
+    store.save_flow_version(active_flow.id.clone(), |_| Ok(())).await.expect("active version");
+    let page_size = i64::try_from(FLOW_EXECUTION_PAGE_SIZE).expect("page size fits integer");
     for index in 0..=page_size {
         let saved = execution(
             &archived_flow,
@@ -229,7 +194,7 @@ fn running_execution_recovery_scans_all_pages_and_archived_flows() {
             index,
             FlowExecutionState::Running,
         );
-        create_flow_execution(&mut connection, &saved).expect("save archived execution");
+        store.create_flow_execution(saved).await.expect("save archived execution");
     }
     let active = execution(
         &active_flow,
@@ -237,35 +202,44 @@ fn running_execution_recovery_scans_all_pages_and_archived_flows() {
         page_size + 1,
         FlowExecutionState::Running,
     );
-    create_flow_execution(&mut connection, &active).expect("save active execution");
+    store.create_flow_execution(active).await.expect("save active execution");
     let completed = execution(
         &active_flow,
         "completed-run".to_owned(),
         page_size + 2,
         FlowExecutionState::Completed,
     );
-    create_flow_execution(&mut connection, &completed).expect("save completed execution");
-    set_flow_archived(&mut connection, &archived_flow.id, true).expect("archive flow");
+    store.create_flow_execution(completed).await.expect("save completed execution");
+    store.set_flow_archived(archived_flow.id.clone(), true).await.expect("archive flow");
 
-    let stored: ExecutionCount = sql_query("SELECT COUNT(*) AS value FROM flow_executions")
-        .get_result(&mut connection)
-        .expect("count persisted executions");
-    assert_eq!(stored.value, page_size + 3);
-    assert!(stored.value > page_size);
-    let running = list_running_flow_executions(&mut connection).expect("list running executions");
-    assert_eq!(running.len(), usize::try_from(stored.value - 1).expect("count fits usize"));
+    let running = store.list_running_flow_executions().await.expect("list running executions");
+    assert_eq!(running.len(), FLOW_EXECUTION_PAGE_SIZE + 2);
     assert!(running.iter().all(|item| item.state == FlowExecutionState::Running));
     assert!(running.iter().any(|item| item.id == "archived-run-000"));
     assert!(running.iter().any(|item| item.id == "active-run"));
 }
 
-#[test]
-fn execution_rejects_rewritten_plan_and_node_evidence() {
+#[tokio::test]
+async fn finished_execution_leaves_the_running_index() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let flow = definition();
-    create_flow(&mut connection, &flow).expect("create flow");
-    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save version");
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let original = execution(&flow, "finishing-run".to_owned(), 10, FlowExecutionState::Running);
+    store.create_flow_execution(original.clone()).await.expect("create execution");
+    assert_eq!(store.list_running_flow_executions().await.expect("running").len(), 1);
+    let mut finished = original;
+    finished.revision = 1;
+    finished.state = FlowExecutionState::Completed;
+    finished.events.push(evidence_event());
+    store.update_flow_execution(finished, 0).await.expect("finish execution");
+    assert!(store.list_running_flow_executions().await.expect("running").is_empty());
+}
+
+#[tokio::test]
+async fn execution_rejects_rewritten_plan_and_node_evidence() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
     let mut original = execution(&flow, "evidence-run".to_owned(), 10, FlowExecutionState::Running);
     original.plan = vec!["original task".to_owned()];
     original.nodes = vec![FlowNodeExecution {
@@ -279,20 +253,10 @@ fn execution_rejects_rewritten_plan_and_node_evidence() {
         review_verdicts: vec!["accepted".to_owned()],
         gate_results: vec!["green".to_owned()],
     }];
-    assert!(!original.plan.is_empty());
-    assert!(!original.nodes.is_empty());
-    create_flow_execution(&mut connection, &original).expect("create execution");
+    store.create_flow_execution(original.clone()).await.expect("create execution");
     let mut changed = original.clone();
     changed.revision = 1;
-    changed.events.push(FlowExecutionEvent {
-        sequence: 1,
-        node_id: "worker".to_owned(),
-        state: FlowNodeState::Completed,
-        outcome: Some("completed".to_owned()),
-        refusal: None,
-        attempt: 1,
-        at_ms: 11,
-    });
+    changed.events.push(evidence_event());
     let mut rewrites = Vec::new();
     let mut plan = changed.clone();
     plan.plan[0] = "rewritten task".to_owned();
@@ -306,52 +270,132 @@ fn execution_rejects_rewritten_plan_and_node_evidence() {
     assert_eq!(rewrites.len(), 3);
     for rewrite in rewrites {
         assert!(matches!(
-            update_flow_execution(&mut connection, &rewrite, 0),
+            store.update_flow_execution(rewrite, 0).await,
             Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
         ));
     }
-    let persisted =
-        store::get_flow_execution(&mut connection, &original.id).expect("read unchanged execution");
-    assert_eq!(persisted, original);
+    assert_eq!(store.get_flow_execution(original.id.clone()).await.expect("unchanged"), original);
 }
 
-#[test]
-fn execution_rejects_changed_creation_time_without_corrupting_history() {
+#[tokio::test]
+async fn execution_rejects_changed_creation_time_without_corrupting_history() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let flow = definition();
-    create_flow(&mut connection, &flow).expect("create flow");
-    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save version");
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
     let original =
         execution(&flow, "creation-time-run".to_owned(), 10, FlowExecutionState::Running);
-    create_flow_execution(&mut connection, &original).expect("create execution");
+    store.create_flow_execution(original.clone()).await.expect("create execution");
     let mut changed = original.clone();
     changed.revision = 1;
-    changed.events.push(FlowExecutionEvent {
-        sequence: 1,
-        node_id: "worker".to_owned(),
-        state: FlowNodeState::Completed,
-        outcome: Some("completed".to_owned()),
-        refusal: None,
-        attempt: 1,
-        at_ms: 11,
-    });
+    changed.events.push(evidence_event());
     changed.created_at_ms = 11;
     assert!(matches!(
-        update_flow_execution(&mut connection, &changed, 0),
+        store.update_flow_execution(changed.clone(), 0).await,
         Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
     ));
-    assert_eq!(
-        store::get_flow_execution(&mut connection, &original.id).expect("read unchanged execution"),
-        original
-    );
+    assert_eq!(store.get_flow_execution(original.id.clone()).await.expect("unchanged"), original);
     changed.created_at_ms = original.created_at_ms;
-    update_flow_execution(&mut connection, &changed, 0)
-        .expect("update with original creation time");
-    assert_eq!(
-        store::get_flow_execution(&mut connection, &original.id).expect("read updated execution"),
-        changed
-    );
+    store.update_flow_execution(changed.clone(), 0).await.expect("update with original time");
+    assert_eq!(store.get_flow_execution(original.id.clone()).await.expect("updated"), changed);
+}
+
+#[tokio::test]
+async fn execution_update_with_stale_revision_is_rejected() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let original = execution(&flow, "stale-run".to_owned(), 10, FlowExecutionState::Running);
+    store.create_flow_execution(original.clone()).await.expect("create execution");
+    let mut first = original.clone();
+    first.revision = 1;
+    first.events.push(evidence_event());
+    store.update_flow_execution(first, 0).await.expect("first update");
+    let mut second = original.clone();
+    second.revision = 1;
+    second.events.push(evidence_event());
+    assert!(matches!(
+        store.update_flow_execution(second, 0).await,
+        Err(Error::Flow { reason: FlowRejection::ExecutionChanged })
+    ));
+}
+
+#[tokio::test]
+async fn duplicate_execution_id_and_unsaved_version_are_rejected() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = definition();
+    store.create_flow(flow.clone()).await.expect("create flow");
+    let unsaved = execution(&flow, "unsaved-run".to_owned(), 10, FlowExecutionState::Running);
+    assert!(matches!(
+        store.create_flow_execution(unsaved).await,
+        Err(Error::Flow { reason: FlowRejection::VersionNotFound })
+    ));
+    store.save_flow_version(flow.id.clone(), |_| Ok(())).await.expect("save version");
+    let saved = execution(&flow, "dup-run".to_owned(), 10, FlowExecutionState::Running);
+    store.create_flow_execution(saved.clone()).await.expect("create execution");
+    assert!(matches!(
+        store.create_flow_execution(saved).await,
+        Err(Error::Flow { reason: FlowRejection::DuplicateId })
+    ));
+}
+
+#[tokio::test]
+async fn saved_versions_remain_immutable_when_the_draft_changes() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let first = definition();
+    store.create_flow(first.clone()).await.expect("create");
+    let version_one =
+        store.save_flow_version(first.id.clone(), |_| Ok(())).await.expect("first version");
+    assert_eq!(version_one.number, 1);
+    let mut revised = first.clone();
+    revised.name = "Revised".to_owned();
+    revised.nodes[1].label = "Different worker".to_owned();
+    store.save_flow_draft(revised.clone()).await.expect("save draft");
+    let version_two =
+        store.save_flow_version(first.id.clone(), |_| Ok(())).await.expect("second version");
+    assert_eq!(version_two.number, 2);
+    let record = store.get_flow(first.id.clone()).await.expect("read");
+    assert_eq!(record.versions.len(), 2);
+    assert_eq!(record.versions[0].definition, first);
+    assert_eq!(record.versions[1].definition, revised);
+    assert_eq!(record.draft, revised);
+}
+
+#[tokio::test]
+async fn archive_restore_preserves_versions_and_simulations() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let flow = seeded_flow(&store).await;
+    let simulation = FlowSimulation {
+        definition: flow.clone(),
+        choices: Default::default(),
+        events: vec![FlowSimulationEvent {
+            node_id: "start".to_owned(),
+            outcome: Some("received".to_owned()),
+            attempt: 0,
+        }],
+    };
+    store.record_flow_simulation(flow.id.clone(), simulation.clone()).await.expect("simulation");
+    assert!(store.set_flow_archived(flow.id.clone(), true).await.expect("archive").archived);
+    assert!(!store.set_flow_archived(flow.id.clone(), false).await.expect("restore").archived);
+    let record = store.get_flow(flow.id.clone()).await.expect("read");
+    assert_eq!(record.versions.len(), 1);
+    assert_eq!(record.simulations, vec![simulation]);
+}
+
+#[tokio::test]
+async fn flows_survive_reopening_the_store() {
+    let directory = scratch();
+    let flow = {
+        let store = open_store(directory.path());
+        seeded_flow(&store).await
+    };
+    let reopened = open_store(directory.path());
+    let record = reopened.get_flow(flow.id.clone()).await.expect("read after reopen");
+    assert_eq!(record.draft, flow);
+    assert_eq!(record.versions.len(), 1);
+    assert_eq!(reopened.list_flows().await.expect("list").len(), 1);
 }
 
 #[cfg(unix)]
@@ -1016,93 +1060,4 @@ fn peer_kill_releases_pending_driver_and_decision_waits_without_runtime_timer() 
         drop(driver_lock.expect("driver wait"));
         drop(decision_lock.expect("decision wait"));
     });
-}
-
-#[test]
-fn saved_versions_remain_immutable_when_the_draft_changes() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let first = definition();
-    create_flow(&mut connection, &first).expect("create");
-    let version_one =
-        save_flow_version(&mut connection, &first.id, |_| Ok(())).expect("save first version");
-    assert_eq!(version_one.number, 1);
-    let overwritten = sql_query("UPDATE flow_versions SET definition_json = '{}' WHERE flow_id = 'flow-example' AND number = 1")
-        .execute(&mut connection);
-    assert!(overwritten.is_err());
-
-    let mut revised = first.clone();
-    revised.name = "Revised".to_owned();
-    revised.nodes[1].label = "Different worker".to_owned();
-    save_flow_draft(&mut connection, &revised).expect("save draft");
-    let version_two =
-        save_flow_version(&mut connection, &first.id, |_| Ok(())).expect("save second version");
-    assert_eq!(version_two.number, 2);
-
-    let record = get_flow(&mut connection, &first.id).expect("read");
-    assert_eq!(record.versions.len(), 2);
-    assert_eq!(record.versions[0].definition, first);
-    assert_eq!(record.versions[1].definition, revised);
-    assert_eq!(record.draft, revised);
-}
-
-#[test]
-fn archive_restore_preserves_versions_and_simulations() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let flow = definition();
-    create_flow(&mut connection, &flow).expect("create");
-    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save version");
-    let simulation = FlowSimulation {
-        definition: flow.clone(),
-        choices: Default::default(),
-        events: vec![FlowSimulationEvent {
-            node_id: "start".to_owned(),
-            outcome: Some("received".to_owned()),
-            attempt: 0,
-        }],
-    };
-    record_flow_simulation(&mut connection, &flow.id, &simulation).expect("record simulation");
-
-    let archived = set_flow_archived(&mut connection, &flow.id, true).expect("archive");
-    assert!(archived.archived);
-    let restored = set_flow_archived(&mut connection, &flow.id, false).expect("restore");
-    assert!(!restored.archived);
-    let record = get_flow(&mut connection, &flow.id).expect("read");
-    assert_eq!(record.versions.len(), 1);
-    assert_eq!(record.simulations.len(), 1);
-    assert_eq!(record.simulations[0], simulation);
-}
-
-#[test]
-fn version_save_prevents_draft_replacement_between_validation_and_write() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let flow = definition();
-    create_flow(&mut connection, &flow).expect("create");
-    save_flow_version(&mut connection, &flow.id, |_| Ok(())).expect("save initial version");
-
-    let mut invalid = flow.clone();
-    invalid.nodes[1].settings.role = None;
-    DRAFT_REPLACEMENT.with(|attempt| {
-        *attempt.borrow_mut() = Some((
-            sql_database_path(directory.path()),
-            serde_json::to_string(&invalid).expect("replacement JSON"),
-            false,
-        ));
-    });
-    let saved =
-        save_flow_version(&mut connection, &flow.id, validate_while_attempting_draft_replacement)
-            .expect("save version");
-    let replaced =
-        DRAFT_REPLACEMENT.with(|attempt| attempt.borrow_mut().take().expect("attempt recorded").2);
-    assert!(!replaced);
-    assert_eq!(saved.number, 2);
-    assert_eq!(saved.definition, flow);
-
-    let record = get_flow(&mut connection, &flow.id).expect("read flow");
-    assert_eq!(record.versions.len(), 2);
-    assert_eq!(record.versions[0].definition, flow);
-    assert_eq!(record.versions[1].definition, flow);
-    assert_eq!(record.draft, flow);
 }

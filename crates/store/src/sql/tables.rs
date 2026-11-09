@@ -101,33 +101,8 @@ pub const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
 pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
-pub const FLOW_DEFINITIONS_TABLE: &str = "flow_definitions";
-pub const FLOW_VERSIONS_TABLE: &str = "flow_versions";
-pub const FLOW_SIMULATIONS_TABLE: &str = "flow_simulations";
-pub const FLOW_EXECUTIONS_TABLE: &str = "flow_executions";
-pub const FLOW_EXECUTION_AGENT_RUNS_TABLE: &str = "flow_execution_agent_runs";
-pub const MULTIPLAN_TABLE: &str = "multiplan";
-pub const MULTIPLAN_GROUP_TABLE: &str = "multiplan_group";
-pub const MULTIPLAN_PR_TABLE: &str = "multiplan_pr";
-pub const MULTIPLAN_DEPENDENCY_TABLE: &str = "multiplan_dependency";
-pub const MULTIPLAN_QUESTION_TABLE: &str = "multiplan_question";
-pub const MULTIPLAN_DECISION_TABLE: &str = "multiplan_decision";
-pub const MULTIPLAN_APPROVAL_TABLE: &str = "multiplan_approval";
-pub const MULTIPLAN_READ_MARK_TABLE: &str = "multiplan_read_mark";
-pub const MULTIPLAN_BUILD_WINDOW_TABLE: &str = "multiplan_build_window";
 
-pub const SQL_TABLE_NAMES: [&str; 114] = [
-    MULTIPLAN_TABLE,
-    MULTIPLAN_GROUP_TABLE,
-    MULTIPLAN_PR_TABLE,
-    MULTIPLAN_DEPENDENCY_TABLE,
-    MULTIPLAN_QUESTION_TABLE,
-    MULTIPLAN_DECISION_TABLE,
-    MULTIPLAN_APPROVAL_TABLE,
-    MULTIPLAN_READ_MARK_TABLE,
-    MULTIPLAN_BUILD_WINDOW_TABLE,
-    FLOW_EXECUTIONS_TABLE,
-    FLOW_EXECUTION_AGENT_RUNS_TABLE,
+pub const SQL_TABLE_NAMES: [&str; 100] = [
     MCP_APPROVAL_SCOPE_TABLE,
     MCP_APPROVAL_POLICY_DIGESTS_TABLE,
     MCP_APPROVAL_BOUNDARIES_TABLE,
@@ -146,9 +121,6 @@ pub const SQL_TABLE_NAMES: [&str; 114] = [
     MODEL_POOL_BINDINGS_TABLE,
     MODEL_POOL_CAPACITY_SAMPLES_TABLE,
     POOL_HISTORY_RETENTION_SETTINGS_TABLE,
-    FLOW_DEFINITIONS_TABLE,
-    FLOW_VERSIONS_TABLE,
-    FLOW_SIMULATIONS_TABLE,
     AGENT_RUN_STEPS_TABLE,
     AGENT_RUN_PROVENANCE_TABLE,
     AGENT_TOOL_CALLS_TABLE,

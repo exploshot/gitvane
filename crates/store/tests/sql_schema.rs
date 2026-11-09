@@ -11,14 +11,11 @@ use store::sql_schema::{
     durable_app_settings, durable_authorized_repositories, durable_import_completion,
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
-    durable_worktree_view_state, flow_definitions, flow_execution_agent_runs, flow_executions,
-    flow_simulations, flow_versions, local_agent_review_reports, local_agent_review_suggestions,
+    durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
     local_check_definitions, local_check_runs, local_pull_request_projection,
     local_task_launch_profile, mcp_approval_boundaries, mcp_approval_policy_digests,
     mcp_approval_scope, mcp_server_activations, mcp_tool_approvals, microvm_residue,
     microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
-    multiplan, multiplan_approval, multiplan_build_window, multiplan_decision,
-    multiplan_dependency, multiplan_group, multiplan_pr, multiplan_question, multiplan_read_mark,
     pool_history_retention_settings, pr_inbox_last_used_filter, provider_account,
     provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
     pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
@@ -1534,115 +1531,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String)>(&mut connection)
         .expect("egress host approval projection");
     covered += 1;
-
-    let _: Vec<(String, String, i32, String, i32)> = flow_definitions::table
-        .select((
-            flow_definitions::id,
-            flow_definitions::name,
-            flow_definitions::archived,
-            flow_definitions::draft_json,
-            flow_definitions::latest_version,
-        ))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("flow definitions projection");
-    covered += 1;
-
-    let _: Vec<(String, i32, String)> = flow_versions::table
-        .select((flow_versions::flow_id, flow_versions::number, flow_versions::definition_json))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("flow versions projection");
-    covered += 1;
-
-    let _: Vec<(Option<i64>, String, String)> = flow_simulations::table
-        .select((
-            flow_simulations::id,
-            flow_simulations::flow_id,
-            flow_simulations::simulation_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("flow simulations projection");
-    covered += 1;
-
-    let _: Vec<(String, String, i64, i64, String)> = flow_executions::table
-        .select((
-            flow_executions::id,
-            flow_executions::flow_id,
-            flow_executions::created_at_ms,
-            flow_executions::revision,
-            flow_executions::execution_json,
-        ))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("flow executions projection");
-    covered += 1;
-
-    let _: Vec<(String, String)> = flow_execution_agent_runs::table
-        .select((flow_execution_agent_runs::run_id, flow_execution_agent_runs::execution_id))
-        .limit(ZERO_ROWS)
-        .load(&mut connection)
-        .expect("flow execution agent runs projection");
-    covered += 1;
-
-    let multiplan_rows = multiplan::table
-        .select(multiplan::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan projection");
-    let group_rows = multiplan_group::table
-        .select(multiplan_group::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan group projection");
-    let pr_rows = multiplan_pr::table
-        .select(multiplan_pr::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan PR projection");
-    let dependency_rows = multiplan_dependency::table
-        .select(multiplan_dependency::multiplan_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan dependency projection");
-    let question_rows = multiplan_question::table
-        .select(multiplan_question::id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan question projection");
-    let decision_rows = multiplan_decision::table
-        .select(multiplan_decision::question_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan decision projection");
-    let approval_rows = multiplan_approval::table
-        .select(multiplan_approval::pr_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan approval projection");
-    let read_mark_rows = multiplan_read_mark::table
-        .select(multiplan_read_mark::pr_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan read mark projection");
-    let window_rows = multiplan_build_window::table
-        .select(multiplan_build_window::multiplan_id)
-        .limit(ZERO_ROWS)
-        .load::<String>(&mut connection)
-        .expect("multiplan build window projection");
-    let projected = [
-        multiplan_rows,
-        group_rows,
-        pr_rows,
-        dependency_rows,
-        question_rows,
-        decision_rows,
-        approval_rows,
-        read_mark_rows,
-        window_rows,
-    ];
-    covered += projected.len();
 
     let catalogued = user_table_names(&mut connection);
     assert!(!catalogued.is_empty());

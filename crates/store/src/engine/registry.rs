@@ -7,6 +7,9 @@ use crate::preview::{
 };
 use crate::provider_profiles::StoredProviderProfile;
 use crate::review_marks::{StoredReviewMark, StoredReviewMarkHead};
+use crate::sql::flow_executions::StoredFlowExecution;
+use crate::sql::flows::StoredFlow;
+use crate::sql::multiplan::StoredMultiplan;
 
 pub const COMMIT_COUNTER: Keyspace<()> =
     Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
@@ -63,6 +66,40 @@ pub const PREVIEW_VM_OWNERSHIP: Keyspace<StoredPreviewVm> =
 pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
     Keyspace::new("durable.preview_capacity_guard", &[0x36, 0x05], 1, DurabilityClass::Synced);
 
+pub const FLOW_DEFINITIONS: Keyspace<StoredFlow> =
+    Keyspace::new("durable.flow_definitions", &[0x37, 0x01], 1, DurabilityClass::Synced);
+
+pub const FLOW_VERSIONS: Keyspace<(u32, String)> =
+    Keyspace::new("durable.flow_versions", &[0x37, 0x02], 1, DurabilityClass::Synced);
+
+pub const FLOW_SIMULATIONS: Keyspace<(u64, String)> =
+    Keyspace::new("durable.flow_simulations", &[0x37, 0x03], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS: Keyspace<StoredFlowExecution> =
+    Keyspace::new("durable.flow_executions", &[0x38, 0x01], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS_BY_FLOW: Keyspace<(i64, String)> =
+    Keyspace::new("durable.flow_executions_by_flow", &[0x38, 0x02], 1, DurabilityClass::Synced);
+
+pub const FLOW_RUNNING_EXECUTIONS: Keyspace<(i64, String)> =
+    Keyspace::new("durable.flow_running_executions", &[0x38, 0x03], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTION_RUNS: Keyspace<String> =
+    Keyspace::new("durable.flow_execution_runs", &[0x38, 0x04], 1, DurabilityClass::Synced);
+
+pub const FLOW_EXECUTIONS_BY_MULTIPLAN_PR: Keyspace<(i64, String)> = Keyspace::new(
+    "durable.flow_executions_by_multiplan_pr",
+    &[0x38, 0x05],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const MULTIPLANS: Keyspace<StoredMultiplan> =
+    Keyspace::new("durable.multiplans", &[0x39, 0x01], 1, DurabilityClass::Synced);
+
+pub const MULTIPLAN_REPOSITORY_PRS: Keyspace<(String, String)> =
+    Keyspace::new("durable.multiplan_repository_prs", &[0x39, 0x02], 1, DurabilityClass::Synced);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -89,6 +126,16 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     PREVIEW_MAPPINGS.prefix(),
     PREVIEW_VM_OWNERSHIP.prefix(),
     PREVIEW_CAPACITY_GUARD.prefix(),
+    FLOW_DEFINITIONS.prefix(),
+    FLOW_VERSIONS.prefix(),
+    FLOW_SIMULATIONS.prefix(),
+    FLOW_EXECUTIONS.prefix(),
+    FLOW_EXECUTIONS_BY_FLOW.prefix(),
+    FLOW_RUNNING_EXECUTIONS.prefix(),
+    FLOW_EXECUTION_RUNS.prefix(),
+    FLOW_EXECUTIONS_BY_MULTIPLAN_PR.prefix(),
+    MULTIPLANS.prefix(),
+    MULTIPLAN_REPOSITORY_PRS.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

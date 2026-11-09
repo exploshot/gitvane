@@ -56,12 +56,10 @@ const SQL_TYPE_STORAGE: [(&str, &str); 8] = [
 const NOT_NULL_FLAG: i32 = 1;
 const NO_KEY_POSITION: i32 = 0;
 const SINGLE_COLUMN_FOREIGN_KEY: usize = 1;
-const NON_JOINABLE_FOREIGN_KEYS: [NonJoinableForeignKey; 5] = [
+const NON_JOINABLE_FOREIGN_KEYS: [NonJoinableForeignKey; 3] = [
     NonJoinableForeignKey::SecondGrantPrincipal,
     NonJoinableForeignKey::ParentMessageSelfReference,
     NonJoinableForeignKey::MessageIdIsNotPrimaryKey,
-    NonJoinableForeignKey::MultiplanDependencyFrom,
-    NonJoinableForeignKey::MultiplanDependencyTo,
 ];
 
 #[derive(Clone, Copy)]
@@ -69,8 +67,6 @@ enum NonJoinableForeignKey {
     SecondGrantPrincipal,
     ParentMessageSelfReference,
     MessageIdIsNotPrimaryKey,
-    MultiplanDependencyFrom,
-    MultiplanDependencyTo,
 }
 
 impl NonJoinableForeignKey {
@@ -81,8 +77,6 @@ impl NonJoinableForeignKey {
                 ("bus_messages", "bus_messages", "parent_message_id")
             }
             Self::MessageIdIsNotPrimaryKey => ("bus_deliveries", "bus_messages", "message_id"),
-            Self::MultiplanDependencyFrom => ("multiplan_dependency", "multiplan_pr", "from_pr_id"),
-            Self::MultiplanDependencyTo => ("multiplan_dependency", "multiplan_pr", "to_pr_id"),
         };
         JoinShape {
             child_table: child_table.to_owned(),

@@ -964,7 +964,7 @@ impl<'engine> StackGroup<'engine> {
                             record.version,
                             &record.value,
                         )?,
-                        (false, _) => writes.delete_if(&STACK_DROPPED_CHANGES, key, record.version),
+                        (false, _) => writes.delete_if(&STACK_DROPPED_CHANGES, key, record.version)?,
                         (true, false) => {}
                     }
                 }

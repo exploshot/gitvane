@@ -20,7 +20,7 @@ use store::{
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 134;
+pub const EMBEDDED_MIGRATION_COUNT: usize = 135;
 pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
 pub const LATEST_MIGRATION_VERSION: usize = 136;
 

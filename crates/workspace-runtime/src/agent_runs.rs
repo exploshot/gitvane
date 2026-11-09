@@ -8100,7 +8100,7 @@ fn bounded_failed_output(
     stdout_sensitive: bool,
     stderr_sensitive: bool,
 ) -> Result<AgentRunOutput> {
-    if stdout.is_empty() && stderr.is_empty() {
+    if stdout.is_empty() && stderr.is_empty() && dropped == 0 {
         return Err(run_error(AgentRunError::NoOutput { run_id: run_id.to_hex() }));
     }
     let source_len = dropped

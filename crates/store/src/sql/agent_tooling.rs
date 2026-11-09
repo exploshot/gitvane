@@ -1,13 +1,14 @@
-use diesel::prelude::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{AgentRunError, AgentToolingRejection, Error, Result};
 use shared_types::agent_runtime::AgentRunId;
 use shared_types::agent_tooling::{ModelProvenance, ToolCallRecord};
 
-use crate::sql::error::{list_limit_exceeded, map_backend_error, sql_failure, write_transaction};
-use crate::sql::limits::LIST_OVERFLOW_PROBE_ROWS;
-use crate::sql::schema::{agent_run_provenance, agent_runs, agent_tool_calls};
+use crate::agent_records::{StoredAgentRunProvenance, StoredAgentToolCall};
+use crate::engine::{AGENT_RUN_PROVENANCE, AGENT_RUNS, AGENT_TOOL_CALLS, RecordKey, Snapshot};
+use crate::error::store_failure;
+use crate::sql::agent_runs::run_key;
+use crate::sql::error::list_limit_exceeded;
 use crate::sql::tables::{AGENT_RUN_PROVENANCE_TABLE, AGENT_TOOL_CALLS_TABLE};
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
@@ -18,48 +19,12 @@ const INVALID_RECORD: &str = "agent tooling record is invalid";
 const CORRUPT_RECORD: &str = "agent tooling record is corrupt";
 pub const MAX_TOOL_CALLS_PER_RUN: i64 = 10_000;
 
-#[derive(Insertable)]
-#[diesel(table_name = agent_tool_calls)]
-struct NewToolCall {
-    run_id: String,
-    sequence: i64,
-    fence: i64,
-    record_json: String,
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = agent_tool_calls)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-struct DbToolCall {
-    run_id: String,
-    sequence: i64,
-    fence: i64,
-    record_json: String,
-}
-
-#[derive(Insertable)]
-#[diesel(table_name = agent_run_provenance)]
-struct NewProvenance {
-    run_id: String,
-    fence: i64,
-    record_json: String,
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = agent_run_provenance)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-struct DbProvenance {
-    run_id: String,
-    fence: i64,
-    record_json: String,
-}
-
 fn invalid(operation: &'static str, table: &'static str) -> Error {
-    sql_failure(operation, table, INVALID_RECORD.to_owned())
+    store_failure(operation, table, INVALID_RECORD)
 }
 
 fn corrupt(table: &'static str) -> Error {
-    sql_failure(LIST_OPERATION, table, CORRUPT_RECORD.to_owned())
+    store_failure(LIST_OPERATION, table, CORRUPT_RECORD)
 }
 
 fn stale() -> Error {
@@ -76,136 +41,113 @@ fn encode<T: Serialize + DeserializeOwned>(
     Ok(encoded)
 }
 
-fn append(connection: &mut SqliteConnection, record: &ToolCallRecord) -> Result<()> {
-    let row = NewToolCall {
-        run_id: record.run_id().to_hex(),
-        sequence: i64::try_from(record.sequence())
-            .map_err(|_| invalid(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE))?,
-        fence: i64::try_from(record.fence())
-            .map_err(|_| invalid(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE))?,
-        record_json: encode(record, APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE)?,
-    };
-    write_transaction(connection, APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, |connection| {
-        let existing = agent_tool_calls::table
-            .filter(agent_tool_calls::run_id.eq(&row.run_id))
-            .filter(agent_tool_calls::sequence.eq(row.sequence))
-            .select(DbToolCall::as_select())
-            .first::<DbToolCall>(connection)
-            .optional()
-            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-        if let Some(stored) = existing {
-            if stored.run_id == row.run_id
-                && stored.fence == row.fence
-                && stored.record_json == row.record_json
-            {
-                return Ok(());
-            }
-            return Err(stale());
-        }
-        let count = agent_tool_calls::table
-            .filter(agent_tool_calls::run_id.eq(&row.run_id))
-            .count()
-            .get_result::<i64>(connection)
-            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-        if count >= MAX_TOOL_CALLS_PER_RUN {
-            return Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded });
-        }
-        diesel::insert_into(agent_tool_calls::table)
-            .values(&row)
-            .execute(connection)
-            .map_err(|error| map_backend_error(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-        Ok(())
-    })
-}
-
-fn put_provenance(connection: &mut SqliteConnection, provenance: &ModelProvenance) -> Result<()> {
-    let row = NewProvenance {
-        run_id: provenance.run_id().to_hex(),
-        fence: i64::try_from(provenance.fence())
-            .map_err(|_| invalid(PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE))?,
-        record_json: encode(provenance, PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE)?,
-    };
-    diesel::insert_into(agent_run_provenance::table)
-        .values(&row)
-        .on_conflict_do_nothing()
-        .execute(connection)
-        .map_err(|error| {
-            map_backend_error(PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE, error)
-        })?;
-    let stored: DbProvenance = agent_run_provenance::table
-        .find(&row.run_id)
-        .select(DbProvenance::as_select())
-        .first(connection)
-        .map_err(|error| {
-            map_backend_error(PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE, error)
-        })?;
-    if stored.run_id != row.run_id
-        || stored.fence != row.fence
-        || stored.record_json != row.record_json
-    {
-        return Err(stale());
+fn require_run(snapshot: &Snapshot, run_hex: &str) -> Result<()> {
+    if snapshot.get(&AGENT_RUNS, &run_key(run_hex))?.is_none() {
+        return Err(Error::AgentRun {
+            reason: AgentRunError::NotFound { run_id: run_hex.to_owned() },
+        });
     }
     Ok(())
 }
 
-fn list(connection: &mut SqliteConnection, run_id: AgentRunId) -> Result<Vec<ToolCallRecord>> {
-    let run_hex = run_id.to_hex();
-    let known_run = agent_runs::table
-        .find(&run_hex)
-        .select(agent_runs::run_id)
-        .first::<String>(connection)
-        .optional()
-        .map_err(|error| map_backend_error(LIST_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-    if known_run.is_none() {
-        return Err(Error::AgentRun { reason: AgentRunError::NotFound { run_id: run_hex } });
-    }
-    let rows: Vec<DbToolCall> = agent_tool_calls::table
-        .filter(agent_tool_calls::run_id.eq(run_id.to_hex()))
-        .order(agent_tool_calls::sequence.asc())
-        .limit(MAX_TOOL_CALLS_PER_RUN + LIST_OVERFLOW_PROBE_ROWS)
-        .select(DbToolCall::as_select())
-        .load(connection)
-        .map_err(|error| map_backend_error(LIST_OPERATION, AGENT_TOOL_CALLS_TABLE, error))?;
-    if rows.len() > MAX_TOOL_CALLS_PER_RUN as usize {
-        return Err(list_limit_exceeded(
-            LIST_OPERATION,
-            AGENT_TOOL_CALLS_TABLE,
-            MAX_TOOL_CALLS_PER_RUN,
-        ));
-    }
-    rows.into_iter()
-        .map(|row| {
-            let record: ToolCallRecord = serde_json::from_str(&row.record_json)
-                .map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?;
-            if row.run_id != record.run_id().to_hex()
-                || row.sequence
-                    != i64::try_from(record.sequence())
-                        .map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
-                || row.fence
-                    != i64::try_from(record.fence()).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
-            {
-                return Err(corrupt(AGENT_TOOL_CALLS_TABLE));
+fn call_key(run_hex: &str, sequence: u64) -> RecordKey {
+    run_key(run_hex).u64(sequence)
+}
+
+impl SqlStore {
+    pub async fn append_tool_call(&self, record: &ToolCallRecord) -> Result<()> {
+        let payload = payload_bytes_of(record)?;
+        let row = StoredAgentToolCall {
+            run_id: record.run_id().to_hex(),
+            sequence: i64::try_from(record.sequence())
+                .map_err(|_| invalid(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE))?,
+            fence: i64::try_from(record.fence())
+                .map_err(|_| invalid(APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE))?,
+            record_json: encode(record, APPEND_OPERATION, AGENT_TOOL_CALLS_TABLE)?,
+        };
+        let sequence = record.sequence();
+        self.commit_runs(payload, move |snapshot, writes| {
+            require_run(snapshot, &row.run_id)?;
+            let key = call_key(&row.run_id, sequence);
+            if let Some(stored) = snapshot.get(&AGENT_TOOL_CALLS, &key)? {
+                if stored.value == row {
+                    return Ok(());
+                }
+                return Err(stale());
             }
-            Ok(record)
+            let count = snapshot.scan_prefix(&AGENT_TOOL_CALLS, &run_key(&row.run_id))?.len();
+            if i64::try_from(count).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
+                >= MAX_TOOL_CALLS_PER_RUN
+            {
+                return Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded });
+            }
+            writes.put(&AGENT_TOOL_CALLS, &key, &row)
         })
-        .collect()
+        .await
+    }
+
+    pub async fn put_model_provenance(&self, provenance: &ModelProvenance) -> Result<()> {
+        let payload = payload_bytes_of(provenance)?;
+        let row = StoredAgentRunProvenance {
+            run_id: provenance.run_id().to_hex(),
+            fence: i64::try_from(provenance.fence())
+                .map_err(|_| invalid(PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE))?,
+            record_json: encode(provenance, PROVENANCE_OPERATION, AGENT_RUN_PROVENANCE_TABLE)?,
+        };
+        self.commit_runs(payload, move |snapshot, writes| {
+            require_run(snapshot, &row.run_id)?;
+            let key = run_key(&row.run_id);
+            match snapshot.get(&AGENT_RUN_PROVENANCE, &key)? {
+                Some(stored) if stored.value == row => Ok(()),
+                Some(_) => Err(stale()),
+                None => writes.put(&AGENT_RUN_PROVENANCE, &key, &row),
+            }
+        })
+        .await
+    }
+
+    pub async fn list_tool_calls(&self, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
+        let run_hex = run_id.to_hex();
+        self.read_runs(move |snapshot| {
+            require_run(snapshot, &run_hex)?;
+            let rows = snapshot.scan_prefix(&AGENT_TOOL_CALLS, &run_key(&run_hex))?;
+            if i64::try_from(rows.len()).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
+                > MAX_TOOL_CALLS_PER_RUN
+            {
+                return Err(list_limit_exceeded(
+                    LIST_OPERATION,
+                    AGENT_TOOL_CALLS_TABLE,
+                    MAX_TOOL_CALLS_PER_RUN,
+                ));
+            }
+            rows.into_iter().map(|(_, entry)| decode_call(entry.value)).collect()
+        })
+        .await
+    }
+}
+
+fn decode_call(row: StoredAgentToolCall) -> Result<ToolCallRecord> {
+    let record: ToolCallRecord =
+        serde_json::from_str(&row.record_json).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?;
+    if row.run_id != record.run_id().to_hex()
+        || row.sequence
+            != i64::try_from(record.sequence()).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
+        || row.fence
+            != i64::try_from(record.fence()).map_err(|_| corrupt(AGENT_TOOL_CALLS_TABLE))?
+    {
+        return Err(corrupt(AGENT_TOOL_CALLS_TABLE));
+    }
+    Ok(record)
 }
 
 pub async fn append_tool_call(store: &SqlStore, record: &ToolCallRecord) -> Result<()> {
-    let record = record.clone();
-    store.write(payload_bytes_of(&record)?, move |connection| append(connection, &record)).await
+    store.append_tool_call(record).await
 }
 
 pub async fn put_model_provenance(store: &SqlStore, provenance: &ModelProvenance) -> Result<()> {
-    let provenance = provenance.clone();
-    store
-        .write(payload_bytes_of(&provenance)?, move |connection| {
-            put_provenance(connection, &provenance)
-        })
-        .await
+    store.put_model_provenance(provenance).await
 }
 
 pub async fn list_tool_calls(store: &SqlStore, run_id: &AgentRunId) -> Result<Vec<ToolCallRecord>> {
-    let run_id = *run_id;
-    store.read(move |connection| list(connection, run_id)).await
+    store.list_tool_calls(run_id).await
 }

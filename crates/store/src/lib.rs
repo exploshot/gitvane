@@ -165,6 +165,8 @@ pub use sql::StackGroup;
 pub use sql::agent_egress_host_approvals::{
     agent_egress_hosts_approved, approve_agent_egress_hosts,
 };
+#[cfg(feature = "test-support")]
+pub use sql::agent_history::ArtifactSelectorForTest;
 pub use sql::agent_history::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_ALLOWED_PER_RUN_MAX,
     AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RETENTION_BATCH_MAX, AgentArtifactWriteInput,
@@ -274,13 +276,12 @@ pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
 pub use sql::UNAVAILABLE_TEAM_REFRESH_TIMESTAMP;
 pub use sql::agent_runs::{
     AGENT_RUN_PAGE_LIMIT, AgentRunProcessIdentity, AgentRunRecord, AgentRunRecordPage,
-    AgentRunRepository,
 };
 pub use sql::agent_tooling::{
     MAX_TOOL_CALLS_PER_RUN, append_tool_call, list_tool_calls, put_model_provenance,
 };
 pub use sql::flow_executions::{FLOW_EXECUTION_PAGE_SIZE, MAX_EXECUTION_JSON_BYTES};
-pub use sql::microvm::{MicroVmRecord, MicroVmRepository, NewMicroVmRecord};
+pub use sql::microvm::{MicroVmRecord, NewMicroVmRecord};
 pub use sql::multiplan::{
     delete_multiplan, list_multiplans, load_multiplan, multiplan_prs_for_repository,
     pr_content_hash, question_content_hash, refresh_multiplan_content_hashes,
@@ -387,6 +388,8 @@ pub use sql::{
 pub use sql::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
     StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredPoolHistoryRetention,
 };
 pub use sql::{
     CHANGE_REQUEST_STACK_STEP_ACTION_VERSION, LEGACY_STACK_STEP_ACTION_VERSION,

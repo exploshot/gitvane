@@ -1,13 +1,14 @@
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use shared_types::agent_history::AgentRetentionPolicy;
 use shared_types::agent_history::PoolHistoryRetentionSettings;
 use shared_types::agent_runtime::AgentRunId;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use store::{AGENT_RETENTION_BATCH_MAX, MAX_HISTORY_AGE_MS, SqlStore, open_app_sql_store};
+use store::{
+    AGENT_RETENTION_BATCH_MAX, BusFixture, MAX_HISTORY_AGE_MS, SqlStore, StoredAgentRun,
+    StoredMicroVmSession, StoredModelPoolBinding, open_app_sql_store,
+};
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::scratch;
 
 const TERMINAL_RUN_SEEDS: [u8; 3] = [81, 82, 83];
 const BINDINGS_PER_RUN: i64 = 50_000;
@@ -28,12 +29,17 @@ const KEYSET_RUN_AGE_MS: i64 = 1_000_000;
 const KEYSET_MAX_TERMINAL_RUNS: u32 = 1_000;
 const MICROVM_DIGEST_LENGTH: usize = 64;
 const ORPHAN_BINDINGS: i64 = AGENT_RETENTION_BATCH_MAX as i64 + 20;
-
-#[derive(QueryableByName)]
-struct CountRow {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
+const ORPHAN_GENERATION: i64 = 1;
+const RUN_OWNER: &str = "owner";
+const COMPLETED_STATE: &str = "completed";
+const DIRECT_PROCESS_ISOLATION: &str = "direct_process";
+const NO_DISPOSITION: &str = "none";
+const SESSION_ARCHITECTURE: &str = "aarch64";
+const SESSION_ISOLATION: &str = "microVm";
+const READY_SESSION_STATE: &str = "ready";
+const SESSION_PROCESS: &str = "process";
+const SESSION_SCRATCH: &str = "scratch";
+const SESSION_WORKTREE: &str = "worktree";
 
 fn settings() -> PoolHistoryRetentionSettings {
     PoolHistoryRetentionSettings {
@@ -45,62 +51,84 @@ fn settings() -> PoolHistoryRetentionSettings {
     }
 }
 
-fn seed_released_bindings(directory: &std::path::Path) {
-    let mut connection = open_in(directory);
-    for (index, seed) in TERMINAL_RUN_SEEDS.iter().enumerate() {
-        let run = AgentRunId::from_bytes([*seed; 16]).to_hex();
-        diesel::sql_query(
-            "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', ?, ?)",
-        )
-        .bind::<Text, _>(&run)
-        .bind::<BigInt, _>(RUN_UPDATED_AT_MS)
-        .bind::<BigInt, _>(RUN_UPDATED_AT_MS)
-        .execute(&mut connection)
-        .expect("terminal run");
-        diesel::sql_query(
-            "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms, released_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT ?, n, ?, ?, ? + n * ? + ? FROM sequence",
-        )
-        .bind::<BigInt, _>(BINDINGS_PER_RUN)
-        .bind::<Text, _>(&run)
-        .bind::<Text, _>(ACCOUNT_ID)
-        .bind::<BigInt, _>(TAKEN_AT_MS)
-        .bind::<BigInt, _>(FIRST_RELEASE_MS)
-        .bind::<BigInt, _>(RELEASE_STEP_MS * TERMINAL_RUN_SEEDS.len() as i64)
-        .bind::<BigInt, _>(RELEASE_STEP_MS * index as i64)
-        .execute(&mut connection)
-        .expect("released bindings");
+fn terminal_run(run_id: &str, updated_at_ms: i64) -> StoredAgentRun {
+    StoredAgentRun {
+        state: COMPLETED_STATE.to_owned(),
+        required_isolation: DIRECT_PROCESS_ISOLATION.to_owned(),
+        lease_id: None,
+        lease_fence: None,
+        owner_instance_id: None,
+        disposition: NO_DISPOSITION.to_owned(),
+        created_at_ms: updated_at_ms,
+        updated_at_ms,
+        ..StoredAgentRun::running(run_id, RUN_OWNER, 0, None)
     }
 }
 
-fn binding_count(directory: &std::path::Path) -> i64 {
-    let mut connection = open_in(directory);
-    diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_bindings")
-        .get_result::<CountRow>(&mut connection)
-        .expect("binding count")
-        .count
+fn binding(run_id: &str, generation: i64, released_at_ms: Option<i64>) -> StoredModelPoolBinding {
+    StoredModelPoolBinding {
+        run_id: run_id.to_owned(),
+        generation,
+        account_id: ACCOUNT_ID.to_owned(),
+        model: None,
+        lane: None,
+        vendor: None,
+        version: None,
+        taken_at_ms: Some(TAKEN_AT_MS),
+        released_at_ms,
+        limit_kind: None,
+        limit_source: None,
+        reset_kind: None,
+        reset_at_ms: None,
+    }
 }
 
-fn run_count(directory: &std::path::Path) -> i64 {
-    let mut connection = open_in(directory);
-    diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs")
-        .get_result::<CountRow>(&mut connection)
-        .expect("run count")
-        .count
+fn keyset_run_id(n: i64) -> String {
+    format!("{n:032x}")
 }
 
-fn seeded_store(directory: &std::path::Path) -> SqlStore {
-    seed_released_bindings(directory);
-    assert_eq!(binding_count(directory), SEEDED_BINDINGS);
-    assert_eq!(run_count(directory), TERMINAL_RUN_SEEDS.len() as i64);
+fn seed_released_bindings(fixture: &BusFixture) {
+    let runs = TERMINAL_RUN_SEEDS.len() as i64;
+    for (index, seed) in TERMINAL_RUN_SEEDS.iter().enumerate() {
+        let run = AgentRunId::from_bytes([*seed; 16]).to_hex();
+        fixture.put_run(&terminal_run(&run, RUN_UPDATED_AT_MS)).expect("terminal run");
+        let bindings: Vec<StoredModelPoolBinding> = (1..=BINDINGS_PER_RUN)
+            .map(|n| {
+                let released_at_ms =
+                    FIRST_RELEASE_MS + n * RELEASE_STEP_MS * runs + RELEASE_STEP_MS * index as i64;
+                binding(&run, n, Some(released_at_ms))
+            })
+            .collect();
+        fixture.put_model_pool_bindings(&bindings).expect("released bindings");
+    }
+}
+
+fn bindings_of(fixture: &BusFixture) -> Vec<StoredModelPoolBinding> {
+    fixture.model_pool_bindings().expect("binding population")
+}
+
+fn binding_count(fixture: &BusFixture) -> i64 {
+    bindings_of(fixture).len() as i64
+}
+
+fn run_count(fixture: &BusFixture) -> i64 {
+    fixture.runs().expect("run population").len() as i64
+}
+
+fn seeded_store(directory: &std::path::Path) -> (SqlStore, BusFixture) {
     let store = open_app_sql_store(directory).expect("store");
+    let fixture = BusFixture::open(directory).expect("durable fixture");
+    seed_released_bindings(&fixture);
+    assert_eq!(binding_count(&fixture), SEEDED_BINDINGS);
+    assert_eq!(run_count(&fixture), TERMINAL_RUN_SEEDS.len() as i64);
     store.set_pool_history_retention(settings()).expect("retention settings");
-    store
+    (store, fixture)
 }
 
 #[test]
 fn one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch() {
     let directory = scratch();
-    let store = seeded_store(directory.path());
+    let (store, fixture) = seeded_store(directory.path());
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let mut remaining = SEEDED_BINDINGS;
     for batch in 1..=SWEEP_BATCHES {
@@ -111,7 +139,7 @@ fn one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch() {
                 AGENT_RETENTION_BATCH_MAX,
             ))
             .expect("sweep batch");
-        let after = binding_count(directory.path());
+        let after = binding_count(&fixture);
         let removed = remaining - after;
         assert!(removed > 0, "batch {batch} removed nothing");
         assert!(removed <= i64::from(AGENT_RETENTION_BATCH_MAX), "batch {batch} removed {removed}");
@@ -125,13 +153,13 @@ fn one_sweep_batch_over_a_150000_binding_history_removes_at_most_one_batch() {
         EXPECTED_OVERFLOW - SWEEP_BATCHES * i64::from(AGENT_RETENTION_BATCH_MAX)
     );
     assert!(remaining > i64::from(RETAINED_BINDINGS));
-    assert_eq!(run_count(directory.path()), TERMINAL_RUN_SEEDS.len() as i64);
+    assert_eq!(run_count(&fixture), TERMINAL_RUN_SEEDS.len() as i64);
 }
 
 #[test]
 fn the_oldest_released_bindings_are_the_ones_removed() {
     let directory = scratch();
-    let store = seeded_store(directory.path());
+    let (store, fixture) = seeded_store(directory.path());
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     runtime
         .block_on(store.sweep_configured_agent_retention(
@@ -147,21 +175,22 @@ fn the_oldest_released_bindings_are_the_ones_removed() {
     let expected_oldest = FIRST_RELEASE_MS
         + first_survivor_n * RELEASE_STEP_MS * runs
         + first_survivor_index * RELEASE_STEP_MS;
-    let mut connection = open_in(directory.path());
-    let oldest_survivor =
-        diesel::sql_query("SELECT MIN(released_at_ms) AS count FROM model_pool_bindings")
-            .get_result::<CountRow>(&mut connection)
-            .expect("oldest survivor")
-            .count;
+    let survivors = bindings_of(&fixture);
+    let oldest_survivor = survivors
+        .iter()
+        .filter_map(|binding| binding.released_at_ms)
+        .min()
+        .expect("oldest survivor");
     assert_eq!(oldest_survivor, expected_oldest);
-    let survivors = binding_count(directory.path());
+    let survivors = survivors.len() as i64;
     assert_eq!(survivors, SEEDED_BINDINGS - removed);
 }
 
 #[test]
 fn an_unrelated_store_read_completes_while_sweeps_loop() {
     let directory = scratch();
-    let store = Arc::new(seeded_store(directory.path()));
+    let (store, _fixture) = seeded_store(directory.path());
+    let store = Arc::new(store);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let stop = Arc::new(AtomicBool::new(false));
     let sweeps = Arc::new(AtomicU32::new(0));
@@ -197,29 +226,39 @@ fn an_unrelated_store_read_completes_while_sweeps_loop() {
     assert!(sweeps.load(Ordering::SeqCst) >= 1, "no sweep ran during the reads");
 }
 
-fn seed_runs_with_blocked_sessions(directory: &std::path::Path) {
-    let mut connection = open_in(directory);
-    diesel::sql_query(
-        "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT printf('%032x', n), 'group', 'repository', 'local_task', 'task', 'completed', 'direct_process', 0, 0, 'none', n, n FROM sequence",
-    )
-    .bind::<BigInt, _>(KEYSET_SEEDED_RUNS)
-    .execute(&mut connection)
-    .expect("terminal runs");
-    diesel::sql_query(
-        "INSERT INTO microvm_sessions (session_id, run_id, run_fence, architecture, isolation_class, state, guest_digest, process_identity, scratch_path, worktree_identity, created_at_ms, updated_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT 'session-' || n, printf('%032x', n), 0, 'aarch64', 'microVm', 'ready', ?, 'process', '/tmp/scratch', 'worktree', n, n FROM sequence",
-    )
-    .bind::<BigInt, _>(KEYSET_BLOCKED_RUNS)
-    .bind::<Text, _>("a".repeat(MICROVM_DIGEST_LENGTH))
-    .execute(&mut connection)
-    .expect("blocking sessions");
+fn seed_runs_with_blocked_sessions(fixture: &BusFixture) {
+    for n in 1..=KEYSET_SEEDED_RUNS {
+        fixture.put_run(&terminal_run(&keyset_run_id(n), n)).expect("terminal run");
+    }
+    for n in 1..=KEYSET_BLOCKED_RUNS {
+        fixture
+            .put_microvm_session(&StoredMicroVmSession {
+                session_id: format!("session-{n}"),
+                run_id: keyset_run_id(n),
+                run_fence: 0,
+                architecture: SESSION_ARCHITECTURE.to_owned(),
+                isolation_class: SESSION_ISOLATION.to_owned(),
+                state: READY_SESSION_STATE.to_owned(),
+                guest_digest: "a".repeat(MICROVM_DIGEST_LENGTH),
+                sidecar_digest: None,
+                process_identity: SESSION_PROCESS.to_owned(),
+                scratch_path: SESSION_SCRATCH.to_owned(),
+                worktree_identity: SESSION_WORKTREE.to_owned(),
+                created_at_ms: n,
+                updated_at_ms: n,
+                oauth_revoked_at_ms: None,
+            })
+            .expect("blocking session");
+    }
 }
 
 #[test]
 fn run_candidates_skip_blocked_runs_across_keyset_pages() {
     let directory = scratch();
-    seed_runs_with_blocked_sessions(directory.path());
-    assert_eq!(run_count(directory.path()), KEYSET_SEEDED_RUNS);
     let store = open_app_sql_store(directory.path()).expect("store");
+    let fixture = BusFixture::open(directory.path()).expect("durable fixture");
+    seed_runs_with_blocked_sessions(&fixture);
+    assert_eq!(run_count(&fixture), KEYSET_SEEDED_RUNS);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let policy = AgentRetentionPolicy {
         terminal_run_age_ms: KEYSET_RUN_AGE_MS,
@@ -239,32 +278,26 @@ fn run_candidates_skip_blocked_runs_across_keyset_pages() {
     let unblocked = KEYSET_SEEDED_RUNS - KEYSET_BLOCKED_RUNS;
     assert!(unblocked <= i64::from(AGENT_RETENTION_BATCH_MAX));
     assert_eq!(i64::from(sweep.removed_runs), unblocked);
-    assert_eq!(run_count(directory.path()), KEYSET_BLOCKED_RUNS);
-    let mut connection = open_in(directory.path());
-    let survivors_outside_blocked_set =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM agent_runs WHERE updated_at_ms > ?")
-            .bind::<BigInt, _>(KEYSET_BLOCKED_RUNS)
-            .get_result::<CountRow>(&mut connection)
-            .expect("survivors outside blocked set")
-            .count;
+    assert_eq!(run_count(&fixture), KEYSET_BLOCKED_RUNS);
+    let survivors_outside_blocked_set = fixture
+        .runs()
+        .expect("run population")
+        .into_iter()
+        .filter(|run| run.updated_at_ms > KEYSET_BLOCKED_RUNS)
+        .count();
     assert_eq!(survivors_outside_blocked_set, 0);
 }
 
 #[test]
 fn unreleased_bindings_of_missing_runs_are_removed_one_batch_at_a_time() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    diesel::sql_query(
-        "INSERT INTO model_pool_bindings (run_id, generation, account_id, taken_at_ms) WITH RECURSIVE sequence(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM sequence WHERE n < ?) SELECT printf('%032x', n), 1, ?, ? FROM sequence",
-    )
-    .bind::<BigInt, _>(ORPHAN_BINDINGS)
-    .bind::<Text, _>(ACCOUNT_ID)
-    .bind::<BigInt, _>(TAKEN_AT_MS)
-    .execute(&mut connection)
-    .expect("orphan bindings");
-    drop(connection);
-    assert_eq!(binding_count(directory.path()), ORPHAN_BINDINGS);
     let store = open_app_sql_store(directory.path()).expect("store");
+    let fixture = BusFixture::open(directory.path()).expect("durable fixture");
+    let orphans: Vec<StoredModelPoolBinding> = (1..=ORPHAN_BINDINGS)
+        .map(|n| binding(&keyset_run_id(n), ORPHAN_GENERATION, None))
+        .collect();
+    fixture.put_model_pool_bindings(&orphans).expect("orphan bindings");
+    assert_eq!(binding_count(&fixture), ORPHAN_BINDINGS);
     let runtime = tokio::runtime::Runtime::new().expect("runtime");
     let first = runtime
         .block_on(store.sweep_configured_agent_retention(
@@ -274,10 +307,7 @@ fn unreleased_bindings_of_missing_runs_are_removed_one_batch_at_a_time() {
         ))
         .expect("first sweep");
     assert!(first.has_more);
-    assert_eq!(
-        binding_count(directory.path()),
-        ORPHAN_BINDINGS - i64::from(AGENT_RETENTION_BATCH_MAX)
-    );
+    assert_eq!(binding_count(&fixture), ORPHAN_BINDINGS - i64::from(AGENT_RETENTION_BATCH_MAX));
     runtime
         .block_on(store.sweep_configured_agent_retention(
             directory.path(),
@@ -285,5 +315,5 @@ fn unreleased_bindings_of_missing_runs_are_removed_one_batch_at_a_time() {
             AGENT_RETENTION_BATCH_MAX,
         ))
         .expect("second sweep");
-    assert_eq!(binding_count(directory.path()), 0);
+    assert_eq!(binding_count(&fixture), 0);
 }

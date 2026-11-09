@@ -320,7 +320,7 @@ pub const AGENT_RUNS_BY_SESSION: Keyspace<()> = Keyspace::new(
 pub const AGENT_RUN_STEPS: Keyspace<StoredAgentRunStep> =
     Keyspace::new("durable.agent_run_steps", &[0x55, 0x04], 1, DurabilityClass::Synced);
 
-pub const AGENT_RUN_STEPS_BY_RUN: Keyspace<()> =
+pub const AGENT_RUN_STEPS_BY_RUN: Keyspace<u64> =
     Keyspace::new("durable.agent_run_steps_by_run", &[0x55, 0x05], 1, DurabilityClass::Synced);
 
 pub const AGENT_RUN_USAGE: Keyspace<StoredAgentRunUsage> =
@@ -347,8 +347,11 @@ pub const AGENT_TOOL_CALLS: Keyspace<StoredAgentToolCall> =
 pub const AGENT_ARTIFACTS: Keyspace<StoredAgentArtifact> =
     Keyspace::new("durable.agent_artifacts", &[0x55, 0x0D], 1, DurabilityClass::Synced);
 
-pub const AGENT_ARTIFACTS_BY_RUN: Keyspace<()> =
+pub const AGENT_ARTIFACTS_BY_RUN: Keyspace<String> =
     Keyspace::new("durable.agent_artifacts_by_run", &[0x55, 0x0E], 1, DurabilityClass::Synced);
+
+pub const AGENT_RUN_EVENT_CLOCK: Keyspace<i64> =
+    Keyspace::new("durable.agent_run_event_clock", &[0x55, 0x0F], 1, DurabilityClass::Synced);
 
 pub const AGENT_EGRESS_DENIALS: Keyspace<StoredAgentEgressDenial> =
     Keyspace::new("durable.agent_egress_denials", &[0x51, 0x01], 1, DurabilityClass::Synced);
@@ -438,7 +441,7 @@ pub const BUS_DELIVERIES_BY_LEASE_EXPIRY: Keyspace<String> = Keyspace::new(
 pub const MICROVM_SESSIONS: Keyspace<StoredMicroVmSession> =
     Keyspace::new("durable.microvm_sessions", &[0x56, 0x01], 1, DurabilityClass::Synced);
 
-pub const MICROVM_SESSIONS_BY_RUN: Keyspace<()> =
+pub const MICROVM_SESSIONS_BY_RUN: Keyspace<String> =
     Keyspace::new("durable.microvm_sessions_by_run", &[0x56, 0x02], 1, DurabilityClass::Synced);
 
 pub const MICROVM_RESIDUE: Keyspace<StoredMicroVmResidue> =
@@ -450,14 +453,14 @@ pub const MODEL_ACCOUNT_POOL_STATE: Keyspace<StoredPoolState> =
 pub const MODEL_POOL_BINDINGS: Keyspace<StoredModelPoolBinding> =
     Keyspace::new("durable.model_pool_bindings", &[0x54, 0x02], 1, DurabilityClass::Synced);
 
-pub const MODEL_POOL_BINDINGS_BY_ACCOUNT: Keyspace<()> = Keyspace::new(
+pub const MODEL_POOL_BINDINGS_BY_ACCOUNT: Keyspace<(String, i64)> = Keyspace::new(
     "durable.model_pool_bindings_by_account",
     &[0x54, 0x03],
     1,
     DurabilityClass::Synced,
 );
 
-pub const MODEL_POOL_BINDINGS_BY_RELEASE: Keyspace<()> = Keyspace::new(
+pub const MODEL_POOL_BINDINGS_BY_RELEASE: Keyspace<(String, i64)> = Keyspace::new(
     "durable.model_pool_bindings_by_release",
     &[0x54, 0x04],
     1,
@@ -734,6 +737,7 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         AGENT_RUNS_BY_SESSION.descriptor(),
         AGENT_RUN_STEPS.descriptor(),
         AGENT_RUN_STEPS_BY_RUN.descriptor(),
+        AGENT_RUN_EVENT_CLOCK.descriptor(),
         AGENT_RUN_USAGE.descriptor(),
         AGENT_RUN_PROVENANCE.descriptor(),
         AGENT_RUN_PROCESS_IDENTITY.descriptor(),
@@ -916,6 +920,7 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     AGENT_RUNS_BY_SESSION.prefix(),
     AGENT_RUN_STEPS.prefix(),
     AGENT_RUN_STEPS_BY_RUN.prefix(),
+    AGENT_RUN_EVENT_CLOCK.prefix(),
     AGENT_RUN_USAGE.prefix(),
     AGENT_RUN_PROVENANCE.prefix(),
     AGENT_RUN_PROCESS_IDENTITY.prefix(),

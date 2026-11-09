@@ -23,9 +23,6 @@ pub mod microvm;
 mod migrate;
 mod model_account_pool;
 mod model_pool_history;
-#[cfg(test)]
-#[path = "../../tests/unit/model_pool_history.rs"]
-mod model_pool_history_tests;
 pub mod multiplan;
 mod multiplan_flow_executions;
 pub mod network_mount;
@@ -62,6 +59,8 @@ mod sql_error_tests;
 pub use bus::fixture::{
     BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
     StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
+    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    StoredPoolHistoryRetention,
 };
 pub use bus::{
     BUS_DELIVERY_MAX_ATTEMPTS, BUS_MESSAGE_MAX_BODY_BYTES, BUS_RETENTION_BATCH_SIZE, BusClock,

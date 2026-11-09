@@ -9,9 +9,8 @@ use std::{
     os::unix::ffi::{OsStrExt, OsStringExt},
 };
 
-use diesel::prelude::*;
 use sha2::{Digest, Sha256};
-use shared_errors::{AgentHistoryRejection, Error, Result};
+use shared_errors::{AgentHistoryRejection, AgentRunError, Error, Result};
 use shared_types::agent_history::{
     AgentArtifact, AgentArtifactChunk, AgentEgressAllowed, AgentEgressDenial,
     AgentHistoryWorktreeAvailability, AgentRetentionPolicy, AgentRetentionSweep, AgentRunDetail,
@@ -19,21 +18,33 @@ use shared_types::agent_history::{
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunStep, RunState, RunStepKind, WorktreeDisposition,
 };
-use shared_types::microvm::{EgressDenyReason, EgressHost};
+use shared_types::microvm::{EgressDenyReason, EgressHost, MicroVmState};
 use shared_types::user_guest_layer::UserLayerAttachment;
 
-use crate::secure_fs::{create_private_directory, create_private_staging_file};
-use crate::sql::agent_runs::{AGENT_RUN_PAGE_LIMIT, AgentRunRecord, AgentRunRepository};
-use crate::sql::bus::forget_runs;
-use crate::sql::error::{sql_err, write_transaction};
-use crate::sql::pool_history_retention;
-use crate::sql::schema::{
-    agent_artifacts, agent_egress_allowed, agent_egress_allowed_overflow,
-    agent_egress_denial_overflow, agent_egress_denials, agent_run_user_layers, agent_runs,
-    microvm_residue, microvm_sessions, model_account_pool_state, model_pool_bindings,
-    model_pool_capacity_samples,
+use crate::agent_records::{
+    StoredAgentArtifact, StoredAgentEgressAllowed, StoredAgentEgressDenial, StoredMicroVmSession,
+    StoredModelPoolBinding,
 };
-use crate::sql::tables::AGENT_RUN_USER_LAYERS_TABLE;
+use crate::durable_engine::DurableEngine;
+use crate::engine::{
+    AGENT_ARTIFACTS, AGENT_ARTIFACTS_BY_RUN, AGENT_EGRESS_ALLOWED, AGENT_EGRESS_ALLOWED_OVERFLOW,
+    AGENT_EGRESS_DENIAL_OVERFLOW, AGENT_EGRESS_DENIALS, AGENT_RUN_PROCESS_IDENTITY,
+    AGENT_RUN_PROVENANCE, AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUN_UNREAD_OUTPUT,
+    AGENT_RUN_USAGE, AGENT_RUN_USER_LAYERS, AGENT_RUNS, AGENT_TOOL_CALLS, Keyspace,
+    MICROVM_RESIDUE, MICROVM_SESSIONS, MICROVM_SESSIONS_BY_RUN, MODEL_ACCOUNT_POOL_STATE,
+    MODEL_POOL_BINDINGS, MODEL_POOL_CAPACITY_SAMPLES, Record, RecordKey, RecordVersion, Snapshot,
+    WriteSet,
+};
+use crate::secure_fs::{create_private_directory, create_private_staging_file};
+use crate::sql::agent_runs::{
+    AGENT_RUN_PAGE_LIMIT, AgentRunRecord, TransitionOutputPolicy, all_runs, encode, get_record,
+    is_terminal_state, load_run, run_error, run_key, run_state_of, stage_transition, steps_since,
+};
+use crate::sql::bus::stage_forget_run;
+use crate::sql::model_account_pool::{
+    capacity_samples, run_bindings, singleton_key, stage_binding_delete,
+};
+use crate::sql::pool_history_retention;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 pub const AGENT_ARTIFACT_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -49,28 +60,13 @@ const STAGING_SUFFIX: &str = ".stage";
 const ORPHAN_CURSOR_FILE: &str = ".agent-artifact-orphan-scan-cursor";
 const ARTIFACT_ID_BYTES: usize = 16;
 const ARTIFACT_KIND_MAX_BYTES: usize = 128;
-const HISTORY_OPERATION: &str = "agent_history";
-const HISTORY_TABLE: &str = "agent_artifacts";
-const EGRESS_LEDGER_TABLE: &str = "agent_egress_denials";
-const EGRESS_ALLOWED_TABLE: &str = "agent_egress_allowed";
 const EGRESS_UNKNOWN_PORT: i32 = 0;
 const EGRESS_COUNT_INCREMENT: i64 = 1;
 const HTTP_STATUS_MIN: u16 = 100;
 const HTTP_STATUS_MAX: u16 = 599;
-const TERMINAL_COMPLETED: &str = "completed";
-const TERMINAL_FAILED: &str = "failed";
-const TERMINAL_CANCELLED: &str = "cancelled";
-const MICROVM_STOPPED: &str = "stopped";
-const MICROVM_FAILED: &str = "failed";
 const POOL_LEASES_KEY: &str = "leases";
 const POOL_LEASE_GENERATION_KEY: &str = "generation";
-const TERMINAL_RUN_STATES: [&str; 3] = [TERMINAL_COMPLETED, TERMINAL_FAILED, TERMINAL_CANCELLED];
-
-#[derive(Queryable)]
-struct RunUserLayerRow {
-    name: Option<String>,
-    sha256: Option<String>,
-}
+const NO_BINDING_AGE_CUTOFF_MS: i64 = 0;
 
 pub struct AgentEgressDenialRecordInput {
     pub host: String,
@@ -90,57 +86,6 @@ pub struct AgentArtifactWriteInput {
     pub kind: String,
     pub bytes: Vec<u8>,
     pub created_at_ms: i64,
-}
-
-#[derive(Debug, Queryable, Insertable)]
-#[diesel(table_name = agent_artifacts)]
-struct ArtifactRow {
-    id: String,
-    run_id: String,
-    step_sequence: Option<i64>,
-    kind: String,
-    relative_path: String,
-    sha256_hex: String,
-    size_bytes: i64,
-    created_at_ms: i64,
-    expires_at_ms: Option<i64>,
-}
-
-#[derive(Queryable, Insertable, AsChangeset)]
-#[diesel(table_name = agent_egress_denials)]
-struct EgressDenialRow {
-    run_id: String,
-    host: String,
-    port: i32,
-    reason: String,
-    count: i64,
-    first_seen_at_ms: i64,
-    last_seen_at_ms: i64,
-}
-
-#[derive(Queryable, Insertable, AsChangeset)]
-#[diesel(table_name = agent_egress_denial_overflow)]
-struct EgressOverflowRow {
-    run_id: String,
-    count: i64,
-}
-
-#[derive(Queryable, Insertable)]
-#[diesel(table_name = agent_egress_allowed)]
-struct EgressAllowedRow {
-    run_id: String,
-    sequence: i64,
-    host: String,
-    status: i32,
-    elapsed_ms: i64,
-    observed_at_ms: i64,
-}
-
-#[derive(Queryable, Insertable, AsChangeset)]
-#[diesel(table_name = agent_egress_allowed_overflow)]
-struct EgressAllowedOverflowRow {
-    run_id: String,
-    count: i64,
 }
 
 #[cfg(unix)]
@@ -248,7 +193,7 @@ fn valid_artifact_id(value: &str) -> bool {
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn to_artifact(row: ArtifactRow) -> Result<AgentArtifact> {
+fn to_artifact(row: StoredAgentArtifact) -> Result<AgentArtifact> {
     Ok(AgentArtifact {
         id: row.id,
         run_id: AgentRunId::try_from(row.run_id).map_err(|_| unavailable())?,
@@ -264,7 +209,7 @@ fn to_artifact(row: ArtifactRow) -> Result<AgentArtifact> {
     })
 }
 
-fn to_egress_denial(row: EgressDenialRow) -> Result<AgentEgressDenial> {
+fn to_egress_denial(row: StoredAgentEgressDenial) -> Result<AgentEgressDenial> {
     let port = match row.port {
         EGRESS_UNKNOWN_PORT => None,
         value => Some(u16::try_from(value).map_err(|_| unavailable())?),
@@ -279,7 +224,7 @@ fn to_egress_denial(row: EgressDenialRow) -> Result<AgentEgressDenial> {
     })
 }
 
-fn to_egress_allowed(row: EgressAllowedRow) -> Result<AgentEgressAllowed> {
+fn to_egress_allowed(row: StoredAgentEgressAllowed) -> Result<AgentEgressAllowed> {
     Ok(AgentEgressAllowed {
         host: row.host,
         status: u16::try_from(row.status).map_err(|_| unavailable())?,
@@ -312,537 +257,444 @@ fn worktree_availability(run: &AgentRun) -> AgentHistoryWorktreeAvailability {
     }
 }
 
+#[derive(Default)]
 struct RetentionLeases {
     runs: HashSet<String>,
     generations: HashSet<(String, i64)>,
 }
 
-#[derive(Debug)]
 struct PlannedRun {
     run_id: String,
-    generations: Vec<i64>,
+    bindings: Vec<Record<StoredModelPoolBinding>>,
     complete: bool,
-}
-
-#[derive(Debug)]
-struct BindingCandidate {
-    run_id: String,
-    generation: i64,
-    released: bool,
-}
-
-#[derive(Debug)]
-struct RetentionPlan {
-    runs: Vec<PlannedRun>,
-    bindings: Vec<BindingCandidate>,
-    samples: Vec<i64>,
-    more: bool,
-    binding_more: bool,
-    sample_more: bool,
 }
 
 struct RetentionApplied {
     removed: usize,
-    run_ids: Vec<String>,
     paths: Vec<String>,
-    more: bool,
-    binding_more: bool,
-    sample_more: bool,
+    has_more: bool,
 }
 
-type ReleasedAnchor = (i64, String, i64);
-type RunAnchor = (i64, String);
-type BindingRow = (String, i64, Option<i64>);
-type BindingKey = (String, i64);
+type RunStates = HashMap<String, (bool, i64)>;
+type GenerationKey = (String, i64);
+type BindingCandidate = (Option<i64>, Record<StoredModelPoolBinding>);
 
-fn retention_leases(connection: &mut diesel::SqliteConnection) -> Result<RetentionLeases> {
-    let states: Vec<String> = model_account_pool_state::table
-        .select(model_account_pool_state::state_json)
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    let mut runs = HashSet::new();
-    let mut generations = HashSet::new();
-    for state in states {
-        let value: serde_json::Value = serde_json::from_str(&state).map_err(|_| unavailable())?;
-        let entries = value
-            .get(POOL_LEASES_KEY)
-            .and_then(serde_json::Value::as_object)
-            .ok_or_else(unavailable)?;
-        for (run_id, lease) in entries {
-            if let Some(generation) =
-                lease.get(POOL_LEASE_GENERATION_KEY).and_then(serde_json::Value::as_i64)
+fn commit_staged<T>(
+    durable: &DurableEngine,
+    mut stage: impl FnMut(&Snapshot, &mut WriteSet) -> Result<T>,
+) -> Result<T> {
+    durable.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let value = stage(snapshot, &mut writes)?;
+        Ok((writes, value))
+    })
+}
+
+fn artifact_key(id: &str) -> RecordKey {
+    RecordKey::new().text(id)
+}
+
+fn entry_count(entries: usize) -> Result<i64> {
+    i64::try_from(entries).map_err(|_| unavailable())
+}
+
+fn bump_overflow(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    keyspace: &Keyspace<i64>,
+    run_hex: &str,
+) -> Result<()> {
+    let key = run_key(run_hex);
+    match snapshot.get(keyspace, &key)? {
+        Some(record) => {
+            writes.put_if(keyspace, &key, record.version, &increment_count(record.value)?)?
+        }
+        None => writes.put_if(keyspace, &key, RecordVersion::ABSENT, &EGRESS_COUNT_INCREMENT)?,
+    }
+    Ok(())
+}
+
+fn overflow_count(snapshot: &Snapshot, keyspace: &Keyspace<i64>, run_hex: &str) -> Result<u64> {
+    match snapshot.get(keyspace, &run_key(run_hex))? {
+        Some(record) => u64::try_from(record.value).map_err(|_| unavailable()),
+        None => Ok(0),
+    }
+}
+
+fn run_detail(
+    snapshot: &Snapshot,
+    run_id: AgentRunId,
+    after_step_sequence: Option<u64>,
+    after_artifact_id: Option<String>,
+    limit: u32,
+) -> Result<AgentRunDetail> {
+    let run = get_record(snapshot, run_id)?.run;
+    let steps = steps_since(snapshot, run_id, after_step_sequence, limit)?;
+    let page = limit as usize;
+    let next_step_sequence =
+        if steps.len() == page { steps.last().map(|step| step.sequence) } else { None };
+    let hex = run_id.to_hex();
+    let mut artifact_ids: Vec<String> = snapshot
+        .scan_prefix(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?
+        .into_iter()
+        .map(|(_, entry)| entry.value)
+        .filter(|id| after_artifact_id.as_ref().is_none_or(|after| id > after))
+        .collect();
+    let next_artifact_id = if artifact_ids.len() > page {
+        artifact_ids.truncate(page);
+        artifact_ids.last().cloned()
+    } else {
+        None
+    };
+    let artifacts = artifact_ids
+        .iter()
+        .map(|id| {
+            let record =
+                snapshot.get(&AGENT_ARTIFACTS, &artifact_key(id))?.ok_or_else(unavailable)?;
+            to_artifact(record.value)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut denial_rows: Vec<StoredAgentEgressDenial> = snapshot
+        .scan_prefix(&AGENT_EGRESS_DENIALS, &run_key(&hex))?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect();
+    if denial_rows.len() > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX as usize {
+        return Err(unavailable());
+    }
+    denial_rows.sort_by(|a, b| {
+        a.first_seen_at_ms.cmp(&b.first_seen_at_ms).then_with(|| a.host.cmp(&b.host))
+    });
+    let allowed_rows: Vec<StoredAgentEgressAllowed> = snapshot
+        .scan_prefix(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?
+        .into_iter()
+        .map(|(_, record)| record.value)
+        .collect();
+    if allowed_rows.len() > AGENT_EGRESS_ALLOWED_PER_RUN_MAX as usize {
+        return Err(unavailable());
+    }
+    let mut newest_session: Option<StoredMicroVmSession> = None;
+    for (_, entry) in snapshot.scan_prefix(&MICROVM_SESSIONS_BY_RUN, &run_key(&hex))? {
+        let session =
+            snapshot.get(&MICROVM_SESSIONS, &run_key(&entry.value))?.ok_or_else(unavailable)?.value;
+        newest_session = match newest_session {
+            Some(current)
+                if (current.created_at_ms, &current.session_id)
+                    >= (session.created_at_ms, &session.session_id) =>
             {
-                generations.insert((run_id.clone(), generation));
+                Some(current)
             }
-            runs.insert(run_id.clone());
+            _ => Some(session),
+        };
+    }
+    let user_layer = match newest_session {
+        Some(session) => snapshot
+            .get(&AGENT_RUN_USER_LAYERS, &run_key(&session.session_id))?
+            .map(|record| {
+                let attachment =
+                    UserLayerAttachment { name: record.value.name, sha256: record.value.sha256 };
+                attachment.validate().map_err(|_| unavailable())?;
+                Ok(attachment)
+            })
+            .transpose()?,
+        None => None,
+    };
+    Ok(AgentRunDetail {
+        worktree_availability: worktree_availability(&run),
+        run,
+        repository_conflict_run_id: None,
+        user_layer,
+        steps,
+        artifacts,
+        next_step_sequence,
+        next_artifact_id,
+        egress_denials: denial_rows
+            .into_iter()
+            .map(to_egress_denial)
+            .collect::<Result<Vec<_>>>()?,
+        egress_denial_overflow: overflow_count(snapshot, &AGENT_EGRESS_DENIAL_OVERFLOW, &hex)?,
+        egress_allowed: allowed_rows
+            .into_iter()
+            .map(to_egress_allowed)
+            .collect::<Result<Vec<_>>>()?,
+        egress_allowed_overflow: overflow_count(snapshot, &AGENT_EGRESS_ALLOWED_OVERFLOW, &hex)?,
+    })
+}
+
+fn retention_leases(snapshot: &Snapshot) -> Result<RetentionLeases> {
+    let mut leases = RetentionLeases::default();
+    let Some(record) = snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())? else {
+        return Ok(leases);
+    };
+    let value: serde_json::Value =
+        serde_json::from_str(&record.value.state_json).map_err(|_| unavailable())?;
+    let entries = value
+        .get(POOL_LEASES_KEY)
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(unavailable)?;
+    for (run_id, lease) in entries {
+        if let Some(generation) =
+            lease.get(POOL_LEASE_GENERATION_KEY).and_then(serde_json::Value::as_i64)
+        {
+            leases.generations.insert((run_id.clone(), generation));
+        }
+        leases.runs.insert(run_id.clone());
+    }
+    Ok(leases)
+}
+
+fn run_states(snapshot: &Snapshot) -> Result<RunStates> {
+    all_runs(snapshot)?
+        .into_iter()
+        .map(|run| {
+            let terminal = is_terminal_state(run_state_of(&run)?);
+            Ok((run.run_id, (terminal, run.updated_at_ms)))
+        })
+        .collect()
+}
+
+fn run_blocked_by_microvm(snapshot: &Snapshot, run_id: &str) -> Result<bool> {
+    let stopped = encode(&MicroVmState::Stopped)?;
+    let failed = encode(&MicroVmState::Failed)?;
+    for (_, entry) in snapshot.scan_prefix(&MICROVM_SESSIONS_BY_RUN, &run_key(run_id))? {
+        let session =
+            snapshot.get(&MICROVM_SESSIONS, &run_key(&entry.value))?.ok_or_else(unavailable)?.value;
+        let settled = session.state == stopped || session.state == failed;
+        let residue = snapshot.scan_prefix(&MICROVM_RESIDUE, &run_key(&session.session_id))?;
+        if !settled || !residue.is_empty() {
+            return Ok(true);
         }
     }
-    Ok(RetentionLeases { runs, generations })
-}
-
-fn run_blocked_by_microvm(connection: &mut diesel::SqliteConnection, run_id: &str) -> Result<bool> {
-    Ok(microvm_sessions::table
-        .filter(microvm_sessions::run_id.eq(run_id))
-        .filter(
-            microvm_sessions::state
-                .ne_all([MICROVM_STOPPED, MICROVM_FAILED])
-                .or(microvm_sessions::session_id
-                    .eq_any(microvm_residue::table.select(microvm_residue::session_id))),
-        )
-        .count()
-        .get_result::<i64>(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
-        > 0)
-}
-
-fn terminal_run_page(
-    connection: &mut diesel::SqliteConnection,
-    leased_runs: &[&str],
-    after: Option<&RunAnchor>,
-    page_size: i64,
-) -> Result<Vec<(String, i64)>> {
-    let mut query = agent_runs::table
-        .filter(agent_runs::state.eq_any(TERMINAL_RUN_STATES))
-        .filter(agent_runs::run_id.ne_all(leased_runs.to_vec()))
-        .into_boxed::<diesel::sqlite::Sqlite>();
-    if let Some((updated_at, run_id)) = after {
-        query = query.filter(agent_runs::updated_at_ms.ge(*updated_at)).filter(
-            agent_runs::updated_at_ms.gt(*updated_at).or(agent_runs::updated_at_ms
-                .eq(*updated_at)
-                .and(agent_runs::run_id.gt(run_id.as_str()))),
-        );
-    }
-    query
-        .order((agent_runs::updated_at_ms.asc(), agent_runs::run_id.asc()))
-        .limit(page_size)
-        .select((agent_runs::run_id, agent_runs::updated_at_ms))
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
+    Ok(false)
 }
 
 fn retained_run_candidates(
-    connection: &mut diesel::SqliteConnection,
+    snapshot: &Snapshot,
+    states: &RunStates,
     leases: &RetentionLeases,
     cutoff: i64,
     max_runs: u32,
-    batch_limit: u32,
+    wanted: usize,
 ) -> Result<Vec<String>> {
-    let leased_runs: Vec<&str> = leases.runs.iter().map(String::as_str).collect();
-    let total = agent_runs::table
-        .filter(agent_runs::state.eq_any(TERMINAL_RUN_STATES))
-        .filter(agent_runs::run_id.ne_all(leased_runs.clone()))
-        .count()
-        .get_result::<i64>(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    let overflow = total.saturating_sub(i64::from(max_runs));
-    let page_size = i64::from(batch_limit) + 1;
-    let wanted = usize::try_from(page_size).map_err(|_| unavailable())?;
-    let mut position = 0_i64;
-    let mut after: Option<RunAnchor> = None;
+    let mut terminal: Vec<(i64, &String)> = states
+        .iter()
+        .filter(|(run_id, (terminal, _))| *terminal && !leases.runs.contains(*run_id))
+        .map(|(run_id, (_, updated_at))| (*updated_at, run_id))
+        .collect();
+    terminal.sort();
+    let overflow =
+        terminal.len().saturating_sub(usize::try_from(max_runs).map_err(|_| unavailable())?);
     let mut candidates = Vec::new();
-    'pages: loop {
-        let rows = terminal_run_page(connection, &leased_runs, after.as_ref(), page_size)?;
-        let exhausted = rows.len() < wanted;
-        for (run_id, updated_at) in rows {
-            after = Some((updated_at, run_id.clone()));
-            let in_overflow = position < overflow;
-            position = position.checked_add(1).ok_or_else(unavailable)?;
-            if !in_overflow && updated_at >= cutoff {
-                break 'pages;
-            }
-            if !run_blocked_by_microvm(connection, &run_id)? {
-                candidates.push(run_id);
-            }
-            if candidates.len() >= wanted {
-                break 'pages;
-            }
+    for (position, (updated_at, run_id)) in terminal.into_iter().enumerate() {
+        if position >= overflow && updated_at >= cutoff {
+            break;
         }
-        if exhausted {
+        if !run_blocked_by_microvm(snapshot, run_id)? {
+            candidates.push(run_id.clone());
+        }
+        if candidates.len() >= wanted {
             break;
         }
     }
     Ok(candidates)
 }
 
-fn released_binding_page(
-    connection: &mut diesel::SqliteConnection,
-    after: Option<&ReleasedAnchor>,
-    page_size: i64,
-) -> Result<Vec<BindingRow>> {
-    let mut query = model_pool_bindings::table
-        .filter(model_pool_bindings::released_at_ms.is_not_null())
-        .into_boxed::<diesel::sqlite::Sqlite>();
-    if let Some((released_at, run_id, generation)) = after {
-        query = query.filter(model_pool_bindings::released_at_ms.ge(*released_at)).filter(
-            model_pool_bindings::released_at_ms.gt(*released_at).or(
-                model_pool_bindings::released_at_ms.eq(*released_at).and(
-                    model_pool_bindings::run_id.gt(run_id.as_str()).or(model_pool_bindings::run_id
-                        .eq(run_id.as_str())
-                        .and(model_pool_bindings::generation.gt(*generation))),
-                ),
-            ),
-        );
-    }
-    query
-        .order((
-            model_pool_bindings::released_at_ms.asc(),
-            model_pool_bindings::run_id.asc(),
-            model_pool_bindings::generation.asc(),
-        ))
-        .limit(page_size)
-        .select((
-            model_pool_bindings::run_id,
-            model_pool_bindings::generation,
-            model_pool_bindings::released_at_ms,
-        ))
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
-}
-
-fn released_overflow(
-    connection: &mut diesel::SqliteConnection,
-    excluded: &HashSet<BindingKey>,
-    max_bindings: i64,
-) -> Result<i64> {
-    if max_bindings == i64::MAX {
-        return Ok(0);
-    }
-    let mut total = model_pool_bindings::table
-        .filter(model_pool_bindings::released_at_ms.is_not_null())
-        .count()
-        .get_result::<i64>(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    let mut generations_by_run: HashMap<&str, Vec<i64>> = HashMap::new();
-    for (run_id, generation) in excluded {
-        generations_by_run.entry(run_id.as_str()).or_default().push(*generation);
-    }
-    for (run_id, generations) in generations_by_run {
-        let present = model_pool_bindings::table
-            .filter(model_pool_bindings::run_id.eq(run_id))
-            .filter(model_pool_bindings::generation.eq_any(generations))
-            .filter(model_pool_bindings::released_at_ms.is_not_null())
-            .count()
-            .get_result::<i64>(connection)
-            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-        total = total.checked_sub(present).ok_or_else(unavailable)?;
-    }
-    Ok(total.saturating_sub(max_bindings))
-}
-
-fn released_binding_candidates(
-    connection: &mut diesel::SqliteConnection,
-    excluded: &HashSet<BindingKey>,
-    cutoff: i64,
-    max_bindings: i64,
-    limit: usize,
-) -> Result<Vec<(BindingCandidate, Option<i64>)>> {
-    let overflow = released_overflow(connection, excluded, max_bindings)?;
-    let page_size = i64::try_from(limit).map_err(|_| unavailable())?;
-    let mut position = 0_i64;
-    let mut after: Option<ReleasedAnchor> = None;
-    let mut group = Vec::new();
-    'pages: loop {
-        let rows = released_binding_page(connection, after.as_ref(), page_size)?;
-        let exhausted = rows.len() < limit;
-        for (run_id, generation, released_at) in rows {
-            let released_at = released_at.ok_or_else(unavailable)?;
-            after = Some((released_at, run_id.clone(), generation));
-            let key = (run_id, generation);
-            if excluded.contains(&key) {
-                continue;
-            }
-            let in_overflow = position < overflow;
-            if !in_overflow && released_at >= cutoff {
-                break 'pages;
-            }
-            position = position.checked_add(1).ok_or_else(unavailable)?;
-            let (run_id, generation) = key;
-            group
-                .push((BindingCandidate { run_id, generation, released: true }, Some(released_at)));
-            if group.len() >= limit {
-                break 'pages;
-            }
-        }
-        if exhausted {
-            break;
-        }
-    }
-    Ok(group)
-}
-
-fn unreleased_binding_candidates(
-    connection: &mut diesel::SqliteConnection,
-    excluded: &HashSet<BindingKey>,
-    limit: usize,
-) -> Result<Vec<(BindingCandidate, Option<i64>)>> {
-    let page_size =
-        i64::try_from(limit.saturating_add(excluded.len())).map_err(|_| unavailable())?;
-    let rows: Vec<BindingRow> = model_pool_bindings::table
-        .left_join(agent_runs::table.on(model_pool_bindings::run_id.eq(agent_runs::run_id)))
-        .filter(model_pool_bindings::released_at_ms.is_null())
-        .filter(
-            agent_runs::run_id
-                .is_null()
-                .or(agent_runs::state.nullable().eq_any(TERMINAL_RUN_STATES)),
-        )
-        .order((
-            agent_runs::updated_at_ms.asc(),
-            model_pool_bindings::run_id.asc(),
-            model_pool_bindings::generation.asc(),
-        ))
-        .limit(page_size)
-        .select((
-            model_pool_bindings::run_id,
-            model_pool_bindings::generation,
-            agent_runs::updated_at_ms.nullable(),
-        ))
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    Ok(rows
-        .into_iter()
-        .filter(|(run_id, generation, _)| !excluded.contains(&(run_id.clone(), *generation)))
-        .take(limit)
-        .map(|(run_id, generation, updated_at)| {
-            (BindingCandidate { run_id, generation, released: false }, updated_at)
-        })
-        .collect())
+fn candidate_order(a: &BindingCandidate, b: &BindingCandidate) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then_with(|| a.1.value.run_id.cmp(&b.1.value.run_id))
+        .then_with(|| a.1.value.generation.cmp(&b.1.value.generation))
 }
 
 fn retained_binding_candidates(
-    connection: &mut diesel::SqliteConnection,
-    excluded: &HashSet<BindingKey>,
+    bindings: Vec<Record<StoredModelPoolBinding>>,
+    states: &RunStates,
+    excluded: &HashSet<GenerationKey>,
     cutoff: i64,
-    max_bindings: i64,
+    max_bindings: Option<usize>,
     limit: usize,
-) -> Result<Vec<BindingCandidate>> {
-    let mut candidates = unreleased_binding_candidates(connection, excluded, limit)?;
-    candidates.extend(released_binding_candidates(
-        connection,
-        excluded,
-        cutoff,
-        max_bindings,
-        limit,
-    )?);
-    candidates.sort_by(|a, b| {
-        a.1.cmp(&b.1)
-            .then_with(|| a.0.run_id.cmp(&b.0.run_id))
-            .then_with(|| a.0.generation.cmp(&b.0.generation))
-    });
-    Ok(candidates.into_iter().take(limit).map(|(candidate, _)| candidate).collect())
+) -> Vec<Record<StoredModelPoolBinding>> {
+    let mut released: Vec<BindingCandidate> = Vec::new();
+    let mut unreleased: Vec<BindingCandidate> = Vec::new();
+    for record in bindings {
+        if excluded.contains(&(record.value.run_id.clone(), record.value.generation)) {
+            continue;
+        }
+        match (record.value.released_at_ms, states.get(&record.value.run_id)) {
+            (Some(released_at), _) => released.push((Some(released_at), record)),
+            (None, None) => unreleased.push((None, record)),
+            (None, Some((true, updated_at))) => unreleased.push((Some(*updated_at), record)),
+            (None, Some((false, _))) => {}
+        }
+    }
+    released.sort_by(candidate_order);
+    unreleased.sort_by(candidate_order);
+    let overflow = match max_bindings {
+        Some(max) => released.len().saturating_sub(max),
+        None => 0,
+    };
+    let mut selected: Vec<BindingCandidate> = unreleased.into_iter().take(limit).collect();
+    for (position, candidate) in released.into_iter().enumerate() {
+        let past_cutoff = candidate.0.is_some_and(|released_at| released_at >= cutoff);
+        if (position >= overflow && past_cutoff) || position >= limit {
+            break;
+        }
+        selected.push(candidate);
+    }
+    selected.sort_by(candidate_order);
+    selected.into_iter().take(limit).map(|(_, record)| record).collect()
 }
 
-fn plan_retention(
-    connection: &mut diesel::SqliteConnection,
+fn stage_run_removal(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    run_id: &str,
+    now_ms: i64,
+) -> Result<Vec<String>> {
+    let run = run_key(run_id);
+    for (key, entry) in snapshot.scan_prefix(&MICROVM_SESSIONS_BY_RUN, &run)? {
+        let session = run_key(&entry.value);
+        writes.delete(&MICROVM_SESSIONS, &session)?;
+        writes.delete(&MICROVM_SESSIONS_BY_RUN, &key)?;
+        writes.delete(&AGENT_RUN_USER_LAYERS, &session)?;
+        writes.delete_prefix(&MICROVM_RESIDUE, &session)?;
+    }
+    for (_, entry) in snapshot.scan_prefix(&AGENT_RUN_STEPS_BY_RUN, &run)? {
+        writes.delete(&AGENT_RUN_STEPS, &RecordKey::new().u64(entry.value))?;
+    }
+    writes.delete_prefix(&AGENT_RUN_STEPS_BY_RUN, &run)?;
+    writes.delete(&AGENT_RUN_USAGE, &run)?;
+    writes.delete(&AGENT_RUN_PROVENANCE, &run)?;
+    writes.delete(&AGENT_RUN_PROCESS_IDENTITY, &run)?;
+    writes.delete(&AGENT_RUN_UNREAD_OUTPUT, &run)?;
+    writes.delete_prefix(&AGENT_TOOL_CALLS, &run)?;
+    writes.delete_prefix(&AGENT_EGRESS_DENIALS, &run)?;
+    writes.delete(&AGENT_EGRESS_DENIAL_OVERFLOW, &run)?;
+    writes.delete_prefix(&AGENT_EGRESS_ALLOWED, &run)?;
+    writes.delete(&AGENT_EGRESS_ALLOWED_OVERFLOW, &run)?;
+    let mut paths = Vec::new();
+    for (key, entry) in snapshot.scan_prefix(&AGENT_ARTIFACTS_BY_RUN, &run)? {
+        let artifact = snapshot.get(&AGENT_ARTIFACTS, &artifact_key(&entry.value))?;
+        if let Some(record) = artifact {
+            paths.push(record.value.relative_path);
+        }
+        writes.delete(&AGENT_ARTIFACTS, &artifact_key(&entry.value))?;
+        writes.delete(&AGENT_ARTIFACTS_BY_RUN, &key)?;
+    }
+    stage_forget_run(snapshot, writes, run_id, now_ms)?;
+    Ok(paths)
+}
+
+fn stage_retention(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     policy: Option<AgentRetentionPolicy>,
     now_ms: i64,
     batch_limit: u32,
-) -> Result<RetentionPlan> {
-    let settings = pool_history_retention::load_on_connection(connection)?;
+) -> Result<RetentionApplied> {
+    let settings = pool_history_retention::load_settings(snapshot)?;
     let policy = match policy {
         Some(policy) => policy,
         None => settings.run_policy(),
     };
     let cutoff = now_ms.checked_sub(policy.terminal_run_age_ms).ok_or_else(invalid)?;
-    let leases = retention_leases(connection)?;
+    let leases = retention_leases(snapshot)?;
+    let states = run_states(snapshot)?;
+    let batch = usize::try_from(batch_limit).map_err(|_| unavailable())?;
     let candidates = retained_run_candidates(
-        connection,
+        snapshot,
+        &states,
         &leases,
         cutoff,
         policy.max_terminal_runs,
-        batch_limit,
+        batch + 1,
     )?;
-    let batch = batch_limit as usize;
-    let mut more = candidates.len() > batch;
+    let mut has_more = candidates.len() > batch;
     let mut binding_budget = batch;
-    let mut runs = Vec::new();
+    let mut planned = Vec::new();
     for candidate in candidates.into_iter().take(batch) {
-        let generations: Vec<i64> = model_pool_bindings::table
-            .filter(model_pool_bindings::run_id.eq(&candidate))
-            .order(model_pool_bindings::generation.asc())
-            .limit(i64::try_from(binding_budget + 1).map_err(|_| unavailable())?)
-            .select(model_pool_bindings::generation)
-            .load(connection)
-            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-        let complete = generations.len() <= binding_budget;
-        let taken: Vec<i64> = generations.into_iter().take(binding_budget).collect();
-        binding_budget -= taken.len();
-        runs.push(PlannedRun { run_id: candidate, generations: taken, complete });
+        let mut bindings = run_bindings(snapshot, &candidate)?;
+        let complete = bindings.len() <= binding_budget;
+        bindings.truncate(binding_budget);
+        binding_budget -= bindings.len();
+        planned.push(PlannedRun { run_id: candidate, bindings, complete });
         if !complete {
-            more = true;
+            has_more = true;
             break;
         }
     }
     let mut excluded = leases.generations;
-    for run in &runs {
-        for generation in &run.generations {
-            excluded.insert((run.run_id.clone(), *generation));
+    for run in &planned {
+        for binding in &run.bindings {
+            excluded.insert((binding.value.run_id.clone(), binding.value.generation));
         }
     }
     let binding_cutoff = match settings.binding_age_ms {
         Some(age) => now_ms.checked_sub(age).ok_or_else(invalid)?,
-        None => 0,
+        None => NO_BINDING_AGE_CUTOFF_MS,
     };
-    let max_bindings = match settings.max_bindings {
-        Some(count) => i64::from(count),
-        None => i64::MAX,
-    };
-    let mut bindings = retained_binding_candidates(
-        connection,
+    let max_bindings = settings
+        .max_bindings
+        .map(|count| usize::try_from(count).map_err(|_| unavailable()))
+        .transpose()?;
+    let all_bindings = snapshot
+        .scan_prefix(&MODEL_POOL_BINDINGS, &RecordKey::new())?
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect();
+    let mut stale_bindings = retained_binding_candidates(
+        all_bindings,
+        &states,
         &excluded,
         binding_cutoff,
         max_bindings,
         binding_budget + 1,
-    )?;
-    let binding_more = bindings.len() > binding_budget;
-    bindings.truncate(binding_budget);
-    let retained = diesel::alias!(crate::sql::schema::model_pool_capacity_samples as retained);
-    let retained_samples = retained
-        .order(retained.field(model_pool_capacity_samples::id).desc())
-        .limit(i64::from(settings.capacity_sample_limit))
-        .select(retained.field(model_pool_capacity_samples::id));
-    let samples: Vec<Option<i64>> = model_pool_capacity_samples::table
-        .filter(model_pool_capacity_samples::id.ne_all(retained_samples))
-        .order(model_pool_capacity_samples::id.asc())
-        .limit(i64::from(batch_limit) + 1)
-        .select(model_pool_capacity_samples::id)
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    let sample_more = samples.len() > batch;
-    let samples = samples
-        .into_iter()
-        .take(batch)
-        .map(|sample| sample.ok_or_else(unavailable))
-        .collect::<Result<Vec<i64>>>()?;
-    Ok(RetentionPlan { runs, bindings, samples, more, binding_more, sample_more })
-}
-
-fn run_still_retainable(
-    connection: &mut diesel::SqliteConnection,
-    run_id: &str,
-    leases: &RetentionLeases,
-) -> Result<bool> {
-    if leases.runs.contains(run_id) {
-        return Ok(false);
-    }
-    let terminal = agent_runs::table
-        .filter(agent_runs::run_id.eq(run_id))
-        .filter(agent_runs::state.eq_any(TERMINAL_RUN_STATES))
-        .count()
-        .get_result::<i64>(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
-        > 0;
-    Ok(terminal && !run_blocked_by_microvm(connection, run_id)?)
-}
-
-fn delete_released_binding(
-    connection: &mut diesel::SqliteConnection,
-    candidate: &BindingCandidate,
-) -> Result<usize> {
-    diesel::delete(
-        model_pool_bindings::table
-            .filter(model_pool_bindings::run_id.eq(&candidate.run_id))
-            .filter(model_pool_bindings::generation.eq(candidate.generation))
-            .filter(model_pool_bindings::released_at_ms.is_not_null()),
-    )
-    .execute(connection)
-    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
-}
-
-fn delete_unreleased_binding(
-    connection: &mut diesel::SqliteConnection,
-    candidate: &BindingCandidate,
-) -> Result<usize> {
-    let live_runs = agent_runs::table
-        .filter(agent_runs::state.ne_all(TERMINAL_RUN_STATES))
-        .select(agent_runs::run_id);
-    diesel::delete(
-        model_pool_bindings::table
-            .filter(model_pool_bindings::run_id.eq(&candidate.run_id))
-            .filter(model_pool_bindings::generation.eq(candidate.generation))
-            .filter(model_pool_bindings::released_at_ms.is_null())
-            .filter(model_pool_bindings::run_id.ne_all(live_runs)),
-    )
-    .execute(connection)
-    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
-}
-
-fn apply_retention_plan(
-    connection: &mut diesel::SqliteConnection,
-    plan: RetentionPlan,
-) -> Result<RetentionApplied> {
-    let leases = retention_leases(connection)?;
-    let mut more = plan.more;
-    let mut binding_more = plan.binding_more;
-    let mut selected = Vec::new();
-    for run in plan.runs {
-        if !run_still_retainable(connection, &run.run_id, &leases)? {
-            more = true;
-            continue;
+    );
+    has_more |= stale_bindings.len() > binding_budget;
+    stale_bindings.truncate(binding_budget);
+    let samples = capacity_samples(snapshot)?;
+    let sample_excess = samples.len().saturating_sub(
+        usize::try_from(settings.capacity_sample_limit).map_err(|_| unavailable())?,
+    );
+    has_more |= sample_excess > batch;
+    let mut removed = 0;
+    let mut paths = Vec::new();
+    for run in &planned {
+        for binding in &run.bindings {
+            stage_binding_delete(writes, binding)?;
         }
-        diesel::delete(
-            model_pool_bindings::table
-                .filter(model_pool_bindings::run_id.eq(&run.run_id))
-                .filter(model_pool_bindings::generation.eq_any(&run.generations)),
-        )
-        .execute(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
         if run.complete {
-            selected.push(run.run_id);
+            paths.extend(stage_run_removal(snapshot, writes, &run.run_id, now_ms)?);
+            removed += 1;
         }
     }
-    let paths: Vec<String> = agent_artifacts::table
-        .filter(agent_artifacts::run_id.eq_any(&selected))
-        .select(agent_artifacts::relative_path)
-        .load(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    diesel::delete(microvm_sessions::table.filter(microvm_sessions::run_id.eq_any(&selected)))
-        .execute(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    let removed = diesel::delete(agent_runs::table.filter(agent_runs::run_id.eq_any(&selected)))
-        .execute(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-    for candidate in plan.bindings {
-        if leases.generations.contains(&(candidate.run_id.clone(), candidate.generation)) {
-            binding_more = true;
-            continue;
-        }
-        if candidate.released {
-            delete_released_binding(connection, &candidate)?;
-        } else {
-            delete_unreleased_binding(connection, &candidate)?;
-        }
+    for binding in &stale_bindings {
+        stage_binding_delete(writes, binding)?;
     }
-    for sample in plan.samples {
-        diesel::delete(
-            model_pool_capacity_samples::table.filter(model_pool_capacity_samples::id.eq(sample)),
-        )
-        .execute(connection)
-        .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+    for (key, _) in samples.iter().take(sample_excess.min(batch)) {
+        writes.delete(&MODEL_POOL_CAPACITY_SAMPLES, key)?;
     }
-    Ok(RetentionApplied {
-        removed,
-        run_ids: selected,
-        paths,
-        more,
-        binding_more,
-        sample_more: plan.sample_more,
-    })
+    Ok(RetentionApplied { removed, paths, has_more })
 }
 
 impl SqlStore {
+    async fn read_history<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Snapshot) -> Result<T> + Send + 'static,
+    {
+        let durable = self.durable_handle();
+        self.read(move |_| work(&durable.snapshot()?)).await
+    }
+
     pub async fn agent_artifact_run_id(&self, artifact_id: String) -> Result<AgentRunId> {
         if !valid_artifact_id(&artifact_id) {
             return Err(invalid());
         }
-        self.read(move |connection| {
-            let run_id = agent_artifacts::table
-                .find(artifact_id.clone())
-                .select(agent_artifacts::run_id)
-                .first::<String>(connection)
-                .optional()
-                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
+        self.read_history(move |snapshot| {
+            let record = snapshot
+                .get(&AGENT_ARTIFACTS, &artifact_key(&artifact_id))?
                 .ok_or_else(|| missing(&artifact_id))?;
-            AgentRunId::try_from(run_id).map_err(|_| unavailable())
+            AgentRunId::try_from(record.value.run_id).map_err(|_| unavailable())
         })
         .await
     }
@@ -898,16 +750,11 @@ impl SqlStore {
             let referenced = if is_staged {
                 false
             } else {
+                let durable = self.durable_handle();
                 self.maintenance(payload_bytes_of(&name)?, {
                     let id = name;
-                    move |connection| {
-                        agent_artifacts::table
-                            .find(id)
-                            .select(agent_artifacts::id)
-                            .first::<String>(connection)
-                            .optional()
-                            .map(|row| row.is_some())
-                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))
+                    move |_| {
+                        Ok(durable.snapshot()?.get(&AGENT_ARTIFACTS, &artifact_key(&id))?.is_some())
                     }
                 })
                 .await?
@@ -937,113 +784,8 @@ impl SqlStore {
         {
             return Err(invalid());
         }
-        self.read(move |connection| {
-            let run = AgentRunRepository::get(connection, run_id)?.run;
-            let steps =
-                AgentRunRepository::steps_since(connection, run_id, after_step_sequence, limit)?;
-            let next_step_sequence = if steps.len() == limit as usize {
-                steps.last().map(|step| step.sequence)
-            } else {
-                None
-            };
-            let mut query = agent_artifacts::table
-                .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
-                .into_boxed();
-            if let Some(after) = after_artifact_id {
-                query = query.filter(agent_artifacts::id.gt(after));
-            }
-            let mut rows: Vec<ArtifactRow> = query
-                .order(agent_artifacts::id.asc())
-                .limit(i64::from(limit) + 1)
-                .load(connection)
-                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
-            let next_artifact_id = if rows.len() > limit as usize {
-                rows.truncate(limit as usize);
-                rows.last().map(|row| row.id.clone())
-            } else {
-                None
-            };
-            let denial_rows: Vec<EgressDenialRow> = agent_egress_denials::table
-                .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
-                .order((
-                    agent_egress_denials::first_seen_at_ms.asc(),
-                    agent_egress_denials::host.asc(),
-                ))
-                .limit(AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX + 1)
-                .load(connection)
-                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-            if denial_rows.len() > AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX as usize {
-                return Err(unavailable());
-            }
-            let overflow: Option<EgressOverflowRow> = agent_egress_denial_overflow::table
-                .find(run_id.to_hex())
-                .first(connection)
-                .optional()
-                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-            let allowed_rows: Vec<EgressAllowedRow> = agent_egress_allowed::table
-                .filter(agent_egress_allowed::run_id.eq(run_id.to_hex()))
-                .order(agent_egress_allowed::sequence.asc())
-                .limit(AGENT_EGRESS_ALLOWED_PER_RUN_MAX + EGRESS_COUNT_INCREMENT)
-                .load(connection)
-                .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-            if allowed_rows.len() > AGENT_EGRESS_ALLOWED_PER_RUN_MAX as usize {
-                return Err(unavailable());
-            }
-            let allowed_overflow: Option<EgressAllowedOverflowRow> =
-                agent_egress_allowed_overflow::table
-                    .find(run_id.to_hex())
-                    .first(connection)
-                    .optional()
-                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-            let attached: Option<RunUserLayerRow> = microvm_sessions::table
-                .left_join(agent_run_user_layers::table)
-                .filter(microvm_sessions::run_id.eq(run_id.to_hex()))
-                .order((
-                    microvm_sessions::created_at_ms.desc(),
-                    microvm_sessions::session_id.desc(),
-                ))
-                .select((
-                    agent_run_user_layers::name.nullable(),
-                    agent_run_user_layers::sha256.nullable(),
-                ))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(HISTORY_OPERATION, AGENT_RUN_USER_LAYERS_TABLE))?;
-            let user_layer = match attached {
-                Some(RunUserLayerRow { name: Some(name), sha256: Some(sha256) }) => {
-                    let attachment = UserLayerAttachment { name, sha256 };
-                    attachment.validate().map_err(|_| unavailable())?;
-                    Some(attachment)
-                }
-                Some(RunUserLayerRow { name: None, sha256: None }) | None => None,
-                _ => return Err(unavailable()),
-            };
-            Ok(AgentRunDetail {
-                worktree_availability: worktree_availability(&run),
-                run,
-                repository_conflict_run_id: None,
-                user_layer,
-                steps,
-                artifacts: rows.into_iter().map(to_artifact).collect::<Result<Vec<_>>>()?,
-                next_step_sequence,
-                next_artifact_id,
-                egress_denials: denial_rows
-                    .into_iter()
-                    .map(to_egress_denial)
-                    .collect::<Result<Vec<_>>>()?,
-                egress_denial_overflow: match overflow {
-                    Some(row) => u64::try_from(row.count).map_err(|_| unavailable())?,
-                    None => 0,
-                },
-                egress_allowed: allowed_rows
-                    .into_iter()
-                    .map(to_egress_allowed)
-                    .collect::<Result<Vec<_>>>()?,
-                egress_allowed_overflow: match allowed_overflow {
-                    Some(row) => u64::try_from(row.count).map_err(|_| unavailable())?,
-                    None => 0,
-                },
-            })
+        self.read_history(move |snapshot| {
+            run_detail(snapshot, run_id, after_step_sequence, after_artifact_id, limit)
         })
         .await
     }
@@ -1071,6 +813,7 @@ impl SqlStore {
             None => EGRESS_UNKNOWN_PORT,
         };
         let reason = serde_json::to_string(&reason).map_err(|_| invalid())?;
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(
                 &host,
@@ -1082,96 +825,65 @@ impl SqlStore {
                 &seen_at_ms,
                 &step,
             ))?,
-            move |connection| {
-                write_transaction(
-                    connection,
-                    HISTORY_OPERATION,
-                    EGRESS_LEDGER_TABLE,
-                    |connection| {
-                        let current = AgentRunRepository::get(connection, run_id)?;
-                        if current.run.revision != revision {
-                            return Err(Error::AgentRun {
-                                reason: shared_errors::AgentRunError::RevisionConflict {
-                                    run_id: run_id.to_hex(),
-                                },
-                            });
-                        }
-                        if current.run.state != RunState::Running {
-                            return Err(invalid());
-                        }
-                        let key = (run_id.to_hex(), host.clone(), port, reason.clone());
-                        let existing: Option<EgressDenialRow> = agent_egress_denials::table
-                            .find(key.clone())
-                            .first(connection)
-                            .optional()
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                        if let Some(mut row) = existing {
+            move |_| {
+                commit_staged(&durable, |snapshot, writes| {
+                    let current = get_record(snapshot, run_id)?;
+                    if current.run.revision != revision {
+                        return Err(run_error(AgentRunError::RevisionConflict {
+                            run_id: run_id.to_hex(),
+                        }));
+                    }
+                    if current.run.state != RunState::Running {
+                        return Err(invalid());
+                    }
+                    let hex = run_id.to_hex();
+                    let key = run_key(&hex).text(&host).i64(i64::from(port)).text(&reason);
+                    match snapshot.get(&AGENT_EGRESS_DENIALS, &key)? {
+                        Some(record) => {
+                            let mut row = record.value;
                             row.count = increment_count(row.count)?;
                             row.last_seen_at_ms = row.last_seen_at_ms.max(seen_at_ms);
-                            diesel::update(agent_egress_denials::table.find(key))
-                                .set(&row)
-                                .execute(connection)
-                                .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                            AgentRunRepository::transition_in_transaction(
-                                connection, run_id, revision, &next, &step,
-                            )?;
-                            return Ok(());
+                            writes.put_if(&AGENT_EGRESS_DENIALS, &key, record.version, &row)?;
                         }
-                        let count: i64 = agent_egress_denials::table
-                            .filter(agent_egress_denials::run_id.eq(run_id.to_hex()))
-                            .count()
-                            .get_result(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                        if count >= AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX {
-                            let existing: Option<EgressOverflowRow> =
-                                agent_egress_denial_overflow::table
-                                    .find(run_id.to_hex())
-                                    .first(connection)
-                                    .optional()
-                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                            match existing {
-                                Some(mut row) => {
-                                    row.count = increment_count(row.count)?;
-                                    diesel::update(
-                                        agent_egress_denial_overflow::table.find(run_id.to_hex()),
-                                    )
-                                    .set(&row)
-                                    .execute(connection)
-                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                                }
-                                None => {
-                                    diesel::insert_into(agent_egress_denial_overflow::table)
-                                        .values(EgressOverflowRow {
-                                            run_id: run_id.to_hex(),
-                                            count: EGRESS_COUNT_INCREMENT,
-                                        })
-                                        .execute(connection)
-                                        .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                                }
+                        None => {
+                            let existing =
+                                snapshot.scan_prefix(&AGENT_EGRESS_DENIALS, &run_key(&hex))?.len();
+                            if entry_count(existing)? >= AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX {
+                                bump_overflow(
+                                    snapshot,
+                                    writes,
+                                    &AGENT_EGRESS_DENIAL_OVERFLOW,
+                                    &hex,
+                                )?;
+                            } else {
+                                writes.put_if(
+                                    &AGENT_EGRESS_DENIALS,
+                                    &key,
+                                    RecordVersion::ABSENT,
+                                    &StoredAgentEgressDenial {
+                                        run_id: hex.clone(),
+                                        host: host.clone(),
+                                        port,
+                                        reason: reason.clone(),
+                                        count: EGRESS_COUNT_INCREMENT,
+                                        first_seen_at_ms: seen_at_ms,
+                                        last_seen_at_ms: seen_at_ms,
+                                    },
+                                )?;
                             }
-                            AgentRunRepository::transition_in_transaction(
-                                connection, run_id, revision, &next, &step,
-                            )?;
-                            return Ok(());
                         }
-                        AgentRunRepository::transition_in_transaction(
-                            connection, run_id, revision, &next, &step,
-                        )?;
-                        diesel::insert_into(agent_egress_denials::table)
-                            .values(EgressDenialRow {
-                                run_id: run_id.to_hex(),
-                                host,
-                                port,
-                                reason,
-                                count: EGRESS_COUNT_INCREMENT,
-                                first_seen_at_ms: seen_at_ms,
-                                last_seen_at_ms: seen_at_ms,
-                            })
-                            .execute(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_LEDGER_TABLE))?;
-                        Ok(())
-                    },
-                )
+                    }
+                    stage_transition(
+                        snapshot,
+                        writes,
+                        run_id,
+                        revision,
+                        &next,
+                        &step,
+                        TransitionOutputPolicy::NONE,
+                    )?;
+                    Ok(())
+                })
             },
         )
         .await
@@ -1190,69 +902,42 @@ impl SqlStore {
             return Err(invalid());
         }
         let elapsed_ms = i64::try_from(elapsed_ms).map_err(|_| invalid())?;
+        let durable = self.durable_handle();
         self.write(
             payload_bytes_of(&(&elapsed_ms, &host, &observed_at_ms, &run_id, &status))?,
-            move |connection| {
-                write_transaction(
-                    connection,
-                    HISTORY_OPERATION,
-                    EGRESS_ALLOWED_TABLE,
-                    |connection| {
-                        let current = AgentRunRepository::get(connection, run_id)?;
-                        if current.run.state != RunState::Running {
-                            return Err(invalid());
-                        }
-                        let count: i64 = agent_egress_allowed::table
-                            .filter(agent_egress_allowed::run_id.eq(run_id.to_hex()))
-                            .count()
-                            .get_result(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                        if count >= AGENT_EGRESS_ALLOWED_PER_RUN_MAX {
-                            let existing: Option<EgressAllowedOverflowRow> =
-                                agent_egress_allowed_overflow::table
-                                    .find(run_id.to_hex())
-                                    .first(connection)
-                                    .optional()
-                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                            match existing {
-                                Some(mut row) => {
-                                    row.count = increment_count(row.count)?;
-                                    diesel::update(
-                                        agent_egress_allowed_overflow::table.find(run_id.to_hex()),
-                                    )
-                                    .set(&row)
-                                    .execute(connection)
-                                    .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                                }
-                                None => {
-                                    diesel::insert_into(agent_egress_allowed_overflow::table)
-                                        .values(EgressAllowedOverflowRow {
-                                            run_id: run_id.to_hex(),
-                                            count: EGRESS_COUNT_INCREMENT,
-                                        })
-                                        .execute(connection)
-                                        .map_err(sql_err(
-                                            HISTORY_OPERATION,
-                                            EGRESS_ALLOWED_TABLE,
-                                        ))?;
-                                }
-                            }
-                            return Ok(());
-                        }
-                        diesel::insert_into(agent_egress_allowed::table)
-                            .values(EgressAllowedRow {
-                                run_id: run_id.to_hex(),
-                                sequence: count + EGRESS_COUNT_INCREMENT,
-                                host,
-                                status: i32::from(status),
-                                elapsed_ms,
-                                observed_at_ms,
-                            })
-                            .execute(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, EGRESS_ALLOWED_TABLE))?;
-                        Ok(())
-                    },
-                )
+            move |_| {
+                commit_staged(&durable, |snapshot, writes| {
+                    if get_record(snapshot, run_id)?.run.state != RunState::Running {
+                        return Err(invalid());
+                    }
+                    let hex = run_id.to_hex();
+                    let count = entry_count(
+                        snapshot.scan_prefix(&AGENT_EGRESS_ALLOWED, &run_key(&hex))?.len(),
+                    )?;
+                    if count >= AGENT_EGRESS_ALLOWED_PER_RUN_MAX {
+                        return bump_overflow(
+                            snapshot,
+                            writes,
+                            &AGENT_EGRESS_ALLOWED_OVERFLOW,
+                            &hex,
+                        );
+                    }
+                    let sequence = count + EGRESS_COUNT_INCREMENT;
+                    writes.put_if(
+                        &AGENT_EGRESS_ALLOWED,
+                        &run_key(&hex).i64(sequence),
+                        RecordVersion::ABSENT,
+                        &StoredAgentEgressAllowed {
+                            run_id: hex.clone(),
+                            sequence,
+                            host: host.clone(),
+                            status: i32::from(status),
+                            elapsed_ms,
+                            observed_at_ms,
+                        },
+                    )?;
+                    Ok(())
+                })
             },
         )
         .await
@@ -1366,7 +1051,7 @@ impl SqlStore {
         let sequence =
             step_sequence.map(|value| i64::try_from(value).map_err(|_| invalid())).transpose()?;
         let mut destinations = Vec::with_capacity(inputs.len());
-        let staged_rows = (|| -> Result<Vec<ArtifactRow>> {
+        let staged_rows = (|| -> Result<Vec<StoredAgentArtifact>> {
             let mut rows = Vec::with_capacity(inputs.len());
             for AgentArtifactWriteInput { kind, bytes, created_at_ms } in inputs {
                 let id = artifact_id()?;
@@ -1377,7 +1062,7 @@ impl SqlStore {
                 file.file_mut().sync_all().map_err(|_| unavailable())?;
                 file.publish_as(&destination).map_err(|_| unavailable())?;
                 destinations.push(destination);
-                rows.push(ArtifactRow {
+                rows.push(StoredAgentArtifact {
                     id: id.clone(),
                     run_id: run_id.to_hex(),
                     step_sequence: sequence,
@@ -1400,38 +1085,61 @@ impl SqlStore {
                 return Err(error);
             }
         };
+        let durable = self.durable_handle();
         let result = self
             .write(
                 payload_bytes_of(&(&failure_artifact, &rows, &run_id, &transition))?,
-                move |connection| {
-                    write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                        if let Some((revision, next, step)) = transition {
-                            AgentRunRepository::transition_in_transaction(
-                                connection, run_id, revision, &next, &step,
-                            )?;
-                        } else {
-                            AgentRunRepository::get(connection, run_id)?;
+                move |_| {
+                    commit_staged(&durable, |snapshot, writes| {
+                        match &transition {
+                            Some((revision, next, step)) => {
+                                stage_transition(
+                                    snapshot,
+                                    writes,
+                                    run_id,
+                                    *revision,
+                                    next,
+                                    step,
+                                    TransitionOutputPolicy::NONE,
+                                )?;
+                            }
+                            None => {
+                                let record = load_run(snapshot, run_id)?;
+                                writes.put_if(
+                                    &AGENT_RUNS,
+                                    &run_key(&run_id.to_hex()),
+                                    record.version,
+                                    &record.value,
+                                )?;
+                            }
                         }
-                        let count: i64 = agent_artifacts::table
-                            .filter(agent_artifacts::run_id.eq(run_id.to_hex()))
-                            .count()
-                            .get_result(connection)
-                            .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                        let hex = run_id.to_hex();
+                        let count = entry_count(
+                            snapshot.scan_prefix(&AGENT_ARTIFACTS_BY_RUN, &run_key(&hex))?.len(),
+                        )?;
                         let limit = AGENT_ARTIFACTS_PER_RUN_MAX
                             + if failure_artifact { AGENT_FAILURE_ARTIFACT_RESERVE } else { 0 };
-                        let artifact_count = i64::try_from(rows.len()).map_err(|_| invalid())?;
+                        let artifact_count = entry_count(rows.len())?;
                         if count.checked_add(artifact_count).ok_or_else(invalid)? > limit {
                             return Err(Error::AgentHistory {
                                 reason: AgentHistoryRejection::ArtifactCapacity,
                             });
                         }
                         for row in &rows {
-                            diesel::insert_into(agent_artifacts::table)
-                                .values(row)
-                                .execute(connection)
-                                .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?;
+                            writes.put_if(
+                                &AGENT_ARTIFACTS,
+                                &artifact_key(&row.id),
+                                RecordVersion::ABSENT,
+                                row,
+                            )?;
+                            writes.put_if(
+                                &AGENT_ARTIFACTS_BY_RUN,
+                                &run_key(&hex).text(&row.id),
+                                RecordVersion::ABSENT,
+                                &row.id,
+                            )?;
                         }
-                        rows.into_iter().map(to_artifact).collect()
+                        rows.iter().cloned().map(to_artifact).collect()
                     })
                 },
             )
@@ -1462,13 +1170,11 @@ impl SqlStore {
         }
         let root = artifact_root(app_data_dir)?;
         let lookup = artifact_id.clone();
-        let row: ArtifactRow = self
-            .read(move |connection| {
-                agent_artifacts::table
-                    .find(lookup.clone())
-                    .first(connection)
-                    .optional()
-                    .map_err(sql_err(HISTORY_OPERATION, HISTORY_TABLE))?
+        let row: StoredAgentArtifact = self
+            .read_history(move |snapshot| {
+                snapshot
+                    .get(&AGENT_ARTIFACTS, &artifact_key(&lookup))?
+                    .map(|record| record.value)
                     .ok_or_else(|| missing(&lookup))
             })
             .await?;
@@ -1546,19 +1252,14 @@ impl SqlStore {
             return Err(invalid());
         }
         let root = artifact_root(app_data_dir)?;
-        let plan = self
-            .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move |connection| {
-                plan_retention(connection, policy, now_ms, batch_limit)
-            })
-            .await?;
-        let RetentionApplied { removed, run_ids, paths, more, binding_more, sample_more } = self
-            .maintenance(payload_bytes_of(&(&now_ms, &plan))?, move |connection| {
-                write_transaction(connection, HISTORY_OPERATION, HISTORY_TABLE, |connection| {
-                    apply_retention_plan(connection, plan)
+        let durable = self.durable_handle();
+        let RetentionApplied { removed, paths, has_more } = self
+            .maintenance(payload_bytes_of(&(&batch_limit, &now_ms, &policy))?, move |_| {
+                commit_staged(&durable, |snapshot, writes| {
+                    stage_retention(snapshot, writes, policy, now_ms, batch_limit)
                 })
             })
             .await?;
-        forget_runs(self.durable(), &run_ids, now_ms)?;
         for path in paths {
             if !valid_artifact_id(&path) {
                 return Err(unavailable());
@@ -1572,7 +1273,101 @@ impl SqlStore {
         let orphan_more = self.prune_orphan_artifacts(&root, now_ms, batch_limit).await?;
         Ok(AgentRetentionSweep {
             removed_runs: u32::try_from(removed).map_err(|_| unavailable())?,
-            has_more: more || binding_more || sample_more || orphan_more,
+            has_more: has_more || orphan_more,
         })
     }
+}
+
+#[cfg(feature = "test-support")]
+impl SqlStore {
+    pub async fn retag_agent_artifacts_for_test(
+        &self,
+        selector: ArtifactSelectorForTest,
+        kind: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&(&selector, &kind))?, move |snapshot, writes| {
+            let mut changed = 0;
+            for (key, record) in snapshot.scan_prefix(&AGENT_ARTIFACTS, &RecordKey::new())? {
+                let selected = match &selector {
+                    ArtifactSelectorForTest::Id(id) => record.value.id == *id,
+                    ArtifactSelectorForTest::Kind(current) => record.value.kind == *current,
+                };
+                if selected {
+                    let mut next = record.value.clone();
+                    next.kind = kind.clone();
+                    writes.put_if(&AGENT_ARTIFACTS, &key, record.version, &next)?;
+                    changed += 1;
+                }
+            }
+            Ok(changed)
+        })
+        .await
+    }
+
+    pub async fn remove_agent_artifact_for_test(&self, id: String) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&id)?, move |snapshot, writes| {
+            let Some(record) = snapshot.get(&AGENT_ARTIFACTS, &artifact_key(&id))? else {
+                return Ok(0);
+            };
+            writes.delete(&AGENT_ARTIFACTS, &artifact_key(&id))?;
+            writes.delete(&AGENT_ARTIFACTS_BY_RUN, &run_key(&record.value.run_id).text(&id))?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn remove_model_account_pool_state_for_test(&self) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&())?, |snapshot, writes| {
+            if snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?.is_none() {
+                return Ok(0);
+            }
+            writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn replace_model_account_pool_state_for_test(
+        &self,
+        state_json: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&state_json)?, move |snapshot, writes| {
+            let Some(record) = snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())? else {
+                return Ok(0);
+            };
+            writes.put_if(
+                &MODEL_ACCOUNT_POOL_STATE,
+                &singleton_key(),
+                record.version,
+                &crate::agent_records::StoredPoolState { state_json: state_json.clone() },
+            )?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn set_agent_run_resume_session_for_test(
+        &self,
+        run_id: AgentRunId,
+        session_id: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&(&run_id, &session_id))?, move |snapshot, writes| {
+            let key = run_key(&run_id.to_hex());
+            let Some(record) = snapshot.get(&AGENT_RUNS, &key)? else {
+                return Ok(0);
+            };
+            let mut next = record.value.clone();
+            next.resume_session_id = Some(session_id.clone());
+            writes.put_if(&AGENT_RUNS, &key, record.version, &next)?;
+            Ok(1)
+        })
+        .await
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone, serde::Serialize)]
+pub enum ArtifactSelectorForTest {
+    Id(String),
+    Kind(String),
 }

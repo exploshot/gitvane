@@ -9,7 +9,7 @@ use agents::{
 use sha2::{Digest, Sha256};
 use shared_errors::{
     AgentRunError, Error, GuestImageProbeFailure, InvalidRequestSite, MicroVmRefusal,
-    MicroVmSessionId, MicroVmStage,
+    MicroVmSessionId,
 };
 use shared_types::AgentCli;
 use shared_types::account_registry::{
@@ -338,9 +338,8 @@ fn configured_local_task_profile_removed_after_startup_is_typed_refusal() {
     fs::remove_file(&program).expect("remove host CLI");
     assert!(matches!(
         config.resolve_configured_local_task(),
-        Err(Error::MicroVmRefused {
-            stage: MicroVmStage::Preflight,
-            reason: MicroVmRefusal::MissingLaunchProfile
+        Err(Error::AgentRun {
+            reason: AgentRunError::InvalidRequest { site: InvalidRequestSite::CliProfileInvalid }
         })
     ));
 }
@@ -396,9 +395,10 @@ fn configured_guest_launch_survives_removed_host_cli() {
         assert_eq!(guest.profile.environment_names, expected_names);
         assert!(matches!(
             config.resolve_configured_local_task(),
-            Err(Error::MicroVmRefused {
-                stage: MicroVmStage::Preflight,
-                reason: MicroVmRefusal::MissingLaunchProfile
+            Err(Error::AgentRun {
+                reason: AgentRunError::InvalidRequest {
+                    site: InvalidRequestSite::CliProfileInvalid
+                }
             })
         ));
         println!("{CONFIGURED_PROFILE_PASS_MARKER}");

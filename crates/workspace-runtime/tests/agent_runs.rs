@@ -22,8 +22,6 @@ use agents::{
     RunnerExitEvidence, RunnerLiveness, RunnerStopReport, SubscriptionLane, SystemLeaseClock,
     apply_run_transition,
 };
-use diesel::prelude::*;
-use diesel::sql_types::Text;
 use git_engine::{
     AGENT_WORKTREE_DIRECTORY, AdvanceLocalPullRequestHeadOutcome,
     AdvanceLocalPullRequestHeadRequest, AgentWorktreeIdentity, CreateLocalPullRequestOutcome,
@@ -89,8 +87,8 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
-    AccountRegistryMutation, AgentRunRepository, BusFixture, NewMicroVmRecord, StoredBusMailboxRow,
-    StoredBusPrincipal, StoredBusThread, open_app_sql_store,
+    AccountRegistryMutation, ArtifactSelectorForTest, BusFixture, NewMicroVmRecord,
+    StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread, open_app_sql_store,
 };
 use tokio::sync::{Notify, mpsc, watch};
 use workspace_runtime::agent_author::{
@@ -312,8 +310,6 @@ const LIMIT_MARKER: &str = ".limit-marker";
 const LIMIT_MARKER_POLL_SECONDS: &str = "0.01";
 const WAITING_PROFILE_DIRECTORY: &str = "waiting-profiles";
 const WAITING_WORKER_SHUTDOWN_WAIT: Duration = Duration::from_millis(1100);
-const DELETE_MODEL_ACCOUNT_POOL: &str = "DELETE FROM model_account_pool_state";
-const CORRUPT_MODEL_ACCOUNT_POOL: &str = "UPDATE model_account_pool_state SET state_json = ?";
 const INVALID_MODEL_ACCOUNT_POOL: &str = "invalid pool state";
 const CLAUDE_WAKE_MODEL: &str = "claude-sonnet-5";
 const CLAUDE_WAKE_FAMILY: &str = "claude";
@@ -8781,18 +8777,16 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                 Arc::clone(&fixture.store),
                 fixture._scratch.path().to_path_buf(),
             );
-            let mut connection =
-                store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-                    .expect("artifact metadata connection");
-            use store::sql_schema::agent_artifacts;
             let output_kind = format!("run-output-{}", running.attempt.value());
             if reference == OutputReference::Hidden {
-                let hidden = diesel::update(
-                    agent_artifacts::table.filter(agent_artifacts::kind.eq(&output_kind)),
-                )
-                .set(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND))
-                .execute(&mut connection)
-                .expect("hide output reference");
+                let hidden = fixture
+                    .store
+                    .retag_agent_artifacts_for_test(
+                        ArtifactSelectorForTest::Kind(output_kind.clone()),
+                        HIDDEN_OUTPUT_ARTIFACT_KIND.to_owned(),
+                    )
+                    .await
+                    .expect("hide output reference");
                 assert_eq!(hidden, 1);
                 assert!(
                     history
@@ -8820,13 +8814,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                     .expect("unread after pre-stop read")
             );
             if reference == OutputReference::Hidden {
-                let restored = diesel::update(
-                    agent_artifacts::table
-                        .filter(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND)),
-                )
-                .set(agent_artifacts::kind.eq(&output_kind))
-                .execute(&mut connection)
-                .expect("restore output reference");
+                let restored = fixture
+                    .store
+                    .retag_agent_artifacts_for_test(
+                        ArtifactSelectorForTest::Kind(HIDDEN_OUTPUT_ARTIFACT_KIND.to_owned()),
+                        output_kind.clone(),
+                    )
+                    .await
+                    .expect("restore output reference");
                 assert_eq!(restored, 1);
             }
         }
@@ -9054,16 +9049,14 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                         .await
                         .expect("unread after digest refusal")
                 );
-                let mut connection =
-                    store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-                        .expect("artifact metadata connection");
-                use store::sql_schema::agent_artifacts;
-                let hidden = diesel::update(
-                    agent_artifacts::table.filter(agent_artifacts::id.eq(&artifacts[0].id)),
-                )
-                .set(agent_artifacts::kind.eq(HIDDEN_OUTPUT_ARTIFACT_KIND))
-                .execute(&mut connection)
-                .expect("hide output reference");
+                let hidden = fixture
+                    .store
+                    .retag_agent_artifacts_for_test(
+                        ArtifactSelectorForTest::Id(artifacts[0].id.clone()),
+                        HIDDEN_OUTPUT_ARTIFACT_KIND.to_owned(),
+                    )
+                    .await
+                    .expect("hide output reference");
                 assert_eq!(hidden, 1);
                 assert!(
                     history
@@ -9115,22 +9108,24 @@ async fn queued_guest_mail_reaches_guest_with_cleanup(
                         .await
                         .expect("unread after differing artifact")
                 );
-                let removed = diesel::delete(
-                    agent_artifacts::table.filter(agent_artifacts::id.eq(&replacement.id)),
-                )
-                .execute(&mut connection)
-                .expect("remove differing artifact reference");
+                let removed = fixture
+                    .store
+                    .remove_agent_artifact_for_test(replacement.id.clone())
+                    .await
+                    .expect("remove differing artifact reference");
                 assert_eq!(removed, 1);
                 std::fs::remove_file(
                     fixture._scratch.path().join("agent-artifacts").join(&replacement.id),
                 )
                 .expect("remove differing artifact bytes");
-                let restored = diesel::update(
-                    agent_artifacts::table.filter(agent_artifacts::id.eq(&artifacts[0].id)),
-                )
-                .set(agent_artifacts::kind.eq(&artifacts[0].kind))
-                .execute(&mut connection)
-                .expect("restore output reference");
+                let restored = fixture
+                    .store
+                    .retag_agent_artifacts_for_test(
+                        ArtifactSelectorForTest::Id(artifacts[0].id.clone()),
+                        artifacts[0].kind.clone(),
+                    )
+                    .await
+                    .expect("restore output reference");
                 assert_eq!(restored, 1);
                 Some((path, artifacts[0].id.clone()))
             } else {
@@ -10605,13 +10600,16 @@ async fn unread_output_fails_queued_dispatch_once_with_typed_reason() {
     tokio::time::timeout(TEST_OPERATION_DEADLINE, gate.reached.notified())
         .await
         .expect("queue admission deadline");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    AgentRunRepository::reserve_pending_output(&mut connection, run_id, MAX_RETAINED_RUN_OUTPUTS)
+    fixture
+        .store
+        .reserve_agent_run_pending_output(run_id, MAX_RETAINED_RUN_OUTPUTS)
+        .await
         .expect("reserve output");
-    AgentRunRepository::promote_pending_output(&mut connection, run_id)
+    fixture
+        .store
+        .promote_agent_run_pending_output_for_test(run_id)
+        .await
         .expect("mark output unread");
-    drop(connection);
     gate.release.notify_one();
     let result = tokio::time::timeout(TEST_OPERATION_DEADLINE, submitted)
         .await
@@ -10634,17 +10632,16 @@ async fn unread_output_fails_background_queued_dispatch_without_retry() {
     let fixture = live_fixture().await;
     let queued =
         fixture.services.admit_queued_for_test(request(&fixture.path)).await.expect("queued run");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    AgentRunRepository::reserve_pending_output(
-        &mut connection,
-        queued.run_id,
-        MAX_RETAINED_RUN_OUTPUTS,
-    )
-    .expect("reserve output");
-    AgentRunRepository::promote_pending_output(&mut connection, queued.run_id)
+    fixture
+        .store
+        .reserve_agent_run_pending_output(queued.run_id, MAX_RETAINED_RUN_OUTPUTS)
+        .await
+        .expect("reserve output");
+    fixture
+        .store
+        .promote_agent_run_pending_output_for_test(queued.run_id)
+        .await
         .expect("mark output unread");
-    drop(connection);
     fixture.services.reconcile().await.expect("start queued dispatch");
     let failed = wait_for_state(&fixture.services, queued.run_id, RunState::Failed).await;
     assert_eq!(failed.failure, Some(RunFailure::OutputUnread));
@@ -11704,13 +11701,9 @@ async fn reset_fails_waiting_run_when_pool_disappears() {
     let run_id = start_waiting_subscription(&setup).await;
     let restarted = restarted_waiting_services(&setup).with_no_accounts();
     replace_waiting_services(&mut setup, restarted).await;
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
-            .expect("SQL connection");
     let removed =
-        diesel::sql_query(DELETE_MODEL_ACCOUNT_POOL).execute(&mut connection).expect("remove pool");
+        setup.fixture.store.remove_model_account_pool_state_for_test().await.expect("remove pool");
     assert_eq!(removed, 1);
-    drop(connection);
     setup.fixture.services.reconcile().await.expect("reconcile waiting run");
     let record = wait_for_waiting_failure(&setup, run_id).await;
     assert_waiting_failed(&record, RunFailure::Admission);
@@ -11722,15 +11715,13 @@ async fn reconciliation_fails_waiting_run_when_pool_is_invalid() {
     let run_id = start_waiting_subscription(&setup).await;
     let restarted = restarted_waiting_services(&setup).with_no_accounts();
     replace_waiting_services(&mut setup, restarted).await;
-    let mut connection =
-        store::open_migrated(&store::sql_database_path(setup.fixture._scratch.path()))
-            .expect("SQL connection");
-    let changed = diesel::sql_query(CORRUPT_MODEL_ACCOUNT_POOL)
-        .bind::<Text, _>(INVALID_MODEL_ACCOUNT_POOL)
-        .execute(&mut connection)
+    let changed = setup
+        .fixture
+        .store
+        .replace_model_account_pool_state_for_test(INVALID_MODEL_ACCOUNT_POOL.to_owned())
+        .await
         .expect("invalidate pool");
     assert_eq!(changed, 1);
-    drop(connection);
     setup.fixture.services.reconcile().await.expect("reconcile invalid pool");
     let record = setup.fixture.store.get_agent_run(run_id).await.expect("settled run");
     assert_waiting_failed(&record, RunFailure::Admission);
@@ -14275,13 +14266,10 @@ async fn queued_resume_with_unavailable_session_settles_as_retained() {
         let started = fixture.services.submit(request(&fixture.path)).await.expect("start run");
         let paused = fixture.services.pause(started.run_id, started.revision).await.expect("pause");
         fixture.services.read_validated_output(started.run_id).await.expect("paused output");
-        let mut connection =
-            store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-                .expect("SQL connection");
-        diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
-            .bind::<Text, _>(CODEX_SESSION_ID)
-            .bind::<Text, _>(started.run_id.to_hex())
-            .execute(&mut connection)
+        fixture
+            .store
+            .set_agent_run_resume_session_for_test(started.run_id, CODEX_SESSION_ID.to_owned())
+            .await
             .expect("record unavailable session");
         let failed = fixture.services.resume(paused.run_id, paused.revision).await.expect("resume");
         assert_eq!(failed.state, RunState::Failed);
@@ -16257,17 +16245,17 @@ async fn idle_author_with_delivery_completes_implement() {
     assert!(head.tree().expect("delivered tree").get_name(IDLE_AUTHOR_FILE).is_some());
 }
 
-fn seed_unread_outputs(fixture: &Fixture, runs: &[AgentRun]) {
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
+async fn seed_unread_outputs(fixture: &Fixture, runs: &[AgentRun]) {
     for run in runs {
-        AgentRunRepository::reserve_pending_output(
-            &mut connection,
-            run.run_id,
-            MAX_RETAINED_RUN_OUTPUTS,
-        )
-        .expect("reserve output");
-        AgentRunRepository::promote_pending_output(&mut connection, run.run_id)
+        fixture
+            .store
+            .reserve_agent_run_pending_output(run.run_id, MAX_RETAINED_RUN_OUTPUTS)
+            .await
+            .expect("reserve output");
+        fixture
+            .store
+            .promote_agent_run_pending_output_for_test(run.run_id)
+            .await
             .expect("mark output unread");
     }
 }
@@ -16291,7 +16279,7 @@ async fn cancelled_runs_holding_unread_output_do_not_block_next_queued_run() {
         let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
             .expect("incumbent lease");
         let queued = admit_held_queued_runs(&fixture).await;
-        seed_unread_outputs(&fixture, &queued);
+        seed_unread_outputs(&fixture, &queued).await;
         assert_eq!(
             fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
             queued.len()
@@ -16339,7 +16327,7 @@ async fn assert_restarted_reconciliation_releases_terminal_output(
         let hold = hold_repository_lease(Arc::clone(&fixture.scope), admission, OWNER, TASK_REF)
             .expect("incumbent lease");
         let queued = admit_held_queued_runs(&fixture).await;
-        seed_unread_outputs(&fixture, &queued);
+        seed_unread_outputs(&fixture, &queued).await;
         assert_eq!(
             fixture.store.unread_agent_run_output_count().await.expect("unread outputs"),
             queued.len()

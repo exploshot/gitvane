@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use diesel::prelude::*;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use shared_errors::{AccountRegistryRejection as Rejection, AgentRunError, Error, Result};
@@ -13,29 +12,21 @@ use shared_types::agent_tooling::ModelLane;
 use shared_types::agent_tooling::{LimitKind, LimitSignal, ModelField, ResetTime};
 
 use crate::account_registry;
-use crate::sql::agent_history::AGENT_RETENTION_BATCH_MAX;
-use crate::sql::error::{map_backend_error, sql_failure, write_transaction};
-use crate::sql::pool_history_retention;
-use crate::sql::schema::{
-    durable_account_registry, model_account_pool_state, model_pool_bindings,
-    model_pool_capacity_samples,
+use crate::agent_records::{
+    StoredModelPoolBinding, StoredModelPoolCapacitySample, StoredPoolState,
 };
-use crate::sql::tables::{DURABLE_ACCOUNT_REGISTRY_TABLE, MODEL_POOL_CAPACITY_SAMPLES_TABLE};
+use crate::engine::{
+    DURABLE_ACCOUNT_REGISTRY, MODEL_ACCOUNT_POOL_STATE, MODEL_POOL_BINDINGS,
+    MODEL_POOL_BINDINGS_BY_ACCOUNT, MODEL_POOL_BINDINGS_BY_RELEASE, MODEL_POOL_CAPACITY_SAMPLES,
+    Record, RecordKey, RecordVersion, Snapshot, WriteSet,
+};
+use crate::sql::pool_history_retention;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
-pub(crate) const RECORD_KEY: i32 = 1;
 const MAX_STATE_BYTES: usize = 1_048_576;
-const MODEL_ACCOUNT_POOL_TABLE: &str = "model_account_pool_state";
-const MODEL_ACCOUNT_POOL_OPERATION: &str = "model_account_pool";
-const REGISTRY_KEY: &str = "current";
 const REGISTRY_ENCODING_VERSION: u8 = 1;
 const FIELD_ACCOUNTS: &str = "accounts";
-const REGISTRY_MUTATION_OPERATION: &str = "model_account_registry_mutation";
-const CAPACITY_TRIM_OPERATION: &str = "model_pool_capacity_trim";
-const CAPACITY_TRIM_BATCHES_PER_WRITE: u32 =
-    MAX_POOL_CAPACITY_SAMPLE_LIMIT / AGENT_RETENTION_BATCH_MAX;
-const REGISTRY_RECHECK_LIMIT: usize = 3;
-const REGISTRY_CHANGED_DURING_COMPARE: &str = "account registry changed during pool compare";
+const CAPACITY_TRIM_DELETES_PER_COMMIT: usize = 128;
 pub const DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 1_000;
 pub const MAX_POOL_CAPACITY_SAMPLE_LIMIT: u32 = 10_000;
 pub const MAX_POOL_BINDINGS_PER_RUN: u32 = 1_024;
@@ -55,7 +46,7 @@ pub struct PoolTransitionContext {
     pub max_capacity_samples: u32,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum AccountRegistryMutation {
     Add(AccountProfile),
     Remove(AccountId),
@@ -63,28 +54,6 @@ pub enum AccountRegistryMutation {
     SetEnabled { account: AccountId, enabled: bool },
     SetConcurrency { account: AccountId, concurrency_cap: usize },
     Rename { account: AccountId, label: String },
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = model_account_pool_state)]
-struct PoolStateRow {
-    state_json: String,
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = durable_account_registry)]
-struct RegistryRow {
-    record_key: String,
-    payload: Vec<u8>,
-}
-
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = model_pool_bindings)]
-struct LaneRow {
-    lane: Option<String>,
-    vendor: Option<String>,
-    model: Option<String>,
-    version: Option<String>,
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
@@ -123,29 +92,109 @@ struct PoolTransitionPlan {
     cooling_slots: i64,
 }
 
-enum PoolCompareOutcome {
-    RegistryChanged,
-    Compared(Option<bool>),
+pub(crate) fn singleton_key() -> RecordKey {
+    RecordKey::new()
 }
 
-fn ensure_account_idle(
-    connection: &mut diesel::SqliteConnection,
-    account: &AccountId,
+pub(crate) fn binding_key(run_id: &str, generation: i64) -> RecordKey {
+    RecordKey::new().text(run_id).i64(generation)
+}
+
+fn account_index_key(binding: &StoredModelPoolBinding) -> Option<RecordKey> {
+    binding.taken_at_ms.map(|taken_at_ms| {
+        RecordKey::new()
+            .text(&binding.account_id)
+            .i64(taken_at_ms)
+            .text(&binding.run_id)
+            .i64(binding.generation)
+    })
+}
+
+fn release_index_key(binding: &StoredModelPoolBinding) -> Option<RecordKey> {
+    binding.released_at_ms.map(|released_at_ms| {
+        RecordKey::new().i64(released_at_ms).text(&binding.run_id).i64(binding.generation)
+    })
+}
+
+fn binding_reference(binding: &StoredModelPoolBinding) -> (String, i64) {
+    (binding.run_id.clone(), binding.generation)
+}
+
+pub(crate) fn stage_binding_put(
+    writes: &mut WriteSet,
+    previous: Option<&Record<StoredModelPoolBinding>>,
+    next: &StoredModelPoolBinding,
 ) -> Result<()> {
-    let rows: Vec<PoolStateRow> = model_account_pool_state::table
-        .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
-        .select(PoolStateRow::as_select())
-        .load(connection)
-        .map_err(pool_backend_error)?;
-    if rows.len() > 1 {
+    let reference = binding_reference(next);
+    let key = binding_key(&next.run_id, next.generation);
+    match previous {
+        Some(record) => writes.put_if(&MODEL_POOL_BINDINGS, &key, record.version, next)?,
+        None => writes.put_if(&MODEL_POOL_BINDINGS, &key, RecordVersion::ABSENT, next)?,
+    }
+    if let Some(record) = previous {
+        if let Some(index) = account_index_key(&record.value) {
+            writes.delete(&MODEL_POOL_BINDINGS_BY_ACCOUNT, &index)?;
+        }
+        if let Some(index) = release_index_key(&record.value) {
+            writes.delete(&MODEL_POOL_BINDINGS_BY_RELEASE, &index)?;
+        }
+    }
+    if let Some(index) = account_index_key(next) {
+        writes.put(&MODEL_POOL_BINDINGS_BY_ACCOUNT, &index, &reference)?;
+    }
+    if let Some(index) = release_index_key(next) {
+        writes.put(&MODEL_POOL_BINDINGS_BY_RELEASE, &index, &reference)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_binding_delete(
+    writes: &mut WriteSet,
+    record: &Record<StoredModelPoolBinding>,
+) -> Result<()> {
+    writes.delete_if(
+        &MODEL_POOL_BINDINGS,
+        &binding_key(&record.value.run_id, record.value.generation),
+        record.version,
+    )?;
+    if let Some(index) = account_index_key(&record.value) {
+        writes.delete(&MODEL_POOL_BINDINGS_BY_ACCOUNT, &index)?;
+    }
+    if let Some(index) = release_index_key(&record.value) {
+        writes.delete(&MODEL_POOL_BINDINGS_BY_RELEASE, &index)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn run_bindings(
+    snapshot: &Snapshot,
+    run_id: &str,
+) -> Result<Vec<Record<StoredModelPoolBinding>>> {
+    Ok(snapshot
+        .scan_prefix(&MODEL_POOL_BINDINGS, &RecordKey::new().text(run_id))?
+        .into_iter()
+        .map(|(_, record)| record)
+        .collect())
+}
+
+pub(crate) fn capacity_samples(
+    snapshot: &Snapshot,
+) -> Result<Vec<(RecordKey, Record<StoredModelPoolCapacitySample>)>> {
+    snapshot.scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new())
+}
+
+fn load_pool_state(snapshot: &Snapshot) -> Result<Option<Record<StoredPoolState>>> {
+    let record = snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+    if record.as_ref().is_some_and(|record| record.value.state_json.len() > MAX_STATE_BYTES) {
         return Err(persistence());
     }
-    if let Some(row) = rows.into_iter().next() {
-        if row.state_json.len() > MAX_STATE_BYTES {
-            return Err(persistence());
-        }
+    Ok(record)
+}
+
+fn ensure_account_idle(snapshot: &Snapshot, account: &AccountId) -> Result<()> {
+    if let Some(record) = load_pool_state(snapshot)? {
         let state: PoolStateGuard =
-            serde_json::from_str(&row.state_json).map_err(|_| persistence())?;
+            serde_json::from_str(&record.value.state_json).map_err(|_| persistence())?;
         let held =
             state.accounts.iter().any(|entry| &entry.account.id == account && entry.held > 0);
         let leased = state.leases.values().any(|lease| &lease.account_id == account);
@@ -164,15 +213,8 @@ fn revision(payload: &[u8]) -> String {
     format!("{:x}", Sha256::digest(payload))
 }
 
-fn registry_rows(connection: &mut diesel::SqliteConnection) -> Result<Vec<RegistryRow>> {
-    let rows: Vec<RegistryRow> = durable_account_registry::table
-        .select(RegistryRow::as_select())
-        .load(connection)
-        .map_err(pool_backend_error)?;
-    if rows.len() > 1 || rows.first().is_some_and(|row| row.record_key != REGISTRY_KEY) {
-        return Err(persistence());
-    }
-    Ok(rows)
+fn registry_record(snapshot: &Snapshot) -> Result<Option<Record<Vec<u8>>>> {
+    snapshot.get(&DURABLE_ACCOUNT_REGISTRY, &singleton_key())
 }
 
 fn select_after_removal(
@@ -295,14 +337,6 @@ fn persistence() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
-fn pool_backend_error(error: diesel::result::Error) -> Error {
-    let mapped = map_backend_error(MODEL_ACCOUNT_POOL_OPERATION, MODEL_ACCOUNT_POOL_TABLE, error);
-    match mapped {
-        Error::StoreBusy { .. } => mapped,
-        _ => persistence(),
-    }
-}
-
 fn limit_kind(kind: LimitKind) -> &'static str {
     match kind {
         LimitKind::Rate => "rate",
@@ -368,70 +402,44 @@ fn prepare_pool_transition(
     })
 }
 
-fn configured_capacity_sample_limit(
-    connection: &mut diesel::SqliteConnection,
-    requested_limit: u32,
-) -> Result<u32> {
-    Ok(match pool_history_retention::load_optional_on_connection(connection)? {
+pub(crate) fn capacity_sample_key(snapshot: &Snapshot, observed_at_ms: i64) -> Result<RecordKey> {
+    let same_instant = snapshot
+        .scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new().i64(observed_at_ms))?
+        .len();
+    let ordinal = u64::try_from(same_instant).map_err(|_| persistence())?;
+    Ok(RecordKey::new().i64(observed_at_ms).u64(ordinal))
+}
+
+fn configured_capacity_sample_limit(snapshot: &Snapshot, requested_limit: u32) -> Result<u32> {
+    Ok(match pool_history_retention::load_optional(snapshot)? {
         Some(settings) => settings.capacity_sample_limit,
         None => requested_limit,
     })
 }
 
-fn delete_expired_capacity_samples(
-    connection: &mut diesel::SqliteConnection,
-    max_capacity_samples: u32,
-) -> Result<usize> {
-    let (retained, expired) = diesel::alias!(
-        crate::sql::schema::model_pool_capacity_samples as retained,
-        crate::sql::schema::model_pool_capacity_samples as expired
-    );
-    let retained_ids = retained
-        .order(retained.field(model_pool_capacity_samples::id).desc())
-        .limit(i64::from(max_capacity_samples))
-        .select(retained.field(model_pool_capacity_samples::id));
-    let expired_ids = expired
-        .filter(expired.field(model_pool_capacity_samples::id).ne_all(retained_ids))
-        .order(expired.field(model_pool_capacity_samples::id).asc())
-        .limit(i64::from(AGENT_RETENTION_BATCH_MAX))
-        .select(expired.field(model_pool_capacity_samples::id));
-    diesel::delete(
-        model_pool_capacity_samples::table
-            .filter(model_pool_capacity_samples::id.eq_any(expired_ids)),
-    )
-    .execute(connection)
-    .map_err(pool_backend_error)
-}
-
-fn trim_expired_capacity_samples(
-    connection: &mut diesel::SqliteConnection,
-    requested_limit: u32,
+fn stage_capacity_sample(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    sample: &StoredModelPoolCapacitySample,
+    limit: u32,
 ) -> Result<()> {
-    let full_batch = usize::try_from(AGENT_RETENTION_BATCH_MAX).map_err(|_| persistence())?;
-    for _ in 0..CAPACITY_TRIM_BATCHES_PER_WRITE {
-        let deleted = write_transaction(
-            connection,
-            CAPACITY_TRIM_OPERATION,
-            MODEL_POOL_CAPACITY_SAMPLES_TABLE,
-            |connection| {
-                let limit = configured_capacity_sample_limit(connection, requested_limit)?;
-                delete_expired_capacity_samples(connection, limit)
-            },
-        )?;
-        if deleted < full_batch {
-            break;
-        }
+    let mut keys: Vec<RecordKey> =
+        capacity_samples(snapshot)?.into_iter().map(|(key, _)| key).collect();
+    let new_key = capacity_sample_key(snapshot, sample.observed_at_ms)?;
+    writes.put(&MODEL_POOL_CAPACITY_SAMPLES, &new_key, sample)?;
+    keys.push(new_key);
+    keys.sort();
+    let retained = usize::try_from(limit).map_err(|_| persistence())?;
+    let excess = keys.len().saturating_sub(retained).min(CAPACITY_TRIM_DELETES_PER_COMMIT);
+    for key in keys.iter().take(excess) {
+        writes.delete(&MODEL_POOL_CAPACITY_SAMPLES, key)?;
     }
     Ok(())
 }
 
-fn ensure_binding_capacity(connection: &mut diesel::SqliteConnection, run_id: &str) -> Result<()> {
-    let recorded: i64 = model_pool_bindings::table
-        .filter(model_pool_bindings::run_id.eq(run_id))
-        .count()
-        .get_result(connection)
-        .map_err(pool_backend_error)?;
-    let bindings = u64::try_from(recorded).map_err(|_| persistence())?;
+fn ensure_binding_capacity(snapshot: &Snapshot, run_id: &str) -> Result<()> {
+    let bindings =
+        u64::try_from(run_bindings(snapshot, run_id)?.len()).map_err(|_| persistence())?;
     if bindings >= u64::from(MAX_POOL_BINDINGS_PER_RUN) {
         return Err(Error::AgentRun {
             reason: AgentRunError::PoolBindingCapExceeded { run_id: run_id.to_owned(), bindings },
@@ -441,7 +449,8 @@ fn ensure_binding_capacity(connection: &mut diesel::SqliteConnection, run_id: &s
 }
 
 fn record_pool_transition(
-    connection: &mut diesel::SqliteConnection,
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     plan: &PoolTransitionPlan,
     context: &PoolTransitionContext,
 ) -> Result<()> {
@@ -450,51 +459,78 @@ fn record_pool_transition(
         ResetTime::Absent => None,
     });
     for (run_id, generation) in &plan.released {
-        let changed = diesel::update(
-            model_pool_bindings::table
-                .filter(model_pool_bindings::run_id.eq(run_id))
-                .filter(model_pool_bindings::generation.eq(*generation))
-                .filter(model_pool_bindings::released_at_ms.is_null()),
-        )
-        .set((
-            model_pool_bindings::released_at_ms.eq(context.observed_at_ms),
-            model_pool_bindings::limit_kind
-                .eq(context.signal.as_ref().map(|signal| limit_kind(signal.kind()))),
-            model_pool_bindings::limit_source.eq(context.signal.as_ref().map(LimitSignal::source)),
-            model_pool_bindings::reset_kind
-                .eq(context.signal.as_ref().map(|signal| reset_kind(signal.reset()))),
-            model_pool_bindings::reset_at_ms.eq(reset_at_ms),
-        ))
-        .execute(connection)
-        .map_err(pool_backend_error)?;
-        if changed != 1 {
-            return Err(persistence());
-        }
+        let record = snapshot
+            .get(&MODEL_POOL_BINDINGS, &binding_key(run_id, *generation))?
+            .filter(|record| record.value.released_at_ms.is_none())
+            .ok_or_else(persistence)?;
+        let mut released = record.value.clone();
+        released.released_at_ms = Some(context.observed_at_ms);
+        released.limit_kind =
+            context.signal.as_ref().map(|signal| limit_kind(signal.kind()).to_owned());
+        released.limit_source = context.signal.as_ref().map(|signal| signal.source().to_owned());
+        released.reset_kind =
+            context.signal.as_ref().map(|signal| reset_kind(signal.reset()).to_owned());
+        released.reset_at_ms = reset_at_ms;
+        stage_binding_put(writes, Some(&record), &released)?;
     }
     for (run_id, generation, account_id) in &plan.acquired {
         let model = context.model.as_ref().ok_or_else(persistence)?;
-        ensure_binding_capacity(connection, run_id)?;
-        diesel::insert_into(model_pool_bindings::table)
-            .values((
-                model_pool_bindings::run_id.eq(run_id),
-                model_pool_bindings::generation.eq(*generation),
-                model_pool_bindings::account_id.eq(account_id.as_str()),
-                model_pool_bindings::model.eq(model),
-                model_pool_bindings::taken_at_ms.eq(context.observed_at_ms),
-            ))
-            .execute(connection)
-            .map_err(pool_backend_error)?;
+        ensure_binding_capacity(snapshot, run_id)?;
+        if snapshot.version(&MODEL_POOL_BINDINGS, &binding_key(run_id, *generation))?
+            != RecordVersion::ABSENT
+        {
+            return Err(persistence());
+        }
+        let binding = StoredModelPoolBinding {
+            run_id: run_id.clone(),
+            generation: *generation,
+            account_id: account_id.as_str().to_owned(),
+            model: Some(model.clone()),
+            lane: None,
+            vendor: None,
+            version: None,
+            taken_at_ms: Some(context.observed_at_ms),
+            released_at_ms: None,
+            limit_kind: None,
+            limit_source: None,
+            reset_kind: None,
+            reset_at_ms: None,
+        };
+        stage_binding_put(writes, None, &binding)?;
     }
-    diesel::insert_into(model_pool_capacity_samples::table)
-        .values((
-            model_pool_capacity_samples::observed_at_ms.eq(context.observed_at_ms),
-            model_pool_capacity_samples::eligible_slots.eq(plan.eligible_slots),
-            model_pool_capacity_samples::cooling_slots.eq(plan.cooling_slots),
-        ))
-        .execute(connection)
-        .map_err(pool_backend_error)?;
-    delete_expired_capacity_samples(connection, context.max_capacity_samples)?;
-    Ok(())
+    stage_capacity_sample(
+        snapshot,
+        writes,
+        &StoredModelPoolCapacitySample {
+            observed_at_ms: context.observed_at_ms,
+            eligible_slots: plan.eligible_slots,
+            cooling_slots: plan.cooling_slots,
+        },
+        context.max_capacity_samples,
+    )
+}
+
+fn registry_allows(
+    registry: Option<&Record<Vec<u8>>>,
+    new_accounts: &[AccountId],
+    lease_counts: &HashMap<AccountId, usize>,
+) -> Result<bool> {
+    if new_accounts.is_empty() {
+        return Ok(true);
+    }
+    let Some(record) = registry else {
+        return Ok(false);
+    };
+    let registry = account_registry::decode(&record.value)?;
+    Ok(new_accounts.iter().all(|account| {
+        registry.accounts().iter().any(|profile| {
+            &profile.id == account
+                && profile.enabled
+                && lease_counts
+                    .get(&profile.id)
+                    .is_some_and(|count| *count <= profile.concurrency_cap)
+        })
+    }))
 }
 
 impl SqlStore {
@@ -517,6 +553,8 @@ impl SqlStore {
             ModelLane::LocalInference => "local_inference",
         };
         let generation = i64::try_from(generation).map_err(|_| persistence())?;
+        let run_id = run_id.to_hex();
+        let durable = self.durable_handle();
         self.write_blocking(
             payload_bytes_of(&(
                 &account_id,
@@ -527,41 +565,28 @@ impl SqlStore {
                 &vendor,
                 &version,
             ))?,
-            move |connection| {
-                let changed = diesel::update(
-                    model_pool_bindings::table
-                        .filter(model_pool_bindings::run_id.eq(run_id.to_hex()))
-                        .filter(model_pool_bindings::generation.eq(generation))
-                        .filter(model_pool_bindings::account_id.eq(account_id.as_str()))
-                        .filter(model_pool_bindings::lane.is_null()),
-                )
-                .set((
-                    model_pool_bindings::lane.eq(lane),
-                    model_pool_bindings::vendor.eq(&vendor),
-                    model_pool_bindings::model.eq(&model),
-                    model_pool_bindings::version.eq(&version),
-                ))
-                .execute(connection)
-                .map_err(pool_backend_error)?;
-                if changed == 0 {
-                    let existing: LaneRow = model_pool_bindings::table
-                        .filter(model_pool_bindings::run_id.eq(run_id.to_hex()))
-                        .filter(model_pool_bindings::generation.eq(generation))
-                        .filter(model_pool_bindings::account_id.eq(account_id.as_str()))
-                        .select(LaneRow::as_select())
-                        .first(connection)
-                        .map_err(pool_backend_error)?;
-                    if existing.lane.as_deref() != Some(lane)
-                        || existing.vendor.as_deref() != Some(vendor.as_str())
-                        || existing.model.as_deref() != Some(model.as_str())
-                        || existing.version.as_deref() != Some(version.as_str())
-                    {
-                        return Err(persistence());
+            move |_| {
+                durable.commit_optimistic(|snapshot| {
+                    let record = snapshot
+                        .get(&MODEL_POOL_BINDINGS, &binding_key(&run_id, generation))?
+                        .filter(|record| record.value.account_id == account_id.as_str())
+                        .ok_or_else(persistence)?;
+                    if record.value.lane.is_some() {
+                        let same = record.value.lane.as_deref() == Some(lane)
+                            && record.value.vendor.as_deref() == Some(vendor.as_str())
+                            && record.value.model.as_deref() == Some(model.as_str())
+                            && record.value.version.as_deref() == Some(version.as_str());
+                        return if same { Ok((WriteSet::new(), ())) } else { Err(persistence()) };
                     }
-                } else if changed != 1 {
-                    return Err(persistence());
-                }
-                Ok(())
+                    let mut annotated = record.value.clone();
+                    annotated.lane = Some(lane.to_owned());
+                    annotated.vendor = Some(vendor.clone());
+                    annotated.model = Some(model.clone());
+                    annotated.version = Some(version.clone());
+                    let mut writes = WriteSet::new();
+                    stage_binding_put(&mut writes, Some(&record), &annotated)?;
+                    Ok((writes, ()))
+                })
             },
         )
     }
@@ -571,8 +596,9 @@ impl SqlStore {
     }
 
     pub fn load_configured_account_registry_revision(&self) -> Result<(AccountRegistry, String)> {
-        self.read_blocking(|connection| match registry_rows(connection)?.into_iter().next() {
-            Some(row) => Ok((account_registry::decode(&row.payload)?, revision(&row.payload))),
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| match registry_record(&durable.snapshot()?)? {
+            Some(record) => Ok((account_registry::decode(&record.value)?, revision(&record.value))),
             None => Ok((AccountRegistry::empty(), revision(&[]))),
         })
     }
@@ -582,86 +608,46 @@ impl SqlStore {
         expected_revision: String,
         mutation: AccountRegistryMutation,
     ) -> Result<(AccountRegistry, String)> {
-        self.write_blocking(
-            payload_bytes_of(&(&expected_revision, &mutation))?,
-            move |connection| {
-                write_transaction(
-                    connection,
-                    REGISTRY_MUTATION_OPERATION,
-                    DURABLE_ACCOUNT_REGISTRY_TABLE,
-                    |connection| {
-                        let row = registry_rows(connection)?.into_iter().next();
-                        let current_revision = match &row {
-                            Some(row) => revision(&row.payload),
-                            None => revision(&[]),
-                        };
-                        if current_revision != expected_revision {
-                            return Err(refusal(Rejection::RevisionConflict));
-                        }
-                        if let AccountRegistryMutation::Remove(account) = &mutation {
-                            ensure_account_idle(connection, account)?;
-                        }
-                        let registry = match &row {
-                            Some(row) => account_registry::decode(&row.payload)?,
-                            None => AccountRegistry::empty(),
-                        };
-                        let next = mutate_registry(registry, mutation)?;
-                        let mut payload = vec![REGISTRY_ENCODING_VERSION];
-                        payload.extend(
-                            serde_json::to_vec(&next)
-                                .map_err(|_| refusal(Rejection::EncodingUnavailable))?,
-                        );
-                        let changed = match row {
-                            Some(row) => diesel::update(
-                                durable_account_registry::table
-                                    .filter(durable_account_registry::record_key.eq(REGISTRY_KEY))
-                                    .filter(durable_account_registry::payload.eq(&row.payload)),
-                            )
-                            .set(durable_account_registry::payload.eq(&payload))
-                            .execute(connection),
-                            None => diesel::insert_into(durable_account_registry::table)
-                                .values((
-                                    durable_account_registry::record_key.eq(REGISTRY_KEY),
-                                    durable_account_registry::payload.eq(&payload),
-                                ))
-                                .on_conflict(durable_account_registry::record_key)
-                                .do_nothing()
-                                .execute(connection),
-                        }
-                        .map_err(pool_backend_error)?;
-                        if changed != 1 {
-                            return Err(refusal(Rejection::RevisionConflict));
-                        }
-                        if next.accounts().is_empty() {
-                            diesel::delete(
-                                model_account_pool_state::table
-                                    .filter(model_account_pool_state::record_key.eq(RECORD_KEY)),
-                            )
-                            .execute(connection)
-                            .map_err(pool_backend_error)?;
-                        }
-                        Ok((next, revision(&payload)))
-                    },
-                )
-            },
-        )
+        let durable = self.durable_handle();
+        self.write_blocking(payload_bytes_of(&(&expected_revision, &mutation))?, move |_| {
+            durable.commit_optimistic(|snapshot| {
+                let row = registry_record(snapshot)?;
+                let current_revision = match &row {
+                    Some(record) => revision(&record.value),
+                    None => revision(&[]),
+                };
+                if current_revision != expected_revision {
+                    return Err(refusal(Rejection::RevisionConflict));
+                }
+                if let AccountRegistryMutation::Remove(account) = &mutation {
+                    ensure_account_idle(snapshot, account)?;
+                }
+                let registry = match &row {
+                    Some(record) => account_registry::decode(&record.value)?,
+                    None => AccountRegistry::empty(),
+                };
+                let next = mutate_registry(registry, mutation.clone())?;
+                let mut payload = vec![REGISTRY_ENCODING_VERSION];
+                payload.extend(
+                    serde_json::to_vec(&next)
+                        .map_err(|_| refusal(Rejection::EncodingUnavailable))?,
+                );
+                let version = row.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+                let mut writes = WriteSet::new();
+                writes.put_if(&DURABLE_ACCOUNT_REGISTRY, &singleton_key(), version, &payload)?;
+                if next.accounts().is_empty() {
+                    writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+                }
+                let next_revision = revision(&payload);
+                Ok((writes, (next, next_revision)))
+            })
+        })
     }
 
     pub fn load_model_account_pool_state(&self) -> Result<Option<String>> {
-        self.read_blocking(|connection| {
-            let rows: Vec<PoolStateRow> = model_account_pool_state::table
-                .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
-                .select(PoolStateRow::as_select())
-                .load(connection)
-                .map_err(pool_backend_error)?;
-            if rows.len() > 1 {
-                return Err(persistence());
-            }
-            let state = rows.into_iter().next().map(|row| row.state_json);
-            if state.as_ref().is_some_and(|value| value.len() > MAX_STATE_BYTES) {
-                return Err(persistence());
-            }
-            Ok(state)
+        let durable = self.durable_handle();
+        self.read_blocking(move |_| {
+            Ok(load_pool_state(&durable.snapshot()?)?.map(|record| record.value.state_json))
         })
     }
 
@@ -735,6 +721,7 @@ impl SqlStore {
             .as_ref()
             .map(|context| prepare_pool_transition(prior.as_ref(), &proposed, context))
             .transpose()?;
+        let durable = self.durable_handle();
         self.write_blocking(
             payload_bytes_of(&(
                 &expected,
@@ -743,102 +730,62 @@ impl SqlStore {
                 &registry_revision,
                 &state_json,
             ))?,
-            move |connection| {
-                if let Some(context) = &context {
-                    trim_expired_capacity_samples(connection, context.max_capacity_samples)?;
-                }
-                for _ in 0..REGISTRY_RECHECK_LIMIT {
-                    let registry_row = registry_rows(connection)?.into_iter().next();
-                    let registry_payload = registry_row.as_ref().map(|row| row.payload.as_slice());
-                    let current_revision = match registry_payload {
-                        Some(payload) => revision(payload),
+            move |_| {
+                durable.commit_optimistic(|snapshot| {
+                    let registry = registry_record(snapshot)?;
+                    let current_revision = match &registry {
+                        Some(record) => revision(&record.value),
                         None => revision(&[]),
                     };
-                    let eligible = if !new_accounts.is_empty() {
-                        match registry_row.as_ref() {
-                            Some(row) => {
-                                let registry = account_registry::decode(&row.payload)?;
-                                !new_accounts.iter().any(|account| {
-                                    !registry.accounts().iter().any(|profile| {
-                                        &profile.id == account
-                                            && profile.enabled
-                                            && lease_counts.get(&profile.id).is_some_and(|count| {
-                                                *count <= profile.concurrency_cap
-                                            })
-                                    })
-                                })
-                            }
-                            None => false,
-                        }
-                    } else {
-                        true
-                    };
-                    let outcome = write_transaction(
-                        connection,
-                        "model_account_pool_compare",
-                        MODEL_ACCOUNT_POOL_TABLE,
-                        |connection| {
-                            let current_row = registry_rows(connection)?.into_iter().next();
-                            if current_row.as_ref().map(|row| row.payload.as_slice())
-                                != registry_payload
-                            {
-                                return Ok(PoolCompareOutcome::RegistryChanged);
-                            }
-                            if registry_revision.as_ref().is_some_and(|expected_revision| {
-                                expected_revision != &current_revision
-                            }) {
-                                return Ok(PoolCompareOutcome::Compared(None));
-                            }
-                            if !eligible {
-                                return Err(Error::AgentRun {
-                                    reason: AgentRunError::PoolNoAccounts,
-                                });
-                            }
-                            let changed = match expected.as_ref() {
-                                Some(previous) => diesel::update(
-                                    model_account_pool_state::table
-                                        .filter(model_account_pool_state::record_key.eq(RECORD_KEY))
-                                        .filter(model_account_pool_state::state_json.eq(previous)),
-                                )
-                                .set(model_account_pool_state::state_json.eq(&state_json))
-                                .execute(connection),
-                                None => diesel::insert_into(model_account_pool_state::table)
-                                    .values((
-                                        model_account_pool_state::record_key.eq(RECORD_KEY),
-                                        model_account_pool_state::state_json.eq(&state_json),
-                                    ))
-                                    .on_conflict(model_account_pool_state::record_key)
-                                    .do_nothing()
-                                    .execute(connection),
-                            }
-                            .map_err(pool_backend_error)?;
-                            if changed == 1
-                                && let (Some(context), Some(plan)) = (&context, &transition)
-                            {
-                                let configured_limit = configured_capacity_sample_limit(
-                                    connection,
-                                    context.max_capacity_samples,
-                                )?;
-                                let configured = PoolTransitionContext {
-                                    observed_at_ms: context.observed_at_ms,
-                                    model: context.model.clone(),
-                                    signal: context.signal.clone(),
-                                    max_capacity_samples: configured_limit,
-                                };
-                                record_pool_transition(connection, plan, &configured)?;
-                            }
-                            Ok(PoolCompareOutcome::Compared(Some(changed == 1)))
-                        },
-                    )?;
-                    if let PoolCompareOutcome::Compared(result) = outcome {
-                        return Ok(result);
+                    if registry_revision
+                        .as_ref()
+                        .is_some_and(|expected_revision| expected_revision != &current_revision)
+                    {
+                        return Ok((WriteSet::new(), None));
                     }
-                }
-                Err(sql_failure(
-                    MODEL_ACCOUNT_POOL_OPERATION,
-                    MODEL_ACCOUNT_POOL_TABLE,
-                    REGISTRY_CHANGED_DURING_COMPARE.to_owned(),
-                ))
+                    if !registry_allows(registry.as_ref(), &new_accounts, &lease_counts)? {
+                        return Err(Error::AgentRun { reason: AgentRunError::PoolNoAccounts });
+                    }
+                    let current = load_pool_state(snapshot)?;
+                    let matches = match (&expected, &current) {
+                        (Some(previous), Some(record)) => &record.value.state_json == previous,
+                        (None, None) => true,
+                        (Some(_), None) | (None, Some(_)) => false,
+                    };
+                    if !matches {
+                        return Ok((WriteSet::new(), Some(false)));
+                    }
+                    let mut writes = WriteSet::new();
+                    let version =
+                        current.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
+                    writes.put_if(
+                        &MODEL_ACCOUNT_POOL_STATE,
+                        &singleton_key(),
+                        version,
+                        &StoredPoolState { state_json: state_json.clone() },
+                    )?;
+                    if let Some(record) = &registry {
+                        writes.put_if(
+                            &DURABLE_ACCOUNT_REGISTRY,
+                            &singleton_key(),
+                            record.version,
+                            &record.value,
+                        )?;
+                    }
+                    if let (Some(context), Some(plan)) = (&context, &transition) {
+                        let configured = PoolTransitionContext {
+                            observed_at_ms: context.observed_at_ms,
+                            model: context.model.clone(),
+                            signal: context.signal.clone(),
+                            max_capacity_samples: configured_capacity_sample_limit(
+                                snapshot,
+                                context.max_capacity_samples,
+                            )?,
+                        };
+                        record_pool_transition(snapshot, &mut writes, plan, &configured)?;
+                    }
+                    Ok((writes, Some(true)))
+                })
             },
         )
     }

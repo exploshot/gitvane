@@ -1,8 +1,5 @@
 use std::collections::HashMap;
 
-use diesel::dsl::{case_when, count, count_star, max, min};
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use serde::Deserialize;
 use shared_errors::{AgentRunError, Error, Result};
 use shared_types::account_registry::AccountId;
@@ -15,19 +12,16 @@ use shared_types::model_pool_history::{
     ModelPoolObservability,
 };
 
-use crate::sql::error::map_backend_error;
-use crate::sql::schema::{
-    agent_run_steps, agent_runs, model_account_pool_state, model_pool_bindings,
-    model_pool_capacity_samples,
+use crate::agent_records::{StoredAgentRunStep, StoredModelPoolBinding};
+use crate::engine::{
+    AGENT_RUN_STEPS, AGENT_RUN_STEPS_BY_RUN, AGENT_RUNS, MODEL_ACCOUNT_POOL_STATE,
+    MODEL_POOL_BINDINGS, MODEL_POOL_BINDINGS_BY_ACCOUNT, RecordKey, Snapshot,
 };
-use crate::sql::tables::{
-    AGENT_RUN_STEPS_TABLE, AGENT_RUNS_TABLE, MODEL_POOL_BINDINGS_TABLE,
-    MODEL_POOL_CAPACITY_SAMPLES_TABLE,
-};
-use crate::sql::worker::{SqlStore, payload_bytes_of};
+use crate::sql::model_account_pool::{binding_key, capacity_samples, run_bindings, singleton_key};
+use crate::sql::worker::SqlStore;
 
 pub const MODEL_POOL_WINDOW_MS: i64 = 60 * 60 * 1_000;
-pub const MODEL_POOL_READ_LIMIT: i64 = 256;
+pub const MODEL_POOL_READ_LIMIT: usize = 256;
 const RUNNING_STATE: &str = "running";
 const RUNNER_START_KIND: &str = "runnerStart";
 const RATE_LIMIT_KIND: &str = "rate";
@@ -35,9 +29,6 @@ const SPEND_CAP_LIMIT_KIND: &str = "spend_cap";
 const QUOTA_LIMIT_KIND: &str = "quota";
 const UNKNOWN_LIMIT_KIND: &str = "unknown";
 const NEXT_ATTEMPT_INCREMENT: i64 = 1;
-const OBSERVABILITY_OPERATION: &str = "model_pool_observability";
-
-type WindowAggregateRow = (String, i64, i64, i64, i64, i64, Option<i64>);
 
 #[derive(Deserialize)]
 struct PoolView {
@@ -54,24 +45,6 @@ struct PoolAccountIdView {
     id: AccountId,
 }
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = model_pool_bindings)]
-struct BindingRow {
-    run_id: String,
-    generation: i64,
-    account_id: String,
-    model: Option<String>,
-    lane: Option<String>,
-    vendor: Option<String>,
-    version: Option<String>,
-    taken_at_ms: Option<i64>,
-    released_at_ms: Option<i64>,
-    limit_kind: Option<String>,
-    limit_source: Option<String>,
-    reset_kind: Option<String>,
-    reset_at_ms: Option<i64>,
-}
-
 #[derive(Clone, Copy, Default)]
 struct WindowRow {
     lease_count: i64,
@@ -82,36 +55,13 @@ struct WindowRow {
     observed_reset_at_ms: Option<i64>,
 }
 
-#[derive(Queryable, Selectable)]
-#[diesel(table_name = model_pool_capacity_samples)]
-struct CapacityRow {
-    observed_at_ms: i64,
-    eligible_slots: i64,
-    cooling_slots: i64,
-}
-
-#[derive(Debug, Queryable, Selectable)]
-#[diesel(table_name = agent_run_steps)]
-pub(super) struct StepRow {
-    revision: i64,
-    run_state: String,
-    kind: String,
-    attempt: i64,
-    started_at_ms: i64,
-}
+pub(crate) type StepRow = StoredAgentRunStep;
 
 fn unavailable() -> Error {
     Error::AgentRun { reason: AgentRunError::Persistence }
 }
 
-fn pool_backend_error(table: &'static str, error: diesel::result::Error) -> Error {
-    match map_backend_error(OBSERVABILITY_OPERATION, table, error) {
-        busy @ Error::StoreBusy { .. } => busy,
-        _ => unavailable(),
-    }
-}
-
-fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
+fn binding(row: StoredModelPoolBinding) -> Result<ModelPoolBinding> {
     let lane = row
         .lane
         .map(|lane| match lane.as_str() {
@@ -160,49 +110,51 @@ fn binding(row: BindingRow) -> Result<ModelPoolBinding> {
     })
 }
 
-pub(super) fn outcome_steps(
-    connection: &mut diesel::SqliteConnection,
+fn run_steps(snapshot: &Snapshot, run_id: &str) -> Result<Vec<StepRow>> {
+    let mut steps = Vec::new();
+    for (_, record) in
+        snapshot.scan_prefix(&AGENT_RUN_STEPS_BY_RUN, &RecordKey::new().text(run_id))?
+    {
+        let key = RecordKey::new().u64(record.value);
+        steps.push(snapshot.get(&AGENT_RUN_STEPS, &key)?.ok_or_else(unavailable)?.value);
+    }
+    steps.sort_by_key(|step| step.revision);
+    Ok(steps)
+}
+
+fn outcome_steps(
+    snapshot: &Snapshot,
     after_revision: i64,
-    run_id: AgentRunId,
+    run_id: &str,
     earliest_taken_at_ms: i64,
     earliest_released_at_ms: i64,
     latest_released_at_ms: i64,
 ) -> Result<Vec<StepRow>> {
-    let run_id = run_id.to_hex();
-    let (first_transition, last_revision): (Option<i64>, Option<i64>) = agent_run_steps::table
-        .filter(agent_run_steps::run_id.eq(&run_id))
-        .select((
-            min(case_when::<_, _, BigInt>(
-                agent_run_steps::run_state
-                    .ne(RUNNING_STATE)
-                    .and(agent_run_steps::started_at_ms.ge(latest_released_at_ms)),
-                agent_run_steps::revision,
-            )),
-            max(agent_run_steps::revision),
-        ))
-        .first(connection)
-        .map_err(|error| pool_backend_error(AGENT_RUN_STEPS_TABLE, error))?;
+    let steps = run_steps(snapshot, run_id)?;
+    let first_transition = steps
+        .iter()
+        .filter(|step| {
+            step.run_state != RUNNING_STATE && step.started_at_ms >= latest_released_at_ms
+        })
+        .map(|step| step.revision)
+        .min();
+    let last_revision = steps.iter().map(|step| step.revision).max();
     let Some(cutoff) = first_transition.or(last_revision) else {
         return Ok(Vec::new());
     };
-    agent_run_steps::table
-        .filter(agent_run_steps::run_id.eq(run_id))
-        .filter(agent_run_steps::revision.gt(after_revision))
-        .filter(
-            agent_run_steps::run_state
-                .eq(RUNNING_STATE)
-                .and(agent_run_steps::kind.eq(RUNNER_START_KIND))
-                .and(agent_run_steps::started_at_ms.ge(earliest_taken_at_ms))
-                .and(agent_run_steps::started_at_ms.le(latest_released_at_ms))
-                .or(agent_run_steps::run_state
-                    .ne(RUNNING_STATE)
-                    .and(agent_run_steps::started_at_ms.ge(earliest_released_at_ms))
-                    .and(agent_run_steps::revision.le(cutoff))),
-        )
-        .order(agent_run_steps::revision.asc())
-        .select(StepRow::as_select())
-        .load(connection)
-        .map_err(|error| pool_backend_error(AGENT_RUN_STEPS_TABLE, error))
+    Ok(steps
+        .into_iter()
+        .filter(|step| step.revision > after_revision)
+        .filter(|step| {
+            step.run_state == RUNNING_STATE
+                && step.kind == RUNNER_START_KIND
+                && step.started_at_ms >= earliest_taken_at_ms
+                && step.started_at_ms <= latest_released_at_ms
+                || step.run_state != RUNNING_STATE
+                    && step.started_at_ms >= earliest_released_at_ms
+                    && step.revision <= cutoff
+        })
+        .collect())
 }
 
 fn limit_outcome(
@@ -243,203 +195,160 @@ fn limit_outcome(
     })
 }
 
+fn window_start_from(now_ms: i64) -> Result<i64> {
+    now_ms.checked_sub(MODEL_POOL_WINDOW_MS).ok_or_else(unavailable)
+}
+
+fn account_windows(
+    snapshot: &Snapshot,
+    account_ids: &[AccountId],
+    window_start_ms: i64,
+) -> Result<HashMap<String, WindowRow>> {
+    let mut windows = HashMap::new();
+    for id in account_ids {
+        let prefix = RecordKey::new().text(id.as_str());
+        let from = RecordKey::new().text(id.as_str()).i64(window_start_ms);
+        let mut window = WindowRow::default();
+        let mut present = false;
+        for (_, entry) in snapshot.scan_prefix_from(
+            &MODEL_POOL_BINDINGS_BY_ACCOUNT,
+            &prefix,
+            &from,
+            usize::MAX,
+        )? {
+            let (run_id, generation) = entry.value;
+            let stored = snapshot
+                .get(&MODEL_POOL_BINDINGS, &binding_key(&run_id, generation))?
+                .ok_or_else(unavailable)?
+                .value;
+            present = true;
+            window.lease_count = window.lease_count.checked_add(1).ok_or_else(unavailable)?;
+            let counter = match stored.limit_kind.as_deref() {
+                Some(RATE_LIMIT_KIND) => Some(&mut window.rate_failures),
+                Some(SPEND_CAP_LIMIT_KIND) => Some(&mut window.spend_cap_failures),
+                Some(QUOTA_LIMIT_KIND) => Some(&mut window.quota_failures),
+                Some(UNKNOWN_LIMIT_KIND) => Some(&mut window.unknown_failures),
+                _ => None,
+            };
+            if let Some(counter) = counter {
+                *counter = counter.checked_add(1).ok_or_else(unavailable)?;
+            }
+            window.observed_reset_at_ms = window.observed_reset_at_ms.max(stored.reset_at_ms);
+        }
+        if present {
+            windows.insert(id.as_str().to_owned(), window);
+        }
+    }
+    Ok(windows)
+}
+
+fn read_observability(
+    snapshot: &Snapshot,
+    run_id: AgentRunId,
+    window_start_ms: i64,
+) -> Result<ModelPoolObservability> {
+    let run_key = run_id.to_hex();
+    if snapshot.get(&AGENT_RUNS, &RecordKey::new().text(&run_key))?.is_none() {
+        return Ok(ModelPoolObservability::Unavailable);
+    }
+    let state = snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+    let mut bindings = Vec::new();
+    let mut last_runner_revision = 0_i64;
+    for stored in run_bindings(snapshot, &run_key)? {
+        let mut page = vec![binding(stored.value)?];
+        let timed = page.iter().find_map(|binding| {
+            binding
+                .limit_signal
+                .as_ref()
+                .and_then(|_| binding.taken_at_ms.zip(binding.released_at_ms))
+        });
+        if let Some((taken_at_ms, released_at_ms)) = timed {
+            let steps = outcome_steps(
+                snapshot,
+                last_runner_revision,
+                &run_key,
+                taken_at_ms,
+                released_at_ms,
+                released_at_ms,
+            )?;
+            for binding in &mut page {
+                let runner = steps.iter().find(|step| {
+                    step.revision > last_runner_revision
+                        && step.run_state == RUNNING_STATE
+                        && step.kind == RUNNER_START_KIND
+                        && step.started_at_ms >= taken_at_ms
+                        && step.started_at_ms <= released_at_ms
+                });
+                if let Some(runner) = runner {
+                    last_runner_revision = runner.revision;
+                }
+                binding.limit_outcome = limit_outcome(binding, runner, &steps)?;
+            }
+        }
+        bindings.extend(page);
+    }
+    let state = state
+        .map(|record| {
+            serde_json::from_str::<PoolView>(&record.value.state_json).map_err(|_| unavailable())
+        })
+        .transpose()?;
+    if state.is_none() && bindings.is_empty() {
+        return Ok(ModelPoolObservability::Unavailable);
+    }
+    let mut account_ids: Vec<AccountId> = state
+        .into_iter()
+        .flat_map(|state| state.accounts.into_iter().map(|entry| entry.account.id))
+        .collect();
+    for binding in &bindings {
+        if !account_ids.contains(&binding.account_id) {
+            account_ids.push(binding.account_id.clone());
+        }
+    }
+    let windows = account_windows(snapshot, &account_ids, window_start_ms)?;
+    let mut accounts = Vec::with_capacity(account_ids.len());
+    for id in account_ids {
+        let window = match windows.get(id.as_str()) {
+            Some(window) => *window,
+            None => WindowRow::default(),
+        };
+        accounts.push(ModelAccountWindow {
+            account_id: id,
+            window_start_ms,
+            lease_count: u32::try_from(window.lease_count).map_err(|_| unavailable())?,
+            rate_failures: u32::try_from(window.rate_failures).map_err(|_| unavailable())?,
+            spend_cap_failures: u32::try_from(window.spend_cap_failures)
+                .map_err(|_| unavailable())?,
+            quota_failures: u32::try_from(window.quota_failures).map_err(|_| unavailable())?,
+            unknown_failures: u32::try_from(window.unknown_failures).map_err(|_| unavailable())?,
+            observed_reset_at_ms: window.observed_reset_at_ms,
+        });
+    }
+    let mut samples = capacity_samples(snapshot)?;
+    samples.reverse();
+    samples.truncate(MODEL_POOL_READ_LIMIT);
+    let capacity = samples
+        .into_iter()
+        .map(|(_, record)| {
+            Ok(ModelPoolCapacitySample {
+                observed_at_ms: record.value.observed_at_ms,
+                eligible_slots: u32::try_from(record.value.eligible_slots)
+                    .map_err(|_| unavailable())?,
+                cooling_slots: u32::try_from(record.value.cooling_slots)
+                    .map_err(|_| unavailable())?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ModelPoolObservability::Available { bindings, accounts, capacity })
+}
+
 impl SqlStore {
     pub async fn get_model_pool_observability(
         &self,
         run_id: AgentRunId,
         now_ms: i64,
     ) -> Result<ModelPoolObservability> {
-        let window_start_ms = now_ms.checked_sub(MODEL_POOL_WINDOW_MS).ok_or_else(unavailable)?;
-        self.write(payload_bytes_of(&(&run_id, &window_start_ms))?, move |connection| {
-            let state: Option<Option<String>> = agent_runs::table
-                .filter(agent_runs::run_id.eq(run_id.to_hex()))
-                .left_join(
-                    model_account_pool_state::table.on(model_account_pool_state::record_key
-                        .eq(crate::sql::model_account_pool::RECORD_KEY)),
-                )
-                .select(model_account_pool_state::state_json.nullable())
-                .first(connection)
-                .optional()
-                .map_err(|error| pool_backend_error(AGENT_RUNS_TABLE, error))?;
-            let Some(state) = state else {
-                return Ok(ModelPoolObservability::Unavailable);
-            };
-            let mut bindings = Vec::new();
-            let mut last_generation = 0_i64;
-            let mut last_runner_revision = 0_i64;
-            loop {
-                let rows: Vec<BindingRow> = model_pool_bindings::table
-                    .filter(model_pool_bindings::run_id.eq(run_id.to_hex()))
-                    .filter(model_pool_bindings::generation.gt(last_generation))
-                    .order(model_pool_bindings::generation.asc())
-                    .limit(MODEL_POOL_READ_LIMIT)
-                    .select(BindingRow::as_select())
-                    .load(connection)
-                    .map_err(|error| pool_backend_error(MODEL_POOL_BINDINGS_TABLE, error))?;
-                let count = rows.len();
-                let mut page = rows.into_iter().map(binding).collect::<Result<Vec<_>>>()?;
-                let timed_limits: Vec<(i64, i64)> = page
-                    .iter()
-                    .filter_map(|binding| {
-                        binding
-                            .limit_signal
-                            .as_ref()
-                            .and_then(|_| binding.taken_at_ms.zip(binding.released_at_ms))
-                    })
-                    .collect();
-                if let Some(&(first_taken_at_ms, first_released_at_ms)) = timed_limits.first() {
-                    let (earliest_taken_at_ms, earliest_released_at_ms, latest_released_at_ms) =
-                        timed_limits.iter().copied().fold(
-                            (first_taken_at_ms, first_released_at_ms, first_released_at_ms),
-                            |(earliest_taken, earliest_released, latest_released),
-                             (taken, released)| {
-                                (
-                                    earliest_taken.min(taken),
-                                    earliest_released.min(released),
-                                    latest_released.max(released),
-                                )
-                            },
-                        );
-                    let steps = outcome_steps(
-                        connection,
-                        last_runner_revision,
-                        run_id,
-                        earliest_taken_at_ms,
-                        earliest_released_at_ms,
-                        latest_released_at_ms,
-                    )?;
-                    for binding in &mut page {
-                        if binding.limit_signal.is_none() {
-                            continue;
-                        }
-                        let Some(taken_at_ms) = binding.taken_at_ms else {
-                            continue;
-                        };
-                        let Some(released_at_ms) = binding.released_at_ms else {
-                            continue;
-                        };
-                        let runner = steps.iter().find(|step| {
-                            step.revision > last_runner_revision
-                                && step.run_state == RUNNING_STATE
-                                && step.kind == RUNNER_START_KIND
-                                && step.started_at_ms >= taken_at_ms
-                                && step.started_at_ms <= released_at_ms
-                        });
-                        if let Some(runner) = runner {
-                            last_runner_revision = runner.revision;
-                        }
-                        binding.limit_outcome = limit_outcome(binding, runner, &steps)?;
-                    }
-                }
-                if let Some(last) = page.last() {
-                    last_generation = i64::try_from(last.generation).map_err(|_| unavailable())?;
-                }
-                bindings.extend(page);
-                if count < MODEL_POOL_READ_LIMIT as usize {
-                    break;
-                }
-            }
-            let state = state
-                .map(|json| serde_json::from_str::<PoolView>(&json).map_err(|_| unavailable()))
-                .transpose()?;
-            if state.is_none() && bindings.is_empty() {
-                return Ok(ModelPoolObservability::Unavailable);
-            }
-            let mut account_ids: Vec<AccountId> = state
-                .into_iter()
-                .flat_map(|state| state.accounts.into_iter().map(|entry| entry.account.id))
-                .collect();
-            for binding in &bindings {
-                if !account_ids.contains(&binding.account_id) {
-                    account_ids.push(binding.account_id.clone());
-                }
-            }
-            let mut accounts = Vec::with_capacity(account_ids.len());
-            let account_keys: Vec<String> =
-                account_ids.iter().map(|id| id.as_str().to_owned()).collect();
-            let mut windows = HashMap::new();
-            for account_chunk in account_keys.chunks(MODEL_POOL_READ_LIMIT as usize) {
-                let window_rows: Vec<WindowAggregateRow> = model_pool_bindings::table
-                    .filter(model_pool_bindings::account_id.eq_any(account_chunk))
-                    .filter(model_pool_bindings::taken_at_ms.ge(window_start_ms))
-                    .group_by(model_pool_bindings::account_id)
-                    .select((
-                        model_pool_bindings::account_id,
-                        count_star(),
-                        count(case_when::<_, _, BigInt>(
-                            model_pool_bindings::limit_kind.eq(RATE_LIMIT_KIND),
-                            1_i64,
-                        )),
-                        count(case_when::<_, _, BigInt>(
-                            model_pool_bindings::limit_kind.eq(SPEND_CAP_LIMIT_KIND),
-                            1_i64,
-                        )),
-                        count(case_when::<_, _, BigInt>(
-                            model_pool_bindings::limit_kind.eq(QUOTA_LIMIT_KIND),
-                            1_i64,
-                        )),
-                        count(case_when::<_, _, BigInt>(
-                            model_pool_bindings::limit_kind.eq(UNKNOWN_LIMIT_KIND),
-                            1_i64,
-                        )),
-                        max(model_pool_bindings::reset_at_ms),
-                    ))
-                    .load(connection)
-                    .map_err(|error| pool_backend_error(MODEL_POOL_BINDINGS_TABLE, error))?;
-                for (id, lease_count, rate, spend_cap, quota, unknown, reset) in window_rows {
-                    windows.insert(
-                        id,
-                        WindowRow {
-                            lease_count,
-                            rate_failures: rate,
-                            spend_cap_failures: spend_cap,
-                            quota_failures: quota,
-                            unknown_failures: unknown,
-                            observed_reset_at_ms: reset,
-                        },
-                    );
-                }
-            }
-            for id in account_ids {
-                let window = match windows.get(id.as_str()) {
-                    Some(window) => *window,
-                    None => WindowRow::default(),
-                };
-                accounts.push(ModelAccountWindow {
-                    account_id: id,
-                    window_start_ms,
-                    lease_count: u32::try_from(window.lease_count).map_err(|_| unavailable())?,
-                    rate_failures: u32::try_from(window.rate_failures)
-                        .map_err(|_| unavailable())?,
-                    spend_cap_failures: u32::try_from(window.spend_cap_failures)
-                        .map_err(|_| unavailable())?,
-                    quota_failures: u32::try_from(window.quota_failures)
-                        .map_err(|_| unavailable())?,
-                    unknown_failures: u32::try_from(window.unknown_failures)
-                        .map_err(|_| unavailable())?,
-                    observed_reset_at_ms: window.observed_reset_at_ms,
-                });
-            }
-            let samples: Vec<CapacityRow> = model_pool_capacity_samples::table
-                .order(model_pool_capacity_samples::id.desc())
-                .limit(MODEL_POOL_READ_LIMIT)
-                .select(CapacityRow::as_select())
-                .load(connection)
-                .map_err(|error| pool_backend_error(MODEL_POOL_CAPACITY_SAMPLES_TABLE, error))?;
-            let capacity = samples
-                .into_iter()
-                .map(|row| {
-                    Ok(ModelPoolCapacitySample {
-                        observed_at_ms: row.observed_at_ms,
-                        eligible_slots: u32::try_from(row.eligible_slots)
-                            .map_err(|_| unavailable())?,
-                        cooling_slots: u32::try_from(row.cooling_slots)
-                            .map_err(|_| unavailable())?,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(ModelPoolObservability::Available { bindings, accounts, capacity })
-        })
-        .await
+        let window_start_ms = window_start_from(now_ms)?;
+        let durable = self.durable_handle();
+        self.read(move |_| read_observability(&durable.snapshot()?, run_id, window_start_ms)).await
     }
 }

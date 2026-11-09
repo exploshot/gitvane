@@ -41,8 +41,15 @@ pub(super) fn refuse_newer_format(path: &Path, target: u32) -> Result<(), Error>
     if !path.exists() {
         return Ok(());
     }
-    let database = Database::builder().open_read_only(path).map_err(open_error)?;
-    match stored_format(&database)? {
+    match Database::builder().open_read_only(path) {
+        Ok(database) => refuse_newer_stored(&database, target),
+        Err(DatabaseError::RepairAborted) => Ok(()),
+        Err(error) => Err(open_error(error)),
+    }
+}
+
+fn refuse_newer_stored(database: &impl ReadableDatabase, target: u32) -> Result<(), Error> {
+    match stored_format(database)? {
         Some(found) if found > target => {
             Err(Error::Migration { version_found: found, version_expected: target })
         }

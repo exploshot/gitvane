@@ -1825,6 +1825,9 @@ fn insert_bus_outbox_in(tx: &mut Tx<'_>, send: StoredBusSend) -> Result<StoredBu
         send.recipients.iter().map(|row| row.principal_id.as_str()).collect();
     let mut rows = Vec::with_capacity(distinct_recipients.len());
     for recipient_id in distinct_recipients {
+        if get_principal(snapshot, recipient_id)?.is_none() {
+            return Err(rejection(AgentBusRejection::UnknownPrincipal));
+        }
         let recipient = send
             .recipients
             .iter()

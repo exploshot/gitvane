@@ -6,7 +6,7 @@ use shared_errors::{Error, MicroVmRefusal, MicroVmStage, Result};
 use crate::SqlStore;
 use crate::engine::{LOCAL_TASK_LAUNCH_PROFILE, RecordKey};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LocalTaskLaunchOverride {
     pub program: PathBuf,

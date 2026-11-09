@@ -553,14 +553,12 @@ impl LeaseMutationAdmission {
         Ok(Box::new(CleanupMutationGuard { admission, reservation, lock, barrier }))
     }
 
-    fn refuse_live_run_leases(
-        &self,
-        admission: &Arc<RepositoryAdmission>,
-        root: &RepositoryLocalLeaseBackend,
+    fn run_worktree_candidates(
+        admission: &RepositoryAdmission,
         reservation: RepositoryReservation<'_>,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<PathBuf>, Error> {
         let run_directory = admission.common().join(git_engine::AGENT_WORKTREE_DIRECTORY);
-        let candidates = match reservation {
+        Ok(match reservation {
             RepositoryReservation::Shared | RepositoryReservation::Cleanup(_) => Vec::new(),
             RepositoryReservation::Targeted(path) => path
                 .strip_prefix(&run_directory)
@@ -573,35 +571,37 @@ impl LeaseMutationAdmission {
                 .into_iter()
                 .map(|run| run_directory.join(run))
                 .collect(),
-        };
-        if candidates.is_empty() {
-            return Ok(());
-        }
-        let barrier =
-            root.acquisition_barrier().map_err(|error| map_lease_error(admission, error))?;
-        let mut occupant = None;
-        for candidate in &candidates {
+        })
+    }
+
+    fn refuse_live_run_leases(
+        &self,
+        admission: &Arc<RepositoryAdmission>,
+        candidates: &[PathBuf],
+        barrier: &RepositoryLeaseAcquisitionBarrier,
+    ) -> Result<(), Error> {
+        for candidate in candidates {
             let backend = RepositoryLocalLeaseBackend::for_run_worktree(
                 Arc::clone(&self.scope),
                 Arc::clone(admission),
                 candidate,
             )?;
-            occupant = backend
-                .live_record_with_barrier(&barrier)
+            let occupant = backend
+                .live_record_with_barrier(barrier)
                 .map_err(|error| map_lease_error(admission, error))?;
-            if occupant.is_some() {
-                break;
+            if let Some(record) = occupant {
+                return Err(Error::WorktreeOccupiedByAgent {
+                    worktree_path: record.worktree_path().display().to_string(),
+                    owner: record.holder().owner().to_owned(),
+                    task_id: record.holder().task_id().to_owned(),
+                });
             }
         }
-        barrier.release().map_err(|error| map_lease_error(admission, error))?;
-        match occupant {
-            Some(record) => Err(Error::WorktreeOccupiedByAgent {
-                worktree_path: record.worktree_path().display().to_string(),
-                owner: record.holder().owner().to_owned(),
-                task_id: record.holder().task_id().to_owned(),
-            }),
-            None => Ok(()),
+        #[cfg(feature = "lease-test-support")]
+        if let Some(hook) = &self.hook {
+            hook.reached(crate::repository_leases::RepositoryLeaseTestPhase::AfterRunLeaseCheck);
         }
+        Ok(())
     }
 
     fn acquire_repository(
@@ -617,7 +617,6 @@ impl LeaseMutationAdmission {
             .map_err(|error| map_lease_error(&admission, error))?;
         let backend =
             RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
-        self.refuse_live_run_leases(&admission, &backend, reservation_mode)?;
         #[cfg(feature = "lease-test-support")]
         let backend = match &self.hook {
             Some(hook) => backend.with_test_hook(Arc::clone(hook)),
@@ -629,14 +628,28 @@ impl LeaseMutationAdmission {
             }
             None => handoff_environment()?,
         };
+        let candidates = Self::run_worktree_candidates(&admission, reservation_mode)?;
         let permit = match inherited {
-            Some((descriptor, fence, common)) => backend
-                .inherit(descriptor, fence, &common)
-                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,
+            Some((descriptor, fence, common)) => {
+                let barrier = backend
+                    .acquisition_barrier()
+                    .map_err(|error| map_lease_error(&admission, error))?;
+                self.refuse_live_run_leases(&admission, &candidates, &barrier)?;
+                backend
+                    .inherit(descriptor, fence, &common)
+                    .map_err(|_| Error::RepositoryLeaseHandoffRefused)?
+            }
             None => {
                 let started = Instant::now();
                 loop {
-                    match backend.try_acquire(lease_request(&admission)?) {
+                    let attempt = {
+                        let barrier = backend
+                            .acquisition_barrier()
+                            .map_err(|error| map_lease_error(&admission, error))?;
+                        self.refuse_live_run_leases(&admission, &candidates, &barrier)?;
+                        backend.try_acquire_with_barrier(lease_request(&admission)?, &barrier)
+                    };
+                    match attempt {
                         Ok(permit) => break permit,
                         Err(error)
                             if retry_runtime_lease(&error)

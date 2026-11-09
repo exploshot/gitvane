@@ -1229,7 +1229,7 @@ fn pull_request_tabs_are_disabled_and_clicking_them_keeps_the_selected_filter() 
     let enabled: Vec<ViewFilter> = mounted.dashboard.read_with(&*mounted.cx, |view, _| {
         view.model().tabs.iter().filter(|tab| tab.enabled).map(|tab| tab.filter).collect()
     });
-    assert_eq!(enabled, vec![ViewFilter::Repositories, ViewFilter::Attention]);
+    assert_eq!(enabled, vec![ViewFilter::Repositories]);
     for filter in [ViewFilter::AwaitingReview, ViewFilter::Authored] {
         mounted.click(summary_tab_selector(filter));
         let selected = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.filter().view);

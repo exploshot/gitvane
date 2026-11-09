@@ -585,9 +585,8 @@ impl LeaseService {
         self.core.now()?;
         let id = LeaseId::create()?;
         self.core.transact(&worktree.ledger, |ledger| {
-            if let Some(lease) = ledger.leases.iter().find(|lease| {
-                cleanup_path.is_none_or(|cleanup_path| lease.worktree == cleanup_path)
-            }) {
+            let target = cleanup_path.unwrap_or(&worktree.path);
+            if let Some(lease) = ledger.leases.iter().find(|lease| lease.worktree == target) {
                 return Err(occupied_by(lease));
             }
             ledger.holds.push(LedgerHold { id: id.0, holder: self.core.process });

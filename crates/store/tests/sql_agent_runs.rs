@@ -2165,14 +2165,6 @@ fn retention_reconciles_bus_and_settled_vm_references_within_terminal_bound() {
     );
 }
 
-fn settled_missing_source(mut record: AgentRunRecord) -> AgentRunRecord {
-    record.run.state = RunState::Failed;
-    record.run.failure = Some(RunFailure::Admission);
-    record.run.revision += 1;
-    record.ended_at_ms = Some(record.run.updated_at_ms);
-    record
-}
-
 #[test]
 fn queued_source_worktree_survives_store_round_trip() {
     let directory = scratch();

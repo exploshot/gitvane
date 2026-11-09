@@ -14,9 +14,11 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::provider_repository;
 use crate::sql::repositories::pull_request::{
-    self, CacheRevisions, HeadReconciliation, stage_page_metadata, stage_recompute_stack_membership,
+    self, HeadReconciliation, StagedPullRequests, stage_page_metadata,
+    stage_recompute_stack_membership,
 };
 use crate::sql::repositories::pull_request_reviewer::{self, ReviewerReplacement};
+use crate::sql::repositories::review_analysis::stage_review_effects;
 use crate::sql::types::{
     CommitOid, PullRequestReviewDecision, PullRequestState, PullRequestSyncFailure,
     PullRequestSyncStatus, RecordId,
@@ -301,10 +303,13 @@ struct StagedPage {
     effects: Vec<ReviewAnalysisEffect>,
 }
 
-fn stage_page(snapshot: &Snapshot, page: &PullRequestPage) -> Result<(WriteSet, StagedPage)> {
+fn stage_page(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    revisions: &mut StagedPullRequests,
+    page: &PullRequestPage,
+) -> Result<StagedPage> {
     fenced_state(snapshot, &page.scope, page.generation, page.expected_revision)?;
-    let mut writes = WriteSet::new();
-    let mut revisions = CacheRevisions::new();
     let mut reviewer_replacements = Vec::new();
     let mut staged = StagedPage {
         inserted: 0,
@@ -342,7 +347,7 @@ fn stage_page(snapshot: &Snapshot, page: &PullRequestPage) -> Result<(WriteSet, 
             facts: item.facts.clone(),
             display: item.display.clone(),
         };
-        let change = stage_page_metadata(snapshot, &mut writes, &mut revisions, &record, previous)?;
+        let change = stage_page_metadata(snapshot, writes, revisions, &record, previous)?;
         staged.effects.push(ReviewAnalysisEffect {
             pull_request_id: record.id.clone(),
             inserted: change.inserted,
@@ -360,18 +365,17 @@ fn stage_page(snapshot: &Snapshot, page: &PullRequestPage) -> Result<(WriteSet, 
         staged.advanced_drafts += change.drafts.advanced_drafts;
         staged.staled_comments += change.drafts.staled_comments;
     }
-    staged.reviewer_replacement = pull_request_reviewer::stage_replace_for_page(
-        snapshot,
-        &mut writes,
-        &reviewer_replacements,
-    )?;
-    Ok((writes, staged))
+    staged.reviewer_replacement =
+        pull_request_reviewer::stage_replace_for_page(snapshot, writes, &reviewer_replacements)?;
+    Ok(staged)
 }
 
 fn stage_page_completion(
     snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    revisions: &mut StagedPullRequests,
     page: &PullRequestPage,
-) -> Result<(WriteSet, PullRequestSyncState)> {
+) -> Result<PullRequestSyncState> {
     let current = fenced_state(snapshot, &page.scope, page.generation, page.expected_revision)?;
     let next_revision = page
         .expected_revision
@@ -383,12 +387,11 @@ fn stage_page_completion(
         }
         None => (PullRequestSyncStatus::Complete, None, Some(page.observed_at)),
     };
-    let mut writes = WriteSet::new();
     if !page.items.is_empty() {
         stage_recompute_stack_membership(
             snapshot,
-            &mut writes,
-            &mut CacheRevisions::new(),
+            writes,
+            revisions,
             &page.scope.provider_repository_id,
         )?;
     }
@@ -403,29 +406,34 @@ fn stage_page_completion(
         last_complete_at,
         failure: None,
     };
-    stage_state(&mut writes, &state, current.fact_refresh_pending && page.next_cursor.is_some())?;
-    Ok((writes, state))
+    stage_state(writes, &state, current.fact_refresh_pending && page.next_cursor.is_some())?;
+    Ok(state)
 }
 
 pub(crate) fn ingest_page(
     engine: &DurableEngine,
     page: &PullRequestPage,
-) -> Result<(PullRequestPageOutcome, Vec<ReviewAnalysisEffect>)> {
+) -> Result<PullRequestPageOutcome> {
     page.validated()?;
-    let staged = engine.commit_optimistic(|snapshot| stage_page(snapshot, page))?;
-    let state = engine.commit_optimistic(|snapshot| stage_page_completion(snapshot, page))?;
-    let outcome = PullRequestPageOutcome {
-        inserted: staged.inserted,
-        updated: staged.updated,
-        reconciliation: HeadReconciliation {
-            advanced_drafts: staged.advanced_drafts,
-            staled_comments: staged.staled_comments,
-            head_changed: staged.head_changed,
-        },
-        reviewer_replacement: staged.reviewer_replacement,
-        state,
-    };
-    Ok((outcome, staged.effects))
+    engine.commit_optimistic(|snapshot| {
+        let mut writes = WriteSet::new();
+        let mut revisions = StagedPullRequests::new();
+        let staged = stage_page(snapshot, &mut writes, &mut revisions, page)?;
+        let state = stage_page_completion(snapshot, &mut writes, &mut revisions, page)?;
+        stage_review_effects(snapshot, &mut writes, &staged.effects, page.observed_at)?;
+        let outcome = PullRequestPageOutcome {
+            inserted: staged.inserted,
+            updated: staged.updated,
+            reconciliation: HeadReconciliation {
+                advanced_drafts: staged.advanced_drafts,
+                staled_comments: staged.staled_comments,
+                head_changed: staged.head_changed,
+            },
+            reviewer_replacement: staged.reviewer_replacement,
+            state,
+        };
+        Ok((writes, outcome))
+    })
 }
 
 pub(crate) fn fail(

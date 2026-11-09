@@ -18,8 +18,9 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::pr_query::QueryEvaluator;
 use crate::sql::repositories::pull_request::{
-    self, CacheRevisions, stage_page_metadata, stage_recompute_stack_membership,
+    self, StagedPullRequests, stage_page_metadata, stage_recompute_stack_membership,
 };
+use crate::sql::repositories::review_analysis::stage_review_effects;
 use crate::sql::repositories::{provider_account, provider_repository, pull_request_reviewer};
 use crate::sql::types::{
     ProviderHost, PullRequestInboxBucket, PullRequestInboxStatus, PullRequestState,
@@ -295,7 +296,6 @@ pub(crate) fn begin_pull_request_inbox_sweep(
 struct StagedInboxPage {
     outcome: PullRequestInboxPageOutcome,
     changed_repositories: BTreeSet<RecordId>,
-    effects: Vec<ReviewAnalysisEffect>,
 }
 
 struct PageRepositories {
@@ -368,7 +368,8 @@ fn stage_page(
 ) -> Result<(WriteSet, StagedInboxPage)> {
     fence(snapshot, sweep)?;
     let mut writes = WriteSet::new();
-    let mut revisions = CacheRevisions::new();
+    let mut revisions = StagedPullRequests::new();
+    let mut effects = Vec::with_capacity(items.len());
     let mut claims =
         PageRepositories { by_remote_id: BTreeMap::new(), claimed_paths: BTreeMap::new() };
     let mut staged = StagedInboxPage {
@@ -379,7 +380,6 @@ fn stage_page(
             changed_remote_ids: Vec::new(),
         },
         changed_repositories: BTreeSet::new(),
-        effects: Vec::with_capacity(items.len()),
     };
     let mut changed_remote_ids = BTreeSet::new();
     for item in items {
@@ -429,7 +429,7 @@ fn stage_page(
             };
             let change =
                 stage_page_metadata(snapshot, &mut writes, &mut revisions, &record, stored)?;
-            staged.effects.push(ReviewAnalysisEffect {
+            effects.push(ReviewAnalysisEffect {
                 pull_request_id: record.id.clone(),
                 inserted: change.inserted,
                 invalidates_comparison: change.head_changed || change.base_changed,
@@ -481,19 +481,11 @@ fn stage_page(
         }
     }
     staged.outcome.changed_remote_ids = changed_remote_ids.into_iter().collect();
-    Ok((writes, staged))
-}
-
-fn stage_stack_recomputation(
-    snapshot: &Snapshot,
-    changed_repositories: &BTreeSet<RecordId>,
-) -> Result<(WriteSet, ())> {
-    let mut writes = WriteSet::new();
-    let mut revisions = CacheRevisions::new();
-    for repository_id in changed_repositories {
+    for repository_id in &staged.changed_repositories {
         stage_recompute_stack_membership(snapshot, &mut writes, &mut revisions, repository_id)?;
     }
-    Ok((writes, ()))
+    stage_review_effects(snapshot, &mut writes, &effects, observed_at)?;
+    Ok((writes, staged))
 }
 
 pub(crate) fn apply_pull_request_inbox_page(
@@ -501,18 +493,13 @@ pub(crate) fn apply_pull_request_inbox_page(
     sweep: &PullRequestInboxSweep,
     items: &[PullRequestInboxObservation],
     observed_at: i64,
-) -> Result<(PullRequestInboxPageOutcome, Vec<ReviewAnalysisEffect>)> {
+) -> Result<PullRequestInboxPageOutcome> {
     require_non_negative(observed_at)?;
     require_positive_generation(sweep.generation)?;
     validate_page(items)?;
     let staged =
         engine.commit_optimistic(|snapshot| stage_page(snapshot, sweep, items, observed_at))?;
-    if !staged.changed_repositories.is_empty() {
-        engine.commit_optimistic(|snapshot| {
-            stage_stack_recomputation(snapshot, &staged.changed_repositories)
-        })?;
-    }
-    Ok((staged.outcome, staged.effects))
+    Ok(staged.outcome)
 }
 
 pub(crate) fn finish_pull_request_inbox_sweep(

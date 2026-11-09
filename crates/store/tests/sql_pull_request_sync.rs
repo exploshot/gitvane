@@ -1294,6 +1294,62 @@ async fn all_or_nothing_rollback_on_validation_failure() {
 }
 
 #[tokio::test]
+async fn ingest_page_failure_leaves_rows_and_revision_unchanged() {
+    let directory = scratch();
+    let store = open_store(directory.path());
+    let head = seeded_oid(FIRST_HEAD_SEED);
+    let advanced_head = seeded_oid(SECOND_HEAD_SEED);
+    seed_chain(&store, &head).await;
+    let scope = primary_sync_scope();
+    let started =
+        store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.expect("begun");
+    let first_page = PullRequestPage {
+        scope: scope.clone(),
+        generation: started.generation,
+        expected_revision: started.revision,
+        items: vec![observation_item("atomic-1", 31, "first", PullRequestState::Open, &head)],
+        next_cursor: Some("atomic-cursor".to_string()),
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS,
+    };
+    let applied = store.ingest_pull_request_page(first_page.clone()).await.expect("first page");
+    assert_eq!(applied.inserted, 1);
+    let rows_before = store
+        .list_pull_requests(scope.provider_repository_id.clone())
+        .await
+        .expect("rows before failure");
+    let state_before = store
+        .find_pull_request_sync_state(scope.clone())
+        .await
+        .expect("state lookup")
+        .expect("state exists");
+    assert_eq!(state_before.revision, first_page.expected_revision + 1);
+    assert!(rows_before.iter().any(|row| row.remote_pull_request_id == "atomic-1"));
+
+    let replay = PullRequestPage {
+        items: vec![
+            observation_item("atomic-1", 31, "mutated", PullRequestState::Closed, &advanced_head),
+            observation_item("atomic-2", 32, "new", PullRequestState::Open, &head),
+        ],
+        next_cursor: None,
+        observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 2,
+        ..first_page
+    };
+    assert!(matches!(store.ingest_pull_request_page(replay).await, Err(Error::Validation { .. })));
+
+    let rows_after = store
+        .list_pull_requests(scope.provider_repository_id.clone())
+        .await
+        .expect("rows after failure");
+    assert_eq!(rows_after, rows_before);
+    let state_after = store
+        .find_pull_request_sync_state(scope)
+        .await
+        .expect("state lookup")
+        .expect("state exists");
+    assert_eq!(state_after, state_before);
+}
+
+#[tokio::test]
 async fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
     let directory = scratch();
     let store = open_store(directory.path());

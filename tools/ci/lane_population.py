@@ -226,7 +226,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 1046),
+    'store': ('store_integration', 1047),
     'ngg': ('ngg_integration', 722),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -329,7 +329,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1045),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 1046),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -364,6 +364,7 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
     ),
     'store': (
+        'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',

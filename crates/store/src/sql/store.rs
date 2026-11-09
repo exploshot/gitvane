@@ -25,7 +25,7 @@ use crate::sql::repositories::draft_comment;
 use crate::sql::repositories::pr_query::{self, SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::provider_account;
 use crate::sql::repositories::provider_repository;
-use crate::sql::repositories::pull_request::{self, CacheRevisions, HeadReconciliation};
+use crate::sql::repositories::pull_request::{self, HeadReconciliation, StagedPullRequests};
 use crate::sql::repositories::pull_request_reviewer;
 use crate::sql::repositories::repository;
 use crate::sql::repositories::repository_provider_link;
@@ -548,48 +548,41 @@ pub(crate) fn upsert_pull_request(
     engine: &DurableEngine,
     record: &PullRequestRecord,
 ) -> Result<HeadReconciliation> {
-    let change = engine.commit_optimistic(|snapshot| {
-        let mut writes = WriteSet::new();
-        let change = pull_request::stage_upsert_metadata(
-            snapshot,
-            &mut writes,
-            &mut CacheRevisions::new(),
-            record,
-        )?;
-        Ok((writes, change))
-    })?;
     engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
-        let mut revisions = CacheRevisions::new();
+        let mut staged = StagedPullRequests::new();
+        let change =
+            pull_request::stage_upsert_metadata(snapshot, &mut writes, &mut staged, record)?;
         pull_request::stage_recompute_stack_membership(
             snapshot,
             &mut writes,
-            &mut revisions,
+            &mut staged,
             &record.provider_repository_id,
         )?;
         if let Some(previous_repository_id) = &change.previous_repository_id {
             pull_request::stage_recompute_stack_membership(
                 snapshot,
                 &mut writes,
-                &mut revisions,
+                &mut staged,
                 previous_repository_id,
             )?;
         }
-        Ok((writes, ()))
-    })?;
-    review_analysis::apply_review_effects(
-        engine,
-        &[ReviewAnalysisEffect {
-            pull_request_id: record.id.clone(),
-            inserted: change.inserted,
-            invalidates_comparison: change.head_changed || change.base_changed,
-        }],
-        record.fetched_at,
-    )?;
-    Ok(HeadReconciliation {
-        advanced_drafts: change.drafts.advanced_drafts,
-        staled_comments: change.drafts.staled_comments,
-        head_changed: change.head_changed,
+        review_analysis::stage_review_effects(
+            snapshot,
+            &mut writes,
+            &[ReviewAnalysisEffect {
+                pull_request_id: record.id.clone(),
+                inserted: change.inserted,
+                invalidates_comparison: change.head_changed || change.base_changed,
+            }],
+            record.fetched_at,
+        )?;
+        let reconciliation = HeadReconciliation {
+            advanced_drafts: change.drafts.advanced_drafts,
+            staled_comments: change.drafts.staled_comments,
+            head_changed: change.head_changed,
+        };
+        Ok((writes, reconciliation))
     })
 }
 
@@ -597,36 +590,35 @@ pub(crate) fn insert_review_pull_request_if_missing(
     engine: &DurableEngine,
     record: &PullRequestRecord,
 ) -> Result<RecordId> {
-    let (id, created) = engine.commit_optimistic(|snapshot| {
+    engine.commit_optimistic(|snapshot| {
         if let Some(existing) = pull_request::find_by_provider_repository_and_number(
             snapshot,
             &record.provider_repository_id,
             record.number,
         )? {
-            return Ok((WriteSet::new(), (existing.id, false)));
+            return Ok((WriteSet::new(), existing.id));
         }
         let mut writes = WriteSet::new();
         let id = pull_request::stage_insert_for_review_identity(
             snapshot,
             &mut writes,
-            &mut CacheRevisions::new(),
+            &mut StagedPullRequests::new(),
             record,
         )?;
-        let created = id == record.id;
-        Ok((writes, (id, created)))
-    })?;
-    if created {
-        review_analysis::apply_review_effects(
-            engine,
-            &[ReviewAnalysisEffect {
-                pull_request_id: id.clone(),
-                inserted: true,
-                invalidates_comparison: false,
-            }],
-            record.fetched_at,
-        )?;
-    }
-    Ok(id)
+        if id == record.id {
+            review_analysis::stage_review_effects(
+                snapshot,
+                &mut writes,
+                &[ReviewAnalysisEffect {
+                    pull_request_id: id.clone(),
+                    inserted: true,
+                    invalidates_comparison: false,
+                }],
+                record.fetched_at,
+            )?;
+        }
+        Ok((writes, id))
+    })
 }
 
 pub(crate) fn advance_pull_request_head(
@@ -635,28 +627,28 @@ pub(crate) fn advance_pull_request_head(
     head_oid: &CommitOid,
     observed_at: i64,
 ) -> Result<HeadReconciliation> {
-    let reconciliation = engine.commit_optimistic(|snapshot| {
+    engine.commit_optimistic(|snapshot| {
         let mut writes = WriteSet::new();
         let reconciliation = pull_request::stage_reconcile_head(
             snapshot,
             &mut writes,
-            &mut CacheRevisions::new(),
+            &mut StagedPullRequests::new(),
             pull_request_id,
             head_oid,
             observed_at,
         )?;
+        review_analysis::stage_review_effects(
+            snapshot,
+            &mut writes,
+            &[ReviewAnalysisEffect {
+                pull_request_id: pull_request_id.clone(),
+                inserted: false,
+                invalidates_comparison: reconciliation.head_changed,
+            }],
+            observed_at,
+        )?;
         Ok((writes, reconciliation))
-    })?;
-    review_analysis::apply_review_effects(
-        engine,
-        &[ReviewAnalysisEffect {
-            pull_request_id: pull_request_id.clone(),
-            inserted: false,
-            invalidates_comparison: reconciliation.head_changed,
-        }],
-        observed_at,
-    )?;
-    Ok(reconciliation)
+    })
 }
 
 pub fn list_pull_requests(
@@ -1118,9 +1110,7 @@ pub(crate) fn ingest_pull_request_page(
     engine: &DurableEngine,
     page: &PullRequestPage,
 ) -> Result<PullRequestPageOutcome> {
-    let (outcome, effects) = pull_request_sync::ingest_page(engine, page)?;
-    review_analysis::apply_review_effects(engine, &effects, page.observed_at)?;
-    Ok(outcome)
+    pull_request_sync::ingest_page(engine, page)
 }
 
 pub(crate) fn apply_pull_request_inbox_page(
@@ -1129,10 +1119,7 @@ pub(crate) fn apply_pull_request_inbox_page(
     items: &[PullRequestInboxObservation],
     observed_at: i64,
 ) -> Result<PullRequestInboxPageOutcome> {
-    let (outcome, effects) =
-        pull_request_inbox::apply_pull_request_inbox_page(engine, sweep, items, observed_at)?;
-    review_analysis::apply_review_effects(engine, &effects, observed_at)?;
-    Ok(outcome)
+    pull_request_inbox::apply_pull_request_inbox_page(engine, sweep, items, observed_at)
 }
 
 pub(crate) fn fail_pull_request_refresh(

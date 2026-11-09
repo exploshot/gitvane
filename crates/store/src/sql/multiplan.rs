@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use diesel::prelude::*;
 use jiff::tz::TimeZone;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -22,11 +21,9 @@ use crate::engine::{
     MULTIPLAN_ENTITY_OWNERS, MULTIPLAN_REPOSITORY_PRS, MULTIPLANS, RecordKey, RecordVersion,
     Snapshot, WriteSet,
 };
-use crate::sql::error::{map_backend_error, sql_failure};
-use crate::sql::schema::{provider_repository, repository, repository_provider_link};
-use crate::sql::tables::{
-    PROVIDER_REPOSITORY_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
-};
+use crate::sql::error::sql_failure;
+use crate::sql::repositories::{provider_repository, repository, repository_provider_link};
+use crate::sql::types::RecordId;
 use crate::sql::worker::{SqlStore, payload_bytes_of};
 
 const GROUP_ENTITY: &str = "multiplan_group";
@@ -35,7 +32,6 @@ const QUESTION_ENTITY: &str = "multiplan_question";
 const DEPENDENCY_ENTITY: &str = "multiplan_dependency";
 const ENTITY_ID_TAKEN: &str = "row violates a uniqueness constraint";
 const SAVE: &str = "save_multiplan";
-const LOAD: &str = "load_multiplan";
 const INVALID: &str = "multiplan record is invalid";
 const MAX_ID_BYTES: usize = 256;
 const MAX_TEXT_BYTES: usize = 65_536;
@@ -176,30 +172,35 @@ fn repository_state(path: Option<&str>) -> MultiplanRepositoryState {
     }
 }
 
+fn resolve_repository_names(
+    snapshot: &Snapshot,
+    repository_id: &RecordId,
+) -> Result<(Option<String>, Option<String>)> {
+    let git_directory = repository::find(snapshot, repository_id)?
+        .map(|record| record.canonical_git_dir.as_str().to_owned());
+    let provider_repository_id = match git_directory {
+        Some(_) => repository_provider_link::find_by_local_repository(snapshot, repository_id)?
+            .map(|link| link.provider_repository_id),
+        None => Some(repository_id.clone()),
+    };
+    let full_path = match provider_repository_id {
+        Some(provider_repository_id) => {
+            provider_repository::find_history(snapshot, &provider_repository_id)?
+                .map(|history| history.repository.full_path)
+        }
+        None => None,
+    };
+    Ok((full_path, git_directory))
+}
+
 fn multiplan_repository(
-    connection: &mut diesel::sqlite::SqliteConnection,
+    snapshot: &Snapshot,
     repository_id: &str,
 ) -> Result<(MultiplanRepository, MultiplanRepositoryState)> {
-    let git_directory: Option<String> = repository::table
-        .find(repository_id)
-        .select(repository::canonical_git_dir)
-        .first(connection)
-        .optional()
-        .map_err(|error| map_backend_error(LOAD, REPOSITORY_TABLE, error))?;
-    let full_path: Option<String> = match git_directory {
-        Some(_) => repository_provider_link::table
-            .inner_join(provider_repository::table)
-            .filter(repository_provider_link::local_repository_id.eq(repository_id))
-            .select(provider_repository::full_path)
-            .first(connection)
-            .optional()
-            .map_err(|error| map_backend_error(LOAD, REPOSITORY_PROVIDER_LINK_TABLE, error))?,
-        None => provider_repository::table
-            .find(repository_id)
-            .select(provider_repository::full_path)
-            .first(connection)
-            .optional()
-            .map_err(|error| map_backend_error(LOAD, PROVIDER_REPOSITORY_TABLE, error))?,
+    let (full_path, git_directory) = match RecordId::parse(repository_id) {
+        Ok(id) => resolve_repository_names(snapshot, &id)?,
+        Err(Error::Validation { .. }) => (None, None),
+        Err(error) => return Err(error),
     };
     let repository = match (full_path.as_deref(), git_directory.as_deref()) {
         (Some(full_path), git_directory) => {
@@ -1408,10 +1409,7 @@ pub fn multiplan_prs_for_repository(
     })
 }
 
-fn build_snapshot(
-    connection: &mut diesel::sqlite::SqliteConnection,
-    stored: StoredMultiplan,
-) -> Result<MultiplanSnapshot> {
+fn build_snapshot(snapshot: &Snapshot, stored: StoredMultiplan) -> Result<MultiplanSnapshot> {
     let mut groups: Vec<MultiplanGroup> =
         stored.groups.into_iter().map(MultiplanGroup::from).collect();
     groups.sort_by(|left, right| (left.order, &left.id).cmp(&(right.order, &right.id)));
@@ -1419,7 +1417,7 @@ fn build_snapshot(
     pr_rows.sort_by(|left, right| left.id.cmp(&right.id));
     let mut prs = Vec::with_capacity(pr_rows.len());
     for pr in pr_rows {
-        let (repository, state) = multiplan_repository(connection, &pr.repository_id)?;
+        let (repository, state) = multiplan_repository(snapshot, &pr.repository_id)?;
         prs.push(pr.into_pr(repository, state)?);
     }
     let mut dependencies = stored
@@ -1466,12 +1464,12 @@ pub fn load_multiplan(store: &SqlStore, id: &str) -> Result<Option<MultiplanSnap
     }
     let id = id.to_owned();
     let durable = store.durable_handle();
-    store.write_blocking(payload_bytes_of(&id)?, move |connection| {
+    store.write_blocking(payload_bytes_of(&id)?, move |_| {
         durable.commit_optimistic(|engine_snapshot| {
             let Some(loaded) = load_stored(engine_snapshot, &id)? else {
                 return Ok((WriteSet::new(), None));
             };
-            let mut snapshot = build_snapshot(connection, loaded.stored.clone())?;
+            let mut snapshot = build_snapshot(engine_snapshot, loaded.stored.clone())?;
             let mut writes = WriteSet::new();
             if migrate_loaded_hashes(&mut snapshot)? {
                 let migrated = stored_from(snapshot.clone())?;

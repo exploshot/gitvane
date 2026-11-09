@@ -68,11 +68,12 @@ pub(crate) struct PullRequestMetadataChange {
 }
 
 #[derive(Default)]
-pub(crate) struct CacheRevisions {
+pub(crate) struct StagedPullRequests {
     staged: HashMap<RecordId, i64>,
+    rows: HashMap<RecordId, StoredPullRequest>,
 }
 
-impl CacheRevisions {
+impl StagedPullRequests {
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -98,6 +99,35 @@ impl CacheRevisions {
         self.staged.insert(provider_repository_id.clone(), next);
         Ok(())
     }
+
+    fn record_row(&mut self, row: &StoredPullRequest) {
+        self.rows.insert(row.id.clone(), row.clone());
+    }
+
+    fn members(
+        &self,
+        snapshot: &Snapshot,
+        provider_repository_id: &RecordId,
+    ) -> Result<Vec<StoredPullRequest>> {
+        let mut members: Vec<StoredPullRequest> =
+            stored_for_provider_repository(snapshot, provider_repository_id)?
+                .into_iter()
+                .filter_map(|stored| match self.rows.get(&stored.id) {
+                    Some(row) if row.provider_repository_id != *provider_repository_id => None,
+                    Some(row) => Some(row.clone()),
+                    None => Some(stored),
+                })
+                .collect();
+        let known: HashSet<RecordId> = members.iter().map(|member| member.id.clone()).collect();
+        members.extend(
+            self.rows
+                .values()
+                .filter(|row| row.provider_repository_id == *provider_repository_id)
+                .filter(|row| !known.contains(&row.id))
+                .cloned(),
+        );
+        Ok(members)
+    }
 }
 
 pub(crate) fn cache_revision(
@@ -116,7 +146,7 @@ pub(crate) fn cache_revision(
 fn stage_store(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     previous: Option<&StoredPullRequest>,
     next: &StoredPullRequest,
 ) -> Result<()> {
@@ -128,6 +158,7 @@ fn stage_store(
         writes.delete(&PULL_REQUESTS_BY_REPOSITORY, &repository_key(previous))?;
     }
     writes.put(&PULL_REQUESTS, &pull_request_key(&next.id), next)?;
+    revisions.record_row(next);
     writes.put(
         &PULL_REQUESTS_BY_REMOTE_ID,
         &remote_key(&next.provider_repository_id, &next.remote_pull_request_id),
@@ -192,7 +223,7 @@ fn owner_of(
 pub(crate) fn stage_insert_for_review_identity(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     record: &PullRequestRecord,
 ) -> Result<RecordId> {
     record.validated()?;
@@ -217,7 +248,7 @@ pub(crate) fn stage_insert_for_review_identity(
 pub(crate) fn stage_upsert_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     record: &PullRequestRecord,
 ) -> Result<PullRequestMetadataChange> {
     record.validated()?;
@@ -237,7 +268,7 @@ pub(crate) fn stage_upsert_metadata(
 pub(crate) fn stage_page_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     record: &PullRequestRecord,
     previous: Option<StoredPullRequest>,
 ) -> Result<PullRequestMetadataChange> {
@@ -248,7 +279,7 @@ pub(crate) fn stage_page_metadata(
 fn stage_metadata(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     record: &PullRequestRecord,
     previous: Option<StoredPullRequest>,
     page_observation: bool,
@@ -480,10 +511,10 @@ fn stage_metadata(
 pub(crate) fn stage_recompute_stack_membership(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     provider_repository_id: &RecordId,
 ) -> Result<()> {
-    let members = stored_for_provider_repository(snapshot, provider_repository_id)?;
+    let members = revisions.members(snapshot, provider_repository_id)?;
     let open_heads: HashSet<(&RecordId, &str)> = members
         .iter()
         .filter(|member| member.state == PullRequestState::Open)
@@ -506,6 +537,7 @@ pub(crate) fn stage_recompute_stack_membership(
         if stacked != member.is_stacked {
             let updated = StoredPullRequest { is_stacked: stacked, ..member.clone() };
             writes.put(&PULL_REQUESTS, &pull_request_key(&updated.id), &updated)?;
+            revisions.record_row(&updated);
             revisions.bump(snapshot, writes, &updated.provider_repository_id)?;
         }
     }
@@ -515,7 +547,7 @@ pub(crate) fn stage_recompute_stack_membership(
 pub(crate) fn stage_reconcile_head(
     snapshot: &Snapshot,
     writes: &mut WriteSet,
-    revisions: &mut CacheRevisions,
+    revisions: &mut StagedPullRequests,
     pull_request_id: &RecordId,
     head_oid: &CommitOid,
     observed_at: i64,

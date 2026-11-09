@@ -356,8 +356,18 @@ impl StoredPreviewSession {
 
 impl SqlStore {
     fn pull_request_is_current(&self, identity: &PreviewIdentity) -> Result<Option<bool>> {
-        let pull_request_id = RecordId::parse(&identity.pull_request_id)?;
-        let provider_repository_id = RecordId::parse(&identity.provider_repository_id)?;
+        let (pull_request_id, provider_repository_id) = match (
+            RecordId::parse(&identity.pull_request_id),
+            RecordId::parse(&identity.provider_repository_id),
+        ) {
+            (Ok(pull_request_id), Ok(provider_repository_id)) => {
+                (pull_request_id, provider_repository_id)
+            }
+            (Err(Error::Validation { .. }), _) | (_, Err(Error::Validation { .. })) => {
+                return Ok(None);
+            }
+            (Err(error), _) | (_, Err(error)) => return Err(error),
+        };
         let snapshot = self.durable().snapshot()?;
         Ok(find_stored(&snapshot, &pull_request_id)?
             .filter(|stored| stored.provider_repository_id == provider_repository_id)

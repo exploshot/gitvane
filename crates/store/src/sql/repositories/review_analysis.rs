@@ -967,42 +967,37 @@ fn stage_replace_comparison(
     aggregate.prune(capture.captured_at)
 }
 
-pub(crate) fn apply_review_effects(
-    engine: &DurableEngine,
+pub(crate) fn stage_review_effects(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
     effects: &[ReviewAnalysisEffect],
     observed_at: i64,
 ) -> Result<()> {
-    if effects.iter().all(|effect| !effect.inserted && !effect.invalidates_comparison) {
-        return Ok(());
+    let mut aggregates: BTreeMap<String, ReviewAggregate> = BTreeMap::new();
+    for effect in effects {
+        if !effect.inserted && !effect.invalidates_comparison {
+            continue;
+        }
+        let aggregate = match aggregates.entry(effect.pull_request_id.as_str().to_owned()) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => {
+                entry.insert(ReviewAggregate::load(snapshot, &effect.pull_request_id)?)
+            }
+        };
+        if effect.inserted {
+            aggregate.register_inserted()?;
+        }
+        if effect.invalidates_comparison {
+            let projection_generation = aggregate.state()?.projection_generation;
+            aggregate.invalidate_valid(observed_at, |_| true);
+            aggregate.prune(observed_at)?;
+            aggregate.advance_generation(projection_generation)?;
+        }
     }
-    engine.commit_optimistic(|snapshot| {
-        let mut aggregates: BTreeMap<String, ReviewAggregate> = BTreeMap::new();
-        for effect in effects {
-            if !effect.inserted && !effect.invalidates_comparison {
-                continue;
-            }
-            let aggregate = match aggregates.entry(effect.pull_request_id.as_str().to_owned()) {
-                Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    entry.insert(ReviewAggregate::load(snapshot, &effect.pull_request_id)?)
-                }
-            };
-            if effect.inserted {
-                aggregate.register_inserted()?;
-            }
-            if effect.invalidates_comparison {
-                let projection_generation = aggregate.state()?.projection_generation;
-                aggregate.invalidate_valid(observed_at, |_| true);
-                aggregate.prune(observed_at)?;
-                aggregate.advance_generation(projection_generation)?;
-            }
-        }
-        let mut writes = WriteSet::new();
-        for aggregate in aggregates.into_values() {
-            aggregate.finish(&mut writes)?;
-        }
-        Ok((writes, ()))
-    })
+    for aggregate in aggregates.into_values() {
+        aggregate.finish(writes)?;
+    }
+    Ok(())
 }
 
 struct ReviewAnalysisSave<'a> {

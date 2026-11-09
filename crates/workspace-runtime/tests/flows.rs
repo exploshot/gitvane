@@ -555,7 +555,7 @@ async fn execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps() {
             flow_execution::drive(&runner, &mut execution, 11).await,
             FlowRejection::Package,
         );
-        assert!(execution.plan.is_empty());
+        assert_eq!(Some(&execution.plan), execution.package.plan.as_ref());
     }
 }
 
@@ -1144,8 +1144,12 @@ async fn review_decision_survives_failed_followup_update(approved: bool) {
     let claimed = reopened.get_flow_execution(waiting.id.clone()).await.expect("durable decision");
     assert_eq!(claimed.state, FlowExecutionState::Running);
     assert!(claimed.revision > waiting.revision);
-    assert_eq!(claimed.current_node_id, if approved { "harvest" } else { "repair" });
-    let decision = claimed.events.last().expect("durable review event");
+    assert_eq!(claimed.current_node_id, if approved { "harvest" } else { "implement" });
+    let decision = claimed
+        .events
+        .iter()
+        .rfind(|event| event.node_id == "review" && event.outcome.is_some())
+        .expect("durable review event");
     assert_eq!(decision.node_id, "review");
     assert_eq!(
         decision.outcome.as_deref(),

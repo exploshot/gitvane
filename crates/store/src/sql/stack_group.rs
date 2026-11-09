@@ -17,7 +17,6 @@ use crate::sql::limits::{
     MAX_DROPPED_ENTITY_CHANGES_PER_STACK, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
     STACK_OPERATION_FOR_STACK_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT,
 };
-use crate::sql::repositories::pr_query::StackBranchIndex;
 use crate::sql::stack_records::{
     STACK_SUBMISSION_RECOVERY_DETAIL_PREFIX, StackEdgeRecord, StackImportApplication,
     StackImportRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
@@ -952,17 +951,6 @@ impl<'engine> StackGroup<'engine> {
         Ok(newest.map(|record| record.id.as_str().to_owned()))
     }
 
-    pub fn branches_by_repository(&self) -> Result<StackBranchIndex> {
-        let mut index = StackBranchIndex::new();
-        for (_, record) in self.engine.snapshot()?.scan_prefix(&STACK_RECORDS, &RecordKey::new())? {
-            index
-                .entry(record.value.repository_identity)
-                .or_default()
-                .extend(record.value.nodes.into_iter().map(|node| node.branch_name));
-        }
-        Ok(index)
-    }
-
     pub fn import_stack(&self, stack: &StackRecord, import: &StackImportRecord) -> Result<()> {
         if !matches!(stack.provenance, StackProvenanceRecord::Imported) {
             return Err(rejected(IMPORTED_PROVENANCE_REQUIRED));
@@ -1424,4 +1412,18 @@ impl<'engine> StackGroup<'engine> {
             Ok((writes, false))
         })
     }
+}
+
+pub(crate) fn branches_by_repository_identity(
+    snapshot: &Snapshot,
+) -> Result<std::collections::BTreeMap<String, std::collections::BTreeSet<String>>> {
+    let mut index: std::collections::BTreeMap<String, std::collections::BTreeSet<String>> =
+        std::collections::BTreeMap::new();
+    for (_, record) in snapshot.scan_prefix(&STACK_RECORDS, &RecordKey::new())? {
+        index
+            .entry(record.value.repository_identity)
+            .or_default()
+            .extend(record.value.nodes.into_iter().map(|node| node.branch_name));
+    }
+    Ok(index)
 }

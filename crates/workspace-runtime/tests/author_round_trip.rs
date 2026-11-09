@@ -2194,7 +2194,7 @@ async fn recovery_provider_source(store: &store::SqlStore, path: &str) -> Multip
             host: store::ProviderHost::parse("github.com").expect("provider host"),
             origin: "https://api.github.com".to_owned(),
             remote_account_id: "recovery-account".to_owned(),
-            credential_reference: store::CredentialReference::parse("recovery-fixture")
+            credential_reference: store::CredentialReference::parse("keychain:recovery-fixture")
                 .expect("fixture reference"),
             login: None,
         })
@@ -3214,6 +3214,13 @@ async fn failed_plan_run_fails_the_plan_node_inner() {
         .find(|node| node.kind == FlowNodeType::AgentsPlan)
         .expect("plan node")
         .clone();
+    execution.current_node_id = node.id.clone();
+    execution
+        .nodes
+        .iter_mut()
+        .find(|entry| entry.node_id == node.id)
+        .expect("plan execution")
+        .state = FlowNodeState::Running;
     let outcome = tokio::time::timeout(
         FLOW_DEADLINE,
         runner.execute(&node, &mut execution, &UncancelledFlowProgress),

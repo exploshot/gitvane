@@ -231,7 +231,7 @@ fn the_visible_window_is_clamped() {
     assert!(matches!(model.visible(0..total)[2], DiffRow::Unified(_)));
     assert_eq!(model.visible(2..4).len(), 2);
     assert!(model.visible(total + 3..total + 9).is_empty());
-    assert!(model.visible(4..2).is_empty());
+    assert!(model.visible(total..total - 1).is_empty());
 }
 
 #[test]

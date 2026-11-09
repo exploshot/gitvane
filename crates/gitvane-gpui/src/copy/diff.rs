@@ -3,6 +3,8 @@ pub const JOB_LOADING_IMAGE: &str = "Loading image";
 pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";
 pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
 pub const DIFF_IDLE: &str = "Select a commit to see its changes";
+pub const DIFF_FAILED: &str = "The diff could not be loaded";
+pub const DIFF_PARENTS_UNKNOWN: &str = "Commit parents are unknown";
 pub const DIFF_LOADING: &str = "Loading diff…";
 pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
 pub const DIFF_LAYOUT_UNIFIED: &str = "Unified";
@@ -25,4 +27,3 @@ pub const RENAME_ARROW: &str = " → ";
 pub fn diff_summary(short: &str, files: usize) -> String {
     format!("{short} · {files} files")
 }
-pub const DIFF_ROW_UNAVAILABLE: &str = "Row unavailable";

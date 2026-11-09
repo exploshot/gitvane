@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui::{Image, ImageFormat};
-use shared_errors::Result;
+use gpui::{Image, ImageFormat, SharedString};
+use shared_errors::{Error, Result};
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, ImageBlobRead,
 };
@@ -11,6 +11,8 @@ use shared_types::{
 use crate::copy;
 use crate::model::LoadGate;
 use crate::theme;
+
+const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DiffLayout {
@@ -39,35 +41,32 @@ impl DiffLayout {
 pub enum DiffStatus {
     Idle,
     Loading,
+    Failed,
     Ready,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileHeader {
+    pub title: SharedString,
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLineView {
+    pub old_lineno: Option<u32>,
+    pub new_lineno: Option<u32>,
+    pub origin: DiffLineOrigin,
+    pub text: SharedString,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRow {
-    File(usize),
-    Hunk { file: usize, hunk: usize },
-    Unified { file: usize, hunk: usize, line: usize },
-    Split { file: usize, hunk: usize, old: Option<usize>, new: Option<usize> },
-    Binary(usize),
-    ImageSlice { file: usize, slice: usize },
-}
-
-#[derive(Clone, Copy)]
-pub enum SplitSide<'a> {
-    Empty,
-    Line(&'a DiffLine),
-    Missing,
-}
-
-#[derive(Clone, Copy)]
-pub enum DiffRowView<'a> {
-    File(&'a DiffFile),
-    Hunk { file: usize, hunk: usize, header: &'a str },
-    Unified(&'a DiffLine),
-    Split { old: SplitSide<'a>, new: SplitSide<'a> },
+    File(FileHeader),
+    Hunk { file: usize, hunk: usize, header: SharedString },
+    Unified(DiffLineView),
+    Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
     Binary,
-    ImageSlice { slice: usize, before: Option<&'a ImagePreview>, after: Option<&'a ImagePreview> },
-    Missing,
+    ImageSlice { slice: usize, before: Option<String>, after: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,7 +126,7 @@ pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
     }
 }
 
-pub fn status_label(status: DiffFileStatus) -> &'static str {
+fn status_label(status: DiffFileStatus) -> &'static str {
     match status {
         DiffFileStatus::Added => copy::STATUS_ADDED,
         DiffFileStatus::Modified => copy::STATUS_MODIFIED,
@@ -137,7 +136,7 @@ pub fn status_label(status: DiffFileStatus) -> &'static str {
     }
 }
 
-pub fn file_title(file: &DiffFile) -> String {
+fn file_title(file: &DiffFile) -> String {
     match (&file.old_path, &file.new_path) {
         (Some(old), Some(new)) if old != new => format!("{old}{}{new}", copy::RENAME_ARROW),
         (_, Some(path)) | (Some(path), None) => path.clone(),
@@ -145,77 +144,97 @@ pub fn file_title(file: &DiffFile) -> String {
     }
 }
 
-pub fn line_text(line: &DiffLine) -> &str {
+fn line_text(line: &DiffLine) -> &str {
     line.content.trim_end_matches(['\r', '\n'])
 }
 
+fn is_image_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, extension)| {
+        IMAGE_EXTENSIONS.iter().any(|known| known.eq_ignore_ascii_case(extension))
+    })
+}
+
+fn previewable(file: &DiffFile) -> bool {
+    file.binary
+        && [&file.old_path, &file.new_path].into_iter().flatten().any(|path| is_image_path(path))
+}
+
+fn blob_oid(blob: &Option<DiffBlob>) -> Option<&String> {
+    blob.as_ref()?.oid.as_ref()
+}
+
 fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
-    [&file.old_blob, &file.new_blob]
-        .into_iter()
-        .flatten()
-        .filter_map(|blob: &DiffBlob| blob.oid.as_ref())
+    [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
+}
+
+fn line_view(line: &DiffLine) -> DiffLineView {
+    DiffLineView {
+        old_lineno: line.old_lineno,
+        new_lineno: line.new_lineno,
+        origin: line.origin,
+        text: SharedString::from(line_text(line).to_owned()),
+    }
 }
 
 fn flush_pairs(
     rows: &mut Vec<DiffRow>,
-    file: usize,
-    hunk: usize,
-    removed: &mut Vec<usize>,
-    added: &mut Vec<usize>,
+    removed: &mut Vec<DiffLineView>,
+    added: &mut Vec<DiffLineView>,
 ) {
     for slot in 0..removed.len().max(added.len()) {
         rows.push(DiffRow::Split {
-            file,
-            hunk,
-            old: removed.get(slot).copied(),
-            new: added.get(slot).copied(),
+            old: removed.get(slot).cloned(),
+            new: added.get(slot).cloned(),
         });
     }
     removed.clear();
     added.clear();
 }
 
-fn push_split(rows: &mut Vec<DiffRow>, file: usize, hunk: usize, body: &DiffHunk) {
+fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk) {
     let mut removed = Vec::new();
     let mut added = Vec::new();
-    for (line, entry) in body.lines.iter().enumerate() {
+    for entry in &body.lines {
+        let view = line_view(entry);
         match entry.origin {
             DiffLineOrigin::Context => {
-                flush_pairs(rows, file, hunk, &mut removed, &mut added);
-                rows.push(DiffRow::Split { file, hunk, old: Some(line), new: Some(line) });
+                flush_pairs(rows, &mut removed, &mut added);
+                rows.push(DiffRow::Split { old: Some(view.clone()), new: Some(view) });
             }
-            DiffLineOrigin::Deletion => removed.push(line),
-            DiffLineOrigin::Addition => added.push(line),
+            DiffLineOrigin::Deletion => removed.push(view),
+            DiffLineOrigin::Addition => added.push(view),
         }
     }
-    flush_pairs(rows, file, hunk, &mut removed, &mut added);
+    flush_pairs(rows, &mut removed, &mut added);
 }
 
 pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
-        rows.push(DiffRow::File(file));
-        if entry.binary {
-            if blob_oids(entry).next().is_some() {
-                rows.extend(
-                    (0..theme::DIFF_IMAGE_BLOCK_ROWS)
-                        .map(|slice| DiffRow::ImageSlice { file, slice }),
-                );
-            } else {
-                rows.push(DiffRow::Binary(file));
-            }
+        rows.push(DiffRow::File(FileHeader {
+            title: SharedString::from(file_title(entry)),
+            status: status_label(entry.status),
+        }));
+        if previewable(entry) && blob_oids(entry).next().is_some() {
+            rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
+                slice,
+                before: blob_oid(&entry.old_blob).cloned(),
+                after: blob_oid(&entry.new_blob).cloned(),
+            }));
+        } else if entry.binary {
+            rows.push(DiffRow::Binary);
         }
         for (hunk, body) in entry.hunks.iter().enumerate() {
-            rows.push(DiffRow::Hunk { file, hunk });
+            rows.push(DiffRow::Hunk {
+                file,
+                hunk,
+                header: SharedString::from(body.header.trim_end().to_owned()),
+            });
             match layout {
                 DiffLayout::Unified => {
-                    rows.extend((0..body.lines.len()).map(|line| DiffRow::Unified {
-                        file,
-                        hunk,
-                        line,
-                    }))
+                    rows.extend(body.lines.iter().map(|line| DiffRow::Unified(line_view(line))))
                 }
-                DiffLayout::Split => push_split(&mut rows, file, hunk, body),
+                DiffLayout::Split => push_split(&mut rows, body),
             }
         }
     }
@@ -273,7 +292,7 @@ impl DiffModel {
                 DiffEffect::Applied
             }
             Err(error) => {
-                self.status = DiffStatus::Idle;
+                self.status = DiffStatus::Failed;
                 DiffEffect::Failed(error.to_string())
             }
         }
@@ -337,59 +356,19 @@ impl DiffModel {
         self.rows.is_empty()
     }
 
-    pub fn visible(&self, window: Range<usize>) -> Vec<DiffRowView<'_>> {
+    pub fn visible(&self, window: Range<usize>) -> &[DiffRow] {
         let end = window.end.min(self.rows.len());
         let start = window.start.min(end);
-        self.rows[start..end].iter().map(|row| self.view(*row)).collect()
+        &self.rows[start..end]
     }
 
-    fn view(&self, row: DiffRow) -> DiffRowView<'_> {
-        match row {
-            DiffRow::File(file) => {
-                self.files.get(file).map_or(DiffRowView::Missing, DiffRowView::File)
-            }
-            DiffRow::Hunk { file, hunk } => {
-                self.hunk(file, hunk).map_or(DiffRowView::Missing, |body| DiffRowView::Hunk {
-                    file,
-                    hunk,
-                    header: body.header.trim_end(),
-                })
-            }
-            DiffRow::Unified { file, hunk, line } => {
-                self.line(file, hunk, line).map_or(DiffRowView::Missing, DiffRowView::Unified)
-            }
-            DiffRow::Split { file, hunk, old, new } => DiffRowView::Split {
-                old: self.side(file, hunk, old),
-                new: self.side(file, hunk, new),
-            },
-            DiffRow::Binary(_) => DiffRowView::Binary,
-            DiffRow::ImageSlice { file, slice } => match self.files.get(file) {
-                Some(entry) => DiffRowView::ImageSlice {
-                    slice,
-                    before: self.preview(entry.old_blob.as_ref()),
-                    after: self.preview(entry.new_blob.as_ref()),
-                },
-                None => DiffRowView::Missing,
-            },
-        }
+    pub fn reject(&mut self, subject: &str, error: &Error) -> DiffEffect {
+        self.begin(subject);
+        self.status = DiffStatus::Failed;
+        DiffEffect::Failed(error.to_string())
     }
 
-    fn side(&self, file: usize, hunk: usize, index: Option<usize>) -> SplitSide<'_> {
-        match index {
-            None => SplitSide::Empty,
-            Some(line) => self.line(file, hunk, line).map_or(SplitSide::Missing, SplitSide::Line),
-        }
-    }
-
-    fn hunk(&self, file: usize, hunk: usize) -> Option<&DiffHunk> {
-        self.files.get(file)?.hunks.get(hunk)
-    }
-
-    fn line(&self, file: usize, hunk: usize, line: usize) -> Option<&DiffLine> {
-        self.hunk(file, hunk)?.lines.get(line)
-    }
-
-    fn preview(&self, blob: Option<&DiffBlob>) -> Option<&ImagePreview> {
-        self.images.get(blob?.oid.as_ref()?)
+    pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {
+        self.images.get(oid?)
     }
 }

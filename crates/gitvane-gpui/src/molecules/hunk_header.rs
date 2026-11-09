@@ -3,7 +3,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::theme;
 
-pub fn hunk_header(text: &str, action: Option<AnyElement>) -> Div {
+pub fn hunk_header(text: SharedString, action: Option<AnyElement>) -> Div {
     div()
         .flex()
         .flex_1()
@@ -17,6 +17,6 @@ pub fn hunk_header(text: &str, action: Option<AnyElement>) -> Div {
         .font_family(theme::MONO_FONT_FAMILY)
         .text_xs()
         .text_color(rgb(theme::TEXT_MUTED))
-        .child(div().truncate().child(SharedString::from(text.to_owned())))
+        .child(div().truncate().child(text))
         .children(action)
 }

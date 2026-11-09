@@ -1,7 +1,7 @@
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffRowView, DiffStatus, ImageNotice, ImagePreview,
-    SplitSide, flatten, image_preview,
+    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, ImageNotice, ImagePreview, flatten,
+    image_preview,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
@@ -51,13 +51,27 @@ fn file(hunks: Vec<DiffHunk>) -> DiffFile {
     }
 }
 
-fn image_file() -> DiffFile {
+fn blobs() -> (Option<DiffBlob>, Option<DiffBlob>) {
+    (
+        Some(DiffBlob { oid: Some("old".to_owned()), bytes: 4 }),
+        Some(DiffBlob { oid: Some("new".to_owned()), bytes: 4 }),
+    )
+}
+
+fn with_blobs(path: &str, binary: bool, hunks: Vec<DiffHunk>) -> DiffFile {
+    let (old_blob, new_blob) = blobs();
     DiffFile {
-        binary: true,
-        old_blob: Some(DiffBlob { oid: Some("old".to_owned()), bytes: 4 }),
-        new_blob: Some(DiffBlob { oid: Some("new".to_owned()), bytes: 4 }),
-        ..file(Vec::new())
+        old_path: Some(path.to_owned()),
+        new_path: Some(path.to_owned()),
+        binary,
+        old_blob,
+        new_blob,
+        ..file(hunks)
     }
+}
+
+fn image_file() -> DiffFile {
+    with_blobs("logo.png", true, Vec::new())
 }
 
 fn mixed_hunk() -> DiffHunk {
@@ -81,9 +95,16 @@ fn unified_and_split_rows_map_the_same_hunk_differently() {
     let split = flatten(&files, DiffLayout::Split);
     assert_eq!(unified.len(), 7, "file + hunk + 5 lines");
     assert_eq!(split.len(), 6, "file + hunk + context + 2 pairs + context");
-    assert_eq!(unified[2], DiffRow::Unified { file: 0, hunk: 0, line: 0 });
-    assert_eq!(split[3], DiffRow::Split { file: 0, hunk: 0, old: Some(1), new: Some(3) });
-    assert_eq!(split[4], DiffRow::Split { file: 0, hunk: 0, old: Some(2), new: None });
+    assert!(matches!(&unified[2], DiffRow::Unified(view) if view.text == "line 1"));
+    let pair = |row: &DiffRow| match row {
+        DiffRow::Split { old, new } => Some((
+            old.as_ref().map(|view| view.text.to_string()),
+            new.as_ref().map(|view| view.text.to_string()),
+        )),
+        _ => None,
+    };
+    assert_eq!(pair(&split[3]), Some((Some("line 2".to_owned()), Some("line 2".to_owned()))));
+    assert_eq!(pair(&split[4]), Some((Some("line 3".to_owned()), None)));
 }
 
 #[test]
@@ -199,61 +220,82 @@ fn a_root_commit_diffs_against_the_empty_tree() {
 }
 
 #[test]
-fn the_visible_window_is_clamped_and_typed() {
+fn the_visible_window_is_clamped() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     let total = model.len();
-    let views = model.visible(0..total + 50);
-    assert_eq!(views.len(), total);
-    assert!(matches!(views[0], DiffRowView::File(_)));
-    assert!(matches!(views[1], DiffRowView::Hunk { file: 0, hunk: 0, .. }));
-    assert!(matches!(views[2], DiffRowView::Unified(_)));
+    assert_eq!(model.visible(0..total + 50).len(), total);
+    assert!(matches!(model.visible(0..total)[0], DiffRow::File(_)));
+    assert!(matches!(model.visible(0..total)[1], DiffRow::Hunk { file: 0, hunk: 0, .. }));
+    assert!(matches!(model.visible(0..total)[2], DiffRow::Unified(_)));
     assert_eq!(model.visible(2..4).len(), 2);
     assert!(model.visible(total + 3..total + 9).is_empty());
     assert!(model.visible(4..2).is_empty());
 }
 
 #[test]
-fn split_rows_distinguish_empty_sides_from_missing_lines() {
+fn split_rows_pair_deletions_with_additions_and_leave_empty_sides() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
     model.set_layout(DiffLayout::Split);
-    let views = model.visible(0..model.len());
-    let sides: Vec<_> = views
+    let sides: Vec<_> = model
+        .visible(0..model.len())
         .iter()
-        .filter_map(|view| match view {
-            DiffRowView::Split { old, new } => Some((*old, *new)),
+        .filter_map(|row| match row {
+            DiffRow::Split { old, new } => Some((old.is_some(), new.is_some())),
             _ => None,
         })
         .collect();
-    assert_eq!(sides.len(), 4);
-    assert!(matches!(sides[2], (SplitSide::Line(_), SplitSide::Empty)));
-    assert!(sides.iter().all(|(old, new)| {
-        !matches!(old, SplitSide::Missing) && !matches!(new, SplitSide::Missing)
-    }));
+    assert_eq!(sides, vec![(true, true), (true, true), (true, false), (true, true)]);
 }
 
 #[test]
-fn image_slices_carry_their_preview_state_until_the_blobs_land() {
+fn text_files_with_blobs_request_no_images() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![with_blobs("a.rs", false, vec![mixed_hunk()])]));
+    assert!(model.pending_images().is_empty());
+    assert_eq!(model.len(), 7);
+}
+
+#[test]
+fn non_image_binaries_render_the_binary_row_and_request_no_images() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![with_blobs("bundle.zip", true, Vec::new())]));
+    assert!(model.pending_images().is_empty());
+    assert_eq!(model.len(), 2);
+    assert!(matches!(model.visible(0..2)[1], DiffRow::Binary));
+}
+
+#[test]
+fn image_slices_carry_their_blob_ids_until_the_previews_land() {
     let mut model = DiffModel::default();
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![image_file()]));
-    let views = model.visible(0..model.len());
-    let slices = views
+    let slices = model
+        .visible(0..model.len())
         .iter()
-        .filter(|view| {
-            matches!(
-                view,
-                DiffRowView::ImageSlice {
-                    before: Some(ImagePreview::Notice(ImageNotice::Loading)),
-                    after: Some(ImagePreview::Notice(ImageNotice::Loading)),
-                    ..
-                }
-            )
+        .filter(|row| {
+            matches!(row, DiffRow::ImageSlice { before: Some(before), after: Some(after), .. }
+                if before == "old" && after == "new")
         })
         .count();
     assert_eq!(slices, theme::DIFF_IMAGE_BLOCK_ROWS);
-    assert!(!views.iter().any(|view| matches!(view, DiffRowView::Missing)));
+    assert!(matches!(model.preview(Some("old")), Some(ImagePreview::Notice(ImageNotice::Loading))));
+}
+
+#[test]
+fn a_rejected_load_clears_the_previous_diff_and_reports_the_detail() {
+    let mut model = DiffModel::default();
+    let generation = model.begin("first");
+    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
+    let effect = model.reject("second", &failure());
+    assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
+    assert_eq!(model.status(), DiffStatus::Failed);
+    assert_eq!(model.subject(), Some("second"));
+    assert!(model.is_empty());
+    assert_eq!(model.file_count(), 0);
 }

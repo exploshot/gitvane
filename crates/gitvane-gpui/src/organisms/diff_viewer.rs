@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
-use shared_types::{DiffFile, DiffLine, DiffLineOrigin};
+use shared_types::DiffLineOrigin;
 
 use crate::atoms::{diff_line, muted_text, scrolled_rows, text_action, virtual_list};
 use crate::copy;
@@ -11,8 +11,7 @@ use crate::element_ids::{
     DIFF_LIST_SELECTOR,
 };
 use crate::model::{
-    DiffLayout, DiffModel, DiffRowView, DiffStatus, ImagePreview, SplitSide, file_title, line_text,
-    status_label,
+    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImagePreview,
 };
 use crate::molecules::{empty_state, hunk_header, image_compare};
 use crate::theme;
@@ -26,7 +25,7 @@ pub struct DiffViewer<'a> {
     pub hunk_action: Option<&'a HunkAction>,
 }
 
-fn file_row(file: &DiffFile) -> Div {
+fn file_row(file: &FileHeader) -> Div {
     div()
         .flex()
         .flex_1()
@@ -37,8 +36,8 @@ fn file_row(file: &DiffFile) -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .bg(rgb(theme::SURFACE_RAISED))
         .text_sm()
-        .child(div().truncate().child(SharedString::from(file_title(file))))
-        .child(muted_text(status_label(file.status)))
+        .child(div().truncate().child(file.title.clone()))
+        .child(muted_text(file.status))
 }
 
 fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&ImagePreview>) -> Div {
@@ -52,52 +51,48 @@ fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&Image
     )
 }
 
-fn line_side(line: &DiffLine, old: bool) -> Div {
-    let number = if old { line.old_lineno } else { line.new_lineno };
-    let origin = match line.origin {
+fn line(view: &DiffLineView, old: bool) -> Div {
+    let number = if old { view.old_lineno } else { view.new_lineno };
+    let origin = match view.origin {
         DiffLineOrigin::Context => None,
         other => Some(other),
     };
-    diff_line(&[number], origin, line_text(line))
+    diff_line(&[number], origin, view.text.clone())
 }
 
-fn side(side: SplitSide, old: bool) -> Div {
-    match side {
-        SplitSide::Empty => diff_line(&[None], None, ""),
-        SplitSide::Line(line) => line_side(line, old),
-        SplitSide::Missing => diff_line(&[None], None, copy::DIFF_ROW_UNAVAILABLE),
+fn side(view: &Option<DiffLineView>, old: bool) -> Div {
+    match view {
+        Some(view) => line(view, old),
+        None => diff_line(&[None], None, SharedString::default()),
     }
 }
 
-fn row(view: DiffRowView, props: &DiffViewer) -> AnyElement {
+fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     match view {
-        DiffRowView::File(file) => file_row(file).into_any_element(),
-        DiffRowView::Hunk { file, hunk, header } => {
-            let action = props.hunk_action.and_then(|build| build(file, hunk));
-            hunk_header(header, action).into_any_element()
+        DiffRow::File(file) => file_row(file).into_any_element(),
+        DiffRow::Hunk { file, hunk, header } => {
+            let action = props.hunk_action.and_then(|build| build(*file, *hunk));
+            hunk_header(header.clone(), action).into_any_element()
         }
-        DiffRowView::Unified(body) => {
-            diff_line(&[body.old_lineno, body.new_lineno], Some(body.origin), line_text(body))
+        DiffRow::Unified(body) => {
+            diff_line(&[body.old_lineno, body.new_lineno], Some(body.origin), body.text.clone())
                 .into_any_element()
         }
-        DiffRowView::Split { old, new } => div()
+        DiffRow::Split { old, new } => div()
             .flex()
             .flex_1()
             .h_full()
             .child(side(old, true))
             .child(side(new, false))
             .into_any_element(),
-        DiffRowView::Binary => div()
+        DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))
             .child(muted_text(copy::DIFF_BINARY))
             .into_any_element(),
-        DiffRowView::ImageSlice { slice, before, after } => {
-            image_slice(slice, before, after).into_any_element()
+        DiffRow::ImageSlice { slice, before, after } => {
+            image_slice(*slice, model.preview(before.as_deref()), model.preview(after.as_deref()))
+                .into_any_element()
         }
-        DiffRowView::Missing => div()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .child(muted_text(copy::DIFF_ROW_UNAVAILABLE))
-            .into_any_element(),
     }
 }
 
@@ -126,6 +121,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
     let notice = match model.status() {
         DiffStatus::Idle => Some(copy::DIFF_IDLE),
         DiffStatus::Loading => Some(copy::DIFF_LOADING),
+        DiffStatus::Failed => Some(copy::DIFF_FAILED),
         DiffStatus::Ready if model.is_empty() => Some(copy::DIFF_NO_CHANGES),
         DiffStatus::Ready => None,
     };
@@ -135,7 +131,7 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
             let total = model.len();
             let window = scrolled_rows(props.scroll, total);
             let rows =
-                model.visible(window.clone()).into_iter().map(|view| row(view, props)).collect();
+                model.visible(window.clone()).iter().map(|view| row(model, view, props)).collect();
             virtual_list(DIFF_LIST_ID, props.scroll, total, window, rows)
                 .debug_selector(|| DIFF_LIST_SELECTOR.to_owned())
                 .into_any_element()

@@ -7,7 +7,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
     WeakEntity, Window, div, px, rgb,
 };
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{DiffFile, GraphPage, ImageBlobRead, RepositoryUnavailableReason};
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -227,11 +227,17 @@ impl RepositoryView {
     }
 
     fn load_diff(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         let Some(parents) = self.graph.parents(sha) else {
+            let error = Error::Validation { reason: copy::DIFF_PARENTS_UNKNOWN.to_owned() };
+            if let DiffEffect::Failed(detail) = self.diff.reject(&short, &error) {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
+                });
+            }
             return;
         };
-        let generation =
-            self.diff.begin(&sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>());
+        let generation = self.diff.begin(&short);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         let messages = self.messages.clone();

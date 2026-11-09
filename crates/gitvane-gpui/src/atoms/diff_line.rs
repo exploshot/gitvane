@@ -31,7 +31,11 @@ fn gutter(number: Option<u32>) -> Div {
         .children(number.map(|number| SharedString::from(number.to_string())))
 }
 
-pub fn diff_line(numbers: &[Option<u32>], origin: Option<DiffLineOrigin>, text: &str) -> Div {
+pub fn diff_line(
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    text: SharedString,
+) -> Div {
     div()
         .flex()
         .flex_1()
@@ -44,11 +48,5 @@ pub fn diff_line(numbers: &[Option<u32>], origin: Option<DiffLineOrigin>, text: 
         .text_sm()
         .when_some(background(origin), |line, color| line.bg(rgb(color)))
         .children(numbers.iter().copied().map(gutter))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(rgb(foreground(origin)))
-                .child(SharedString::from(text.to_owned())),
-        )
+        .child(div().flex_1().min_w_0().text_color(rgb(foreground(origin))).child(text))
 }

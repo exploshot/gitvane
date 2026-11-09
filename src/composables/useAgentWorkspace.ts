@@ -240,7 +240,7 @@ async function loadOsSandboxOptIn(path: string): Promise<void> {
   try {
     const result = await commands.getRepositorySettings(path)
     if (repository.repoPath === path && result.status === 'ok') {
-      osSandboxOptIn.value = result.data.osSandboxAgentsEnabled
+      osSandboxOptIn.value = result.data.osSandboxAgentsEnabled === true
     }
   } catch {
     if (repository.repoPath === path) osSandboxOptIn.value = false

@@ -364,7 +364,6 @@ define_error_codes! {
     Error::FeedbackLogUnavailable { .. } => "feedback_log_unavailable", Unavailable,
     Error::FeedbackSnapshotFailed { .. } => "feedback_snapshot_failed", Unavailable,
     Error::Validation { .. } => "validation", InvalidInput,
-    Error::SettingsFile { .. } => "settings_file", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,

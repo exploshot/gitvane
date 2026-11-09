@@ -24,7 +24,10 @@ pub fn model_for_cli(settings: &AppSettings, cli: AgentCli) -> Option<ModelField
 
 pub fn app_settings(store: &store::SqlStore) -> Result<AppSettings> {
     match store::get_app_settings(store)? {
-        Some(settings) => Ok(settings.validated()?.clone()),
+        Some(settings) => {
+            settings.validated()?;
+            Ok(settings)
+        }
         None => Ok(AppSettings::default()),
     }
 }

@@ -33,7 +33,6 @@ pub enum SettingKind {
     Choice { options: &'static [&'static str] },
     Number { min: u64, max: u64, step: u64, unit: &'static str },
     Text,
-    Chord,
     Map,
 }
 

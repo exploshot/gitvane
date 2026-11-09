@@ -11,6 +11,7 @@ use super::{
     committer::begin_immediate,
     keyspace::RecordKey,
     registry::FORMAT_VERSION,
+    repository_settings_migration::migrate_repository_settings,
     table::{ENGINE_RECORDS, ENGINE_SUBJECT, EngineTable, typed_record, write_format_version},
     transfer,
 };
@@ -19,13 +20,13 @@ use crate::{
     sql::network_mount::is_local_filesystem,
 };
 
-pub const ENGINE_FORMAT: u32 = 1;
+pub const ENGINE_FORMAT: u32 = 2;
 
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
 
 pub type MigrationStep = fn(&mut EngineTable<'_>) -> Result<(), Error>;
 
-pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[];
+pub(super) const MIGRATION_STEPS: &[MigrationStep] = &[migrate_repository_settings];
 
 pub fn backup_path(path: &Path, from_format: u32) -> PathBuf {
     let mut name = path.as_os_str().to_owned();

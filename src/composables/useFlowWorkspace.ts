@@ -125,7 +125,7 @@ function enableOsSandbox(): void {
   repositoryOptInPending.value = true
   void retryTransientRead(() => commands.setOsSandboxAgentsEnabled(path, true)).then(result => {
     if (generation !== repositorySettingsGeneration) return
-    repositoryOptIn.value = result.status === 'ok' && result.data.osSandboxAgentsEnabled
+    repositoryOptIn.value = result.status === 'ok' && result.data.osSandboxAgentsEnabled === true
       ? 'enabled' : 'unavailable'
     if (repositoryOptIn.value === 'enabled') backgroundTasks.resolveFailure({ kind: 'component-progress', repoPath: path,
       subject: FLOW_COPY.osSandboxOptInUnavailable, identityKey: FLOW_OPT_IN_WRITE_SCOPE })

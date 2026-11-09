@@ -61,7 +61,7 @@ pub const HISTORY_SIZE_REPORT: Keyspace<HistorySizeReport> =
     Keyspace::new("cache.history_size_report", &[0x20, 0x01], 1, DurabilityClass::Relaxed);
 
 pub const REPOSITORY_SETTINGS: Keyspace<RepositorySettings> =
-    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 1, DurabilityClass::Synced);
+    Keyspace::new("durable.repository_settings", &[0x30, 0x01], 2, DurabilityClass::Synced);
 
 pub const REPOSITORY_COMMAND_OPTIONS: Keyspace<RepositoryCommandOptions> =
     Keyspace::new("durable.repository_command_options", &[0x30, 0x02], 1, DurabilityClass::Synced);

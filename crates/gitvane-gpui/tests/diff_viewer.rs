@@ -169,7 +169,7 @@ fn load_errors_map_to_failed_effects_with_the_detail() {
     let generation = model.begin(SHORT);
     let effect = model.apply(generation, Err(failure()));
     assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
-    assert_eq!(model.status(), DiffStatus::Idle);
+    assert_eq!(model.status(), DiffStatus::Failed);
     assert!(model.is_empty());
     let generation = model.begin(SHORT);
     model.apply(generation, Ok(vec![image_file()]));

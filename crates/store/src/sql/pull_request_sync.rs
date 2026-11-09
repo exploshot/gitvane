@@ -1,8 +1,7 @@
 // see NGG-226
 use shared_errors::{Error, Result};
 
-use crate::durable_engine::DurableEngine;
-use crate::engine::{PULL_REQUEST_SYNC_STATES, RecordKey, Snapshot, WriteSet};
+use crate::engine::{DurableEngine, PULL_REQUEST_SYNC_STATES, RecordKey, Snapshot, WriteSet};
 use crate::sql::db_models::StoredPullRequestSyncState;
 use crate::sql::error::bounded_value;
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
@@ -165,7 +164,7 @@ fn sync_key(provider_repository_id: &RecordId) -> RecordKey {
     RecordKey::new().text(provider_repository_id.as_str())
 }
 
-fn find_stored_state(
+pub(crate) fn find_stored_state(
     snapshot: &Snapshot,
     provider_repository_id: &RecordId,
 ) -> Result<Option<StoredPullRequestSyncState>> {

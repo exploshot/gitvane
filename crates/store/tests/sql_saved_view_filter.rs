@@ -117,6 +117,14 @@ async fn population(store: &SqlStore, repository_id: &RecordId) -> usize {
     store.list_pull_requests(repository_id.clone()).await.expect("population").len()
 }
 
+async fn population_exceeds_list_limit(store: &SqlStore, repository_id: &RecordId) -> bool {
+    let overflow = format!("list exceeds {PULL_REQUEST_LIST_LIMIT} records");
+    matches!(
+        store.list_pull_requests(repository_id.clone()).await,
+        Err(Error::Store { detail, .. }) if detail == overflow
+    )
+}
+
 async fn seed_many(store: &SqlStore, repository_id: &RecordId, count: usize) {
     let head = seeded_oid("aa");
     for index in 1..=count {
@@ -641,7 +649,7 @@ async fn the_plain_filter_path_reports_truncation_over_the_list_limit() {
 
     let limit = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit");
     seed_many(&store, &repository_id, limit + TRUNCATION_MARGIN).await;
-    assert!(population(&store, &repository_id).await >= limit + ONE_ROW);
+    assert!(population_exceeds_list_limit(&store, &repository_id).await);
 
     let result = store
         .list_pull_requests_matching_filter(PrQuery::State(PrQueryState::Open))
@@ -1103,7 +1111,7 @@ async fn a_saved_view_matching_more_than_the_list_limit_reports_truncation() {
 
     let target_count = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("limit") + 1;
     seed_many(&store, &repo.id, target_count).await;
-    assert_eq!(population(&store, &repo.id).await, target_count);
+    assert!(population_exceeds_list_limit(&store, &repo.id).await);
 
     let mut view = saved_pr_view(Some(&account.id));
     view.id = seeded_id("fb");

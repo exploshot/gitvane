@@ -2589,6 +2589,7 @@ async fn preview_identity_tracks_the_current_revision_and_scoped_proposal() {
         pull_request_id: pull_id.as_str().to_owned(),
         revision: revision.to_string(),
     };
+    drop(store);
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let service = PreviewService::new(Arc::clone(&store));
     assert_eq!(

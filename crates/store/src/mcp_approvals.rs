@@ -155,7 +155,7 @@ fn stage_origin_deletions(
         if stored.origin_repository_identity == origin_repository_identity
             && keep_digest != Some(stored.configuration_digest.as_str())
         {
-            writes.delete_if(&MCP_TOOL_APPROVALS, &key, record.version);
+            writes.delete_if(&MCP_TOOL_APPROVALS, &key, record.version)?;
         }
     }
     Ok(())
@@ -193,7 +193,7 @@ fn stage_scope(snapshot: &Snapshot, scope: ToolApprovalScope) -> Result<WriteSet
     if current == scope {
         return Ok(writes);
     }
-    writes.delete_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new());
+    writes.delete_prefix(&MCP_TOOL_APPROVALS, &RecordKey::new())?;
     writes.put_if(&MCP_APPROVAL_SCOPE, &singleton_key(), version, &scope)?;
     Ok(writes)
 }
@@ -253,7 +253,7 @@ fn stage_revocation(
     let key = approval_key(approval, origin_repository_identity);
     let version = snapshot.version(&MCP_TOOL_APPROVALS, &key)?;
     if version != RecordVersion::ABSENT {
-        writes.delete_if(&MCP_TOOL_APPROVALS, &key, version);
+        writes.delete_if(&MCP_TOOL_APPROVALS, &key, version)?;
     }
     Ok(writes)
 }
@@ -277,7 +277,7 @@ fn stage_activation(snapshot: &Snapshot, activation: &McpServerActivation) -> Re
                 &MCP_APPROVAL_POLICY_DIGESTS,
                 &repository_key(repository_identity),
                 version,
-            );
+            )?;
         }
     }
     let version = match &prior {

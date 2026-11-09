@@ -183,7 +183,7 @@ fn retain(
     }
     let mut writes = WriteSet::new();
     for stale_head in &stale_heads {
-        writes.delete_prefix(&REVIEW_MARKS, &pull_request.clone().text(stale_head));
+        writes.delete_prefix(&REVIEW_MARKS, &pull_request.clone().text(stale_head))?;
     }
     if head_write == HeadWrite::Always || head_changed || pruned > 0 {
         writes.put_if(&REVIEW_MARK_HEADS, &pull_request, version, &head)?;
@@ -336,7 +336,7 @@ impl SqlStore {
                     && mark.file_id == parts.file_id
                     && mark.section_id == parts.section_id
                 {
-                    retained.writes.delete(&REVIEW_MARKS, key);
+                    retained.writes.delete(&REVIEW_MARKS, key)?;
                 }
             }
             Ok((retained.writes, ()))

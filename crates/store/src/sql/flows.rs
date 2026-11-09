@@ -331,7 +331,7 @@ impl SqlStore {
                         &FLOW_SIMULATIONS,
                         &simulation_key(&id, entry.value.0),
                         entry.version,
-                    );
+                    )?;
                 }
                 Ok((writes, simulation.clone()))
             })

@@ -70,8 +70,12 @@ impl WriteSet {
         self.stage(keyspace, key, Some(expected), Mutation::Delete)
     }
 
-    pub fn delete_prefix<V>(&mut self, keyspace: &Keyspace<V>, prefix: &RecordKey) {
-        self.stage(keyspace, prefix, None, Mutation::DeletePrefix);
+    pub fn delete_prefix<V>(
+        &mut self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<(), Error> {
+        self.stage(keyspace, prefix, None, Mutation::DeletePrefix)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -95,7 +99,7 @@ impl WriteSet {
         let physical_key = keyspace.physical_key(key);
         let stored_bytes = match &mutation {
             Mutation::Put(value) => value.len() + RECORD_VERSION_BYTES,
-            Mutation::Delete => 0,
+            Mutation::Delete | Mutation::DeletePrefix => 0,
         };
         if physical_key.len().max(stored_bytes) > MAX_RECORD_BYTES {
             return Err(store_failure("stage", keyspace.name(), "record exceeds size limit"));

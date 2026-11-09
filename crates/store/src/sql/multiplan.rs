@@ -1260,7 +1260,7 @@ fn stage_entity_owners(
     let before = previous.map(|loaded| entity_ids(&loaded.stored)).unwrap_or_default();
     let after = entity_ids(stored);
     for (entity, id) in before.difference(&after) {
-        writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, id));
+        writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, id))?;
     }
     for (entity, id) in after.difference(&before) {
         let key = entity_owner_key(entity, id);
@@ -1291,7 +1291,7 @@ pub(crate) fn stage_multiplan(
         writes.delete(
             &MULTIPLAN_REPOSITORY_PRS,
             &repository_pr_key(repository_id, multiplan_id, pr_id),
-        );
+        )?;
     }
     for (repository_id, multiplan_id, pr_id) in after.difference(&before) {
         writes.put(
@@ -1547,15 +1547,15 @@ pub fn delete_multiplan(store: &SqlStore, id: &str) -> Result<bool> {
                 return Ok((WriteSet::new(), false));
             };
             let mut writes = WriteSet::new();
-            writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version);
+            writes.delete_if(&MULTIPLANS, &multiplan_key(&id), loaded.version)?;
             for (entity, entity_id) in entity_ids(&loaded.stored) {
-                writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id));
+                writes.delete(&MULTIPLAN_ENTITY_OWNERS, &entity_owner_key(entity, &entity_id))?;
             }
             for (repository_id, multiplan_id, pr_id) in repository_pr_keys(&loaded.stored) {
                 writes.delete(
                     &MULTIPLAN_REPOSITORY_PRS,
                     &repository_pr_key(&repository_id, &multiplan_id, &pr_id),
-                );
+                )?;
             }
             Ok((writes, true))
         })

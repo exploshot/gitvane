@@ -169,7 +169,7 @@ fn stage_indexes(writes: &mut WriteSet, execution: &FlowExecution) -> Result<()>
     if execution.state == FlowExecutionState::Running {
         writes.put(&FLOW_RUNNING_EXECUTIONS, &running_key, &entry)?;
     } else {
-        writes.delete(&FLOW_RUNNING_EXECUTIONS, &running_key);
+        writes.delete(&FLOW_RUNNING_EXECUTIONS, &running_key)?;
     }
     Ok(())
 }

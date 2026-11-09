@@ -1274,3 +1274,97 @@ impl SqlStore {
         })
     }
 }
+
+#[cfg(feature = "test-support")]
+impl SqlStore {
+    pub async fn retag_agent_artifacts_for_test(
+        &self,
+        selector: ArtifactSelectorForTest,
+        kind: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&(&selector, &kind))?, move |snapshot, writes| {
+            let mut changed = 0;
+            for (key, record) in snapshot.scan_prefix(&AGENT_ARTIFACTS, &RecordKey::new())? {
+                let selected = match &selector {
+                    ArtifactSelectorForTest::Id(id) => record.value.id == *id,
+                    ArtifactSelectorForTest::Kind(current) => record.value.kind == *current,
+                };
+                if selected {
+                    let mut next = record.value.clone();
+                    next.kind = kind.clone();
+                    writes.put_if(&AGENT_ARTIFACTS, &key, record.version, &next)?;
+                    changed += 1;
+                }
+            }
+            Ok(changed)
+        })
+        .await
+    }
+
+    pub async fn remove_agent_artifact_for_test(&self, id: String) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&id)?, move |snapshot, writes| {
+            let Some(record) = snapshot.get(&AGENT_ARTIFACTS, &artifact_key(&id))? else {
+                return Ok(0);
+            };
+            writes.delete(&AGENT_ARTIFACTS, &artifact_key(&id))?;
+            writes.delete(&AGENT_ARTIFACTS_BY_RUN, &run_key(&record.value.run_id).text(&id))?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn remove_model_account_pool_state_for_test(&self) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&())?, |snapshot, writes| {
+            if snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?.is_none() {
+                return Ok(0);
+            }
+            writes.delete(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn replace_model_account_pool_state_for_test(
+        &self,
+        state_json: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&state_json)?, move |snapshot, writes| {
+            let Some(record) = snapshot.get(&MODEL_ACCOUNT_POOL_STATE, &singleton_key())? else {
+                return Ok(0);
+            };
+            writes.put_if(
+                &MODEL_ACCOUNT_POOL_STATE,
+                &singleton_key(),
+                record.version,
+                &crate::agent_records::StoredPoolState { state_json: state_json.clone() },
+            )?;
+            Ok(1)
+        })
+        .await
+    }
+
+    pub async fn set_agent_run_resume_session_for_test(
+        &self,
+        run_id: AgentRunId,
+        session_id: String,
+    ) -> Result<usize> {
+        self.commit_runs(payload_bytes_of(&(&run_id, &session_id))?, move |snapshot, writes| {
+            let key = run_key(&run_id.to_hex());
+            let Some(record) = snapshot.get(&AGENT_RUNS, &key)? else {
+                return Ok(0);
+            };
+            let mut next = record.value.clone();
+            next.resume_session_id = Some(session_id.clone());
+            writes.put_if(&AGENT_RUNS, &key, record.version, &next)?;
+            Ok(1)
+        })
+        .await
+    }
+}
+
+#[cfg(feature = "test-support")]
+#[derive(Debug, Clone, serde::Serialize)]
+pub enum ArtifactSelectorForTest {
+    Id(String),
+    Kind(String),
+}

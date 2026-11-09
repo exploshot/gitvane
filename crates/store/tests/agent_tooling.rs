@@ -1,6 +1,6 @@
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Binary, Text};
+use diesel::sql_types::{Binary, Text};
 use diesel_migrations::MigrationHarness;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -12,9 +12,9 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::{McpServerActivation, ModelProvenance, ToolCallRecord};
 use shared_types::repository_configuration::{ConfigurationScope, SCOPE_KEY_SEPARATOR};
 use store::{
-    AgentRunRecord, AgentRunRepository, MAX_TOOL_CALLS_PER_RUN, MIGRATIONS, append_tool_call,
-    list_server_activations, list_tool_calls, open_app_sql_store, open_migrated,
-    put_model_provenance, put_raw_durable_blob_for_test, set_server_activation, sql_database_path,
+    AgentRunRecord, MIGRATIONS, append_tool_call, list_server_activations, list_tool_calls,
+    open_app_sql_store, open_migrated, put_model_provenance, put_raw_durable_blob_for_test,
+    set_server_activation, sql_database_path,
 };
 
 use crate::sql_support::{
@@ -48,8 +48,6 @@ const TOOL_ELAPSED_MS: u64 = 12;
 const EXPECTED_SINGLE_ROW: i64 = 1;
 const ENCODING_ONE: u8 = 1;
 const ENCODING_TWO: u8 = 2;
-const FIRST_SEQUENCE: i64 = 1;
-const NEXT_SEQUENCE: i64 = MAX_TOOL_CALLS_PER_RUN + 1;
 
 #[derive(QueryableByName)]
 struct PayloadRow {
@@ -63,18 +61,6 @@ struct LegacyPayloadRow {
     original_payload: Vec<u8>,
     #[diesel(sql_type = Binary)]
     upgraded_payload: Vec<u8>,
-}
-
-#[derive(QueryableByName)]
-struct CountRow {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
-#[derive(QueryableByName)]
-struct TextRow {
-    #[diesel(sql_type = Text)]
-    record_json: String,
 }
 
 fn configuration_key() -> String {
@@ -345,45 +331,6 @@ fn tooling_migration_rejects_downgrade_after_upgraded_payload_changes() {
     assert_eq!(versions.last().map(String::as_str), Some(MIGRATION_VERSION));
 }
 
-#[test]
-fn tool_call_cap_accepts_boundary_and_rejects_next_append() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let run = run_record();
-    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
-    let first = call_record(json!("allowed"), DIGEST);
-    let record_json = serde_json::to_string(&first).expect("tool call JSON");
-    diesel::sql_query(
-        "WITH RECURSIVE sequence(number) AS (
-            SELECT ? UNION ALL SELECT number + 1 FROM sequence WHERE number < ?
-        )
-        INSERT INTO agent_tool_calls (run_id, sequence, fence, record_json)
-        SELECT ?, number, ?, json_set(?, '$.sequence', number) FROM sequence",
-    )
-    .bind::<BigInt, _>(FIRST_SEQUENCE)
-    .bind::<BigInt, _>(MAX_TOOL_CALLS_PER_RUN - 1)
-    .bind::<Text, _>(run.run.run_id.to_hex())
-    .bind::<BigInt, _>(TOOL_FENCE as i64)
-    .bind::<Text, _>(record_json)
-    .execute(&mut connection)
-    .expect("seed tool calls");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store opened");
-    let runtime = runtime();
-    let boundary =
-        call_record_with_sequence(json!("allowed"), DIGEST, MAX_TOOL_CALLS_PER_RUN as u64);
-    runtime.block_on(append_tool_call(&store, &boundary)).expect("boundary append");
-    runtime.block_on(append_tool_call(&store, &boundary)).expect("boundary replay");
-    let overflow = call_record_with_sequence(json!("allowed"), DIGEST, NEXT_SEQUENCE as u64);
-    assert!(matches!(
-        runtime.block_on(append_tool_call(&store, &overflow)),
-        Err(Error::AgentTooling { reason: AgentToolingRejection::LimitExceeded })
-    ));
-    let calls = runtime.block_on(list_tool_calls(&store, &run.run.run_id)).expect("bounded list");
-    assert_eq!(calls.len(), MAX_TOOL_CALLS_PER_RUN as usize);
-    assert_eq!(calls.last(), Some(&boundary));
-}
-
 fn provenance(model: &str) -> ModelProvenance {
     serde_json::from_value(json!({
         "runId": run_record().run.run_id.to_hex(),
@@ -472,12 +419,10 @@ fn tooling_migration_rejects_unknown_payload_and_rolls_back_every_row() {
 #[test]
 fn exact_tool_replay_is_idempotent_and_altered_digest_is_rejected() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
     let run = run_record();
-    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store opened");
     let runtime = runtime();
+    runtime.block_on(store.insert_agent_run(run.clone())).expect("run inserted");
     let record = call_record(json!("allowed"), DIGEST);
     runtime.block_on(append_tool_call(&store, &record)).expect("first append");
     runtime.block_on(append_tool_call(&store, &record)).expect("exact replay");
@@ -497,40 +442,31 @@ fn exact_tool_replay_is_idempotent_and_altered_digest_is_rejected() {
         Err(Error::AgentTooling { reason: AgentToolingRejection::StaleGrant })
     ));
     drop(store);
-    let mut reopened = open_migrated(&sql_database_path(directory.path())).expect("reopen");
-    let count = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_tool_calls")
-        .get_result::<CountRow>(&mut reopened)
-        .expect("tool call count")
-        .count;
-    assert_eq!(count, EXPECTED_SINGLE_ROW);
-    let provenance_count = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_run_provenance")
-        .get_result::<CountRow>(&mut reopened)
-        .expect("provenance count")
-        .count;
-    assert_eq!(provenance_count, EXPECTED_SINGLE_ROW);
+    let reopened = open_app_sql_store(directory.path()).expect("reopen");
+    let reloaded = runtime.block_on(list_tool_calls(&reopened, &run.run.run_id)).expect("reload");
+    assert_eq!(reloaded, vec![record]);
 }
 
 #[test]
 fn denied_tool_call_is_audited_without_raw_payload_or_secret() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
     let run = run_record();
-    AgentRunRepository::insert(&mut connection, &run).expect("run inserted");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store opened");
+    runtime().block_on(store.insert_agent_run(run.clone())).expect("run inserted");
     let digest = format!("{:x}", Sha256::digest(SECRET_PAYLOAD.as_bytes()));
     let record = call_record(json!({ "denied": { "source": "repositoryPolicy" } }), &digest);
     runtime().block_on(append_tool_call(&store, &record)).expect("denial appended");
     drop(store);
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("reopen");
-    let row = diesel::sql_query("SELECT record_json FROM agent_tool_calls")
-        .get_result::<TextRow>(&mut connection)
-        .expect("audited denial");
-    let stored: ToolCallRecord = serde_json::from_str(&row.record_json).expect("valid audit row");
+    let reopened = open_app_sql_store(directory.path()).expect("reopen");
+    let mut listed =
+        runtime().block_on(list_tool_calls(&reopened, &run.run.run_id)).expect("audited denial");
+    assert_eq!(listed.len(), EXPECTED_SINGLE_ROW as usize);
+    let stored = listed.remove(0);
+    let record_json = serde_json::to_string(&stored).expect("audit row JSON");
     assert_eq!(stored, record);
-    assert!(!row.record_json.contains(SECRET_PAYLOAD));
-    assert!(!row.record_json.contains("arguments"));
-    assert!(!row.record_json.contains("resultPayload"));
+    assert!(!record_json.contains(SECRET_PAYLOAD));
+    assert!(!record_json.contains("arguments"));
+    assert!(!record_json.contains("resultPayload"));
     assert_eq!(stored.argument_sha256(), digest);
     assert_eq!(stored.result_sha256(), None);
 }

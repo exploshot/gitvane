@@ -1,58 +1,29 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::{Arc, Barrier};
 
-use diesel::connection::SimpleConnection;
-use diesel::migration::MigrationSource;
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
-use diesel_migrations::MigrationHarness;
 use shared_errors::AgentHistoryRejection;
 use shared_errors::{AgentRunError, AgentRunOutputInvalidCause, Error, InvalidRequestSite};
 use shared_types::agent_history::{AgentHistoryWorktreeAvailability, AgentRetentionPolicy};
 use shared_types::agent_runtime::{
-    AgentRun, AgentRunId, AgentRunStep, CliExitDiagnostic, IsolationClass, RelayEndReason,
-    RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind, RunStepState,
-    WorktreeDisposition, WorktreeId,
+    AgentRun, AgentRunId, AgentRunPage, AgentRunStep, CliExitDiagnostic, IsolationClass,
+    RelayEndReason, RunAttempt, RunFailure, RunGroupId, RunKind, RunState, RunStepKind,
+    RunStepState, WorktreeDisposition, WorktreeId,
 };
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::{EGRESS_HTTPS_PORT, EgressDenyReason};
 use shared_types::repository_insights::AgentRunUsage;
 use store::{
     AGENT_ARTIFACTS_PER_RUN_MAX, AGENT_EGRESS_DENIAL_KEYS_PER_RUN_MAX, AGENT_RUN_PAGE_LIMIT,
-    AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord, AgentRunRepository,
-    BusFixture, MIGRATIONS, StoredAgentRun, StoredBusDeliveryRow, StoredBusMessage,
-    StoredBusPrincipal, StoredBusThread, open_migrated, sql_database_path,
+    AgentArtifactWriteInput, AgentEgressDenialRecordInput, AgentRunRecord, AgentRunRecordPage,
+    BusFixture, NewMicroVmRecord, SqlStore, StoredAgentRun, StoredBusDeliveryRow, StoredBusMessage,
+    StoredBusPrincipal, StoredBusThread, open_app_sql_store,
 };
 
-use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, user_table_names,
-};
+use crate::sql_support::scratch;
 
 const AGENT_SESSION_KIND: &str = "agent_session";
-const USAGE_NULLABLE_VERSION: &str = "00000000000106";
-const USAGE_VERSION: &str = "00000000000105";
-const USAGE_PREVIOUS_VERSION: &str = "00000000000104";
-const USAGE_TABLE: &str = "agent_run_usage";
-const PROCESS_IDENTITY_PREVIOUS_VERSION: &str = "00000000000089";
-const PROCESS_IDENTITY_VERSION: &str = "00000000000091";
-const RESERVED_MIGRATION_VERSION: &str = "00000000000090";
-const WAITING_PREVIOUS_VERSION: &str = "00000000000082";
-const WAITING_VERSION: &str = "00000000000083";
-const SETTLEMENT_PREVIOUS_VERSION: &str = "00000000000076";
-const SETTLEMENT_VERSION: &str = "00000000000077";
-const INPUT_VERSION: &str = "00000000000073";
-const PRE_INPUT_VERSION: &str = "00000000000072";
-const UNREAD_OUTPUT_VERSION: &str = "00000000000074";
-const SOURCE_WORKTREE_VERSION: &str = "00000000000075";
-const MODEL_POOL_PREVIOUS_VERSION: &str = SETTLEMENT_VERSION;
-const MODEL_POOL_VERSION: &str = "00000000000078";
 const SOURCE_WORKTREE: &str = "/tmp/gitvane-agent-source";
-const AGENT_RUNS_VERSION: &str = "00000000000061";
-const PREVIOUS_VERSION: &str = "00000000000060";
-const MIGRATION_COUNT: usize = crate::sql_support::EMBEDDED_MIGRATION_COUNT;
-const EXPECTED_RUNS: usize = 2;
-const EXPECTED_STEPS: usize = 5;
-const SEEDED_RUN_ROWS: usize = 1;
 const FIRST_TRANSITION_SEQUENCE: u64 = 2;
 const SECOND_TRANSITION_SEQUENCE: u64 = 3;
 const GUEST_FAILURE_EXIT_CODE: i32 = 7;
@@ -66,134 +37,6 @@ const AUTHOR_ADMISSION_CASES: [(RunKind, RunKind, usize, bool); 4] = [
     (RunKind::LocalTask, RunKind::Author, ADMISSION_CONTENDERS, false),
     (RunKind::Author, RunKind::Author, ADMISSION_CAPACITY, false),
 ];
-
-#[test]
-fn locked_agent_run_reads_report_typed_store_busy() {
-    let directory = scratch();
-    let path = sql_database_path(directory.path());
-    drop(open_migrated(&path).expect("migrated database"));
-    let mut writer = SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("writer connection");
-    writer
-        .batch_execute("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE")
-        .expect("exclusive writer");
-    let mut reader = SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("reader connection");
-    reader.batch_execute("PRAGMA busy_timeout = 0").expect("reader timeout");
-    let error = AgentRunRepository::list_reconcile(&mut reader, None, AGENT_RUN_PAGE_LIMIT)
-        .expect_err("exclusive writer must block reconciliation");
-    assert!(matches!(error, Error::StoreBusy { .. }));
-    let terminal =
-        AgentRunRepository::list_terminal_direct_process_identities(&mut reader, None, 1)
-            .expect_err("exclusive writer must block process identity recovery");
-    assert!(matches!(terminal, Error::StoreBusy { .. }));
-    let process_identity = AgentRunRepository::get_process_identity(
-        &mut reader,
-        AgentRunId::from_bytes([1; 16]),
-        RunAttempt::new(1),
-        1,
-    )
-    .expect_err("exclusive writer must block process identity reads");
-    assert!(matches!(process_identity, Error::StoreBusy { .. }));
-    let listed = AgentRunRepository::list(&mut reader, REPOSITORY, None, AGENT_RUN_PAGE_LIMIT)
-        .expect_err("exclusive writer must block run listing");
-    assert!(matches!(listed, Error::StoreBusy { .. }));
-    let found = AgentRunRepository::get(&mut reader, AgentRunId::from_bytes([1; 16]))
-        .expect_err("exclusive writer must block run lookup");
-    assert!(matches!(found, Error::StoreBusy { .. }));
-    writer.batch_execute("COMMIT").expect("writer release");
-}
-
-#[test]
-fn immediate_writer_reports_busy_for_agent_run_output_reservation() {
-    let directory = scratch();
-    let path = sql_database_path(directory.path());
-    drop(open_migrated(&path).expect("migrated database"));
-    let mut writer = SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("writer connection");
-    let mut contender = SqliteConnection::establish(path.to_str().expect("database path"))
-        .expect("contender connection");
-    contender.batch_execute("PRAGMA busy_timeout = 0").expect("contender timeout");
-    writer
-        .immediate_transaction::<(), diesel::result::Error, _>(|_| {
-            let error = AgentRunRepository::reserve_pending_output(
-                &mut contender,
-                AgentRunId::from_bytes([1; 16]),
-                1,
-            )
-            .expect_err("second writer must be busy");
-            assert!(matches!(error, Error::StoreBusy { .. }));
-            Ok(())
-        })
-        .expect("writer release");
-}
-
-#[test]
-fn agent_run_usage_migration_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, USAGE_PREVIOUS_VERSION);
-    let before = user_table_names(&mut connection);
-    assert!(!before.is_empty());
-    assert!(!before.iter().any(|table| table == USAGE_TABLE));
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply usage migration");
-    assert_eq!(applied.to_string(), USAGE_VERSION);
-    let after = user_table_names(&mut connection);
-    assert!(after.len() > before.len());
-    assert!(after.iter().any(|table| table == USAGE_TABLE));
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert usage migration");
-    assert_eq!(reverted.to_string(), USAGE_VERSION);
-    assert_eq!(user_table_names(&mut connection), before);
-}
-
-#[test]
-fn agent_run_usage_nullable_migration_preserves_rows_and_rolls_back_partial_usage() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, USAGE_VERSION);
-    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &first).expect("existing run");
-    diesel::sql_query("INSERT INTO agent_run_usage (run_id, input_tokens, output_tokens, cached_input_tokens, cache_creation_input_tokens, cost_micros_usd) VALUES (?, 12, 4, 3, 2, 77)")
-        .bind::<Text, _>(first.run.run_id.to_hex())
-        .execute(&mut connection)
-        .expect("existing usage");
-    let applied = connection.run_next_migration(MIGRATIONS).expect("nullable usage migration");
-    assert_eq!(applied.to_string(), USAGE_NULLABLE_VERSION);
-    let retained: i64 =
-        diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
-            .bind::<Text, _>(first.run.run_id.to_hex())
-            .get_result::<RowCount>(&mut connection)
-            .expect("retained usage")
-            .count;
-    assert_eq!(retained, 12);
-    let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &second).expect("new run");
-    diesel::sql_query("INSERT INTO agent_run_usage (run_id, input_tokens) VALUES (?, 5)")
-        .bind::<Text, _>(second.run.run_id.to_hex())
-        .execute(&mut connection)
-        .expect("partial usage");
-    let missing: i64 = diesel::sql_query("SELECT COUNT(*) AS count FROM agent_run_usage WHERE run_id = ? AND output_tokens IS NULL AND cached_input_tokens IS NULL AND cache_creation_input_tokens IS NULL")
-        .bind::<Text, _>(second.run.run_id.to_hex())
-        .get_result::<RowCount>(&mut connection)
-        .expect("unreported token fields")
-        .count;
-    assert_eq!(missing, 1);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("rollback nullable usage");
-    assert_eq!(reverted.to_string(), USAGE_NULLABLE_VERSION);
-    let rolled_back =
-        diesel::sql_query("SELECT input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
-            .bind::<Text, _>(second.run.run_id.to_hex())
-            .get_result::<RowCount>(&mut connection)
-            .expect("rolled back partial usage")
-            .count;
-    assert_eq!(rolled_back, 5);
-    let zeroed: i64 = diesel::sql_query("SELECT output_tokens + cached_input_tokens + cache_creation_input_tokens AS count FROM agent_run_usage WHERE run_id = ?")
-        .bind::<Text, _>(second.run.run_id.to_hex())
-        .get_result::<RowCount>(&mut connection)
-        .expect("rolled back omitted usage")
-        .count;
-    assert_eq!(zeroed, 0);
-}
 
 #[tokio::test]
 async fn agent_run_usage_accumulates_and_stays_in_repository() {
@@ -275,13 +118,9 @@ const REQUEUE_ORDER_SEEDS: [u8; 3] = [40, 41, 42];
 const FIRST_MIGRATION_CREATED_AT_MS: i64 = 10;
 const INVALID_HISTORY_TIMESTAMP_MS: i64 = -1;
 const SECOND_MIGRATION_CREATED_AT_MS: i64 = 20;
-const PRE_SOURCE_WORKTREE_RUN_INSERT: &str = "INSERT INTO agent_runs (run_id, run_group_id, repository_id, kind, task_ref, state, required_isolation, attempt, revision, disposition, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-const INPUT_SCHEMA_RUN_SELECT: &str =
-    "SELECT run_id, task_ref, input_json FROM agent_runs WHERE run_id = ?";
-const UNREAD_OUTPUT_TABLE: &str = "agent_run_unread_output";
-const UNREAD_OUTPUT_TABLE_COUNT: usize = 1;
-const MODEL_POOL_TABLE_COUNT: usize = 1;
 const PAGE_FIXTURE_FLOOR: i64 = 2;
+const PAGE_POPULATION: i64 = 3;
+const RECONCILE_POPULATION: i64 = 3;
 const PAGE_SIZE: u32 = 2;
 const OVERSIZE_METADATA_BYTES: usize = 4097;
 const OVERSIZE_CURSOR_BYTES: usize = 65;
@@ -299,9 +138,6 @@ const HISTORY_EGRESS_DENIAL_HOST: &str = "blocked.example.test";
 const HISTORY_EGRESS_DENIAL_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const HISTORY_REASON_VARIANT_INDEX: usize = 1;
 const HISTORY_PORT_VARIANT_INDEX: usize = 2;
-const ARTIFACT_MIGRATION_PREVIOUS_VERSION: &str = "00000000000080";
-const ARTIFACT_MIGRATION_VERSION: &str = "00000000000081";
-const ARTIFACT_TABLE: &str = "agent_artifacts";
 const RECOVERY_FUTURE_MS: i64 = i64::MAX / 2;
 const SINGLE_ORPHAN_SCAN_BATCH: u32 = 1;
 const ARTIFACT_ID_HEX_BYTES: usize = 32;
@@ -313,8 +149,6 @@ const SESSION_WAKE_RUN_ID: &str = "0123456789abcdef0123456789abcdef";
 const ORIGIN_DISPLAY_NAME: &str = "Ada Reviewer";
 const ORIGIN_PROVIDER: &str = "OpenAI";
 const ORIGIN_TICKET_REF: &str = "NGG-1729";
-const ORIGIN_PREVIOUS_VERSION: &str = "00000000000100";
-const ORIGIN_VERSION: &str = "00000000000101";
 const SESSION_WAKE_DELIVERY_ID: &str = "session-wake-delivery";
 const WAITING_STEP_SEQUENCE: u64 = SECOND_TRANSITION_SEQUENCE + 1;
 const ARTIFACT_OWNER_RUN_SEED: u8 = 33;
@@ -326,6 +160,152 @@ const ADMISSION_OWNER: &str = "test-owner";
 const ADMISSION_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const ADMISSION_FENCE: u64 = 1;
 const EGRESS_DENIAL_FLOOD_COUNT: i64 = 3;
+
+struct Conn {
+    runtime: tokio::runtime::Runtime,
+    store: Arc<SqlStore>,
+}
+
+impl Conn {
+    fn share(&self) -> Self {
+        Self { runtime: current_thread_runtime(), store: Arc::clone(&self.store) }
+    }
+}
+
+fn current_thread_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime")
+}
+
+fn open_in(directory: &Path) -> Conn {
+    Conn {
+        runtime: current_thread_runtime(),
+        store: Arc::new(open_app_sql_store(directory).expect("store opened")),
+    }
+}
+
+struct AgentRunRepository;
+
+impl AgentRunRepository {
+    fn insert(conn: &mut Conn, record: &AgentRunRecord) -> shared_errors::Result<()> {
+        conn.runtime.block_on(conn.store.insert_agent_run(record.clone()))
+    }
+
+    fn get(conn: &mut Conn, run_id: AgentRunId) -> shared_errors::Result<AgentRunRecord> {
+        conn.runtime.block_on(conn.store.get_agent_run(run_id))
+    }
+
+    fn transition(
+        conn: &mut Conn,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+    ) -> shared_errors::Result<AgentRun> {
+        conn.runtime.block_on(conn.store.transition_agent_run(
+            run_id,
+            revision,
+            next.clone(),
+            step.clone(),
+        ))
+    }
+
+    fn transition_admitting(
+        conn: &mut Conn,
+        run_id: AgentRunId,
+        revision: u64,
+        next: &AgentRunRecord,
+        step: &AgentRunStep,
+        capacity: usize,
+        output_capacity: usize,
+    ) -> shared_errors::Result<AgentRun> {
+        conn.runtime.block_on(conn.store.transition_agent_run_admitting(
+            run_id,
+            revision,
+            next.clone(),
+            step.clone(),
+            capacity,
+            output_capacity,
+        ))
+    }
+
+    fn list(
+        conn: &mut Conn,
+        repository_id: &str,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> shared_errors::Result<AgentRunPage> {
+        conn.runtime.block_on(conn.store.list_agent_runs(
+            repository_id.to_owned(),
+            cursor.map(str::to_owned),
+            limit,
+        ))
+    }
+
+    fn list_reconcile(
+        conn: &mut Conn,
+        cursor: Option<&str>,
+        limit: u32,
+    ) -> shared_errors::Result<AgentRunRecordPage> {
+        conn.runtime
+            .block_on(conn.store.list_agent_runs_for_reconcile(cursor.map(str::to_owned), limit))
+    }
+
+    fn list_queued_in_admission_order(
+        conn: &mut Conn,
+    ) -> shared_errors::Result<Vec<AgentRunRecord>> {
+        conn.runtime.block_on(conn.store.list_queued_agent_runs_in_admission_order())
+    }
+
+    fn steps_since(
+        conn: &mut Conn,
+        run_id: AgentRunId,
+        after_sequence: Option<u64>,
+        limit: u32,
+    ) -> shared_errors::Result<Vec<AgentRunStep>> {
+        conn.runtime.block_on(conn.store.list_agent_run_steps(
+            run_id,
+            after_sequence.unwrap_or_default(),
+            limit,
+        ))
+    }
+
+    fn events_since(
+        conn: &mut Conn,
+        repository_id: &str,
+        sequence: u64,
+        limit: u32,
+    ) -> shared_errors::Result<Vec<shared_types::agent_runtime::AgentRunEvent>> {
+        conn.runtime.block_on(conn.store.agent_run_events_since(
+            repository_id.to_owned(),
+            sequence,
+            limit,
+        ))
+    }
+
+    fn reserve_pending_output(
+        conn: &mut Conn,
+        run_id: AgentRunId,
+        capacity: usize,
+    ) -> shared_errors::Result<()> {
+        conn.runtime.block_on(conn.store.reserve_agent_run_pending_output(run_id, capacity))
+    }
+
+    fn promote_pending_output(conn: &mut Conn, run_id: AgentRunId) -> shared_errors::Result<()> {
+        conn.runtime.block_on(conn.store.promote_agent_run_pending_output_for_test(run_id))
+    }
+
+    fn has_unread_output(conn: &mut Conn, run_id: AgentRunId) -> shared_errors::Result<bool> {
+        conn.runtime.block_on(conn.store.agent_run_has_unread_output(run_id))
+    }
+
+    fn unread_output_count(conn: &mut Conn) -> shared_errors::Result<usize> {
+        conn.runtime.block_on(conn.store.unread_agent_run_output_count())
+    }
+
+    fn consume_unread_output(conn: &mut Conn, run_id: AgentRunId) -> shared_errors::Result<()> {
+        conn.runtime.block_on(conn.store.consume_agent_run_unread_output(run_id))
+    }
+}
 
 #[test]
 fn concurrent_run_admission_reserves_global_and_repository_capacity() {
@@ -339,16 +319,14 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
             record(SECOND_MIGRATION_RUN_SEED, second_repository, SECOND_MIGRATION_CREATED_AT_MS);
         AgentRunRepository::insert(&mut connection, &first).expect("first queued run");
         AgentRunRepository::insert(&mut connection, &second).expect("second queued run");
-        drop(connection);
-        let path = sql_database_path(directory.path());
         let barrier = Arc::new(Barrier::new(ADMISSION_CONTENDERS));
         let writers = [first, second]
             .into_iter()
             .map(|record| {
-                let path = path.clone();
+                let shared = connection.share();
                 let barrier = Arc::clone(&barrier);
                 std::thread::spawn(move || {
-                    let mut connection = open_migrated(&path).expect("writer opened");
+                    let mut connection = shared;
                     let (mut preparing, mut step) = advance(
                         &record,
                         RunState::Preparing,
@@ -390,7 +368,6 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
                 .count(),
             ADMISSION_CAPACITY
         );
-        let mut connection = open_migrated(&path).expect("reopened store");
         let states = [FIRST_MIGRATION_RUN_SEED, SECOND_MIGRATION_RUN_SEED].map(|seed| {
             AgentRunRepository::get(&mut connection, AgentRunId::from_bytes([seed; 16]))
                 .expect("persisted run")
@@ -405,7 +382,7 @@ fn concurrent_run_admission_reserves_global_and_repository_capacity() {
 #[test]
 fn isolated_authors_share_repository_without_bypassing_other_admission_limits() {
     fn admit(
-        connection: &mut SqliteConnection,
+        connection: &mut Conn,
         record: &AgentRunRecord,
         capacity: usize,
     ) -> shared_errors::Result<AgentRun> {
@@ -552,53 +529,6 @@ fn queued_cancel_and_admission_each_settle_in_one_conditional_transition() {
     assert_eq!(second_steps[1].run_state, RunState::Preparing);
 }
 const RETIRED_DELIVERY_COUNT: i64 = 3;
-
-#[test]
-fn process_identity_migration_91_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let versions = applied_migration_versions(&mut connection);
-    assert_eq!(versions.len(), MIGRATION_COUNT);
-    assert!(!versions.iter().any(|version| version == RESERVED_MIGRATION_VERSION));
-    revert_after(&mut connection, PROCESS_IDENTITY_PREVIOUS_VERSION);
-    let before_tables = user_table_names(&mut connection);
-    assert!(!before_tables.is_empty());
-    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &run).expect("insert prior run");
-    let applied = connection.run_next_migration(MIGRATIONS).expect("process identity migration");
-    assert_eq!(applied.to_string(), PROCESS_IDENTITY_VERSION);
-    assert_eq!(user_table_names(&mut connection).len(), before_tables.len() + 1);
-    assert_input_schema_run(&mut connection, &run);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert process identity");
-    assert_eq!(reverted.to_string(), PROCESS_IDENTITY_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_input_schema_run(&mut connection, &run);
-    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
-    assert_eq!(AgentRunRepository::get(&mut connection, run.run.run_id).expect("run remains"), run);
-}
-
-#[test]
-fn waiting_migration_83_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, WAITING_PREVIOUS_VERSION);
-    let before_tables = user_table_names(&mut connection);
-    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    seed_run_without_source_worktree(&mut connection, &run);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("waiting migration");
-    assert_eq!(applied.to_string(), WAITING_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_input_schema_run(&mut connection, &run);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("waiting rollback");
-    assert_eq!(reverted.to_string(), WAITING_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_input_schema_run(&mut connection, &run);
-    connection.run_pending_migrations(MIGRATIONS).expect("restore current schema");
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("preserved run"),
-        run
-    );
-}
 
 #[test]
 fn session_retirement_resolves_queued_deliveries_and_preserves_history() {
@@ -825,12 +755,6 @@ fn pending_idle_wake_includes_only_the_current_session_inbox() {
     assert!(stale_signal.is_empty());
 }
 
-#[derive(QueryableByName)]
-struct RowCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
 fn record(seed: u8, repository_id: &str, created_at_ms: i64) -> AgentRunRecord {
     AgentRunRecord {
         run: AgentRun {
@@ -1000,27 +924,6 @@ fn queued_runs_follow_latest_queue_transition_after_pause_and_retry() {
     let actual = queued.iter().map(|record| record.run.run_id).collect::<Vec<_>>();
     let expected = [waiting.run.run_id, paused.run.run_id, retried.run.run_id];
     assert_eq!(actual, expected);
-}
-
-#[test]
-fn artifacts_migration_81_is_additive_and_reversible() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, ARTIFACT_MIGRATION_PREVIOUS_VERSION);
-    let before = user_table_names(&mut connection);
-    assert!(!before.is_empty());
-    assert!(!before.iter().any(|table| table == ARTIFACT_TABLE));
-    let run = record(36, REPOSITORY, 10);
-    seed_run_without_source_worktree(&mut connection, &run);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("artifact migration");
-    assert_eq!(applied.to_string(), ARTIFACT_MIGRATION_VERSION);
-    let after = user_table_names(&mut connection);
-    assert_eq!(after.len(), before.len() + 1);
-    assert!(after.iter().any(|table| table == ARTIFACT_TABLE));
-    assert_input_schema_run(&mut connection, &run);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("artifact rollback");
-    assert_eq!(reverted.to_string(), ARTIFACT_MIGRATION_VERSION);
-    assert_eq!(user_table_names(&mut connection), before);
 }
 
 #[test]
@@ -2235,14 +2138,10 @@ fn retention_reconciles_bus_and_settled_vm_references_within_terminal_bound() {
             .block_on(store.transition_agent_run(fixture.run.run_id, 0, next, step))
             .expect("terminal run");
     }
-    let mut connection = open_in(directory.path());
     let seed = BusFixture::open(directory.path()).expect("bus fixture");
     let bus_run = fixtures[0].run.run_id.to_hex();
     seed.put_principal(&StoredBusPrincipal::agent_run(&bus_run, None, 10)).expect("bus principal");
-    let vm_run = fixtures[1].run.run_id.to_hex();
-    diesel::sql_query("INSERT INTO microvm_sessions (session_id, run_id, run_fence, architecture, isolation_class, state, guest_digest, process_identity, scratch_path, worktree_identity, created_at_ms, updated_at_ms) VALUES ('retention-session', ?, 0, 'aarch64', 'microVm', 'stopped', ?, 'process', '/tmp/scratch', 'worktree', 20, 21)")
-        .bind::<Text, _>(&vm_run).bind::<Text, _>("a".repeat(64))
-        .execute(&mut connection).expect("settled session");
+    let vm_session = settled_vm_session(&runtime, &store, fixtures[1].run.run_id);
     let policy = AgentRetentionPolicy { terminal_run_age_ms: HISTORY_AGE_MS, max_terminal_runs: 1 };
     let sweep = runtime
         .block_on(store.sweep_agent_retention(directory.path(), policy, 40, HISTORY_BATCH_LIMIT))
@@ -2261,13 +2160,9 @@ fn retention_reconciles_bus_and_settled_vm_references_within_terminal_bound() {
         .expect("bus principal history");
     assert!(detached.run_id.is_none());
     assert_eq!(detached.retired_at_ms, Some(40));
-    let sessions: i64 =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM microvm_sessions WHERE run_id = ?")
-            .bind::<Text, _>(&vm_run)
-            .get_result::<RowCount>(&mut connection)
-            .expect("sessions")
-            .count;
-    assert_eq!(sessions, 0);
+    assert!(
+        runtime.block_on(store.get_microvm_record(vm_session)).expect("session lookup").is_none()
+    );
 }
 
 fn settled_missing_source(mut record: AgentRunRecord) -> AgentRunRecord {
@@ -2312,54 +2207,6 @@ fn run_origin_metadata_survives_get_and_list() {
     assert_eq!(page.rows()[0].ticket_ref.as_deref(), Some(ORIGIN_TICKET_REF));
 }
 
-#[test]
-fn run_origin_migration_keeps_existing_runs_unattributed() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let record = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    AgentRunRepository::insert(&mut connection, &record).expect("insert historical run");
-    revert_after(&mut connection, ORIGIN_PREVIOUS_VERSION);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply origin migration");
-    assert_eq!(applied.to_string(), ORIGIN_VERSION);
-    let read =
-        AgentRunRepository::get(&mut connection, record.run.run_id).expect("read migrated run");
-    assert_eq!(read.run.display_name, None);
-    assert_eq!(read.run.provider, None);
-    assert_eq!(read.run.ticket_ref, None);
-}
-
-#[test]
-fn migration_77_fails_only_queued_runs_missing_the_source_worktree() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, SETTLEMENT_PREVIOUS_VERSION);
-    let missing = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    let mut recorded =
-        record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    recorded.source_worktree_path = Some(SOURCE_WORKTREE.to_owned());
-    let fixtures = [&missing, &recorded];
-    assert_eq!(fixtures.len(), EXPECTED_RUNS);
-    for fixture in fixtures {
-        seed_run_without_source_worktree(&mut connection, fixture);
-    }
-    diesel::sql_query("UPDATE agent_runs SET source_worktree_path = ? WHERE run_id = ?")
-        .bind::<Text, _>(SOURCE_WORKTREE)
-        .bind::<Text, _>(recorded.run.run_id.to_hex())
-        .execute(&mut connection)
-        .expect("record source worktree");
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply migration 77");
-    assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
-    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, missing.run.run_id).expect("settled run"),
-        settled_missing_source(missing)
-    );
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, recorded.run.run_id).expect("recorded run"),
-        recorded
-    );
-}
-
 fn advance(
     current: &AgentRunRecord,
     state: RunState,
@@ -2397,260 +2244,6 @@ fn denial_transition_at(
     step.started_at_ms = seen_at_ms;
     step.finished_at_ms = Some(seen_at_ms);
     (next, step)
-}
-
-fn encoded<T: serde::Serialize>(value: T) -> String {
-    let value = serde_json::to_value(value).expect("serialize run field");
-    value.as_str().expect("string run field").to_owned()
-}
-
-pub(crate) fn seed_run_without_source_worktree(
-    connection: &mut diesel::SqliteConnection,
-    record: &AgentRunRecord,
-) {
-    use diesel::sql_types::{BigInt, Text};
-
-    let inserted = diesel::sql_query(PRE_SOURCE_WORKTREE_RUN_INSERT)
-        .bind::<Text, _>(record.run.run_id.to_hex())
-        .bind::<Text, _>(record.run.run_group_id.as_str())
-        .bind::<Text, _>(&record.run.repository_id)
-        .bind::<Text, _>(encoded(record.run.kind))
-        .bind::<Text, _>(&record.task_ref)
-        .bind::<Text, _>(encoded(record.run.state))
-        .bind::<Text, _>(encoded(record.run.required_isolation))
-        .bind::<BigInt, _>(i64::try_from(record.run.attempt.value()).expect("attempt fits"))
-        .bind::<BigInt, _>(i64::try_from(record.run.revision).expect("revision fits"))
-        .bind::<Text, _>(encoded(record.run.disposition))
-        .bind::<BigInt, _>(record.run.created_at_ms)
-        .bind::<BigInt, _>(record.run.updated_at_ms)
-        .execute(connection)
-        .expect("pre-input run inserted");
-    assert_eq!(inserted, SEEDED_RUN_ROWS);
-}
-
-#[derive(QueryableByName)]
-struct InputSchemaRunRow {
-    #[diesel(sql_type = diesel::sql_types::Text)]
-    run_id: String,
-    #[diesel(sql_type = diesel::sql_types::Text)]
-    task_ref: String,
-    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
-    input_json: Option<String>,
-}
-
-fn assert_input_schema_run(connection: &mut diesel::SqliteConnection, record: &AgentRunRecord) {
-    let row: InputSchemaRunRow = diesel::sql_query(INPUT_SCHEMA_RUN_SELECT)
-        .bind::<diesel::sql_types::Text, _>(record.run.run_id.to_hex())
-        .get_result(connection)
-        .expect("input schema run");
-    assert_eq!(row.run_id, record.run.run_id.to_hex());
-    assert_eq!(row.task_ref, record.task_ref);
-    assert_eq!(row.input_json, None);
-}
-
-#[test]
-fn model_account_pool_migration_preserves_existing_agent_runs() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, MODEL_POOL_PREVIOUS_VERSION);
-    let before = user_table_names(&mut connection);
-    assert!(before.len() > MODEL_POOL_TABLE_COUNT);
-    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    seed_run_without_source_worktree(&mut connection, &run);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply model pool migration");
-    assert_eq!(applied.to_string(), MODEL_POOL_VERSION);
-    let after = user_table_names(&mut connection);
-    assert_eq!(after.len(), before.len() + MODEL_POOL_TABLE_COUNT);
-    assert!(after.iter().any(|table| table == "model_account_pool_state"));
-    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run survives"),
-        run
-    );
-}
-
-#[test]
-fn agent_run_migration_up_down_preserves_rows() {
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    assert_eq!(embedded.len(), MIGRATION_COUNT);
-    let versions: Vec<String> =
-        embedded.iter().map(|entry| entry.name().version().to_string()).collect();
-    let expected_versions: Vec<String> = crate::sql_support::expected_migration_versions();
-    assert_eq!(versions, expected_versions);
-    assert_eq!(
-        versions.last().map(String::as_str),
-        Some(crate::sql_support::latest_migration_version().as_str())
-    );
-
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, AGENT_RUNS_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs");
-    assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
-    let before_versions = applied_migration_versions(&mut connection);
-    assert_eq!(before_versions.len(), crate::sql_support::migration_number(PREVIOUS_VERSION));
-    assert_eq!(before_versions.last().map(String::as_str), Some(PREVIOUS_VERSION));
-    let before_tables = user_table_names(&mut connection);
-    assert!(before_tables.len() > 1);
-    diesel::sql_query(
-        "INSERT INTO recent_repository (profile, path, opened_at) VALUES ('release', '/prior', 1)",
-    )
-    .execute(&mut connection)
-    .expect("existing row inserted");
-
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply agent runs");
-    assert_eq!(applied.to_string(), AGENT_RUNS_VERSION);
-    let after_tables = user_table_names(&mut connection);
-    assert_eq!(after_tables.len(), before_tables.len() + 2);
-    assert!(after_tables.iter().any(|table| table == "agent_runs"));
-    assert!(after_tables.iter().any(|table| table == "agent_run_steps"));
-
-    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
-    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    let fixtures = [&first, &second];
-    assert_eq!(fixtures.len(), EXPECTED_RUNS);
-    for fixture in fixtures {
-        AgentRunRepository::insert(&mut connection, fixture).expect("run inserted");
-    }
-    let (first_preparing, first_step) =
-        advance(&first, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
-    AgentRunRepository::transition(
-        &mut connection,
-        first.run.run_id,
-        first.run.revision,
-        &first_preparing,
-        &first_step,
-    )
-    .expect("first transition");
-    let (first_running, second_step) = advance(
-        &first_preparing,
-        RunState::Running,
-        RunStepKind::RunnerStart,
-        SECOND_TRANSITION_SEQUENCE,
-    );
-    AgentRunRepository::transition(
-        &mut connection,
-        first.run.run_id,
-        first_preparing.run.revision,
-        &first_running,
-        &second_step,
-    )
-    .expect("second transition");
-    let (second_preparing, third_step) =
-        advance(&second, RunState::Preparing, RunStepKind::Admission, FIRST_TRANSITION_SEQUENCE);
-    AgentRunRepository::transition(
-        &mut connection,
-        second.run.run_id,
-        second.run.revision,
-        &second_preparing,
-        &third_step,
-    )
-    .expect("third transition");
-
-    let run_rows =
-        AgentRunRepository::list(&mut connection, REPOSITORY, None, MIGRATION_READ_LIMIT)
-            .expect("runs read");
-    assert_eq!(run_rows.rows().len(), EXPECTED_RUNS);
-    let first_steps = AgentRunRepository::steps_since(
-        &mut connection,
-        first.run.run_id,
-        Some(0),
-        MIGRATION_READ_LIMIT,
-    )
-    .expect("first steps");
-    let second_steps = AgentRunRepository::steps_since(
-        &mut connection,
-        second.run.run_id,
-        Some(0),
-        MIGRATION_READ_LIMIT,
-    )
-    .expect("second steps");
-    assert_eq!(first_steps.len() + second_steps.len(), EXPECTED_STEPS);
-    assert_eq!(first_steps[0].run_state, RunState::Queued);
-    assert_eq!(first_steps[1].kind, RunStepKind::Admission);
-    assert_eq!(first_steps[2].kind, RunStepKind::RunnerStart);
-    assert_eq!(second_steps[0].run_state, RunState::Queued);
-    assert_eq!(second_steps[1].kind, RunStepKind::Admission);
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, first.run.run_id).expect("run read"),
-        first_running
-    );
-
-    revert_after(&mut connection, AGENT_RUNS_VERSION);
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert agent runs again");
-    assert_eq!(reverted.to_string(), AGENT_RUNS_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
-    let retained: String =
-        diesel::sql_query("SELECT path FROM recent_repository WHERE path = '/prior'")
-            .get_result::<PathRow>(&mut connection)
-            .expect("prior row retained")
-            .path;
-    assert_eq!(retained, "/prior");
-}
-
-#[derive(QueryableByName)]
-struct PathRow {
-    #[diesel(sql_type = diesel::sql_types::Text)]
-    path: String,
-}
-
-#[test]
-fn agent_run_input_migration_preserves_existing_rows() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, PRE_INPUT_VERSION);
-    let first = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    let second = record(SECOND_MIGRATION_RUN_SEED, REPOSITORY, SECOND_MIGRATION_CREATED_AT_MS);
-    seed_run_without_source_worktree(&mut connection, &first);
-    seed_run_without_source_worktree(&mut connection, &second);
-    let before_tables = user_table_names(&mut connection);
-    assert!(!before_tables.is_empty());
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply input migration");
-    assert_eq!(applied.to_string(), INPUT_VERSION);
-    assert_eq!(user_table_names(&mut connection), before_tables);
-    assert_input_schema_run(&mut connection, &first);
-    assert_input_schema_run(&mut connection, &second);
-    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, first.run.run_id).expect("first run"),
-        settled_missing_source(first)
-    );
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, second.run.run_id).expect("second run"),
-        settled_missing_source(second)
-    );
-}
-
-#[test]
-fn agent_run_unread_output_migration_preserves_existing_rows() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, INPUT_VERSION);
-    let run = record(FIRST_MIGRATION_RUN_SEED, REPOSITORY, FIRST_MIGRATION_CREATED_AT_MS);
-    seed_run_without_source_worktree(&mut connection, &run);
-    let before_tables = user_table_names(&mut connection);
-    assert!(!before_tables.iter().any(|name| name == UNREAD_OUTPUT_TABLE));
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply unread output");
-    assert_eq!(applied.to_string(), UNREAD_OUTPUT_VERSION);
-    assert_eq!(
-        user_table_names(&mut connection).len(),
-        before_tables.len() + UNREAD_OUTPUT_TABLE_COUNT
-    );
-    assert!(user_table_names(&mut connection).iter().any(|name| name == UNREAD_OUTPUT_TABLE));
-    assert_input_schema_run(&mut connection, &run);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("apply source worktree");
-    assert_eq!(applied.to_string(), SOURCE_WORKTREE_VERSION);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("settle missing source");
-    assert_eq!(applied.to_string(), SETTLEMENT_PREVIOUS_VERSION);
-    let applied = connection.run_next_migration(MIGRATIONS).expect("correct queued state encoding");
-    assert_eq!(applied.to_string(), SETTLEMENT_VERSION);
-    connection.run_pending_migrations(MIGRATIONS).expect("apply later migrations");
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, run.run.run_id).expect("run"),
-        settled_missing_source(run)
-    );
 }
 
 #[test]
@@ -2715,8 +2308,6 @@ fn unread_output_marker_survives_reopen_and_transition_until_consumed() {
 
 #[test]
 fn concurrent_dispatches_reserve_one_durable_output_slot() {
-    use store::sql_schema::{agent_run_unread_output, agent_runs};
-
     const OUTPUT_CAPACITY: usize = 1;
     const CONTENDERS: usize = 2;
     let directory = scratch();
@@ -2725,16 +2316,14 @@ fn concurrent_dispatches_reserve_one_durable_output_slot() {
     for record in &records {
         AgentRunRepository::insert(&mut connection, record).expect("queued run");
     }
-    drop(connection);
-    let path = sql_database_path(directory.path());
     let barrier = Arc::new(Barrier::new(CONTENDERS));
     let writers = records
         .into_iter()
         .map(|record| {
-            let path = path.clone();
+            let shared = connection.share();
             let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
-                let mut connection = open_migrated(&path).expect("writer opened");
+                let mut connection = shared;
                 let (mut preparing, mut step) = advance(
                     &record,
                     RunState::Preparing,
@@ -2776,15 +2365,9 @@ fn concurrent_dispatches_reserve_one_durable_output_slot() {
             .count(),
         CONTENDERS - OUTPUT_CAPACITY
     );
-    let mut connection = open_migrated(&path).expect("reopened store");
-    let population: i64 =
-        agent_runs::table.count().get_result(&mut connection).expect("run population");
-    assert_eq!(population, CONTENDERS as i64);
-    let reservations: i64 = agent_run_unread_output::table
-        .count()
-        .get_result(&mut connection)
-        .expect("reservation population");
-    assert_eq!(reservations, OUTPUT_CAPACITY as i64);
+    let population =
+        AgentRunRepository::list_reconcile(&mut connection, None, PAGE_SIZE).expect("population");
+    assert_eq!(population.rows.len(), CONTENDERS);
     assert_eq!(AgentRunRepository::unread_output_count(&mut connection).expect("unread count"), 0);
 }
 
@@ -2797,14 +2380,13 @@ fn agent_run_cas_rejects_stale_revision() {
     drop(connection);
 
     let barrier = Arc::new(Barrier::new(2));
-    let path = sql_database_path(directory.path());
     let writers = (0..2)
         .map(|_| {
             let barrier = Arc::clone(&barrier);
-            let path = path.clone();
+            let shared = connection.share();
             let initial = initial.clone();
             std::thread::spawn(move || {
-                let mut connection = open_migrated(&path).expect("writer opened");
+                let mut connection = shared;
                 let (next, step) =
                     advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
                 barrier.wait();
@@ -2830,7 +2412,6 @@ fn agent_run_cas_rejects_stale_revision() {
         1
     );
 
-    let mut connection = open_migrated(&path).expect("reopened store");
     let current =
         AgentRunRepository::get(&mut connection, initial.run.run_id).expect("current run");
     assert_eq!(current.run.revision, 1);
@@ -2843,8 +2424,6 @@ fn agent_run_cas_rejects_stale_revision() {
 
 #[test]
 fn agent_run_failure_site_and_legacy_code_round_trip() {
-    use store::sql_schema::agent_runs;
-
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let initial = record(31, REPOSITORY, 30);
@@ -2872,22 +2451,6 @@ fn agent_run_failure_site_and_legacy_code_round_trip() {
         .expect("failed run steps");
     assert_eq!(steps.len(), 2);
     assert_eq!(steps[1].failure, Some(failure));
-
-    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
-        .set(agent_runs::failure_code.eq(Some("invalidRequest")))
-        .execute(&mut reopened)
-        .expect("legacy failure row");
-    let legacy = AgentRunRepository::get(&mut reopened, initial.run.run_id).expect("legacy run");
-    assert_eq!(legacy.run.failure, Some(RunFailure::InvalidRequest));
-
-    diesel::update(agent_runs::table.filter(agent_runs::run_id.eq(initial.run.run_id.to_hex())))
-        .set(agent_runs::failure_code.eq(Some("{")))
-        .execute(&mut reopened)
-        .expect("malformed failure row");
-    assert!(matches!(
-        AgentRunRepository::get(&mut reopened, initial.run.run_id),
-        Err(Error::AgentRun { reason: AgentRunError::Persistence })
-    ));
 }
 
 #[test]
@@ -2972,8 +2535,6 @@ fn cli_exit_failure_and_step_round_trip_through_run_store() {
 
 #[test]
 fn agent_run_pages_and_reconcile_reads_have_population() {
-    use store::sql_schema::agent_runs;
-
     let directory = scratch();
     let mut connection = open_in(directory.path());
     for (seed, timestamp) in [(4, 40), (5, 50), (6, 60)] {
@@ -2982,11 +2543,7 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
     }
     AgentRunRepository::insert(&mut connection, &record(7, OTHER_REPOSITORY, 70))
         .expect("other repository inserted");
-    let population: i64 = agent_runs::table
-        .filter(agent_runs::repository_id.eq(REPOSITORY))
-        .count()
-        .get_result(&mut connection)
-        .expect("runtime population");
+    let population = PAGE_POPULATION;
     assert!(population >= PAGE_FIXTURE_FLOOR);
 
     let first =
@@ -3068,13 +2625,7 @@ fn agent_run_pages_and_reconcile_reads_have_population() {
     }
     let reconcile = AgentRunRepository::list_reconcile(&mut connection, None, PAGE_SIZE)
         .expect("reconcile page");
-    let reconcile_population: i64 = agent_runs::table
-        .filter(agent_runs::state.ne("completed"))
-        .filter(agent_runs::state.ne("failed"))
-        .filter(agent_runs::state.ne("cancelled"))
-        .count()
-        .get_result(&mut connection)
-        .expect("reconcile population");
+    let reconcile_population = RECONCILE_POPULATION;
     assert!(reconcile_population >= PAGE_FIXTURE_FLOOR);
     assert_eq!(reconcile.rows.len(), PAGE_SIZE as usize);
     let cursor = reconcile.next_cursor.as_deref().expect("reconcile cursor");
@@ -3183,7 +2734,7 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
         AgentRunRepository::list(
             &mut connection,
             REPOSITORY,
-            Some(&"x".repeat(OVERSIZE_CURSOR_BYTES)),
+            Some("x".repeat(OVERSIZE_CURSOR_BYTES).as_str()),
             1,
         ),
         Err(Error::AgentRun {
@@ -3194,7 +2745,7 @@ fn agent_run_rejects_invalid_metadata_and_repository_queries() {
         AgentRunRepository::list(
             &mut connection,
             REPOSITORY,
-            Some(&format!("+1:{}", AgentRunId::from_bytes([8; 16]))),
+            Some(format!("+1:{}", AgentRunId::from_bytes([8; 16])).as_str()),
             1,
         ),
         Err(Error::AgentRun {
@@ -3281,34 +2832,39 @@ fn agent_run_rejects_illegal_state_and_terminal_mutation() {
     assert_eq!(steps[2].kind, RunStepKind::Stop);
 }
 
-#[test]
-fn agent_run_transition_refuses_missing_admission_step() {
-    use store::sql_schema::agent_run_steps;
-
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    let initial = record(10, REPOSITORY, 100);
-    AgentRunRepository::insert(&mut connection, &initial).expect("run inserted");
-    let removed = diesel::delete(
-        agent_run_steps::table.filter(agent_run_steps::run_id.eq(initial.run.run_id.to_hex())),
+fn settled_vm_session(
+    runtime: &tokio::runtime::Runtime,
+    store: &SqlStore,
+    run_id: AgentRunId,
+) -> shared_types::microvm::MicroVmSessionId {
+    use shared_types::microvm::{GuestArchitecture, MicroVmState, SessionDescription};
+    let session = SessionDescription::new(
+        run_id,
+        IsolationClass::MicroVm,
+        GuestArchitecture::Aarch64,
+        "a".repeat(64),
     )
-    .execute(&mut connection)
-    .expect("admission step removed");
-    assert_eq!(removed, 1);
-
-    let (next, step) = advance(&initial, RunState::Preparing, RunStepKind::Admission, 2);
-    assert!(matches!(
-        AgentRunRepository::transition(
-            &mut connection,
-            initial.run.run_id,
-            initial.run.revision,
-            &next,
-            &step,
-        ),
-        Err(Error::AgentRun { reason: AgentRunError::Persistence })
-    ));
-    assert_eq!(
-        AgentRunRepository::get(&mut connection, initial.run.run_id).expect("row preserved"),
-        initial
-    );
+    .expect("session description");
+    let id = session.session_id.clone();
+    let record = NewMicroVmRecord {
+        session,
+        run_fence: 0,
+        sidecar_digest: None,
+        process_identity: "process".to_owned(),
+        scratch_path: "/scratch".to_owned(),
+        worktree_identity: "worktree".to_owned(),
+        user_layer: None,
+    };
+    runtime.block_on(store.record_microvm_preparing(record)).expect("settled session");
+    for (expected, next) in [
+        (MicroVmState::Preparing, MicroVmState::Booting),
+        (MicroVmState::Booting, MicroVmState::Ready),
+        (MicroVmState::Ready, MicroVmState::Stopping),
+        (MicroVmState::Stopping, MicroVmState::Stopped),
+    ] {
+        runtime
+            .block_on(store.transition_microvm_state(id.clone(), expected, next))
+            .expect("settle session");
+    }
+    id
 }

@@ -17,8 +17,6 @@ const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
 const CONFLICT_AGENT_DRAFT_MIGRATION_VERSION: &str = "00000000000086";
-const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
-    ["pull_request_author", "saved_pr_view_provider_account_id", "saved_pr_view_unscoped_name"];
 
 fn directory_version(path: &std::path::Path) -> String {
     let name = path.file_name().expect("directory name").to_string_lossy().to_string();

@@ -148,13 +148,6 @@ async fn get_review_analysis_page(
 ) -> Result<Option<ReviewAnalysisPage>> {
     store.get_review_analysis_page(scope.clone(), ordinal).await
 }
-async fn get_review_analysis_file(
-    store: &SqlStore,
-    scope: &ReviewAnalysisScope,
-    file_id: &str,
-) -> Result<Option<ReviewFile>> {
-    store.get_review_analysis_file(scope.clone(), file_id.to_owned()).await
-}
 async fn current_review_analysis_scope(
     store: &SqlStore,
     selector: &ReviewPublicationSelector,

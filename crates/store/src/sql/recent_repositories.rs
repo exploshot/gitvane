@@ -150,7 +150,7 @@ impl SqlStore {
         profile: RecentRepositoryProfile,
     ) -> Result<Vec<RecentRepositoryEntry>> {
         let durable = self.durable_handle();
-        self.read(move |_| list_recent_repositories(&durable.handle()?, profile)).await
+        self.read(move |_| list_recent_repositories(durable.handle()?.as_ref(), profile)).await
     }
 
     pub async fn replace_recent_repositories(
@@ -164,7 +164,7 @@ impl SqlStore {
         }
         let durable = self.durable_handle();
         self.write(payload_bytes_of(&(&entries, &profile))?, move |_| {
-            replace_recent_repositories(&durable.handle()?, profile, &entries)
+            replace_recent_repositories(durable.handle()?.as_ref(), profile, &entries)
         })
         .await
     }

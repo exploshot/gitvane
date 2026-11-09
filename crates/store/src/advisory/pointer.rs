@@ -8,7 +8,7 @@ use super::{
     ADVISORY_DATABASE_FILE_NAME, AdvisoryStore, INVALID_STATE, OPERATION, StateConnection,
     database_error, invalid, queries,
 };
-use crate::engine::{ADVISORY_CORPUS_POINTER, RecordKey};
+use crate::engine::RecordKey;
 use crate::sql::error::transaction;
 
 const FRESH: &str = "fresh";

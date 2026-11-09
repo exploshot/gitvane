@@ -2,7 +2,6 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::preview::{
@@ -18,13 +17,11 @@ use crate::engine::{
     PREVIEW_CAPACITY_GUARD, PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS,
     PREVIEW_VM_OWNERSHIP, RecordKey, RecordVersion, Snapshot, WriteSet,
 };
-use crate::sql::error::sql_err;
-use crate::sql::schema::pull_request;
+use crate::sql::repositories::pull_request::find_stored;
+use crate::sql::types::{CommitOid, RecordId};
 
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = 1024 * 1024;
 
-const REVISION_OPERATION: &str = "preview_revision";
-const REVISION_SUBJECT: &str = "pull_request";
 const SESSION_OPERATION: &str = "preview_session";
 const INVALID_RECORD: &str = "invalid preview record";
 const INVALID_INPUT: &str = "invalid preview input";
@@ -359,19 +356,18 @@ impl StoredPreviewSession {
 
 impl SqlStore {
     fn pull_request_is_current(&self, identity: &PreviewIdentity) -> Result<Option<bool>> {
-        let owned = identity.clone();
-        self.read_blocking(move |connection| {
-            let revisions: Option<(String, Option<String>)> = pull_request::table
-                .filter(pull_request::id.eq(&owned.pull_request_id))
-                .filter(pull_request::provider_repository_id.eq(&owned.provider_repository_id))
-                .select((pull_request::head_oid, pull_request::base_oid))
-                .first(connection)
-                .optional()
-                .map_err(sql_err(REVISION_OPERATION, REVISION_SUBJECT))?;
-            Ok(revisions.map(|(head, base)| {
-                preview_revision_is_current(&owned.revision, &head, base.as_deref())
+        let pull_request_id = RecordId::parse(&identity.pull_request_id)?;
+        let provider_repository_id = RecordId::parse(&identity.provider_repository_id)?;
+        let snapshot = self.durable().snapshot()?;
+        Ok(find_stored(&snapshot, &pull_request_id)?
+            .filter(|stored| stored.provider_repository_id == provider_repository_id)
+            .map(|stored| {
+                preview_revision_is_current(
+                    &identity.revision,
+                    stored.head_oid.as_str(),
+                    stored.base_oid.as_ref().map(CommitOid::as_str),
+                )
             }))
-        })
     }
 
     fn mutate_session<T>(

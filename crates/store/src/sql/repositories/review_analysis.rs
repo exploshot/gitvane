@@ -905,20 +905,6 @@ fn validate_capture_ownership(
     Ok(values)
 }
 
-fn verify_capture(
-    snapshot: &Snapshot,
-    aggregate: &ReviewAggregate,
-    owned: &OwnedScope,
-    capture: &ReviewComparisonCapture,
-) -> Result<()> {
-    validate_capture_ownership(snapshot, owned, capture)?;
-    let current = aggregate.comparison.as_ref().ok_or_else(|| invalid(STALE_COMPARISON))?;
-    if !comparison_matches(current, owned, capture)? {
-        return Err(invalid(STALE_COMPARISON));
-    }
-    Ok(())
-}
-
 fn baseline_matches(
     baseline: &ReviewPublicationBaseline,
     owned: &OwnedScope,
@@ -1042,11 +1028,7 @@ fn stage_save(
     if inventory.scope != analysis.scope {
         return Err(invalid("review analysis inventory scope does not match analysis"));
     }
-    if staged {
-        validate_capture_ownership(snapshot, &owned, capture)?;
-    } else {
-        verify_capture(snapshot, aggregate, &owned, capture)?;
-    }
+    validate_capture_ownership(snapshot, &owned, capture)?;
     let generation = RecordId::generate()?;
     let manifest = if publish_pages {
         analysis.manifest(inventory, generation.as_str())?

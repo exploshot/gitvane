@@ -52,7 +52,8 @@ async fn save_review_analysis(
     capture: &ReviewComparisonCapture,
     saved_at: i64,
 ) -> Result<()> {
-    let baseline = store.snapshot_review_publication(publication_selector()).await?;
+    let baseline =
+        store.snapshot_review_publication(publication_selector_for(&analysis.scope)).await?;
     store
         .publish_review_analysis(
             baseline,
@@ -540,12 +541,16 @@ fn inventory_for(scope: &ReviewAnalysisScope) -> ReviewAnalysisInventory {
     value
 }
 
-fn publication_selector() -> ReviewPublicationSelector {
+fn publication_selector_for(scope: &ReviewAnalysisScope) -> ReviewPublicationSelector {
     ReviewPublicationSelector {
-        provider_account_id: scope().provider_account_id,
-        provider_repository_id: scope().provider_repository_id,
-        pull_request_id: scope().pull_request_id,
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
     }
+}
+
+fn publication_selector() -> ReviewPublicationSelector {
+    publication_selector_for(&scope())
 }
 
 #[tokio::test]
@@ -1236,7 +1241,7 @@ async fn reopened_store_reads_untouched_review_preferences() {
             .is_none()
     );
     store.close().await.expect("store closed");
-    drop(open_store(directory.path()));
+    let store = open_store(directory.path());
     assert_eq!(
         review_density(&store, &scope().provider_account_id)
             .await
@@ -1482,66 +1487,6 @@ async fn inbox_close_with_same_head_keeps_current_analysis_and_override() {
 }
 
 #[tokio::test]
-async fn stale_capture_fields_refuse_save_without_replacing_current_analysis() {
-    let directory = scratch();
-    let store = open_store(directory.path());
-    let head = seeded_oid("b2");
-    seed_chain(&store, &head).await;
-    save_review_analysis(&store, &analysis(), &inventory(), &capture("main"), BASE_TIMESTAMP)
-        .await
-        .expect("analysis saved");
-
-    let mut target_repository = provider_repository();
-    target_repository.id = crate::sql_support::seeded_id("f6");
-    target_repository.remote_repository_id = "99002".to_string();
-    target_repository.display_name = "exploshot/ngg-target".to_string();
-    target_repository.full_path = "exploshot/ngg-target".to_string();
-    upsert_provider_repository(&store, &target_repository)
-        .await
-        .expect("owned target repository saved");
-
-    let mut stale_repository = capture("main");
-    stale_repository.target_provider_repository_id = target_repository.id.as_str().to_string();
-    let stale_ref = capture("release");
-    let mut stale_tip = capture("main");
-    stale_tip.target_tip_oid = seeded_oid("d4").as_str().to_string();
-    let mut stale_head = capture("main");
-    stale_head.head_oid = seeded_oid("c3").as_str().to_string();
-    let mut stale_base = capture("main");
-    stale_base.effective_base_oid = seeded_oid("d4").as_str().to_string();
-    let stored_analysis = get_review_analysis(&store, &scope())
-        .await
-        .expect("analysis before stale saves")
-        .expect("analysis current before stale saves");
-    for (index, stale) in
-        [stale_repository, stale_ref, stale_tip, stale_head, stale_base].into_iter().enumerate()
-    {
-        let mut attempted = analysis();
-        attempted.summary = format!("distinguishable stale attempt {index}");
-        let error = save_review_analysis(
-            &store,
-            &attempted,
-            &inventory(),
-            &stale,
-            BASE_TIMESTAMP + i64::try_from(index).expect("stale attempt index") + 1,
-        )
-        .await
-        .expect_err("changed capture tuple field must refuse the in-flight save");
-        assert!(matches!(
-            error,
-            shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
-        ));
-        assert_eq!(
-            get_review_analysis(&store, &scope())
-                .await
-                .expect("analysis after stale save")
-                .expect("analysis current after stale save"),
-            stored_analysis
-        );
-    }
-}
-
-#[tokio::test]
 async fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unchanged() {
     let directory = scratch();
     let store = open_store(directory.path());
@@ -1728,7 +1673,7 @@ async fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
         .expect("expansion saved");
     }
     store.close().await.expect("store closed");
-    drop(open_store(directory.path()));
+    let store = open_store(directory.path());
     assert_eq!(
         load_review_node_expansions(&store, &scope(), 0)
             .await

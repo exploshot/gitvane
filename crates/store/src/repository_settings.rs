@@ -1,6 +1,4 @@
-use std::path::Path;
-
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::RepositorySettings;
 use shared_types::settings_schema::SettingScope;
 
@@ -24,9 +22,6 @@ pub fn put_repository_settings(
     settings_value: RepositorySettings,
 ) -> Result<RepositorySettings> {
     let path = repository_path(store, repository_identity)?;
-    if !Path::new(repository_identity).is_dir() {
-        return Err(Error::RepositoryNotFound { path: repository_identity.into() });
-    }
     write(&path, &settings_value)?;
     Ok(settings_value)
 }

@@ -16,6 +16,11 @@ const VANISHED_REPOSITORY: &str = "vanished";
 const SEEDED_REPOSITORY_COUNT: usize = 3;
 const OUT_OF_RANGE_FONT_SIZE: u32 = 999;
 
+fn make_repository(common: &Path) {
+    std::fs::create_dir_all(common.join("objects")).expect("objects");
+    std::fs::write(common.join("HEAD"), "ref: refs/heads/main\n").expect("head");
+}
+
 fn close(store: &SqlStore) {
     tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close");
 }
@@ -97,7 +102,7 @@ fn repository_records_migrate_to_files_and_a_vanished_repository_is_skipped() {
     let existing: Vec<PathBuf> = (0..SEEDED_REPOSITORY_COUNT)
         .map(|index| {
             let common = repositories.path().join(format!("repo{index}")).join(".git");
-            std::fs::create_dir_all(&common).expect("repository");
+            make_repository(&common);
             common
         })
         .collect();
@@ -184,7 +189,8 @@ fn a_failed_repository_migration_opens_the_store_keeps_the_record_and_reports_un
     let repositories = tempfile::tempdir().expect("repositories");
     close(&open_app_sql_store(app_data.path()).expect("create"));
     let common = repositories.path().join("repo").join(".git");
-    std::fs::create_dir_all(common.join("gitvane")).expect("repository");
+    make_repository(&common);
+    std::fs::create_dir_all(common.join("gitvane")).expect("settings directory");
     std::fs::write(common.join(REPOSITORY_SETTINGS_FILE), "version = 1\nnot toml [").expect("bad");
     let settings =
         RepositorySettings { structural_merge_enabled: Some(true), ..Default::default() };
@@ -231,4 +237,50 @@ fn a_failed_app_migration_is_retried_and_a_deleted_record_is_not_an_error() {
     let idle = open_app_sql_store(root.path()).expect("idle open");
     assert!(!idle.settings_migration_report().app_settings_migrated);
     assert!(idle.settings_migration_report().failures.is_empty());
+}
+
+#[test]
+fn non_canonical_and_non_repository_identities_are_refused_and_write_nothing() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let repositories = tempfile::tempdir().expect("repositories");
+    let real = repositories.path().join("real").join(".git");
+    make_repository(&real);
+    let plain = repositories.path().join("plain");
+    std::fs::create_dir_all(&plain).expect("plain directory");
+    let dotted = format!("{}/../real/.git", plain.display());
+    let settings = RepositorySettings::default();
+    let refused = [dotted, "relative/.git".to_owned(), plain.to_str().expect("utf-8").to_owned()];
+    assert!(refused.len() >= 3);
+    for identity in &refused {
+        assert!(put_repository_settings(&store, identity, settings).is_err(), "{identity}");
+        assert!(get_repository_settings(&store, identity).is_err(), "{identity}");
+    }
+    assert!(!plain.join("gitvane").exists());
+    assert!(!real.join("gitvane").exists());
+    assert!(!repositories.path().join("relative").exists());
+}
+
+#[test]
+fn a_failing_staging_cleanup_is_reported_with_the_original_failure() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let blocker = root.path().join(format!("{SETTINGS_FILE_NAME}.{}.staging", std::process::id()));
+    std::fs::create_dir(&blocker).expect("blocker");
+    let error = put_app_settings(&store, &AppSettings::default()).expect_err("write must fail");
+    assert!(error.to_string().contains("staging cleanup failed"), "{error}");
+}
+
+#[test]
+fn a_newer_settings_file_is_not_overwritten() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    let newer = "version = 2\n[general]\nfuture = true\n";
+    std::fs::write(&path, newer).expect("newer file");
+    assert!(matches!(
+        put_app_settings(&store, &AppSettings::default()),
+        Err(Error::SettingsFile { .. })
+    ));
+    assert_eq!(std::fs::read_to_string(&path).expect("reread"), newer);
 }

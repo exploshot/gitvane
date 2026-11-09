@@ -5,7 +5,8 @@ use crate::sql_support::scratch;
 
 fn repository(root: &tempfile::TempDir, name: &str) -> String {
     let common = root.path().join(name).join(".git");
-    std::fs::create_dir_all(&common).expect("repository directory");
+    std::fs::create_dir_all(common.join("objects")).expect("objects");
+    std::fs::write(common.join("HEAD"), "ref: refs/heads/main\n").expect("head");
     common.to_str().expect("utf-8 path").to_owned()
 }
 

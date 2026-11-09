@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -25,6 +25,11 @@ const SETTINGS_SUBJECT: &str = "settings_file";
 const VERSION_KEY: &str = "version";
 const SETTINGS_FILE_VERSION: i64 = 1;
 const LOCK_POISONED_DETAIL: &str = "settings write lock poisoned";
+const REPOSITORY_HEAD_FILE: &str = "HEAD";
+const REPOSITORY_OBJECTS_DIRECTORY: &str = "objects";
+const NON_CANONICAL_IDENTITY: &str =
+    "repository identity must be an absolute path without relative components";
+const NEWER_FILE_VERSION: &str = "settings file was written by a newer version";
 const STAGING_SUFFIX: &str = "staging";
 const READ_OPERATION: &str = "settings_read";
 const WRITE_OPERATION: &str = "settings_write";
@@ -78,9 +83,30 @@ pub(crate) fn global_path(store: &SqlStore) -> Result<PathBuf> {
     Ok(directory.join(SETTINGS_FILE_NAME))
 }
 
+pub(crate) fn admitted_repository(identity: &str) -> Result<&Path> {
+    let path = Path::new(identity);
+    let canonical = path.is_absolute()
+        && path.components().all(|part| {
+            matches!(part, Component::RootDir | Component::Prefix(_) | Component::Normal(_))
+        });
+    if !canonical {
+        return Err(Error::SettingsFile {
+            path: path.to_path_buf(),
+            line: None,
+            reason: NON_CANONICAL_IDENTITY.to_owned(),
+        });
+    }
+    if path.join(REPOSITORY_HEAD_FILE).is_file() && path.join(REPOSITORY_OBJECTS_DIRECTORY).is_dir()
+    {
+        Ok(path)
+    } else {
+        Err(Error::RepositoryNotFound { path: path.to_path_buf() })
+    }
+}
+
 pub(crate) fn repository_path(store: &SqlStore, common_directory: &str) -> Result<PathBuf> {
     store.durable().handle()?;
-    Ok(repository_settings_location(Path::new(common_directory)))
+    admitted_repository(common_directory).map(repository_settings_location)
 }
 
 fn repository_settings_location(common_directory: &Path) -> PathBuf {
@@ -230,6 +256,10 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
                 text.parse().map_err(|error: toml_edit::TomlError| {
                     rejection(path, &text, error.span(), error.message().to_owned())
                 })?;
+            let on_disk_version = existing.as_table().get(VERSION_KEY).and_then(Item::as_integer);
+            if on_disk_version.is_some_and(|version| version > SETTINGS_FILE_VERSION) {
+                return Err(rejection(path, &text, None, NEWER_FILE_VERSION.to_owned()));
+            }
             merge(existing.as_table_mut(), fresh.as_table());
             existing
         }
@@ -237,10 +267,15 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     };
     let staging = path.with_extension(format!("toml.{}.{STAGING_SUFFIX}", std::process::id()));
     let outcome = publish(&staging, path, merged.to_string().as_bytes());
-    if outcome.is_err() {
-        drop(fs::remove_file(&staging));
+    let Err(failure) = outcome else { return Ok(()) };
+    match fs::remove_file(&staging) {
+        Err(cleanup) if cleanup.kind() != ErrorKind::NotFound => Err(store_failure(
+            WRITE_OPERATION,
+            SETTINGS_SUBJECT,
+            &format!("{failure}; staging cleanup failed: {cleanup}"),
+        )),
+        _ => Err(failure),
     }
-    outcome
 }
 
 fn settle<T: Serialize + DeserializeOwned>(
@@ -271,11 +306,13 @@ fn migrate_repository(
         report.fail(store.database_path().to_path_buf(), UNDECODABLE_KEY_DETAIL.to_owned());
         return;
     };
-    let common = PathBuf::from(&identity);
-    if !common.is_dir() {
-        report.repositories_skipped.push(common);
-        return;
-    }
+    let common = match admitted_repository(&identity) {
+        Ok(common) => common.to_path_buf(),
+        Err(_) => {
+            report.repositories_skipped.push(PathBuf::from(&identity));
+            return;
+        }
+    };
     let target = repository_settings_location(&common);
     let outcome = settle(&target, SettingScope::Repository, settings)
         .and_then(|()| store.durable().delete_if_present(&REPOSITORY_SETTINGS, key));

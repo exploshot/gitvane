@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 935),
+    'store': ('store_integration', 938),
     'ngg': ('ngg_integration', 718),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -325,7 +325,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 934),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 937),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -388,6 +388,9 @@ ADDED_TEST_NAMES = {
         'settings_file::put_preserves_user_comments_and_table_order',
         'settings_file::a_failed_repository_migration_opens_the_store_keeps_the_record_and_reports_unavailable',
         'settings_file::a_failed_app_migration_is_retried_and_a_deleted_record_is_not_an_error',
+        'settings_file::non_canonical_and_non_repository_identities_are_refused_and_write_nothing',
+        'settings_file::a_failing_staging_cleanup_is_reported_with_the_original_failure',
+        'settings_file::a_newer_settings_file_is_not_overwritten',
         'durable_workspace::corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable',
     ),
     'providers': (

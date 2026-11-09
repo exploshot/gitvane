@@ -10,7 +10,6 @@ use store::{
     put_workspace_session,
 };
 
-const APP_SETTINGS_SUBJECT: &str = "durable.app_settings";
 const WORKSPACE_SESSION_SUBJECT: &str = "durable.workspace_session";
 
 fn set_settings_payload(store: &SqlStore, bytes: &[u8]) {
@@ -40,17 +39,6 @@ fn session_payload(store: &SqlStore) -> Vec<u8> {
         store,
         &WORKSPACE_SESSION,
         &RecordKey::new().text(WORKSPACE_SESSION_CURRENT_SLOT),
-    )
-    .unwrap()
-    .unwrap()
-    .payload
-}
-
-fn settings_payload(store: &SqlStore) -> Vec<u8> {
-    get_raw_durable_blob_for_test(
-        store,
-        &APP_SETTINGS,
-        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
     )
     .unwrap()
     .unwrap()
@@ -94,13 +82,14 @@ fn old_app_settings_document_decodes_with_new_defaults() {
 fn legacy_app_settings_without_agent_sections_decode_with_defaults() {
     let root = tempfile::tempdir().expect("temporary root");
     let store = open_app_sql_store(root.path()).expect("store");
-    put_app_settings(&store, &AppSettings::default()).expect("settings row");
     let mut document = serde_json::to_value(AppSettings::default()).unwrap();
     let fields = document.as_object_mut().expect("settings object");
     assert!(fields.remove("agents").is_some());
     assert!(fields.remove("sandboxing").is_some());
     let encoded = payload(&document);
     set_settings_payload(&store, &encoded);
+    close_owner(&store);
+    let store = open_app_sql_store(root.path()).expect("reopen store");
     let decoded = get_app_settings(&store).expect("legacy settings decode").expect("settings row");
     assert_eq!(decoded.agents, shared_types::AgentsSettings::default());
     assert_eq!(decoded.sandboxing, shared_types::SandboxingSettings::default());
@@ -202,17 +191,11 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
 fn unreadable_records_are_typed_errors_and_never_rewritten_or_deleted() {
     let root = tempfile::tempdir().unwrap();
     let store = open_app_sql_store(root.path()).unwrap();
-    put_app_settings(&store, &AppSettings::default()).unwrap();
     put_workspace_session(&store, &session()).unwrap();
-    set_settings_payload(&store, &[255u8, 1, 2]);
     set_session_payload(&store, &[255u8, 1, 2]);
-    assert!(
-        matches!(get_app_settings(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == APP_SETTINGS_SUBJECT)
-    );
     assert!(
         matches!(get_workspace_session(&store), Err(shared_errors::Error::Store { operation: "durable_unknown_encoding", table, .. }) if table == WORKSPACE_SESSION_SUBJECT)
     );
-    assert_eq!(settings_payload(&store), vec![255, 1, 2]);
     assert_eq!(session_payload(&store), vec![255, 1, 2]);
 }
 

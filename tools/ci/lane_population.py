@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 926),
+    'store': ('store_integration', 930),
     'ngg': ('ngg_integration', 718),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -323,7 +323,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 925),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 929),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -380,6 +380,10 @@ ADDED_TEST_NAMES = {
         'legacy_state_notice::an_existing_marker_yields_no_notice',
         'legacy_state_notice::the_legacy_file_is_left_untouched',
         'legacy_state_notice::racing_takers_produce_exactly_one_notice',
+        'settings_file::app_settings_record_migrates_into_the_file_once',
+        'settings_file::repository_records_migrate_to_files_and_a_vanished_repository_is_skipped',
+        'settings_file::invalid_settings_files_are_rejected_with_the_offending_line',
+        'settings_file::put_preserves_user_comments_and_table_order',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',

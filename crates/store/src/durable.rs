@@ -5,6 +5,8 @@ use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
+use shared_types::settings_schema::SettingScope;
+
 use crate::SqlStore;
 use crate::durable_blob::{self, BlobKeyspace, OVERSIZED_OPERATION, plain_key};
 use crate::engine::{APP_SETTINGS, RecordKey, WORKSPACE_SESSION, WORKTREE_VIEW_STATE, WriteSet};
@@ -13,6 +15,7 @@ use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
+use crate::settings_file;
 use crate::window_bounds::SavedWindowBounds;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
@@ -57,12 +60,23 @@ pub fn put_scheduled_advisory_corpus_snapshot(
     write_record(store, &APP_SETTINGS, SCHEDULED_ADVISORY_CORPUS_KEY, snapshot)
 }
 
-pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
+pub(crate) fn legacy_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
     read_record(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY)
 }
 
+pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> {
+    let path = settings_file::global_path(store)?;
+    let Some(settings) = settings_file::read::<AppSettings>(&path, SettingScope::Global)? else {
+        return Ok(None);
+    };
+    settings
+        .validated()
+        .map_err(|error| settings_file::rejection(&path, "", None, error.to_string()))?;
+    Ok(Some(settings))
+}
+
 pub fn put_app_settings(store: &SqlStore, settings: &AppSettings) -> Result<(), Error> {
-    write_record(store, &APP_SETTINGS, APP_SETTINGS_CURRENT_KEY, settings)
+    settings_file::write(&settings_file::global_path(store)?, settings)
 }
 
 pub fn get_workspace_session(store: &SqlStore) -> Result<Option<WorkspaceSession>, Error> {

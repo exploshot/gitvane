@@ -36,6 +36,7 @@ use crate::pr_inbox_filters::{
     self, PrInboxLastUsedFilterRecord, SavedPrInboxFilterLoad, SavedPrInboxFilterRecord,
 };
 use crate::secure_fs::create_private_directory;
+use crate::settings_file::{self, SettingsMigrationReport};
 use crate::sql::bus::{
     self, BusClock, StoredBusAck, StoredBusClaim, StoredBusConversationRow, StoredBusDelivery,
     StoredBusMailbox, StoredBusMailboxRevision, StoredBusPageRow, StoredBusReceiptState,
@@ -209,6 +210,7 @@ thread_local! {
 
 pub struct SqlStore {
     path: PathBuf,
+    settings_migration: SettingsMigrationReport,
     durable: Arc<DurableEngine>,
     writer_lanes: Arc<WriterQueue>,
     read_lane: Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
@@ -886,7 +888,7 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
     )?;
     let readers = spawn_readers(&read_lane, &lifecycle)?;
     let profile_changes = ProfileChangeWatcher::new(Arc::clone(&durable));
-    Ok(SqlStore {
+    let mut store = SqlStore {
         path,
         durable,
         writer_lanes,
@@ -907,7 +909,10 @@ fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<Sq
         review_analysis_loads: AtomicU64::new(0),
         #[cfg(feature = "test-support")]
         recent_repository_writes_refused: AtomicBool::new(false),
-    })
+        settings_migration: SettingsMigrationReport::default(),
+    };
+    store.settings_migration = settings_file::migrate_records(&store)?;
+    Ok(store)
 }
 
 fn spawn_worker(
@@ -1403,6 +1408,10 @@ impl GuiBusStore {
 impl SqlStore {
     pub fn database_path(&self) -> &Path {
         &self.path
+    }
+
+    pub fn settings_migration_report(&self) -> &SettingsMigrationReport {
+        &self.settings_migration
     }
 
     pub fn provider_refresh_lock(&self) -> crate::ProviderRefreshLock {

@@ -1,0 +1,179 @@
+use std::path::{Path, PathBuf};
+
+use shared_errors::Error;
+use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
+use store::engine::{
+    APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
+};
+use store::{
+    APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME, SqlStore,
+    durable_engine_path, get_app_settings, get_raw_durable_blob_for_test, get_repository_settings,
+    open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test, put_repository_settings,
+};
+
+const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
+const VANISHED_REPOSITORY: &str = "vanished";
+const SEEDED_REPOSITORY_COUNT: usize = 3;
+const OUT_OF_RANGE_FONT_SIZE: u32 = 999;
+
+fn close(store: &SqlStore) {
+    tokio::runtime::Runtime::new().expect("runtime").block_on(store.close()).expect("close");
+}
+
+fn restoring_settings() -> AppSettings {
+    AppSettings {
+        general: GeneralSettings { restore_session_on_launch: true },
+        ..AppSettings::default()
+    }
+}
+
+fn seed_legacy_app_settings(store: &SqlStore, settings: &AppSettings) {
+    let mut payload = vec![DURABLE_RECORD_ENCODING_VERSION];
+    payload.extend(serde_json::to_vec(settings).expect("encode settings"));
+    put_raw_durable_blob_for_test(
+        store,
+        &APP_SETTINGS,
+        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
+        APP_SETTINGS_CURRENT_KEY,
+        &payload,
+    )
+    .expect("seed legacy settings");
+}
+
+fn legacy_record_present(store: &SqlStore) -> bool {
+    get_raw_durable_blob_for_test(
+        store,
+        &APP_SETTINGS,
+        &RecordKey::new().text(APP_SETTINGS_CURRENT_KEY),
+    )
+    .expect("read legacy record")
+    .is_some()
+}
+
+fn seed_repository_records(
+    app_data: &Path,
+    repositories: &[PathBuf],
+    settings: RepositorySettings,
+) {
+    let engine =
+        Engine::open(&durable_engine_path(app_data), DEFAULT_COMMIT_LIMITS).expect("open engine");
+    let mut writes = WriteSet::new();
+    for repository in repositories {
+        let identity = repository.to_str().expect("utf-8 path");
+        writes
+            .put(&REPOSITORY_SETTINGS, &RecordKey::new().text(identity), &settings)
+            .expect("stage record");
+    }
+    engine.submit(writes).expect("submit").wait().expect("commit");
+    engine.close().expect("close engine");
+}
+
+#[test]
+fn app_settings_record_migrates_into_the_file_once() {
+    let root = tempfile::tempdir().expect("root");
+    let settings = restoring_settings();
+    let store = open_app_sql_store(root.path()).expect("open");
+    seed_legacy_app_settings(&store, &settings);
+    assert!(legacy_record_present(&store));
+    close(&store);
+
+    let migrated = open_app_sql_store(root.path()).expect("migrating open");
+    assert!(migrated.settings_migration_report().app_settings_migrated);
+    assert_eq!(get_app_settings(&migrated).expect("read"), Some(settings.clone()));
+    assert!(!legacy_record_present(&migrated));
+    assert!(root.path().join(SETTINGS_FILE_NAME).is_file());
+    close(&migrated);
+
+    let reopened = open_app_sql_store(root.path()).expect("second open");
+    assert!(!reopened.settings_migration_report().app_settings_migrated);
+    assert_eq!(get_app_settings(&reopened).expect("read again"), Some(settings));
+}
+
+#[test]
+fn repository_records_migrate_to_files_and_a_vanished_repository_is_skipped() {
+    let app_data = tempfile::tempdir().expect("app data");
+    let repositories = tempfile::tempdir().expect("repositories");
+    close(&open_app_sql_store(app_data.path()).expect("create"));
+    let existing: Vec<PathBuf> = (0..SEEDED_REPOSITORY_COUNT)
+        .map(|index| {
+            let common = repositories.path().join(format!("repo{index}")).join(".git");
+            std::fs::create_dir_all(&common).expect("repository");
+            common
+        })
+        .collect();
+    let vanished = repositories.path().join(VANISHED_REPOSITORY).join(".git");
+    let seeded: Vec<PathBuf> = existing.iter().cloned().chain([vanished.clone()]).collect();
+    assert!(existing.len() >= 2);
+    let settings =
+        RepositorySettings { structural_merge_enabled: Some(false), ..Default::default() };
+    seed_repository_records(app_data.path(), &seeded, settings);
+
+    let store = open_app_sql_store(app_data.path()).expect("migrating open");
+    let report = store.settings_migration_report();
+    let written =
+        existing.iter().filter(|common| common.join(REPOSITORY_SETTINGS_FILE).is_file()).count();
+    assert_eq!(written, seeded.len() - 1);
+    assert_eq!(report.repositories_migrated, written);
+    assert_eq!(report.repositories_skipped, vec![vanished.clone()]);
+    assert!(!vanished.exists());
+    for common in &existing {
+        let identity = common.to_str().expect("utf-8 path");
+        assert_eq!(get_repository_settings(&store, identity).expect("read"), settings);
+    }
+    assert!(matches!(
+        put_repository_settings(&store, vanished.to_str().expect("utf-8 path"), settings),
+        Err(Error::RepositoryNotFound { .. })
+    ));
+    close(&store);
+
+    let reopened = open_app_sql_store(app_data.path()).expect("second open");
+    assert_eq!(reopened.settings_migration_report().repositories_migrated, 0);
+    assert_eq!(reopened.settings_migration_report().repositories_skipped, vec![vanished]);
+}
+
+#[test]
+fn invalid_settings_files_are_rejected_with_the_offending_line() {
+    let cases: [(&str, String, u32); 3] = [
+        ("unknown key", "version = 1\n[general]\nbogus = true\n".to_owned(), 3),
+        ("wrong type", "version = 1\n[general]\nrestoreSessionOnLaunch = \"yes\"\n".to_owned(), 3),
+        (
+            "out of range",
+            format!("version = 1\n[appearance]\nfontSizePx = {OUT_OF_RANGE_FONT_SIZE}\n"),
+            3,
+        ),
+    ];
+    assert!(cases.len() >= 3);
+    for (name, text, expected_line) in cases {
+        let root = tempfile::tempdir().expect("root");
+        let store = open_app_sql_store(root.path()).expect("open");
+        std::fs::write(root.path().join(SETTINGS_FILE_NAME), text).expect("write file");
+        match get_app_settings(&store) {
+            Err(Error::SettingsFile { line: Some(line), .. }) => {
+                assert_eq!(line, expected_line, "{name}")
+            }
+            other => panic!("{name}: expected a located settings error, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn put_preserves_user_comments_and_table_order() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    put_app_settings(&store, &AppSettings::default()).expect("first write");
+    let path = root.path().join(SETTINGS_FILE_NAME);
+    let original = std::fs::read_to_string(&path).expect("read");
+    let commented = original.replace("restoreSessionOnLaunch", "# keep me\nrestoreSessionOnLaunch");
+    assert_ne!(commented, original);
+    std::fs::write(&path, &commented).expect("annotate");
+
+    put_app_settings(&store, &restoring_settings()).expect("second write");
+    let rewritten = std::fs::read_to_string(&path).expect("reread");
+    let headers = |text: &str| -> Vec<String> {
+        text.lines().filter(|line| line.starts_with('[')).map(str::to_owned).collect()
+    };
+    assert!(rewritten.contains("# keep me\nrestoreSessionOnLaunch = true"));
+    assert!(headers(&original).len() >= 3);
+    assert_eq!(headers(&rewritten), headers(&original));
+    assert_eq!(get_app_settings(&store).expect("read"), Some(restoring_settings()));
+}

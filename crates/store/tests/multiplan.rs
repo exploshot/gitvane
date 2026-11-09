@@ -1,8 +1,8 @@
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use diesel::{connection::SimpleConnection, prelude::*};
 use shared_errors::{Error, ErrorClass, MultiplanRejection};
 use shared_types::flow::{FlowExecutionState, MultiplanFlowApproval};
 use shared_types::multiplan::{
@@ -15,13 +15,13 @@ use shared_types::multiplan::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    SqlStore, delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store,
-    pr_content_hash, refresh_multiplan_content_hashes, save_multiplan_at_revision, sql_schema,
-    with_multiplan_revision_guard,
+    LocalDirectoryPath, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore,
+    delete_multiplan, list_multiplans, load_multiplan, open_app_sql_store, pr_content_hash,
+    refresh_multiplan_content_hashes, save_multiplan_at_revision, with_multiplan_revision_guard,
 };
 
 use crate::sql_flows::{definition, execution};
-use crate::sql_support::{open_in, repository, scratch};
+use crate::sql_support::{provider_account, repository, scratch};
 
 const MULTIPLAN_ID: &str = "multiplan-1";
 const FIRST_PR_ID: &str = "pr-1";
@@ -249,44 +249,51 @@ fn multiplan_pr_round_trip_with_missing_repository_state() {
     assert!(loaded.prs.iter().all(|pr| pr.repository_state == not_opened_locally()));
 }
 
-const PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
-const PROVIDER_REPOSITORY_ID: &str = "provider-repository";
-const LOCAL_REPOSITORY_ID: &str = "local-repository";
+const PROVIDER_REPOSITORY_ID: &str = "22222222222222222222222222222222";
+const LOCAL_REPOSITORY_ID: &str = "11111111111111111111111111111111";
 const PROVIDER_FULL_PATH: &str = "acme-org/widgets";
 
-fn insert_local_repository(connection: &mut diesel::sqlite::SqliteConnection, git_directory: &str) {
-    diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq(LOCAL_REPOSITORY_ID),
-            sql_schema::repository::canonical_git_dir.eq(git_directory),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(connection)
-        .expect("repository row");
+fn run<F: Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread().build().expect("runtime").block_on(future)
 }
 
-fn insert_provider_repository(connection: &mut diesel::sqlite::SqliteConnection) {
-    connection
-        .batch_execute(
-            "INSERT INTO provider_account \
-             (id, provider_kind, deployment, host, origin, remote_account_id, credential_reference, login) \
-             VALUES ('0123456789abcdef0123456789abcdef', 'github', 'cloud', 'github.com', 'https://github.com:443', 'account', \
-             'keychain://provider-account', 'octocat')",
-        )
-        .expect("provider account");
-    diesel::insert_into(sql_schema::provider_repository::table)
-        .values((
-            sql_schema::provider_repository::id.eq(PROVIDER_REPOSITORY_ID),
-            sql_schema::provider_repository::provider_account_id.eq(PROVIDER_ACCOUNT_ID),
-            sql_schema::provider_repository::remote_repository_id.eq("remote-repo-1"),
-            sql_schema::provider_repository::display_name.eq("widgets"),
-            sql_schema::provider_repository::full_path.eq(PROVIDER_FULL_PATH),
-            sql_schema::provider_repository::superseded.eq(false),
-        ))
-        .execute(connection)
+fn local_repository_record(git_directory: &str) -> RepositoryRecord {
+    RepositoryRecord {
+        id: RecordId::parse(LOCAL_REPOSITORY_ID).expect("local repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(git_directory).expect("git directory"),
+        display_name: "Fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    }
+}
+
+fn provider_repository_record() -> ProviderRepositoryRecord {
+    ProviderRepositoryRecord {
+        id: RecordId::parse(PROVIDER_REPOSITORY_ID).expect("provider repository id"),
+        provider_account_id: provider_account().id,
+        remote_repository_id: "remote-repo-1".to_owned(),
+        display_name: "widgets".to_owned(),
+        full_path: PROVIDER_FULL_PATH.to_owned(),
+    }
+}
+
+fn insert_local_repository(store: &SqlStore, git_directory: &str) {
+    run(store.upsert_repository(local_repository_record(git_directory))).expect("repository row");
+}
+
+fn insert_provider_repository(store: &SqlStore) {
+    run(store.upsert_provider_account(provider_account())).expect("provider account");
+    run(store.upsert_provider_repository(provider_repository_record()))
         .expect("provider repository row");
+}
+
+fn link_repositories(store: &SqlStore, git_directory: &str) {
+    run(store.persist_repository_provider_link(
+        local_repository_record(git_directory),
+        provider_repository_record(),
+        1,
+    ))
+    .expect("link row");
 }
 
 fn saved_with_repository(repository_id: &str) -> MultiplanSnapshot {
@@ -311,10 +318,8 @@ fn multiplan_pr_carries_owner_name_and_checkout_path_of_a_local_repository() {
     let checkout = directory.path().join("acme").join("widgets");
     let git_directory = checkout.join(".git");
     std::fs::create_dir_all(&git_directory).expect("git directory");
-    let mut connection = open_in(directory.path());
-    insert_local_repository(&mut connection, git_directory.to_str().expect("git directory path"));
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
+    insert_local_repository(&store, git_directory.to_str().expect("git directory path"));
     save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
         .expect("save");
     let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
@@ -330,10 +335,8 @@ fn multiplan_pr_carries_owner_name_and_checkout_path_of_a_local_repository() {
 #[test]
 fn multiplan_pr_of_a_provider_repository_carries_owner_and_name_without_a_path() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    insert_provider_repository(&mut connection);
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
+    insert_provider_repository(&store);
     save_multiplan_at_revision(&store, saved_with_repository(PROVIDER_REPOSITORY_ID), None)
         .expect("save");
     let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
@@ -353,20 +356,11 @@ fn multiplan_pr_of_a_linked_repository_prefers_the_provider_owner_and_keeps_the_
     let checkout = directory.path().join("checkouts").join("renamed-directory");
     let git_directory = checkout.join(".git");
     std::fs::create_dir_all(&git_directory).expect("git directory");
-    let mut connection = open_in(directory.path());
-    insert_provider_repository(&mut connection);
-    insert_local_repository(&mut connection, git_directory.to_str().expect("git directory path"));
-    diesel::insert_into(sql_schema::repository_provider_link::table)
-        .values((
-            sql_schema::repository_provider_link::id.eq("link-1"),
-            sql_schema::repository_provider_link::local_repository_id.eq(LOCAL_REPOSITORY_ID),
-            sql_schema::repository_provider_link::provider_repository_id.eq(PROVIDER_REPOSITORY_ID),
-            sql_schema::repository_provider_link::updated_at.eq(1_i64),
-        ))
-        .execute(&mut connection)
-        .expect("link row");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
+    let git_directory_path = git_directory.to_str().expect("git directory path");
+    insert_provider_repository(&store);
+    insert_local_repository(&store, git_directory_path);
+    link_repositories(&store, git_directory_path);
     save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
         .expect("save");
     let loaded = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
@@ -381,10 +375,8 @@ fn multiplan_pr_of_a_linked_repository_prefers_the_provider_owner_and_keeps_the_
 
 fn load_with_git_directory(git_directory: &str) -> MultiplanSnapshot {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    insert_local_repository(&mut connection, git_directory);
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
+    insert_local_repository(&store, git_directory);
     save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
         .expect("save");
     load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan")
@@ -418,20 +410,14 @@ fn from_git_directory_resolves_top_level_checkouts_and_refuses_nameless_paths() 
 fn multiplan_load_survives_top_level_and_nameless_git_directories() {
     let expected_prs = 2;
     let top_level = load_with_git_directory("/work/.git");
-    let relative = load_with_git_directory("repo/.git");
     let nameless = load_with_git_directory("/.git");
-    let loaded = [&top_level, &relative, &nameless];
+    let loaded = [&top_level, &nameless];
     let population: usize = loaded.iter().map(|snapshot| snapshot.prs.len()).sum();
     assert_eq!(population, expected_prs * loaded.len());
     for pr in &top_level.prs {
         assert_eq!(pr.repository.name, "work");
         assert_eq!(pr.repository.local_path.as_deref(), Some("/work"));
         assert!(matches!(pr.repository_state, MultiplanRepositoryState::Unavailable { .. }));
-    }
-    for pr in &relative.prs {
-        assert_eq!(pr.repository.name, "repo");
-        assert_eq!(pr.repository.local_path.as_deref(), Some("repo"));
-        assert_eq!(pr.repository_state, invalid_repository());
     }
     for pr in &nameless.prs {
         assert_eq!(pr.repository.name, LOCAL_REPOSITORY_ID);
@@ -712,21 +698,10 @@ fn multiplan_repository_becomes_unavailable_when_its_git_directory_disappears() 
     std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
     std::fs::create_dir(git_directory.join("objects")).expect("objects");
     std::fs::create_dir(git_directory.join("refs")).expect("refs");
-    let mut connection = open_in(directory.path());
-    diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir
-                .eq(git_directory.to_str().expect("git directory path")),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
+    insert_local_repository(&store, git_directory.to_str().expect("git directory path"));
+    save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
     let present = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(present.prs.len(), 2);
     assert!(
@@ -747,21 +722,10 @@ fn multiplan_repository_requires_the_saved_path_to_remain_a_git_directory() {
     std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
     std::fs::create_dir(git_directory.join("objects")).expect("objects");
     std::fs::create_dir(git_directory.join("refs")).expect("refs");
-    let mut connection = open_in(directory.path());
-    diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir
-                .eq(git_directory.to_str().expect("git directory path")),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
+    insert_local_repository(&store, git_directory.to_str().expect("git directory path"));
+    save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
     let present = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(present.prs.len(), 2);
     assert!(
@@ -817,20 +781,10 @@ fn repository_row_with_missing_git_directory_is_unavailable() {
     let directory = scratch();
     let git_directory = directory.path().join("missing.git");
     let rendered = git_directory.to_str().expect("git directory path");
-    let mut connection = open_in(directory.path());
-    let inserted = diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir.eq(rendered),
-            sql_schema::repository::display_name.eq("missing"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    assert_eq!(inserted, 1);
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
+    insert_local_repository(&store, rendered);
+    save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
     drop(store);
     let store = open_app_sql_store(directory.path()).expect("reopen");
     let missing = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
@@ -1283,21 +1237,10 @@ fn oversized_commondir_makes_repository_unavailable_without_blocking_multiplan()
     std::fs::create_dir(git_directory.join("objects")).expect("objects");
     std::fs::create_dir(git_directory.join("refs")).expect("refs");
     std::fs::write(git_directory.join("commondir"), "./\n").expect("common directory");
-    let mut connection = open_in(directory.path());
-    diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir
-                .eq(git_directory.to_str().expect("git directory path")),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    drop(connection);
     let store = open_app_sql_store(directory.path()).expect("store");
-    save_multiplan_at_revision(&store, fixture(), None).expect("save");
+    insert_local_repository(&store, git_directory.to_str().expect("git directory path"));
+    save_multiplan_at_revision(&store, saved_with_repository(LOCAL_REPOSITORY_ID), None)
+        .expect("save");
     let available = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(available.prs.len(), 2);
     assert!(

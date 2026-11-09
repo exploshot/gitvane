@@ -1,4 +1,3 @@
-use diesel::prelude::*;
 use shared_errors::{Error, MultiplanRejection};
 use shared_types::multiplan::{
     Multiplan, MultiplanAgentQuestionsRequest, MultiplanAnswerRequest, MultiplanApprovalState,
@@ -9,8 +8,8 @@ use shared_types::multiplan::{
 };
 use shared_types::repository_unavailable::RepositoryUnavailableReason;
 use store::{
-    SqlStore, load_multiplan, open_app_sql_store, open_migrated, pr_content_hash,
-    refresh_multiplan_content_hashes, save_multiplan_at_revision, sql_database_path, sql_schema,
+    LocalDirectoryPath, RecordId, RepositoryRecord, SqlStore, load_multiplan, open_app_sql_store,
+    pr_content_hash, refresh_multiplan_content_hashes, save_multiplan_at_revision,
 };
 use workspace_runtime::multiplan::{approval_state, approve, queued_builds};
 use workspace_runtime::multiplan_questions::{
@@ -23,6 +22,7 @@ const MULTIPLAN_ID: &str = "multiplan-questions";
 const PR_ID: &str = "pr-a";
 const OTHER_PR_ID: &str = "pr-b";
 const HASH_LENGTH: usize = 64;
+const REPOSITORY_ID: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
 
 fn hash(character: char) -> String {
     character.to_string().repeat(HASH_LENGTH)
@@ -34,8 +34,8 @@ fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
         multiplan_id: MULTIPLAN_ID.to_owned(),
         key: "GV-1".to_owned(),
         source: MultiplanPrSource::Local { branch_ref: "refs/heads/a".to_owned() },
-        repository_id: "missing-repository".to_owned(),
-        repository: MultiplanRepository::unresolved("missing-repository"),
+        repository_id: REPOSITORY_ID.to_owned(),
+        repository: MultiplanRepository::unresolved(REPOSITORY_ID),
         repository_state: MultiplanRepositoryState::Unavailable {
             reason: RepositoryUnavailableReason::Missing,
         },
@@ -63,7 +63,7 @@ fn fixture(agent_questions_enabled: bool) -> MultiplanSnapshot {
             title: "Release".to_owned(),
             revision: 1,
             content_hash: hash('b'),
-            repository_ids: vec!["missing-repository".to_owned()],
+            repository_ids: vec![REPOSITORY_ID.to_owned()],
             agent_questions_enabled,
             created_at_ms: 1,
             updated_at_ms: 2,
@@ -94,24 +94,30 @@ fn open_store(agent_questions_enabled: bool) -> (tempfile::TempDir, SqlStore) {
     (directory, store)
 }
 
+fn register_repository(store: &SqlStore, git_directory: &std::path::Path) {
+    let record = RepositoryRecord {
+        id: RecordId::parse(REPOSITORY_ID).expect("repository id"),
+        canonical_git_dir: LocalDirectoryPath::parse(
+            git_directory.to_str().expect("git directory path"),
+        )
+        .expect("canonical git directory"),
+        display_name: "Fixture".to_owned(),
+        last_opened_at: 1,
+        pinned_rank: None,
+    };
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime")
+        .block_on(store.upsert_repository(record))
+        .expect("repository registered");
+}
+
 fn open_available_store() -> (tempfile::TempDir, SqlStore) {
     let (directory, store) = open_store(false);
     let repository =
         git2::Repository::init(directory.path().join("repository")).expect("initialize repository");
     let git_directory = repository.path().canonicalize().expect("Git directory");
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
-    let inserted = diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir
-                .eq(git_directory.to_str().expect("git directory path")),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    assert_eq!(inserted, 1);
+    register_repository(&store, &git_directory);
     (directory, store)
 }
 
@@ -430,19 +436,7 @@ fn answering_succeeds_after_a_registered_repository_directory_disappears() {
     std::fs::write(git_directory.join("config"), "[core]\n\tbare = true\n").expect("config");
     std::fs::create_dir(git_directory.join("objects")).expect("objects");
     std::fs::create_dir(git_directory.join("refs")).expect("refs");
-    let mut connection = open_migrated(&sql_database_path(directory.path())).expect("database");
-    diesel::insert_into(sql_schema::repository::table)
-        .values((
-            sql_schema::repository::id.eq("missing-repository"),
-            sql_schema::repository::canonical_git_dir
-                .eq(git_directory.to_str().expect("git directory path")),
-            sql_schema::repository::display_name.eq("Fixture"),
-            sql_schema::repository::last_opened_at.eq(1_i64),
-            sql_schema::repository::pinned_rank.eq(None::<i32>),
-        ))
-        .execute(&mut connection)
-        .expect("repository row");
-    drop(connection);
+    register_repository(&store, &git_directory);
     let present = load_multiplan(&store, MULTIPLAN_ID).expect("load").expect("multiplan");
     assert_eq!(present.prs.len(), 2);
     assert_eq!(present.prs[0].repository_state, MultiplanRepositoryState::Available);

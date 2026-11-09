@@ -80,10 +80,10 @@ impl PeerDirectory {
         let mut peers = Vec::new();
         for entry in entries {
             let path = entry.map_err(store_err("read_entry", PEER_SUBJECT))?.path();
-            if path.extension().is_some_and(|extension| extension == PEER_FILE_EXTENSION) {
-                if is_live(&path)? {
-                    peers.push(read_peer(&path)?);
-                }
+            if path.extension().is_some_and(|extension| extension == PEER_FILE_EXTENSION)
+                && is_live(&path)?
+            {
+                peers.push(read_peer(&path)?);
             }
         }
         Ok(peers)

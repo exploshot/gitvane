@@ -46,6 +46,14 @@ mod commit_graph;
 mod commit_nodes;
 mod db;
 mod durable;
+mod durable_blob;
+pub use durable_blob::DurableBlob;
+#[cfg(feature = "test-fixtures")]
+pub use durable_blob::{
+    count_raw_durable_blobs_for_test, delete_raw_durable_blob_for_test,
+    get_raw_durable_blob_for_test, list_raw_durable_blobs_for_test, put_raw_durable_blob_for_test,
+    put_raw_durable_blobs_for_test,
+};
 mod durable_engine;
 pub mod engine;
 mod error;
@@ -170,18 +178,6 @@ pub use sql::{
 pub use sql::{HeldWriterLock, hold_writer_lock_for_test};
 pub use sql::{JobKind, MAINTENANCE_JOB_BUDGET, READ_JOB_BUDGET, WRITE_JOB_BUDGET};
 pub use sql::{PEER_PRESENCE_LOCK_SUFFIX, WRITER_LOCK_SUFFIX, WRITER_LOCK_WAIT};
-#[cfg(feature = "test-fixtures")]
-pub fn list_durable_record_keys_for_test(
-    connection: &mut diesel::SqliteConnection,
-    table: &'static str,
-    prefix: Option<&str>,
-) -> shared_errors::Result<Vec<String>> {
-    let records = match prefix {
-        Some(prefix) => sql::durable_records::list_prefix(connection, table, prefix)?,
-        None => sql::durable_records::list(connection, table)?,
-    };
-    Ok(records.into_iter().map(|record| record.record_key).collect())
-}
 mod view_state;
 
 pub use authorized_repository::{

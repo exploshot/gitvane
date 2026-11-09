@@ -4,8 +4,10 @@ use shared_types::repository_configuration::{
     SCOPE_KEY_SEPARATOR,
 };
 
+use crate::engine::REPOSITORY_CONFIGURATION;
 use crate::error::store_failure;
-use crate::sql::tables::DURABLE_REPOSITORY_CONFIGURATION_TABLE;
+
+const SUBJECT: &str = REPOSITORY_CONFIGURATION.name();
 
 const REPOSITORY_CONFIGURATION_LEGACY_ENCODING_VERSION: u8 = 1;
 const REPOSITORY_CONFIGURATION_ENCODING_VERSION: u8 = 2;
@@ -26,11 +28,7 @@ fn validate_identity(repository_identity: &str) -> Result<()> {
         || repository_identity.len() > MAX_REPOSITORY_IDENTITY_BYTES
         || repository_identity.bytes().any(|byte| !byte.is_ascii_graphic())
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-            IDENTITY_INVALID,
-        ));
+        return Err(store_failure(VALIDATION_OPERATION, SUBJECT, IDENTITY_INVALID));
     }
     Ok(())
 }
@@ -58,15 +56,10 @@ pub(crate) fn decode(
             )
         )
     {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-            UNSUPPORTED_ENCODING,
-        ));
+        return Err(store_failure(VALIDATION_OPERATION, SUBJECT, UNSUPPORTED_ENCODING));
     }
-    let payload: serde_json::Value = serde_json::from_slice(&value[1..]).map_err(|_| {
-        store_failure(VALIDATION_OPERATION, DURABLE_REPOSITORY_CONFIGURATION_TABLE, CORRUPT_RECORD)
-    })?;
+    let payload: serde_json::Value = serde_json::from_slice(&value[1..])
+        .map_err(|_| store_failure(VALIDATION_OPERATION, SUBJECT, CORRUPT_RECORD))?;
     let schema_version = payload.get("schemaVersion").and_then(serde_json::Value::as_u64);
     if !matches!(
         (version, schema_version),
@@ -81,22 +74,13 @@ pub(crate) fn decode(
             Some(REPOSITORY_CONFIGURATION_CURRENT_SCHEMA_VERSION)
         )
     ) {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-            UNSUPPORTED_ENCODING,
-        ));
+        return Err(store_failure(VALIDATION_OPERATION, SUBJECT, UNSUPPORTED_ENCODING));
     }
-    let configuration: RepositoryConfiguration = serde_json::from_value(payload).map_err(|_| {
-        store_failure(VALIDATION_OPERATION, DURABLE_REPOSITORY_CONFIGURATION_TABLE, CORRUPT_RECORD)
-    })?;
+    let configuration: RepositoryConfiguration = serde_json::from_value(payload)
+        .map_err(|_| store_failure(VALIDATION_OPERATION, SUBJECT, CORRUPT_RECORD))?;
     configuration.validate().map_err(refusal)?;
     if record_key(repository_identity, configuration.scope())? != key {
-        return Err(store_failure(
-            VALIDATION_OPERATION,
-            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
-            KEY_MISMATCH,
-        ));
+        return Err(store_failure(VALIDATION_OPERATION, SUBJECT, KEY_MISMATCH));
     }
     Ok(configuration)
 }

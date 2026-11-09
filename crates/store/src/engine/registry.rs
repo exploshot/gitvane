@@ -5,6 +5,7 @@ use shared_types::{
 
 use super::keyspace::{DurabilityClass, Keyspace, KeyspaceDescriptor, KeyspacePrefix};
 use crate::{
+    durable_blob::DurableBlob,
     lease_ledger::LeaseLedger,
     mcp_approvals::{StoredMcpServerActivation, StoredToolApproval},
     pr_inbox_filters::{StoredPrInboxLastUsedFilter, StoredSavedPrInboxFilter},
@@ -82,6 +83,30 @@ pub const PREVIEW_VM_OWNERSHIP: Keyspace<StoredPreviewVm> =
 
 pub const PREVIEW_CAPACITY_GUARD: Keyspace<()> =
     Keyspace::new("durable.preview_capacity_guard", &[0x36, 0x05], 1, DurabilityClass::Synced);
+
+pub const APP_SETTINGS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.app_settings", &[0x3C, 0x01], 1, DurabilityClass::Synced);
+
+pub const AUTHORIZED_REPOSITORIES: Keyspace<DurableBlob> =
+    Keyspace::new("durable.authorized_repositories", &[0x3C, 0x02], 1, DurabilityClass::Synced);
+
+pub const REMOTE_DEPLOYMENT_CONSENT: Keyspace<DurableBlob> =
+    Keyspace::new("durable.remote_deployment_consent", &[0x3C, 0x03], 1, DurabilityClass::Synced);
+
+pub const REPOSITORY_CONFIGURATION: Keyspace<DurableBlob> =
+    Keyspace::new("durable.repository_configuration", &[0x3C, 0x04], 1, DurabilityClass::Synced);
+
+pub const TRACKER_BINDINGS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.tracker_bindings", &[0x3C, 0x05], 1, DurabilityClass::Synced);
+
+pub const TRACKER_CONNECTIONS: Keyspace<DurableBlob> =
+    Keyspace::new("durable.tracker_connections", &[0x3C, 0x06], 1, DurabilityClass::Synced);
+
+pub const WORKSPACE_SESSION: Keyspace<DurableBlob> =
+    Keyspace::new("durable.workspace_session", &[0x3C, 0x07], 1, DurabilityClass::Synced);
+
+pub const WORKTREE_VIEW_STATE: Keyspace<DurableBlob> =
+    Keyspace::new("durable.worktree_view_state", &[0x3C, 0x08], 1, DurabilityClass::Synced);
 
 pub const FLOW_DEFINITIONS: Keyspace<StoredFlow> =
     Keyspace::new("durable.flow_definitions", &[0x37, 0x01], 1, DurabilityClass::Synced);
@@ -236,6 +261,14 @@ pub fn registered_keyspaces() -> Vec<KeyspaceDescriptor> {
         MULTIPLAN_REPOSITORY_PRS.descriptor(),
         MULTIPLAN_ENTITY_OWNERS.descriptor(),
         MCP_APPROVAL_SCOPE.descriptor(),
+        APP_SETTINGS.descriptor(),
+        AUTHORIZED_REPOSITORIES.descriptor(),
+        REMOTE_DEPLOYMENT_CONSENT.descriptor(),
+        REPOSITORY_CONFIGURATION.descriptor(),
+        TRACKER_BINDINGS.descriptor(),
+        TRACKER_CONNECTIONS.descriptor(),
+        WORKSPACE_SESSION.descriptor(),
+        WORKTREE_VIEW_STATE.descriptor(),
         MCP_APPROVAL_POLICY_DIGESTS.descriptor(),
         MCP_APPROVAL_BOUNDARIES.descriptor(),
         MCP_TOOL_APPROVALS.descriptor(),
@@ -298,6 +331,14 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MULTIPLAN_REPOSITORY_PRS.prefix(),
     MULTIPLAN_ENTITY_OWNERS.prefix(),
     MCP_APPROVAL_SCOPE.prefix(),
+    APP_SETTINGS.prefix(),
+    AUTHORIZED_REPOSITORIES.prefix(),
+    REMOTE_DEPLOYMENT_CONSENT.prefix(),
+    REPOSITORY_CONFIGURATION.prefix(),
+    TRACKER_BINDINGS.prefix(),
+    TRACKER_CONNECTIONS.prefix(),
+    WORKSPACE_SESSION.prefix(),
+    WORKTREE_VIEW_STATE.prefix(),
     MCP_APPROVAL_POLICY_DIGESTS.prefix(),
     MCP_APPROVAL_BOUNDARIES.prefix(),
     MCP_TOOL_APPROVALS.prefix(),

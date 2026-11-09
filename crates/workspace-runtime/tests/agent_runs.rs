@@ -201,10 +201,6 @@ const AUTHOR_CHANGE_FILE: &str = "author-change.txt";
 const REPOSITORY_STATUS_TOOL: &str = "repository_status";
 const DEFINITION_REPOSITORY_IDENTITY: &str = "directory:1:2";
 const COMMIT_PROPOSAL_TOOL: &str = "commit_proposal";
-const INSERT_CONFIGURATION: &str =
-    "INSERT INTO durable_repository_configuration (record_key, payload) VALUES (?, ?)";
-const DELETE_CONFIGURATION: &str =
-    "DELETE FROM durable_repository_configuration WHERE record_key = ?";
 const PRIVATE_ARGUMENT: &str = "private-payload";
 const SECRET_REFERENCE: &str = "keychain:mcp_token";
 const FIRST_EVENT_SEQUENCE: u64 = 0;
@@ -4765,14 +4761,14 @@ async fn store_guest_mcp_configuration_with_definition(
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&configuration).expect("configuration payload"));
     let key = repository_configuration_key(repository_identity.as_str());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query(INSERT_CONFIGURATION)
-        .bind::<Text, _>(key)
-        .bind::<Binary, _>(payload)
-        .execute(&mut connection)
-        .expect("stored configuration");
-    drop(connection);
+    store::put_raw_durable_blob_for_test(
+        &fixture.store,
+        &store::engine::REPOSITORY_CONFIGURATION,
+        &store::engine::RecordKey::new().text(&key),
+        &key,
+        &payload,
+    )
+    .expect("stored configuration");
     let definition_digest = definition.definition_digest(&fixture.path).expect("definition digest");
     let activation: McpServerActivation = serde_json::from_value(serde_json::json!({
         "repositoryIdentity": repository_identity.as_str(),
@@ -9505,14 +9501,14 @@ async fn author_retry_mcp_launch_resolves_own_branch_with_prunable_unrelated_wor
     let mut payload = vec![CONFIGURATION_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&branch_configuration).expect("configuration payload"));
     let key = format!("{}{SCOPE_KEY_SEPARATOR}{}", identity.as_str(), branch_scope.scope_key());
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    diesel::sql_query(INSERT_CONFIGURATION)
-        .bind::<Text, _>(key)
-        .bind::<Binary, _>(payload)
-        .execute(&mut connection)
-        .expect("stored branch configuration");
-    drop(connection);
+    store::put_raw_durable_blob_for_test(
+        &fixture.store,
+        &store::engine::REPOSITORY_CONFIGURATION,
+        &store::engine::RecordKey::new().text(&key),
+        &key,
+        &payload,
+    )
+    .expect("stored branch configuration");
     let layers = fixture
         .store
         .list_repository_configurations(identity.as_str())
@@ -9714,14 +9710,12 @@ async fn orphan_activation_remains_listed_and_can_be_deactivated() {
     let admission = fixture.scope.admit(&fixture.path).expect("repository admission");
     let identity =
         repository_identity_from_directory(admission.common()).expect("repository identity");
-    let mut connection = store::open_migrated(&store::sql_database_path(fixture._scratch.path()))
-        .expect("SQL connection");
-    let removed = diesel::sql_query(DELETE_CONFIGURATION)
-        .bind::<Text, _>(repository_configuration_key(identity.as_str()))
-        .execute(&mut connection)
-        .expect("removed configuration");
-    assert_eq!(removed, EXPECTED_ADMITTED_SERVERS);
-    drop(connection);
+    store::delete_raw_durable_blob_for_test(
+        &fixture.store,
+        &store::engine::REPOSITORY_CONFIGURATION,
+        &store::engine::RecordKey::new().text(&repository_configuration_key(identity.as_str())),
+    )
+    .expect("removed configuration");
     let source = WorkspaceToolingSource::new(
         Arc::clone(&fixture.scope),
         Arc::clone(&fixture.store),

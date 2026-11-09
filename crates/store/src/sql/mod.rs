@@ -11,7 +11,6 @@ pub(crate) mod connection;
 pub(crate) mod database_identity;
 mod db_models;
 mod dropped_entity_change;
-pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
 pub mod flow_executions;

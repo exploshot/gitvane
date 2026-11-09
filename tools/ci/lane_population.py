@@ -364,7 +364,6 @@ ADDED_TEST_NAMES = {
         'graph_pages::streamed_wide_graph_externalizes_state_and_renders_across_pages',
     ),
     'store': (
-        'sql_migration_jira_tracker_source::jira_source_migration_rewrites_a_legacy_tracker_and_keeps_it_readable',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',

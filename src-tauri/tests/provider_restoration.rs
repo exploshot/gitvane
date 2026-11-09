@@ -353,7 +353,7 @@ async fn stalled_keychain_does_not_queue_recent_repository_workspace_or_history_
     let (recent, view, indexed) = tokio::join!(
         tokio::time::timeout(
             LOCAL_READ_DEADLINE,
-            workspace_runtime::recent_repositories::load(&database, recent_profile, Vec::new()),
+            workspace_runtime::recent_repositories::list(&database, recent_profile),
         ),
         tokio::time::timeout(
             LOCAL_READ_DEADLINE,

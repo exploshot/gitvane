@@ -24,7 +24,8 @@ def budget_names(package, target, command):
     listing = subprocess.run([*command, '--', '--list'], capture_output=True, text=True,
                              check=False)
     if listing.returncode:
-        raise ValueError(f'test discovery failed: {listing.stderr}')
+        raise ValueError(
+            f'test discovery failed: {listing.stderr}{listing.stdout}')
     names = lane_population.DISCOVERED_TEST.findall(listing.stdout)
     summaries = lane_population.DISCOVERED_SUMMARY.findall(listing.stdout)
     if (len(summaries) != 1 or not names or len(names) != len(set(names))

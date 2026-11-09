@@ -101,6 +101,17 @@ class ZeroTestRefusalTests(unittest.TestCase):
         self.assertEqual(self.run_package([output]), 0)
 
 
+class DiscoveryFailureTests(unittest.TestCase):
+    def test_a_discovery_failure_reports_stdout_and_stderr(self):
+        listing = subprocess.CompletedProcess([], 101, stdout='error[E0432]: unresolved import\n',
+                                              stderr='cargo snapshot: lock_wait\n')
+        with mock.patch.object(package_test.subprocess, 'run', return_value=listing):
+            with self.assertRaises(ValueError) as raised:
+                package_test.budget_names('daemon-binding', 'watch_binding', ['cargo'])
+        self.assertIn('error[E0432]: unresolved import', str(raised.exception))
+        self.assertIn('cargo snapshot: lock_wait', str(raised.exception))
+
+
 def package_passed(output):
     return package_test.passed_count(output)
 

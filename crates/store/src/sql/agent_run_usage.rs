@@ -114,8 +114,8 @@ impl SqlStore {
             let previous = snapshot.get(&AGENT_RUN_USAGE, &key)?;
             let version = previous.as_ref().map_or(RecordVersion::ABSENT, |record| record.version);
             let combined = match previous {
-                Some(record) => add(from_row(record.value, RECORD)?.1, usage.clone())?,
-                None => usage.clone(),
+                Some(record) => add(from_row(record.value, RECORD)?.1, usage)?,
+                None => usage,
             };
             writes.put_if(&AGENT_RUN_USAGE, &key, version, &to_stored(&run_id, &combined)?)?;
             Ok(())

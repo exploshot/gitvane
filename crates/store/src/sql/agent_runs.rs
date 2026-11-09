@@ -843,7 +843,7 @@ fn stage_process_identity(
     row: &StoredAgentRunProcessIdentity,
 ) -> Result<()> {
     let version = previous.map_or(RecordVersion::ABSENT, |record| record.version);
-    Ok(writes.put_if(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&row.run_id), version, row)?)
+    writes.put_if(&AGENT_RUN_PROCESS_IDENTITY, &run_key(&row.run_id), version, row)
 }
 
 fn record_process_identity(
@@ -1349,7 +1349,7 @@ impl SqlStore {
     }
 
     pub async fn unread_agent_run_output_count(&self) -> Result<usize> {
-        self.read_runs(|snapshot| unread_output_count(snapshot)).await
+        self.read_runs(unread_output_count).await
     }
 
     pub async fn agent_run_has_unread_output(&self, run_id: AgentRunId) -> Result<bool> {
@@ -1535,7 +1535,7 @@ impl SqlStore {
     }
 
     pub async fn list_queued_agent_runs_in_admission_order(&self) -> Result<Vec<AgentRunRecord>> {
-        self.read_runs(|snapshot| list_queued_in_admission_order(snapshot)).await
+        self.read_runs(list_queued_in_admission_order).await
     }
 
     pub async fn list_agent_run_steps(

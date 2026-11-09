@@ -4212,14 +4212,6 @@ impl SqlStore {
         Self::receive_blocking(&response)
     }
 
-    pub(crate) fn maintenance_blocking<T, F>(&self, payload: PayloadBytes, work: F) -> Result<T>
-    where
-        T: Send + 'static,
-        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
-    {
-        self.run_writer_blocking(WriterLane::Maintenance, payload.with_environment(&work), work)
-    }
-
     fn run_writer_blocking<T, F>(
         &self,
         lane: WriterLane,

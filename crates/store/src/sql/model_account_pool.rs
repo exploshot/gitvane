@@ -180,7 +180,7 @@ pub(crate) fn run_bindings(
 pub(crate) fn capacity_samples(
     snapshot: &Snapshot,
 ) -> Result<Vec<(RecordKey, Record<StoredModelPoolCapacitySample>)>> {
-    Ok(snapshot.scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new())?)
+    snapshot.scan_prefix(&MODEL_POOL_CAPACITY_SAMPLES, &RecordKey::new())
 }
 
 fn load_pool_state(snapshot: &Snapshot) -> Result<Option<Record<StoredPoolState>>> {
@@ -214,7 +214,7 @@ fn revision(payload: &[u8]) -> String {
 }
 
 fn registry_record(snapshot: &Snapshot) -> Result<Option<Record<Vec<u8>>>> {
-    Ok(snapshot.get(&DURABLE_ACCOUNT_REGISTRY, &singleton_key())?)
+    snapshot.get(&DURABLE_ACCOUNT_REGISTRY, &singleton_key())
 }
 
 fn select_after_removal(

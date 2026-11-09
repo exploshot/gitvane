@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use redb::{Database, ReadableDatabase, ReadableTable};
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 
 #[path = "multiwriter_soak/protocol.rs"]
 mod protocol;
@@ -116,6 +116,13 @@ fn wait_for_shared_at_least(database: &Database, target: u64) {
 fn signal(worker: &Worker, signal: Signal) {
     let pid = Pid::from_raw(i32::try_from(worker.child.id()).unwrap()).unwrap();
     kill_process(pid, signal).unwrap();
+}
+
+fn stop_and_confirm(worker: &Worker) {
+    signal(worker, Signal::STOP);
+    let pid = Pid::from_raw(i32::try_from(worker.child.id()).unwrap()).unwrap();
+    let (_, status) = waitpid(Some(pid), WaitOptions::UNTRACED).unwrap().unwrap();
+    assert!(status.stopped(), "worker {} did not stop: {status:?}", worker.id);
 }
 
 fn wait_for_exit(worker: &mut Worker, phase: &str) {
@@ -267,12 +274,20 @@ fn chaos_phase() {
             all_ids.push(id);
             workers.push(spawn_worker(directory.path(), id, batch_for(id), UNBOUNDED_QUOTA));
         } else {
-            signal(&workers[victim], Signal::STOP);
+            stop_and_confirm(&workers[victim]);
             stops += 1;
+            let stopped_at = shared_counter(&database);
             std::thread::sleep(STOP_HOLD);
-            let during = shared_counter(&database) - before;
+            let during = shared_counter(&database) - stopped_at;
             signal(&workers[victim], Signal::CONT);
             emit(&format!("stop round={round} survivors_progress_keys_during_stop={during}"));
+            if during == 0 {
+                let stalled = workers[victim].id;
+                finish_workers(directory.path(), workers, "chaos_phase");
+                panic!(
+                    "round {round}: survivors made no progress for {STOP_HOLD:?} while worker {stalled} was stopped"
+                );
+            }
             wait_for_shared_at_least(&database, shared_counter(&database) + PROGRESS_KEYS);
         }
     }

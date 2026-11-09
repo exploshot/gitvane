@@ -21,6 +21,7 @@ use crate::{
 };
 
 pub const ENGINE_FORMAT: u32 = 2;
+pub(super) const MIN_ENGINE_FORMAT: u32 = 1;
 
 const BACKUP_STAGING_SUFFIX: &str = ".backup.partial";
 

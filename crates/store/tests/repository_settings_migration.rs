@@ -1,7 +1,10 @@
 use redb::{Database, TableDefinition};
 use shared_errors::Error;
 use shared_types::RepositorySettings;
-use store::engine::{DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey};
+use store::engine::{
+    DEFAULT_COMMIT_LIMITS, ENGINE_FORMAT, EXPORT_FORMAT, EXPORT_MAGIC, Engine, REPOSITORY_SETTINGS,
+    RecordKey,
+};
 
 const RAW_RECORDS: TableDefinition<&[u8], &[u8]> = TableDefinition::new("engine_records");
 const LEGACY_ENGINE_FORMAT: u32 = 1;
@@ -85,4 +88,61 @@ fn a_legacy_record_that_fails_to_decode_aborts_the_migration() {
     let refused = Engine::open(&path, DEFAULT_COMMIT_LIMITS);
 
     assert!(matches!(refused, Err(Error::Store { .. })), "{:?}", refused.err());
+}
+
+#[test]
+fn a_format_one_export_imports_through_the_format_migration() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let source = engine_file(&directory);
+    create_legacy_file(&source);
+    insert_legacy_record(&source, REPOSITORY_ONE, &[0x01, 0x00]);
+    let legacy = Engine::open_at(&source, DEFAULT_COMMIT_LIMITS, LEGACY_ENGINE_FORMAT, &[])
+        .expect("open legacy");
+    let dump = directory.path().join("legacy.export");
+    legacy.export(&dump).expect("export");
+    legacy.close().expect("close");
+    let imported_path = directory.path().join("imported.redb");
+
+    Engine::import(&dump, &imported_path).expect("import");
+    let imported = Engine::open(&imported_path, DEFAULT_COMMIT_LIMITS).expect("migrate");
+    let record = imported
+        .snapshot()
+        .expect("snapshot")
+        .get(&REPOSITORY_SETTINGS, &RecordKey::new().text(REPOSITORY_ONE))
+        .expect("read")
+        .expect("record kept");
+
+    assert_eq!(
+        record.value,
+        RepositorySettings {
+            structural_merge_enabled: Some(true),
+            os_sandbox_agents_enabled: Some(false),
+            ..RepositorySettings::default()
+        }
+    );
+}
+
+#[test]
+fn an_export_from_a_future_engine_format_is_refused() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let dump = directory.path().join("future.export");
+    let future_format = ENGINE_FORMAT + 1;
+    let header = [
+        EXPORT_MAGIC.as_slice(),
+        &EXPORT_FORMAT.to_be_bytes(),
+        &future_format.to_be_bytes(),
+        &0_u64.to_be_bytes(),
+    ]
+    .concat();
+    std::fs::write(&dump, header).expect("write");
+    let destination = directory.path().join("never.redb");
+
+    let refused = Engine::import(&dump, &destination);
+
+    assert!(
+        matches!(refused, Err(Error::Migration { version_found, .. }) if version_found == future_format),
+        "{:?}",
+        refused.err()
+    );
+    assert!(!destination.exists());
 }

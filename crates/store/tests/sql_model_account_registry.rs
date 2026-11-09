@@ -5,7 +5,9 @@ use shared_types::account_registry::{
 };
 use std::sync::{Arc, Barrier};
 use store::engine::{DEFAULT_COMMIT_LIMITS, DURABLE_ACCOUNT_REGISTRY, Engine, RecordKey, WriteSet};
-use store::{AccountRegistryMutation, open_app_sql_store, open_peer_sql_store, sql_database_path};
+use store::{
+    AccountRegistryMutation, durable_engine_path, open_app_sql_store, open_peer_sql_store,
+};
 
 use crate::sql_support::scratch;
 
@@ -131,7 +133,7 @@ fn removing_selected_default_promotes_fallback() {
     .expect("registry with fallback");
     let mut payload = vec![REGISTRY_ENCODING_VERSION];
     payload.extend(serde_json::to_vec(&registry).expect("encoded registry"));
-    let engine = Engine::open(&sql_database_path(directory.path()), DEFAULT_COMMIT_LIMITS)
+    let engine = Engine::open(&durable_engine_path(directory.path()), DEFAULT_COMMIT_LIMITS)
         .expect("durable engine");
     let mut seed = WriteSet::new();
     seed.put(&DURABLE_ACCOUNT_REGISTRY, &RecordKey::new(), &payload).expect("stage registry");

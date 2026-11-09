@@ -50,7 +50,7 @@ use crate::sql::lane_queue::{LaneQueue, LaneRefusal};
 use crate::sql::local_checks;
 use crate::sql::open::{
     GuiOwnerLock, ReviewSubmissionLock, acquire_gui_owner_lock, acquire_review_submission_lock,
-    sidecar_path, sql_database_path,
+    durable_engine_path, sidecar_path,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::profile_changes::ProfileChangeWatcher;
@@ -87,7 +87,7 @@ use crate::sql::stack_records::{
     StackWithImport,
 };
 use crate::sql::store;
-use crate::sql::subjects::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, LocalDirectoryPath, ProviderHost,
     PullRequestInboxBucket, PullRequestState, PullRequestSyncFailure, RecordId, ReviewDraftState,
@@ -97,18 +97,18 @@ pub(crate) use payload::{PayloadBytes, payload_bytes_of};
 use shared_types::repository_configuration::RepositoryConfiguration;
 use writer_batch::{WriterJob, WriterQueue, batched_job};
 
-pub const SQL_WORKER_QUEUE_CAPACITY: u32 = 256;
-const SQL_READER_POOL_SIZE: usize = 4;
-pub const SQL_WRITER_BATCH_JOB_LIMIT: usize = 32;
-pub const SQL_WRITER_BATCH_BYTE_LIMIT: usize = 1024 * 1024;
-const SQL_READ_QUEUE_CAPACITY: u32 = 256;
-const SQL_MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
-const SQL_READER_THREAD_NAME: &str = "ngg-sql-reader";
+pub const WORKER_QUEUE_CAPACITY: u32 = 256;
+const READER_POOL_SIZE: usize = 4;
+pub const WRITER_BATCH_JOB_LIMIT: usize = 32;
+pub const WRITER_BATCH_BYTE_LIMIT: usize = 1024 * 1024;
+const READ_QUEUE_CAPACITY: u32 = 256;
+const MAINTENANCE_QUEUE_CAPACITY: u32 = 64;
+const READER_THREAD_NAME: &str = "ngg-sql-reader";
 const WRITER_LANE_COUNT: usize = 2;
 const READER_LANE_COUNT: usize = 1;
 const READER_LANE: usize = 0;
 
-const SQL_WORKER_THREAD_NAME: &str = "ngg-sql-store";
+const WORKER_THREAD_NAME: &str = "ngg-sql-store";
 const DISPATCH_OPERATION: &str = "sql_store_dispatch";
 const SPAWN_OPERATION: &str = "sql_store_spawn";
 const WORKER_STOPPED: &str = "sql store worker is no longer running";
@@ -117,7 +117,6 @@ const RESPONSE_LOST: &str = "sql store worker dropped the response channel";
 const OUTPUT_FRAME_PROBE_OPERATION: &str = "sql_store_output_frame_probe";
 #[cfg(feature = "test-support")]
 const OUTPUT_FRAME_PROBE_KEY: &str = "output_frame_probe";
-pub const CONNECTION_CLOSED: &str = "sql store was closed and serves no further work";
 const RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION: &str =
     "sql_store_recover_interrupted_review_draft_submissions";
 const RECOVERY_WATCHER_THREAD_NAME: &str = "ngg-review-draft-recovery";
@@ -127,11 +126,11 @@ const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
 const REVIEW_ANALYSIS_DECODE_OPERATION: &str = "review_analysis_decode";
 const RECOVERY_RETRY_INTERVAL: Duration = Duration::from_millis(25);
-const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
-const _: () = assert!(SQL_WRITER_BATCH_JOB_LIMIT > 2);
-const _: () = assert!(SQL_READ_QUEUE_CAPACITY > 0);
-const _: () = assert!(SQL_MAINTENANCE_QUEUE_CAPACITY > 0);
-const _: () = assert!(SQL_READER_POOL_SIZE > 0);
+const _: () = assert!(WORKER_QUEUE_CAPACITY > 0);
+const _: () = assert!(WRITER_BATCH_JOB_LIMIT > 2);
+const _: () = assert!(READ_QUEUE_CAPACITY > 0);
+const _: () = assert!(MAINTENANCE_QUEUE_CAPACITY > 0);
+const _: () = assert!(READER_POOL_SIZE > 0);
 
 type Job = Box<dyn FnOnce(&mut WorkerState) + Send>;
 type ReadJob = Box<dyn FnOnce(&ReaderState) + Send>;
@@ -170,14 +169,7 @@ impl PoolLifecycle {
     }
 
     fn ensure_open(&self) -> Result<()> {
-        if self.closed.load(Ordering::SeqCst) {
-            return Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                CONNECTION_CLOSED.to_string(),
-            ));
-        }
-        Ok(())
+        (!self.closed.load(Ordering::SeqCst)).then_some(()).ok_or(Error::StoreClosed)
     }
 }
 
@@ -212,7 +204,7 @@ impl WorkerState {
 }
 
 thread_local! {
-    static ON_SQL_WORKER: Cell<bool> = const { Cell::new(false) };
+    static ON_STORE_WORKER: Cell<bool> = const { Cell::new(false) };
 }
 
 pub struct SqlStore {
@@ -319,7 +311,7 @@ fn duplicate_flow_execution_file_lock(
     operation: &'static str,
 ) -> Result<std::os::fd::OwnedFd> {
     let lock = lock.as_ref().ok_or(Error::Flow { reason: FlowRejection::ExecutionUnavailable })?;
-    rustix::io::dup(lock).map_err(sql_err(operation, SQL_DATABASE_SUBJECT))
+    rustix::io::dup(lock).map_err(sql_err(operation, STORE_SUBJECT))
 }
 
 #[cfg(all(unix, feature = "test-support"))]
@@ -362,11 +354,11 @@ fn try_acquire_flow_execution_file_lock(
 
     crate::secure_fs::create_private_file(lock_path)?;
     let lock = open(lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(operation, STORE_SUBJECT))?;
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(Some(lock)),
         Err(rustix::io::Errno::WOULDBLOCK) => Ok(None),
-        Err(error) => Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error)),
+        Err(error) => Err(sql_err(operation, STORE_SUBJECT)(error)),
     }
 }
 
@@ -447,9 +439,9 @@ fn acquire_provider_repository_guard(
     let lock_path = sidecar_path(&path, &suffix);
     crate::secure_fs::create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
     flock(&lock, FlockOperation::LockExclusive)
-        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT))?;
     Ok(ProviderRepositoryGuard { _lock: lock })
 }
 
@@ -460,7 +452,7 @@ fn acquire_provider_repository_guard(
 ) -> Result<ProviderRepositoryGuard> {
     Err(sql_failure(
         PROVIDER_REPOSITORY_LOCK_OPERATION,
-        SQL_DATABASE_SUBJECT,
+        STORE_SUBJECT,
         PROVIDER_REPOSITORY_LOCK_UNSUPPORTED.to_owned(),
     ))
 }
@@ -478,9 +470,9 @@ fn run_flow_execution_lock_wait(
             crate::secure_fs::create_private_file(&lock_path)?;
             let lock =
                 open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-                    .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+                    .map_err(sql_err(operation, STORE_SUBJECT))?;
             flock(&lock, FlockOperation::LockExclusive)
-                .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+                .map_err(sql_err(operation, STORE_SUBJECT))?;
             Ok(lock)
         })();
         let mut state = match coordinator.state.lock() {
@@ -535,8 +527,7 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
     let coordinator = flow_execution_lock_coordinator();
     let (sender, receiver) = oneshot::channel();
     {
-        let mut state =
-            coordinator.state.lock().map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?;
+        let mut state = coordinator.state.lock().map_err(sql_err(operation, STORE_SUBJECT))?;
         let wait = state.waits.entry(lock_path.clone()).or_insert_with(|| {
             FlowExecutionLockWaitState { running: false, waiters: VecDeque::new() }
         });
@@ -558,15 +549,15 @@ async fn wait_for_flow_execution_lock<T: Send + 'static>(
                     if wait.waiters.is_empty() {
                         state.waits.remove(&lock_path);
                     }
-                    return Err(sql_err(operation, SQL_DATABASE_SUBJECT)(error));
+                    return Err(sql_err(operation, STORE_SUBJECT)(error));
                 }
             }
         }
     }
     let lock = receiver
         .await
-        .map_err(sql_err(operation, SQL_DATABASE_SUBJECT))?
-        .map_err(|message| sql_failure(operation, SQL_DATABASE_SUBJECT, message))?;
+        .map_err(sql_err(operation, STORE_SUBJECT))?
+        .map_err(|message| sql_failure(operation, STORE_SUBJECT, message))?;
     Ok(wrap(FlowExecutionFileLock { lock: Some(lock) }))
 }
 
@@ -617,7 +608,7 @@ impl SqlStore {
         let state = coordinator
             .state
             .lock()
-            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
         Ok(paths
             .iter()
             .filter(|path| state.waits.get(*path).is_some_and(|wait| wait.running))
@@ -634,12 +625,12 @@ impl SqlStore {
         let mut state = coordinator
             .state
             .lock()
-            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+            .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
         while paths.iter().any(|path| state.waits.contains_key(path)) {
             state = coordinator
                 .changed
                 .wait(state)
-                .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+                .map_err(sql_err(FLOW_EXECUTION_DECISION_LOCK_OPERATION, STORE_SUBJECT))?;
         }
         Ok(())
     }
@@ -712,7 +703,7 @@ impl SqlStore {
         })
         .await
         .map_err(|error| {
-            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
+            sql_failure(PROVIDER_REPOSITORY_LOCK_OPERATION, STORE_SUBJECT, error.to_string())
         })?
     }
 }
@@ -730,7 +721,7 @@ where
         Ok(outcome) => outcome,
         Err(payload) => Err(sql_failure(
             DISPATCH_OPERATION,
-            SQL_DATABASE_SUBJECT,
+            STORE_SUBJECT,
             format!("{JOB_PANICKED}: {}", panic_detail(payload)),
         )),
     }
@@ -749,7 +740,7 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
-    let path = sql_database_path(app_data_dir);
+    let path = durable_engine_path(app_data_dir);
     let gui_owner_lock = acquire_gui_owner_lock(&path)?;
     let mut sql_store = start_store(path, Some(gui_owner_lock))?;
     let deferred_recovery = match acquire_review_submission_lock(&sql_store.path, true) {
@@ -775,11 +766,11 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 fn recovery_timestamp() -> Result<i64> {
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, STORE_SUBJECT))?;
     i64::try_from(swept_at.as_secs()).map_err(|_| {
         sql_failure(
             RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
-            SQL_DATABASE_SUBJECT,
+            STORE_SUBJECT,
             UNREPRESENTABLE_SWEEP_TIMESTAMP.to_string(),
         )
     })
@@ -828,7 +819,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             Err(LaneRefusal::Closed) => {
                                 drop(status_sender.send_replace(Err(sql_failure(
                                     DISPATCH_OPERATION,
-                                    SQL_DATABASE_SUBJECT,
+                                    STORE_SUBJECT,
                                     WORKER_STOPPED.to_string(),
                                 ))));
                                 return;
@@ -845,7 +836,7 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                             Err(error) => {
                                 drop(status_sender.send_replace(Err(sql_failure(
                                     RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION,
-                                    SQL_DATABASE_SUBJECT,
+                                    STORE_SUBJECT,
                                     error.to_string(),
                                 ))));
                                 return;
@@ -860,14 +851,14 @@ fn start_recovery_watcher(sql_store: &SqlStore) -> Result<RecoveryWatcher> {
                 std::thread::sleep(RECOVERY_RETRY_INTERVAL);
             }
         })
-        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))?;
     Ok(RecoveryWatcher { stopped, worker: Some(worker), status })
 }
 
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     crate::sql::network_mount::ensure_local_filesystem(app_data_dir)?;
-    start_store(sql_database_path(app_data_dir), None)
+    start_store(durable_engine_path(app_data_dir), None)
 }
 
 pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
@@ -879,8 +870,8 @@ pub fn open_cli_bus_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 fn start_store(path: PathBuf, gui_owner_lock: Option<GuiOwnerLock>) -> Result<SqlStore> {
     let durable = Arc::new(DurableEngine::open(&path)?);
     let writer_lanes =
-        Arc::new(LaneQueue::new([SQL_WORKER_QUEUE_CAPACITY, SQL_MAINTENANCE_QUEUE_CAPACITY]));
-    let read_lane = Arc::new(LaneQueue::new([SQL_READ_QUEUE_CAPACITY]));
+        Arc::new(LaneQueue::new([WORKER_QUEUE_CAPACITY, MAINTENANCE_QUEUE_CAPACITY]));
+    let read_lane = Arc::new(LaneQueue::new([READ_QUEUE_CAPACITY]));
     let lifecycle = Arc::new(PoolLifecycle::new());
     let (bus_receipt_changes, _) = watch::channel(0);
     let bus_enabled = gui_owner_lock.is_some();
@@ -924,31 +915,31 @@ fn spawn_worker(
     mut state: WorkerState,
 ) -> Result<std::thread::JoinHandle<()>> {
     std::thread::Builder::new()
-        .name(SQL_WORKER_THREAD_NAME.to_string())
+        .name(WORKER_THREAD_NAME.to_string())
         .spawn(move || {
-            ON_SQL_WORKER.set(true);
+            ON_STORE_WORKER.set(true);
             writer_batch::run_writer_loop(&writer_lanes, &mut state);
         })
-        .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+        .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))
 }
 
 fn spawn_readers(
     read_lane: &Arc<LaneQueue<ReadJob, READER_LANE_COUNT>>,
     lifecycle: &Arc<PoolLifecycle>,
 ) -> Result<Vec<std::thread::JoinHandle<()>>> {
-    (0..SQL_READER_POOL_SIZE)
+    (0..READER_POOL_SIZE)
         .map(|_| {
             let read_lane = Arc::clone(read_lane);
             let state = ReaderState { lifecycle: Arc::clone(lifecycle) };
             std::thread::Builder::new()
-                .name(SQL_READER_THREAD_NAME.to_string())
+                .name(READER_THREAD_NAME.to_string())
                 .spawn(move || {
-                    ON_SQL_WORKER.set(true);
+                    ON_STORE_WORKER.set(true);
                     while let Some(job) = read_lane.pop() {
                         job(&state);
                     }
                 })
-                .map_err(sql_err(SPAWN_OPERATION, SQL_DATABASE_SUBJECT))
+                .map_err(sql_err(SPAWN_OPERATION, STORE_SUBJECT))
         })
         .collect()
 }
@@ -1463,7 +1454,7 @@ impl SqlStore {
         } else {
             Err(sql_failure(
                 DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
+                STORE_SUBJECT,
                 "bus receipt revision exhausted".to_owned(),
             ))
         }
@@ -1931,7 +1922,7 @@ impl SqlStore {
             let mut cache = cache.lock().map_err(|_| {
                 sql_failure(
                     REVIEW_ANALYSIS_DECODE_OPERATION,
-                    SQL_DATABASE_SUBJECT,
+                    STORE_SUBJECT,
                     "review analysis page cache lock is poisoned".to_owned(),
                 )
             })?;
@@ -1955,7 +1946,7 @@ impl SqlStore {
         self.review_page_cache.lock().map(|cache| cache.decode_count()).map_err(|_| {
             sql_failure(
                 REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
+                STORE_SUBJECT,
                 "review analysis page cache lock is poisoned".to_owned(),
             )
         })
@@ -1966,7 +1957,7 @@ impl SqlStore {
         self.review_page_cache.lock().map(|cache| cache.resident_bytes()).map_err(|_| {
             sql_failure(
                 REVIEW_ANALYSIS_DECODE_OPERATION,
-                SQL_DATABASE_SUBJECT,
+                STORE_SUBJECT,
                 "review analysis page cache lock is poisoned".to_owned(),
             )
         })
@@ -3887,9 +3878,9 @@ impl SqlStore {
     }
 
     fn receive_blocking<T>(response: &std::sync::mpsc::Receiver<Result<T>>) -> Result<T> {
-        response.recv().map_err(|_| {
-            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, RESPONSE_LOST.to_owned())
-        })?
+        response
+            .recv()
+            .map_err(|_| sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, RESPONSE_LOST.to_owned()))?
     }
 
     async fn with_writer_state<T, F>(&self, work: F) -> Result<T>
@@ -3952,11 +3943,9 @@ impl SqlStore {
     async fn await_response<T>(response: oneshot::Receiver<Result<T>>) -> Result<T> {
         match response.await {
             Ok(outcome) => outcome,
-            Err(_) => Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                RESPONSE_LOST.to_string(),
-            )),
+            Err(_) => {
+                Err(sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, RESPONSE_LOST.to_string()))
+            }
         }
     }
 
@@ -3983,17 +3972,17 @@ impl SqlStore {
                 Error::SchedulerSaturated { queued, capacity }
             }
             LaneRefusal::Closed => {
-                sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, WORKER_STOPPED.to_string())
+                sql_failure(DISPATCH_OPERATION, STORE_SUBJECT, WORKER_STOPPED.to_string())
             }
         }
     }
 }
 
 fn forbid_worker_reentry() -> Result<()> {
-    if ON_SQL_WORKER.get() {
+    if ON_STORE_WORKER.get() {
         return Err(sql_failure(
             DISPATCH_OPERATION,
-            SQL_DATABASE_SUBJECT,
+            STORE_SUBJECT,
             "synchronous SQL worker reentry is forbidden".to_owned(),
         ));
     }

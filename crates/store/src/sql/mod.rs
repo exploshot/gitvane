@@ -102,7 +102,7 @@ pub use model_account_pool::{
     MAX_POOL_CAPACITY_SAMPLE_LIMIT, ModelPoolBindingLane, PoolTransitionContext,
 };
 pub use open::{
-    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, sidecar_path, sql_database_path,
+    GUI_OWNER_LOCK_SUFFIX, REVIEW_SUBMISSION_LOCK_SUFFIX, durable_engine_path, sidecar_path,
 };
 pub use pool_history_retention::{
     DEFAULT_POOL_HISTORY_RETENTION, MAX_HISTORY_AGE_MS, MAX_POOL_BINDINGS, MAX_TERMINAL_RUNS,
@@ -189,8 +189,8 @@ pub use store::{
 };
 pub use subjects::{
     PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE,
-    PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, SQL_DATABASE_SUBJECT,
-    SQL_RECORD_SUBJECT, STACK_OPERATION_TABLE, STACK_TABLE, WORKTREE_TABLE,
+    PULL_REQUEST_TABLE, RECORD_SUBJECT, REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE,
+    STACK_OPERATION_TABLE, STACK_TABLE, STORE_SUBJECT, WORKTREE_TABLE,
 };
 pub use types::{
     AnchorState, CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
@@ -208,8 +208,7 @@ pub use types::{
 };
 pub(crate) use worker::payload_bytes_of;
 pub use worker::{
-    CONNECTION_CLOSED, FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore,
-    ReviewSubmissionGuard, SQL_WORKER_QUEUE_CAPACITY, SQL_WRITER_BATCH_BYTE_LIMIT,
-    SQL_WRITER_BATCH_JOB_LIMIT, SqlStore, contain_job_panic, open_app_sql_store,
-    open_cli_bus_sql_store, open_peer_sql_store,
+    FlowExecutionDecisionLock, FlowExecutionDriverLock, GuiBusStore, ReviewSubmissionGuard,
+    SqlStore, WORKER_QUEUE_CAPACITY, WRITER_BATCH_BYTE_LIMIT, WRITER_BATCH_JOB_LIMIT,
+    contain_job_panic, open_app_sql_store, open_cli_bus_sql_store, open_peer_sql_store,
 };

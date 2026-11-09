@@ -62,7 +62,7 @@ fn remote_bus_request_refuses_instead_of_reading_local_inbox() {
     assert_eq!(reply["status"], "failure");
     assert_eq!(reply["code"], "validation");
     assert!(reply["message"].as_str().unwrap().contains("local session"));
-    assert!(!store::sql_database_path(directory.path()).exists());
+    assert!(!store::durable_engine_path(directory.path()).exists());
 }
 
 #[test]
@@ -79,5 +79,5 @@ fn explicit_missing_repository_refuses_bus_request() {
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(reply["status"], "failure");
     assert_eq!(reply["code"], "repository_path_unavailable");
-    assert!(!store::sql_database_path(directory.path()).exists());
+    assert!(!store::durable_engine_path(directory.path()).exists());
 }

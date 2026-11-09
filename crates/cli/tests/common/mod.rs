@@ -16,7 +16,8 @@ const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 
 #[cfg(unix)]
 pub fn gui_owner_lock_is_free(data_dir: &Path) -> bool {
-    let lock_path = store::sidecar_path(&store::sql_database_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
+    let lock_path =
+        store::sidecar_path(&store::durable_engine_path(data_dir), GUI_OWNER_LOCK_SUFFIX);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

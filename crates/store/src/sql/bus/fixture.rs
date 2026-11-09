@@ -34,7 +34,7 @@ use crate::engine::{
 };
 use crate::sql::microvm::stage_session_insert;
 use crate::sql::model_account_pool::{capacity_sample_key, stage_binding_put};
-use crate::sql::open::sql_database_path;
+use crate::sql::open::durable_engine_path;
 use crate::sql::pool_history_retention::load_record;
 
 pub struct BusFixture {
@@ -43,7 +43,7 @@ pub struct BusFixture {
 
 impl BusFixture {
     pub fn open(app_data_dir: &Path) -> Result<Self> {
-        Ok(Self { durable: DurableEngine::open(&sql_database_path(app_data_dir))? })
+        Ok(Self { durable: DurableEngine::open(&durable_engine_path(app_data_dir))? })
     }
 
     pub fn put_principal(&self, principal: &StoredBusPrincipal) -> Result<()> {

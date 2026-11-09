@@ -8,7 +8,7 @@ use crate::durable_engine::DURABLE_ENGINE_FILE_NAME;
 use crate::secure_fs::create_private_file;
 #[cfg(unix)]
 use crate::sql::error::sql_err;
-use crate::sql::subjects::SQL_DATABASE_SUBJECT;
+use crate::sql::subjects::STORE_SUBJECT;
 
 pub const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 const GUI_OWNER_LOCK_OPERATION: &str = "sql_gui_owner_lock";
@@ -45,13 +45,13 @@ pub(crate) fn acquire_gui_owner_lock(path: &Path) -> Result<GuiOwnerLock> {
     let lock_path = sidecar_path(path, GUI_OWNER_LOCK_SUFFIX);
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(GUI_OWNER_LOCK_OPERATION, STORE_SUBJECT))?;
     match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
         Ok(()) => Ok(GuiOwnerLock { descriptor: lock, process_id: std::process::id() }),
         Err(rustix::io::Errno::WOULDBLOCK) => {
             Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
         }
-        Err(error) => Err(sql_err(GUI_OWNER_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
+        Err(error) => Err(sql_err(GUI_OWNER_LOCK_OPERATION, STORE_SUBJECT)(error)),
     }
 }
 
@@ -65,7 +65,7 @@ pub(crate) fn acquire_review_submission_lock(
     let lock_path = sidecar_path(path, REVIEW_SUBMISSION_LOCK_SUFFIX);
     create_private_file(&lock_path)?;
     let lock = open(&lock_path, OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, SQL_DATABASE_SUBJECT))?;
+        .map_err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, STORE_SUBJECT))?;
     let operation = if exclusive {
         FlockOperation::NonBlockingLockExclusive
     } else {
@@ -76,7 +76,7 @@ pub(crate) fn acquire_review_submission_lock(
         Err(rustix::io::Errno::WOULDBLOCK) => {
             Err(Error::AgentBus { reason: AgentBusRejection::GuiOwnerBusy })
         }
-        Err(error) => Err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, SQL_DATABASE_SUBJECT)(error)),
+        Err(error) => Err(sql_err(REVIEW_SUBMISSION_LOCK_OPERATION, STORE_SUBJECT)(error)),
     }
 }
 
@@ -90,7 +90,7 @@ pub(crate) fn acquire_gui_owner_lock(_: &Path) -> Result<GuiOwnerLock> {
     Err(Error::AgentBus { reason: AgentBusRejection::StorageUnavailable })
 }
 
-pub fn sql_database_path(app_data_dir: &Path) -> PathBuf {
+pub fn durable_engine_path(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join(DURABLE_ENGINE_FILE_NAME)
 }
 

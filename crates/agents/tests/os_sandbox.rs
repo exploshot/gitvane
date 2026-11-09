@@ -243,14 +243,10 @@ const MINIMUM_PRESENT_READ_ROOTS: usize = 1;
 #[cfg(target_os = "macos")]
 const SANDBOX_PROFILE_FLAG: &str = "-p";
 
-fn database_in(directory: &Path) -> PathBuf {
-    store::sql_database_path(directory)
-}
-
 #[test]
 fn profile_lock_sidecars_are_derived_from_the_store_suffixes() {
     let (root, _worktree, _outside, _ssh) = fixture();
-    let database = database_in(root.path());
+    let database = store::durable_engine_path(root.path());
     let sidecars = os_sandbox::profile_lock_sidecars(&database);
     let expected: Vec<PathBuf> =
         [store::GUI_OWNER_LOCK_SUFFIX, store::REVIEW_SUBMISSION_LOCK_SUFFIX]
@@ -267,7 +263,7 @@ fn profile_lock_sidecars_are_derived_from_the_store_suffixes() {
 fn macos_profile_denies_both_profile_lock_sidecars() {
     let (root, worktree, _outside, _ssh) = fixture();
     let data_directory = root.path().canonicalize().expect("canonical data directory");
-    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&data_directory));
+    let sidecars = os_sandbox::profile_lock_sidecars(&store::durable_engine_path(&data_directory));
     let executable = std::env::current_exe().expect("test executable");
     let command =
         os_sandbox::command(&worktree, &executable, &[], &sidecars).expect("sandbox command");
@@ -307,7 +303,7 @@ fn assert_sidecars_refused(worktree: &Path, sidecars: &[PathBuf]) {
 fn linux_sandbox_refuses_profile_lock_sidecars_inside_the_worktree() {
     assert!(os_sandbox::available(), "OS sandbox unavailable");
     let (_root, worktree, _outside, _ssh) = fixture();
-    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&worktree));
+    let sidecars = os_sandbox::profile_lock_sidecars(&store::durable_engine_path(&worktree));
     assert_sidecars_refused(&worktree, &sidecars);
 }
 
@@ -321,7 +317,7 @@ fn linux_sandbox_refuses_profile_lock_sidecars_under_every_read_root() {
         LINUX_READ_ROOTS.iter().map(PathBuf::from).filter(|root| root.is_dir()).collect();
     assert!(roots.len() >= MINIMUM_PRESENT_READ_ROOTS, "read roots present: {}", roots.len());
     for root in roots {
-        let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&root));
+        let sidecars = os_sandbox::profile_lock_sidecars(&store::durable_engine_path(&root));
         assert_sidecars_refused(&worktree, &sidecars);
     }
 }
@@ -333,7 +329,7 @@ fn linux_sandbox_launches_with_profile_lock_sidecars_outside_worktree_and_read_r
     assert!(os_sandbox::available(), "OS sandbox unavailable");
     let (root, worktree, _outside, _ssh) = fixture();
     let data_directory = root.path().canonicalize().expect("canonical data directory");
-    let sidecars = os_sandbox::profile_lock_sidecars(&database_in(&data_directory));
+    let sidecars = os_sandbox::profile_lock_sidecars(&store::durable_engine_path(&data_directory));
     assert_eq!(sidecars.len(), EXPECTED_SIDECAR_COUNT);
     assert!(!sidecars.iter().any(|sidecar| sidecar.starts_with(&worktree)));
     assert!(

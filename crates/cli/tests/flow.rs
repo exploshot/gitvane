@@ -399,7 +399,7 @@ const GUI_OWNER_LOCK_SUFFIX: &str = "-gui.lock";
 #[cfg(unix)]
 fn gui_owner_lock_is_free(directory: &std::path::Path) -> bool {
     let lock_path =
-        store::sidecar_path(&store::sql_database_path(directory), GUI_OWNER_LOCK_SUFFIX);
+        store::sidecar_path(&store::durable_engine_path(directory), GUI_OWNER_LOCK_SUFFIX);
     let lock = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

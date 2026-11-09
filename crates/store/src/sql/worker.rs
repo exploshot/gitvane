@@ -1347,18 +1347,16 @@ impl GuiBusStore {
     }
 
     pub async fn gui_receipt_states(&self, human_id: String) -> Result<Vec<StoredBusReceiptState>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::gui_receipt_states(state.connection()?, &human_id)
-            })
+            .with_unlocked_writer_state(move |_| bus::gui_receipt_states(&durable, &human_id))
             .await
     }
 
     pub async fn register_gui_human(&self) -> Result<String> {
         let now_ms = self.clock.now_ms()?;
-        self.store
-            .with_writer_state(move |state| bus::register_gui_human(state.connection()?, now_ms))
-            .await
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::register_gui_human(&durable, now_ms)).await
     }
 
     pub async fn review_bridge(
@@ -1367,19 +1365,17 @@ impl GuiBusStore {
         review_ref: String,
     ) -> Result<(String, String)> {
         let now_ms = self.clock.now_ms()?;
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::review_bridge(state.connection()?, &human_id, &review_ref, now_ms)
+            .with_writer_state(move |_| {
+                bus::review_bridge(&durable, &human_id, &review_ref, now_ms)
             })
             .await
     }
 
     pub async fn mailbox_mode(&self, human_id: String) -> Result<String> {
-        self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::mailbox_mode(state.connection()?, &human_id)
-            })
-            .await
+        let durable = self.store.durable_handle();
+        self.store.with_unlocked_writer_state(move |_| bus::mailbox_mode(&durable, &human_id)).await
     }
 
     pub async fn run_mailboxes(
@@ -1387,10 +1383,9 @@ impl GuiBusStore {
         human_id: String,
         run_id: String,
     ) -> Result<Vec<StoredBusMailbox>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::run_mailboxes(state.connection()?, &human_id, &run_id)
-            })
+            .with_unlocked_writer_state(move |_| bus::run_mailboxes(&durable, &human_id, &run_id))
             .await
     }
 
@@ -1398,10 +1393,9 @@ impl GuiBusStore {
         &self,
         run_id: String,
     ) -> Result<Vec<StoredBusMailboxRevision>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::run_mailbox_revisions(state.connection()?, &run_id)
-            })
+            .with_unlocked_writer_state(move |_| bus::run_mailbox_revisions(&durable, &run_id))
             .await
     }
 
@@ -1412,15 +1406,10 @@ impl GuiBusStore {
         claim_generation: u64,
         now_ms: i64,
     ) -> Result<()> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::ack_gui_delivery(
-                    state.connection()?,
-                    &human_id,
-                    &delivery_id,
-                    claim_generation,
-                    now_ms,
-                )
+            .with_writer_state(move |_| {
+                bus::ack_gui_delivery(&durable, &human_id, &delivery_id, claim_generation, now_ms)
             })
             .await
     }
@@ -1430,9 +1419,10 @@ impl GuiBusStore {
         recipient_id: String,
         delivery_id: String,
     ) -> Result<(StoredBusDelivery, Option<String>)> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::read_bus_delivery(state.connection()?, &recipient_id, &delivery_id)
+            .with_unlocked_writer_state(move |_| {
+                bus::read_bus_delivery(&durable, &recipient_id, &delivery_id)
             })
             .await
     }
@@ -1442,9 +1432,10 @@ impl GuiBusStore {
         sender_id: String,
         message_id: String,
     ) -> Result<shared_types::agent_bus::BusMessage> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::sent_bus_message(state.connection()?, &sender_id, &message_id)
+            .with_unlocked_writer_state(move |_| {
+                bus::sent_bus_message(&durable, &sender_id, &message_id)
             })
             .await
     }
@@ -1454,9 +1445,10 @@ impl GuiBusStore {
         recipient_id: String,
         delivery_id: String,
     ) -> Result<usize> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::bus_delivery_body_bytes(state.connection()?, &recipient_id, &delivery_id)
+            .with_unlocked_writer_state(move |_| {
+                bus::bus_delivery_body_bytes(&durable, &recipient_id, &delivery_id)
             })
             .await
     }
@@ -1466,10 +1458,9 @@ impl GuiBusStore {
         run_id: String,
         fence: u64,
     ) -> Result<StoredBusRunPrincipal> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::bind_run_principal(state.connection()?, &run_id, fence)
-            })
+            .with_writer_state(move |_| bus::bind_run_principal(&durable, &run_id, fence))
             .await
     }
 
@@ -1481,16 +1472,10 @@ impl GuiBusStore {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::run_bus_page(
-                    state.connection()?,
-                    &run_id,
-                    &owner_instance,
-                    fence,
-                    after_seq,
-                    limit,
-                )
+            .with_unlocked_writer_state(move |_| {
+                bus::run_bus_page(&durable, &run_id, &owner_instance, fence, after_seq, limit)
             })
             .await
     }
@@ -1502,10 +1487,11 @@ impl GuiBusStore {
         fence: u64,
         delivery_id: String,
     ) -> Result<String> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
+            .with_unlocked_writer_state(move |_| {
                 bus::run_inbox_delivery_recipient(
-                    state.connection()?,
+                    &durable,
                     &run_id,
                     &owner_instance,
                     fence,
@@ -1516,9 +1502,10 @@ impl GuiBusStore {
     }
 
     pub async fn current_session_run_id(&self, recipient_id: String) -> Result<Option<String>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::current_session_run_id(state.connection()?, &recipient_id)
+            .with_unlocked_writer_state(move |_| {
+                bus::current_session_run_id(&durable, &recipient_id)
             })
             .await
     }
@@ -1528,9 +1515,8 @@ impl GuiBusStore {
     }
 
     pub async fn insert_bus_outbox(&self, send: StoredBusSend) -> Result<StoredBusSendOutcome> {
-        self.store
-            .with_writer_state(move |state| bus::insert_bus_outbox(state.connection()?, send))
-            .await
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::insert_bus_outbox(&durable, send)).await
     }
 
     pub async fn claim_bus_delivery(
@@ -1538,27 +1524,26 @@ impl GuiBusStore {
         claim: StoredBusClaim,
     ) -> Result<Option<StoredBusDelivery>> {
         let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::claim_bus_delivery(state.connection()?, claim, clock.as_ref())
-            })
+            .with_writer_state(move |_| bus::claim_bus_delivery(&durable, claim, clock.as_ref()))
             .await
     }
 
     pub async fn ack_bus_delivery(&self, ack: StoredBusAck) -> Result<()> {
         let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::ack_bus_delivery(state.connection()?, ack, clock.as_ref())
-            })
+            .with_writer_state(move |_| bus::ack_bus_delivery(&durable, ack, clock.as_ref()))
             .await
     }
 
     pub async fn release_bus_delivery(&self, release: StoredBusAck) -> Result<()> {
         let clock = Arc::clone(&self.clock);
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::release_bus_delivery(state.connection()?, release, clock.as_ref())
+            .with_writer_state(move |_| {
+                bus::release_bus_delivery(&durable, release, clock.as_ref())
             })
             .await
     }
@@ -1566,9 +1551,10 @@ impl GuiBusStore {
     pub async fn expire_bus_leases(&self, batch_limit: u32) -> Result<u32> {
         let clock = Arc::clone(&self.clock);
         let batch_limit = batch_limit.min(bus::BUS_CLAIM_EXPIRY_BATCH_SIZE);
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
-                bus::expire_bus_leases(state.connection()?, batch_limit, clock.as_ref())
+            .with_writer_state(move |_| {
+                bus::expire_bus_leases(&durable, batch_limit, clock.as_ref())
             })
             .await
     }
@@ -1579,13 +1565,10 @@ impl GuiBusStore {
         decide: F,
     ) -> Result<StoredBusSendOutcome>
     where
-        F: FnOnce(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
+        F: FnMut(StoredBusSendContext) -> Result<StoredBusSendDecision> + Send + 'static,
     {
-        self.store
-            .with_writer_state(move |state| {
-                bus::send_validated(state.connection()?, &request, decide)
-            })
-            .await
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::send_validated(&durable, &request, decide)).await
     }
 
     pub async fn bus_page(
@@ -1594,9 +1577,10 @@ impl GuiBusStore {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::bus_page(state.connection()?, &recipient_id, after_seq, limit)
+            .with_unlocked_writer_state(move |_| {
+                bus::bus_page(&durable, &recipient_id, after_seq, limit)
             })
             .await
     }
@@ -1607,9 +1591,10 @@ impl GuiBusStore {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::gui_conversation_page(state.connection()?, &human_id, after_seq, limit)
+            .with_unlocked_writer_state(move |_| {
+                bus::gui_conversation_page(&durable, &human_id, after_seq, limit)
             })
             .await
     }
@@ -1619,17 +1604,19 @@ impl GuiBusStore {
         human_id: String,
         limit: u32,
     ) -> Result<Vec<StoredBusConversationRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::gui_recent_conversation_page(state.connection()?, &human_id, limit)
+            .with_unlocked_writer_state(move |_| {
+                bus::gui_recent_conversation_page(&durable, &human_id, limit)
             })
             .await
     }
 
     pub async fn pending_bus_delivery_sequences(&self, recipient_id: String) -> Result<Vec<i64>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::pending_bus_delivery_sequences(state.connection()?, &recipient_id)
+            .with_unlocked_writer_state(move |_| {
+                bus::pending_bus_delivery_sequences(&durable, &recipient_id)
             })
             .await
     }
@@ -1641,9 +1628,10 @@ impl GuiBusStore {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_unlocked_writer_state(move |state| {
-                bus::held_bus_page(state.connection()?, &human_id, &recipient_id, after_seq, limit)
+            .with_unlocked_writer_state(move |_| {
+                bus::held_bus_page(&durable, &human_id, &recipient_id, after_seq, limit)
             })
             .await
     }
@@ -1656,10 +1644,11 @@ impl GuiBusStore {
         after_seq: i64,
         limit: u32,
     ) -> Result<Vec<StoredBusPageRow>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
+            .with_writer_state(move |_| {
                 bus::held_run_bus_page(
-                    state.connection()?,
+                    &durable,
                     &human_id,
                     &run_id,
                     &recipient_id,
@@ -1677,10 +1666,11 @@ impl GuiBusStore {
         recipient_id: Option<String>,
         run_id: Option<String>,
     ) -> Result<Option<String>> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
+            .with_writer_state(move |_| {
                 bus::release_held_bus_delivery(
-                    state.connection()?,
+                    &durable,
                     &human_id,
                     &delivery_id,
                     recipient_id.as_deref(),
@@ -1691,11 +1681,8 @@ impl GuiBusStore {
     }
 
     pub async fn sweep_bus_retention(&self, cutoff_ms: i64) -> Result<StoredBusRetentionOutcome> {
-        self.store
-            .with_writer_state(move |state| {
-                bus::sweep_bus_retention(state.connection()?, cutoff_ms)
-            })
-            .await
+        let durable = self.store.durable_handle();
+        self.store.with_writer_state(move |_| bus::sweep_bus_retention(&durable, cutoff_ms)).await
     }
 
     pub async fn set_bus_mailbox_mode(
@@ -1706,10 +1693,11 @@ impl GuiBusStore {
         pending_cap: u32,
         changed_at_ms: i64,
     ) -> Result<()> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
+            .with_writer_state(move |_| {
                 bus::set_bus_mailbox_mode(
-                    state.connection()?,
+                    &durable,
                     &human_id,
                     &principal_id,
                     &mode,
@@ -1728,10 +1716,11 @@ impl GuiBusStore {
         mode: String,
         changed_at_ms: i64,
     ) -> Result<()> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
+            .with_writer_state(move |_| {
                 bus::set_run_mailbox_mode(
-                    state.connection()?,
+                    &durable,
                     &human_id,
                     &run_id,
                     &principal_id,
@@ -1750,10 +1739,11 @@ impl GuiBusStore {
         thread_id: String,
         expires_at_ms: Option<i64>,
     ) -> Result<()> {
+        let durable = self.store.durable_handle();
         self.store
-            .with_writer_state(move |state| {
+            .with_writer_state(move |_| {
                 bus::grant_bus_thread(
-                    state.connection()?,
+                    &durable,
                     &human_id,
                     &sender_id,
                     &recipient_id,

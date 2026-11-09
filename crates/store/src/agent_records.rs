@@ -138,6 +138,7 @@ pub struct StoredAgentEgressAllowed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredBusClockState {
     pub last_seen_ms: i64,
+    pub last_seq: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

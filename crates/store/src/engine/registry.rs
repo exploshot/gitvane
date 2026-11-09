@@ -261,7 +261,7 @@ pub const BUS_RETENTION_CURSOR: Keyspace<StoredBusRetentionCursor> =
 pub const BUS_PRINCIPALS: Keyspace<StoredBusPrincipal> =
     Keyspace::new("durable.bus_principals", &[0x52, 0x03], 1, DurabilityClass::Synced);
 
-pub const BUS_PRINCIPALS_BY_RUN: Keyspace<()> =
+pub const BUS_PRINCIPALS_BY_RUN: Keyspace<String> =
     Keyspace::new("durable.bus_principals_by_run", &[0x52, 0x04], 1, DurabilityClass::Synced);
 
 pub const BUS_PRINCIPALS_BY_SESSION: Keyspace<()> =
@@ -291,7 +291,7 @@ pub const BUS_MESSAGES_BY_IDEMPOTENCY: Keyspace<i64> =
 pub const BUS_MESSAGES_BY_THREAD: Keyspace<()> =
     Keyspace::new("durable.bus_messages_by_thread", &[0x52, 0x0D], 1, DurabilityClass::Synced);
 
-pub const BUS_MESSAGES_BY_SENT_AT: Keyspace<()> =
+pub const BUS_MESSAGES_BY_SENT_AT: Keyspace<i64> =
     Keyspace::new("durable.bus_messages_by_sent_at", &[0x52, 0x0E], 1, DurabilityClass::Synced);
 
 pub const BUS_MESSAGES_BY_PARENT: Keyspace<()> =
@@ -300,17 +300,17 @@ pub const BUS_MESSAGES_BY_PARENT: Keyspace<()> =
 pub const BUS_DELIVERIES: Keyspace<StoredBusDeliveryRow> =
     Keyspace::new("durable.bus_deliveries", &[0x52, 0x10], 1, DurabilityClass::Synced);
 
-pub const BUS_DELIVERIES_BY_MESSAGE: Keyspace<()> =
+pub const BUS_DELIVERIES_BY_MESSAGE: Keyspace<String> =
     Keyspace::new("durable.bus_deliveries_by_message", &[0x52, 0x11], 1, DurabilityClass::Synced);
 
-pub const BUS_DELIVERIES_BY_RECIPIENT_STATE: Keyspace<()> = Keyspace::new(
+pub const BUS_DELIVERIES_BY_RECIPIENT_STATE: Keyspace<String> = Keyspace::new(
     "durable.bus_deliveries_by_recipient_state",
     &[0x52, 0x12],
     1,
     DurabilityClass::Synced,
 );
 
-pub const BUS_DELIVERIES_BY_LEASE_EXPIRY: Keyspace<()> = Keyspace::new(
+pub const BUS_DELIVERIES_BY_LEASE_EXPIRY: Keyspace<String> = Keyspace::new(
     "durable.bus_deliveries_by_lease_expiry",
     &[0x52, 0x13],
     1,

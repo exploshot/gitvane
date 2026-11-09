@@ -12,7 +12,6 @@ use shared_types::agent_runtime::{
 use shared_types::agent_tooling::CliSessionId;
 use shared_types::microvm::MicroVmState;
 
-use crate::sql::bus::sync_session_principal;
 use crate::sql::error::{map_backend_error, write_transaction};
 use crate::sql::schema::{
     agent_run_inbox_wakes, agent_run_process_identity, agent_run_steps, agent_run_unread_output,
@@ -1301,17 +1300,6 @@ impl AgentRunRepository {
             } else if matches!(next.run.state, RunState::Failed | RunState::Cancelled) {
                 Self::release_pending_output(connection, run_id)?;
             }
-            sync_session_principal(
-                connection,
-                &run_id.to_hex(),
-                current.resume_session_id.as_ref().map(CliSessionId::as_str),
-                next.resume_session_id.as_ref().map(CliSessionId::as_str),
-                matches!(
-                    next.run.state,
-                    RunState::Completed | RunState::Failed | RunState::Cancelled
-                ),
-                next.run.updated_at_ms,
-            )?;
             Ok(next.run.clone())
         }
     }

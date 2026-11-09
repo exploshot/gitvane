@@ -7,6 +7,7 @@ mod panel_header;
 mod popover;
 mod profile_writer_badge;
 mod pull_request_row;
+mod ref_row;
 mod row_columns;
 mod summary_tab;
 
@@ -19,5 +20,6 @@ pub use panel_header::panel_header;
 pub use popover::popover_host;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_row::pull_request_row;
+pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
 pub use summary_tab::summary_tab;

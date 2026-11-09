@@ -236,3 +236,28 @@ pub fn shortcut_row_selector(id: &str) -> String {
 pub fn shortcut_group_selector(group: &str) -> String {
     format!("{SHORTCUT_GROUP_PREFIX}{group}")
 }
+
+pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
+pub const REPOSITORY_BACK_ID: &str = "repository-back";
+pub const REPOSITORY_SIDEBAR_SELECTOR: &str = "repository-sidebar";
+pub const REPOSITORY_SIDEBAR_SCROLL_ID: &str = "repository-sidebar-scroll";
+pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
+pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
+pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
+pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
+pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
+pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
+pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
+pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
+pub const SLOT_GRAPH_SELECTOR: &str = "slot-graph";
+pub const SLOT_DETAIL_SELECTOR: &str = "slot-detail";
+pub const SLOT_STATUS_SELECTOR: &str = "slot-status";
+const REF_ROW_PREFIX: &str = "ref-row-";
+
+pub fn ref_row_selector(id: &str) -> String {
+    format!("{REF_ROW_PREFIX}{id}")
+}
+
+pub fn ref_row_id(id: &str) -> SharedString {
+    SharedString::from(ref_row_selector(id))
+}

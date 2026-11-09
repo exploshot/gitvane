@@ -18,6 +18,7 @@ use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, open_repository_tracked,
     restore_repository_grant_with_store, roll_back_open,
 };
+use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
@@ -52,6 +53,7 @@ impl RemoteReopener for UnsupportedRemoteReopener {
 pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
+    scheduler: Arc<GitScheduler>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
@@ -105,10 +107,11 @@ impl DashboardSession {
     ) -> Result<Self> {
         let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
         let scope = Arc::new(RepositoryScope::default());
+        let scheduler = Arc::new(GitScheduler::new(Default::default())?);
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
-            scheduler: Arc::new(GitScheduler::new(Default::default())?),
+            scheduler: Arc::clone(&scheduler),
             services: Default::default(),
             environment: GitEnvironmentPolicy::ScrubInherited,
             profile,
@@ -121,6 +124,7 @@ impl DashboardSession {
         Ok(Self {
             store,
             scope,
+            scheduler,
             profile,
             service,
             reopen,
@@ -129,6 +133,19 @@ impl DashboardSession {
             restoration,
             restore_timeout,
         })
+    }
+
+    pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {
+        execute_read(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            ReadServices::default(),
+            path,
+            operation,
+            None,
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
     }
 
     pub async fn restore_grants(&self) {

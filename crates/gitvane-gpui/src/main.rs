@@ -13,7 +13,7 @@ use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
-use gitvane_gpui::runtime::DashboardRuntime;
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
@@ -102,6 +102,7 @@ fn main() {
     };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
+    let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session));
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     handle.spawn(async move { restoring.restore_grants().await });
@@ -201,7 +202,8 @@ fn main() {
                 }),
             }
             cx.new(|cx| {
-                let shell = AppShell::with_registry(dashboard, messages, registry, cx);
+                let shell = AppShell::with_registry(dashboard, messages, registry, cx)
+                    .with_repository(repository_runtime, cx);
                 shell.watch_profile_writer(cx);
                 shell
             })

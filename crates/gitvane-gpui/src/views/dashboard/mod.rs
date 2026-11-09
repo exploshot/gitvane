@@ -12,8 +12,8 @@ use std::sync::Arc;
 use chrono::Local;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Entity, FocusHandle, KeyDownEvent, PathPromptOptions, Render, SharedString,
-    Subscription, WeakEntity, Window, div, px,
+    AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, PathPromptOptions, Render,
+    SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -224,8 +224,9 @@ impl DashboardView {
     }
 
     fn set_current(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.filter.current = Some(path);
+        self.filter.current = Some(path.clone());
         self.rebuild(cx);
+        cx.emit(DashboardEvent::Opened(path));
     }
 
     fn toggle_menu(&mut self, path: String, cx: &mut Context<Self>) {
@@ -549,6 +550,12 @@ fn finish_reopen(runtime: &DashboardRuntime, outcome: Result<ReopenOutcome>) -> 
         Err(error) => Some(Notice::failure(copy::RUNTIME_STOPPED, &error)),
     }
 }
+
+pub enum DashboardEvent {
+    Opened(PathBuf),
+}
+
+impl EventEmitter<DashboardEvent> for DashboardView {}
 
 impl Render for DashboardView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

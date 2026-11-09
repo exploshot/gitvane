@@ -25,20 +25,15 @@ import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vu
 import GcRecoveredIntegrationSessions from '@/components/organisms/GcRecoveredIntegrationSessions.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
-import GcRepositoryOperationBanner from '@/components/molecules/GcRepositoryOperationBanner.vue'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
-import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
-import GcRepositoryViewSwitcher from '@/components/molecules/GcRepositoryViewSwitcher.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
 import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
-import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
-import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
@@ -66,27 +61,23 @@ const base = useRepositoryViewBase({
 const persisted = useRepositoryViewState(base, value => { controls = value })
 const {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
-  repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending,
-  inspectorContent, commitComposer, repositoryCommands, workspaceSidebar, worktreeInitialBranch, now, leftWidth, rightWidth,
-  diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search,
-  explorerQuery, workspaceElement, compactHeader, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight,
-  displayedDiffHeight, workingRowKey, workingCounts, file, filePath, paneLoading, paneError, hydrationStatus,
-  showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel, comparisonTarget,
+  repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending,
+  isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, now, rightWidth, diffHeight,
+  rightCollapsed, settingsOpen, tab, historySearchOpen, search, workspaceElement, compactHeader, graphReveal, focused, diffClosed,
+  columnsElement, availableDiffHeight, displayedDiffHeight, workingRowKey, workingCounts, file, filePath, paneLoading, paneError,
+  hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel, comparisonTarget,
   inspectorHeading, inspectorEntries, fileQuery, workingComparison, onWorkspaceKeydown, changeCount, acceptSelection, focusCommit,
-  showChanges, showHistory, createBranchAt, checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectStatusFile, selectChangesFile,
-  ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule,
-  openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree,
-  parentTab, backToParent, closeDiff, refresh, repoPath, selectedSha,
-  selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending,
-  discardConfirmation, surface, managingWorktrees, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration,
-  inspectIntegrationConflicts, continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation,
-  rebaseMode, selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected,
-  resolveOperation, continueOperation, abortOperation, skipOperation, selectView, inspectionPath, inspectionOperationPath, inspectionSelectedPath, inspectionRow,
-  inspectionLoading, submoduleEntries, submoduleIssues, submoduleTruncation, submoduleListState, submoduleListError, submodulePath,
-  submoduleEntry, submoduleInspection, submoduleInspectState, submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState,
-  submoduleSubtreeError, submoduleActionError, stashEntries, stashListState, stashListError, stashMutationError, isSaveStashPending, isStashActionPending,
-  saveStash, applyStash, popStash, dropStash, stashPreviewPart, activeStashPreview, showStashPart, selectStash,
-  workingStats,
+  showChanges, showHistory, inspectWorktree, selectStatusFile, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles,
+  selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule, openSubmodule, openInspectedWorktree, initSubmodule,
+  syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree, parentTab, backToParent, closeDiff, refresh, repoPath,
+  selectedSha, selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending, discardConfirmation, surface,
+  branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts,
+  continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation, rebaseMode,
+  selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, inspectionPath,
+  inspectionOperationPath, inspectionSelectedPath, inspectionRow, inspectionLoading, submoduleEntries, submoduleIssues,
+  submoduleTruncation, submoduleListState, submoduleListError, submodulePath, submoduleEntry, submoduleInspection, submoduleInspectState,
+  submoduleInspectError, submoduleOpenable, submoduleSubtrees, submoduleSubtreeComplete, submoduleSubtreeState, submoduleSubtreeError,
+  submoduleActionError, stashPreviewPart, activeStashPreview, showStashPart, workingStats,
 } = base
 const { viewPersistence, captureScroll } = persisted
 const recentReopenFailure = computed(() => {
@@ -127,15 +118,10 @@ const stashTabs = computed(() => [
     <GcToolbar class="repo-toolbar" :label="REPOSITORY_HEADER_COPY.views" surface data-ui="workspace.toolbar">
       <template #start>
       <GcButton unstyled v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></GcButton>
-      <div data-ui="repo.pickers" class="header-pickers" :class="{ 'mode-locked': rebaseMode }" :inert="rebaseMode || undefined">
-        <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
-      </div>
       <span aria-hidden="true" class="header-divider" />
       </template>
       <template #center>
       <GcRebaseModeBar v-if="rebaseMode" />
-      <GcRepositoryViewSwitcher v-else :surface="surface" :conflicts="operation !== null || surface === 'conflicts'"
-        :conflict-count="operation?.conflicts ?? null" :compare="surface === 'compare'" @select="selectView" />
       </template>
       <template #end>
       <div class="repo-tools">
@@ -150,9 +136,6 @@ const stashTabs = computed(() => [
       <GcButton size="iconSmall" variant="repository" data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></GcButton>
       </template>
     </GcToolbar>
-    <GcRepositoryOperationBanner v-if="operation !== null" :operation="operation"
-      :resolving="surface === 'conflicts' || operation.kind === 'interactiveRebase' && rebaseMode"
-      @resolve="resolveOperation" @continue="continueOperation" @abort="abortOperation" @skip="skipOperation" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
     <GcRecoveredIntegrationSessions :sessions="branchIntegration.sessions" @inspect="inspectRecoveredIntegration" />
     <GcRepositorySettings
@@ -171,25 +154,6 @@ const stashTabs = computed(() => [
     />
     <div v-show="!settingsOpen" class="repo-body">
       <div v-if="surface === 'graph'" ref="columnsElement" class="repo-columns">
-        <GcSurface variant="island" v-show="!expandedDiff" class="explorer-column" :style="{ width: `${leftCollapsed ? REPO_LAYOUT.rail : leftWidth}px` }">
-          <GcWorkspaceSidebar ref="workspaceSidebar" v-model:query="explorerQuery" :collapsed="leftCollapsed" :managing-worktrees="managingWorktrees" :now="now"
-            :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
-            :submodule-issues="submoduleIssues"
-            :submodule-truncation="submoduleTruncation" :selected-submodule="submodulePath"
-            :subtrees="submoduleSubtrees" :subtree-complete="submoduleSubtreeComplete" :subtree-state="submoduleSubtreeState" :subtree-error="submoduleSubtreeError"
-            :is-subtree-pull-pending="isSubtreePullPending" :is-add-subtree-pending="isAddSubtreePending"
-            :stashes="stashEntries" :stash-state="stashListState" :stash-error="stashListError"
-            :is-stash-action-pending="isStashActionPending" :stash-action-error="stashMutationError" :is-save-stash-pending="isSaveStashPending"
-            :stash-save-dialog-open="stashSaveDialogOpen" @close-stash-save="stashSaveDialogOpen = false"
-            @toggle-collapsed="leftCollapsed = !leftCollapsed" @settings="settingsOpen = true"
-            @inspect-worktree="inspectWorktree($event, true)" @inspect-submodule="inspectSubmodule" @reload-submodules="submodules.reload()"
-            @pull-subtree="pullSubtree" @add-subtree="addSubtree"
-            @save-stash="saveStash" @apply-stash="applyStash" @pop-stash="popStash" @drop-stash="dropStash" @select-stash="selectStash"
-            @select-ref="selectRef" @create-branch="createBranchAt" @checkout-branch="checkoutBranch" @create-worktree="createWorktreeFromBranch" @manage-worktrees="managingWorktrees = !managingWorktrees">
-            <template v-if="managingWorktrees" #worktrees><GcWorktreeManager :initial-branch="worktreeInitialBranch" /></template>
-          </GcWorkspaceSidebar>
-        </GcSurface>
-        <GcResizeHandle v-if="!leftCollapsed && !expandedDiff" v-model="leftWidth" :min="REPO_LAYOUT.minExplorer" :max="REPO_LAYOUT.maxExplorer" :label="copy.resizeExplorer" />
         <GcSurface variant="island" as="section" class="repo-center" :aria-label="copy.history">
           <GcToolbar class="repo-viewbar" :label="copy.history" density="compact" bordered>
             <template #start>

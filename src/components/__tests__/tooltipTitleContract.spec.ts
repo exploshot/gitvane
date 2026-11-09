@@ -7,15 +7,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { defineComponent, h, ref } from 'vue'
 import type { Component } from 'vue'
 
-import GcExplorerAction from '@/components/atoms/GcExplorerAction.vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
-import GcWorkspaceSidebarHeader from '@/components/organisms/GcWorkspaceSidebarHeader.vue'
 import { available, entry, inspection } from '@/composables/__tests__/submoduleFixtures'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { childCommit, FIXTURE_NOW_MS, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
+import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
 import { COMMIT_GRAPH_VISIBLE_LANE_LIMIT } from '@/constants/graph'
 import { ISSUE_FILTER_IDS, ISSUE_SORT_IDS, ISSUE_SOURCE_IDS, ISSUE_STATE_IDS } from '@/constants/repositoryIssues'
 import { REVIEW_DIFF_COPY } from '@/constants/reviewDiff'
@@ -24,7 +22,6 @@ import { SHORT_OID_LENGTH } from '@/constants/oid'
 import { commands } from '@/types/generated/bindings'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useRepositoryStore } from '@/stores/repository'
-import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useSettingsStore } from '@/stores/settings'
 
 enableAutoUnmount(afterEach)
@@ -41,8 +38,6 @@ const oid = 'a'.repeat(40)
 const title = 'native title must not render'
 const expectedConsumers = 18
 const expectedDeclarations = 31
-const switcherRepoPath = '/repo'
-const switcherBranch = makeBranch('main', childCommit.sha)
 
 type Fixture = {
   props?: Record<string, unknown>
@@ -133,16 +128,6 @@ const fixtures: Record<string, Fixture> = {
       { declaration: 2, trigger: '[data-dependency-scan]' },
       { declaration: 3, trigger: '[data-dependency-settings-link]' },
     ] },
-  GcRepositorySwitchers: {
-    prepare: pinia => {
-      useRepositoryStore(pinia).$patch({ repoPath: switcherRepoPath, loadState: 'ready', branchesLoaded: true,
-        branches: [switcherBranch] })
-      useRecentRepositories(pinia).recordRepository(switcherRepoPath)
-    }, cases: [
-      { declaration: 0, trigger: '[data-ui="repo.switch"]' },
-      { declaration: 1, trigger: '[data-ui="branch.switch"]' },
-    ],
-  },
   GcRepositoryCommands: { trigger: '[data-ui^="repo.command."]', instances: REPOSITORY_COMMAND_KINDS.length },
   GcIssueIntakeToolbar: { props: { repoPath: '/repo', search: '', source: ISSUE_SOURCE_IDS.all,
     filter: ISSUE_FILTER_IDS.open, sort: ISSUE_SORT_IDS.updated, issueState: ISSUE_STATE_IDS.open,
@@ -156,8 +141,6 @@ const fixtures: Record<string, Fixture> = {
     { declaration: 0, trigger: '[data-ui="commit-hash.reveal"]' },
     { declaration: 1, trigger: '[data-ui="commit-hash.copy"]' },
   ] },
-  GcExplorerWorktreeControl: { props: { path: '/repo', dirtyCount: 0 }, trigger: '[data-ui="explorer-worktree-badge"]' },
-  GcExplorerRefRow: { props: { branch: switcherBranch }, trigger: '[data-ui="explorer-select-ref"]' },
 }
 
 function tooltipDeclarations(node: unknown): number {
@@ -289,45 +272,5 @@ describe('tooltip title contract', () => {
     expect(button.attributes('aria-pressed')).toBe('false')
     await button.trigger('click')
     expect(button.attributes('aria-pressed')).toBe('true')
-  })
-
-  it('uses the GcExplorerAction custom tooltip on icon-only rail controls', async () => {
-    const wrapper = mount(GcExplorerAction, {
-      props: { label: 'Worktrees', icon: 'worktree', iconOnly: true },
-      attrs: { title: 'native title must not render' },
-    })
-    expect(wrapper.get('button').attributes('title')).toBeUndefined()
-    expect(wrapper.get('button').attributes('aria-label')).toBe('Worktrees')
-    await wrapper.get('span').trigger('mouseenter')
-    await flushPromises()
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Worktrees')
-  })
-
-  it('omits the trailing slot span for a labelled action without slot content', () => {
-    const wrapper = mount(GcExplorerAction, {
-      props: { label: 'Refresh', icon: 'refresh' },
-    })
-    expect(wrapper.get('button').text()).toContain('Refresh')
-    expect(wrapper.find('button > span.ml-auto').exists()).toBe(false)
-  })
-
-  it('updates the explorer collapse button aria state and rotation class', async () => {
-    const collapsed = ref(false)
-    const host = defineComponent({ setup: () => () => h(GcWorkspaceSidebarHeader, {
-      collapsed: collapsed.value, displayRepositoryPath: null, displayRepositoryName: 'Repository',
-      headTarget: null, repoPath: null, fetchPending: false, remoteNames: [], tagCount: 0,
-      managingWorktrees: false, submoduleState: 'ready',
-      onToggleCollapsed: () => { collapsed.value = !collapsed.value },
-    }) })
-    const wrapper = mount(host)
-    const button = wrapper.get('[data-ui="explorer-toggle-collapse"]')
-    expect(button.attributes('aria-expanded')).toBe('true')
-    expect(button.classes()).toContain('rotate-90')
-    expect(button.attributes('title')).toBeUndefined()
-    await button.trigger('click')
-    expect(button.attributes('aria-expanded')).toBe('false')
-    expect(button.classes()).toContain('-rotate-90')
-    expect(button.classes()).not.toContain('rotate-90')
-    expect(button.attributes('title')).toBeUndefined()
   })
 })

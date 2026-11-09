@@ -6,7 +6,6 @@ pub mod agent_tooling;
 mod backup;
 mod bus;
 pub mod conditional_validators;
-pub mod conflict_agent_drafts;
 pub(crate) mod connection;
 pub(crate) mod database_identity;
 mod db_models;
@@ -21,7 +20,6 @@ mod lane_queue;
 mod limits;
 pub mod local_agent_reviews;
 mod local_checks;
-mod local_task_launch_profile;
 pub mod microvm;
 mod migrate;
 mod model_account_pool;
@@ -107,10 +105,6 @@ pub use local_checks::{
     MAX_LOCAL_CHECK_RUNS_PER_HEAD, latest_local_check_run, latest_local_check_verdict,
     list_local_check_definitions, put_local_check_definition, record_local_check_run,
     remove_local_check_definition, validate_local_check_definition,
-};
-pub use local_task_launch_profile::{
-    LocalTaskLaunchOverride, clear_local_task_launch_override, load_local_task_launch_override,
-    put_local_task_launch_override,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use model_account_pool::{

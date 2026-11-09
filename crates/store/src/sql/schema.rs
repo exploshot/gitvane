@@ -453,14 +453,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    local_task_launch_profile (singleton) {
-        singleton -> Integer,
-        version -> Integer,
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
     durable_authorized_repositories (grantee, record_key) {
         grantee -> Text,
         record_key -> Text,
@@ -779,19 +771,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    conflict_agent_drafts (run_id) {
-        run_id -> Text,
-        rowid -> BigInt,
-        repository_identity -> Text,
-        operation_id -> Text,
-        branch_name -> Text,
-        bundle_json -> Text,
-        proposal_json -> Nullable<Text>,
-        state -> Text,
-    }
-}
-
-diesel::table! {
     review_analysis (id) {
         id -> Text,
         provider_account_id -> Text,
@@ -1093,7 +1072,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     dependency_analysis_provenance,
     durable_account_registry,
     durable_app_settings,
-    local_task_launch_profile,
     durable_authorized_repositories,
     durable_import_completion,
     durable_provider_profiles,
@@ -1123,7 +1101,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository_command_options,
     repository_settings,
     review_draft,
-    conflict_agent_drafts,
     review_analysis,
     review_analysis_chunk,
     review_analysis_file_index,

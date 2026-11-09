@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-use diesel::{Connection, RunQueryDsl, SqliteConnection};
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReason};
@@ -17,8 +16,6 @@ const HUNG_RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
 const RESTORE_REPOSITORIES: usize = 2;
 const FAILING_REPOSITORY: &str = "repository-0";
 const INJECTED_RESTORE_FAILURE: &str = "injected restore failure";
-const REFUSE_RECENT_WRITES: &str = "CREATE TRIGGER refuse_recent_writes BEFORE INSERT ON recent_repository BEGIN SELECT RAISE(ABORT, 'recent writes refused'); END";
-const ALLOW_RECENT_WRITES: &str = "DROP TRIGGER refuse_recent_writes";
 const FUTURE_OPENED_AT_MILLIS: i64 = 4_102_444_800_000;
 
 async fn settled(session: &DashboardSession) -> DashboardSnapshot {
@@ -108,13 +105,6 @@ async fn settled_rows(session: &DashboardSession, rows: usize) -> DashboardSnaps
     settled.clone()
 }
 
-fn recent_writes(root: &std::path::Path, statement: &str) {
-    let mut connection =
-        SqliteConnection::establish(store::sql_database_path(root).to_str().expect("utf8"))
-            .expect("connection");
-    diesel::sql_query(statement).execute(&mut connection).expect("trigger");
-}
-
 fn gui_grants(store: &store::SqlStore) -> Vec<store::AuthorizedRepositoryGrant> {
     store::load_authorized_repositories(store, store::DurableGrantee::Gui).expect("grants").grants
 }
@@ -186,12 +176,12 @@ async fn failed_recents_write_revokes_the_grant_it_created() {
     .expect("session");
     assert!(gui_grant_paths(&store).is_empty());
 
-    recent_writes(root.path(), REFUSE_RECENT_WRITES);
+    store.refuse_recent_repository_writes_for_test(true);
     let refused = session.open_repository(repository.clone()).await;
     assert!(refused.is_err(), "{refused:?}");
     assert!(gui_grant_paths(&store).is_empty());
 
-    recent_writes(root.path(), ALLOW_RECENT_WRITES);
+    store.refuse_recent_repository_writes_for_test(false);
     let canonical = session.open_repository(repository).await.expect("open after rollback");
     assert_eq!(gui_grant_paths(&store), vec![canonical.to_str().expect("utf8").to_owned()]);
 }
@@ -212,7 +202,7 @@ async fn failed_recents_write_keeps_a_grant_that_already_existed() {
     let granted = vec![canonical.to_str().expect("utf8").to_owned()];
     assert_eq!(gui_grant_paths(&store), granted);
 
-    recent_writes(root.path(), REFUSE_RECENT_WRITES);
+    store.refuse_recent_repository_writes_for_test(true);
     assert!(session.open_repository(repository).await.is_err());
     assert_eq!(gui_grant_paths(&store), granted);
 }
@@ -229,7 +219,7 @@ async fn failed_recents_write_after_a_move_restores_the_prior_grant() {
     assert_eq!(before.len(), OPENED_ROWS);
 
     std::fs::rename(&original, &moved).expect("move repository");
-    recent_writes(root.path(), REFUSE_RECENT_WRITES);
+    store.refuse_recent_repository_writes_for_test(true);
     assert!(session.open_repository(moved).await.is_err());
 
     assert_eq!(gui_grants(&store), before);
@@ -251,7 +241,7 @@ async fn failed_recents_write_after_a_rekey_restores_the_prior_identity() {
     std::fs::rename(&replacement, &repository).expect("replace repository");
     let live = shared_types::RepositoryIdentity::from_directory(&repository).expect("identity");
     assert_ne!(live.as_str(), before[0].identity);
-    recent_writes(root.path(), REFUSE_RECENT_WRITES);
+    store.refuse_recent_repository_writes_for_test(true);
     assert!(session.open_repository(repository).await.is_err());
 
     assert_eq!(gui_grants(&store), before);

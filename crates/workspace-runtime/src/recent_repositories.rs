@@ -58,14 +58,6 @@ impl RemoteSessions {
     }
 }
 
-pub async fn load(
-    store: &store::SqlStore,
-    profile: RecentRepositoryProfile,
-    legacy_entries: Vec<RecentRepositoryEntry>,
-) -> Result<Vec<RecentRepositoryEntry>> {
-    store.load_recent_repositories(profile, legacy_entries).await
-}
-
 pub async fn list(
     store: &store::SqlStore,
     profile: RecentRepositoryProfile,

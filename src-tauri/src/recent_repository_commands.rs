@@ -14,12 +14,11 @@ use crate::remote_connections::service::RemoteConnectionService;
 pub async fn load_recent_repositories(
     store: State<'_, Arc<store::SqlStore>>,
     profile: RecentRepositoryProfile,
-    legacy_entries: Vec<RecentRepositoryEntry>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<Vec<RecentRepositoryEntry>, IpcError> {
-    let mut entries = workspace_runtime::recent_repositories::load(&store, profile, legacy_entries)
+    let mut entries = workspace_runtime::recent_repositories::list(&store, profile)
         .await
         .map_err(IpcError::from)?;
     let recorded = workspace_runtime::recent_repositories::recorded_identities(

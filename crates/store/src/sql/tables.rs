@@ -41,7 +41,6 @@ pub const PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE: &str =
 pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
 pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
-pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projection";
 pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
 pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const LOCAL_AGENT_REVIEW_REPORTS_TABLE: &str = "local_agent_review_reports";
@@ -59,8 +58,6 @@ pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
 pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";
 pub const PULL_REQUEST_INBOX_ENTRY_TABLE: &str = "pull_request_inbox_entry";
 pub const PULL_REQUEST_INBOX_STATE_TABLE: &str = "pull_request_inbox_state";
-pub const SAVED_PR_INBOX_FILTER_TABLE: &str = "saved_pr_inbox_filter";
-pub const PR_INBOX_LAST_USED_FILTER_TABLE: &str = "pr_inbox_last_used_filter";
 pub const CONDITIONAL_REQUEST_VALIDATOR_TABLE: &str = "conditional_request_validator";
 pub const PROVIDER_ACCOUNT_TEAM_TABLE: &str = "provider_account_team";
 pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_refresh";
@@ -96,7 +93,7 @@ pub const MODEL_POOL_BINDINGS_TABLE: &str = "model_pool_bindings";
 pub const MODEL_POOL_CAPACITY_SAMPLES_TABLE: &str = "model_pool_capacity_samples";
 pub const POOL_HISTORY_RETENTION_SETTINGS_TABLE: &str = "pool_history_retention_settings";
 
-pub const SQL_TABLE_NAMES: [&str; 94] = [
+pub const SQL_TABLE_NAMES: [&str; 91] = [
     AGENT_RUNS_TABLE,
     AGENT_RUN_USER_LAYERS_TABLE,
     AGENT_RUN_PROCESS_IDENTITY_TABLE,
@@ -155,7 +152,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     PULL_REQUEST_REVIEWER_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE,
     REVIEW_DRAFT_TABLE,
-    LOCAL_PULL_REQUEST_PROJECTION_TABLE,
     LOCAL_CHECK_DEFINITIONS_TABLE,
     LOCAL_CHECK_RUNS_TABLE,
     LOCAL_AGENT_REVIEW_REPORTS_TABLE,
@@ -173,8 +169,6 @@ pub const SQL_TABLE_NAMES: [&str; 94] = [
     SAVED_PR_VIEW_PRESET_SEED_TABLE,
     PULL_REQUEST_INBOX_ENTRY_TABLE,
     PULL_REQUEST_INBOX_STATE_TABLE,
-    SAVED_PR_INBOX_FILTER_TABLE,
-    PR_INBOX_LAST_USED_FILTER_TABLE,
     CONDITIONAL_REQUEST_VALIDATOR_TABLE,
     PROVIDER_ACCOUNT_TEAM_TABLE,
     PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE,

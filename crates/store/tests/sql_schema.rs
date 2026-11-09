@@ -12,10 +12,9 @@ use store::sql_schema::{
     durable_provider_profiles, durable_remote_deployment_consent, durable_repository_configuration,
     durable_tracker_bindings, durable_tracker_connections, durable_workspace_session,
     durable_worktree_view_state, local_agent_review_reports, local_agent_review_suggestions,
-    local_check_definitions, local_check_runs, local_pull_request_projection,
-    local_task_launch_profile, microvm_residue, microvm_sessions, model_account_pool_state,
-    model_pool_bindings, model_pool_capacity_samples, pool_history_retention_settings,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
+    local_check_definitions, local_check_runs, local_task_launch_profile, microvm_residue,
+    microvm_sessions, model_account_pool_state, model_pool_bindings, model_pool_capacity_samples,
+    pool_history_retention_settings, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_cache_revision,
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
@@ -23,10 +22,10 @@ use store::sql_schema::{
     repository_configuration_legacy_keys, repository_provider_link, repository_settings,
     review_analysis, review_analysis_chunk, review_analysis_configured_teammate,
     review_analysis_file_index, review_analysis_node_expansion, review_analysis_sections,
-    review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision, worktree,
+    review_analysis_settings, review_draft, saved_pr_view, saved_pr_view_preset_seed, stack,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_restore_edge, stack_operation_step, stack_provider_binding,
+    stack_revision, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
@@ -693,24 +692,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(review_drafts.is_empty());
     covered += 1;
 
-    let local_pull_request_projections = local_pull_request_projection::table
-        .select((
-            local_pull_request_projection::repository_identity,
-            local_pull_request_projection::local_pull_request_id,
-            local_pull_request_projection::title,
-            local_pull_request_projection::state,
-            local_pull_request_projection::base_oid,
-            local_pull_request_projection::head_oid,
-            local_pull_request_projection::revision,
-            local_pull_request_projection::revision_oid,
-            local_pull_request_projection::projected_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, String, i64, String, i64)>(&mut connection)
-        .expect("local pull request projection projection");
-    assert!(local_pull_request_projections.is_empty());
-    covered += 1;
-
     let local_check_definition_rows = local_check_definitions::table
         .select((
             local_check_definitions::repository_identity,
@@ -1031,36 +1012,6 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, i64, String, Option<String>, i64, Option<i64>)>(&mut connection)
         .expect("pull request inbox state projection");
     assert!(inbox_states.is_empty());
-    covered += 1;
-
-    let saved_inbox_filters = saved_pr_inbox_filter::table
-        .select((
-            saved_pr_inbox_filter::id,
-            saved_pr_inbox_filter::name,
-            saved_pr_inbox_filter::validated_filter_json,
-            saved_pr_inbox_filter::include_drafts,
-            saved_pr_inbox_filter::sort_order,
-            saved_pr_inbox_filter::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, Option<String>, bool, i32, i64)>(&mut connection)
-        .expect("saved pr inbox filter projection");
-    assert!(saved_inbox_filters.is_empty());
-    covered += 1;
-
-    let last_used_filters = pr_inbox_last_used_filter::table
-        .select((
-            pr_inbox_last_used_filter::slot,
-            pr_inbox_last_used_filter::bucket,
-            pr_inbox_last_used_filter::validated_filter_json,
-            pr_inbox_last_used_filter::include_drafts,
-            pr_inbox_last_used_filter::saved_filter_id,
-            pr_inbox_last_used_filter::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i32, String, Option<String>, bool, Option<String>, i64)>(&mut connection)
-        .expect("pr inbox last used filter projection");
-    assert!(last_used_filters.is_empty());
     covered += 1;
 
     let validators = conditional_request_validator::table

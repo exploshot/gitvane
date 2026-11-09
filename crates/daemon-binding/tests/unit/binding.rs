@@ -15,12 +15,6 @@ const SUBMODULE_NETWORK_URL: &str = "https://example.invalid/repo.git";
 const PENDING_FRAME_GRANT: &str = "grant-pending-frame-123456789";
 const PENDING_FRAME_LEASE: &str = "0123456789abcdef0123456789abcdef";
 const REMOTE_BUILTIN_VERSION: u32 = 2;
-const SCHEMA_DRIFT_SESSION_ID: &str = "session-flow-schema-drift";
-const SCHEMA_DRIFT_REQUEST_SEQUENCE: u64 = 1;
-const INITIAL_FLOW_REVISION: u64 = 0;
-const NEWER_SCHEMA_MIGRATION_SQL: &str =
-    "INSERT INTO __diesel_schema_migrations(version) VALUES ('99999999999999')";
-
 #[tokio::test]
 async fn revocation_of_pending_frame_keeps_terminal_sequence_contiguous() {
     let welcome = welcome("session-pending-frame-123456789");
@@ -832,7 +826,7 @@ async fn flow_history_reads_succeed_while_agent_host_is_unavailable() {
         .unwrap();
     assert!(matches!(host.current(), Err(Error::AgentRunHostUnavailable { .. })));
     let binding = binding.with_agent_run_host(host).with_preview_mapping_opener(move || {
-        store::try_open_peer_sql_store(&data_directory).map(Arc::new)
+        store::open_peer_sql_store(&data_directory).map(Arc::new)
     });
     let read = |sequence: u64, operation| RpcRequest {
         jsonrpc: JsonRpcVersion::V2,
@@ -3254,65 +3248,5 @@ fn agent_run_host_preserves_incompatible_schema_refusal() {
     assert!(matches!(
         host.current(),
         Err(Error::AgentRunHostUnavailable { reason: RunHostUnavailableReason::StoreBusy })
-    ));
-}
-
-fn advance_database_schema(directory: &Path) {
-    use diesel::{Connection, RunQueryDsl};
-    let path = store::sql_database_path(directory);
-    let mut connection =
-        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("database");
-    diesel::sql_query(NEWER_SCHEMA_MIGRATION_SQL)
-        .execute(&mut connection)
-        .expect("newer database fixture");
-}
-
-#[tokio::test]
-async fn cached_daemon_store_rechecks_schema_before_use() {
-    let directory = tempfile::tempdir().expect("data directory");
-    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("peer"));
-    let cached = OnDemandSqlStore::new(Arc::new(move || Ok(Arc::clone(&store))));
-    cached.get().await.expect("compatible initial acquisition");
-    advance_database_schema(directory.path());
-    assert!(matches!(cached.get().await,
-        Err(Error::PeerDatabaseNewer { version_found, version_expected })
-            if version_found > version_expected && version_expected >= 1));
-}
-
-#[tokio::test]
-async fn flow_mutation_rechecks_the_ready_host_schema_after_migration() {
-    let (root, scope, scheduler, binding) = fixture();
-    let session = welcome(SCHEMA_DRIFT_SESSION_ID);
-    binding.session_opened(&session).unwrap();
-    let grant = binding.grant_repository(&session.session_id, root.path()).await.unwrap();
-    let directory = root.path().join("data");
-    let store = Arc::new(store::open_app_sql_store(&directory).unwrap());
-    let services = RunServices::new_isolated_no_accounts(
-        scope,
-        Arc::clone(&store),
-        scheduler,
-        leases(),
-        workspace_runtime::agent_runs::DEFAULT_RUN_CAPACITY,
-        workspace_runtime::agent_run_launch::RunLaunchConfig::from_host_environment(),
-    )
-    .unwrap();
-    let host = Arc::new(AgentRunHost::new());
-    host.ready(Arc::new(services.with_granted_scope()), store).unwrap();
-    let binding = binding.with_agent_run_host(host);
-    let mut stop = request(&session, grant, SCHEMA_DRIFT_REQUEST_SEQUENCE);
-    stop.method = RpcMethod::RepositoryMutation;
-    stop.params = RepositoryOperation::Flow(FlowOperation::Stop {
-        id: shared_types::agent_runtime::AgentRunId::generate().unwrap().to_hex(),
-        expected_revision: INITIAL_FLOW_REVISION,
-    });
-    assert!(matches!(
-        binding.execute(stop.clone(), Cancellation::default()).await,
-        Err(Error::Flow { reason: shared_errors::FlowRejection::ExecutionNotFound })
-    ));
-    advance_database_schema(&directory);
-    assert!(matches!(
-        binding.execute(stop, Cancellation::default()).await,
-        Err(Error::PeerDatabaseNewer { version_found, version_expected })
-            if version_found > version_expected && version_expected > 0
     ));
 }

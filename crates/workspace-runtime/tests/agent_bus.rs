@@ -1,6 +1,4 @@
 use agents::{RunTransition, apply_run_transition};
-use diesel::prelude::*;
-use diesel::sql_types::Text;
 use shared_errors::{AgentBusRejection, Error};
 use shared_types::AgentRunId;
 use shared_types::agent_bus::{
@@ -16,8 +14,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use store::{
     AgentRunRecord, BUS_DELIVERY_MAX_ATTEMPTS, BUS_RETENTION_BATCH_SIZE, BusClock, BusFixture,
     SqlStore, StoredAgentRun, StoredBusDeliveryRow, StoredBusMailboxRow, StoredBusMessage,
-    StoredBusPrincipal, StoredBusRefusalKind, StoredBusThread, open_app_sql_store, open_migrated,
-    sql_database_path,
+    StoredBusPrincipal, StoredBusRefusalKind, StoredBusThread, open_app_sql_store,
 };
 use tempfile::TempDir;
 use workspace_runtime::agent_bus::{
@@ -761,12 +758,6 @@ async fn retiring_a_session_notifies_gui_receipt_subscribers_after_commit() {
         ended_at_ms: None,
     };
     fixture.store.insert_agent_run(record).await.expect("run population");
-    let mut sql = open_migrated(&sql_database_path(fixture.directory.path())).expect("database");
-    diesel::sql_query("UPDATE agent_runs SET resume_session_id = ? WHERE run_id = ?")
-        .bind::<Text, _>(RETIREMENT_SESSION_ID)
-        .bind::<Text, _>(run_id.to_hex())
-        .execute(&mut sql)
-        .expect("active session");
     fixture
         .connection
         .put_run(&stored_run(

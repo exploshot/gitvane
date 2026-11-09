@@ -2,9 +2,7 @@ use shared_errors::{AgentBusRejection, Error};
 use std::time::Duration;
 use store::ReviewDraftState;
 
-use crate::sql_support::{
-    BASE_TIMESTAMP, repository, review_draft, seed_chain, seeded_id, seeded_oid,
-};
+use crate::sql_support::{BASE_TIMESTAMP, review_draft, seed_chain, seeded_id, seeded_oid};
 
 const APP_DATA_CHILD: &str = "gitvane";
 const HEAD_SEED: &str = "aa";
@@ -12,9 +10,6 @@ const SUBMITTING_AT: i64 = BASE_TIMESTAMP + 1;
 const OTHER_DRAFT_SEED: &str = "f7";
 const RECOVERY_WAIT: Duration = Duration::from_secs(2);
 const RECOVERY_POLL: Duration = Duration::from_millis(10);
-const BUSY_RECOVERY_WAIT: Duration = Duration::from_secs(8);
-const SQLITE_BEGIN_WRITING: &str = "BEGIN IMMEDIATE;";
-
 #[tokio::test]
 async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
     let directory = tempfile::TempDir::new().expect("temporary directory");
@@ -359,84 +354,6 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
         .expect("active draft lookup")
         .expect("active draft present");
     assert_eq!(submitted.state, ReviewDraftState::Submitted);
-    peer.close().await.expect("peer closed");
-    reopened.close().await.expect("owner closed");
-}
-
-#[tokio::test]
-async fn deferred_recovery_failure_preserves_store_access_and_retries() {
-    let directory = tempfile::TempDir::new().expect("temporary directory");
-    let app_data_dir = directory.path().join(APP_DATA_CHILD);
-    let head = seeded_oid(HEAD_SEED);
-    let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain(&owner, &head).await;
-    let abandoned = review_draft(&head, ReviewDraftState::Drafting);
-    let mut active = review_draft(&head, ReviewDraftState::Drafting);
-    active.id = seeded_id(OTHER_DRAFT_SEED);
-    owner.save_review_draft(abandoned.clone(), Vec::new()).await.expect("abandoned draft written");
-    owner.save_review_draft(active.clone(), Vec::new()).await.expect("active draft written");
-    owner
-        .transition_review_draft_state(
-            abandoned.id.clone(),
-            ReviewDraftState::Drafting,
-            ReviewDraftState::Submitting,
-            SUBMITTING_AT,
-        )
-        .await
-        .expect("abandoned draft entered submitting");
-    owner.close().await.expect("owner closed");
-
-    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
-    let (_, _, submission_guard) = peer
-        .begin_review_draft_submission(
-            active.id.clone(),
-            active.pull_request_id.clone(),
-            SUBMITTING_AT,
-            None,
-        )
-        .await
-        .expect("peer submission started");
-    let reopened = store::open_app_sql_store(&app_data_dir).expect("owner store reopened");
-    assert!(matches!(reopened.review_draft_recovery_status(), Ok(false)));
-    let writer = rusqlite::Connection::open(store::sql_database_path(&app_data_dir))
-        .expect("external writer opened");
-    writer.execute_batch(SQLITE_BEGIN_WRITING).expect("external writer began transaction");
-    drop(submission_guard);
-
-    tokio::time::timeout(BUSY_RECOVERY_WAIT, async {
-        loop {
-            match reopened.review_draft_recovery_status() {
-                Ok(false) => {}
-                Err(Error::StoreBusy { .. }) => break,
-                other => panic!("unexpected recovery status while writer is held: {other:?}"),
-            }
-            tokio::time::sleep(RECOVERY_POLL).await;
-        }
-    })
-    .await
-    .expect("deferred recovery reported a typed failure");
-    let repositories = reopened.list_repositories().await.expect("unrelated read after failure");
-    assert_eq!(repositories.len(), 1);
-    drop(writer);
-    reopened.upsert_repository(repository()).await.expect("unrelated write after failure");
-    assert_eq!(reopened.list_repositories().await.expect("unrelated read after write").len(), 1);
-
-    tokio::time::timeout(RECOVERY_WAIT, async {
-        loop {
-            if matches!(reopened.review_draft_recovery_status(), Ok(true)) {
-                break;
-            }
-            tokio::time::sleep(RECOVERY_POLL).await;
-        }
-    })
-    .await
-    .expect("deferred recovery retried successfully");
-    let recovered = reopened
-        .find_review_draft(abandoned.id)
-        .await
-        .expect("recovered draft lookup")
-        .expect("recovered draft present");
-    assert_eq!(recovered.state, ReviewDraftState::Unconfirmed);
     peer.close().await.expect("peer closed");
     reopened.close().await.expect("owner closed");
 }

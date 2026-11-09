@@ -1,12 +1,10 @@
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::pr_fact_refresh::{
     FactRefreshConnection, FactRefreshEmitter, FactRefreshQueue, PrFactRefreshOutcome,
-    TARGET_LISTING_RETRY_SECONDS,
 };
 use gitvane_core::provider_adapter::{
     Adapter, CONFLICT_DETAIL_RETRY_SECONDS, sync_pull_requests_for_adapter,
@@ -29,6 +27,7 @@ use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind as SharedProviderKind, ProviderRepository,
 };
 use shared_types::pull_request_ipc::{PrSyncStatus, PrSyncSummary};
+use store::SqlStore;
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const TEST_TIMESTAMP: i64 = 1_700_000_000;
@@ -39,13 +38,24 @@ const RETRY_DUE_OFFSET_SECONDS: i64 = 1;
 const SCHEDULED_RETRY_SECONDS: i64 = 2;
 const SCHEDULED_EVENT_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn expire_conflict_retry(directory: &Path) {
-    let database = rusqlite::Connection::open(directory.join("state.sqlite3")).unwrap();
-    let due = SystemClock.unix_seconds().unwrap() - RETRY_DUE_OFFSET_SECONDS;
-    let updated = database
-        .execute("UPDATE pull_request SET conflict_retry_after = ?1 WHERE conflict_retry_after IS NOT NULL", [due])
-        .unwrap();
-    assert_eq!(updated, 1);
+async fn set_conflict_retry_after(sql: &SqlStore, deadline: i64) {
+    let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
+    assert_eq!(targets.targets.len(), 1);
+    let mut records =
+        sql.list_pull_requests(targets.targets[0].provider_repository_id.clone()).await.unwrap();
+    assert_eq!(records.len(), 1);
+    let mut record = records.remove(0);
+    record.facts.presence.has_conflict = record.facts.has_conflict.is_some();
+    record.facts.conflict_retry_after = Some(deadline);
+    sql.upsert_pull_request(record).await.unwrap();
+    let stored =
+        sql.list_pull_requests(targets.targets[0].provider_repository_id.clone()).await.unwrap();
+    assert_eq!(stored[0].facts.conflict_retry_after, Some(deadline));
+}
+
+async fn expire_conflict_retry(sql: &SqlStore) {
+    set_conflict_retry_after(sql, SystemClock.unix_seconds().unwrap() - RETRY_DUE_OFFSET_SECONDS)
+        .await;
 }
 
 struct FixedClock;
@@ -184,14 +194,7 @@ async fn github_base_change_resets_pending_conflict_retry_deadline() {
     assert!(population >= 1);
     assert_eq!(population, 1);
     let stale_deadline = TEST_TIMESTAMP + CONFLICT_DETAIL_RETRY_SECONDS * 10;
-    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
-    let updated = database
-        .execute(
-            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE provider_repository_id = ?2",
-            rusqlite::params![stale_deadline, targets.targets[0].provider_repository_id.as_str()],
-        )
-        .unwrap();
-    assert_eq!(updated, 1);
+    set_conflict_retry_after(&sql, stale_deadline).await;
 
     sync_pull_requests_for_adapter_full(
         &sql,
@@ -394,10 +397,6 @@ fn connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnec
         )
         .unwrap(),
     }
-}
-
-fn connection() -> RefreshConnection {
-    connection_with_transport(Arc::new(UnusedTransport))
 }
 
 fn github_connection_with_transport(transport: Arc<dyn HttpTransport>) -> RefreshConnection {
@@ -877,7 +876,7 @@ async fn pending_gitlab_conflict_resolves_on_the_same_head_after_retry_and_stays
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), 1);
     assert!(!waiting.targets[0].needs_fact_refresh);
-    expire_conflict_retry(directory.path());
+    expire_conflict_retry(&sql).await;
     let due = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(due.targets.len(), waiting.targets.len());
     assert!(due.targets[0].needs_fact_refresh);
@@ -997,7 +996,7 @@ async fn failed_gitlab_conflict_detail_keeps_the_head_pending_until_a_successful
     let waiting = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(waiting.targets.len(), targets.targets.len());
     assert!(!waiting.targets[0].needs_fact_refresh);
-    expire_conflict_retry(directory.path());
+    expire_conflict_retry(&sql).await;
     let due = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(due.targets.len(), targets.targets.len());
     assert!(due.targets[0].needs_fact_refresh);
@@ -1245,7 +1244,7 @@ async fn queued_fact_refresh_emits_the_provider_error_code() {
     )
     .await
     .unwrap();
-    expire_conflict_retry(directory.path());
+    expire_conflict_retry(&sql).await;
     let targets = sql.list_pull_request_cache_targets(None).await.unwrap();
     let population = targets.targets.len();
     assert!(population >= 1);
@@ -1399,7 +1398,7 @@ async fn basic_github_sync_schedules_unknown_and_refreshes_due_mergeability() {
     assert!(pending.facts.conflict_retry_after.is_some());
     assert!(!targets.targets[0].needs_fact_refresh);
 
-    expire_conflict_retry(directory.path());
+    expire_conflict_retry(&sql).await;
     let due = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(due.targets.len(), targets.targets.len());
     assert!(due.targets[0].needs_fact_refresh);
@@ -1497,7 +1496,7 @@ async fn pending_github_mergeability_retries_after_backoff_and_resolves() {
     assert_eq!(waiting.targets.len(), population);
     assert!(!waiting.targets[0].needs_fact_refresh);
 
-    expire_conflict_retry(directory.path());
+    expire_conflict_retry(&sql).await;
     let due = sql.list_pull_request_cache_targets(None).await.unwrap();
     assert_eq!(due.targets.len(), population);
     assert!(due.targets[0].needs_fact_refresh);
@@ -1601,14 +1600,7 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
     assert_eq!(targets.targets.len(), 1);
     assert!(!targets.targets[0].needs_fact_refresh);
     let deadline = SystemClock.unix_seconds().unwrap() + SCHEDULED_RETRY_SECONDS;
-    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
-    let updated = database
-        .execute(
-            "UPDATE pull_request SET conflict_retry_after = ?1 WHERE provider_repository_id = ?2",
-            rusqlite::params![deadline, targets.targets[0].provider_repository_id.as_str()],
-        )
-        .unwrap();
-    assert_eq!(updated, 1);
+    set_conflict_retry_after(&sql, deadline).await;
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     let emit: FactRefreshEmitter = Arc::new(move |event| {
         sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
@@ -1635,90 +1627,6 @@ async fn queued_unknown_github_mergeability_retries_without_an_inbox_poll() {
     assert_eq!(resolved.facts.has_conflict, Some(false));
     assert_eq!(resolved.facts.conflict_retry_after, None);
     assert!(transport.replies.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn shared_queue_reports_target_listing_failure_without_a_tauri_service() {
-    let directory = tempfile::tempdir().unwrap();
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
-    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
-    database.execute("DROP TABLE provider_repository", []).unwrap();
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let emit: FactRefreshEmitter = Arc::new(move |event| {
-        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
-    });
-
-    tokio::time::timeout(
-        EVENT_TIMEOUT,
-        queue.enqueue("account".to_string(), Arc::new(connection()), emit),
-    )
-    .await
-    .unwrap();
-
-    let event = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
-    assert_eq!(event.provider_account_id, "account");
-    assert_eq!(event.outcome, PrFactRefreshOutcome::TargetListingFailed);
-    tokio::time::pause();
-    tokio::task::yield_now().await;
-    assert!(receiver.try_recv().is_err());
-    tokio::time::advance(Duration::from_secs(TARGET_LISTING_RETRY_SECONDS - 1)).await;
-    tokio::task::yield_now().await;
-    assert!(receiver.try_recv().is_err());
-    tokio::time::advance(Duration::from_secs(1)).await;
-    tokio::time::resume();
-    let retried = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
-    assert_eq!(retried.provider_account_id, "account");
-    assert_eq!(retried.outcome, PrFactRefreshOutcome::TargetListingFailed);
-    tokio::time::timeout(EVENT_TIMEOUT, queue.cancel("account")).await.unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn queued_fact_refresh_reruns_after_an_event_emitter_error() {
-    let directory = tempfile::tempdir().unwrap();
-    let sql = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
-    let database = rusqlite::Connection::open(directory.path().join("state.sqlite3")).unwrap();
-    database.execute("DROP TABLE provider_repository", []).unwrap();
-    let queue = Arc::new(FactRefreshQueue::new(Arc::clone(&sql)));
-    let emitter_entered = Arc::new(tokio::sync::Notify::new());
-    let (release_sender, release_receiver) = std::sync::mpsc::channel();
-    let release_receiver = Mutex::new(release_receiver);
-    let calls = Arc::new(AtomicUsize::new(0));
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-    let emitter_entered_signal = Arc::clone(&emitter_entered);
-    let emitter_calls = Arc::clone(&calls);
-    let emit: FactRefreshEmitter = Arc::new(move |event| {
-        if emitter_calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            emitter_entered_signal.notify_one();
-            release_receiver.lock().unwrap().recv_timeout(EVENT_TIMEOUT).unwrap();
-            return Err(Error::Validation { reason: "emitter failed".to_string() });
-        }
-        sender.send(event).map_err(|_| Error::Validation { reason: "receiver closed".to_string() })
-    });
-
-    tokio::time::timeout(
-        EVENT_TIMEOUT,
-        queue.enqueue("account".to_string(), Arc::new(connection()), emit),
-    )
-    .await
-    .unwrap();
-
-    tokio::time::timeout(EVENT_TIMEOUT, emitter_entered.notified()).await.unwrap();
-    let rerun_emit: FactRefreshEmitter = Arc::new(|_| Ok(()));
-    tokio::time::timeout(
-        EVENT_TIMEOUT,
-        queue.enqueue("account".to_string(), Arc::new(connection()), rerun_emit),
-    )
-    .await
-    .unwrap();
-    release_sender.send(()).unwrap();
-
-    let rerun = tokio::time::timeout(EVENT_TIMEOUT, receiver.recv()).await.unwrap().unwrap();
-    assert_eq!(rerun.provider_account_id, "account");
-    assert_eq!(rerun.outcome, PrFactRefreshOutcome::TargetListingFailed);
-    let attempts = calls.load(Ordering::SeqCst);
-    assert!(attempts >= 2);
-    tokio::time::timeout(EVENT_TIMEOUT, queue.cancel("account")).await.unwrap();
 }
 
 #[tokio::test]

@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use store::{
     BusFixture, StoredBusMailboxRow, StoredBusPrincipal, StoredBusThread, open_app_sql_store,
-    open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 use tokio::sync::{mpsc, watch};
@@ -240,9 +239,7 @@ impl RunMcpHost for InProcessMcpHost {
 
 fn fixture() -> TempDir {
     let directory = tempfile::tempdir().expect("temporary app data");
-    let connection =
-        open_migrated(&sql_database_path(directory.path())).expect("migrated database");
-    drop(connection);
+    drop(BusFixture::open(directory.path()).expect("durable database"));
     directory
 }
 

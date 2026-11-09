@@ -159,7 +159,7 @@ async fn owned_daemon_reads_started_flow_from_its_runtime_store() {
     assert_eq!(executions.len(), 1);
     assert_eq!(next_offset, None);
     assert_eq!(executions[0].id, started.id);
-    assert!(fixture.root.join(OWNED_DATA_DIRECTORY).join(store::SQL_DATABASE_FILE_NAME).exists());
+    assert!(store::sql_database_path(&fixture.root.join(OWNED_DATA_DIRECTORY)).exists());
 }
 
 #[tokio::test]

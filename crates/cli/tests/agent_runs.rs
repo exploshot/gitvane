@@ -6,8 +6,6 @@ use agents::{
 };
 use clap::Parser;
 use common::assert_failure;
-use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
 use gitvane_cli::{
     Cli,
     commands::agent::{
@@ -44,7 +42,10 @@ use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use store::{open_app_sql_store, open_peer_sql_store};
+use store::{
+    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredModelPoolCapacitySample,
+    open_app_sql_store, open_peer_sql_store,
+};
 use workspace_runtime::agent_author::{
     AuthorArtifact, AuthorArtifactUnavailableReason, AuthorPublishOutcome,
 };
@@ -92,7 +93,6 @@ const TEST_ACCOUNT_TIMESTAMP: i64 = 1;
 const INCREASED_CONCURRENCY: usize = 3;
 const ARTIFACT_PAGE_FILLER_COUNT: usize = store::AGENT_RUN_PAGE_LIMIT as usize;
 const LATE_ARTIFACT_ID: &str = "ffffffffffffffffffffffffffffffff";
-const LATE_ARTIFACT_INSERT: &str = "INSERT INTO agent_artifacts (id, run_id, kind, relative_path, sha256_hex, size_bytes, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?)";
 const PAGED_ARTIFACT_KIND: &str = "paged-artifact";
 const PAGED_ARTIFACT_BYTES: &[u8] = b"paged artifact";
 const TEXT_ARTIFACT_RUN_SEED: u8 = 90;
@@ -127,7 +127,6 @@ const MCP_SINGLE_ROW_PATH_BYTES: usize = 16 * 1024;
 const MCP_SINGLE_ROW_FIELD_BYTES: usize = 8 * 1024;
 const LONG_FIELD_CURSOR_PATH_BYTES: usize = MAX_JSON_RESULT_BYTES;
 const OVERSIZED_RUN_TEMPLATE_SEED: u8 = 151;
-const RUN_WORKTREE_UPDATE: &str = "UPDATE agent_runs SET worktree_id = ?, worktree_path = ?, worktree_admin_identity = ? WHERE run_id = ?";
 const RECORDED_RUN_SEED: u8 = 49;
 const CLI_EXIT_RUN_SEED: u8 = 50;
 const CLI_COMMAND_SUCCESS_EXIT_CODE: i32 = 0;
@@ -421,21 +420,22 @@ async fn oversized_run_list_returns_typed_pages_with_a_resumable_cursor() {
     let seed = AgentRunId::from_bytes([OVERSIZED_RUN_TEMPLATE_SEED; 16]);
     fixture.services.admit_queued_for_test(request_for(&fixture, seed)).await.unwrap();
     let template = fixture.store.get_agent_run(seed).await.unwrap();
-    let database = store::sql_database_path(&fixture.root);
-    let mut connection =
-        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
     for index in 0..OVERSIZED_PAGE_ROWS {
         let mut record = template.clone();
         let byte = u8::try_from(index + 1).unwrap();
         record.run.run_id = AgentRunId::from_bytes([byte; 16]);
-        fixture.store.insert_agent_run(record.clone()).await.unwrap();
-        diesel::sql_query(RUN_WORKTREE_UPDATE)
-            .bind::<Text, _>(WorktreeId::from_bytes([byte; 16]).to_hex())
-            .bind::<Text, _>(format!("/{}{index}", "x".repeat(LONG_WORKTREE_PATH_BYTES)))
-            .bind::<Text, _>(format!("admin-{index}"))
-            .bind::<Text, _>(record.run.run_id.to_hex())
-            .execute(&mut connection)
-            .unwrap();
+        fixture.store.insert_agent_run(record).await.unwrap();
+    }
+    let runs = BusFixture::open(&fixture.root).unwrap();
+    let mut stored: std::collections::HashMap<String, StoredAgentRun> =
+        runs.runs().unwrap().into_iter().map(|run| (run.run_id.clone(), run)).collect();
+    for index in 0..OVERSIZED_PAGE_ROWS {
+        let byte = u8::try_from(index + 1).unwrap();
+        let mut run = stored.remove(&AgentRunId::from_bytes([byte; 16]).to_hex()).unwrap();
+        run.worktree_id = Some(WorktreeId::from_bytes([byte; 16]).to_hex());
+        run.worktree_path = Some(format!("/{}{index}", "x".repeat(LONG_WORKTREE_PATH_BYTES)));
+        run.worktree_admin_identity = Some(format!("admin-{index}"));
+        runs.put_run(&run).unwrap();
     }
     let raw = fixture
         .services
@@ -2017,9 +2017,18 @@ async fn artifact_after_first_detail_page_is_read_by_its_run_id() {
         .await
         .unwrap();
     let artifact_root = fixture.root.join("agent-artifacts");
-    let database = store::sql_database_path(&fixture.root);
-    let mut connection =
-        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
+    let artifacts = BusFixture::open(&fixture.root).unwrap();
+    let late_artifact = |id: &str| StoredAgentArtifact {
+        id: id.to_owned(),
+        run_id: run_id.to_hex(),
+        step_sequence: None,
+        kind: PAGED_ARTIFACT_KIND.to_owned(),
+        relative_path: id.to_owned(),
+        sha256_hex: source.sha256_hex.clone(),
+        size_bytes: i64::try_from(source.size_bytes).unwrap(),
+        created_at_ms: run.created_at_ms,
+        expires_at_ms: None,
+    };
     let mut inserted = 0;
     let mut candidate = 0;
     while inserted < ARTIFACT_PAGE_FILLER_COUNT {
@@ -2029,29 +2038,11 @@ async fn artifact_after_first_detail_page_is_read_by_its_run_id() {
             continue;
         }
         std::fs::copy(artifact_root.join(&source.id), artifact_root.join(&id)).unwrap();
-        diesel::sql_query(LATE_ARTIFACT_INSERT)
-            .bind::<Text, _>(&id)
-            .bind::<Text, _>(run_id.to_hex())
-            .bind::<Text, _>(PAGED_ARTIFACT_KIND)
-            .bind::<Text, _>(&id)
-            .bind::<Text, _>(&source.sha256_hex)
-            .bind::<BigInt, _>(i64::try_from(source.size_bytes).unwrap())
-            .bind::<BigInt, _>(run.created_at_ms)
-            .execute(&mut connection)
-            .unwrap();
+        artifacts.put_artifacts(&[late_artifact(&id)]).unwrap();
         inserted += 1;
     }
     std::fs::copy(artifact_root.join(&source.id), artifact_root.join(LATE_ARTIFACT_ID)).unwrap();
-    diesel::sql_query(LATE_ARTIFACT_INSERT)
-        .bind::<Text, _>(LATE_ARTIFACT_ID)
-        .bind::<Text, _>(run_id.to_hex())
-        .bind::<Text, _>(PAGED_ARTIFACT_KIND)
-        .bind::<Text, _>(LATE_ARTIFACT_ID)
-        .bind::<Text, _>(&source.sha256_hex)
-        .bind::<BigInt, _>(i64::try_from(source.size_bytes).unwrap())
-        .bind::<BigInt, _>(run.created_at_ms)
-        .execute(&mut connection)
-        .unwrap();
+    artifacts.put_artifacts(&[late_artifact(LATE_ARTIFACT_ID)]).unwrap();
     let first = history.detail(run_id, None, None, store::AGENT_RUN_PAGE_LIMIT).await.unwrap();
     assert_eq!(first.artifacts.len(), ARTIFACT_PAGE_FILLER_COUNT);
     assert!(first.next_artifact_id.is_some());
@@ -2163,12 +2154,6 @@ fn model_retention_set_and_show_use_the_cli_envelope_without_a_repository() {
     assert!(text.contains("sweep\tcompleted"));
 }
 
-#[derive(QueryableByName)]
-struct RetentionSampleCount {
-    #[diesel(sql_type = BigInt)]
-    count: i64,
-}
-
 #[test]
 fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
     let directory = tempfile::tempdir().unwrap();
@@ -2176,21 +2161,20 @@ fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
     let store = open_app_sql_store(&root).unwrap();
     crate::common::close_gui_owner(&store, &root);
     drop(store);
-    let database = store::sql_database_path(&root);
-    let mut connection =
-        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
-    diesel::sql_query(
-        "WITH RECURSIVE samples(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM samples WHERE id < ?) INSERT INTO model_pool_capacity_samples (observed_at_ms, eligible_slots, cooling_slots) SELECT id, 1, 0 FROM samples",
-    )
-    .bind::<BigInt, _>(i64::from(RETENTION_SAMPLE_COUNT))
-    .execute(&mut connection)
-    .unwrap();
-    let seeded: RetentionSampleCount =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
-            .get_result(&mut connection)
-            .unwrap();
-    assert_eq!(seeded.count, i64::from(RETENTION_SAMPLE_COUNT));
-    drop(connection);
+    let samples = BusFixture::open(&root).unwrap();
+    let seeded: Vec<StoredModelPoolCapacitySample> = (1..=i64::from(RETENTION_SAMPLE_COUNT))
+        .map(|observed_at_ms| StoredModelPoolCapacitySample {
+            observed_at_ms,
+            eligible_slots: 1,
+            cooling_slots: 0,
+        })
+        .collect();
+    samples.put_capacity_samples(&seeded).unwrap();
+    assert_eq!(
+        i64::try_from(samples.capacity_samples().unwrap().len()).unwrap(),
+        i64::from(RETENTION_SAMPLE_COUNT)
+    );
+    drop(samples);
 
     let settings = shared_types::agent_history::PoolHistoryRetentionSettings {
         capacity_sample_limit: RETAINED_SAMPLE_COUNT as u32,
@@ -2206,13 +2190,8 @@ fn model_retention_set_waits_until_more_than_one_tick_of_history_is_deleted() {
     let reply: serde_json::Value = serde_json::from_slice(&set.stdout).unwrap();
     assert_eq!(reply["result"]["sweep"]["status"], "completed");
 
-    let mut connection =
-        diesel::sqlite::SqliteConnection::establish(&database.to_string_lossy()).unwrap();
-    let retained: RetentionSampleCount =
-        diesel::sql_query("SELECT COUNT(*) AS count FROM model_pool_capacity_samples")
-            .get_result(&mut connection)
-            .unwrap();
-    assert_eq!(retained.count, RETAINED_SAMPLE_COUNT);
+    let retained = BusFixture::open(&root).unwrap().capacity_samples().unwrap();
+    assert_eq!(i64::try_from(retained.len()).unwrap(), RETAINED_SAMPLE_COUNT);
 }
 
 #[test]

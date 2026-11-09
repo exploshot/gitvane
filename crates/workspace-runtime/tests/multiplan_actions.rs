@@ -1,4 +1,3 @@
-use diesel::prelude::*;
 use shared_errors::Error;
 use shared_types::multiplan::*;
 use store::{
@@ -7,7 +6,7 @@ use store::{
 };
 use workspace_runtime::multiplan_actions::{create, list, mark_read, next, window_get, window_set};
 
-fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) {
+fn fixture() -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) {
     let directory = tempfile::tempdir().expect("directory");
     let store = open_app_sql_store(directory.path()).expect("store");
     let created = create(&store, "Release".to_owned(), 1).expect("create");
@@ -44,33 +43,12 @@ fn fixture(available: bool) -> (tempfile::TempDir, SqlStore, MultiplanSnapshot) 
     snapshot.multiplan.revision += 1;
     refresh_multiplan_content_hashes(&mut snapshot).expect("hashes");
     save_multiplan_at_revision(&store, snapshot.clone(), 1).expect("save");
-    if available {
-        let git_dir = directory.path().join("repository.git");
-        std::fs::create_dir(&git_dir).expect("git directory");
-        std::fs::create_dir(git_dir.join("objects")).expect("objects");
-        std::fs::create_dir(git_dir.join("refs")).expect("refs");
-        std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").expect("head");
-        std::fs::write(git_dir.join("config"), "[core]\n\tbare = true\n").expect("config");
-        let mut connection =
-            store::open_migrated(&store::sql_database_path(directory.path())).expect("connection");
-        diesel::insert_into(store::sql_schema::repository::table)
-            .values((
-                store::sql_schema::repository::id.eq("repository"),
-                store::sql_schema::repository::canonical_git_dir
-                    .eq(git_dir.to_str().expect("path")),
-                store::sql_schema::repository::display_name.eq("Fixture"),
-                store::sql_schema::repository::last_opened_at.eq(1_i64),
-                store::sql_schema::repository::pinned_rank.eq(None::<i32>),
-            ))
-            .execute(&mut connection)
-            .expect("repository");
-    }
     (directory, store, snapshot)
 }
 
 #[tokio::test]
 async fn multiplan_list_filters_repository_and_next_keeps_unavailable_rows() {
-    let (_directory, store, snapshot) = fixture(false);
+    let (_directory, store, snapshot) = fixture();
     let all = list(&store, None).await.expect("list");
     assert_eq!(all.len(), 1);
     assert_eq!(list(&store, Some("repository")).await.expect("scope").len(), all.len());
@@ -85,7 +63,7 @@ async fn multiplan_list_filters_repository_and_next_keeps_unavailable_rows() {
 
 #[tokio::test]
 async fn read_marks_require_exact_revision_and_hash_and_survive_missing_repository() {
-    let (_directory, store, snapshot) = fixture(false);
+    let (_directory, store, snapshot) = fixture();
     let id = &snapshot.multiplan.id;
     let hash = &snapshot.prs[0].content_hash;
     assert!(matches!(
@@ -109,7 +87,7 @@ async fn read_marks_require_exact_revision_and_hash_and_survive_missing_reposito
 
 #[tokio::test]
 async fn window_validation_and_revision_are_shared_by_clients() {
-    let (_directory, store, snapshot) = fixture(false);
+    let (_directory, store, snapshot) = fixture();
     let id = &snapshot.multiplan.id;
     let window = MultiplanBuildWindow {
         multiplan_id: id.clone(),

@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use diesel::SqliteConnection;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
@@ -13,21 +12,11 @@ use store::{
     StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
     StackProvenanceRecord, StackRecord, StoredDeployment, StoredForeignStackTool,
     StoredProviderKind, StoredStackOperationKind, StoredStackResolutionTier, StoredStackStepAction,
-    StoredStackStepState, WorktreePresence, WorktreeRecord, open_migrated, sql_database_path,
+    StoredStackStepState, WorktreePresence, WorktreeRecord,
 };
 use tempfile::TempDir;
 
 pub const REPOSITORY_ID_SEED: &str = "a1";
-pub const EMBEDDED_MIGRATION_COUNT: usize = 141;
-pub const RESERVED_MIGRATION_VERSIONS: [usize; 1] = [90];
-pub const LATEST_MIGRATION_VERSION: usize = 142;
-
-pub fn expected_migration_versions() -> Vec<String> {
-    (1..=LATEST_MIGRATION_VERSION)
-        .filter(|version| !RESERVED_MIGRATION_VERSIONS.contains(version))
-        .map(|version| format!("{version:014}"))
-        .collect()
-}
 pub const WORKTREE_ID_SEED: &str = "b2";
 pub const PROVIDER_ACCOUNT_ID_SEED: &str = "c3";
 pub const PROVIDER_REPOSITORY_ID_SEED: &str = "d4";
@@ -37,41 +26,14 @@ pub const DRAFT_COMMENT_ID_SEED: &str = "07";
 pub const SAVED_VIEW_ID_SEED: &str = "18";
 pub const PROVIDER_ACCOUNT_LOGIN: &str = "octocat";
 pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
-pub const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000036";
-pub const STACK_STEP_STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
-
 pub fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
-}
-
-pub fn migration_number(version: &str) -> usize {
-    version.parse().expect("numeric migration version")
 }
 
 const STACK_ENGINE_FILE: &str = "stack-engine.redb";
 
 pub fn open_stack_engine(directory: &Path) -> Engine {
     Engine::open(&directory.join(STACK_ENGINE_FILE), DEFAULT_COMMIT_LIMITS).expect("stack engine")
-}
-
-pub fn open_in(directory: &Path) -> SqliteConnection {
-    open_migrated(&sql_database_path(directory)).expect("migrated database")
-}
-
-pub fn open_with_stack_step_structural_resolution(directory: &Path) -> SqliteConnection {
-    let mut connection = open_in(directory);
-    revert_after(&mut connection, STACK_STEP_STRUCTURAL_RESOLUTION_VERSION);
-    let applied = applied_migration_versions(&mut connection);
-    assert!(!applied.is_empty());
-    assert_eq!(applied.last().map(String::as_str), Some(STACK_STEP_STRUCTURAL_RESOLUTION_VERSION));
-    connection
-}
-
-pub fn open_before_stack_binding_source_repository(directory: &Path) -> SqliteConnection {
-    let mut connection = open_with_stack_step_structural_resolution(directory);
-    let applied = applied_migration_versions(&mut connection);
-    assert!(!applied.iter().any(|version| version == STACK_BINDING_SOURCE_REPOSITORY_VERSION));
-    connection
 }
 
 pub fn seeded_id(seed: &str) -> RecordId {
@@ -209,58 +171,6 @@ pub async fn seed_chain(store: &SqlStore, head: &CommitOid) {
     store.upsert_pull_request(pull_request(head)).await.expect("pull request written");
 }
 
-pub const TABLE_OBJECT_TYPE: &str = "table";
-pub const CREATE_TABLE_PREFIX: &str = "CREATE TABLE ";
-pub const TABLE_NAME_TERMINATORS: [char; 2] = ['(', ';'];
-
-pub fn created_table_names(migration_sql: &str) -> Vec<String> {
-    migration_sql
-        .match_indices(CREATE_TABLE_PREFIX)
-        .filter_map(|(offset, _)| {
-            migration_sql[offset + CREATE_TABLE_PREFIX.len()..]
-                .split_whitespace()
-                .next()
-                .map(|token| token.trim_matches(&TABLE_NAME_TERMINATORS[..]).to_string())
-        })
-        .filter(|name| !name.is_empty())
-        .collect()
-}
-
-pub fn applied_migration_versions(connection: &mut SqliteConnection) -> Vec<String> {
-    use diesel_migrations::MigrationHarness;
-
-    let mut versions: Vec<String> = connection
-        .applied_migrations()
-        .expect("applied migrations")
-        .iter()
-        .map(|version| version.to_string())
-        .collect();
-    versions.sort_by_key(|version| version.parse::<u64>().expect("numeric migration version"));
-    versions
-}
-
-pub fn revert_after(connection: &mut SqliteConnection, version: &str) {
-    use diesel_migrations::MigrationHarness;
-
-    let applied = applied_migration_versions(connection);
-    assert!(
-        applied.iter().any(|candidate| candidate == version),
-        "migration {version} is not applied, so reverting after it proves nothing"
-    );
-
-    for _ in 0..applied.len() {
-        let latest = applied_migration_versions(connection)
-            .into_iter()
-            .max()
-            .expect("at least one applied migration");
-        if latest == version {
-            return;
-        }
-        connection.revert_last_migration(store::MIGRATIONS).expect("harness revert migration");
-    }
-    panic!("migration {version} never became the latest applied migration");
-}
-
 pub const STACK_OPERATION_ID_SEED: &str = "29";
 pub const STACK_REPOSITORY_IDENTITY: &str = "/workspace/ngg";
 pub const STACK_OTHER_REPOSITORY_IDENTITY: &str = "/workspace/other";
@@ -380,27 +290,4 @@ pub fn stack_operation(
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }
-}
-
-pub mod catalog {
-    diesel::table! {
-        sqlite_master (name) {
-            #[sql_name = "type"]
-            object_type -> Text,
-            name -> Text,
-        }
-    }
-}
-
-pub fn user_table_names(connection: &mut SqliteConnection) -> Vec<String> {
-    use diesel::prelude::*;
-
-    catalog::sqlite_master::table
-        .filter(catalog::sqlite_master::object_type.eq(TABLE_OBJECT_TYPE))
-        .filter(catalog::sqlite_master::name.not_like(store::SQLITE_INTERNAL_TABLE_PATTERN))
-        .filter(catalog::sqlite_master::name.ne(store::DIESEL_MIGRATION_TABLE))
-        .order(catalog::sqlite_master::name.asc())
-        .select(catalog::sqlite_master::name)
-        .load::<String>(connection)
-        .expect("catalog listing")
 }

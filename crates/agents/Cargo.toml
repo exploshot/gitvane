@@ -42,6 +42,7 @@ git2 = { workspace = true }
 gitvane-core = { workspace = true }
 providers = { workspace = true }
 reqwest = { workspace = true }
+store = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["time", "macros", "test-util"] }
 tempfile = { workspace = true }
 

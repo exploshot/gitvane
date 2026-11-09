@@ -173,7 +173,7 @@ mod tests {
         }
 
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("state.sqlite3");
+        let path = root.path().join("state.engine");
         std::fs::write(&path, SOURCE_BYTES).unwrap();
         set_mode(&path, SUBSTITUTE_MODE);
         let file = std::fs::OpenOptions::new().read(true).write(true).open(&path).unwrap();
@@ -194,7 +194,7 @@ mod tests {
         use rustix::fs::{Mode, OFlags, open};
 
         let root = tempfile::tempdir().unwrap();
-        let original = root.path().join("state.sqlite3");
+        let original = root.path().join("state.engine");
         let displaced = root.path().join("displaced.sqlite3");
         let target = root.path().join("target.sqlite3");
         std::fs::write(&original, SOURCE_BYTES).unwrap();
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn a_replaced_sqlite_path_does_not_restrict_a_symlink_target() {
         let root = tempfile::tempdir().unwrap();
-        let original = root.path().join("state.sqlite3");
+        let original = root.path().join("state.engine");
         let displaced = root.path().join("displaced.sqlite3");
         let target = root.path().join("target.sqlite3");
         std::fs::write(&original, SOURCE_BYTES).unwrap();

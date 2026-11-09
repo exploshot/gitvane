@@ -46,9 +46,9 @@ mod worker;
 
 #[cfg(feature = "test-support")]
 pub use bus::fixture::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant,
+    StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor,
+    StoredBusThread, StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
     StoredPoolHistoryRetention,
 };
 pub use bus::{

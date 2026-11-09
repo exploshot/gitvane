@@ -375,9 +375,9 @@ pub use sql::{
 };
 #[cfg(feature = "test-support")]
 pub use sql::{
-    BusFixture, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant, StoredBusMailboxRow,
-    StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor, StoredBusThread,
-    StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
+    BusFixture, StoredAgentArtifact, StoredAgentRun, StoredBusDeliveryRow, StoredBusGrant,
+    StoredBusMailboxRow, StoredBusMessage, StoredBusPrincipal, StoredBusRetentionCursor,
+    StoredBusThread, StoredMicroVmSession, StoredModelPoolBinding, StoredModelPoolCapacitySample,
     StoredPoolHistoryRetention,
 };
 pub use sql::{

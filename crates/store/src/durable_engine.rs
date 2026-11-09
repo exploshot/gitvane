@@ -115,7 +115,7 @@ impl DurableEngine {
             return Ok(false);
         };
         let mut writes = WriteSet::new();
-        writes.delete_if(keyspace, key, record.version);
+        writes.delete_if(keyspace, key, record.version)?;
         engine.submit(writes)?.wait()?;
         Ok(true)
     }

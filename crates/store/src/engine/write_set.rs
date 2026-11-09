@@ -70,8 +70,12 @@ impl WriteSet {
         self.stage(keyspace, key, Some(expected), Mutation::Delete)
     }
 
-    pub fn delete_prefix<V>(&mut self, keyspace: &Keyspace<V>, prefix: &RecordKey) {
-        self.stage(keyspace, prefix, None, Mutation::DeletePrefix);
+    pub fn delete_prefix<V>(
+        &mut self,
+        keyspace: &Keyspace<V>,
+        prefix: &RecordKey,
+    ) -> Result<(), Error> {
+        self.stage(keyspace, prefix, None, Mutation::DeletePrefix)
     }
 
     pub fn is_empty(&self) -> bool {

@@ -65,10 +65,12 @@ fn open_rebuildable_at(path: &Path, format: u32, steps: &[MigrationStep]) -> Res
 }
 
 fn backup_files(directory: &tempfile::TempDir) -> usize {
+    let backup_extension = backup_path(&engine_file(directory)).extension().map(ToOwned::to_owned);
+    assert!(backup_extension.is_some());
     std::fs::read_dir(directory.path())
         .expect("read directory")
         .filter(|entry| {
-            entry.as_ref().expect("entry").path().extension().is_some_and(|ext| ext == "bak")
+            entry.as_ref().expect("entry").path().extension() == backup_extension.as_deref()
         })
         .count()
 }
@@ -119,6 +121,9 @@ fn migrating_a_rebuildable_engine_writes_no_backup() {
         .close()
         .expect("close");
     assert_eq!(backup_files(&directory), 0);
+    let raw = Database::builder().open(&path).expect("raw open");
+    let table = raw.begin_read().expect("read").open_table(RAW_RECORDS).expect("table");
+    assert!(table.get(MARKER_KEY).expect("get").is_some());
 }
 
 #[test]

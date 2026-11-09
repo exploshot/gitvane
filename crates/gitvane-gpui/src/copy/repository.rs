@@ -23,6 +23,7 @@ pub const HISTORY_LOADING: &str = "Loading commits…";
 pub const HISTORY_EMPTY: &str = "No commits yet";
 pub const HISTORY_COMPLETE: &str = "All commits loaded";
 pub const HISTORY_LIMITED: &str = "Commit limit reached; older history is not shown";
+pub const HISTORY_FAILED: &str = "History could not be loaded";
 pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
 pub fn ref_overflow(count: usize) -> String {

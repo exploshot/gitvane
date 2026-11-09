@@ -34,6 +34,7 @@ pub enum GraphStatus {
     Empty,
     Complete,
     Limited,
+    Failed,
 }
 
 impl GraphStatus {
@@ -43,6 +44,7 @@ impl GraphStatus {
             Self::Empty => copy::HISTORY_EMPTY,
             Self::Complete => copy::HISTORY_COMPLETE,
             Self::Limited => copy::HISTORY_LIMITED,
+            Self::Failed => copy::HISTORY_FAILED,
         }
     }
 }
@@ -208,7 +210,9 @@ impl GraphModel {
     }
 
     pub fn status(&self) -> GraphStatus {
-        if self.loading || self.fresh && self.is_empty() {
+        if self.failed {
+            GraphStatus::Failed
+        } else if self.loading || self.fresh && self.is_empty() {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty

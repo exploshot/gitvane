@@ -1,6 +1,6 @@
 use diesel::deserialize::QueryableByName;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Text};
+use diesel::sql_types::BigInt;
 use store::{
     DURABLE_RECORD_LIST_LIMIT, RECORD_ID_LENGTH, RecordId, STACK_INCOMPLETE_OPERATION_LIST_LIMIT,
     StackGroup, StackOperationStateRecord, list_durable_record_keys_for_test,

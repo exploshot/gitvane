@@ -7,6 +7,7 @@ use shared_types::STACK_SCHEMA_VERSION;
 use shared_types::review_draft_ipc::{
     AnchorStateDto, DraftCommentDto, ReviewDraftVerdictDto, SaveReviewDraftRequest,
 };
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use store::{
     CommitOid, StackEdgeRecord, StackNodeRecord, StackProvenanceRecord,

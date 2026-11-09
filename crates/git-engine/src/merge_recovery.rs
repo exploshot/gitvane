@@ -271,16 +271,10 @@ fn refuse_unrelated_staged(
 ) -> Result<(), Error> {
     let head = Oid::from_str(&session.head_oid).map_err(git_error)?;
     let source = Oid::from_str(&session.merge_head_oid).map_err(git_error)?;
-    let bases = repo.merge_bases(head, source).map_err(git_error)?;
-    if bases.len() != 1 {
-        return Err(refusal(MergeRecoveryRejection::UnsupportedState));
-    }
-    let base = bases[0];
-    let head_tree = repo.find_commit(head).map_err(git_error)?.tree().map_err(git_error)?;
-    let source_tree = repo.find_commit(source).map_err(git_error)?.tree().map_err(git_error)?;
-    let base_tree = repo.find_commit(base).map_err(git_error)?.tree().map_err(git_error)?;
-    let merge_index =
-        repo.merge_trees(&base_tree, &head_tree, &source_tree, None).map_err(git_error)?;
+    let head_commit = repo.find_commit(head).map_err(git_error)?;
+    let source_commit = repo.find_commit(source).map_err(git_error)?;
+    let head_tree = head_commit.tree().map_err(git_error)?;
+    let merge_index = repo.merge_commits(&head_commit, &source_commit, None).map_err(git_error)?;
     let mut touched = diff_paths(
         &repo.diff_tree_to_index(Some(&head_tree), Some(&merge_index), None).map_err(git_error)?,
     )?;

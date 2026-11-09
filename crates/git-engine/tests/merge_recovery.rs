@@ -13,6 +13,8 @@ const CONFLICT: &str = "conflict.txt";
 const KEEP: &str = "keep.txt";
 const HEAD_ONLY: &str = "head-only.txt";
 const LITERAL_PATH: &str = "literal [*]?.txt";
+const LANE_SIDE: &str = "lane-side.txt";
+const SOURCE_SIDE: &str = "source-side.txt";
 const UNTRACKED: &str = "notes.txt";
 const SOURCE: &str = "refs/heads/source";
 const LANE: &str = "refs/heads/lane";
@@ -112,11 +114,67 @@ fn fixture_with_preexisting_changes(dirty: bool) -> Fixture {
         std::fs::write(path.join(KEEP), USER_EDIT).unwrap();
         std::fs::write(path.join(UNTRACKED), USER_EDIT).unwrap();
     }
+    start_lane_merge(directory, path, repo, ours, theirs)
+}
+
+fn start_lane_merge(
+    directory: tempfile::TempDir,
+    path: PathBuf,
+    repo: Repository,
+    ours: Oid,
+    theirs: Oid,
+) -> Fixture {
     let outcome =
         git_engine::start_merge(path.to_str().unwrap(), SOURCE, false, None, ENVIRONMENT, POLICY)
             .unwrap();
     assert!(matches!(outcome.status, MergeStatus::Conflicted));
     Fixture { _directory: directory, path, repo, ours, theirs }
+}
+
+fn commit_merge(repo: &Repository, path: &str, parents: [Oid; 2]) -> Oid {
+    std::fs::write(repo.workdir().unwrap().join(path), path).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Recovery Fixture", "recovery@example.invalid").unwrap();
+    let first = repo.find_commit(parents[0]).unwrap();
+    let second = repo.find_commit(parents[1]).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, "criss-cross", &tree, &[&first, &second])
+        .unwrap()
+}
+
+fn criss_cross_fixture() -> Fixture {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("main");
+    let repo = Repository::init(&root).unwrap();
+    repo.config().unwrap().set_str("user.name", "Recovery Fixture").unwrap();
+    repo.config().unwrap().set_str("user.email", "recovery@example.invalid").unwrap();
+    let base = commit_file(&repo, CONFLICT, "base\n");
+    let initial_ref = repo.head().unwrap().name().unwrap().to_owned();
+    repo.branch("source", &repo.find_commit(base).unwrap(), false).unwrap();
+    let lane_side = commit_file(&repo, LANE_SIDE, LANE_SIDE);
+    repo.set_head(SOURCE).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let source_side = commit_file(&repo, SOURCE_SIDE, SOURCE_SIDE);
+    repo.set_head(&initial_ref).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_merge(&repo, SOURCE_SIDE, [lane_side, source_side]);
+    let ours = commit_file(&repo, CONFLICT, ORIGINAL);
+    repo.set_head(SOURCE).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    commit_merge(&repo, LANE_SIDE, [source_side, lane_side]);
+    let theirs = commit_file(&repo, CONFLICT, "theirs\n");
+    repo.set_head(&initial_ref).unwrap();
+    repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    assert_eq!(repo.merge_bases(ours, theirs).unwrap().len(), 2);
+    let lane = repo.branch("lane", &repo.find_commit(ours).unwrap(), false).unwrap();
+    let path = directory.path().join("lane");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(lane.get()));
+    repo.worktree("lane", &path, Some(&options)).unwrap();
+    let repo = Repository::open(&path).unwrap();
+    start_lane_merge(directory, path, repo, ours, theirs)
 }
 
 #[test]
@@ -699,4 +757,35 @@ fn lane_merge_discard_ends_an_unreconcilable_merge_and_keeps_a_restoring_backup(
         .unwrap();
     assert!(status.success());
     assert_eq!(std::fs::read_to_string(fixture.path.join(KEEP)).unwrap(), NOT_UPTODATE_EDIT);
+}
+
+#[test]
+fn criss_cross_lane_merge_resumes_after_resolution() {
+    let fixture = criss_cross_fixture();
+    let session = fixture.token();
+    fixture.resolve();
+    let outcome = git_engine::resume_merge(
+        fixture.path(),
+        &session,
+        &[CONFLICT.to_owned()],
+        None,
+        ENVIRONMENT,
+        POLICY,
+    )
+    .unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Completed));
+    let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.parent_id(0).unwrap(), fixture.ours);
+    assert_eq!(commit.parent_id(1).unwrap(), fixture.theirs);
+}
+
+#[test]
+fn criss_cross_lane_merge_aborts() {
+    let fixture = criss_cross_fixture();
+    let session = fixture.token();
+    let outcome = git_engine::abort_merge_recovery(fixture.path(), &session, ENVIRONMENT).unwrap();
+    assert!(matches!(outcome.status, MergeStatus::Aborted));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.ours));
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
 }

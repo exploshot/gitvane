@@ -5,20 +5,46 @@ use store::sql_schema::{
     agent_egress_denial_overflow, agent_egress_denials, agent_run_process_identity,
     agent_run_provenance, agent_run_steps, agent_run_unread_output, agent_run_usage,
     agent_run_user_layers, agent_runs, agent_tool_calls, dependency_analysis_provenance,
-    draft_comment, durable_account_registry, durable_import_completion, durable_provider_profiles,
+    durable_account_registry, durable_import_completion, durable_provider_profiles,
     microvm_residue, microvm_sessions, model_account_pool_state, model_pool_bindings,
     model_pool_capacity_samples, pool_history_retention_settings, provider_account,
     provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
     pull_request_cache_revision, pull_request_inbox_entry, pull_request_inbox_state,
-    pull_request_review_comparison, pull_request_review_publication_state, pull_request_reviewer,
-    pull_request_sync_state, repository, repository_command_options, repository_provider_link,
-    repository_settings, review_analysis, review_analysis_chunk,
-    review_analysis_configured_teammate, review_analysis_file_index,
-    review_analysis_node_expansion, review_analysis_sections, review_analysis_settings,
-    review_draft, saved_pr_view, saved_pr_view_preset_seed, worktree,
+    pull_request_reviewer, pull_request_sync_state, repository, repository_command_options,
+    repository_provider_link, repository_settings, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};
+
+pub(crate) const RETIRED_SQL_TABLE_NAMES: [&str; 13] = [
+    "draft_comment",
+    "pull_request_review_comparison",
+    "pull_request_review_publication_state",
+    "review_analysis",
+    "review_analysis_chunk",
+    "review_analysis_configured_teammate",
+    "review_analysis_file_index",
+    "review_analysis_node_expansion",
+    "review_analysis_sections",
+    "review_analysis_settings",
+    "review_draft",
+    "saved_pr_view",
+    "saved_pr_view_preset_seed",
+];
+
+pub(crate) fn retained_table_names(catalogued: Vec<String>) -> Vec<String> {
+    let total = catalogued.len();
+    let retained: Vec<String> = catalogued
+        .into_iter()
+        .filter(|name| !RETIRED_SQL_TABLE_NAMES.contains(&name.as_str()))
+        .collect();
+    assert_eq!(
+        total - retained.len(),
+        RETIRED_SQL_TABLE_NAMES.len(),
+        "every retired table must remain on disk and be filtered out exactly once"
+    );
+    retained
+}
 
 const ZERO_ROWS: i64 = 0;
 const USAGE_RUN_ID: &str = "schema-usage-run";
@@ -28,7 +54,7 @@ const EXPECTED_USAGE_INPUT_TOKENS: i64 = 13;
 fn artifact_table_is_in_the_complete_sql_catalog() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let catalogued = user_table_names(&mut connection);
+    let catalogued = retained_table_names(user_table_names(&mut connection));
     assert!(!catalogued.is_empty());
     assert!(catalogued.iter().any(|name| name == "agent_artifacts"));
     assert!(SQL_TABLE_NAMES.contains(&"agent_artifacts"));
@@ -423,51 +449,6 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(pull_requests.is_empty());
     covered += 1;
 
-    let review_comparisons = pull_request_review_comparison::table
-        .select((
-            pull_request_review_comparison::pull_request_id,
-            pull_request_review_comparison::provider_account_id,
-            pull_request_review_comparison::provider_repository_id,
-            pull_request_review_comparison::target_provider_repository_id,
-            pull_request_review_comparison::target_ref,
-            pull_request_review_comparison::target_tip_oid,
-            pull_request_review_comparison::head_oid,
-            pull_request_review_comparison::effective_base_oid,
-            pull_request_review_comparison::reconciliation_digest,
-            pull_request_review_comparison::candidate_metadata,
-            pull_request_review_comparison::captured_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            i64,
-        )>(&mut connection)
-        .expect("pull request review comparison projection");
-    assert!(review_comparisons.is_empty());
-    covered += 1;
-
-    let publication_states = pull_request_review_publication_state::table
-        .select((
-            pull_request_review_publication_state::pull_request_id,
-            pull_request_review_publication_state::lifetime_epoch,
-            pull_request_review_publication_state::publication_generation,
-            pull_request_review_publication_state::projection_generation,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, i64, i64, i64)>(&mut connection)
-        .expect("pull request review publication state projection");
-    assert!(publication_states.is_empty());
-    covered += 1;
-
     let sync_states =
         pull_request_sync_state::table
             .select((
@@ -495,195 +476,6 @@ fn every_declared_column_survives_the_applied_migrations() {
             )>(&mut connection)
             .expect("pull request sync state projection");
     assert!(sync_states.is_empty());
-    covered += 1;
-
-    let review_drafts = review_draft::table
-        .select((
-            review_draft::id,
-            review_draft::pull_request_id,
-            review_draft::local_repository_id,
-            review_draft::worktree_id,
-            review_draft::base_oid,
-            review_draft::head_oid,
-            review_draft::state,
-            review_draft::verdict,
-            review_draft::body,
-            review_draft::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(
-            String,
-            String,
-            String,
-            Option<String>,
-            String,
-            String,
-            String,
-            String,
-            String,
-            i64,
-        )>(&mut connection)
-        .expect("review draft projection");
-    assert!(review_drafts.is_empty());
-    covered += 1;
-
-    let review_analyses = review_analysis::table
-        .select((
-            review_analysis::id,
-            review_analysis::provider_account_id,
-            review_analysis::provider_repository_id,
-            review_analysis::pull_request_id,
-            review_analysis::effective_base_oid,
-            review_analysis::head_oid,
-            review_analysis::schema_version,
-            review_analysis::is_valid,
-            review_analysis::payload,
-            review_analysis::payload_bytes,
-            review_analysis::reconciliation_digest,
-            review_analysis::candidate_metadata,
-            review_analysis::saved_at,
-            review_analysis::invalidated_at,
-            review_analysis::order_rule_digest,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            String,
-            bool,
-            Vec<u8>,
-            i32,
-            String,
-            String,
-            i64,
-            Option<i64>,
-            String,
-        )>(&mut connection)
-        .expect("review analysis projection");
-    assert!(review_analyses.is_empty());
-    covered += 1;
-
-    let analysis_chunks = review_analysis_chunk::table
-        .select((
-            review_analysis_chunk::review_analysis_id,
-            review_analysis_chunk::ordinal,
-            review_analysis_chunk::stack_id,
-            review_analysis_chunk::payload,
-            review_analysis_chunk::payload_bytes,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, i32, String, Vec<u8>, i32)>(&mut connection)
-        .expect("review analysis chunk projection");
-    assert!(analysis_chunks.is_empty());
-    covered += 1;
-
-    let analysis_file_index = review_analysis_file_index::table
-        .select((
-            review_analysis_file_index::review_analysis_id,
-            review_analysis_file_index::file_id,
-            review_analysis_file_index::ordinal,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, i32)>(&mut connection)
-        .expect("review analysis file index projection");
-    assert!(analysis_file_index.is_empty());
-    covered += 1;
-
-    let analysis_sections = review_analysis_sections::table
-        .select((
-            review_analysis_sections::review_analysis_id,
-            review_analysis_sections::section_node_id,
-            review_analysis_sections::file_id,
-            review_analysis_sections::ordinal,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, i32)>(&mut connection)
-        .expect("review analysis sections projection");
-    assert!(analysis_sections.is_empty());
-    covered += 1;
-
-    let configured_teammates = review_analysis_configured_teammate::table
-        .select((
-            review_analysis_configured_teammate::provider_account_id,
-            review_analysis_configured_teammate::login,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String)>(&mut connection)
-        .expect("review analysis configured teammate projection");
-    assert!(configured_teammates.is_empty());
-    covered += 1;
-
-    let node_expansions = review_analysis_node_expansion::table
-        .select((
-            review_analysis_node_expansion::id,
-            review_analysis_node_expansion::review_analysis_id,
-            review_analysis_node_expansion::node_kind,
-            review_analysis_node_expansion::file_id,
-            review_analysis_node_expansion::section_id,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(i64, String, String, String, Option<String>)>(&mut connection)
-        .expect("review analysis node expansion projection");
-    assert!(node_expansions.is_empty());
-    covered += 1;
-
-    let review_settings = review_analysis_settings::table
-        .select((review_analysis_settings::provider_account_id, review_analysis_settings::density))
-        .limit(ZERO_ROWS)
-        .load::<(String, String)>(&mut connection)
-        .expect("review analysis settings projection");
-    assert!(review_settings.is_empty());
-    covered += 1;
-
-    let draft_comments = draft_comment::table
-        .select((
-            draft_comment::id,
-            draft_comment::review_draft_id,
-            draft_comment::path,
-            draft_comment::side,
-            draft_comment::line_start,
-            draft_comment::line_end,
-            draft_comment::context_hash,
-            draft_comment::body,
-            draft_comment::anchor_head_oid,
-            draft_comment::anchor_state,
-            draft_comment::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, i32, i32, String, String, String, String, i64)>(
-            &mut connection,
-        )
-        .expect("draft comment projection");
-    assert!(draft_comments.is_empty());
-    covered += 1;
-
-    let saved_views = saved_pr_view::table
-        .select((
-            saved_pr_view::id,
-            saved_pr_view::name,
-            saved_pr_view::validated_filter_json,
-            saved_pr_view::sort_order,
-            saved_pr_view::updated_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, String, String, i32, i64)>(&mut connection)
-        .expect("saved pr view projection");
-    assert!(saved_views.is_empty());
-    covered += 1;
-
-    let preset_seeds = saved_pr_view_preset_seed::table
-        .select((
-            saved_pr_view_preset_seed::provider_account_id,
-            saved_pr_view_preset_seed::seeded_at,
-        ))
-        .limit(ZERO_ROWS)
-        .load::<(String, i64)>(&mut connection)
-        .expect("saved pr view preset seed projection");
-    assert!(preset_seeds.is_empty());
     covered += 1;
 
     let repository_provider_links = repository_provider_link::table
@@ -928,7 +720,7 @@ fn every_declared_column_survives_the_applied_migrations() {
         .expect("egress overflow projection");
     covered += 1;
 
-    let catalogued = user_table_names(&mut connection);
+    let catalogued = retained_table_names(user_table_names(&mut connection));
     assert!(!catalogued.is_empty());
     assert!(covered > 0);
     assert_eq!(covered, catalogued.len());
@@ -940,7 +732,7 @@ fn the_catalog_holds_exactly_the_named_tables() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
 
-    let mut catalogued = user_table_names(&mut connection);
+    let mut catalogued = retained_table_names(user_table_names(&mut connection));
     catalogued.sort();
     assert!(!catalogued.is_empty());
 

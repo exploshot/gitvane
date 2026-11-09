@@ -124,44 +124,6 @@ mod sql_microvm;
 mod sql_migration_dependency_insights;
 #[path = "../sql_migration_lock.rs"]
 mod sql_migration_lock;
-#[path = "../sql_migration_login_case.rs"]
-mod sql_migration_login_case;
-#[path = "../sql_migration_page_cap.rs"]
-mod sql_migration_page_cap;
-#[path = "../sql_migration_provider_account_git_host.rs"]
-mod sql_migration_provider_account_git_host;
-#[path = "../sql_migration_provider_account_host_normalization.rs"]
-mod sql_migration_provider_account_host_normalization;
-#[path = "../sql_migration_provider_account_login.rs"]
-mod sql_migration_provider_account_login;
-#[path = "../sql_migration_provider_account_origin.rs"]
-mod sql_migration_provider_account_origin;
-#[path = "../sql_migration_provider_account_team.rs"]
-mod sql_migration_provider_account_team;
-#[path = "../sql_migration_provider_repository_full_path.rs"]
-mod sql_migration_provider_repository_full_path;
-#[path = "../sql_migration_provider_repository_full_path_case.rs"]
-mod sql_migration_provider_repository_full_path_case;
-#[path = "../sql_migration_pull_request_cache_revision.rs"]
-mod sql_migration_pull_request_cache_revision;
-#[path = "../sql_migration_pull_request_inbox.rs"]
-mod sql_migration_pull_request_inbox;
-#[path = "../sql_migration_pull_request_reviewer.rs"]
-mod sql_migration_pull_request_reviewer;
-#[path = "../sql_migration_pull_request_sync_failure_cause.rs"]
-mod sql_migration_pull_request_sync_failure_cause;
-#[path = "../sql_migration_repository_provider_link.rs"]
-mod sql_migration_repository_provider_link;
-#[path = "../sql_migration_review_analysis.rs"]
-mod sql_migration_review_analysis;
-#[path = "../sql_migration_review_analysis_chunks.rs"]
-mod sql_migration_review_analysis_chunks;
-#[path = "../sql_migration_review_analysis_v2.rs"]
-mod sql_migration_review_analysis_v2;
-#[path = "../sql_migration_review_mark_content_anchor.rs"]
-mod sql_migration_review_mark_content_anchor;
-#[path = "../sql_migration_review_marks.rs"]
-mod sql_migration_review_marks;
 #[path = "../sql_migrations.rs"]
 mod sql_migrations;
 #[path = "../sql_model_account_registry.rs"]

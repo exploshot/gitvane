@@ -1,4 +1,3 @@
-use diesel_migrations::MigrationHarness;
 use shared_types::preview::{
     GuestLiveness, PREVIEW_SCHEMA_VERSION, PreviewCapabilities, PreviewCommand, PreviewFailure,
     PreviewIdentity, PreviewLocalAuthorization, PreviewPhase, PreviewProposal,
@@ -9,8 +8,8 @@ use shared_types::repository_configuration::{ConfigurationScope, ResolutionConte
 use store::open_app_sql_store;
 
 use crate::sql_support::{
-    PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, open_in, pull_request, revert_after,
-    scratch, seed_chain, seeded_oid,
+    PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, open_store, pull_request, scratch,
+    seed_chain, seeded_oid,
 };
 
 const REVISION: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -18,7 +17,6 @@ const AFTER_REVISION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const IMAGE: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECRET_VALUE: &str = "not-a-persisted-secret";
 const REPLACEMENT_SECRET_REF: &str = "keychain:replacement";
-const PREVIEW_MAPPING_MIGRATION: &str = "00000000000114";
 const PREVIEW_PROVIDER_REPOSITORY: &str = "preview-provider";
 const PREVIEW_PULL_REQUEST: &str = "preview-pull-request";
 const PREVIEW_ENDPOINT: &str = "http://127.0.0.1:32001";
@@ -398,19 +396,6 @@ fn approval_compares_the_reviewed_digest_inside_the_settings_transaction() {
 }
 
 #[test]
-fn preview_mapping_migration_rolls_back_and_reapplies() {
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-    revert_after(&mut connection, PREVIEW_MAPPING_MIGRATION);
-    let reverted =
-        connection.revert_last_migration(store::MIGRATIONS).expect("revert mapping migration");
-    assert_eq!(reverted.to_string(), PREVIEW_MAPPING_MIGRATION);
-    let applied =
-        connection.run_next_migration(store::MIGRATIONS).expect("apply mapping migration");
-    assert_eq!(applied.to_string(), PREVIEW_MAPPING_MIGRATION);
-}
-
-#[test]
 fn preview_recovery_does_not_stop_session_with_vm_residue() {
     let directory = scratch();
     let store = open_app_sql_store(directory.path()).expect("store");
@@ -604,13 +589,11 @@ async fn preview_recovery_preserves_unowned_failure_and_allows_restart_without_r
     assert_eq!(restarted.failure, None);
 }
 
-#[test]
-fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() {
+#[tokio::test]
+async fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("aa"));
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
     let identity = identity(
         "directory:1:2",
         &PROVIDER_REPOSITORY_ID_SEED
@@ -695,15 +678,13 @@ fn clean_failed_preview_restarts_for_same_owner_only_after_residue_is_cleared() 
     assert_eq!(clean.generation, restarted.generation + 1);
 }
 
-#[test]
-fn concurrent_preview_admissions_reserve_the_only_host_slot() {
+#[tokio::test]
+async fn concurrent_preview_admissions_reserve_the_only_host_slot() {
     use std::sync::{Arc, Barrier};
 
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("aa"));
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
     let provider = PROVIDER_REPOSITORY_ID_SEED
         .repeat(store::RECORD_ID_LENGTH / PROVIDER_REPOSITORY_ID_SEED.len());
     let pull_request =
@@ -1246,13 +1227,11 @@ fn restarted_session_is_stopped_and_stale_generation_cannot_advance() {
     assert!(stopped.cleanup_error);
 }
 
-#[test]
-fn revised_pull_request_head_refuses_old_preview_revision() {
+#[tokio::test]
+async fn revised_pull_request_head_refuses_old_preview_revision() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("aa"));
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
     let identity = identity(
         "directory:1:2",
         &PROVIDER_REPOSITORY_ID_SEED
@@ -1268,24 +1247,21 @@ fn revised_pull_request_head_refuses_old_preview_revision() {
             .expect("head check")
             .is_some()
     );
-    let mut connection = open_in(directory.path());
     let mut advanced = pull_request(&seeded_oid("bb"));
     advanced.fetched_at += 1;
-    store::upsert_pull_request(&mut connection, &advanced).expect("new head");
+    store.upsert_pull_request(advanced).await.expect("new head");
     assert!(store.begin_preview_session_for_pull_request(identity).expect("stale check").is_none());
 }
 
-#[test]
-fn current_base_opens_independently_and_removed_base_is_refused() {
+#[tokio::test]
+async fn current_base_opens_independently_and_removed_base_is_refused() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("aa"));
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
     let mut pull = pull_request(&seeded_oid("aa"));
     pull.base_oid = Some(seeded_oid("bb"));
     pull.fetched_at += 1;
-    store::upsert_pull_request(&mut connection, &pull).expect("base revision");
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
+    store.upsert_pull_request(pull.clone()).await.expect("base revision");
     let mut base = identity(
         "directory:1:2",
         &PROVIDER_REPOSITORY_ID_SEED
@@ -1307,21 +1283,17 @@ fn current_base_opens_independently_and_removed_base_is_refused() {
     let head_session = store.begin_preview_session_for_pull_request(head).expect("head");
     assert!(base_session.is_some());
     assert!(head_session.is_some());
-    let mut connection = open_in(directory.path());
     pull.base_oid = None;
     pull.fetched_at += 1;
-    store::upsert_pull_request(&mut connection, &pull).expect("removed base");
-    drop(connection);
+    store.upsert_pull_request(pull).await.expect("removed base");
     assert!(store.begin_preview_session_for_pull_request(base).expect("stale base").is_none());
 }
 
-#[test]
-fn stale_revision_cannot_advance_to_starting() {
+#[tokio::test]
+async fn stale_revision_cannot_advance_to_starting() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("aa"));
-    drop(connection);
-    let store = open_app_sql_store(directory.path()).expect("store");
+    let store = open_store(directory.path());
+    seed_chain(&store, &seeded_oid("aa")).await;
     let identity = identity(
         "directory:1:2",
         &PROVIDER_REPOSITORY_ID_SEED
@@ -1335,10 +1307,9 @@ fn stale_revision_cannot_advance_to_starting() {
         .begin_preview_session_for_pull_request(identity.clone())
         .expect("begin")
         .expect("current revision");
-    let mut connection = open_in(directory.path());
     let mut advanced = pull_request(&seeded_oid("bb"));
     advanced.fetched_at += 1;
-    store::upsert_pull_request(&mut connection, &advanced).expect("new head");
+    store.upsert_pull_request(advanced).await.expect("new head");
     assert!(
         store
             .advance_preview_session(

@@ -7,7 +7,7 @@ use store::{MIGRATIONS, SQL_TABLE_NAMES, open_migrated, sql_database_path};
 
 use crate::sql_support::{
     EMBEDDED_MIGRATION_COUNT, LATEST_MIGRATION_VERSION, RESERVED_MIGRATION_VERSIONS,
-    applied_migration_versions, catalog, migration_number, open_in, scratch, user_table_names,
+    applied_migration_versions, migration_number, open_in, scratch, user_table_names,
 };
 
 const MIGRATIONS_DIRECTORY: &str = "migrations";
@@ -17,8 +17,6 @@ const VERSION_SEPARATOR: char = '_';
 const MINIMUM_MIGRATIONS: usize = 1;
 const FUTURE_MIGRATION_VERSION: &str = "99999999999999";
 const CONFLICT_AGENT_DRAFT_MIGRATION_VERSION: &str = "00000000000086";
-const INDEX_OBJECT_TYPE: &str = "index";
-const REVIEW_ANALYSIS_ORDINAL_INDEX: &str = "review_analysis_file_index_ordinal";
 const SAVED_VIEW_FILTER_INDEXES: [&str; 3] =
     ["pull_request_author", "saved_pr_view_provider_account_id", "saved_pr_view_unscoped_name"];
 
@@ -145,31 +143,6 @@ fn opening_a_migrated_database_twice_changes_nothing() {
     assert_eq!(first_applied.len(), second_applied.len());
     assert!(!first_tables.is_empty());
     assert_eq!(first_tables, second_tables);
-}
-
-#[test]
-fn the_saved_view_filter_indexes_exist() {
-    use diesel::prelude::*;
-
-    let directory = scratch();
-    let mut connection = open_in(directory.path());
-
-    let catalogued: Vec<String> = catalog::sqlite_master::table
-        .filter(catalog::sqlite_master::object_type.eq(INDEX_OBJECT_TYPE))
-        .select(catalog::sqlite_master::name)
-        .load(&mut connection)
-        .expect("index listing");
-
-    let absent: Vec<&str> = SAVED_VIEW_FILTER_INDEXES
-        .iter()
-        .filter(|name| !catalogued.iter().any(|found| found == *name))
-        .copied()
-        .collect();
-    assert!(absent.is_empty(), "indexes missing after migration: {absent:?}");
-    assert!(
-        catalogued.iter().any(|found| found.as_str() == REVIEW_ANALYSIS_ORDINAL_INDEX),
-        "review analysis ordinal index missing after migration"
-    );
 }
 
 diesel::table! {

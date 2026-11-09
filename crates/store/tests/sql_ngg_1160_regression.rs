@@ -2,7 +2,7 @@ use shared_types::{ViewerTeam, ViewerTeams};
 use store::{StackGroup, StackRecord};
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, open_in, open_stack_engine, provider_account,
+    BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, open_stack_engine, open_store, provider_account,
     scratch, seeded_id, stack, stack_edge, stack_node,
 };
 
@@ -23,36 +23,40 @@ fn viewer_teams(values: &[(&str, &str)]) -> ViewerTeams {
     teams
 }
 
-#[test]
-fn older_provider_team_refresh_cannot_replace_newer_membership() {
+#[tokio::test]
+async fn older_provider_team_refresh_cannot_replace_newer_membership() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let store = open_store(directory.path());
     let account = seeded_id(PROVIDER_ACCOUNT_ID_SEED);
-    store::upsert_provider_account(&mut connection, &provider_account()).expect("account stored");
+    store.upsert_provider_account(provider_account()).await.expect("account stored");
     let newer_teams = viewer_teams(&[("org", "new"), ("org", "stable")]);
     let older_teams = viewer_teams(&[("org", "old")]);
     assert!(newer_teams.len() >= 2);
 
     assert!(
-        store::replace_provider_account_teams_if_newer(
-            &mut connection,
-            &account,
-            &newer_teams,
-            BASE_TIMESTAMP + NEWER_REFRESH_OFFSET,
-        )
-        .expect("newer refresh stored")
+        store
+            .replace_provider_account_teams_if_newer(
+                account.clone(),
+                newer_teams.clone(),
+                BASE_TIMESTAMP + NEWER_REFRESH_OFFSET,
+            )
+            .await
+            .expect("newer refresh stored")
     );
     assert!(
-        !store::replace_provider_account_teams_if_newer(
-            &mut connection,
-            &account,
-            &older_teams,
-            BASE_TIMESTAMP + OLDER_REFRESH_OFFSET,
-        )
-        .expect("older refresh rejected")
+        !store
+            .replace_provider_account_teams_if_newer(
+                account.clone(),
+                older_teams,
+                BASE_TIMESTAMP + OLDER_REFRESH_OFFSET,
+            )
+            .await
+            .expect("older refresh rejected")
     );
 
-    let refresh = store::find_provider_account_team_refresh(&mut connection, &account)
+    let refresh = store
+        .find_provider_account_team_refresh(account)
+        .await
         .expect("refresh loaded")
         .expect("refresh exists");
     assert_eq!(refresh.refreshed_at, BASE_TIMESTAMP + NEWER_REFRESH_OFFSET);

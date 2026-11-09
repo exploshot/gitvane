@@ -1,10 +1,9 @@
 use shared_errors::{AgentBusRejection, Error};
 use std::time::Duration;
-use store::{CommitOid, ReviewDraftState};
+use store::ReviewDraftState;
 
 use crate::sql_support::{
-    BASE_TIMESTAMP, provider_account, provider_repository, pull_request, repository, review_draft,
-    seeded_id, seeded_oid, worktree,
+    BASE_TIMESTAMP, repository, review_draft, seed_chain, seeded_id, seeded_oid,
 };
 
 const APP_DATA_CHILD: &str = "gitvane";
@@ -16,17 +15,6 @@ const RECOVERY_POLL: Duration = Duration::from_millis(10);
 const BUSY_RECOVERY_WAIT: Duration = Duration::from_secs(8);
 const SQLITE_BEGIN_WRITING: &str = "BEGIN IMMEDIATE;";
 
-async fn seed_chain_async(sql_store: &store::SqlStore, head: &CommitOid) {
-    sql_store.upsert_repository(repository()).await.expect("repository written");
-    sql_store.upsert_worktree(worktree()).await.expect("worktree written");
-    sql_store.upsert_provider_account(provider_account()).await.expect("account written");
-    sql_store
-        .upsert_provider_repository(provider_repository())
-        .await
-        .expect("provider repository written");
-    sql_store.upsert_pull_request(pull_request(head)).await.expect("pull request written");
-}
-
 #[tokio::test]
 async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
     let directory = tempfile::TempDir::new().expect("temporary directory");
@@ -34,7 +22,7 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
     let head = seeded_oid(HEAD_SEED);
 
     let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
-    seed_chain_async(&sql_store, &head).await;
+    seed_chain(&sql_store, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
     sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     sql_store
@@ -67,7 +55,7 @@ async fn gui_startup_waits_for_peer_submission_receipt() {
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     owner.close().await.expect("owner closed");
@@ -118,7 +106,7 @@ async fn peer_recovery_targets_one_interrupted_draft_only_when_the_gui_owner_is_
     let head = seeded_oid(HEAD_SEED);
 
     let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
-    seed_chain_async(&sql_store, &head).await;
+    seed_chain(&sql_store, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
     let mut other = review_draft(&head, ReviewDraftState::Drafting);
     other.id = seeded_id("f7");
@@ -178,7 +166,7 @@ async fn gui_owner_recovers_selected_interrupted_draft_while_peer_remains_blocke
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let selected = review_draft(&head, ReviewDraftState::Drafting);
     let mut other = review_draft(&head, ReviewDraftState::Drafting);
     other.id = seeded_id("f7");
@@ -221,7 +209,7 @@ async fn gui_recovery_waits_for_peer_submission_receipt() {
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
@@ -265,7 +253,7 @@ async fn cancelled_submission_releases_its_lock_for_recovery() {
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let draft = review_draft(&head, ReviewDraftState::Drafting);
     owner.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
     let (_, _, submission_guard) = owner
@@ -307,7 +295,7 @@ async fn gui_startup_recovers_abandoned_draft_after_unrelated_peer_submission_fi
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let abandoned = review_draft(&head, ReviewDraftState::Drafting);
     let mut active = review_draft(&head, ReviewDraftState::Drafting);
     active.id = seeded_id(OTHER_DRAFT_SEED);
@@ -381,7 +369,7 @@ async fn deferred_recovery_failure_preserves_store_access_and_retries() {
     let app_data_dir = directory.path().join(APP_DATA_CHILD);
     let head = seeded_oid(HEAD_SEED);
     let owner = store::open_app_sql_store(&app_data_dir).expect("owner store opened");
-    seed_chain_async(&owner, &head).await;
+    seed_chain(&owner, &head).await;
     let abandoned = review_draft(&head, ReviewDraftState::Drafting);
     let mut active = review_draft(&head, ReviewDraftState::Drafting);
     active.id = seeded_id(OTHER_DRAFT_SEED);

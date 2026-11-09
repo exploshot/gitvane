@@ -1,14 +1,12 @@
 use std::collections::BTreeSet;
 
-use diesel::sql_types::{BigInt, Text};
-use diesel::{RunQueryDsl, sql_query};
 use shared_types::provider::ProviderKind;
 use shared_types::{ReviewAnalysisScope, ReviewNodeId};
-use store::{MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS, SqlStore};
+use store::{MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS};
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, pull_request, scratch, seed_chain, seeded_id,
-    seeded_oid,
+    open_store, provider_account, provider_repository, pull_request, scratch, seed_chain,
+    seeded_id, seeded_oid,
 };
 
 const FIRST_HEAD: &str = "1111111111111111111111111111111111111111";
@@ -25,10 +23,6 @@ const FIXTURE_MARK_FLOOR: usize = 1;
 const FIRST_ANCHOR: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const SECOND_ANCHOR: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const SECTION_ID: &str = "section-stable";
-const REVIEW_TARGET_REF: &str = "main";
-const REVIEW_COMPARISON_DIGEST: &str =
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-const REVIEW_CANDIDATE_METADATA: &str = "{}";
 
 fn scope(head: &str) -> ReviewAnalysisScope {
     ReviewAnalysisScope {
@@ -39,10 +33,6 @@ fn scope(head: &str) -> ReviewAnalysisScope {
         base_oid: seeded_oid("00").as_str().to_owned(),
         head_oid: head.to_owned(),
     }
-}
-
-fn open(directory: &std::path::Path) -> SqlStore {
-    store::open_app_sql_store(directory).expect("open store")
 }
 
 fn anchor(value: &str) -> Option<String> {
@@ -60,16 +50,14 @@ fn section(file_id: &str) -> ReviewNodeId {
 #[tokio::test]
 async fn section_mark_keeps_reviewed_head_identity_and_content_across_head_move() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     let first = scope(FIRST_HEAD);
     marks
         .set_review_mark(first.clone(), section(FILE_ID), anchor(FIRST_ANCHOR))
         .await
         .expect("mark section");
-    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
-        .expect("head advanced");
+    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("head advanced");
     let second = scope(SECOND_HEAD);
     let prior = marks.list_review_marks(second.clone()).await.expect("older section mark");
     assert!(prior.older_head.len() >= FIXTURE_MARK_FLOOR);
@@ -100,13 +88,12 @@ async fn mark_survives_reopen_and_clear_deletes_row() {
     let directory = scratch();
     let scope = scope(FIRST_HEAD);
     {
-        let mut connection = open_in(directory.path());
-        seed_chain(&mut connection, &seeded_oid("11"));
-        let marks = open(directory.path());
+        let marks = open_store(directory.path());
+        seed_chain(&marks, &seeded_oid("11")).await;
         marks.set_review_mark(scope.clone(), file(FILE_ID), None).await.expect("mark written");
         marks.close().await.expect("close store");
     }
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
     let listed = marks.list_review_marks(scope.clone()).await.expect("marks read");
     assert!(listed.current.len() >= FIXTURE_MARK_FLOOR);
     assert_eq!(listed.current[0].node_id, file(FILE_ID));
@@ -117,9 +104,8 @@ async fn mark_survives_reopen_and_clear_deletes_row() {
 #[tokio::test]
 async fn marks_for_account_a_are_never_served_to_account_b() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     let owner = scope(FIRST_HEAD);
     marks.set_review_mark(owner.clone(), file(FILE_ID), None).await.expect("owner mark");
     let fixture = marks.list_review_marks(owner.clone()).await.expect("owner marks");
@@ -127,15 +113,15 @@ async fn marks_for_account_a_are_never_served_to_account_b() {
     let mut account_b = provider_account();
     account_b.id = seeded_id(ACCOUNT_B_ID_SEED);
     account_b.remote_account_id = ACCOUNT_B_REMOTE_ID.to_owned();
-    store::upsert_provider_account(&mut connection, &account_b).expect("account b");
+    marks.upsert_provider_account(account_b.clone()).await.expect("account b");
     let mut repository_b = provider_repository();
     repository_b.id = seeded_id(REPOSITORY_B_ID_SEED);
     repository_b.provider_account_id = account_b.id.clone();
-    store::upsert_provider_repository(&mut connection, &repository_b).expect("repository b");
+    marks.upsert_provider_repository(repository_b.clone()).await.expect("repository b");
     let mut pull_request_b = pull_request(&seeded_oid("11"));
     pull_request_b.id = seeded_id(PULL_REQUEST_B_ID_SEED);
     pull_request_b.provider_repository_id = repository_b.id.clone();
-    store::upsert_pull_request(&mut connection, &pull_request_b).expect("pull request b");
+    marks.upsert_pull_request(pull_request_b.clone()).await.expect("pull request b");
     let mut other = owner.clone();
     other.provider_account_id = account_b.id.as_str().to_owned();
     other.provider_repository_id = repository_b.id.as_str().to_owned();
@@ -148,12 +134,10 @@ async fn marks_for_account_a_are_never_served_to_account_b() {
 #[tokio::test]
 async fn head_change_separates_current_and_older_marks() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     marks.set_review_mark(scope(FIRST_HEAD), file(FILE_ID), None).await.expect("first mark");
-    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
-        .expect("head advanced");
+    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("head advanced");
     let second = scope(SECOND_HEAD);
     let older = marks.list_review_marks(second.clone()).await.expect("older marks");
     assert!(older.older_head.len() >= FIXTURE_MARK_FLOOR);
@@ -167,26 +151,10 @@ async fn head_change_separates_current_and_older_marks() {
 #[tokio::test]
 async fn stale_scope_cannot_advance_review_mark_head() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     let stale = scope(seeded_oid("11").as_str());
-    sql_query("INSERT INTO pull_request_review_comparison (pull_request_id, provider_account_id, provider_repository_id, target_provider_repository_id, target_ref, target_tip_oid, head_oid, effective_base_oid, reconciliation_digest, candidate_metadata, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind::<Text, _>(&stale.pull_request_id)
-        .bind::<Text, _>(&stale.provider_account_id)
-        .bind::<Text, _>(&stale.provider_repository_id)
-        .bind::<Text, _>(&stale.provider_repository_id)
-        .bind::<Text, _>(REVIEW_TARGET_REF)
-        .bind::<Text, _>(&stale.base_oid)
-        .bind::<Text, _>(&stale.head_oid)
-        .bind::<Text, _>(&stale.base_oid)
-        .bind::<Text, _>(REVIEW_COMPARISON_DIGEST)
-        .bind::<Text, _>(REVIEW_CANDIDATE_METADATA)
-        .bind::<BigInt, _>(1_i64)
-        .execute(&mut connection)
-        .expect("comparison scope recorded");
-    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
-        .expect("head advanced");
+    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("head advanced");
     let result = marks.set_review_mark_for_current_scope(stale.clone(), file(FILE_ID), None).await;
     assert!(matches!(result, Err(shared_errors::Error::Validation { .. })));
 }
@@ -194,18 +162,15 @@ async fn stale_scope_cannot_advance_review_mark_head() {
 #[tokio::test]
 async fn prune_retains_only_current_and_previous_heads() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     marks.set_review_mark(scope(FIRST_HEAD), file(FILE_ID), None).await.expect("first mark");
-    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("22")))
-        .expect("second head");
+    marks.upsert_pull_request(pull_request(&seeded_oid("22"))).await.expect("second head");
     marks
         .set_review_mark(scope(SECOND_HEAD), file(SECOND_FILE_ID), None)
         .await
         .expect("second mark");
-    store::upsert_pull_request(&mut connection, &pull_request(&seeded_oid("33")))
-        .expect("third head");
+    marks.upsert_pull_request(pull_request(&seeded_oid("33"))).await.expect("third head");
     let third = scope(THIRD_HEAD);
     marks.set_review_mark(third.clone(), file(THIRD_FILE_ID), None).await.expect("third mark");
     let listed = marks.list_review_marks(third.clone()).await.expect("marks");
@@ -227,9 +192,8 @@ async fn prune_retains_only_current_and_previous_heads() {
 #[tokio::test]
 async fn remarking_same_node_at_same_head_keeps_one_row() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     let current = scope(FIRST_HEAD);
     marks.set_review_mark(current.clone(), file(FILE_ID), None).await.expect("first mark");
     marks.set_review_mark(current.clone(), file(FILE_ID), None).await.expect("same mark");
@@ -241,9 +205,8 @@ async fn remarking_same_node_at_same_head_keeps_one_row() {
 #[tokio::test]
 async fn clearing_section_mark_preserves_same_section_in_another_file() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
-    seed_chain(&mut connection, &seeded_oid("11"));
-    let marks = open(directory.path());
+    let marks = open_store(directory.path());
+    seed_chain(&marks, &seeded_oid("11")).await;
     let current = scope(FIRST_HEAD);
     marks
         .set_review_mark(current.clone(), section(FILE_ID), anchor(FIRST_ANCHOR))

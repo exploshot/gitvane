@@ -10,6 +10,7 @@ use syn::{
     parenthesized,
 };
 
+use crate::sql_schema::retained_table_names;
 use crate::sql_support::{open_in, scratch, user_table_names};
 
 const SCHEMA_SOURCE: &str = include_str!("../src/sql/schema.rs");
@@ -339,7 +340,7 @@ fn introspected_joins(connection: &mut SqliteConnection, table: &str) -> Vec<Joi
 }
 
 fn migrated_table_names(connection: &mut SqliteConnection) -> Vec<String> {
-    let mut catalogued = user_table_names(connection);
+    let mut catalogued = retained_table_names(user_table_names(connection));
     catalogued.sort();
     assert!(!catalogued.is_empty(), "the applied migrations created no table");
     catalogued

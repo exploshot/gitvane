@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use diesel::SqliteConnection;
-use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use diesel::sql_types::Text;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::engine::{DEFAULT_COMMIT_LIMITS, Engine};
@@ -11,12 +9,12 @@ use store::{
     CommitOid, CredentialReference, DiffSide, DraftCommentRecord, LocalDirectoryPath,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord, PullRequestState,
     RECORD_ID_LENGTH, RecordId, RepoRelativePath, RepositoryRecord, ReviewDraftRecord,
-    ReviewDraftState, ReviewDraftVerdict, SHORT_OID_LENGTH, SavedPrViewRecord, StackEdgeRecord,
-    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
-    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord, StackRecord,
-    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredStackOperationKind,
-    StoredStackResolutionTier, StoredStackStepAction, StoredStackStepState, WorktreePresence,
-    WorktreeRecord, open_migrated, sql_database_path,
+    ReviewDraftState, ReviewDraftVerdict, SHORT_OID_LENGTH, SavedPrViewRecord, SqlStore,
+    StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
+    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
+    StackProvenanceRecord, StackRecord, StoredDeployment, StoredForeignStackTool,
+    StoredProviderKind, StoredStackOperationKind, StoredStackResolutionTier, StoredStackStepAction,
+    StoredStackStepState, WorktreePresence, WorktreeRecord, open_migrated, sql_database_path,
 };
 use tempfile::TempDir;
 
@@ -79,163 +77,6 @@ pub fn open_before_stack_binding_source_repository(directory: &Path) -> SqliteCo
     let applied = applied_migration_versions(&mut connection);
     assert!(!applied.iter().any(|version| version == STACK_BINDING_SOURCE_REPOSITORY_VERSION));
     connection
-}
-
-const HISTORICAL_MIGRATIONS: [(&str, &str); 22] = [
-    ("00000000000001", include_str!("../../migrations/00000000000001_initial/up.sql")),
-    (
-        "00000000000002",
-        include_str!("../../migrations/00000000000002_pull_request_sync_state/up.sql"),
-    ),
-    (
-        "00000000000003",
-        include_str!("../../migrations/00000000000003_pull_request_rich_projection/up.sql"),
-    ),
-    (
-        "00000000000004",
-        include_str!("../../migrations/00000000000004_saved_pr_view_filter_indexes/up.sql"),
-    ),
-    ("00000000000005", include_str!("../../migrations/00000000000005_saved_pr_view_scope/up.sql")),
-    (
-        "00000000000006",
-        include_str!("../../migrations/00000000000006_pull_request_sync_failure_page_cap/up.sql"),
-    ),
-    (
-        "00000000000007",
-        include_str!("../../migrations/00000000000007_review_draft_discarded_state/up.sql"),
-    ),
-    (
-        "00000000000008",
-        include_str!("../../migrations/00000000000008_saved_pr_view_preset_seed/up.sql"),
-    ),
-    (
-        "00000000000009",
-        include_str!("../../migrations/00000000000009_review_draft_unconfirmed_state/up.sql"),
-    ),
-    (
-        "00000000000010",
-        include_str!("../../migrations/00000000000010_repository_provider_link/up.sql"),
-    ),
-    (
-        "00000000000011",
-        include_str!("../../migrations/00000000000011_provider_account_git_host/up.sql"),
-    ),
-    (
-        "00000000000012",
-        include_str!("../../migrations/00000000000012_provider_repository_full_path/up.sql"),
-    ),
-    (
-        "00000000000013",
-        include_str!("../../migrations/00000000000013_provider_account_host_normalization/up.sql"),
-    ),
-    (
-        "00000000000014",
-        include_str!("../../migrations/00000000000014_pull_request_reviewer/up.sql"),
-    ),
-    (
-        "00000000000015",
-        include_str!("../../migrations/00000000000015_provider_account_login/up.sql"),
-    ),
-    (
-        "00000000000016",
-        include_str!("../../migrations/00000000000016_login_case_normalization/up.sql"),
-    ),
-    ("00000000000017", include_str!("../../migrations/00000000000017_pull_request_inbox/up.sql")),
-    (
-        "00000000000018",
-        include_str!("../../migrations/00000000000018_provider_account_team/up.sql"),
-    ),
-    ("00000000000019", include_str!("../../migrations/00000000000019_stack_persistence/up.sql")),
-    (
-        "00000000000020",
-        include_str!("../../migrations/00000000000020_stack_step_resolution/up.sql"),
-    ),
-    (
-        "00000000000021",
-        include_str!("../../migrations/00000000000021_stack_operation_merge_base_collapse/up.sql"),
-    ),
-    (
-        "00000000000022",
-        include_str!("../../migrations/00000000000022_pull_request_sync_failure_cause/up.sql"),
-    ),
-];
-
-const MIGRATION_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)";
-const INSERT_MIGRATION_SQL: &str =
-    "INSERT OR IGNORE INTO __diesel_schema_migrations (version) VALUES (?1)";
-const DURABLE_STATE_VERSION: &str = "00000000000023";
-const DURABLE_STATE_UP_SQL: &str =
-    include_str!("../../migrations/00000000000023_durable_state/up.sql");
-
-pub fn open_before_durable(directory: &Path) -> SqliteConnection {
-    let path = sql_database_path(directory);
-    let rendered = path.to_str().expect("historical database path");
-    let mut connection = SqliteConnection::establish(rendered).expect("historical database");
-    connection.batch_execute("PRAGMA foreign_keys = ON;").expect("historical foreign keys");
-    connection.batch_execute(MIGRATION_TABLE_SQL).expect("historical migration table");
-    apply_remaining_historical_migrations(&mut connection);
-    connection
-}
-
-pub fn open_before_stack_submission_actions(directory: &Path) -> SqliteConnection {
-    let mut connection = open_before_durable(directory);
-    connection
-        .transaction::<_, diesel::result::Error, _>(|connection| {
-            let inserted = diesel::sql_query(INSERT_MIGRATION_SQL)
-                .bind::<Text, _>(DURABLE_STATE_VERSION)
-                .execute(connection)?;
-            if inserted == 1 {
-                connection.batch_execute(DURABLE_STATE_UP_SQL)?;
-            }
-            Ok(())
-        })
-        .expect("durable migration before submission actions");
-    connection
-}
-
-pub fn open_before_review_analysis(directory: &Path) -> SqliteConnection {
-    let mut connection = open_before_stack_submission_actions(directory);
-    let applied = apply_next_migration(&mut connection);
-    assert_eq!(applied, "00000000000024");
-    connection
-}
-
-pub fn apply_remaining_historical_migrations(connection: &mut SqliteConnection) {
-    for (version, up_sql) in HISTORICAL_MIGRATIONS {
-        connection
-            .transaction::<_, diesel::result::Error, _>(|connection| {
-                let inserted = diesel::sql_query(INSERT_MIGRATION_SQL)
-                    .bind::<Text, _>(version)
-                    .execute(connection)?;
-                if inserted == 1 {
-                    connection.batch_execute(up_sql)?;
-                }
-                Ok(())
-            })
-            .expect("historical migration");
-    }
-}
-
-pub fn apply_current_after_historical(connection: &mut SqliteConnection) {
-    use diesel_migrations::MigrationHarness;
-
-    apply_remaining_historical_migrations(connection);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("current migrations");
-}
-
-pub fn upsert_provider_repository_before_superseded(
-    connection: &mut SqliteConnection,
-    record: &ProviderRepositoryRecord,
-) -> diesel::QueryResult<usize> {
-    diesel::sql_query(
-        "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name, full_path) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET provider_account_id = excluded.provider_account_id, remote_repository_id = excluded.remote_repository_id, display_name = excluded.display_name, full_path = excluded.full_path",
-    )
-    .bind::<Text, _>(record.id.as_str())
-    .bind::<Text, _>(record.provider_account_id.as_str())
-    .bind::<Text, _>(record.remote_repository_id.as_str())
-    .bind::<Text, _>(record.display_name.as_str())
-    .bind::<Text, _>(record.full_path.as_str())
-    .execute(connection)
 }
 
 pub fn seeded_id(seed: &str) -> RecordId {
@@ -358,195 +199,19 @@ pub fn saved_pr_view(scope: Option<&RecordId>) -> SavedPrViewRecord {
     }
 }
 
-pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
-    #[derive(diesel::QueryableByName)]
-    struct ColumnCount {
-        #[diesel(sql_type = diesel::sql_types::BigInt)]
-        count: i64,
-    }
+pub fn open_store(directory: &Path) -> SqlStore {
+    store::open_app_sql_store(directory).expect("sql store opened")
+}
 
-    let columns: ColumnCount = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM pragma_table_info('pull_request') WHERE name = 'assignees_json'",
-    )
-    .get_result(connection)
-    .expect("pull request schema inspected");
-    if columns.count == 0 {
-        seed_chain_before_review_publication(connection, head);
-        return;
-    }
-    store::upsert_repository(connection, &repository()).expect("repository written");
-    store::upsert_worktree(connection, &worktree()).expect("worktree written");
-    let origin_columns: ColumnCount = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM pragma_table_info('provider_account') WHERE name = 'origin'",
-    )
-    .get_result(connection)
-    .expect("provider account schema inspected");
-    if origin_columns.count == 0 {
-        insert_provider_account_before_origin(connection, &provider_account())
-            .expect("historical account written");
-    } else {
-        store::upsert_provider_account(connection, &provider_account()).expect("account written");
-    }
-    store::upsert_provider_repository(connection, &provider_repository())
+pub async fn seed_chain(store: &SqlStore, head: &CommitOid) {
+    store.upsert_repository(repository()).await.expect("repository written");
+    store.upsert_worktree(worktree()).await.expect("worktree written");
+    store.upsert_provider_account(provider_account()).await.expect("account written");
+    store
+        .upsert_provider_repository(provider_repository())
+        .await
         .expect("provider repository written");
-    store::upsert_pull_request(connection, &pull_request(head)).expect("pull request written");
-}
-
-pub fn seed_chain_before_review_publication(connection: &mut SqliteConnection, head: &CommitOid) {
-    let repository = repository();
-    let worktree = worktree();
-    let account = provider_account();
-    let provider_repository = provider_repository();
-    let pull_request = pull_request(head);
-    let statements = format!(
-        "INSERT INTO repository (id, canonical_git_dir, display_name, last_opened_at, pinned_rank) \
-         VALUES ('{}', '{}', '{}', {}, 1); \
-         INSERT INTO worktree (id, repository_id, last_known_path, last_seen_at, presence) \
-         VALUES ('{}', '{}', '{}', {}, 'present'); \
-         INSERT INTO provider_account \
-         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
-         VALUES ('{}', 'github', 'cloud', '{}', '{}', '{}', '{}'); \
-         INSERT INTO provider_repository \
-         (id, provider_account_id, remote_repository_id, display_name, full_path) \
-         VALUES ('{}', '{}', '{}', '{}', '{}'); \
-         INSERT INTO pull_request \
-         (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, \
-          fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) \
-         VALUES ('{}', '{}', '{}', {}, '{}', 'open', '{}', {}, NULL, NULL, NULL, NULL, NULL);",
-        repository.id.as_str(),
-        repository.canonical_git_dir.as_str(),
-        repository.display_name,
-        repository.last_opened_at,
-        worktree.id.as_str(),
-        worktree.repository_id.as_str(),
-        worktree.last_known_path.as_str(),
-        worktree.last_seen_at,
-        account.id.as_str(),
-        account.host.as_str(),
-        account.remote_account_id,
-        account.credential_reference.as_str(),
-        PROVIDER_ACCOUNT_LOGIN,
-        provider_repository.id.as_str(),
-        provider_repository.provider_account_id.as_str(),
-        provider_repository.remote_repository_id,
-        provider_repository.display_name,
-        provider_repository.full_path,
-        pull_request.id.as_str(),
-        pull_request.provider_repository_id.as_str(),
-        pull_request.remote_pull_request_id,
-        pull_request.number,
-        pull_request.title,
-        pull_request.head_oid.as_str(),
-        pull_request.fetched_at,
-    );
-    connection.batch_execute(&statements).expect("historical seed chain written");
-}
-
-pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str = "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
-     VALUES ($1, $2, $3, $4)";
-
-// see NGG-339: seeds provider_account against the pre-migration-15 column list
-pub const PROVIDER_ACCOUNT_INSERT_BEFORE_LOGIN: &str = "INSERT INTO provider_account \
-     (id, provider_kind, deployment, host, remote_account_id, credential_reference) \
-     VALUES ($1, $2, $3, $4, $5, $6)";
-
-pub fn insert_provider_account_before_login(
-    connection: &mut SqliteConnection,
-    record: &ProviderAccountRecord,
-) -> diesel::QueryResult<usize> {
-    use diesel::prelude::*;
-
-    diesel::sql_query(PROVIDER_ACCOUNT_INSERT_BEFORE_LOGIN)
-        .bind::<diesel::sql_types::Text, _>(record.id.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.host.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
-        .execute(connection)
-}
-
-pub fn insert_provider_account_before_origin(
-    connection: &mut SqliteConnection,
-    record: &ProviderAccountRecord,
-) -> diesel::QueryResult<usize> {
-    diesel::sql_query(
-        "INSERT INTO provider_account \
-         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    )
-    .bind::<diesel::sql_types::Text, _>(record.id.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.host.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(record.login.as_deref())
-    .execute(connection)
-}
-
-pub fn upsert_provider_account_for_schema(
-    connection: &mut SqliteConnection,
-    record: &ProviderAccountRecord,
-) -> std::result::Result<(), String> {
-    #[derive(diesel::QueryableByName)]
-    struct ColumnCount {
-        #[diesel(sql_type = diesel::sql_types::BigInt)]
-        count: i64,
-    }
-
-    let columns: ColumnCount = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM pragma_table_info('provider_account') WHERE name = 'origin'",
-    )
-    .get_result(connection)
-    .map_err(|error| error.to_string())?;
-    if columns.count != 0 {
-        return store::upsert_provider_account(connection, record)
-            .map_err(|error| error.to_string());
-    }
-    diesel::sql_query(
-        "INSERT INTO provider_account \
-         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7) \
-         ON CONFLICT(id) DO UPDATE SET \
-         provider_kind = excluded.provider_kind, deployment = excluded.deployment, \
-         host = excluded.host, remote_account_id = excluded.remote_account_id, \
-         credential_reference = excluded.credential_reference, login = excluded.login",
-    )
-    .bind::<diesel::sql_types::Text, _>(record.id.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.provider_kind.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.deployment.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.host.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.remote_account_id.as_str())
-    .bind::<diesel::sql_types::Text, _>(record.credential_reference.as_str())
-    .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(record.login.as_deref())
-    .execute(connection)
-    .map_err(|error| error.to_string())?;
-    Ok(())
-}
-
-pub fn insert_provider_repository_before_full_path(
-    connection: &mut SqliteConnection,
-    record: &ProviderRepositoryRecord,
-) -> diesel::QueryResult<usize> {
-    use diesel::prelude::*;
-
-    diesel::sql_query(PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH)
-        .bind::<diesel::sql_types::Text, _>(record.id.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.provider_account_id.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.remote_repository_id.as_str())
-        .bind::<diesel::sql_types::Text, _>(record.display_name.as_str())
-        .execute(connection)
-}
-
-pub mod catalog {
-    diesel::table! {
-        sqlite_master (name) {
-            #[sql_name = "type"]
-            object_type -> Text,
-            name -> Text,
-        }
-    }
+    store.upsert_pull_request(pull_request(head)).await.expect("pull request written");
 }
 
 pub const TABLE_OBJECT_TYPE: &str = "table";
@@ -579,27 +244,6 @@ pub fn applied_migration_versions(connection: &mut SqliteConnection) -> Vec<Stri
     versions
 }
 
-pub fn revert_through(connection: &mut SqliteConnection, version: &str) {
-    use diesel_migrations::MigrationHarness;
-
-    let applied = applied_migration_versions(connection);
-    assert!(
-        applied.iter().any(|candidate| candidate == version),
-        "migration {version} is not applied, so reverting through it proves nothing"
-    );
-
-    for _ in 0..applied.len() {
-        let reverted = connection
-            .revert_last_migration(store::MIGRATIONS)
-            .expect("harness revert migration")
-            .to_string();
-        if reverted == version {
-            return;
-        }
-    }
-    panic!("migration {version} was never reverted");
-}
-
 pub fn revert_after(connection: &mut SqliteConnection, version: &str) {
     use diesel_migrations::MigrationHarness;
 
@@ -620,22 +264,6 @@ pub fn revert_after(connection: &mut SqliteConnection, version: &str) {
         connection.revert_last_migration(store::MIGRATIONS).expect("harness revert migration");
     }
     panic!("migration {version} never became the latest applied migration");
-}
-
-pub fn apply_next_migration(connection: &mut SqliteConnection) -> String {
-    use diesel_migrations::MigrationHarness;
-
-    connection
-        .run_next_migration(store::MIGRATIONS)
-        .expect("harness apply next migration")
-        .to_string()
-}
-
-pub fn added_names(after: &[String], before: &[String]) -> Vec<String> {
-    let mut added: Vec<String> =
-        after.iter().filter(|name| !before.contains(name)).cloned().collect();
-    added.sort();
-    added
 }
 
 pub const STACK_OPERATION_ID_SEED: &str = "29";

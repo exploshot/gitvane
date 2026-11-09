@@ -339,7 +339,7 @@ pub const AGENT_TOOL_CALLS: Keyspace<StoredAgentToolCall> =
 pub const AGENT_ARTIFACTS: Keyspace<StoredAgentArtifact> =
     Keyspace::new("durable.agent_artifacts", &[0x55, 0x0D], 1, DurabilityClass::Synced);
 
-pub const AGENT_ARTIFACTS_BY_RUN: Keyspace<()> =
+pub const AGENT_ARTIFACTS_BY_RUN: Keyspace<String> =
     Keyspace::new("durable.agent_artifacts_by_run", &[0x55, 0x0E], 1, DurabilityClass::Synced);
 
 pub const AGENT_RUN_EVENT_CLOCK: Keyspace<i64> =

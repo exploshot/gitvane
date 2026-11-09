@@ -89,7 +89,7 @@ pub struct AgentRunProcessIdentity {
     pub observed_exit: bool,
 }
 
-fn run_error(reason: AgentRunError) -> Error {
+pub(crate) fn run_error(reason: AgentRunError) -> Error {
     Error::AgentRun { reason }
 }
 
@@ -109,7 +109,7 @@ fn typed_store_error(error: Error) -> Error {
     }
 }
 
-fn encode<T: Serialize>(value: &T) -> Result<String> {
+pub(crate) fn encode<T: Serialize>(value: &T) -> Result<String> {
     let value = serde_json::to_value(value).map_err(|_| invalid_request())?;
     match value {
         serde_json::Value::String(encoded) => Ok(encoded),
@@ -435,7 +435,7 @@ fn retires_bus_recipients(current: &AgentRunRecord, next: &AgentRunRecord) -> bo
         ))
 }
 
-fn run_key(run_id: &str) -> RecordKey {
+pub(crate) fn run_key(run_id: &str) -> RecordKey {
     RecordKey::new().text(run_id)
 }
 
@@ -456,7 +456,7 @@ pub(crate) fn get_record(snapshot: &Snapshot, run_id: AgentRunId) -> Result<Agen
     run_record(load_run(snapshot, run_id)?.value)
 }
 
-fn all_runs(snapshot: &Snapshot) -> Result<Vec<StoredAgentRun>> {
+pub(crate) fn all_runs(snapshot: &Snapshot) -> Result<Vec<StoredAgentRun>> {
     Ok(snapshot
         .scan_prefix(&AGENT_RUNS, &RecordKey::new())?
         .into_iter()
@@ -464,11 +464,11 @@ fn all_runs(snapshot: &Snapshot) -> Result<Vec<StoredAgentRun>> {
         .collect())
 }
 
-fn run_state_of(run: &StoredAgentRun) -> Result<RunState> {
+pub(crate) fn run_state_of(run: &StoredAgentRun) -> Result<RunState> {
     decode(run.state.clone())
 }
 
-fn is_terminal_state(state: RunState) -> bool {
+pub(crate) fn is_terminal_state(state: RunState) -> bool {
     TERMINAL_STATES.contains(&state)
 }
 
@@ -1134,15 +1134,19 @@ fn list_queued_in_admission_order(snapshot: &Snapshot) -> Result<Vec<AgentRunRec
     queued.into_iter().map(|(_, run)| run_record(run)).collect()
 }
 
-fn steps_since(
+pub(crate) fn steps_since(
     snapshot: &Snapshot,
     run_id: AgentRunId,
-    after_sequence: u64,
+    after_sequence: Option<u64>,
     limit: u32,
 ) -> Result<Vec<AgentRunStep>> {
     load_run(snapshot, run_id)?;
     let size = page_size(limit)?;
-    let Some(from) = after_sequence.checked_add(1) else { return Ok(Vec::new()) };
+    let from = match after_sequence {
+        Some(after) => after.checked_add(1),
+        None => Some(FIRST_STEP_SEQUENCE),
+    };
+    let Some(from) = from else { return Ok(Vec::new()) };
     let prefix = run_key(&run_id.to_hex());
     snapshot
         .scan_prefix_from(
@@ -1522,7 +1526,8 @@ impl SqlStore {
         after_sequence: u64,
         limit: u32,
     ) -> Result<Vec<AgentRunStep>> {
-        self.read_runs(move |snapshot| steps_since(snapshot, run_id, after_sequence, limit)).await
+        self.read_runs(move |snapshot| steps_since(snapshot, run_id, Some(after_sequence), limit))
+            .await
     }
 
     pub async fn agent_run_events_since(

@@ -68,7 +68,6 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
     };
-    let legacy_state_notice = store.take_legacy_state_notice();
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
@@ -149,7 +148,7 @@ fn main() {
                     messages.push(WINDOW_BOUNDS_RESTORE_FAILED, detail, cx)
                 });
             }
-            match legacy_state_notice {
+            match store::take_legacy_state_notice(&data_dir) {
                 Ok(Some(notice)) => messages.update(cx, |messages, cx| {
                     messages.push_severity(
                         MessageSeverity::Warning,

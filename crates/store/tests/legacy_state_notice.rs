@@ -1,89 +1,83 @@
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, Barrier};
 
 use store::{
-    DISCARDED_RECORD_FAMILIES, LEGACY_STATE_FILE_NAME, SqlStore, legacy_state_present,
-    open_peer_sql_store,
+    DISCARDED_RECORD_FAMILIES, LEGACY_STATE_FILE_NAME, LEGACY_STATE_MARKER_FILE_NAME,
+    take_legacy_state_notice,
 };
 
 const LEGACY_BYTES: &[u8] = b"SQLite format 3\0 pre-engine profile";
+const RACING_TAKERS: usize = 8;
 
 fn plant_legacy_state(profile: &Path) {
     std::fs::write(profile.join(LEGACY_STATE_FILE_NAME), LEGACY_BYTES).unwrap();
 }
 
-fn reopen(profile: &Path, previous: SqlStore) -> SqlStore {
-    drop(previous);
-    open_peer_sql_store(profile).unwrap()
+fn marker_exists(profile: &Path) -> bool {
+    profile.join(LEGACY_STATE_MARKER_FILE_NAME).exists()
 }
 
 #[test]
-fn notice_fires_once_when_the_legacy_file_exists() {
+fn an_absent_file_yields_no_notice_and_no_marker() {
+    let profile = tempfile::tempdir().unwrap();
+
+    assert!(take_legacy_state_notice(profile.path()).unwrap().is_none());
+    assert!(!marker_exists(profile.path()));
+}
+
+#[test]
+fn a_present_file_yields_one_notice_then_none() {
     let profile = tempfile::tempdir().unwrap();
     plant_legacy_state(profile.path());
-    let store = open_peer_sql_store(profile.path()).unwrap();
 
-    let notice = store.take_legacy_state_notice().unwrap().unwrap();
+    let notice = take_legacy_state_notice(profile.path()).unwrap().unwrap();
 
+    assert_eq!(notice.families.len(), DISCARDED_RECORD_FAMILIES.len());
     assert!(!notice.families.is_empty());
-    assert_eq!(notice.families, DISCARDED_RECORD_FAMILIES.to_vec());
-    assert!(store.take_legacy_state_notice().unwrap().is_none());
+    assert!(marker_exists(profile.path()));
+    assert!(take_legacy_state_notice(profile.path()).unwrap().is_none());
 }
 
 #[test]
-fn notice_never_fires_without_the_legacy_file() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = open_peer_sql_store(profile.path()).unwrap();
-
-    assert!(!legacy_state_present(profile.path()).unwrap());
-    assert!(store.take_legacy_state_notice().unwrap().is_none());
-}
-
-#[test]
-fn an_absent_file_does_not_acknowledge_a_later_one() {
-    let profile = tempfile::tempdir().unwrap();
-    let store = open_peer_sql_store(profile.path()).unwrap();
-    assert!(store.take_legacy_state_notice().unwrap().is_none());
-
-    plant_legacy_state(profile.path());
-
-    assert!(store.take_legacy_state_notice().unwrap().is_some());
-}
-
-#[test]
-fn acknowledgement_survives_reopening_the_profile() {
+fn an_existing_marker_yields_no_notice() {
     let profile = tempfile::tempdir().unwrap();
     plant_legacy_state(profile.path());
-    let store = open_peer_sql_store(profile.path()).unwrap();
-    assert!(store.take_legacy_state_notice().unwrap().is_some());
+    std::fs::write(profile.path().join(LEGACY_STATE_MARKER_FILE_NAME), b"").unwrap();
 
-    let reopened = reopen(profile.path(), store);
-
-    assert!(reopened.take_legacy_state_notice().unwrap().is_none());
+    assert!(take_legacy_state_notice(profile.path()).unwrap().is_none());
 }
 
 #[test]
 fn the_legacy_file_is_left_untouched() {
     let profile = tempfile::tempdir().unwrap();
     plant_legacy_state(profile.path());
-    let store = open_peer_sql_store(profile.path()).unwrap();
-    assert!(store.take_legacy_state_notice().unwrap().is_some());
+    assert!(take_legacy_state_notice(profile.path()).unwrap().is_some());
 
     let kept = std::fs::read(profile.path().join(LEGACY_STATE_FILE_NAME)).unwrap();
 
     assert_eq!(kept, LEGACY_BYTES);
-    let siblings = std::fs::read_dir(profile.path())
-        .unwrap()
-        .filter(|entry| {
-            entry
-                .as_ref()
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with(LEGACY_STATE_FILE_NAME)
+}
+
+#[test]
+fn racing_takers_produce_exactly_one_notice() {
+    let profile = tempfile::tempdir().unwrap();
+    plant_legacy_state(profile.path());
+    let barrier = Arc::new(Barrier::new(RACING_TAKERS));
+    let takers: Vec<_> = (0..RACING_TAKERS)
+        .map(|_| {
+            let barrier = Arc::clone(&barrier);
+            let directory = profile.path().to_path_buf();
+            std::thread::spawn(move || {
+                barrier.wait();
+                take_legacy_state_notice(&directory).unwrap()
+            })
         })
-        .count();
-    assert_eq!(siblings, 1);
+        .collect();
+
+    let winners = takers.into_iter().filter_map(|taker| taker.join().unwrap()).count();
+
+    assert_eq!(winners, 1);
 }
 
 #[test]

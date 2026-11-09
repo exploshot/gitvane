@@ -355,11 +355,11 @@ ADDED_TEST_NAMES = {
     ),
     'store': (
         'sql_pull_request_sync::ingest_page_failure_leaves_rows_and_revision_unchanged',
-        'legacy_state_notice::notice_fires_once_when_the_legacy_file_exists',
-        'legacy_state_notice::notice_never_fires_without_the_legacy_file',
-        'legacy_state_notice::an_absent_file_does_not_acknowledge_a_later_one',
-        'legacy_state_notice::acknowledgement_survives_reopening_the_profile',
+        'legacy_state_notice::an_absent_file_yields_no_notice_and_no_marker',
+        'legacy_state_notice::a_present_file_yields_one_notice_then_none',
+        'legacy_state_notice::an_existing_marker_yields_no_notice',
         'legacy_state_notice::the_legacy_file_is_left_untouched',
+        'legacy_state_notice::racing_takers_produce_exactly_one_notice',
         'legacy_state_notice::every_discarded_family_has_a_distinct_label',
     ),
     'providers': (

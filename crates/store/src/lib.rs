@@ -89,8 +89,9 @@ mod review_marks;
 mod stack_resolution;
 pub use durable_engine::{DURABLE_ENGINE_FILE_NAME, durable_engine_path};
 pub use legacy_state_notice::{
-    DISCARDED_RECORD_FAMILIES, DiscardedRecordFamily, LEGACY_STATE_FILE_NAME, LegacyStateDiscarded,
-    legacy_state_present,
+    DISCARDED_RECORD_FAMILIES, DiscardedRecordFamily, LEGACY_STATE_FILE_NAME,
+    LEGACY_STATE_MARKER_FILE_NAME, LegacyStateDiscarded, legacy_state_present,
+    take_legacy_state_notice,
 };
 pub use local_pull_request_projection::{
     StoredLocalPullRequestProjection, StoredLocalPullRequestState,

@@ -418,11 +418,6 @@ diesel::table! {
 }
 
 diesel::table! {
-        payload -> Binary,
-    }
-}
-
-diesel::table! {
     durable_import_completion (singleton) {
         singleton -> Integer,
         migration_id -> Text,
@@ -864,7 +859,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     advisory_corpus_pointer,
     dependency_analysis_provenance,
     durable_account_registry,
-    ,
     durable_import_completion,
     durable_provider_profiles,
     conditional_request_validator,

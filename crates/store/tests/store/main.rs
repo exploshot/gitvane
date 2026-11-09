@@ -261,6 +261,8 @@ mod sql_writer_actor;
 #[cfg(unix)]
 #[path = "../sql_writer_lock.rs"]
 mod sql_writer_lock;
+#[path = "../stack_group_engine.rs"]
+mod stack_group_engine;
 #[path = "../stack_resolution.rs"]
 mod stack_resolution;
 #[path = "../store_busy_retry.rs"]

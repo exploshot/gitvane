@@ -41,7 +41,10 @@ pub use self::{
         PREVIEW_MAPPINGS, PREVIEW_SESSIONS, PREVIEW_SETTINGS, PREVIEW_VM_OWNERSHIP,
         PROVIDER_PROFILE_GENERATION, PROVIDER_PROFILES, REGISTERED_PREFIXES,
         REPOSITORY_COMMAND_OPTIONS, REPOSITORY_SETTINGS, REVIEW_MARK_HEADS, REVIEW_MARKS,
-        SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS, STACK_RECORDED_RESOLUTIONS,
+        SAVED_PR_INBOX_FILTER_GENERATION, SAVED_PR_INBOX_FILTERS, STACK_BRANCH_OWNERS,
+        STACK_DROPPED_CHANGE_SEQUENCE, STACK_DROPPED_CHANGES, STACK_GROUP_IMPORTS,
+        STACK_IDENTITIES, STACK_OPERATION_GATES, STACK_OPERATION_RESTORE_EDGES, STACK_OPERATIONS,
+        STACK_RECORDED_RESOLUTIONS, STACK_RECORDS, STACK_REVISIONS,
     },
     snapshot::Snapshot,
     transfer::{EXPORT_FORMAT, EXPORT_MAGIC},
@@ -56,6 +59,8 @@ use self::{
     },
 };
 use crate::error::{store_err, store_failure};
+
+const OPTIMISTIC_ATTEMPTS: usize = 32;
 
 pub struct Engine {
     database: Arc<Database>,
@@ -124,6 +129,24 @@ impl Engine {
 
     pub fn snapshot(&self) -> Result<Snapshot, Error> {
         Snapshot::begin(&self.database)
+    }
+
+    pub fn commit_optimistic<T>(
+        &self,
+        mut stage: impl FnMut(&Snapshot) -> Result<(WriteSet, T), Error>,
+    ) -> Result<T, Error> {
+        let mut remaining = OPTIMISTIC_ATTEMPTS;
+        loop {
+            let (writes, staged) = stage(&self.snapshot()?)?;
+            if writes.is_empty() {
+                return Ok(staged);
+            }
+            match self.submit(writes)?.wait() {
+                Ok(_) => return Ok(staged),
+                Err(Error::StoreWriteConflict { .. }) if remaining > 1 => remaining -= 1,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     pub fn subscribe(&self) -> watch::Receiver<RecordVersion> {

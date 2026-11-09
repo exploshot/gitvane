@@ -12,6 +12,8 @@ use crate::review_marks::{StoredReviewMark, StoredReviewMarkHead};
 use crate::sql::flow_executions::StoredFlowExecution;
 use crate::sql::flows::StoredFlow;
 use crate::sql::multiplan::StoredMultiplan;
+use crate::sql::stack_group::StoredDroppedChange;
+use crate::sql::{StackImportRecord, StackOperationRecord, StackRecord};
 
 pub const COMMIT_COUNTER: Keyspace<()> =
     Keyspace::new("engine.commit_counter", &[0x00, 0x01], 1, DurabilityClass::Synced);
@@ -123,6 +125,44 @@ pub const MCP_SERVER_ACTIVATIONS: Keyspace<StoredMcpServerActivation> =
 pub const AGENT_EGRESS_HOST_APPROVALS: Keyspace<()> =
     Keyspace::new("durable.agent_egress_host_approvals", &[0x3A, 0x06], 1, DurabilityClass::Synced);
 
+pub const STACK_RECORDS: Keyspace<StackRecord> =
+    Keyspace::new("durable.stack_records", &[0x3B, 0x01], 1, DurabilityClass::Synced);
+
+pub const STACK_IDENTITIES: Keyspace<String> =
+    Keyspace::new("durable.stack_identities", &[0x3B, 0x02], 1, DurabilityClass::Synced);
+
+pub const STACK_BRANCH_OWNERS: Keyspace<String> =
+    Keyspace::new("durable.stack_branch_owners", &[0x3B, 0x03], 1, DurabilityClass::Synced);
+
+pub const STACK_REVISIONS: Keyspace<i64> =
+    Keyspace::new("durable.stack_revisions", &[0x3B, 0x04], 1, DurabilityClass::Synced);
+
+pub const STACK_GROUP_IMPORTS: Keyspace<StackImportRecord> =
+    Keyspace::new("durable.stack_group_imports", &[0x3B, 0x05], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATIONS: Keyspace<StackOperationRecord> =
+    Keyspace::new("durable.stack_operations", &[0x3B, 0x06], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATION_GATES: Keyspace<i64> =
+    Keyspace::new("durable.stack_operation_gates", &[0x3B, 0x07], 1, DurabilityClass::Synced);
+
+pub const STACK_OPERATION_RESTORE_EDGES: Keyspace<Vec<crate::sql::StackEdgeRecord>> = Keyspace::new(
+    "durable.stack_operation_restore_edges",
+    &[0x3B, 0x08],
+    1,
+    DurabilityClass::Synced,
+);
+
+pub const STACK_DROPPED_CHANGES: Keyspace<StoredDroppedChange> =
+    Keyspace::new("durable.stack_dropped_changes", &[0x3B, 0x09], 1, DurabilityClass::Synced);
+
+pub const STACK_DROPPED_CHANGE_SEQUENCE: Keyspace<i64> = Keyspace::new(
+    "durable.stack_dropped_change_sequence",
+    &[0x3B, 0x0A],
+    1,
+    DurabilityClass::Synced,
+);
+
 #[cfg(feature = "test-support")]
 pub const PROBE_SYNCED: Keyspace<String> =
     Keyspace::new("engine.probe_synced", &[0x7F, 0x01], 1, DurabilityClass::Synced);
@@ -166,6 +206,16 @@ pub const REGISTERED_PREFIXES: &[KeyspacePrefix] = &[
     MCP_TOOL_APPROVALS.prefix(),
     MCP_SERVER_ACTIVATIONS.prefix(),
     AGENT_EGRESS_HOST_APPROVALS.prefix(),
+    STACK_RECORDS.prefix(),
+    STACK_IDENTITIES.prefix(),
+    STACK_BRANCH_OWNERS.prefix(),
+    STACK_REVISIONS.prefix(),
+    STACK_GROUP_IMPORTS.prefix(),
+    STACK_OPERATIONS.prefix(),
+    STACK_OPERATION_GATES.prefix(),
+    STACK_OPERATION_RESTORE_EDGES.prefix(),
+    STACK_DROPPED_CHANGES.prefix(),
+    STACK_DROPPED_CHANGE_SEQUENCE.prefix(),
     #[cfg(feature = "test-support")]
     PROBE_SYNCED.prefix(),
     #[cfg(feature = "test-support")]

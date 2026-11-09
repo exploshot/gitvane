@@ -555,17 +555,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    pr_inbox_last_used_filter (slot) {
-        slot -> Integer,
-        bucket -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        saved_filter_id -> Nullable<Text>,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
     provider_account (id) {
         id -> Text,
         provider_kind -> Text,
@@ -916,17 +905,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    saved_pr_inbox_filter (id) {
-        id -> Text,
-        name -> Text,
-        validated_filter_json -> Nullable<Text>,
-        include_drafts -> Bool,
-        sort_order -> Integer,
-        updated_at -> BigInt,
-    }
-}
-
-diesel::table! {
     saved_pr_view (id) {
         id -> Text,
         provider_account_id -> Nullable<Text>,
@@ -1069,7 +1047,6 @@ diesel::table! {
 
 diesel::joinable!(draft_comment -> review_draft (review_draft_id));
 diesel::joinable!(local_agent_review_suggestions -> local_agent_review_reports (run_id));
-diesel::joinable!(pr_inbox_last_used_filter -> saved_pr_inbox_filter (saved_filter_id));
 diesel::joinable!(provider_account_team -> provider_account (provider_account_id));
 diesel::joinable!(provider_account_team_refresh -> provider_account (provider_account_id));
 diesel::joinable!(provider_repository -> provider_account (provider_account_id));
@@ -1170,7 +1147,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     durable_worktree_view_state,
     conditional_request_validator,
     draft_comment,
-    pr_inbox_last_used_filter,
     provider_account,
     provider_account_team,
     provider_account_team_refresh,
@@ -1200,7 +1176,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,
-    saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,
     stack,

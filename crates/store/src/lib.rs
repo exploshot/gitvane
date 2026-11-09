@@ -81,11 +81,11 @@ pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };
 pub use repository_settings::{get_repository_settings, put_repository_settings};
-pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,
 };
+pub use stack_resolution::{load_stack_resolution, record_stack_resolution};
 #[cfg(unix)]
 mod sidecar_lock;
 pub use pr_flow_insights_cache::{get_pr_flow_insights_cache, put_pr_flow_insights_cache};

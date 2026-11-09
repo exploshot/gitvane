@@ -31,8 +31,7 @@ use store::sql_schema::{
     review_analysis_settings, review_draft, saved_pr_inbox_filter, saved_pr_view,
     saved_pr_view_preset_seed, stack, stack_edge, stack_frozen_branch, stack_import,
     stack_native_chain_override, stack_node, stack_operation, stack_operation_restore_edge,
-    stack_operation_step, stack_provider_binding, stack_revision,
-    worktree,
+    stack_operation_step, stack_provider_binding, stack_revision, worktree,
 };
 
 use crate::sql_support::{open_in, scratch, user_table_names};

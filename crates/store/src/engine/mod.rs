@@ -51,7 +51,7 @@ pub use self::{
 use self::{
     committer::{QueuedWrite, begin_immediate},
     filesystem::refuse_network_filesystem,
-    format::{guard_format, migrate, open_database, stored_format},
+    format::{guard_format, migrate, open_database, refuse_newer_format, stored_format},
     metrics::EngineMetrics,
     table::{
         ENGINE_RECORDS, ENGINE_SUBJECT, typed_record, write_commit_counter, write_format_version,
@@ -80,6 +80,7 @@ impl Engine {
     ) -> Result<Self, Error> {
         validate(limits)?;
         refuse_network_filesystem(path)?;
+        refuse_newer_format(path, target_format)?;
         let mut database = open_database(path, ConcurrencyMode::MultiWriter)?;
         if stored_format(&database)?.is_some_and(|stored| stored < target_format) {
             database = migrate(path, database, target_format, steps)?;

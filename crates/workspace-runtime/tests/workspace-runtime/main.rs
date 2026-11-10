@@ -204,6 +204,8 @@ mod result_accessors;
 mod review_inventory;
 #[path = "../review_precompute.rs"]
 mod review_precompute;
+#[path = "../settings_watch.rs"]
+mod settings_watch;
 #[path = "../source_registry.rs"]
 mod source_registry;
 #[path = "../stack_mutation.rs"]
@@ -220,5 +222,3 @@ mod worktree_placement;
 mod worktree_registry;
 #[path = "../worktree_settings.rs"]
 mod worktree_settings;
-#[path = "../settings_watch.rs"]
-mod settings_watch;

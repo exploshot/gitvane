@@ -7,7 +7,10 @@ use crate::element_ids::{DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, DISCARD_CONFIRM_
 use crate::theme;
 
 pub fn discard_confirmation(
+    title: &'static str,
     subject: &str,
+    warning: &'static str,
+    confirm_label: &'static str,
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
@@ -21,16 +24,16 @@ pub fn discard_confirmation(
         .border_1()
         .border_color(rgb(theme::DANGER))
         .bg(rgb(theme::SURFACE_RAISED))
-        .child(section_title(copy::DISCARD_TITLE))
+        .child(section_title(title))
         .child(muted_text(SharedString::from(subject.to_owned())))
-        .child(muted_text(copy::DISCARD_WARNING))
+        .child(muted_text(warning))
         .child(
             div()
                 .flex()
                 .gap_2()
                 .child(action_button(
                     DISCARD_CONFIRM_ID,
-                    copy::ACTION_DISCARD,
+                    confirm_label,
                     true,
                     move |event, window, cx| on_confirm(event, window, cx),
                 ))

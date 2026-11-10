@@ -1,0 +1,234 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
+};
+
+use super::{RepositoryState, RepositoryView};
+use crate::atoms::{edited_query, search_field};
+use crate::copy;
+use crate::element_ids::MANAGEMENT_INPUT_ID;
+use crate::jobs::track;
+use crate::messages::MessageSeverity;
+use crate::model::{
+    DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementModel, ManagementPlan, ManagementTab,
+};
+use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
+use crate::runtime::RuntimeFuture;
+
+impl RepositoryView {
+    pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
+        match action {
+            ManagementAction::Open(tab) => {
+                self.management.open(tab);
+                self.load_management(tab, cx);
+            }
+            ManagementAction::Close => self.management.close(),
+            ManagementAction::AddWorktree => match self.management.add_worktree(&self.path) {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::SaveStash => {
+                let plan = self.management.save_stash();
+                self.spawn_management_plan(plan, cx);
+            }
+            ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
+            ManagementAction::DropStash(index) => self.management.request_drop(index),
+            ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
+            ManagementAction::ApplyStash(index) => {
+                let plan = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        ManagementModel::apply_stash(&data.stashes, index)
+                    }
+                    _ => None,
+                };
+                if let Some(plan) = plan {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
+            ManagementAction::InspectSubmodule(index) => {
+                if let Some(path) = self.management.submodule_path(index) {
+                    let reading = self.runtime.inspect_submodule(self.path.clone(), path);
+                    self.spawn_management_read(
+                        copy::JOB_INSPECTING_SUBMODULE,
+                        copy::SUBMODULE_INSPECT_FAILED,
+                        reading,
+                        ManagementModel::set_inspection,
+                        cx,
+                    );
+                }
+            }
+            ManagementAction::Confirm => {
+                let plan = match &self.state {
+                    RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
+                    _ => None,
+                };
+                if let Some(plan) = plan {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
+            ManagementAction::Cancel => self.management.cancel(),
+        }
+        cx.notify();
+    }
+
+    fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
+        match tab {
+            ManagementTab::Stashes => {}
+            ManagementTab::Worktrees => {
+                let reading = self.runtime.worktrees(self.path.clone());
+                self.spawn_management_read(
+                    copy::JOB_LOADING_WORKTREES,
+                    copy::WORKTREES_LOAD_FAILED,
+                    reading,
+                    ManagementModel::set_worktrees,
+                    cx,
+                );
+            }
+            ManagementTab::Submodules => {
+                let reading = self.runtime.submodules(self.path.clone());
+                self.spawn_management_read(
+                    copy::JOB_LOADING_SUBMODULES,
+                    copy::SUBMODULES_LOAD_FAILED,
+                    reading,
+                    ManagementModel::set_submodules,
+                    cx,
+                );
+            }
+            ManagementTab::BranchHealth => {
+                let base = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        data.head_branch().map(|branch| branch.full_name.clone())
+                    }
+                    _ => None,
+                };
+                match base {
+                    Some(base_ref) => {
+                        let reading = self.runtime.branch_hygiene(
+                            self.path.clone(),
+                            base_ref,
+                            DEFAULT_STALE_AFTER_DAYS,
+                        );
+                        self.spawn_management_read(
+                            copy::JOB_LOADING_BRANCH_HEALTH,
+                            copy::BRANCH_HEALTH_LOAD_FAILED,
+                            reading,
+                            ManagementModel::set_hygiene,
+                            cx,
+                        );
+                    }
+                    None => {
+                        self.management.close();
+                        self.refuse_management(copy::HEALTH_NO_BASE, cx);
+                    }
+                }
+            }
+        }
+    }
+
+    fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
+        });
+    }
+
+    fn spawn_management_read<T: Send + 'static>(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        reading: RuntimeFuture<T>,
+        apply: fn(&mut ManagementModel, T),
+        cx: &mut Context<Self>,
+    ) {
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, job, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(value) => apply(&mut view.management, value),
+                        Err(error) => view.report_operation_error(failure, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
+        let ManagementPlan { operation, job, failure } = plan;
+        let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, job, working, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(_) => {
+                        view.announce(copy::MANAGEMENT_DONE, cx);
+                        view.management.set_draft(String::new());
+                        view.reload(cx);
+                        if let Some(tab) = view.management.tab() {
+                            view.load_management(tab, cx);
+                        }
+                    }
+                    Err(error) => view.report_operation_error(failure, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let enabled = matches!(self.state, RepositoryState::Ready(_));
+        management_toolbar(self.management.tab(), enabled, &self.management_handler(cx))
+    }
+
+    pub(super) fn management_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let tab = self.management.tab()?;
+        let handler = self.management_handler(cx);
+        let input = tab.input().map(|spec| {
+            let focused = self.management_focus.is_focused(window);
+            let field = search_field(
+                MANAGEMENT_INPUT_ID,
+                self.management.draft(),
+                spec.placeholder,
+                focused,
+            )
+            .track_focus(&self.management_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.management_focus, cx)
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if let Some(draft) = edited_query(this.management.draft(), &event.keystroke) {
+                    this.management.set_draft(draft);
+                    cx.notify();
+                }
+            }));
+            (spec, field)
+        });
+        Some(management_panel(
+            tab,
+            &self.management.body(&data.stashes),
+            input,
+            self.management.confirmation(&data.stashes),
+            &handler,
+        ))
+    }
+
+    fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {
+        let entity = cx.entity();
+        Rc::new(move |action: ManagementAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.management_action(action, cx))
+        })
+    }
+}

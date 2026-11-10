@@ -8,7 +8,6 @@ use super::detail::Unavailable;
 use super::graph::timestamp_label;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
-use crate::theme;
 
 const UTC_OFFSET_MINUTES: i32 = 0;
 
@@ -100,7 +99,7 @@ pub struct InspectionModel {
 }
 
 fn short(sha: &str) -> SharedString {
-    SharedString::from(sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>())
+    SharedString::from(super::rebase::short_oid(sha))
 }
 
 fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {

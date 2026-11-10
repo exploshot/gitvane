@@ -210,6 +210,8 @@ mod rebase_sequencer;
 mod ref_prefixes;
 #[path = "../ref_snapshot.rs"]
 mod ref_snapshot;
+#[path = "../ref_write.rs"]
+mod ref_write;
 #[path = "../remote_guard.rs"]
 mod remote_guard;
 #[path = "../remote_guard_rejections.rs"]

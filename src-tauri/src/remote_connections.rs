@@ -2163,6 +2163,8 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "branch_fast_forward_refused" => Ok(IpcErrorCode::BranchFastForwardRefused),
         "branch_mutation_refused" => Ok(IpcErrorCode::BranchMutationRefused),
         "tag_exists" => Ok(IpcErrorCode::TagExists),
+        "ref_write_protected" => Ok(IpcErrorCode::RefWriteProtected),
+        "ref_old_value_mismatch" => Ok(IpcErrorCode::RefOldValueMismatch),
         "tag_target_invalid" => Ok(IpcErrorCode::TagTargetInvalid),
         "patch_rejected" => Ok(IpcErrorCode::PatchRejected),
         "patch_path_refused" => Ok(IpcErrorCode::PatchPathRefused),

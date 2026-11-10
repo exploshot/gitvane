@@ -1590,6 +1590,37 @@ pub struct TagCreateOutcome {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
+pub struct RefSetRequest {
+    pub ref_name: String,
+    pub new_oid: String,
+    pub expected_old_oid: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub allow_protected: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+pub struct RefDeleteRequest {
+    pub ref_name: String,
+    pub expected_old_oid: Option<String>,
+    #[serde(default)]
+    #[specta(optional)]
+    pub allow_protected: bool,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RefWriteOutcome {
+    pub ref_name: String,
+    pub old_oid: Option<String>,
+    pub new_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
 pub struct WorktreeLockRequest {
     pub worktree_path: String,
     pub locked: bool,

@@ -3,11 +3,11 @@ use std::path::Path;
 use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
-use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::ProviderTokenKind;
 use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
 use shared_types::user_guest_layer::UserLayerStatus;
+use shared_types::{AgentSettingsStatus, StoreIdentity};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
@@ -46,6 +46,7 @@ pub enum ManagedCommand {
     RemoveAllGuestLayers,
     PruneGuestLayers,
     RefreshGuestLayers,
+    RefreshStorage,
     RevokeConsent(String),
     Fetch(String),
     Push(String),
@@ -61,6 +62,7 @@ impl ManagedCommand {
             Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
             Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
             Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
+            Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -266,20 +268,34 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
 }
 
 pub fn about_rows(
+    name: &str,
     version: &str,
     data_dir: &Path,
     settings_file: &Path,
-    schema: u32,
+    identity: &StoreIdentity,
 ) -> Vec<ManagedRow> {
-    [
+    let mut rows: Vec<ManagedRow> = [
+        (copy::ABOUT_NAME, name.to_owned()),
         (copy::ABOUT_VERSION, version.to_owned()),
         (copy::ABOUT_DATA_DIRECTORY, data_dir.display().to_string()),
         (copy::ABOUT_SETTINGS_FILE, settings_file.display().to_string()),
-        (copy::ABOUT_SCHEMA, schema.to_string()),
+        (copy::ABOUT_SCHEMA, identity.schema_version.to_string()),
+        (copy::STORAGE_FILE, identity.file_name.clone()),
+        (copy::STORAGE_GRAPH_ROWS, identity.commit_graph_cache_rows.to_string()),
+        (copy::STORAGE_VIEW_ROWS, identity.worktree_view_state_rows.to_string()),
+        (copy::STORAGE_SETTINGS_ROWS, identity.app_settings_rows.to_string()),
+        (copy::STORAGE_SESSION_ROWS, identity.workspace_session_rows.to_string()),
     ]
     .into_iter()
     .map(|(title, detail)| row(title, title, detail, Vec::new()))
-    .collect()
+    .collect();
+    rows.push(row(
+        copy::STORAGE_REFRESH_ID,
+        copy::STORAGE_REFRESH_TITLE,
+        copy::STORAGE_REFRESH_DETAIL,
+        vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
+    ));
+    rows
 }
 
 fn guest_layer_state(layer: &GuestLayerStatus) -> &'static str {

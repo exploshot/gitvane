@@ -12,7 +12,7 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
 use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
-use store::{AccountRegistryMutation, SqlStore};
+use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
@@ -111,6 +111,7 @@ pub struct ManagedBackend {
     provider: Arc<ProviderService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
+    cache: Option<Arc<StoreHandle>>,
     agent_status_loader: AgentStatusLoader,
     sign_in: Option<Arc<SignInRegistry>>,
 }
@@ -128,6 +129,7 @@ impl ManagedBackend {
             provider,
             data_dir,
             engine: None,
+            cache: None,
             sign_in: None,
             agent_status_loader: Arc::new(core_agent_status),
         }
@@ -135,6 +137,11 @@ impl ManagedBackend {
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
         self.engine = Some(engine);
+        self
+    }
+
+    pub fn with_cache(mut self, cache: Arc<StoreHandle>) -> Self {
+        self.cache = Some(cache);
         self
     }
 
@@ -202,6 +209,7 @@ impl ManagedBackend {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let cache = self.cache.clone();
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
@@ -233,9 +241,21 @@ impl ManagedBackend {
                     Ok(engine_rows(&grants, repository))
                 }
                 ManagedPage::About => {
-                    let settings_file =
-                        blocking(move || store::global_settings_path(&store)).await?;
-                    Ok(about_rows(APP_VERSION, &data_dir, &settings_file, store::SCHEMA_VERSION))
+                    let cache = cache.ok_or_else(|| Error::Validation {
+                        reason: copy::STORAGE_UNAVAILABLE.to_owned(),
+                    })?;
+                    blocking(move || {
+                        let settings_file = store::global_settings_path(&store)?;
+                        let identity = store::store_identity(&cache, &store)?;
+                        Ok(about_rows(
+                            copy::APPLICATION_NAME,
+                            APP_VERSION,
+                            &data_dir,
+                            &settings_file,
+                            &identity,
+                        ))
+                    })
+                    .await
                 }
             }
         })
@@ -308,6 +328,7 @@ impl ManagedBackend {
                 ManagedCommand::RefreshGuestLayers => {
                     guest_layers::status(&data_dir).await.map(|_| None)
                 }
+                ManagedCommand::RefreshStorage => Ok(None),
             }
         })
     }

@@ -2,7 +2,7 @@ use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views::sanitize;
 use clap::Args;
-use shared_errors::Error;
+use shared_errors::{Error, ErrorClass};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const COMMAND: &str = "cherry-pick";
@@ -66,5 +66,6 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
     };
     let label = if conflicted { CONFLICTED_TEXT } else { label };
     let text = format!("{label} {}\n", sanitize(&commit.commit_oid));
-    Output::new(COMMAND, &result, text)
+    let output = Output::new(COMMAND, &result, text)?;
+    if conflicted { Ok(output.with_exit_class(ErrorClass::Conflict)) } else { Ok(output) }
 }

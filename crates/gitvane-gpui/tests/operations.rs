@@ -657,7 +657,6 @@ fn a_conflicted_cherry_pick_classifies_as_conflicted() {
         (None, OperationOutcome::Completed),
         (Some("conflict"), OperationOutcome::Conflicted(None)),
     ];
-    assert_eq!(cases.len(), 2);
     for (conflict, expected) in cases {
         assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
     }

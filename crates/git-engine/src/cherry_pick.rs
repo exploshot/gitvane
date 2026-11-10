@@ -11,7 +11,7 @@ use crate::{
     validation::repository_operation_in_progress,
 };
 
-const OPERATION: &str = "cherry_pick";
+pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
 const INVALID_REVISION: &str = "cherry-pick revision is invalid";
 const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";

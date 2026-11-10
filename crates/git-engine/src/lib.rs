@@ -129,8 +129,8 @@ pub use changelog::{ChangelogCommit, read_changelog_commits};
 pub use checkout::inspect_context_target;
 pub use checkout::{checkout_branch, checkout_commit, create_branch, delete_branch};
 pub use cherry_pick::{
-    abort_cherry_pick, cherry_pick_commits, cherry_pick_in_progress, continue_cherry_pick,
-    skip_cherry_pick,
+    OPERATION as CHERRY_PICK_OPERATION, abort_cherry_pick, cherry_pick_commits,
+    cherry_pick_in_progress, continue_cherry_pick, skip_cherry_pick,
 };
 #[cfg(unix)]
 pub use clone_process::{

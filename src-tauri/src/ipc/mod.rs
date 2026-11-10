@@ -1373,11 +1373,10 @@ pub async fn revert_commit(
     .map_err(IpcError::from)
 }
 
-const CHERRY_PICK_OPERATION: &str = "cherry_pick";
 fn completed_cherry_pick(outcome: CherryPickOutcome) -> Result<CommitOutcome, IpcError> {
     match outcome.conflict {
         Some(detail) => Err(IpcError::from(shared_errors::Error::Git {
-            operation: CHERRY_PICK_OPERATION,
+            operation: git_engine::CHERRY_PICK_OPERATION,
             detail,
         })),
         None => Ok(outcome.commit),

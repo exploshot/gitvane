@@ -940,6 +940,13 @@ pub struct CommitRequest {
     pub no_verify: bool,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CherryPickOutcome {
+    pub commit: CommitOutcome,
+    pub conflict: Option<String>,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitOutcome {

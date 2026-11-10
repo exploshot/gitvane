@@ -90,7 +90,11 @@ impl SettingsWrite {
         match self {
             Self::App(settings) => operational_settings::save_app_settings(store, &settings),
             Self::Repository { common, settings } => {
-                repository_settings::write(store, &common, settings).map(drop)
+                repository_settings::update(store, &common, |current| {
+                    *current = settings;
+                    Ok(())
+                })
+                .map(drop)
             }
         }
     }
@@ -127,8 +131,12 @@ fn pointer(key: &str) -> String {
 fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<SettingDisplay> {
     let key = descriptor.key;
     match (descriptor.kind, value) {
-        (SettingKind::Toggle, Some(Value::Bool(on))) => Ok(SettingDisplay::Toggle(*on)),
-        (SettingKind::Toggle, None) => Ok(SettingDisplay::UnsetToggle),
+        (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, Some(Value::Bool(on))) => {
+            Ok(SettingDisplay::Toggle(*on))
+        }
+        (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, None) => {
+            Ok(SettingDisplay::UnsetToggle)
+        }
         (SettingKind::Choice { options }, Some(Value::String(current))) => {
             Ok(SettingDisplay::Choice { options, current: current.clone() })
         }
@@ -155,7 +163,9 @@ fn written_value(
     let key = descriptor.key;
     match (descriptor.kind, value) {
         (SettingKind::Map, _) => Err(refusal(key, SettingsEditRejection::ReadOnly)),
-        (SettingKind::Toggle, SettingValue::Toggle(on)) => Ok(Value::Bool(on)),
+        (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, SettingValue::Toggle(on)) => {
+            Ok(Value::Bool(on))
+        }
         (SettingKind::Choice { .. }, SettingValue::Choice(choice)) => Ok(Value::String(choice)),
         (SettingKind::Number { .. }, SettingValue::Number(number)) => Ok(Value::from(number)),
         (SettingKind::Text, SettingValue::Text(text)) if text.is_empty() && existing.is_null() => {

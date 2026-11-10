@@ -106,6 +106,9 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
 }
 
 fn global_level(config: &Config) -> Result<Option<Config>, Error> {
+    if std::env::var_os(GLOBAL_CONFIG_VARIABLE).is_some() {
+        return created_global().map(Some);
+    }
     match config.open_level(ConfigLevel::Global) {
         Ok(global) => Ok(Some(global)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),

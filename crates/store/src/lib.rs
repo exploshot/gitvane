@@ -112,7 +112,7 @@ pub use pr_inbox_filters::{
 pub use repository_command_options::{
     get_repository_command_options, put_repository_command_options,
 };
-pub use repository_settings::{get_repository_settings, put_repository_settings};
+pub use repository_settings::{get_repository_settings, update_repository_settings};
 pub use review_marks::{
     MAX_REVIEW_MARK_NODE_ID_BYTES, MAX_REVIEW_MARKS_PER_PR, RETAINED_REVIEW_MARK_HEADS,
     StoredReviewMark, StoredReviewMarkHead,
@@ -230,7 +230,7 @@ pub use durable::{
     DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION, get_app_settings,
     get_scheduled_advisory_corpus_snapshot, get_window_bounds, get_workspace_session,
     put_app_settings, put_scheduled_advisory_corpus_snapshot, put_window_bounds,
-    put_workspace_session, store_identity,
+    put_workspace_session, store_identity, update_app_settings,
 };
 pub use gitlab_review_lock::{GitlabReviewLockGuard, acquire_gitlab_review_lock};
 pub use history_size_cache::{get_history_size_report, put_history_size_report};

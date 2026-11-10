@@ -263,6 +263,21 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_locked(path, value)
 }
 
+pub(crate) fn update<T, F>(path: &Path, scope: SettingScope, change: F) -> Result<T>
+where
+    T: Serialize + DeserializeOwned + Default,
+    F: FnOnce(&mut T) -> Result<()>,
+{
+    let _guard = lock(path)?;
+    let mut current = match read::<T>(path, scope)? {
+        Some(current) => current,
+        None => T::default(),
+    };
+    change(&mut current)?;
+    write_locked(path, &current)?;
+    Ok(current)
+}
+
 fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let body = toml::to_string(value).map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
     let fresh_text = format!("{VERSION_KEY} = {SETTINGS_FILE_VERSION}\n{body}");

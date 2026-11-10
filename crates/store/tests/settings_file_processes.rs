@@ -12,7 +12,7 @@ use store::engine::{
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME,
     durable_engine_path, get_app_settings, open_app_sql_store, open_peer_sql_store,
-    put_app_settings, put_raw_durable_blob_for_test,
+    put_app_settings, put_raw_durable_blob_for_test, update_app_settings,
 };
 
 const CHILD_ROOT: &str = "NGG2419_CHILD_ROOT";
@@ -31,6 +31,9 @@ const BLOCKED_PROBE: Duration = Duration::from_millis(400);
 const BLOCKED_TEST: &str = "settings_file_processes::a_held_lock_blocks_a_writing_process";
 const WRITERS_TEST: &str =
     "settings_file_processes::two_processes_writing_concurrently_leave_a_valid_file";
+const KEYS_TEST: &str =
+    "settings_file_processes::two_processes_setting_different_keys_both_persist";
+const RESTORE_ROLE: &str = "restore";
 const OPENERS_TEST: &str = "settings_file_processes::concurrent_openers_migrate_exactly_once";
 
 struct ChildGuard {
@@ -259,4 +262,52 @@ fn concurrent_openers_migrate_exactly_once() {
     let store = open_app_sql_store(root.path()).expect("final open");
     assert_eq!(get_app_settings(&store).expect("read"), Some(settings_with(true)));
     assert!(root.path().join(SETTINGS_FILE_NAME).is_file());
+}
+
+#[test]
+fn two_processes_setting_different_keys_both_persist() {
+    let raised_font_size = AppSettings::default().appearance.font_size_px + 1;
+    if let Some(root) = std::env::var_os(CHILD_ROOT) {
+        let restore = std::env::var(CHILD_VALUE).expect("value") == RESTORE_ROLE;
+        let store = open_peer_sql_store(Path::new(&root)).expect("child open");
+        announce(READY_LINE);
+        wait_for_release();
+        for _ in 0..WRITER_ITERATIONS {
+            update_app_settings(&store, |settings| {
+                if restore {
+                    settings.general.restore_session_on_launch = true;
+                } else {
+                    settings.appearance.font_size_px = raised_font_size;
+                }
+                Ok(())
+            })
+            .expect("child update");
+        }
+        announce(DONE_LINE);
+        return;
+    }
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    put_app_settings(&store, &AppSettings::default()).expect("seed file");
+    let mut children: Vec<ChildGuard> = [RESTORE_ROLE, "font"]
+        .iter()
+        .map(|value| ChildGuard::spawn(KEYS_TEST, root.path(), value))
+        .collect();
+    assert_eq!(children.len(), WRITER_COUNT);
+    for child in &children {
+        child.line_with_prefix(READY_LINE);
+    }
+    for child in &mut children {
+        child.release();
+    }
+    for child in &children {
+        child.line_with_prefix(DONE_LINE);
+    }
+    let settled = get_app_settings(&store).expect("read").expect("file present");
+    assert!(settled.general.restore_session_on_launch);
+    assert_eq!(settled.appearance.font_size_px, raised_font_size);
+    assert!(!AppSettings::default().general.restore_session_on_launch);
+    for child in children {
+        child.finish();
+    }
 }

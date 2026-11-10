@@ -75,6 +75,15 @@ pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> 
     Ok(Some(settings))
 }
 
+pub fn update_app_settings(
+    store: &SqlStore,
+    change: impl FnOnce(&mut AppSettings) -> Result<(), Error>,
+) -> Result<AppSettings, Error> {
+    let path = settings_file::global_path(store)?;
+    settings_file::require_available(store, &path)?;
+    settings_file::update(&path, SettingScope::Global, change)
+}
+
 pub fn put_app_settings(store: &SqlStore, settings: &AppSettings) -> Result<(), Error> {
     settings_file::write(&settings_file::global_path(store)?, settings)
 }

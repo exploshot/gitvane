@@ -35,3 +35,13 @@ pub fn app_settings(store: &store::SqlStore) -> Result<AppSettings> {
 pub fn save_app_settings(store: &store::SqlStore, settings: &AppSettings) -> Result<()> {
     store::put_app_settings(store, settings.validated()?)
 }
+
+pub fn update_app_settings(
+    store: &store::SqlStore,
+    change: impl FnOnce(&mut AppSettings) -> Result<()>,
+) -> Result<AppSettings> {
+    store::update_app_settings(store, |settings| {
+        change(settings)?;
+        settings.validated().map(drop)
+    })
+}

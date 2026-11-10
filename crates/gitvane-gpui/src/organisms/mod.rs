@@ -10,6 +10,7 @@ mod discard_confirmation;
 mod icon_rail;
 mod management;
 mod message_list;
+mod model_provider_form;
 mod operations;
 mod pull_request_card;
 mod remote_worker_panel;
@@ -39,6 +40,7 @@ pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
+pub use model_provider_form::model_provider_form;
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,

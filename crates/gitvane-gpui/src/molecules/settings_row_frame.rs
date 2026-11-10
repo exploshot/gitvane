@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{AnyElement, Div, SharedString, div, rgb};
 
-use crate::atoms::section_title;
+use crate::atoms::{ActionHandler, action_click, section_title, text_action};
 use crate::theme;
 
 pub fn settings_row_frame(
@@ -33,4 +33,18 @@ pub fn label_actions_row(
         .gap_3()
         .child(section_title(label))
         .child(div().flex().items_center().gap_3().children(actions))
+}
+
+pub fn cycle_row<A: Clone + 'static>(
+    selector: &'static str,
+    label: &'static str,
+    value: &'static str,
+    on_action: &ActionHandler<A>,
+    action: A,
+) -> Div {
+    settings_row_frame(
+        selector.to_owned(),
+        [section_title(label).into_any_element()],
+        [text_action(selector, value, true, action_click(on_action, action)).into_any_element()],
+    )
 }

@@ -11,6 +11,7 @@ mod inspection;
 mod managed;
 mod management;
 mod message_rows;
+mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
@@ -59,7 +60,8 @@ pub use inspection::{
 };
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    ManagedState, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
@@ -67,6 +69,7 @@ pub use management::{
     ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
+pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
     OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,

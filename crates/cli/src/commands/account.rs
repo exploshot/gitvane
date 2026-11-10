@@ -3,7 +3,9 @@ use std::sync::Arc;
 use clap::Subcommand;
 use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
 use shared_errors::Error;
-use shared_types::account_registry::{AccountCredentialReference, AccountId, AccountToolKind};
+use shared_types::account_registry::{
+    AccountCredentialReference, AccountId, AccountToolKind, DEFAULT_ACCOUNT_CONCURRENCY_CAP,
+};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInRequest, ProviderSignInStatus, ProviderTokenKind,
@@ -228,6 +230,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 tool.into(),
                 label,
                 AccountCredentialReference::ApiKey { handle },
+                DEFAULT_ACCOUNT_CONCURRENCY_CAP,
             )
             .await?;
             Output::new("account.model.api_key", &snapshot, "Model account added\n".to_owned())
@@ -239,6 +242,7 @@ async fn run_model(command: ModelAccountCommand) -> Result<Output, Failure> {
                 tool.into(),
                 label,
                 AccountCredentialReference::Endpoint { url },
+                DEFAULT_ACCOUNT_CONCURRENCY_CAP,
             )
             .await?;
             Output::new("account.model.local", &snapshot, "Model account added\n".to_owned())

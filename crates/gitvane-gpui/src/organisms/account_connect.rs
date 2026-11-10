@@ -13,7 +13,7 @@ use crate::element_ids::{
     ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, account_field_id,
 };
 use crate::model::{AccountAction, AccountField, AccountForm, SignInAvailability, sign_in_line};
-use crate::molecules::{label_actions_row, settings_row_frame};
+use crate::molecules::{cycle_row, label_actions_row};
 
 const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -25,20 +25,6 @@ fn shown(form: &AccountForm, field: AccountField) -> String {
     } else {
         text.to_owned()
     }
-}
-
-fn cycle(
-    selector: &'static str,
-    label: &'static str,
-    value: &'static str,
-    on_action: &ActionHandler<AccountAction>,
-    action: AccountAction,
-) -> Div {
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [text_action(selector, value, true, action_click(on_action, action)).into_any_element()],
-    )
 }
 
 fn field_row(
@@ -75,7 +61,7 @@ fn sign_in_panel(
         let note = (availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         return panel
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_SCOPE_ID,
                 copy::ACCOUNT_SCOPE,
                 form.scope_label(),
@@ -154,21 +140,21 @@ pub fn account_connect(
             .flex()
             .flex_col()
             .gap_3()
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_KIND_ID,
                 copy::ACCOUNT_PROVIDER,
                 form.kind_label(),
                 on_action,
                 AccountAction::CycleKind,
             ))
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_DEPLOYMENT_ID,
                 copy::ACCOUNT_HOSTING,
                 form.deployment_label(),
                 on_action,
                 AccountAction::CycleDeployment,
             ))
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_TOKEN_KIND_ID,
                 copy::ACCOUNT_TOKEN_KIND,
                 form.token_kind_label(),

@@ -884,6 +884,7 @@ pub async fn add_other_connection(
     tool: AccountToolKind,
     label: String,
     credential: AccountCredentialReference,
+    concurrency_cap: usize,
 ) -> Result<ModelProviderSnapshot> {
     if matches!(&credential, AccountCredentialReference::SubscriptionProfile) {
         return Err(login_error());
@@ -892,6 +893,7 @@ pub async fn add_other_connection(
     let mut profile = new_profile(&registry, tool)?;
     profile.label = label;
     profile.credential = credential;
+    profile.concurrency_cap = concurrency_cap;
     mutate_with_probe(store, profile_root, revision, AccountRegistryMutation::Add(profile)).await
 }
 

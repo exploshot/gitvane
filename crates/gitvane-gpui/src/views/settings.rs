@@ -1,4 +1,5 @@
 mod accounts;
+mod model_providers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -116,6 +117,7 @@ pub struct SettingsView {
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
     accounts: accounts::AccountsState,
+    models: model_providers::ModelProvidersState,
 }
 
 impl SettingsView {
@@ -146,6 +148,7 @@ impl SettingsView {
             agent_status: None,
             agent_status_loading: false,
             accounts: accounts::AccountsState::default(),
+            models: model_providers::ModelProvidersState::default(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -278,9 +281,11 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.unfocus();
+        self.models.unfocus();
         self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
@@ -326,6 +331,9 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
+        if self.run_model_view_command(&command, cx) {
+            return;
+        }
         let Some(backend) = self.backend.clone() else {
             return;
         };
@@ -792,7 +800,9 @@ impl SettingsView {
         self.commit_editing(cx);
         self.change_model(|model| model.select(category), cx);
         self.accounts.unfocus();
+        self.models.unfocus();
         self.managed = None;
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
@@ -807,7 +817,7 @@ impl SettingsView {
             self.record(id, event, cx);
             return;
         }
-        if self.account_key(event, cx) {
+        if self.account_key(event, cx) || self.model_key(event, cx) {
             return;
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
@@ -923,8 +933,11 @@ impl SettingsView {
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
         };
-        let section = (self.managed_page() == Some(ManagedPage::GitAccounts))
-            .then(|| self.accounts_section(cx));
+        let section = match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
+            Some(ManagedPage::ModelProviders) => Some(self.model_providers_section(cx)),
+            _ => None,
+        };
         div()
             .flex()
             .flex_col()

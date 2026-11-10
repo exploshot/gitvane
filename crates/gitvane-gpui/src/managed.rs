@@ -1,13 +1,13 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use gitvane_core::model_providers;
+use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
-use shared_types::account_registry::AccountId;
+use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
@@ -20,8 +20,8 @@ use workspace_runtime::{guest_layers, user_layers};
 use crate::copy;
 use crate::model::{
     CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
-    ManagedRow, about_rows, engine_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, push_outcome_rows,
+    ManagedRow, ModelLogin, about_rows, engine_rows, fetch_outcome_rows, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows, push_outcome_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -113,6 +113,41 @@ pub struct ManagedBackend {
     engine: Option<RepositoryRuntime>,
     agent_status_loader: AgentStatusLoader,
     sign_in: Option<Arc<SignInRegistry>>,
+    logins: Arc<Mutex<Vec<ModelLogin>>>,
+}
+
+fn lock_logins(
+    logins: &Mutex<Vec<ModelLogin>>,
+) -> Result<std::sync::MutexGuard<'_, Vec<ModelLogin>>> {
+    logins.lock().map_err(|_| Error::ModelProviderLoginFailed)
+}
+
+fn settle_login(
+    logins: &Mutex<Vec<ModelLogin>>,
+    tool: Option<AccountToolKind>,
+    status: &ModelProviderLoginStatus,
+) -> Result<()> {
+    let Some(id) = status.account_id.as_ref() else {
+        return Ok(());
+    };
+    let mut logins = lock_logins(logins)?;
+    let position = logins.iter().position(|login| &login.account_id == id);
+    match (position, tool, status.phase) {
+        (Some(position), _, ModelProviderLoginPhase::Running) => {
+            logins[position].terminal_fallback = status.terminal_fallback;
+        }
+        (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
+            account_id: id.clone(),
+            tool,
+            connecting: true,
+            terminal_fallback: status.terminal_fallback,
+        }),
+        (Some(position), _, _) => {
+            logins.remove(position);
+        }
+        (None, _, _) => {}
+    }
+    Ok(())
 }
 
 impl ManagedBackend {
@@ -129,6 +164,7 @@ impl ManagedBackend {
             data_dir,
             engine: None,
             sign_in: None,
+            logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
         }
     }
@@ -186,6 +222,34 @@ impl ManagedBackend {
         run_on(&self.handle, async move { registry?.reopen_verification(&attempt).await })
     }
 
+    pub fn model_login_begin(
+        &self,
+        tool: AccountToolKind,
+        existing: Option<String>,
+    ) -> RuntimeFuture<ModelProviderLoginStatus> {
+        let store = Arc::clone(&self.store);
+        let root = model_providers::model_provider_profile_root(&self.data_dir);
+        let logins = Arc::clone(&self.logins);
+        run_on(&self.handle, async move {
+            let status = model_providers::begin_login(store, &root, tool, existing).await?;
+            settle_login(&logins, Some(tool), &status)?;
+            Ok(status)
+        })
+    }
+
+    pub fn model_login_poll(&self, account: String) -> RuntimeFuture<ModelProviderLoginStatus> {
+        let logins = Arc::clone(&self.logins);
+        run_on(&self.handle, async move {
+            let status = model_providers::poll_login(&account)?;
+            settle_login(&logins, None, &status)?;
+            Ok(status)
+        })
+    }
+
+    pub fn model_login_cancel(&self, account: String) -> RuntimeFuture<ModelProviderLoginStatus> {
+        run_on(&self.handle, async move { model_providers::cancel_login(&account) })
+    }
+
     pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
         run_on(&self.handle, async move {
@@ -202,6 +266,7 @@ impl ManagedBackend {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
+        let logins = Arc::clone(&self.logins);
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
@@ -214,7 +279,7 @@ impl ManagedBackend {
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;
-                    Ok(model_provider_rows(&snapshot))
+                    model_provider_rows(&snapshot, &lock_logins(&logins)?)
                 }
                 ManagedPage::GuestImage => guest_layers::status(&data_dir)
                     .await
@@ -261,6 +326,42 @@ impl ManagedBackend {
                     model_providers::mutate_with_probe(store, &root, revision, mutation)
                         .await
                         .map(|_| None)
+                }
+                ManagedCommand::RenameModel { account: id, label, revision } => {
+                    let mutation = AccountRegistryMutation::Rename { account: account(id)?, label };
+                    model_providers::mutate_with_probe(store, &root, revision, mutation)
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::SetModelConcurrency { account: id, cap, revision } => {
+                    let mutation = AccountRegistryMutation::SetConcurrency {
+                        account: account(id)?,
+                        concurrency_cap: cap,
+                    };
+                    model_providers::mutate_with_probe(store, &root, revision, mutation)
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::ReorderModels { order, revision } => {
+                    let order = order.into_iter().map(account).collect::<Result<Vec<_>>>()?;
+                    let mutation = AccountRegistryMutation::Reorder(order);
+                    model_providers::mutate_with_probe(store, &root, revision, mutation)
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::AddModel { tool, label, credential, cap } => {
+                    model_providers::add_other_connection(
+                        store, &root, tool, label, credential, cap,
+                    )
+                    .await
+                    .map(|_| None)
+                }
+                ManagedCommand::BeginRenameModel { .. }
+                | ManagedCommand::ConnectModel(_)
+                | ManagedCommand::SignInModel { .. }
+                | ManagedCommand::CancelModelLogin(_)
+                | ManagedCommand::CopyText(_) => {
+                    Err(Error::Validation { reason: copy::MANAGED_COMMAND_VIEW_ONLY.to_owned() })
                 }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);

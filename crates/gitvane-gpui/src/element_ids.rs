@@ -631,3 +631,19 @@ pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
 pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
 pub const WORKER_LAUNCH_SELECTOR: &str = "remote-worker-launch-control";
+pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
+pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
+pub const MODEL_CAPACITY_ID: &str = "model-capacity";
+pub const MODEL_FORM_ID: &str = "model-provider-form";
+const MODEL_FIELD_PREFIX: &str = "model-field-";
+pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
+pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
+pub const MODEL_RENAME_SAVE_ID: &str = "model-rename-save";
+pub const MODEL_RENAME_CANCEL_ID: &str = "model-rename-cancel";
+pub const MODEL_LANE_ID: &str = "model-add-lane";
+pub const MODEL_TOOL_ID: &str = "model-add-tool";
+pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
+
+pub fn model_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{MODEL_FIELD_PREFIX}{label}"))
+}

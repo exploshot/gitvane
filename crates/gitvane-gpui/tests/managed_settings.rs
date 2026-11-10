@@ -3,6 +3,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gitvane_core::model_providers::{
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+};
 use gitvane_core::provider_accounts::{SavedAccount, SavedAccountUnavailable, SavedAccounts};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::remote_consent::DeploymentConsentService;
@@ -17,13 +20,14 @@ use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage,
     ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability, TagState,
     about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows,
+    layer_rows, model_provider_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
+use shared_types::account_registry::AccountToolKind;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
@@ -175,7 +179,13 @@ fn loaded_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
 }
 
 fn guaranteed_rows(page: ManagedPage) -> bool {
-    matches!(page, ManagedPage::GuestImage | ManagedPage::EngineRemotes | ManagedPage::About)
+    matches!(
+        page,
+        ManagedPage::GuestImage
+            | ManagedPage::EngineRemotes
+            | ManagedPage::ModelProviders
+            | ManagedPage::About
+    )
 }
 
 fn run_isolated(child: &str) {
@@ -927,4 +937,88 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
     let finished = fixture.jobs.read_with(window_cx, |jobs, _| jobs.finished().len());
     assert_eq!(finished, 1);
+}
+
+const MODEL_TILE_ROWS: usize = 2;
+const MODEL_ACCOUNT_IDS: [&str; 2] = ["first-account", "second-account"];
+const MODEL_REVISION: &str = "revision-1";
+const SUBSCRIPTION_CAP: usize = 1;
+const API_KEY_CAP: usize = 3;
+
+fn model_account(id: &str, lane: ModelProviderLane, cap: usize) -> ModelProviderAccount {
+    ModelProviderAccount {
+        id: id.to_owned(),
+        tool: AccountToolKind::Codex,
+        label: id.to_owned(),
+        lane,
+        enabled: true,
+        concurrency_cap: cap,
+        model_families: Vec::new(),
+        running: 0,
+        cooling: None,
+        availability: ModelProviderAvailability::SignedOut,
+        login_command: None,
+    }
+}
+
+fn model_snapshot(claude: bool, codex: bool) -> ModelProviderSnapshot {
+    ModelProviderSnapshot {
+        revision: MODEL_REVISION.to_owned(),
+        accounts: vec![
+            model_account(MODEL_ACCOUNT_IDS[0], ModelProviderLane::Subscription, SUBSCRIPTION_CAP),
+            model_account(MODEL_ACCOUNT_IDS[1], ModelProviderLane::ApiKey, API_KEY_CAP),
+        ],
+        available_capacity: 4,
+        cooling_capacity: 0,
+        claude_available: claude,
+        codex_available: codex,
+    }
+}
+
+fn labels(row: &ManagedRow) -> Vec<&str> {
+    row.actions.iter().map(|action| action.label.as_str()).collect()
+}
+
+#[test]
+fn model_rows_show_tiles_capacity_and_account_actions_within_bounds() {
+    let rows = model_provider_rows(&model_snapshot(false, true), &[]).expect("rows");
+    assert_eq!(rows.len(), MODEL_TILE_ROWS + 1 + MODEL_ACCOUNT_IDS.len());
+    assert_eq!(labels(&rows[0]), vec![copy::MODEL_ACTION_COPY_INSTALL]);
+    assert_eq!(labels(&rows[1]), vec![copy::MODEL_ACTION_CONNECT]);
+    let first = &rows[MODEL_TILE_ROWS + 1];
+    let second = &rows[MODEL_TILE_ROWS + 2];
+    assert!(!labels(first).contains(&copy::MODEL_ACTION_MOVE_UP));
+    assert!(labels(first).contains(&copy::MODEL_ACTION_MOVE_DOWN));
+    assert!(!labels(first).contains(&copy::MODEL_ACTION_FEWER_RUNS));
+    assert!(labels(second).contains(&copy::MODEL_ACTION_FEWER_RUNS));
+    assert!(labels(second).contains(&copy::MODEL_ACTION_MOVE_UP));
+    assert!(!labels(second).contains(&copy::MODEL_ACTION_MOVE_DOWN));
+    assert!(labels(second).contains(&copy::MODEL_ACTION_RENAME));
+}
+
+#[test]
+fn a_running_sign_in_offers_cancel_and_hides_connect() {
+    let login = gitvane_gpui::model::ModelLogin {
+        account_id: MODEL_ACCOUNT_IDS[0].to_owned(),
+        tool: AccountToolKind::Codex,
+        connecting: true,
+        terminal_fallback: false,
+    };
+    let rows = model_provider_rows(&model_snapshot(true, true), &[login]).expect("rows");
+    assert_eq!(labels(&rows[1]), vec![copy::MODEL_ACTION_CANCEL]);
+    assert!(labels(&rows[0]).is_empty());
+    assert!(labels(&rows[MODEL_TILE_ROWS + 1]).contains(&copy::MODEL_ACTION_CANCEL));
+}
+
+#[gpui::test]
+fn rejected_model_rename_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let command = ManagedCommand::RenameModel {
+        account: REJECTED_ACCOUNT.to_owned(),
+        label: MODEL_ACCOUNT_IDS[0].to_owned(),
+        revision: String::new(),
+    };
+    fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
 }

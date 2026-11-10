@@ -286,16 +286,3 @@ fn image_slices_carry_their_blob_ids_until_the_previews_land() {
     assert_eq!(slices, theme::DIFF_IMAGE_BLOCK_ROWS);
     assert!(matches!(model.preview(Some("old")), Some(ImagePreview::Notice(ImageNotice::Loading))));
 }
-
-#[test]
-fn a_rejected_load_clears_the_previous_diff_and_reports_the_detail() {
-    let mut model = DiffModel::default();
-    let generation = model.begin("first");
-    model.apply(generation, Ok(vec![file(vec![mixed_hunk()])]));
-    let effect = model.reject("second", &failure());
-    assert_eq!(effect, DiffEffect::Failed(failure().to_string()));
-    assert_eq!(model.status(), DiffStatus::Failed);
-    assert_eq!(model.subject(), Some("second"));
-    assert!(model.is_empty());
-    assert_eq!(model.file_count(), 0);
-}

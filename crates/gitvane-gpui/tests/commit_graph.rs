@@ -306,3 +306,18 @@ fn a_page_with_an_invalid_timestamp_fails_typed_and_stops_loading() {
     assert!(model.request().unwrap().is_none());
     assert_eq!(model.status(), GraphStatus::Failed);
 }
+
+#[test]
+fn rows_carry_their_parents_for_root_and_merge_commits() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let mut loaded = page(SNAPSHOT, 0, 3, false);
+    loaded.nodes[0].parents = Vec::new();
+    loaded.nodes[1].parents = vec![sha(2), sha(9)];
+    model.apply(generation, Ok(loaded));
+    let visible = model.visible(0..3, "");
+    assert_eq!(visible.len(), 3);
+    let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
+    assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
+}

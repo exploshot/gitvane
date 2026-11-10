@@ -38,10 +38,11 @@ use crate::model::{
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
-    CommitAction, CommitComposer, CommitDetail, CommitGraph, DetailActions, DetailIntent,
-    DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer, commit_detail,
-    commit_graph, diff_viewer, discard_confirmation, repository_sidebar, working_tree,
+    CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
+    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
+    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
+    working_tree,
 };
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
@@ -285,13 +286,13 @@ impl RepositoryView {
         self.detail.reset();
     }
 
-    fn select_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+    fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         self.working_side = None;
         self.pending_file = None;
         self.pending_discard = None;
         self.graph_selected = Some(sha.to_owned());
         self.graph_menu = None;
-        self.load_diff(sha, cx);
+        self.load_diff(sha, parents, cx);
         self.load_detail(sha, cx);
         cx.notify();
     }
@@ -401,7 +402,13 @@ impl RepositoryView {
                 self.detail.inspection_mut().close();
                 cx.notify();
             }
-            DetailIntent::Navigate(sha) => self.select_commit(&sha, cx),
+            DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
+                Some((node, _)) => {
+                    let parents = node.parents.clone();
+                    self.select_commit(&sha, parents, cx)
+                }
+                None => self.detail.mark_commit_missing(),
+            },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)
             }
@@ -431,17 +438,8 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_diff(&mut self, sha: &str, cx: &mut Context<Self>) {
+    fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
-        let Some(parents) = self.graph.parents(sha) else {
-            let error = Error::Validation { reason: copy::DIFF_PARENTS_UNKNOWN.to_owned() };
-            if let DiffEffect::Failed(detail) = self.diff.reject(&short, &error) {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)
-                });
-            }
-            return;
-        };
         let generation = self.diff.begin(&short);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
@@ -1038,10 +1036,10 @@ impl RepositoryView {
                 cx.notify();
             }
         }));
-        let on_commit: CommitAction = {
+        let on_commit: CommitSelect = {
             let entity = entity.clone();
-            Rc::new(move |sha: &str, cx: &mut App| {
-                entity.update(cx, |view, cx| view.select_commit(sha, cx));
+            Rc::new(move |sha: &str, parents: &[String], cx: &mut App| {
+                entity.update(cx, |view, cx| view.select_commit(sha, parents.to_vec(), cx));
             })
         };
         let on_menu: CommitAction = {

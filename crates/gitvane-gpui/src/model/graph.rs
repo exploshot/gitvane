@@ -20,6 +20,7 @@ const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size 
 pub struct CommitRowView {
     pub index: usize,
     pub sha: String,
+    pub parents: Vec<String>,
     pub short: String,
     pub summary: String,
     pub author: String,
@@ -230,10 +231,6 @@ impl GraphModel {
             && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
     }
 
-    pub fn parents(&self, sha: &str) -> Option<Vec<String>> {
-        self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
-    }
-
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
         self.rows
             .nodes()
@@ -264,6 +261,7 @@ impl GraphModel {
         CommitRowView {
             index,
             sha: node.sha.clone(),
+            parents: node.parents.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: node.summary.clone(),
             author: node.author.name.clone(),

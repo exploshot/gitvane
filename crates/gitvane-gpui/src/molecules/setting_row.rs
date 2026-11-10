@@ -78,9 +78,13 @@ fn editable_field(
     handlers: &SettingRowHandlers,
 ) -> Div {
     let begin = Rc::clone(&handlers.begin);
+    let shown = match editing {
+        Some(buffer) => buffer,
+        None => current,
+    };
     let field = text_input(
         setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
-        editing.unwrap_or(current),
+        shown,
         copy::SETTINGS_TEXT_PLACEHOLDER,
         editing.is_some(),
         theme::SETTINGS_TEXT_MIN_HEIGHT_PX,

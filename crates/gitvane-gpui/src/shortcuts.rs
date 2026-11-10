@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
-
 use gpui::{Action, App, KeyBinding, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
+use workspace_runtime::settings_document::BindingEdit;
 
 use crate::copy;
 
@@ -244,12 +243,7 @@ impl ShortcutRegistry {
         Ok(Self { platform, entries })
     }
 
-    pub fn rebind(
-        &self,
-        saved: &BTreeMap<String, String>,
-        id: &'static str,
-        rebinding: Rebinding,
-    ) -> Result<BTreeMap<String, String>> {
+    pub fn rebind(&self, id: &'static str, rebinding: Rebinding) -> Result<BindingEdit> {
         let spec = SPECS
             .iter()
             .find(|spec| spec.id == id)
@@ -268,19 +262,12 @@ impl ShortcutRegistry {
                 reason: SettingsEditRejection::ChordConflict,
             });
         }
-        let mut bindings = saved.clone();
-        match rebinding {
-            Rebinding::Record(chord) => {
-                bindings.insert(id.to_owned(), chord.setting_text()?);
-            }
-            Rebinding::Reset => {
-                bindings.remove(id);
-            }
-            Rebinding::Clear => {
-                bindings.insert(id.to_owned(), KEYBOARD_UNBOUND.to_owned());
-            }
-        }
-        Ok(bindings)
+        let chord = match rebinding {
+            Rebinding::Record(chord) => Some(chord.setting_text()?),
+            Rebinding::Reset => None,
+            Rebinding::Clear => Some(KEYBOARD_UNBOUND.to_owned()),
+        };
+        Ok(BindingEdit { id, chord })
     }
 
     pub fn platform(&self) -> Platform {

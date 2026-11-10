@@ -40,7 +40,14 @@ pub enum SettingChange {
     Set(SettingValue),
     Ecosystems(ListEdit<Ecosystem>),
     Derivations(ListEdit<ReviewDerivationRule>),
+    Binding(BindingEdit),
     Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingEdit {
+    pub id: &'static str,
+    pub chord: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +380,14 @@ impl SettingsDocument {
                 let current =
                     list.apply(key, stored::<ReviewOrderRules>(key, slot)?.global.derivations)?;
                 written_value(descriptor, slot, SettingValue::Derivations(current))?
+            }
+            (SettingChange::Binding(edit), _) => {
+                let mut bindings = stored::<BTreeMap<String, String>>(key, slot)?;
+                match edit.chord {
+                    Some(chord) => drop(bindings.insert(edit.id.to_owned(), chord)),
+                    None => drop(bindings.remove(edit.id)),
+                }
+                written_value(descriptor, slot, SettingValue::Bindings(bindings))?
             }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {

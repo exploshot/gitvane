@@ -16,6 +16,8 @@ pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
 pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
 pub const SETTINGS_SHORTCUT_UNBOUND: &str = "Unbound";
 pub const SETTINGS_SHORTCUT_REJECTED: &str = "The shortcut was not changed";
+pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
+    "Recording stopped because the settings lost focus";
 pub const SETTINGS_RULE_UP: &str = "Up";
 pub const SETTINGS_RULE_DOWN: &str = "Down";
 pub const SETTINGS_RULE_REMOVE: &str = "Remove";
@@ -24,6 +26,11 @@ pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
 pub const SETTINGS_RULE_ARROW: &str = "=>";
 pub const SETTINGS_RULE_NONE: &str = "No rules";
 pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
+
+pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
+    format!("{reason}: {text} ({range})")
+}
+
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";

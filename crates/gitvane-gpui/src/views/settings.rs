@@ -448,14 +448,13 @@ impl SettingsView {
     }
 
     fn rebind(&mut self, id: &'static str, rebinding: Rebinding, cx: &mut Context<Self>) {
-        let outcome = self.model.bindings().and_then(|(key, saved)| {
-            self.shortcuts.rebind(&saved, id, rebinding).map(|bindings| (key, bindings))
+        let outcome = self.model.bindings().and_then(|(key, _)| {
+            self.shortcuts.rebind(id, rebinding).map(|binding| (key, binding))
         });
         match outcome {
-            Ok((key, bindings)) => self.apply_edit(
-                SettingEdit { key, change: SettingChange::Set(SettingValue::Bindings(bindings)) },
-                cx,
-            ),
+            Ok((key, binding)) => {
+                self.apply_edit(SettingEdit { key, change: SettingChange::Binding(binding) }, cx)
+            }
             Err(error) => self.report(
                 MessageKind::SettingsFailed,
                 Some(id.to_owned()),
@@ -516,7 +515,15 @@ impl SettingsView {
     }
 
     fn commit_editing(&mut self, cx: &mut Context<Self>) {
-        self.recording = None;
+        if let Some(id) = self.recording.take() {
+            self.report(
+                MessageKind::SettingsFailed,
+                Some(id.to_owned()),
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                copy::SETTINGS_SHORTCUT_RECORDING_CANCELLED.to_owned(),
+                cx,
+            );
+        }
         let Some((key, text)) = self.editing.take() else {
             return;
         };
@@ -535,10 +542,10 @@ impl SettingsView {
                     MessageKind::SettingsFailed,
                     Some(key.to_owned()),
                     copy::SETTINGS_NUMBER_REJECTED,
-                    format!(
-                        "{}: {text} ({})",
-                        Error::SettingsEdit { key, reason },
-                        bounds.range_label()
+                    copy::number_rejection(
+                        &Error::SettingsEdit { key, reason }.to_string(),
+                        &text,
+                        &bounds.range_label(),
                     ),
                     cx,
                 ),

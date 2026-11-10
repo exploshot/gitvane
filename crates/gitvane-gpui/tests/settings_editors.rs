@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use gitvane_gpui::shortcuts::{
     Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, Rebinding, ShortcutRegistry,
 };
@@ -7,11 +9,12 @@ use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
 use shared_types::settings_schema::SettingScope;
 use shared_types::{AppSettings, DEPENDENCY_ECOSYSTEMS, RepositorySettings, ReviewRelationKind};
 use workspace_runtime::settings_document::{
-    ListEdit, SettingChange, SettingEdit, SettingValue, SettingsDocument, SettingsWrite,
-    parse_derivation,
+    BindingEdit, ListEdit, SettingChange, SettingEdit, SettingValue, SettingsDocument,
+    SettingsWrite, parse_derivation,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, Sourced};
 
+const BINDINGS_KEY: &str = "keyboard.bindings";
 const ECOSYSTEMS_KEY: &str = "dependencyInsights.enabledEcosystems";
 const RECORDED_KEYSTROKES: [(&str, &str); 4] = [
     ("cmd-shift-f", "Mod+Shift+KeyF"),
@@ -70,21 +73,35 @@ fn rebinding_to_a_taken_chord_is_a_typed_conflict() {
         .find(|entry| entry.id == OPEN_SHORTCUTS_ID)
         .and_then(|entry| entry.chord.clone())
         .expect("default chord");
-    let error = registry
-        .rebind(&Default::default(), REFRESH_REPOSITORY_ID, Rebinding::Record(taken))
-        .expect_err("conflict");
+    let error =
+        registry.rebind(REFRESH_REPOSITORY_ID, Rebinding::Record(taken)).expect_err("conflict");
     assert!(matches!(
         error,
         Error::SettingsEdit { reason: SettingsEditRejection::ChordConflict, .. }
     ));
 }
 
+fn apply_binding(
+    bindings: &BTreeMap<String, String>,
+    edit: BindingEdit,
+) -> BTreeMap<String, String> {
+    let mut next = bindings.clone();
+    match edit.chord {
+        Some(chord) => drop(next.insert(edit.id.to_owned(), chord)),
+        None => drop(next.remove(edit.id)),
+    }
+    next
+}
+
 #[test]
 fn record_clear_and_reset_change_the_live_registry() {
     let registry = ShortcutRegistry::defaults(Platform::Mac);
-    let recorded = registry
-        .rebind(&Default::default(), REFRESH_REPOSITORY_ID, Rebinding::Record(chord("Mod+KeyG")))
-        .expect("record");
+    let recorded = apply_binding(
+        &BTreeMap::new(),
+        registry
+            .rebind(REFRESH_REPOSITORY_ID, Rebinding::Record(chord("Mod+KeyG")))
+            .expect("record"),
+    );
     let applied = ShortcutRegistry::with_overrides(
         Platform::Mac,
         &KeyboardSettings { bindings: recorded.clone() },
@@ -98,8 +115,10 @@ fn record_clear_and_reset_change_the_live_registry() {
             .and_then(|entry| entry.chord.clone())
     };
     assert_eq!(refresh(&applied), Some(chord("Mod+KeyG")));
-    let cleared =
-        applied.rebind(&recorded, REFRESH_REPOSITORY_ID, Rebinding::Clear).expect("clear");
+    let cleared = apply_binding(
+        &recorded,
+        applied.rebind(REFRESH_REPOSITORY_ID, Rebinding::Clear).expect("clear"),
+    );
     assert_eq!(cleared.get(REFRESH_REPOSITORY_ID).map(String::as_str), Some(KEYBOARD_UNBOUND));
     let unbound = ShortcutRegistry::with_overrides(
         Platform::Mac,
@@ -107,12 +126,57 @@ fn record_clear_and_reset_change_the_live_registry() {
     )
     .expect("registry");
     assert_eq!(refresh(&unbound), None);
-    let reset = unbound.rebind(&cleared, REFRESH_REPOSITORY_ID, Rebinding::Reset).expect("reset");
+    let reset = apply_binding(
+        &cleared,
+        unbound.rebind(REFRESH_REPOSITORY_ID, Rebinding::Reset).expect("reset"),
+    );
     assert!(!reset.contains_key(REFRESH_REPOSITORY_ID));
     let restored =
         ShortcutRegistry::with_overrides(Platform::Mac, &KeyboardSettings { bindings: reset })
             .expect("registry");
     assert_eq!(refresh(&restored), refresh(&ShortcutRegistry::defaults(Platform::Mac)));
+}
+
+#[test]
+fn a_binding_edit_changes_only_its_own_id() {
+    let base = SettingEdit {
+        key: BINDINGS_KEY,
+        change: SettingChange::Set(SettingValue::Bindings(
+            [(OPEN_SHORTCUTS_ID, "Mod+KeyJ")]
+                .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                .into(),
+        )),
+    };
+    let seeded = SettingsDocument::new(
+        &EffectiveSettings {
+            app: match document().change(SettingScope::Global, base).expect("seed") {
+                SettingsWrite::App(app) => *app,
+                SettingsWrite::Repository { .. } => panic!("global write"),
+            },
+            structural_merge: Sourced { value: true, source: SettingScope::Global },
+            os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
+        },
+        None,
+    )
+    .expect("document");
+    let written = seeded
+        .change(
+            SettingScope::Global,
+            SettingEdit {
+                key: BINDINGS_KEY,
+                change: SettingChange::Binding(BindingEdit {
+                    id: REFRESH_REPOSITORY_ID,
+                    chord: Some("Mod+KeyG".to_owned()),
+                }),
+            },
+        )
+        .expect("binding");
+    let SettingsWrite::App(app) = written else { panic!("global write") };
+    let expected: BTreeMap<String, String> =
+        [(OPEN_SHORTCUTS_ID, "Mod+KeyJ"), (REFRESH_REPOSITORY_ID, "Mod+KeyG")]
+            .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+            .into();
+    assert_eq!(app.keyboard.bindings, expected);
 }
 
 #[test]

@@ -67,6 +67,9 @@ impl ResultEditor {
             editor.hunks.iter().map(|hunk| hunk.start_line..hunk.end_line).collect();
         if ranges.len() != conflict.hunks.len()
             || ranges.iter().any(|range| range.start > range.end || range.end > base.len())
+            || ranges
+                .windows(2)
+                .any(|pair| matches!(pair, [previous, next] if next.start < previous.end))
         {
             return None;
         }
@@ -280,8 +283,10 @@ impl ConflictsModel {
         let Some(editor) = file.editor.as_mut() else {
             return false;
         };
-        editor.edited = Some(text);
-        file.choice = None;
+        if editor.text() != text {
+            editor.edited = Some(text);
+            file.choice = None;
+        }
         true
     }
 

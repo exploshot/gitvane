@@ -100,21 +100,25 @@ fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>
     }
 }
 
+fn conflict_hunk() -> ConflictHunk {
+    ConflictHunk {
+        ancestor: Some(b"base\n".to_vec()),
+        ours: b"ours\n".to_vec(),
+        theirs: b"theirs\n".to_vec(),
+        ours_start: 1,
+        ours_end: 2,
+        theirs_start: 1,
+        theirs_end: 2,
+    }
+}
+
 fn editable_conflict() -> MergeConflict {
     MergeConflict {
         path: "e.rs".to_owned(),
         ancestor: Some(blob("a\nbase\nz\n")),
         ours: Some(blob("a\nours\nz\n")),
         theirs: Some(blob("a\ntheirs\nz\n")),
-        hunks: vec![ConflictHunk {
-            ancestor: Some(b"base\n".to_vec()),
-            ours: b"ours\n".to_vec(),
-            theirs: b"theirs\n".to_vec(),
-            ours_start: 1,
-            ours_end: 2,
-            theirs_start: 1,
-            theirs_end: 2,
-        }],
+        hunks: vec![conflict_hunk()],
         editor: Some(ConflictEditor {
             content: b"a\nours\nz\n".to_vec(),
             hunks: vec![ConflictEditorHunk { start_line: 1, end_line: 2 }],
@@ -715,8 +719,41 @@ fn edited_result_resolves_as_merged_and_whole_file_choice_discards_it() {
 }
 
 #[test]
+fn no_op_edit_leaves_the_result_unedited() {
+    let mut model = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
+    let current = model.files()[0].editor.as_ref().expect("editor").text();
+    assert!(model.edit_result(current.clone()));
+    let editor = model.files()[0].editor.as_ref().expect("editor");
+    assert_eq!(editor.text(), current);
+    assert_eq!(editor.hunk_state(0), Some(HunkState::Unresolved));
+    assert_eq!(model.resolved(), 0);
+}
+
+#[test]
+fn overlapping_or_unsorted_editor_hunks_refuse_the_result_editor() {
+    let cases: [[(usize, usize); 2]; 3] = [[(1, 2), (1, 2)], [(0, 2), (1, 3)], [(2, 3), (0, 1)]];
+    for ranges in cases {
+        let mut conflict = editable_conflict();
+        conflict.hunks = vec![conflict_hunk(), conflict_hunk()];
+        conflict.editor = Some(ConflictEditor {
+            content: b"a\nours\nz\n".to_vec(),
+            hunks: ranges
+                .into_iter()
+                .map(|(start_line, end_line)| ConflictEditorHunk { start_line, end_line })
+                .collect(),
+            ours_provenance: Vec::new(),
+            theirs_provenance: Vec::new(),
+        });
+        let model = ConflictsModel::new(ConflictScope::Repository, &[conflict]);
+        assert!(model.files()[0].editor.is_none());
+    }
+}
+
+#[test]
 fn ancestor_pane_is_read_and_toggled_and_editorless_files_refuse_edits() {
     let mut model = ConflictsModel::new(ConflictScope::Repository, &conflicts());
+    assert!(!conflicts().is_empty());
+    assert_eq!(model.files().len(), conflicts().len());
     assert!(model.files().iter().all(|file| file.ancestor == PaneText::Absent));
     assert!(!model.ancestor_shown());
     model.toggle_ancestor();

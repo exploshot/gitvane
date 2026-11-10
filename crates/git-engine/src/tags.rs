@@ -7,6 +7,7 @@ use shared_types::{Signature, TagCreateOutcome, TagCreateRequest};
 use crate::commit::signature_fields_are_valid;
 use crate::git_environment::{GitEnvironmentPolicy, select_repository_location};
 use crate::repository::{git_err, open_repository};
+use crate::tag_sort::TagSort;
 use crate::validation::validated_oid;
 
 const MAX_TAG_MESSAGE_BYTES: usize = 16 * 1024;
@@ -75,6 +76,8 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
         }
         tags.push(name.to_owned());
     }
+    let config = repo.config().map_err(|err| git_err(LIST_TAGS, err))?;
+    TagSort::configured(&config)?.sort(&mut tags);
     Ok(tags)
 }
 

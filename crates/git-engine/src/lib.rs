@@ -90,6 +90,7 @@ pub use structural_policy::StructuralPolicy;
 mod ref_write;
 mod submodules;
 mod subtrees;
+mod tag_sort;
 mod tags;
 mod validation;
 mod watch_paths;

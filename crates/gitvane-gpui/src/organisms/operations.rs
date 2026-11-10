@@ -48,7 +48,7 @@ fn panel_frame(selector: &'static str) -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
 }
 
 pub fn operations_toolbar(active: bool, enabled: bool, on_action: &OperationHandler) -> Div {

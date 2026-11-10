@@ -6,8 +6,8 @@ use crate::theme;
 
 fn background(origin: Option<DiffLineOrigin>) -> Option<u32> {
     match origin {
-        Some(DiffLineOrigin::Addition) => Some(theme::DIFF_ADDITION_BG),
-        Some(DiffLineOrigin::Deletion) => Some(theme::DIFF_DELETION_BG),
+        Some(DiffLineOrigin::Addition) => Some(theme::palette().diff_addition_bg),
+        Some(DiffLineOrigin::Deletion) => Some(theme::palette().diff_deletion_bg),
         Some(DiffLineOrigin::Context) | None => None,
     }
 }
@@ -16,7 +16,7 @@ fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
     match origin {
         Some(DiffLineOrigin::Addition) => theme::SUCCESS,
         Some(DiffLineOrigin::Deletion) => theme::DANGER,
-        Some(DiffLineOrigin::Context) | None => theme::TEXT,
+        Some(DiffLineOrigin::Context) | None => theme::palette().text,
     }
 }
 
@@ -27,7 +27,7 @@ fn gutter(number: Option<u32>) -> Div {
         .flex()
         .justify_end()
         .pr_2()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::palette().text_muted))
         .children(number.map(|number| SharedString::from(number.to_string())))
 }
 

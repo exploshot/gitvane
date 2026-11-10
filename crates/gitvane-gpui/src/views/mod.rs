@@ -9,5 +9,5 @@ pub use dashboard::{
     ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView, PullRequestPanel,
 };
 pub use repository::{RepositoryEvent, RepositoryView};
-pub use settings::SettingsView;
+pub use settings::{SettingsApplied, SettingsView};
 pub use status_footer::StatusFooter;

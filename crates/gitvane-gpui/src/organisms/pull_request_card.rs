@@ -91,8 +91,8 @@ pub fn pull_request_card(
             .p_4()
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE))
+            .border_color(rgb(theme::palette().border))
+            .bg(rgb(theme::palette().surface))
             .child(
                 div()
                     .flex()

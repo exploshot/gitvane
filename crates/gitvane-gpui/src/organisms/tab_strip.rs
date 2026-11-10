@@ -14,7 +14,7 @@ pub fn tab_strip() -> Div {
         .pl(px(theme::TITLEBAR_INSET_PX))
         .pr_3()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface))
         .child(tab_pill(div().text_sm().child(copy::TAB_DASHBOARD), true))
 }

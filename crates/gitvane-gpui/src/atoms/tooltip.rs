@@ -12,8 +12,8 @@ impl Render for TextTooltip {
             .py_1()
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .border_color(rgb(theme::palette().border))
+            .bg(rgb(theme::palette().surface_raised))
             .text_xs()
             .child(self.0.clone())
     }

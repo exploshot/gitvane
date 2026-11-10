@@ -333,7 +333,7 @@ impl MessageCentre {
         let id = toast.id;
         let border = match toast.tone {
             ToastTone::Failure => theme::DANGER,
-            ToastTone::Success => theme::BORDER,
+            ToastTone::Success => theme::palette().border,
         };
         let action = toast.action.map(|action| {
             let handler = action.handler.clone();
@@ -358,7 +358,7 @@ impl MessageCentre {
             .rounded_md()
             .border_1()
             .border_color(rgb(border))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .bg(rgb(theme::palette().surface_raised))
             .child(div().child(toast.summary))
             .child(div().flex().gap_2().children(action).child(action_button(
                 toast_dismiss_id(id),

@@ -147,6 +147,11 @@ impl StatusFooter {
         &self.shortcuts_query
     }
 
+    pub fn set_registry(&mut self, registry: ShortcutRegistry, cx: &mut Context<Self>) {
+        self.registry = registry;
+        cx.notify();
+    }
+
     pub fn registry(&self) -> &ShortcutRegistry {
         &self.registry
     }

@@ -27,7 +27,7 @@ pub fn settings_tree(
                 .py_1()
                 .rounded_md()
                 .text_sm()
-                .bg(rgb(if active { theme::SURFACE_RAISED } else { theme::SURFACE }))
+                .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
                 .child(label)
                 .child(muted_text(entry.count.to_string())),
             settings_category_id(label),
@@ -44,7 +44,7 @@ pub fn settings_tree(
         .p_3()
         .h_full()
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(search)
         .children(rows)
         .children(

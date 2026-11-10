@@ -14,8 +14,8 @@ pub enum BadgeTone {
 impl BadgeTone {
     pub fn color(self) -> u32 {
         match self {
-            Self::Neutral => theme::TEXT_MUTED,
-            Self::Accent => theme::ACCENT,
+            Self::Neutral => theme::palette().text_muted,
+            Self::Accent => theme::palette().accent,
             Self::Warning => theme::WARNING,
             Self::Danger => theme::DANGER,
         }

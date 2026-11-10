@@ -67,8 +67,8 @@ pub fn shortcuts_modal(
         .p_3()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface_raised))
         .child(
             div()
                 .flex()

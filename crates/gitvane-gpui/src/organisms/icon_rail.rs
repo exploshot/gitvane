@@ -21,8 +21,8 @@ pub fn icon_rail(active: ShellPage, on_select: &ActionHandler<ShellPage>) -> Div
         .p(px(RAIL_PADDING_PX))
         .h_full()
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface))
         .child(item(ShellPage::Workspace, RAIL_DASHBOARD_ID, IconName::House))
         .child(item(ShellPage::Settings, RAIL_SETTINGS_ID, IconName::Settings))
 }

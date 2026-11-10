@@ -23,7 +23,7 @@ fn group(group: &RefGroup, selected: Option<&str>, on_select: &SelectRef) -> Div
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .py_1()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(heading.clone()))
         }))
         .children(group.rows.iter().map(|row| {
@@ -66,7 +66,7 @@ pub fn repository_sidebar(
         .flex_none()
         .w(px(width))
         .h_full()
-        .bg(rgb(theme::PANEL_BACKGROUND))
+        .bg(rgb(theme::palette().panel_background))
         .child(div().p_2().child(filter))
         .child(body)
 }

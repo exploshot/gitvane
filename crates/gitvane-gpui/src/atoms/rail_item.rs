@@ -14,6 +14,6 @@ pub fn rail_item(id: impl Into<ElementId>, name: IconName, active: bool) -> Stat
         .justify_center()
         .size(px(RAIL_ITEM_SIZE_PX))
         .rounded_md()
-        .bg(rgb(if active { theme::SURFACE_RAISED } else { theme::SURFACE }))
-        .child(icon(name, if active { theme::TEXT } else { theme::TEXT_MUTED }))
+        .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
+        .child(icon(name, if active { theme::palette().text } else { theme::palette().text_muted }))
 }

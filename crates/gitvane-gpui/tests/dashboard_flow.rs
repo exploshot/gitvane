@@ -1080,7 +1080,7 @@ fn assert_one_line(mounted: &mut Mounted<'_>, width: f32, label_line: gpui::Pixe
     assert!(header.size.height < label_line * 2., "{width}: header wraps");
     let cells = DATA_LABELS.map(|label| located(mounted, width, row_cell_selector(PRESENT, label)));
     assert!(cells.iter().all(|cell| cell.top() == cells[0].top()), "{width}: cells wrap");
-    let padding = 2. * theme::ROW_PADDING_Y_PX + theme::PANEL_BORDER_PX + CARD_BOUND_TOLERANCE;
+    let padding = 2. * theme::palette().row_padding_y_px + theme::PANEL_BORDER_PX + CARD_BOUND_TOLERANCE;
     let row_bound = cells[0].size.height * 2. + gpui::px(padding);
     for path in [PRESENT, VANISHED] {
         let row = located(mounted, width, repository_card_selector(path));

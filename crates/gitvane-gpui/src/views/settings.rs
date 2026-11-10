@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
@@ -73,6 +73,10 @@ fn load_state(
         }
     }
 }
+
+pub struct SettingsApplied;
+
+impl EventEmitter<SettingsApplied> for SettingsView {}
 
 pub struct SettingsView {
     store: Arc<SqlStore>,
@@ -199,6 +203,7 @@ impl SettingsView {
                     messages.dismiss_group(copy::invalid_group(scope), cx)
                 });
                 self.reload(cx);
+                cx.emit(SettingsApplied);
             }
             SettingsEvent::Invalid { path, line, reason } => {
                 let location = match line {
@@ -484,7 +489,7 @@ impl Render for SettingsView {
                     .justify_between()
                     .p_3()
                     .border_b_1()
-                    .border_color(rgb(theme::BORDER))
+                    .border_color(rgb(theme::palette().border))
                     .child(heading(copy::SETTINGS_TITLE))
                     .child(self.scope_switch(cx))
                     .child(text_action(

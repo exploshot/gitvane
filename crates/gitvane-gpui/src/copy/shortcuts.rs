@@ -8,4 +8,5 @@ pub const SHORTCUT_GROUP_ORDER: &[&str] = &[SHORTCUT_GROUP_WORKSPACE, SHORTCUT_G
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";
 pub const SHORTCUTS_NO_MATCHES: &str = "No shortcuts match your filter.";
+pub const SETTINGS_APPLY_FAILED: &str = "Changed settings could not be applied";
 pub const SHORTCUTS_BINDINGS_REJECTED: &str = "Keyboard shortcut bindings were not applied";

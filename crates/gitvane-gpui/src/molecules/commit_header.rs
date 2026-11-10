@@ -16,7 +16,7 @@ pub fn commit_header(header: &CommitHeader) -> Div {
         .gap_1()
         .p_3()
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(section_title(header.summary.clone()))
         .child(muted_text(header.signature.clone()))
         .child(

@@ -29,7 +29,7 @@ fn status_color(tone: StatusTone) -> u32 {
         StatusTone::Clean => theme::SUCCESS,
         StatusTone::Dirty | StatusTone::Stale => theme::WARNING,
         StatusTone::Conflict | StatusTone::Unavailable => theme::DANGER,
-        StatusTone::Loading => theme::TEXT_MUTED,
+        StatusTone::Loading => theme::palette().text_muted,
     }
 }
 
@@ -97,8 +97,8 @@ fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
         .p_1()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::PANEL_BORDER))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .border_color(rgb(theme::palette().panel_border))
+        .bg(rgb(theme::palette().surface_raised))
         .child(
             div()
                 .id(repository_action_id(path, RecentAction::Remove))
@@ -107,7 +107,7 @@ fn menu_item(path: &str, handler: MouseDownHandler) -> Div {
                 .rounded_md()
                 .text_sm()
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::PANEL_BACKGROUND)))
+                .hover(|style| style.bg(rgb(theme::palette().panel_background)))
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     handler(event, window, cx)
                 })
@@ -130,7 +130,7 @@ fn overflow_menu(
             .rounded_md()
             .cursor_pointer()
             .on_click(move |event, window, cx| toggle_menu(event, window, cx))
-            .child(icon(IconName::Ellipsis, theme::TEXT_SECONDARY)),
+            .child(icon(IconName::Ellipsis, theme::palette().text_secondary)),
     );
     div()
         .relative()
@@ -186,10 +186,10 @@ pub fn repository_row(
         .items_center()
         .gap(px(theme::CELL_GAP_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
-        .py(px(theme::ROW_PADDING_Y_PX))
+        .py(px(theme::palette().row_padding_y_px))
         .border_t_1()
-        .border_color(rgb(theme::PANEL_BORDER))
-        .child(icon(IconName::Folder, theme::TEXT_SECONDARY))
+        .border_color(rgb(theme::palette().panel_border))
+        .child(icon(IconName::Folder, theme::palette().text_secondary))
         .child(status_dot(status_color(row.status)))
         .child(
             main_columns()

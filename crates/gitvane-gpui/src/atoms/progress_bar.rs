@@ -13,11 +13,11 @@ fn track() -> Div {
         .h(px(theme::PROGRESS_TRACK_HEIGHT_PX))
         .overflow_hidden()
         .rounded_full()
-        .bg(rgb(theme::BORDER))
+        .bg(rgb(theme::palette().border))
 }
 
 fn fill(fraction: f32) -> Div {
-    div().h_full().w(relative(fraction)).rounded_full().bg(rgb(theme::ACCENT))
+    div().h_full().w(relative(fraction)).rounded_full().bg(rgb(theme::palette().accent))
 }
 
 pub fn progress_bar(percent: u8) -> Div {

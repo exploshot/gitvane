@@ -160,7 +160,7 @@ pub fn setting_row(
         .gap_4()
         .py_3()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()

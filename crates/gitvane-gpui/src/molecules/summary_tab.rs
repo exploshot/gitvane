@@ -11,7 +11,7 @@ pub fn summary_tab(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let selector = summary_tab_selector(tab.filter);
-    let background = if tab.selected { theme::SURFACE_RAISED } else { theme::PANEL_BACKGROUND };
+    let background = if tab.selected { theme::palette().surface_raised } else { theme::palette().panel_background };
     let content = div()
         .flex()
         .flex_col()
@@ -27,7 +27,7 @@ pub fn summary_tab(
                 .text_xs()
                 .child(
                     div()
-                        .text_color(rgb(theme::TEXT_SECONDARY))
+                        .text_color(rgb(theme::palette().text_secondary))
                         .child(SharedString::from(tab.label)),
                 )
                 .child(
@@ -40,7 +40,7 @@ pub fn summary_tab(
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(tab.detail.clone())),
         );
     let button = pressable(content, summary_tab_id(tab.filter), tab.enabled, on_click);

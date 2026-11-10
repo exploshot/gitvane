@@ -27,7 +27,7 @@ fn outcome_icon(outcome: JobOutcome) -> (IconName, u32) {
     match outcome {
         JobOutcome::Finished => (IconName::CircleCheck, theme::SUCCESS),
         JobOutcome::Failed => (IconName::CircleX, theme::DANGER),
-        JobOutcome::Cancelled => (IconName::X, theme::TEXT_MUTED),
+        JobOutcome::Cancelled => (IconName::X, theme::palette().text_muted),
     }
 }
 
@@ -66,7 +66,7 @@ pub fn jobs_trigger(
             .flex()
             .items_center()
             .gap_1()
-            .child(icon(stage_icon(job.stage), theme::TEXT_MUTED))
+            .child(icon(stage_icon(job.stage), theme::palette().text_muted))
             .child(div().truncate().child(job.label.clone()))
             .child(job_bar(job))
             .children((jobs.others() > 0).then(|| div().child(copy::more_jobs(jobs.others())))),
@@ -109,14 +109,14 @@ fn job_row(
         .child(mark)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(bar)
-        .children(status.map(|status| div().text_color(rgb(theme::TEXT_MUTED)).child(status)))
+        .children(status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)))
 }
 
 fn active_row(job: &ActiveJob) -> Div {
     let status = job.percent().map(copy::percent_label).map(SharedString::from);
     job_row(
         job.id,
-        icon(stage_icon(job.stage), theme::TEXT_MUTED),
+        icon(stage_icon(job.stage), theme::palette().text_muted),
         job.label.clone(),
         Some(job_bar(job)),
         status,
@@ -135,7 +135,7 @@ fn finished_row(job: &FinishedJob) -> Div {
 }
 
 fn section(title: &'static str) -> Div {
-    div().text_xs().text_color(rgb(theme::TEXT_MUTED)).pt_2().child(title)
+    div().text_xs().text_color(rgb(theme::palette().text_muted)).pt_2().child(title)
 }
 
 pub fn jobs_panel(jobs: &BackgroundJobs) -> Div {
@@ -149,9 +149,9 @@ pub fn jobs_panel(jobs: &BackgroundJobs) -> Div {
         .p_3()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE_RAISED))
-        .child(div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(copy::JOBS_HEADING))
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface_raised))
+        .child(div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::JOBS_HEADING))
         .children(idle.then(|| div().child(copy::JOBS_IDLE)))
         .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING)))
         .children(running.into_iter().map(active_row))

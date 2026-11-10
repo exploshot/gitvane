@@ -6,20 +6,25 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
-    Window, deferred, div, rgb,
+    Window, deferred, div, px, rgb,
 };
 
 use crate::atoms::ActionHandler;
+use crate::copy;
 use crate::messages::MessageCentre;
 use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
+use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsView, StatusFooter,
+    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied, SettingsView,
+    StatusFooter,
 };
+use shared_errors::Error;
 use store::SqlStore;
+use workspace_runtime::operational_settings::app_settings;
 
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
@@ -86,9 +91,39 @@ impl AppShell {
     pub fn with_settings(mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) -> Self {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
-        self.settings =
-            Some(cx.new(|cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)));
+        let applied_store = Arc::clone(&store);
+        let settings =
+            cx.new(|cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx));
+        cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
+            this.apply_settings(&applied_store, cx)
+        })
+        .detach();
+        self.settings = Some(settings);
         self
+    }
+
+    fn apply_settings(&mut self, store: &SqlStore, cx: &mut Context<Self>) {
+        let settings = match app_settings(store) {
+            Ok(settings) => settings,
+            Err(error) => return self.report(copy::SETTINGS_APPLY_FAILED, error, cx),
+        };
+        theme::apply(&settings.appearance, cx);
+        let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
+        let rebound = registry.and_then(|registry| {
+            cx.clear_key_bindings();
+            quit::bind(quit::quit_keystroke(), cx)?;
+            registry.bind(cx)?;
+            Ok(registry)
+        });
+        match rebound {
+            Ok(registry) => self.footer.update(cx, |footer, cx| footer.set_registry(registry, cx)),
+            Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
+        }
+    }
+
+    fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
@@ -147,6 +182,8 @@ impl AppShell {
 
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette();
+        window.set_rem_size(px(palette.rem_size_px));
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
@@ -216,8 +253,9 @@ impl Render for AppShell {
             .flex()
             .flex_col()
             .size_full()
-            .bg(rgb(theme::BACKGROUND))
-            .text_color(rgb(theme::TEXT))
+            .bg(rgb(theme::palette().background))
+            .text_color(rgb(theme::palette().text))
+            .text_size(px(palette.font_size_px))
             .child(tab_strip())
             .child(
                 div()

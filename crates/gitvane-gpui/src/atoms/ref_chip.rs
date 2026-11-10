@@ -6,7 +6,7 @@ use crate::model::RefRowKind;
 use crate::theme;
 
 pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool) -> Div {
-    let color = if current { theme::TEAL } else { theme::TEXT_MUTED };
+    let color = if current { theme::TEAL } else { theme::palette().text_muted };
     let glyph = match kind {
         RefRowKind::LocalBranch | RefRowKind::RemoteBranch => IconName::GitBranch,
         RefRowKind::Tag => IconName::File,

@@ -29,7 +29,7 @@ use shared_types::{
     SigningValues, SourcedSigningValue,
 };
 use workspace_runtime::settings_document::{
-    Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument,
+    Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
@@ -486,6 +486,32 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
     view.update(window_cx, |view, cx| view.reset_all_shortcuts(cx));
     support::redraw(window_cx);
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 1);
+}
+
+#[gpui::test]
+fn a_good_edit_dismisses_the_earlier_failure_for_that_key(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view({
+        let messages = messages.clone();
+        move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let edit = |change| SettingEdit { key: STRUCTURAL_MERGE_KEY, change };
+    assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_WRITE_FAILED), 0);
+    view.update(window_cx, |view, cx| {
+        view.apply_edit(edit(SettingChange::Set(SettingValue::Number(1))), cx)
+    });
+    support::redraw(window_cx);
+    assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_WRITE_FAILED), 1);
+    view.update(window_cx, |view, cx| {
+        view.apply_edit(edit(SettingChange::Set(SettingValue::Toggle(true))), cx)
+    });
+    support::redraw(window_cx);
+    assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_WRITE_FAILED), 0);
 }
 
 const OPENED_CATEGORY: SettingCategory = SettingCategory::Keyboard;

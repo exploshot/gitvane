@@ -1,6 +1,6 @@
+use super::discard_confirmation;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
-use super::discard_confirmation;
 use std::rc::Rc;
 
 use crate::atoms::{
@@ -16,14 +16,14 @@ use crate::element_ids::{
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
     OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
     REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
-    SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_continue_id, session_resume_id,
+    SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR,
+    conflict_file_id, conflict_hunk_id, conflict_pane_id, integration_choice_id,
+    operation_button_id, recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     ConflictSide, ConflictsModel, HunkState, IntegrationDialog, OperationAction, RebaseDraft,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line, integration_label,
-    integration_slug,
+    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
+    integration_label, integration_slug,
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, muted_row, panel_header,

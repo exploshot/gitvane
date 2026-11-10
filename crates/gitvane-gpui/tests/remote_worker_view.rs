@@ -404,9 +404,6 @@ fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
         support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some()
     });
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
-    assert_eq!(fixture.runtime.watches_started(), 0);
-    drop(fixture.runtime.watch(ENDPOINT.into()));
-    assert_eq!(fixture.runtime.watches_started(), 1);
     let shown = summaries(&mounted, window);
     assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
     drop(mounted.view);

@@ -3039,10 +3039,12 @@ async fn os_sandbox_run_requires_repository_opt_in_and_records_weaker_isolation(
     ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         fixture.store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("enable OS sandbox");
     assert!(matches!(
@@ -3104,10 +3106,12 @@ async fn os_sandbox_refuses_run_without_host_cli() {
     ));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         fixture.store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("enable OS sandbox");
     let mut run_request = request(&fixture.path);
@@ -3216,10 +3220,12 @@ async fn flow_author_uses_available_os_sandbox_runner() {
     let services = Arc::new(fixture.services.with_runner_for_test(Arc::new(OsSandboxOptInRunner)));
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         fixture.store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("enable OS sandbox");
     let flow = FlowService::new(
@@ -4603,10 +4609,12 @@ async fn sandbox_recovery_uses_its_runner_after_micro_vm_attachment() {
     let mut fixture = fixture().await;
     let metadata = git_engine::repository_metadata(fixture.path.to_str().expect("repository path"))
         .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         fixture.store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("sandbox opt in");
     let sandbox_checks = Arc::new(AtomicUsize::new(0));

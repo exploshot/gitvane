@@ -3,7 +3,6 @@ use std::process::Command as ProcessCommand;
 
 const SCOPED_ROUNDS: [(&str, &str, &[&str]); 2] =
     [("app.diffLayout", "split", &[]), ("repository.structuralMergeEnabled", "false", &["--repo"])];
-const REQUIRED_ROUNDS: usize = 2;
 
 fn run(data: &Path, repository: &Path, scoped: bool, args: &[&str]) -> std::process::Output {
     let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
@@ -24,7 +23,6 @@ fn settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file() {
     let data = tempfile::tempdir().expect("data");
     let repository = tempfile::tempdir().expect("repository");
     git2::Repository::init(repository.path()).expect("init");
-    assert_eq!(SCOPED_ROUNDS.len(), REQUIRED_ROUNDS);
     for (key, value, flags) in SCOPED_ROUNDS {
         let scoped = !flags.is_empty();
         json(&run(data.path(), repository.path(), scoped, &["settings", "set", key, value]));

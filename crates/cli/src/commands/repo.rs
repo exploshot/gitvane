@@ -287,7 +287,8 @@ fn setting_value_output(value: serde_json::Value) -> Result<Output, Failure> {
     Output::new(SETTINGS_GET_COMMAND, &value, format!("{text}\n"))
 }
 
-fn path_output(path: &std::path::Path) -> Result<Output, Failure> {
+fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failure> {
+    let path = path?;
     let text = path
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
@@ -297,16 +298,14 @@ fn path_output(path: &std::path::Path) -> Result<Output, Failure> {
 pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
-    if matches!(command, SettingsCommand::Path) {
-        return path_output(&store::global_settings_path(&store)?);
-    }
     let mut settings = SettingsScopes {
         app: operational_settings::app_settings(&store)?,
         signing: git_engine::get_signing_settings(None)?,
         repository: RepositorySettings::default(),
     };
     let command_name = match command {
-        SettingsCommand::Show | SettingsCommand::Path => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Path => return path_output(store::global_settings_path(&store)),
         SettingsCommand::Get { key } => {
             return setting_output(SettingsKey::parse_app(&key)?, &settings);
         }
@@ -1036,12 +1035,6 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 })?)?;
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
-            if matches!(command, SettingsCommand::Path) {
-                let common = metadata.common().to_str().ok_or_else(|| Error::Validation {
-                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
-                })?;
-                return path_output(&store::repository_settings_path(&store, common)?);
-            }
             let mut settings = SettingsScopes {
                 app: operational_settings::app_settings(&store)?,
                 signing: git_engine::get_signing_settings(Some(
@@ -1055,7 +1048,13 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 )?,
             };
             let command_name = match command {
-                SettingsCommand::Show | SettingsCommand::Path => SETTINGS_SHOW_COMMAND,
+                SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+                SettingsCommand::Path => {
+                    let common = metadata.common().to_str().ok_or_else(|| Error::Validation {
+                        reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                    })?;
+                    return path_output(store::repository_settings_path(&store, common));
+                }
                 SettingsCommand::Get { key } => {
                     return setting_output(SettingsKey::parse(&key)?, &settings);
                 }

@@ -30,40 +30,22 @@ pub fn write(
     store::put_repository_settings(store, identity(common_directory)?, settings)
 }
 
-pub fn set(
-    store: &store::SqlStore,
-    common_directory: &Path,
-    structural_merge_enabled: bool,
-) -> Result<RepositorySettings> {
-    let mut settings = read(store, common_directory)?;
-    settings.structural_merge_enabled = Some(structural_merge_enabled);
-    write(store, common_directory, settings)
-}
-
-pub fn set_os_sandbox_agents(
-    store: &store::SqlStore,
-    common_directory: &Path,
-    enabled: bool,
-) -> Result<RepositorySettings> {
-    let mut settings = read(store, common_directory)?;
-    settings.os_sandbox_agents_enabled = Some(enabled);
-    store::put_repository_settings(store, identity(common_directory)?, settings)
-}
-
 pub fn execute(
     store: &store::SqlStore,
     common_directory: &Path,
     operation: RepositorySettingsOperation,
 ) -> Result<RepositorySettings> {
+    let mut settings = read(store, common_directory)?;
     match operation {
-        RepositorySettingsOperation::Show => read(store, common_directory),
+        RepositorySettingsOperation::Show => return Ok(settings),
         RepositorySettingsOperation::SetStructuralMergeEnabled(enabled) => {
-            set(store, common_directory, enabled)
+            settings.structural_merge_enabled = Some(enabled);
         }
         RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled) => {
-            set_os_sandbox_agents(store, common_directory, enabled)
+            settings.os_sandbox_agents_enabled = Some(enabled);
         }
     }
+    write(store, common_directory, settings)
 }
 
 pub struct AdmittedRepositorySettingsSet {

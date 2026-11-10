@@ -221,11 +221,11 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
     'shared-types': ('shared_types_integration', 513),
-    'workspace-runtime': ('workspace_runtime_integration', 1788),
+    'workspace-runtime': ('workspace_runtime_integration', 1789),
     'gitvane-cli': ('gitvane_cli_integration', 1512),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 703, 'shared-types': 514, 'workspace-runtime': 1795, 'gitvane-cli': 1512}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1818}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 703, 'shared-types': 514, 'workspace-runtime': 1796, 'gitvane-cli': 1512}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1819}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
     ('gitvane-core', 'stack_land', 27),
@@ -274,7 +274,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1811)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1812)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/summary_model': 'a6cf97be0056e80a44c384c96ff8b360b86698753fbf8ac261e7f4c227bf8d88',
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
@@ -418,6 +418,7 @@ ADDED_TEST_NAMES = {
         'agent_run_io::cli_stderr_tail_masks_evicted_fully_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',        'settings_watch::an_external_valid_write_gives_one_changed_within_the_coalesce_window',
         'settings_watch::an_invalid_write_reports_the_line_and_keeps_the_last_good_value',
+        'settings_watch::recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again',
         'settings_watch::a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_empty',
         'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
     ),

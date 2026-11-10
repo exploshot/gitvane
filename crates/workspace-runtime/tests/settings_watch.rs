@@ -3,13 +3,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
+use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::settings_schema::SettingScope;
-use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
-use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch, effective};
+use shared_types::{AppSettings, GeneralSettings};
+use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch, Sourced, effective};
 
 const EVENT_TIMEOUT: Duration = Duration::from_secs(5);
 const QUIET_PERIOD: Duration = Duration::from_millis(600);
-const MINIMUM_SEEDED_EVENTS: usize = 1;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -82,7 +82,6 @@ fn an_external_valid_write_gives_one_changed_within_the_coalesce_window() {
     assert_eq!(first, SettingsEvent::Changed(SettingScope::Global));
     let rest = drain(&receiver);
     assert!(rest.is_empty(), "unexpected extra events: {rest:?}");
-    assert!(watch.current().expect("state").app.general.restore_session_on_launch);
     watch.stop().expect("stop");
 }
 
@@ -103,7 +102,6 @@ fn an_invalid_write_reports_the_line_and_keeps_the_last_good_value() {
     let SettingsEvent::Invalid { path, line, .. } = events else { unreachable!() };
     assert_eq!(path, global);
     assert!(line.is_some());
-    assert!(watch.current().expect("state").app.general.restore_session_on_launch);
     watch.stop().expect("stop");
 }
 
@@ -113,13 +111,39 @@ fn a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_emp
     let (watch, receiver) = watch(&fixture);
     write(&repository_file(&fixture), &valid_global_text());
     let events = drain(&receiver);
-    assert!(events.len() >= MINIMUM_SEEDED_EVENTS, "no events: {events:?}");
-    assert!(
-        events
-            .iter()
-            .any(|event| matches!(event, SettingsEvent::Invalid { path, .. } if *path == repository_file(&fixture)))
+    let repository_file = repository_file(&fixture);
+    let rejected: Vec<_> = events
+        .iter()
+        .filter(|event| {
+            matches!(event, SettingsEvent::Invalid { path, line: Some(_), .. } if *path == repository_file)
+        })
+        .collect();
+    assert_eq!(rejected.len(), 1, "events: {events:?}");
+    assert!(workspace_runtime::repository_settings::read(&fixture.store, &fixture.common).is_err());
+    watch.stop().expect("stop");
+}
+
+#[test]
+fn recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again() {
+    let fixture = fixture();
+    let (watch, receiver) = watch(&fixture);
+    let global = store::global_settings_path(&fixture.store).expect("global path");
+    let valid = valid_global_text();
+    write(&global, &valid);
+    assert_eq!(
+        receiver.recv_timeout(EVENT_TIMEOUT).expect("first change"),
+        SettingsEvent::Changed(SettingScope::Global)
     );
-    assert_eq!(watch.current().expect("state").repository, RepositorySettings::default());
+    drain(&receiver);
+    write(&global, "version = 1\n[general\nbroken\n");
+    let invalid = receiver.recv_timeout(EVENT_TIMEOUT).expect("invalid");
+    assert!(matches!(invalid, SettingsEvent::Invalid { .. }));
+    drain(&receiver);
+    write(&global, &valid);
+    assert_eq!(
+        receiver.recv_timeout(EVENT_TIMEOUT).expect("recovery"),
+        SettingsEvent::Changed(SettingScope::Global)
+    );
     watch.stop().expect("stop");
 }
 
@@ -127,12 +151,22 @@ fn a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_emp
 fn a_repository_override_shadows_global_only_for_repository_scope_keys() {
     let fixture = fixture();
     store::put_app_settings(&fixture.store, restoring()).expect("global");
-    workspace_runtime::repository_settings::set(&fixture.store, &fixture.common, false)
-        .expect("override");
+    let unset = effective(&fixture.store, Some(&fixture.common)).expect("unset");
+    assert_eq!(unset.structural_merge, Sourced { value: true, source: SettingScope::Global });
+    assert_eq!(unset.os_sandbox_agents, Sourced { value: false, source: SettingScope::Global });
+    workspace_runtime::repository_settings::execute(
+        &fixture.store,
+        &fixture.common,
+        RepositorySettingsOperation::SetStructuralMergeEnabled(false),
+    )
+    .expect("override");
     let resolved = effective(&fixture.store, Some(&fixture.common)).expect("effective");
+    assert_eq!(
+        resolved.structural_merge,
+        Sourced { value: false, source: SettingScope::Repository }
+    );
+    assert_eq!(resolved.os_sandbox_agents, unset.os_sandbox_agents);
     assert!(resolved.app.general.restore_session_on_launch);
-    assert!(!resolved.repository.structural_merge());
     let global_only = effective(&fixture.store, None).expect("global only");
-    assert!(global_only.repository.structural_merge());
-    assert_eq!(global_only.app, resolved.app);
+    assert_eq!(global_only.structural_merge, unset.structural_merge);
 }

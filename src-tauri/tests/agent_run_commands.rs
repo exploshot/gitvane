@@ -686,10 +686,12 @@ async fn queued_sandbox_run_keeps_its_runner_after_micro_vm_attachment() {
     let metadata =
         git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
             .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         fixture.store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("sandbox opt in");
     let request = AgentRunRequest::new(
@@ -776,10 +778,12 @@ async fn author_command_resolves_os_sandbox_from_run_services() {
     let metadata =
         git_engine::repository_metadata(repository_path.to_str().expect("repository path"))
             .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("enable OS sandbox");
     let mut launch = RunLaunchConfig::default();

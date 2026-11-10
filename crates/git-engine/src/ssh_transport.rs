@@ -799,6 +799,7 @@ fn user_pre_push_hook(
 
 fn run_push(
     gate: &HookGate,
+    remote_name: &str,
     command: &mut Command,
     interactive: bool,
     expect_hook: bool,
@@ -810,7 +811,7 @@ fn run_push(
         gate.deny()?;
     }
     if gate.user_hook_failed() {
-        return Err(Error::Validation { reason: crate::pre_push_hook::FAILED.to_owned() });
+        return Err(Error::PushHookRejected { remote_name: remote_name.to_owned() });
     }
     result?;
     if expect_hook && !gate.completed.get() {
@@ -921,17 +922,19 @@ pub(super) fn push(
         .arg(ARGUMENT_END)
         .arg(remote_name)
         .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{destination_ref}"));
-    run_push(&gate, &mut command, interactive, !up_to_date, checkpoint).map_err(|error| {
-        classify_push_error(
-            error,
-            url,
-            remote_name,
-            branch_name,
-            destination_ref,
-            local_oid,
-            advertised_oid,
-        )
-    })?;
+    run_push(&gate, remote_name, &mut command, interactive, !up_to_date, checkpoint).map_err(
+        |error| {
+            classify_push_error(
+                error,
+                url,
+                remote_name,
+                branch_name,
+                destination_ref,
+                local_oid,
+                advertised_oid,
+            )
+        },
+    )?;
     Ok(PushOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),
@@ -988,7 +991,7 @@ pub(super) fn delete(
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
     command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{deleted_oid}"));
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));
-    if let Err(error) = run_push(&gate, &mut command, interactive, true, checkpoint) {
+    if let Err(error) = run_push(&gate, remote_name, &mut command, interactive, true, checkpoint) {
         if matches!(&error, Error::Git { .. } | Error::RemoteTransport { .. }) {
             let current_oid = advertised(
                 repo,

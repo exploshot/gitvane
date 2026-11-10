@@ -69,7 +69,7 @@ fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("pre-push must refuse the update");
-    assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+    assert!(matches!(error, Error::PushHookRejected { .. }));
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn remote_branch_delete_is_refused_by_the_hook() {
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     )
     .expect_err("deletion must be refused");
-    assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+    assert!(matches!(error, Error::PushHookRejected { .. }));
     assert_eq!(
         fs::read_to_string(fixture.local.workdir().unwrap().join(HOOK_INPUT)).unwrap(),
         format!("(delete) {} {MAIN_REF} {before}\n", "0".repeat(before.to_string().len()))

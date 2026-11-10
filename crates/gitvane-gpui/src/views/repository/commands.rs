@@ -10,7 +10,7 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{CommandAction, CommandPlan, CommandRefusal, command_unavailable};
+use crate::model::{CommandAction, CommandPlan, CommandRefusal, settle_command_failure};
 use crate::organisms::{CommandHandler, command_options_panel, command_toolbar};
 
 impl RepositoryView {
@@ -87,8 +87,7 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) = command_unavailable(error) {
-            self.commands.close();
+        if let Some(reason) = settle_command_failure(&mut self.commands, error) {
             self.state = RepositoryState::Unavailable(reason);
         }
         self.messages
@@ -173,7 +172,7 @@ impl RepositoryView {
                 });
                 self.reload(cx);
             }
-            Err(error) => self.report_command_error(plan.kind.failure(), &error, cx),
+            Err(error) => self.report_command_error(plan.kind.failure(&error), &error, cx),
         }
         cx.notify();
     }

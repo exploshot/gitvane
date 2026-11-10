@@ -131,7 +131,7 @@ pub(crate) fn run(
     let status = child.wait().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
     written.or_else(unread_input)?;
     if !status.success() {
-        return Err(Error::Validation { reason: FAILED.to_owned() });
+        return Err(Error::PushHookRejected { remote_name: remote_name.to_owned() });
     }
     Ok(None)
 }

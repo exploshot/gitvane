@@ -2,6 +2,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
+    settle_command_failure,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -294,4 +295,49 @@ fn merged_and_rebased_follow_the_requested_policy() {
     assert_eq!(rebased.summary, copy::pull_done(copy::POLICY_REBASE));
     assert!(report(PullPolicy::FastForwardOnly, PullStatus::Merged).is_err());
     assert!(report(PullPolicy::Merge, PullStatus::Rebased).is_err());
+}
+
+#[test]
+fn vanished_repository_error_closes_the_panel_and_marks_unavailable() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    commands.toggle(CommandKind::Push).unwrap();
+    assert_eq!(commands.open(), Some(CommandKind::Push));
+    let invalid = Error::Validation { reason: "bad remote".to_owned() };
+    assert_eq!(settle_command_failure(&mut commands, &invalid), None);
+    assert_eq!(commands.open(), Some(CommandKind::Push));
+    let vanished = Error::RepositoryPathUnavailable { path: "/gone".into() };
+    assert_eq!(
+        settle_command_failure(&mut commands, &vanished),
+        Some(RepositoryUnavailableReason::Missing)
+    );
+    assert_eq!(commands.open(), None);
+}
+
+#[test]
+fn pull_outcome_for_another_branch_or_remote_is_rejected() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
+    let mut other_branch = pull_outcome(PullStatus::UpToDate, None);
+    other_branch.branch_name = Some("other".to_owned());
+    assert!(plan.report(TransportResult::Pull(other_branch)).is_err());
+    let mut other_remote = pull_outcome(PullStatus::UpToDate, None);
+    other_remote.remote_name = Some("stranger".to_owned());
+    assert!(plan.report(TransportResult::Pull(other_remote)).is_err());
+    let mut anonymous = pull_outcome(PullStatus::UpToDate, None);
+    anonymous.branch_name = None;
+    assert!(plan.report(TransportResult::Pull(anonymous)).is_err());
+    let mut refused = pull_outcome(PullStatus::Refused, Some(PullRefusalReason::DetachedHead));
+    refused.branch_name = None;
+    refused.remote_name = None;
+    assert!(plan.report(TransportResult::Pull(refused)).is_ok());
+}
+
+#[test]
+fn hook_rejected_push_has_its_own_failure_summary() {
+    let hook = Error::PushHookRejected { remote_name: "origin".to_owned() };
+    assert_eq!(CommandKind::Push.failure(&hook), copy::PUSH_HOOK_REJECTED);
+    let git = Error::Git { operation: "push", detail: "failed".to_owned() };
+    assert_eq!(CommandKind::Push.failure(&git), copy::PUSH_FAILED);
+    assert_eq!(CommandKind::Pull.failure(&hook), copy::PULL_FAILED);
+    assert_eq!(CommandKind::Fetch.failure(&hook), copy::FETCH_FAILED);
 }

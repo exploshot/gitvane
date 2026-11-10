@@ -1063,7 +1063,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason.contains("pre-push")));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 

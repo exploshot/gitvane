@@ -663,6 +663,9 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
+    #[error("push to '{remote_name}' was refused by the pre-push hook")]
+    PushHookRejected { remote_name: String },
+
     #[error(
         "deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}",
         remote_oid_display(advertised_remote_oid)

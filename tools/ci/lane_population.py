@@ -264,7 +264,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'management', 10),
     ('gitvane-gpui', 'appearance_palette', 4),
     ('gitvane-gpui', 'settings_numbers', 3),
-    ('gitvane-gpui', 'settings_editors', 10),
+    ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
     ('gitvane-gpui', 'remote_worker_panel', 8),
     ('gitvane-gpui', 'remote_worker_view', 6),
@@ -291,7 +291,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1823)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/settings_numbers': '50d723431a86cda1ff2c52eeab37588e1fe870d77f95889473bec45ff7051f74',
-    'gitvane-gpui/settings_editors': '046b19fc8035bccdf1e93161bc031a17f93354ceaedd0107e1d10ec172842156',
+    'gitvane-gpui/settings_editors': 'bb3e80b05f508f8a6798227eb6ab0eeb40b30fde065cfa6a4e0f42b581f56728',
     'gitvane-gpui/appearance_palette': '2f891dcef46970c9444e13245ead7c52fa48861655de06e9364714d1d728fb86',
     'gitvane-gpui/summary_model': 'a6cf97be0056e80a44c384c96ff8b360b86698753fbf8ac261e7f4c227bf8d88',
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',

@@ -5,6 +5,7 @@ use shared_types::provider::{
 };
 
 use crate::copy;
+use crate::model::form_focus::FieldFocus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountAction {
@@ -61,16 +62,6 @@ impl AccountField {
     pub fn masked(self) -> bool {
         self == Self::Token
     }
-
-    fn next(self) -> Self {
-        match self {
-            Self::ApiOrigin => Self::WebOrigin,
-            Self::WebOrigin => Self::Token,
-            Self::Token => Self::Proxy,
-            Self::Proxy => Self::TrustedRoot,
-            Self::TrustedRoot => Self::ApiOrigin,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -87,7 +78,7 @@ pub struct AccountForm {
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
     scope: ProviderScopeProfile,
-    focus: Option<AccountField>,
+    focus: FieldFocus<AccountField>,
     api_origin: String,
     web_origin: String,
     token: String,
@@ -103,7 +94,7 @@ impl Default for AccountForm {
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
             scope: ProviderScopeProfile::Full,
-            focus: None,
+            focus: FieldFocus::default(),
             api_origin: api_origin(ProviderKind::GitHub).to_owned(),
             web_origin: web_origin(ProviderKind::GitHub).to_owned(),
             token: String::new(),
@@ -124,7 +115,7 @@ impl AccountForm {
 
     pub fn toggle(&mut self, visible: bool) {
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
-        self.focus = None;
+        self.focus.set(None);
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -167,15 +158,15 @@ impl AccountForm {
     }
 
     pub fn focused(&self) -> Option<AccountField> {
-        self.focus
+        self.focus.current()
     }
 
     pub fn focus(&mut self, field: Option<AccountField>) {
-        self.focus = field;
+        self.focus.set(field);
     }
 
     pub fn focus_next(&mut self) {
-        self.focus = self.focus.map(AccountField::next);
+        self.focus.advance(&AccountField::ALL);
     }
 
     pub fn text(&self, field: AccountField) -> &str {

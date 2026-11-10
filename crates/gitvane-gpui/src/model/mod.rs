@@ -6,6 +6,7 @@ mod detail;
 mod diff;
 mod engine;
 mod footer;
+mod form_focus;
 mod graph;
 mod inspection;
 mod live_effect;
@@ -13,6 +14,7 @@ mod layer_form;
 mod managed;
 mod management;
 mod message_rows;
+mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
@@ -63,8 +65,8 @@ pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows,
+    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
@@ -72,6 +74,7 @@ pub use management::{
     ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
+pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
     OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,

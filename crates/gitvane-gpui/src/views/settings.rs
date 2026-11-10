@@ -1,5 +1,6 @@
 mod accounts;
 mod layers;
+mod model_providers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -39,7 +40,7 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
-    RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    ModelBusy, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
     agent_status_rows, live_effect,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
@@ -119,6 +120,7 @@ pub struct SettingsView {
     agent_status_loading: bool,
     accounts: accounts::AccountsState,
     layers: layers::LayersState,
+    models: model_providers::ModelProvidersState,
 }
 
 impl SettingsView {
@@ -150,6 +152,7 @@ impl SettingsView {
             agent_status_loading: false,
             accounts: accounts::AccountsState::default(),
             layers: layers::LayersState::default(),
+            models: model_providers::ModelProvidersState::default(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -283,9 +286,11 @@ impl SettingsView {
         self.outcome.clear();
         self.accounts.unfocus();
         self.layers.unfocus();
+        self.models.unfocus();
         self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
@@ -331,9 +336,13 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
+        if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
+            return;
+        }
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        self.models.busy.begin(&command);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let (job, running) =
             (command.job(), backend.run(command.clone(), self.repository.as_deref()));
@@ -344,6 +353,7 @@ impl SettingsView {
             };
             view.update(cx, |view, cx| match outcome {
                 Ok(engine) => {
+                    view.models.busy.end(&command);
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
                     });
@@ -357,15 +367,18 @@ impl SettingsView {
                         view.load_managed(page, cx);
                     }
                 }
-                Err(error) => report_to(
-                    &view.messages,
-                    copy::MANAGED_MUTATION_GROUP,
-                    MessageKind::SettingsFailed,
-                    Some(command.failure(&error).to_owned()),
-                    command.failure(&error),
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    view.models.busy.end(&command);
+                    report_to(
+                        &view.messages,
+                        copy::MANAGED_MUTATION_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(command.failure(&error).to_owned()),
+                        command.failure(&error),
+                        error.to_string(),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
@@ -816,7 +829,9 @@ impl SettingsView {
         self.change_model(|model| model.select(category), cx);
         self.accounts.unfocus();
         self.layers.unfocus();
+        self.models.unfocus();
         self.managed = None;
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
@@ -831,7 +846,7 @@ impl SettingsView {
             self.record(id, event, cx);
             return;
         }
-        if self.account_key(event, cx) || self.layer_key(event, cx) {
+        if self.account_key(event, cx) || self.layer_key(event, cx) || self.model_key(event, cx) {
             return;
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
@@ -930,14 +945,19 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, shortcut }
     }
 
-    fn managed_list(rows: &[ManagedRow], extra: &[ManagedRow], cx: &mut Context<Self>) -> Div {
+    fn managed_list(
+        rows: &[ManagedRow],
+        extra: &[ManagedRow],
+        busy: &ModelBusy,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
         div()
             .flex()
             .flex_col()
-            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command)))
+            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy)))
     }
 
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
@@ -945,10 +965,13 @@ impl SettingsView {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => div(),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
-            ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
+            ManagedState::Loaded(rows) => {
+                Self::managed_list(rows, &self.outcome, &self.models.busy, cx)
+            }
         };
         let section = match self.managed_page() {
             Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
+            Some(ManagedPage::ModelProviders) => Some(self.model_providers_section(cx)),
             Some(ManagedPage::UserLayers) => Some(self.layers_section(cx)),
             _ => None,
         };
@@ -972,7 +995,7 @@ impl SettingsView {
         }
         self.agent_status
             .as_ref()
-            .map(|status| Self::managed_list(&agent_status_rows(status), &[], cx))
+            .map(|status| Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), cx))
     }
 
     pub fn live_effect(&self) -> Result<Vec<EffectCard>> {

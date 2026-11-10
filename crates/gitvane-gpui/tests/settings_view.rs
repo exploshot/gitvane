@@ -16,8 +16,9 @@ use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ACCENT_KEY, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState, RepositoryTarget, SCALE_PERCENT_KEY, SettingsDestination, SettingsModel,
-    SettingsState, ShellNavigation, ShellPage, live_effect,
+    ACCENT_KEY, EffectInputs, FONT_SIZE_KEY, ManagedPage, ManagedState, RepositoryTarget,
+    SCALE_PERCENT_KEY, SettingsDestination, SettingsModel, SettingsState, ShellNavigation,
+    ShellPage, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -36,7 +37,8 @@ use shared_types::{
     SigningValues, SourcedSigningValue,
 };
 use workspace_runtime::settings_document::{
-    NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
+    NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
+    SettingsDocument,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 

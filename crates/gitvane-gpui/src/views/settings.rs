@@ -719,7 +719,7 @@ impl SettingsView {
             ),
             Err(error) => self.report(
                 MessageKind::SettingsFailed,
-                None,
+                Some(copy::SETTINGS_BINDINGS_SUBJECT.to_owned()),
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
                 cx,

@@ -63,6 +63,7 @@ pub(crate) struct PullRequestMetadataChange {
     pub base_changed: bool,
     pub head_changed: bool,
     pub data_changed: bool,
+    pub observation_changed: bool,
     pub previous_repository_id: Option<RecordId>,
     pub drafts: DraftReconciliation,
 }
@@ -165,7 +166,14 @@ fn stage_store(
         &next.id,
     )?;
     writes.put(&PULL_REQUESTS_BY_REPOSITORY, &repository_key(next), &next.id)?;
-    revisions.bump(snapshot, writes, &next.provider_repository_id)?;
+    let ordering_changed = previous.is_none_or(|stored| {
+        stored.provider_updated_at != next.provider_updated_at
+            || stored.state != next.state
+            || stored.provider_repository_id != next.provider_repository_id
+    });
+    if ordering_changed {
+        revisions.bump(snapshot, writes, &next.provider_repository_id)?;
+    }
     if let Some(previous) = previous
         && previous.provider_repository_id != next.provider_repository_id
     {
@@ -492,13 +500,8 @@ fn stage_metadata(
         inserted: previous.is_none(),
         base_changed: previous.is_some_and(|stored| stored.base_oid != record.base_oid),
         head_changed,
-        data_changed: previous.is_none_or(|stored| {
-            let mut comparable = stored.clone();
-            comparable.fetched_at = next.fetched_at;
-            comparable.facts_refreshed_at = next.facts_refreshed_at;
-            comparable.is_stacked = next.is_stacked;
-            comparable != next
-        }),
+        data_changed: previous.is_none_or(|stored| differs(stored, &next, true)),
+        observation_changed: previous.is_none_or(|stored| differs(stored, &next, false)),
         previous_repository_id: previous.and_then(|stored| {
             (stored.provider_repository_id != record.provider_repository_id)
                 .then(|| stored.provider_repository_id.clone())
@@ -506,6 +509,16 @@ fn stage_metadata(
         drafts,
     };
     Ok(change)
+}
+
+fn differs(stored: &StoredPullRequest, next: &StoredPullRequest, ignore_fetched_at: bool) -> bool {
+    let mut comparable = stored.clone();
+    comparable.facts_refreshed_at = next.facts_refreshed_at;
+    comparable.is_stacked = next.is_stacked;
+    if ignore_fetched_at {
+        comparable.fetched_at = next.fetched_at;
+    }
+    comparable != *next
 }
 
 pub(crate) fn stage_recompute_stack_membership(

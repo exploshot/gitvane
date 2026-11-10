@@ -593,6 +593,12 @@ async fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
         .expect("seeded pull request exists");
     seeded.facts.ci_status = Some("success".to_string());
     store.upsert_pull_request(seeded).await.expect("existing cached PR marked");
+    let fenced = store
+        .find_pull_request_sync_state(scope.clone())
+        .await
+        .expect("sync state lookup")
+        .expect("sync state exists");
+    assert_eq!(fenced.revision, first_page.state.revision + 1);
     let pending =
         store.list_pull_request_cache_targets(None).await.expect("pending refresh targets");
     let target_population = pending.targets.len();
@@ -604,7 +610,7 @@ async fn full_fact_refresh_restarts_at_the_first_page_after_a_saved_cursor() {
         .ingest_pull_request_page(PullRequestPage {
             scope: scope.clone(),
             generation: full.generation,
-            expected_revision: first_page.state.revision,
+            expected_revision: fenced.revision,
             items: vec![observation_item("newer-pr", 24, "New", PullRequestState::Open, &head)],
             next_cursor: None,
             observed_at: BASE_TIMESTAMP + TIME_STEP_SECONDS * 4,

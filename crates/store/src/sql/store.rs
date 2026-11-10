@@ -567,6 +567,20 @@ pub(crate) fn upsert_pull_request(
                 previous_repository_id,
             )?;
         }
+        if change.observation_changed {
+            pull_request_sync::stage_revision_advance(
+                snapshot,
+                &mut writes,
+                &record.provider_repository_id,
+            )?;
+            if let Some(previous_repository_id) = &change.previous_repository_id {
+                pull_request_sync::stage_revision_advance(
+                    snapshot,
+                    &mut writes,
+                    previous_repository_id,
+                )?;
+            }
+        }
         review_analysis::stage_review_effects(
             snapshot,
             &mut writes,

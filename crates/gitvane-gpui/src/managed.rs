@@ -2,11 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::model_providers;
+use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
+use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::AccountId;
 use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
+use shared_types::provider::{
+    ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
+};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
@@ -31,6 +36,16 @@ fn core_agent_status(
     data_dir: PathBuf,
 ) -> RuntimeFuture<AgentSettingsStatus> {
     Box::pin(async move { model_providers::agent_settings_status(&store, &data_dir).await })
+}
+
+struct AccountSink {
+    provider: Arc<ProviderService>,
+}
+
+impl SignInSink for AccountSink {
+    fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
+        Box::pin(self.provider.connect_oauth(completion))
+    }
 }
 
 async fn blocking<T: Send + 'static>(
@@ -97,6 +112,7 @@ pub struct ManagedBackend {
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
     agent_status_loader: AgentStatusLoader,
+    sign_in: Option<Arc<SignInRegistry>>,
 }
 
 impl ManagedBackend {
@@ -112,6 +128,7 @@ impl ManagedBackend {
             provider,
             data_dir,
             engine: None,
+            sign_in: None,
             agent_status_loader: Arc::new(core_agent_status),
         }
     }
@@ -131,6 +148,50 @@ impl ManagedBackend {
             &self.handle,
             (self.agent_status_loader)(Arc::clone(&self.store), self.data_dir.clone()),
         )
+    }
+
+    pub fn with_sign_in(mut self) -> Result<Self> {
+        let sink = Arc::new(AccountSink { provider: Arc::clone(&self.provider) });
+        self.sign_in = Some(sign_in_registry(Arc::new(SystemBrowser), sink)?);
+        Ok(self)
+    }
+
+    fn registry(&self) -> Result<Arc<SignInRegistry>> {
+        self.sign_in.clone().ok_or_else(|| Error::Validation {
+            reason: copy::ACCOUNT_SIGN_IN_UNAVAILABLE.to_owned(),
+        })
+    }
+
+    pub fn sign_in_begin(
+        &self,
+        kind: ProviderKind,
+        scope: ProviderScopeProfile,
+    ) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.begin(kind, scope).await })
+    }
+
+    pub fn sign_in_poll(&self, attempt: String) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.status(&attempt).await })
+    }
+
+    pub fn sign_in_cancel(&self, attempt: String) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.cancel(&attempt).await })
+    }
+
+    pub fn sign_in_open(&self, attempt: String) -> RuntimeFuture<()> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.reopen_verification(&attempt).await })
+    }
+
+    pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
+        let provider = Arc::clone(&self.provider);
+        run_on(&self.handle, async move {
+            let transport = provider_accounts::connect_transport(&request)?;
+            provider.connect_with_transport(request, transport).await.map(|_| ())
+        })
     }
 
     pub fn load(

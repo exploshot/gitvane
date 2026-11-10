@@ -451,6 +451,8 @@ pub struct SavedAccounts {
 pub struct SavedAccountUnavailable {
     pub connection_id: String,
     pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_store_reason: Option<shared_errors::CredentialStoreUnavailableReason>,
 }
 
 pub fn account_compatibility(account: &ProviderAccount) -> Result<Option<ProviderCompatibility>> {
@@ -484,6 +486,10 @@ pub fn list(store: &store::SqlStore) -> Result<SavedAccounts> {
             .map(|failure| SavedAccountUnavailable {
                 connection_id: failure.connection_id,
                 detail: failure.error.to_string(),
+                credential_store_reason: match &failure.error {
+                    Error::CredentialStoreUnavailable { reason } => Some(*reason),
+                    _ => None,
+                },
             })
             .collect(),
     })

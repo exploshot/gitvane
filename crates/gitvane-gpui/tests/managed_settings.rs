@@ -10,22 +10,24 @@ use gitvane_core::remote_reopen::{
     RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::jobs::BackgroundJobs;
+use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
-    RepositoryTarget, TagState, about_rows, agent_status_rows, cli_gate, engine_rows,
-    git_account_rows, guest_layer_rows, layer_rows,
+    AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage,
+    ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability, TagState,
+    about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows, guest_layer_rows,
+    layer_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use shared_errors::Error;
+use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
+    ProviderAccount, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
+    ProviderKind, ProviderScopeProfile, ProviderTokenKind,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -92,6 +94,7 @@ struct Fixture {
     session: Arc<DashboardSession>,
     view: Entity<SettingsView>,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
 }
 
 fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
@@ -136,13 +139,14 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let jobs = cx.new(|_| BackgroundJobs::new());
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
+        let jobs = jobs.clone();
         move |_, cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
             view
         }
     });
-    (Fixture { directory, tokio, session, view, messages }, window_cx)
+    (Fixture { directory, tokio, session, view, messages, jobs }, window_cx)
 }
 
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
@@ -256,8 +260,8 @@ fn about_and_layer_rows_carry_no_actions() {
     assert!(layer_rows(&[]).is_empty());
 }
 
-fn seeded_accounts() -> SavedAccounts {
-    let account = |id: &str| ProviderAccount {
+fn provider_account(id: &str) -> ProviderAccount {
+    ProviderAccount {
         connection_id: id.to_owned(),
         kind: ProviderKind::GitHub,
         deployment: ProviderDeployment::Cloud,
@@ -266,7 +270,29 @@ fn seeded_accounts() -> SavedAccounts {
         api_origin: "https://api.example.test".to_owned(),
         web_origin: "https://example.test".to_owned(),
         server_version: None,
-    };
+    }
+}
+
+fn saved_account(id: &str, compatibility: Option<ProviderCompatibility>) -> SavedAccount {
+    SavedAccount {
+        account: provider_account(id),
+        compatibility,
+        token_kind: ProviderTokenKind::PersonalAccess,
+    }
+}
+
+fn unavailable_account(
+    reason: Option<CredentialStoreUnavailableReason>,
+) -> SavedAccountUnavailable {
+    SavedAccountUnavailable {
+        connection_id: "three".to_owned(),
+        detail: LOCKED_DETAIL.to_owned(),
+        credential_store_reason: reason,
+    }
+}
+
+fn seeded_accounts() -> SavedAccounts {
+    let account = provider_account;
     SavedAccounts {
         accounts: vec![
             SavedAccount {
@@ -280,10 +306,7 @@ fn seeded_accounts() -> SavedAccounts {
                 token_kind: ProviderTokenKind::OAuth,
             },
         ],
-        unavailable: vec![SavedAccountUnavailable {
-            connection_id: "three".to_owned(),
-            detail: "keychain locked".to_owned(),
-        }],
+        unavailable: vec![unavailable_account(None)],
     }
 }
 
@@ -754,4 +777,154 @@ fn agent_status_rows_appear_only_on_the_agents_category(cx: &mut TestAppContext)
     support::click(window_cx, gitvane_gpui::element_ids::settings_category_selector(general));
     assert_eq!(agent_rows_shown(window_cx), 0);
     assert!(summaries(&fixture, window_cx).is_empty());
+}
+
+const LOCKED_DETAIL: &str = "keychain locked";
+const COMPATIBILITY_MINIMUM: &str = "16.0";
+const CREDENTIAL_REASONS: [CredentialStoreUnavailableReason; 6] = [
+    CredentialStoreUnavailableReason::PromptPending,
+    CredentialStoreUnavailableReason::Slow,
+    CredentialStoreUnavailableReason::Locked,
+    CredentialStoreUnavailableReason::Denied,
+    CredentialStoreUnavailableReason::ServiceMissing,
+    CredentialStoreUnavailableReason::Unrecognised,
+];
+const COMPATIBILITY_VERDICTS: [ProviderCompatibilityVerdict; 3] = [
+    ProviderCompatibilityVerdict::Compatible,
+    ProviderCompatibilityVerdict::BelowMinimum,
+    ProviderCompatibilityVerdict::Unverified,
+];
+
+fn account_detail(row: &ManagedRow) -> String {
+    match &row.detail {
+        ManagedDetail::Text(text) => text.clone(),
+        ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
+    }
+}
+
+#[test]
+fn account_rows_state_the_compatibility_verdict() {
+    let compatibility = |verdict| ProviderCompatibility {
+        verdict,
+        minimum_version: COMPATIBILITY_MINIMUM.to_owned(),
+        server_version: None,
+        unavailable_capabilities: Vec::new(),
+    };
+    let seeded = SavedAccounts {
+        accounts: COMPATIBILITY_VERDICTS
+            .iter()
+            .map(|verdict| saved_account("one", Some(compatibility(*verdict))))
+            .collect(),
+        unavailable: Vec::new(),
+    };
+    let rows = git_account_rows(&seeded);
+    assert_eq!(rows.len(), COMPATIBILITY_VERDICTS.len());
+    for (row, verdict) in rows.iter().zip(COMPATIBILITY_VERDICTS) {
+        let expected = copy::compatibility_verdict(verdict, COMPATIBILITY_MINIMUM);
+        assert!(account_detail(row).contains(&expected), "{}", account_detail(row));
+    }
+    let details: std::collections::BTreeSet<String> = rows.iter().map(account_detail).collect();
+    assert_eq!(details.len(), COMPATIBILITY_VERDICTS.len());
+    let bare = SavedAccounts { accounts: vec![saved_account("one", None)], unavailable: vec![] };
+    assert!(!account_detail(&git_account_rows(&bare)[0]).contains(COMPATIBILITY_MINIMUM));
+}
+
+#[test]
+fn unavailable_account_rows_explain_each_credential_store_reason() {
+    let seeded = SavedAccounts {
+        accounts: Vec::new(),
+        unavailable: CREDENTIAL_REASONS
+            .iter()
+            .map(|reason| unavailable_account(Some(*reason)))
+            .collect(),
+    };
+    let rows = git_account_rows(&seeded);
+    assert_eq!(rows.len(), CREDENTIAL_REASONS.len());
+    for (row, reason) in rows.iter().zip(CREDENTIAL_REASONS) {
+        assert_eq!(account_detail(row), copy::credential_note(reason));
+    }
+    let notes: std::collections::BTreeSet<String> = rows.iter().map(account_detail).collect();
+    assert_eq!(notes.len(), CREDENTIAL_REASONS.len());
+    let plain = SavedAccounts { accounts: vec![], unavailable: vec![unavailable_account(None)] };
+    assert_eq!(account_detail(&git_account_rows(&plain)[0]), LOCKED_DETAIL);
+}
+
+#[test]
+fn account_form_demands_every_required_field_and_masks_the_token() {
+    let mut form = AccountForm::default();
+    assert_eq!(form.request().err(), Some(AccountField::Token));
+    form.set_text(AccountField::Token, "  secret-value  ".to_owned());
+    let request = form.request().expect("complete form");
+    assert_eq!(request.token, "secret-value");
+    assert!(request.proxy.is_none() && request.trusted_root_pem.is_none());
+    assert!(AccountField::Token.masked());
+    assert_eq!(AccountField::ALL.iter().filter(|field| field.masked()).count(), 1);
+    form.cycle_deployment();
+    assert_eq!(form.request().err(), Some(AccountField::ApiOrigin));
+    form.set_text(AccountField::ApiOrigin, "https://api.example.test".to_owned());
+    assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
+    form.clear_token();
+    assert!(form.text(AccountField::Token).is_empty());
+    let placeholders: std::collections::BTreeSet<&str> =
+        AccountField::ALL.iter().map(|field| field.placeholder()).collect();
+    assert_eq!(placeholders.len(), AccountField::ALL.len());
+    assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
+}
+
+#[test]
+fn account_form_scope_profile_cycles_between_full_and_read_only() {
+    let mut form = AccountForm::default();
+    assert_eq!(form.scope(), ProviderScopeProfile::Full);
+    assert_eq!(form.scope_label(), copy::ACCOUNT_SCOPE_FULL);
+    form.cycle_scope();
+    assert_eq!(form.scope(), ProviderScopeProfile::ReadOnly);
+    assert_eq!(form.scope_label(), copy::ACCOUNT_SCOPE_READ_ONLY);
+    form.cycle_scope();
+    assert_eq!(form.scope(), ProviderScopeProfile::Full);
+}
+
+#[test]
+fn sign_in_is_startable_only_when_configured_and_idle() {
+    assert!(SignInAvailability::Ready.startable());
+    assert!(!SignInAvailability::Starting.startable());
+    assert!(!SignInAvailability::NotConfigured.startable());
+}
+
+#[gpui::test]
+fn incomplete_account_form_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::GitAccounts, cx));
+    fixture.view.update(window_cx, |view, cx| view.account_action(AccountAction::Submit, cx));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_FORM_INCOMPLETE.to_owned()]);
+}
+
+#[gpui::test]
+fn failed_sign_in_runs_as_a_job_and_reports_only_to_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.account_action(AccountAction::SignIn, cx));
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
+    let finished = fixture.jobs.read_with(window_cx, |jobs, _| {
+        jobs.finished().iter().map(|job| (job.label.to_string(), job.outcome)).collect::<Vec<_>>()
+    });
+    assert_eq!(finished, vec![(copy::JOB_SIGNING_IN.to_owned(), JobOutcome::Failed)]);
+    assert_eq!(fixture.jobs.read_with(window_cx, |jobs, _| jobs.active_count()), 0);
+}
+
+#[gpui::test]
+fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, window_cx) = mount(cx);
+    let clicks = 2;
+    fixture.view.update(window_cx, |view, cx| {
+        for _ in 0..clicks {
+            view.account_action(AccountAction::SignIn, cx);
+        }
+    });
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert!(settle(window_cx, |cx| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
+    let finished = fixture.jobs.read_with(window_cx, |jobs, _| jobs.finished().len());
+    assert_eq!(finished, 1);
 }

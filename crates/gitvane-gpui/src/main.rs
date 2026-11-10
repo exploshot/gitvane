@@ -104,13 +104,18 @@ fn main() {
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_remote(Arc::clone(&remote));
-    let managed_backend = ManagedBackend::new(
+    let managed_backend = match ManagedBackend::new(
         handle.clone(),
         Arc::clone(&store),
         Arc::clone(environment.provider()),
         data_dir.clone(),
     )
-    .with_engine(repository_runtime.clone());
+    .with_engine(repository_runtime.clone())
+    .with_sign_in()
+    {
+        Ok(backend) => backend,
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
     let runtime = DashboardRuntime::from_session(handle.clone(), session);

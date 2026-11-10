@@ -1,3 +1,4 @@
+mod accounts;
 mod attention;
 mod consent;
 mod detail;
@@ -19,6 +20,7 @@ mod shortcuts;
 mod summary;
 mod working_tree;
 
+pub use accounts::*;
 pub use attention::*;
 pub use consent::*;
 pub use detail::*;

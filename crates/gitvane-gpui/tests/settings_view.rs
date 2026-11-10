@@ -910,7 +910,7 @@ fn attached_settings(
 }
 
 fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext) {
-    theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
+    cx.update(|_, cx| theme::apply(&shared_types::durable::AppearanceSettings::default(), cx));
     view.update(cx, |view, cx| {
         view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
     });

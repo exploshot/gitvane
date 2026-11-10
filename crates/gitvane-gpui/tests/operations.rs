@@ -1,20 +1,21 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog,
-    ManagementModel, ManagementTab, OperationAction, OperationContext, OperationKind,
-    OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft, RepositoryData,
-    StepMove, TagState, classify_results, close_surfaces, finish_plan, integration_slug,
-    mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
+    CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HunkState,
+    IntegrationDialog, ManagementModel, ManagementTab, OperationAction, OperationContext,
+    OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft,
+    RepositoryData, StepMove, TagState, classify_results, close_surfaces, finish_plan,
+    integration_slug, mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
     unavailable_reason,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictHunk, MergeCleanup,
-    MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
-    RebasePause, RebasePlan, RebaseStep, RefKind, RepositoryCommandOptions,
-    RepositoryUnavailableReason, WorktreeUnavailableReason,
+    BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictEditor,
+    ConflictEditorHunk, ConflictHunk, ConflictResolutionChoice, MergeCleanup, MergeConflict,
+    MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution, RebasePause,
+    RebasePlan, RebaseStep, RefKind, RepositoryCommandOptions, RepositoryUnavailableReason,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -97,6 +98,39 @@ fn conflict(path: &str, ours: Option<ConflictBlob>, theirs: Option<ConflictBlob>
         }],
         editor: None,
     }
+}
+
+fn editable_conflict() -> MergeConflict {
+    MergeConflict {
+        path: "e.rs".to_owned(),
+        ancestor: Some(blob("a\nbase\nz\n")),
+        ours: Some(blob("a\nours\nz\n")),
+        theirs: Some(blob("a\ntheirs\nz\n")),
+        hunks: vec![ConflictHunk {
+            ancestor: Some(b"base\n".to_vec()),
+            ours: b"ours\n".to_vec(),
+            theirs: b"theirs\n".to_vec(),
+            ours_start: 1,
+            ours_end: 2,
+            theirs_start: 1,
+            theirs_end: 2,
+        }],
+        editor: Some(ConflictEditor {
+            content: b"a\nours\nz\n".to_vec(),
+            hunks: vec![ConflictEditorHunk { start_line: 1, end_line: 2 }],
+            ours_provenance: Vec::new(),
+            theirs_provenance: Vec::new(),
+        }),
+    }
+}
+
+fn merged_content(model: &ConflictsModel) -> Vec<u8> {
+    let resolutions = model.resolutions().expect("resolved");
+    assert_eq!(resolutions.len(), 1);
+    let ConflictResolutionChoice::Merged { content } = &resolutions[0].choice else {
+        panic!("merged resolution");
+    };
+    content.clone()
 }
 
 fn conflicts() -> Vec<MergeConflict> {
@@ -646,4 +680,52 @@ fn a_conflict_anywhere_in_the_plan_outranks_a_pause_and_success() {
     assert_eq!(classify_results(&results[..2], None), OperationOutcome::Paused);
     assert_eq!(classify_results(&results[..1], None), OperationOutcome::Completed);
     assert_eq!(classify_results(&[], None), OperationOutcome::Completed);
+}
+
+#[test]
+fn hunk_choice_composes_the_merged_result_and_resolves_the_file() {
+    let mut model = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
+    let editor = model.files()[0].editor.as_ref().expect("editor");
+    assert_eq!(editor.hunks(), 1);
+    assert_eq!(editor.hunk_state(0), Some(HunkState::Unresolved));
+    assert_eq!(model.resolved(), 0);
+    assert!(model.choose_hunk(0, ConflictSide::Theirs));
+    let editor = model.files()[0].editor.as_ref().expect("editor");
+    assert_eq!(editor.text(), "a\ntheirs\nz\n");
+    assert_eq!(editor.hunk_state(0), Some(HunkState::Theirs));
+    assert_eq!(model.resolved(), 1);
+    assert_eq!(merged_content(&model), b"a\ntheirs\nz\n");
+    assert!(model.choose_hunk(0, ConflictSide::Ours));
+    assert_eq!(merged_content(&model), b"a\nours\nz\n");
+    assert!(!model.choose_hunk(1, ConflictSide::Ours));
+}
+
+#[test]
+fn edited_result_resolves_as_merged_and_whole_file_choice_discards_it() {
+    let mut model = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
+    assert!(model.edit_result("a\nmanual\nz\n".to_owned()));
+    let editor = model.files()[0].editor.as_ref().expect("editor");
+    assert_eq!(editor.hunk_state(0), Some(HunkState::Edited));
+    assert_eq!(merged_content(&model), b"a\nmanual\nz\n");
+    assert!(model.choose(ConflictSide::Theirs));
+    let resolutions = model.resolutions().expect("resolved");
+    assert!(matches!(resolutions[0].choice, ConflictResolutionChoice::Theirs));
+    let editor = model.files()[0].editor.as_ref().expect("editor");
+    assert_eq!(editor.text(), "a\ntheirs\nz\n");
+}
+
+#[test]
+fn ancestor_pane_is_read_and_toggled_and_editorless_files_refuse_edits() {
+    let mut model = ConflictsModel::new(ConflictScope::Repository, &conflicts());
+    assert!(model.files().iter().all(|file| file.ancestor == PaneText::Absent));
+    assert!(!model.ancestor_shown());
+    model.toggle_ancestor();
+    assert!(model.ancestor_shown());
+    assert!(!model.choose_hunk(0, ConflictSide::Ours));
+    assert!(!model.edit_result("x".to_owned()));
+    let editable = ConflictsModel::new(ConflictScope::Repository, &[editable_conflict()]);
+    let PaneText::Lines(base) = &editable.files()[0].ancestor else {
+        panic!("ancestor is text");
+    };
+    assert_eq!(base.len(), 3);
 }

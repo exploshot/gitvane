@@ -1,9 +1,13 @@
+use std::ops::Range;
+
 use shared_types::{
     BranchIntegrationSession, ConflictBlob, ConflictResolution, ConflictResolutionChoice,
     DiffLineOrigin, MergeConflict,
 };
 
 use super::operations::OperationRefusal;
+
+const LINE_BREAK: char = '\n';
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConflictSide {
@@ -34,9 +38,104 @@ pub struct PaneLine {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictFile {
     pub path: String,
+    pub ancestor: PaneText,
     pub ours: PaneText,
     pub theirs: PaneText,
     pub choice: Option<ConflictSide>,
+    pub editor: Option<ResultEditor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultEditor {
+    base: Vec<String>,
+    ranges: Vec<Range<usize>>,
+    theirs: Vec<Vec<String>>,
+    picks: Vec<Option<ConflictSide>>,
+    edited: Option<String>,
+}
+
+fn lines_of(bytes: &[u8]) -> Option<Vec<String>> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    Some(text.split_inclusive(LINE_BREAK).map(str::to_owned).collect())
+}
+
+impl ResultEditor {
+    fn new(conflict: &MergeConflict) -> Option<Self> {
+        let editor = conflict.editor.as_ref()?;
+        let base = lines_of(&editor.content)?;
+        let ranges: Vec<Range<usize>> =
+            editor.hunks.iter().map(|hunk| hunk.start_line..hunk.end_line).collect();
+        if ranges.len() != conflict.hunks.len()
+            || ranges.iter().any(|range| range.start > range.end || range.end > base.len())
+        {
+            return None;
+        }
+        let theirs =
+            conflict.hunks.iter().map(|hunk| lines_of(&hunk.theirs)).collect::<Option<Vec<_>>>()?;
+        Some(Self { picks: vec![None; ranges.len()], base, ranges, theirs, edited: None })
+    }
+
+    fn composed(&self) -> String {
+        let mut text = String::new();
+        let mut next = 0;
+        for ((range, theirs), pick) in self.ranges.iter().zip(&self.theirs).zip(&self.picks) {
+            self.base[next..range.start].iter().for_each(|line| text.push_str(line));
+            match pick {
+                Some(ConflictSide::Theirs) => theirs.iter().for_each(|line| text.push_str(line)),
+                _ => self.base[range.clone()].iter().for_each(|line| text.push_str(line)),
+            }
+            next = range.end;
+        }
+        self.base[next..].iter().for_each(|line| text.push_str(line));
+        text
+    }
+
+    pub fn text(&self) -> String {
+        match &self.edited {
+            Some(text) => text.clone(),
+            None => self.composed(),
+        }
+    }
+
+    pub fn hunk_state(&self, index: usize) -> Option<HunkState> {
+        let pick = self.picks.get(index)?;
+        Some(match (&self.edited, pick) {
+            (Some(_), _) => HunkState::Edited,
+            (None, Some(ConflictSide::Ours)) => HunkState::Ours,
+            (None, Some(ConflictSide::Theirs)) => HunkState::Theirs,
+            (None, None) => HunkState::Unresolved,
+        })
+    }
+
+    pub fn hunks(&self) -> usize {
+        self.picks.len()
+    }
+
+    fn settled(&self) -> bool {
+        self.edited.is_some() || (!self.picks.is_empty() && self.picks.iter().all(Option::is_some))
+    }
+
+    fn pick(&mut self, hunk: usize, side: ConflictSide) -> bool {
+        let Some(slot) = self.picks.get_mut(hunk) else {
+            return false;
+        };
+        *slot = Some(side);
+        self.edited = None;
+        true
+    }
+
+    fn pick_all(&mut self, side: ConflictSide) {
+        self.picks.iter_mut().for_each(|slot| *slot = Some(side));
+        self.edited = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkState {
+    Unresolved,
+    Ours,
+    Theirs,
+    Edited,
 }
 
 impl ConflictFile {
@@ -46,6 +145,21 @@ impl ConflictFile {
             ConflictSide::Theirs => &self.theirs,
         })
     }
+
+    pub fn is_resolved(&self) -> bool {
+        self.choice.is_some() || self.editor.as_ref().is_some_and(ResultEditor::settled)
+    }
+
+    fn resolution(&self) -> Option<ConflictResolutionChoice> {
+        match (self.choice, &self.editor) {
+            (Some(ConflictSide::Ours), _) => Some(ConflictResolutionChoice::Ours),
+            (Some(ConflictSide::Theirs), _) => Some(ConflictResolutionChoice::Theirs),
+            (None, Some(editor)) if editor.settled() => {
+                Some(ConflictResolutionChoice::Merged { content: editor.text().into_bytes() })
+            }
+            (None, _) => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,6 +167,7 @@ pub struct ConflictsModel {
     scope: ConflictScope,
     files: Vec<ConflictFile>,
     selected: usize,
+    ancestor_shown: bool,
 }
 
 fn pane(
@@ -89,15 +204,22 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         conflict.hunks.iter().map(|hunk| (hunk.theirs_start, hunk.theirs_end)).collect();
     ConflictFile {
         path: conflict.path.clone(),
+        ancestor: pane(conflict.ancestor.as_ref(), &[], DiffLineOrigin::Context),
         ours: pane(conflict.ours.as_ref(), &ours, DiffLineOrigin::Deletion),
         theirs: pane(conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
         choice: None,
+        editor: ResultEditor::new(conflict),
     }
 }
 
 impl ConflictsModel {
     pub fn new(scope: ConflictScope, conflicts: &[MergeConflict]) -> Self {
-        Self { scope, files: conflicts.iter().map(file).collect(), selected: 0 }
+        Self {
+            scope,
+            files: conflicts.iter().map(file).collect(),
+            selected: 0,
+            ancestor_shown: false,
+        }
     }
 
     pub fn scope(&self) -> &ConflictScope {
@@ -128,14 +250,51 @@ impl ConflictsModel {
         match self.files.get_mut(self.selected) {
             Some(file) => {
                 file.choice = Some(side);
+                if let Some(editor) = file.editor.as_mut() {
+                    editor.pick_all(side);
+                }
                 true
             }
             None => false,
         }
     }
 
+    pub fn choose_hunk(&mut self, hunk: usize, side: ConflictSide) -> bool {
+        let Some(file) = self.files.get_mut(self.selected) else {
+            return false;
+        };
+        let Some(editor) = file.editor.as_mut() else {
+            return false;
+        };
+        let known = editor.pick(hunk, side);
+        if known {
+            file.choice = None;
+        }
+        known
+    }
+
+    pub fn edit_result(&mut self, text: String) -> bool {
+        let Some(file) = self.files.get_mut(self.selected) else {
+            return false;
+        };
+        let Some(editor) = file.editor.as_mut() else {
+            return false;
+        };
+        editor.edited = Some(text);
+        file.choice = None;
+        true
+    }
+
+    pub fn toggle_ancestor(&mut self) {
+        self.ancestor_shown = !self.ancestor_shown;
+    }
+
+    pub fn ancestor_shown(&self) -> bool {
+        self.ancestor_shown
+    }
+
     pub fn resolved(&self) -> usize {
-        self.files.iter().filter(|file| file.choice.is_some()).count()
+        self.files.iter().filter(|file| file.is_resolved()).count()
     }
 
     pub fn resolutions(&self) -> Result<Vec<ConflictResolution>, OperationRefusal> {
@@ -146,13 +305,8 @@ impl ConflictsModel {
             .files
             .iter()
             .filter_map(|file| {
-                file.choice.map(|side| ConflictResolution {
-                    path: file.path.clone(),
-                    choice: match side {
-                        ConflictSide::Ours => ConflictResolutionChoice::Ours,
-                        ConflictSide::Theirs => ConflictResolutionChoice::Theirs,
-                    },
-                })
+                file.resolution()
+                    .map(|choice| ConflictResolution { path: file.path.clone(), choice })
             })
             .collect())
     }

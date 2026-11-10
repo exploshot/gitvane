@@ -421,6 +421,9 @@ pub const CONFLICT_PANE_RESULT_SLUG: &str = "result";
 pub const CONFLICT_PANE_THEIRS_SLUG: &str = "theirs";
 pub const CONFLICT_OURS_ID: &str = "conflict-ours";
 pub const CONFLICT_THEIRS_ID: &str = "conflict-theirs";
+pub const CONFLICT_ANCESTOR_TOGGLE_ID: &str = "conflict-ancestor-toggle";
+pub const CONFLICT_PANE_ANCESTOR_SLUG: &str = "ancestor";
+pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
 pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
@@ -429,6 +432,7 @@ const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
 const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
+const CONFLICT_HUNK_PREFIX: &str = "conflict-hunk-";
 const REBASE_STEP_PREFIX: &str = "rebase-step-";
 const REBASE_UP_PREFIX: &str = "rebase-up-";
 const REBASE_DOWN_PREFIX: &str = "rebase-down-";
@@ -447,6 +451,10 @@ pub fn session_resume_id(index: usize) -> SharedString {
 
 pub fn conflict_file_id(index: usize) -> SharedString {
     SharedString::from(format!("{CONFLICT_FILE_PREFIX}{index}"))
+}
+
+pub fn conflict_hunk_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{CONFLICT_HUNK_PREFIX}{index}-{slug}"))
 }
 
 pub fn conflict_pane_id(slug: &str) -> SharedString {

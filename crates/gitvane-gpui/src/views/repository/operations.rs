@@ -1,23 +1,28 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
+    Window,
+};
 use shared_errors::Error;
 use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::ActionHandler;
+use crate::atoms::{ActionHandler, edited_text, text_input};
 use crate::copy;
+use crate::element_ids::CONFLICT_RESULT_EDITOR_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictScope, ConflictsModel, IntegrationDialog, OperationAction, OperationContext,
-    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft,
+    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft, ResultEditor,
     classify_results, finish_plan, mutation_unavailable_reason, session_from_outcome, session_rows,
     submit_plan,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, operations_toolbar, rebase_panel, recovered_sessions,
 };
+use crate::theme;
 
 impl RepositoryView {
     pub(super) fn load_sessions(&mut self, cx: &mut Context<Self>) {
@@ -78,6 +83,16 @@ impl RepositoryView {
             OperationAction::ChooseSide(side) => {
                 if let Some(conflicts) = self.operations.conflicts.as_mut() {
                     conflicts.choose(side);
+                }
+            }
+            OperationAction::ChooseHunk(hunk, side) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.choose_hunk(hunk, side);
+                }
+            }
+            OperationAction::ToggleAncestor => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.toggle_ancestor();
                 }
             }
             OperationAction::SubmitConflicts => {
@@ -381,7 +396,49 @@ impl RepositoryView {
         operations_toolbar(active, enabled, &self.operation_handler(cx))
     }
 
-    pub(super) fn operation_panels(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn conflict_result_field(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let text = self.operations.conflicts.as_ref()?.selected()?.editor.as_ref()?.text();
+        let handle = self.conflict_focus.clone();
+        let focus_target = handle.clone();
+        Some(
+            text_input(
+                CONFLICT_RESULT_EDITOR_ID,
+                &text,
+                copy::CONFLICT_RESULT_PLACEHOLDER,
+                handle.is_focused(window),
+                theme::CONFLICT_PANES_HEIGHT_PX,
+            )
+            .track_focus(&handle)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                    window.focus(&focus_target, cx)
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                let Some(conflicts) = this.operations.conflicts.as_mut() else {
+                    return;
+                };
+                let Some(current) = conflicts
+                    .selected()
+                    .and_then(|file| file.editor.as_ref())
+                    .map(ResultEditor::text)
+                else {
+                    return;
+                };
+                if let Some(edited) = edited_text(&current, &event.keystroke, true) {
+                    conflicts.edit_result(edited);
+                    cx.notify();
+                }
+            })),
+        )
+    }
+
+    pub(super) fn operation_panels(&self, window: &Window, cx: &mut Context<Self>) -> Vec<Div> {
         let RepositoryState::Ready(_) = &self.state else {
             return Vec::new();
         };
@@ -391,7 +448,11 @@ impl RepositoryView {
             panels.push(integration_dialog(dialog, &handler));
         }
         if let Some(conflicts) = &self.operations.conflicts {
-            panels.push(conflicts_panel(conflicts, &handler));
+            panels.push(conflicts_panel(
+                conflicts,
+                &handler,
+                self.conflict_result_field(window, cx),
+            ));
         }
         if let Some(draft) = &self.operations.rebase {
             panels.push(rebase_panel(draft, &handler));

@@ -30,7 +30,7 @@ pub use branch_chip::branch_chip;
 pub use changed_file_row::changed_file_row;
 pub use commit_header::commit_header;
 pub use commit_row::{CommitRowHandlers, commit_row};
-pub use conflict_pane::conflict_pane;
+pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use empty_state::empty_state;
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::hunk_header;

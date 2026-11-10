@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog,
     ManagementModel, ManagementTab, OperationAction, OperationContext, OperationKind,
@@ -874,4 +875,12 @@ fn a_conflicted_cherry_pick_classifies_as_conflicted() {
     for (conflict, expected) in cases {
         assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
     }
+}
+
+#[test]
+fn the_undo_confirmation_ids_differ_from_the_discard_ids() {
+    assert_ne!(UNDO_CONFIRMATION.confirm_id, DISCARD_CONFIRMATION.confirm_id);
+    assert_ne!(UNDO_CONFIRMATION.cancel_id, DISCARD_CONFIRMATION.cancel_id);
+    assert_ne!(UNDO_CONFIRMATION.selector, DISCARD_CONFIRMATION.selector);
+    assert_ne!(UNDO_CONFIRMATION.confirm_id, UNDO_CONFIRMATION.cancel_id);
 }

@@ -16,9 +16,9 @@ use crate::element_ids::{
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
     OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
     REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
-    SESSIONS_PANEL_SELECTOR, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_pane_id, integration_choice_id, operation_button_id, recovery_abort_id,
-    recovery_continue_id, session_resume_id,
+    SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR,
+    conflict_file_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, RecoveryRow,
@@ -185,6 +185,7 @@ pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationA
 pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAction>) -> Div {
     if offer.confirming() {
         return panel_frame(UNDO_PANEL_SELECTOR).child(discard_confirmation(
+            UNDO_CONFIRMATION,
             copy::UNDO_PREVIEW_TITLE,
             &offer.summary(),
             copy::UNDO_PREVIEW_WARNING,

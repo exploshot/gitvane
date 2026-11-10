@@ -153,15 +153,17 @@ fn registrations_may_hold_branch(repo_path: &str, branch_name: &str) -> Result<b
     let entries = match std::fs::read_dir(&root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => return Ok(true),
+        Err(error) => return Err(scan_refusal(branch_name, &root, &error)),
     };
     for entry in entries {
-        let Ok(entry) = entry else {
-            return Ok(true);
-        };
-        let Ok(head) = std::fs::read_to_string(entry.path().join(HEAD_FILE)) else {
-            return Ok(true);
-        };
+        let entry = entry.map_err(|error| scan_refusal(branch_name, &root, &error))?;
+        let head_path = entry.path().join(HEAD_FILE);
+        let head = std::fs::read_to_string(&head_path).map_err(|error| {
+            refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}: {error}", head_path.display()),
+            )
+        })?;
         if head_may_hold_branch(head.trim(), branch_name) {
             return Ok(true);
         }
@@ -202,6 +204,10 @@ fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bo
             Err(refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}")))
         }
     }
+}
+
+fn scan_refusal(branch_name: &str, root: &Path, error: &std::io::Error) -> Error {
+    refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {}: {error}", root.display()))
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {

@@ -3041,11 +3041,9 @@ fn prune_worktrees_inner(
         if recovery.reserves_checkout(worktree.path()) {
             continue;
         }
-        let record = worktree_record(&repo, &worktree)?;
-        if record.prunable {
-            let mut options = WorktreePruneOptions::new();
-            options.valid(true);
-            worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
+        if registration_prunable(&worktree)? {
+            let record = worktree_record(&repo, &worktree)?;
+            worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);
         }
     }
@@ -4895,6 +4893,17 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
         merge_state: None,
         entries: Vec::new(),
     }
+}
+
+fn registration_prunable(worktree: &GitWorktree) -> Result<bool, Error> {
+    if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
+        return Ok(true);
+    }
+    if !directory_missing(worktree.path(), PRUNE_OPERATION)? {
+        return Ok(false);
+    }
+    let status = worktree.is_locked().map_err(|err| git_err(PRUNE_OPERATION, err))?;
+    Ok(matches!(status, WorktreeLockStatus::Unlocked))
 }
 
 fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {

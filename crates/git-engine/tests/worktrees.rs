@@ -197,6 +197,10 @@ const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
+const HEALTHY_BRANCH: &str = "healthy";
+const HEALTHY_WORKTREE_NAME: &str = "healthy-worktree";
+const HEALTHY_WORKTREE_PATH: &str = "healthy-worktree";
+const EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS: usize = 3;
 const DIRTY_FILE: &str = "dirty.txt";
 const SUBMODULE_DIRECTORY: &str = "module";
 const SUBMODULE_FILE: &str = "module.txt";
@@ -5484,6 +5488,46 @@ fn prune_removes_a_missing_registration_listed_as_prunable() {
     let after = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
     assert!(after.iter().all(|worktree| !worktree.prunable));
     assert_eq!(after.len(), listed.len() - prunable.len());
+}
+
+#[test]
+fn prune_removes_only_the_missing_registration_beside_a_healthy_one() {
+    let fixture = build_fixture("missing-beside-healthy");
+    let healthy = git_engine::add_worktree(
+        repo_path(&fixture),
+        HEALTHY_WORKTREE_NAME,
+        HEALTHY_WORKTREE_PATH,
+        HEALTHY_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("healthy worktree must be created");
+    let missing = git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must not fail");
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+    assert_eq!(pruned.pruned_registrations[0].path, missing.worktree.path);
+    let after = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_eq!(after.len(), listed.len() - 1);
+    let survivor = after
+        .iter()
+        .find(|worktree| worktree.path == healthy.worktree.path)
+        .expect("the healthy worktree must survive");
+    assert!(!survivor.prunable);
+    assert!(survivor.unavailable_reason.is_none());
 }
 
 #[test]

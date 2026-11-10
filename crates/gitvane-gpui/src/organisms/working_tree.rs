@@ -10,7 +10,9 @@ use crate::element_ids::{
     working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
     working_row_selector,
 };
-use crate::model::{WorkingGroup, WorkingItem, WorkingStatus, WorkingTreeModel, unavailable_line};
+use crate::model::{
+    WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel, unavailable_line,
+};
 use crate::molecules::{changed_file_row, empty_state, panel_header};
 use crate::theme;
 
@@ -60,48 +62,46 @@ fn header_row(
 fn file_row(
     model: &WorkingTreeModel,
     index: usize,
+    row: &WorkingRow,
     actions: &WorkingActions,
-) -> Option<AnyElement> {
-    let row = model.row(index)?;
+) -> AnyElement {
     let select = Rc::clone(&actions.select);
     let toggle = Rc::clone(&actions.toggle);
     let ignore = Rc::clone(&actions.ignore);
     let ignorable = row.group == WorkingGroup::Unstaged;
-    Some(
-        div()
-            .debug_selector(move || working_row_selector(index))
-            .flex()
-            .size_full()
-            .items_center()
-            .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
-                working_row_id(index),
-                &row.entry,
-                model.is_selected(index),
-                move |_, _, cx| select(index, cx),
-            )))
-            .child(
-                div()
-                    .debug_selector(move || working_action_selector(index))
-                    .flex()
-                    .flex_none()
-                    .gap_3()
-                    .px(px(theme::PANEL_PADDING_X_PX))
-                    .children(ignorable.then(|| {
-                        text_action(
-                            working_ignore_id(index),
-                            copy::ACTION_IGNORE,
-                            true,
-                            move |_, _, cx| ignore(index, cx),
-                        )
-                    }))
-                    .children(row.group.action_label().map(|label| {
-                        text_action(working_action_id(index), label, true, move |_, _, cx| {
-                            toggle(index, cx)
-                        })
-                    })),
-            )
-            .into_any_element(),
-    )
+    div()
+        .debug_selector(move || working_row_selector(index))
+        .flex()
+        .size_full()
+        .items_center()
+        .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
+            working_row_id(index),
+            &row.entry,
+            model.is_selected(index),
+            move |_, _, cx| select(index, cx),
+        )))
+        .child(
+            div()
+                .debug_selector(move || working_action_selector(index))
+                .flex()
+                .flex_none()
+                .gap_3()
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .children(ignorable.then(|| {
+                    text_action(
+                        working_ignore_id(index),
+                        copy::ACTION_IGNORE,
+                        true,
+                        move |_, _, cx| ignore(index, cx),
+                    )
+                }))
+                .children(row.group.action_label().map(|label| {
+                    text_action(working_action_id(index), label, true, move |_, _, cx| {
+                        toggle(index, cx)
+                    })
+                })),
+        )
+        .into_any_element()
 }
 
 fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
@@ -110,11 +110,11 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let window = scrolled_rows(props.scroll, items.len());
     let rows = items[window.clone()]
         .iter()
-        .filter_map(|item| match *item {
+        .map(|item| match item {
             WorkingItem::Header { group, count, filtered } => {
-                Some(header_row(group, count, filtered, &actions.bulk))
+                header_row(*group, *count, *filtered, &actions.bulk)
             }
-            WorkingItem::File(index) => file_row(model, index, actions),
+            WorkingItem::File { index, row } => file_row(model, *index, row, actions),
         })
         .collect();
     virtual_list(WORKING_LIST_ID, props.scroll, items.len(), window, rows)

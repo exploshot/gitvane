@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::SharedString;
 use shared_errors::Result;
 use shared_types::{
@@ -69,10 +71,10 @@ pub struct WorkingRow {
     pub entry: FileEntry,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkingItem {
     Header { group: WorkingGroup, count: usize, filtered: bool },
-    File(usize),
+    File { index: usize, row: Rc<WorkingRow> },
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -153,8 +155,8 @@ impl WorkingMutation {
 pub struct WorkingTreeModel {
     gate: LoadGate,
     status: WorkingStatus,
-    source: Vec<WorkingRow>,
-    rows: Vec<WorkingRow>,
+    source: Vec<Rc<WorkingRow>>,
+    rows: Vec<Rc<WorkingRow>>,
     items: Vec<WorkingItem>,
     filter: String,
     head_sha: Option<String>,
@@ -221,7 +223,7 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     rows
 }
 
-fn items_of(rows: &[WorkingRow], filtered: bool) -> Vec<WorkingItem> {
+fn items_of(rows: &[Rc<WorkingRow>], filtered: bool) -> Vec<WorkingItem> {
     let mut items = Vec::new();
     let mut current = None;
     for (index, row) in rows.iter().enumerate() {
@@ -230,7 +232,7 @@ fn items_of(rows: &[WorkingRow], filtered: bool) -> Vec<WorkingItem> {
             let count = rows.iter().filter(|other| other.group == row.group).count();
             items.push(WorkingItem::Header { group: row.group, count, filtered });
         }
-        items.push(WorkingItem::File(index));
+        items.push(WorkingItem::File { index, row: Rc::clone(row) });
     }
     items
 }
@@ -246,7 +248,7 @@ impl WorkingTreeModel {
         }
         match outcome {
             Ok(status) => {
-                self.source = rows_of(&status);
+                self.source = rows_of(&status).into_iter().map(Rc::new).collect();
                 self.head_sha = status.head_sha;
                 self.rebuild();
                 self.status = WorkingStatus::Ready;
@@ -287,7 +289,7 @@ impl WorkingTreeModel {
             .source
             .iter()
             .filter(|row| matches_query(&row.path, self.filter.trim()))
-            .cloned()
+            .map(Rc::clone)
             .collect();
         self.items = items_of(&self.rows, filtered);
     }
@@ -333,9 +335,6 @@ impl WorkingTreeModel {
         identity: Option<&CommitIdentity>,
         moment: CommitMoment,
     ) -> Result<WorkingMutation, ComposerRefusal> {
-        if self.mutating {
-            return Err(ComposerRefusal::Busy);
-        }
         let operation = composer.submit(self.staged_count(), identity, self.head_sha(), moment)?;
         self.start(WorkingMutation::commit(operation), true).ok_or(ComposerRefusal::Busy)
     }
@@ -411,7 +410,7 @@ impl WorkingTreeModel {
     }
 
     pub fn row(&self, index: usize) -> Option<&WorkingRow> {
-        self.rows.get(index)
+        self.rows.get(index).map(Rc::as_ref)
     }
 
     pub fn staged_count(&self) -> usize {
@@ -425,7 +424,7 @@ impl WorkingTreeModel {
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {
         let row = self.rows.get(index)?;
         self.selected = Some((row.group, row.path.clone()));
-        Some(row)
+        Some(row.as_ref())
     }
 
     pub fn is_selected(&self, index: usize) -> bool {

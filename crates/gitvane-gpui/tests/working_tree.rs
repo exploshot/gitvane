@@ -60,7 +60,7 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
         .iter()
         .filter_map(|item| match item {
             WorkingItem::Header { group, count, .. } => Some((*group, *count)),
-            WorkingItem::File(_) => None,
+            WorkingItem::File { .. } => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -69,6 +69,16 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
     );
     assert_eq!(model.staged_count(), 2);
     assert!(!model.is_empty());
+    let files = model
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            WorkingItem::File { index, row } => Some((*index, row)),
+            WorkingItem::Header { .. } => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), 5);
+    assert!(files.iter().all(|(index, row)| model.row(*index) == Some(row.as_ref())));
 }
 
 #[test]
@@ -87,7 +97,7 @@ fn selection_follows_the_row_group() {
         .items()
         .iter()
         .filter_map(|item| match item {
-            WorkingItem::File(index) => Some(*index),
+            WorkingItem::File { index, .. } => Some(*index),
             WorkingItem::Header { .. } => None,
         })
         .last();

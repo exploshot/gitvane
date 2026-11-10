@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandKind, CommandRefusal, CommandsModel, default_remote_name, unavailable_reason,
+    CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -259,7 +259,39 @@ fn pull_statuses_map_to_message_tones() {
 }
 
 #[test]
-fn vanished_repository_errors_map_to_the_unavailable_state() {
+fn command_unavailable_maps_only_missing_and_denied_paths() {
     let missing = Error::RepositoryNotFound { path: "/gone".into() };
-    assert_eq!(unavailable_reason(&missing), Some(RepositoryUnavailableReason::Missing));
+    assert_eq!(command_unavailable(&missing), Some(RepositoryUnavailableReason::Missing));
+    let vanished = Error::RepositoryPathUnavailable { path: "/gone".into() };
+    assert_eq!(command_unavailable(&vanished), Some(RepositoryUnavailableReason::Missing));
+    let invalid_remote = Error::Validation { reason: "bad remote".to_owned() };
+    assert_eq!(command_unavailable(&invalid_remote), None);
+    let git = Error::Git { operation: "fetch", detail: "failed".to_owned() };
+    assert_eq!(command_unavailable(&git), None);
+}
+
+#[test]
+fn refused_pull_without_a_reason_is_rejected() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
+    let refused = pull_outcome(PullStatus::Refused, None);
+    assert!(plan.report(TransportResult::Pull(refused)).is_err());
+    let reasoned = pull_outcome(PullStatus::UpToDate, Some(PullRefusalReason::Diverged));
+    assert!(plan.report(TransportResult::Pull(reasoned)).is_err());
+}
+
+#[test]
+fn merged_and_rebased_follow_the_requested_policy() {
+    let report = |policy, status| {
+        let options = RepositoryCommandOptions { pull_policy: policy, ..Default::default() };
+        let plan = model(options).run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
+        plan.report(TransportResult::Pull(pull_outcome(status, None)))
+    };
+    let merged = report(PullPolicy::Merge, PullStatus::Merged).unwrap();
+    assert_eq!(merged.summary, copy::pull_done(copy::POLICY_MERGE));
+    assert_eq!(merged.tone, MessageSeverity::Info);
+    let rebased = report(PullPolicy::Rebase, PullStatus::Rebased).unwrap();
+    assert_eq!(rebased.summary, copy::pull_done(copy::POLICY_REBASE));
+    assert!(report(PullPolicy::FastForwardOnly, PullStatus::Merged).is_err());
+    assert!(report(PullPolicy::Merge, PullStatus::Rebased).is_err());
 }

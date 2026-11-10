@@ -3,20 +3,15 @@ use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Div, WeakEntity};
 use shared_errors::{Error, Result};
-use shared_types::{RemoteEntry, RepositoryCommandOptions, RepositoryUnavailableReason};
+use shared_types::{RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::transport::TransportResult;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{CommandAction, CommandPlan, CommandRefusal, unavailable_reason};
+use crate::model::{CommandAction, CommandPlan, CommandRefusal, command_unavailable};
 use crate::organisms::{CommandHandler, command_options_panel, command_toolbar};
-
-fn command_unavailable(error: &Error) -> Option<RepositoryUnavailableReason> {
-    unavailable_reason(error)
-        .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
-}
 
 impl RepositoryView {
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
@@ -129,10 +124,16 @@ impl RepositoryView {
                 }
                 None => Ok(()),
             };
-            let outcome = match saved {
-                Ok(()) => track(&jobs, &messages, kind.job(), work, cx).await,
-                Err(error) => Err(error),
-            };
+            if let Err(error) = saved {
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| {
+                        view.commands.finish();
+                        view.report_command_error(copy::COMMAND_OPTIONS_SAVE_FAILED, &error, cx)
+                    });
+                }
+                return;
+            }
+            let outcome = track(&jobs, &messages, kind.job(), work, cx).await;
             let credential_warning = warning.take();
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {

@@ -2,11 +2,13 @@ use shared_errors::{Error, Result};
 use shared_types::{
     FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
     PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
+    RepositoryUnavailableReason,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::copy;
 use crate::messages::MessageSeverity;
+use crate::model::unavailable_reason;
 
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
@@ -139,6 +141,11 @@ pub fn policy_label(policy: PullPolicy) -> &'static str {
     }
 }
 
+pub fn command_unavailable(error: &Error) -> Option<RepositoryUnavailableReason> {
+    unavailable_reason(error)
+        .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
+}
+
 fn valid_oid(value: &str) -> bool {
     matches!(value.len(), SHA1_HEX_LENGTH | SHA256_HEX_LENGTH)
         && value.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -175,13 +182,14 @@ pub struct CommandPlan {
     pub operation: TransportOperation,
     remote: Option<String>,
     branch: Option<String>,
+    policy: Option<PullPolicy>,
 }
 
 impl CommandPlan {
     pub fn report(&self, result: TransportResult) -> Result<CommandReport> {
         match (self.kind, result) {
             (CommandKind::Fetch, TransportResult::Fetch(outcome)) => self.fetch_report(outcome),
-            (CommandKind::Pull, TransportResult::Pull(outcome)) => Ok(pull_report(&outcome)),
+            (CommandKind::Pull, TransportResult::Pull(outcome)) => self.pull_report(&outcome),
             (CommandKind::Push, TransportResult::Push(outcome)) => self.push_report(outcome),
             _ => Err(invalid_outcome()),
         }
@@ -221,32 +229,49 @@ pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
         .collect()
 }
 
-fn refusal_line(reason: Option<PullRefusalReason>) -> &'static str {
+fn refusal_line(reason: PullRefusalReason) -> &'static str {
     match reason {
-        Some(PullRefusalReason::MissingUpstream) => copy::REFUSAL_MISSING_UPSTREAM,
-        Some(PullRefusalReason::DetachedHead) => copy::REFUSAL_DETACHED_HEAD,
-        Some(PullRefusalReason::DirtyWorktree) => copy::REFUSAL_DIRTY_WORKTREE,
-        Some(PullRefusalReason::OperationInProgress) => copy::REFUSAL_OPERATION_IN_PROGRESS,
-        Some(PullRefusalReason::Diverged) => copy::REFUSAL_DIVERGED,
-        Some(PullRefusalReason::HeadChanged) => copy::REFUSAL_HEAD_CHANGED,
-        Some(PullRefusalReason::UnrelatedHistories) => copy::REFUSAL_UNRELATED_HISTORIES,
-        None => copy::COMMAND_OUTCOME_INVALID,
+        PullRefusalReason::MissingUpstream => copy::REFUSAL_MISSING_UPSTREAM,
+        PullRefusalReason::DetachedHead => copy::REFUSAL_DETACHED_HEAD,
+        PullRefusalReason::DirtyWorktree => copy::REFUSAL_DIRTY_WORKTREE,
+        PullRefusalReason::OperationInProgress => copy::REFUSAL_OPERATION_IN_PROGRESS,
+        PullRefusalReason::Diverged => copy::REFUSAL_DIVERGED,
+        PullRefusalReason::HeadChanged => copy::REFUSAL_HEAD_CHANGED,
+        PullRefusalReason::UnrelatedHistories => copy::REFUSAL_UNRELATED_HISTORIES,
     }
 }
 
-fn pull_report(outcome: &PullOutcome) -> CommandReport {
-    match outcome.status {
-        PullStatus::UpToDate => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
-        PullStatus::FastForwarded => {
-            CommandReport::info(copy::pull_done(copy::POLICY_FAST_FORWARD_ONLY))
-        }
-        PullStatus::Merged => CommandReport::info(copy::pull_done(copy::POLICY_MERGE)),
-        PullStatus::Rebased => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),
-        PullStatus::Paused => CommandReport::warning(copy::PULL_PAUSED.to_owned()),
-        PullStatus::Cancelled => CommandReport::warning(copy::PULL_CANCELLED.to_owned()),
-        PullStatus::Refused => {
-            CommandReport::warning(copy::pull_refusal(refusal_line(outcome.refusal_reason)))
-        }
+fn status_fits_policy(status: PullStatus, policy: PullPolicy) -> bool {
+    match status {
+        PullStatus::UpToDate
+        | PullStatus::FastForwarded
+        | PullStatus::Paused
+        | PullStatus::Refused
+        | PullStatus::Cancelled => true,
+        PullStatus::Merged => policy == PullPolicy::Merge,
+        PullStatus::Rebased => policy == PullPolicy::Rebase,
+    }
+}
+
+impl CommandPlan {
+    fn pull_report(&self, outcome: &PullOutcome) -> Result<CommandReport> {
+        let policy = self.policy.ok_or_else(invalid_outcome)?;
+        require(status_fits_policy(outcome.status, policy))?;
+        require((outcome.status == PullStatus::Refused) == outcome.refusal_reason.is_some())?;
+        Ok(match (outcome.status, outcome.refusal_reason) {
+            (PullStatus::UpToDate, _) => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
+            (PullStatus::FastForwarded, _) => {
+                CommandReport::info(copy::pull_done(copy::POLICY_FAST_FORWARD_ONLY))
+            }
+            (PullStatus::Merged, _) => CommandReport::info(copy::pull_done(copy::POLICY_MERGE)),
+            (PullStatus::Rebased, _) => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),
+            (PullStatus::Paused, _) => CommandReport::warning(copy::PULL_PAUSED.to_owned()),
+            (PullStatus::Cancelled, _) => CommandReport::warning(copy::PULL_CANCELLED.to_owned()),
+            (PullStatus::Refused, Some(reason)) => {
+                CommandReport::warning(copy::pull_refusal(refusal_line(reason)))
+            }
+            (PullStatus::Refused, None) => return Err(invalid_outcome()),
+        })
     }
 }
 
@@ -392,6 +417,7 @@ fn build_plan(
                 },
                 remote: Some(remote_name),
                 branch: None,
+                policy: None,
             })
         }
         CommandKind::Pull => {
@@ -403,6 +429,7 @@ fn build_plan(
                 },
                 remote: None,
                 branch: None,
+                policy: Some(options.pull_policy),
             })
         }
         CommandKind::Push => {
@@ -419,6 +446,7 @@ fn build_plan(
                 },
                 remote: Some(remote_name),
                 branch: Some(branch_name),
+                policy: None,
             })
         }
     }

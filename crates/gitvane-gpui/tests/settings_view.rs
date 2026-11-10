@@ -48,6 +48,7 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
+const RESTORE_SESSION_KEY: &str = "general.restoreSessionOnLaunch";
 const PREVIEWED_FONT_SIZE: u8 = 17;
 
 const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";
@@ -528,7 +529,7 @@ fn a_good_edit_dismisses_the_earlier_failure_for_that_key(cx: &mut TestAppContex
         let messages = messages.clone();
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
-    let edit = |change| SettingEdit { key: STRUCTURAL_MERGE_KEY, change };
+    let edit = |change| SettingEdit { key: RESTORE_SESSION_KEY, change };
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_WRITE_FAILED), 0);
     view.update(window_cx, |view, cx| {
         view.apply_edit(edit(SettingChange::Set(SettingValue::Number(1))), cx)

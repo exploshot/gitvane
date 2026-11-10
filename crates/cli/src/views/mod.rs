@@ -11,6 +11,7 @@ mod merge;
 mod pr;
 mod provider_compatibility;
 mod rebase;
+mod refs;
 mod remote;
 mod reset;
 mod revert;
@@ -58,6 +59,7 @@ pub use rebase::{
     abort as rebase_abort, availability as rebase_availability, execution as rebase_execution,
     plan as rebase_plan, recoveries as rebase_recoveries,
 };
+pub use refs::{deleted as ref_deleted, set as ref_set};
 pub use remote::render as remotes;
 pub use reset::render as reset;
 pub use revert::render as revert;

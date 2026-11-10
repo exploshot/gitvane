@@ -106,7 +106,7 @@ pub fn delete_tag(
     Ok(())
 }
 
-fn git_command(
+pub(crate) fn git_command(
     repo_path: &str,
     repo: &Repository,
     environment: GitEnvironmentPolicy,

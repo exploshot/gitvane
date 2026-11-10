@@ -332,7 +332,7 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;
-const MUTATION_REGISTRY_VARIANTS: usize = 79;
+const MUTATION_REGISTRY_VARIANTS: usize = 81;
 const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = [
     "SaveWorkingFile",
     "IgnoreFile",
@@ -363,6 +363,8 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "PruneWorktrees",
     "CreateTag",
     "DeleteTag",
+    "SetRef",
+    "DeleteRef",
     "ResetBranch",
     "RevertCommit",
     "RevertCommitRecoverable",
@@ -414,7 +416,7 @@ const REVIEWED_MUTATION_REGISTRY_VARIANTS: [&str; MUTATION_REGISTRY_VARIANTS] = 
     "AbortBranchIntegrationRebase",
     "UndoBranchIntegration",
 ];
-const CLI_DAEMON_ONLY_MUTATIONS: [&str; 27] = [
+const CLI_DAEMON_ONLY_MUTATIONS: [&str; 29] = [
     "StartMerge",
     "ContinueMerge",
     "AbortMerge",
@@ -431,6 +433,8 @@ const CLI_DAEMON_ONLY_MUTATIONS: [&str; 27] = [
     "StagePathspec",
     "UnstagePaths",
     "DeleteTag",
+    "SetRef",
+    "DeleteRef",
     "AddRemote",
     "RemoveRemote",
     "RenameRemote",

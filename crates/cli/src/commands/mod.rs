@@ -31,6 +31,7 @@ pub mod multiplan;
 pub mod pr;
 pub mod preview;
 pub mod rebase;
+pub mod refs;
 pub mod remote;
 pub mod remote_host;
 pub mod remote_worker;
@@ -112,6 +113,7 @@ const CLONE_ABOUT: &str = "Clone a repository";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
 const TAG_ABOUT: &str = "Inspect and manage tags";
+const REF_ABOUT: &str = "Create, update and delete arbitrary references";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
@@ -420,6 +422,11 @@ pub enum Command {
     Tag {
         #[command(subcommand)]
         command: tag::TagCommand,
+    },
+    #[command(about = REF_ABOUT)]
+    Ref {
+        #[command(subcommand)]
+        command: refs::RefCommand,
     },
     #[command(about = STASH_ABOUT)]
     Stash {
@@ -1036,6 +1043,7 @@ async fn dispatch(
         Command::Branch { command } => branch::run(command, target).await,
         Command::Checkout { args } => checkout::run(target, args).await,
         Command::Tag { command } => tag::run(command, target).await,
+        Command::Ref { command } => refs::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
         Command::Stage { args, exact, force } => stage::stage(args, exact, force, target).await,
         Command::Unstage { args, exact } => stage::unstage(args, exact, target).await,

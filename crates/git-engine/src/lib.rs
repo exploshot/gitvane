@@ -87,6 +87,7 @@ pub mod structural_policy;
 pub mod structural_print;
 pub mod structural_replay;
 pub use structural_policy::StructuralPolicy;
+mod ref_write;
 mod submodules;
 mod subtrees;
 mod tags;
@@ -266,6 +267,7 @@ pub use rebase::{
     execute_rebase_plan, is_retained_rebase_sequencer_path, list_rebase_recoveries,
     parse_rebase_plan, rebase_availability,
 };
+pub use ref_write::{delete_ref, set_ref};
 pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,

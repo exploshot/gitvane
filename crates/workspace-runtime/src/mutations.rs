@@ -19,7 +19,8 @@ use shared_types::{
     RebaseRecovery, WorkingFileSave, WorkingFileSaveRequest,
 };
 use shared_types::{
-    HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
+    HistoryEdit, RebaseExecution, RefDeleteRequest, RefSetRequest, RefWriteOutcome, ResetRequest,
+    RevertRequest, TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
     LocalCheckVerdict, LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalMergeStrategy,
@@ -200,6 +201,12 @@ pub enum MutationOperation {
     DeleteTag {
         name: String,
     },
+    SetRef {
+        request: RefSetRequest,
+    },
+    DeleteRef {
+        request: RefDeleteRequest,
+    },
     ResetBranch {
         request: ResetRequest,
     },
@@ -371,6 +378,8 @@ pub enum MutationResult {
 
     CreateTag(TagCreateOutcome),
     DeleteTag(()),
+    SetRef(RefWriteOutcome),
+    DeleteRef(RefWriteOutcome),
     ResetBranch(CommitOutcome),
     RevertCommit(CommitOutcome),
     RevertCommitRecoverable(CommitOutcome),
@@ -475,6 +484,8 @@ impl MutationOperation {
             Self::PruneWorktrees { .. } => "prune_worktrees",
             Self::CreateTag { .. } => "create_tag",
             Self::DeleteTag { .. } => "delete_tag",
+            Self::SetRef { .. } => "set_ref",
+            Self::DeleteRef { .. } => "delete_ref",
             Self::ResetBranch { .. } => "reset_branch",
             Self::RevertCommit { .. } => "revert_commit",
             Self::RevertCommitRecoverable { .. } => "revert_commit_recoverable",
@@ -553,6 +564,8 @@ impl MutationResult {
         into_prune_worktrees => PruneWorktrees: WorktreePruneResult,
         into_create_tag => CreateTag: TagCreateOutcome,
         into_delete_tag => DeleteTag: (),
+        into_set_ref => SetRef: RefWriteOutcome,
+        into_delete_ref => DeleteRef: RefWriteOutcome,
         into_reset_branch => ResetBranch: CommitOutcome,
         into_revert_commit => RevertCommit: CommitOutcome,
         into_revert_commit_recoverable => RevertCommitRecoverable: CommitOutcome,
@@ -658,6 +671,8 @@ impl MutationResult {
                 | (Self::PruneWorktrees(_), MutationOperation::PruneWorktrees { .. })
                 | (Self::CreateTag(_), MutationOperation::CreateTag { .. })
                 | (Self::DeleteTag(_), MutationOperation::DeleteTag { .. })
+                | (Self::SetRef(_), MutationOperation::SetRef { .. })
+                | (Self::DeleteRef(_), MutationOperation::DeleteRef { .. })
                 | (Self::ResetBranch(_), MutationOperation::ResetBranch { .. })
                 | (Self::RevertCommit(_), MutationOperation::RevertCommit { .. })
                 | (
@@ -1178,6 +1193,12 @@ fn dispatch_mutation(
         }
         MutationOperation::DeleteTag { name } => {
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
+        }
+        MutationOperation::SetRef { request } => {
+            git_engine::set_ref(path, &request, environment).map(MutationResult::SetRef)
+        }
+        MutationOperation::DeleteRef { request } => {
+            git_engine::delete_ref(path, &request, environment).map(MutationResult::DeleteRef)
         }
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)

@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{TryRecvError, channel};
 
 use gpui::prelude::*;
 use gpui::{
@@ -10,7 +11,6 @@ use gpui::{
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
-use tokio::sync::mpsc::unbounded_channel;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
@@ -269,7 +269,7 @@ impl SettingsView {
                 cx,
             );
         }
-        let (sender, mut events) = unbounded_channel();
+        let (sender, events) = channel();
         let started = SettingsWatch::start(
             Arc::clone(&self.store),
             self.model.common().map(Path::to_path_buf),
@@ -289,11 +289,19 @@ impl SettingsView {
             }
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            while let Some(event) = events.recv().await {
-                let Some(view) = this.upgrade() else {
-                    break;
-                };
-                view.update(cx, |view, cx| view.apply_event(event, cx));
+            loop {
+                match events.try_recv() {
+                    Ok(event) => {
+                        let Some(view) = this.upgrade() else {
+                            return;
+                        };
+                        view.update(cx, |view, cx| view.apply_event(event, cx));
+                    }
+                    Err(TryRecvError::Empty) => {
+                        cx.background_executor().timer(theme::SETTINGS_WATCH_POLL_INTERVAL).await;
+                    }
+                    Err(TryRecvError::Disconnected) => return,
+                }
             }
         })
         .detach();

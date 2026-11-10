@@ -146,9 +146,13 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        settings.update(cx, |settings, cx| match resolved {
-            Ok(target) => settings.set_target(target, cx),
-            Err(error) => settings.target_unresolved(error.to_string(), cx),
+        let repository = self.open_path.clone();
+        settings.update(cx, |settings, cx| {
+            match resolved {
+                Ok(target) => settings.set_target(target, cx),
+                Err(error) => settings.target_unresolved(error.to_string(), cx),
+            }
+            settings.set_repository(repository, cx)
         });
     }
 

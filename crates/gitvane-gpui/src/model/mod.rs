@@ -3,6 +3,7 @@ mod composer;
 mod conflicts;
 mod detail;
 mod diff;
+mod engine;
 mod footer;
 mod graph;
 mod inspection;
@@ -44,6 +45,7 @@ pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
     FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
+pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use inspection::{
@@ -51,8 +53,8 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use managed::{
-    ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState,
-    about_rows, git_account_rows, layer_rows, model_provider_rows, signing_rows,
+    EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
+    ManagedState, about_rows, git_account_rows, layer_rows, model_provider_rows, signing_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,

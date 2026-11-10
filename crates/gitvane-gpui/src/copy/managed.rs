@@ -14,6 +14,7 @@ pub const ACTION_DISCONNECT: &str = "Disconnect";
 pub const ACTION_ENABLE: &str = "Enable";
 pub const ACTION_DISABLE: &str = "Disable";
 pub const ACTION_REMOVE: &str = "Remove";
+pub const ACTION_REVOKE: &str = "Revoke";
 pub const ACTION_ACTIVATE: &str = "Activate";
 pub const ACTION_SIGN_COMMITS: &str = "Sign commits";
 pub const ACTION_STOP_SIGNING_COMMITS: &str = "Stop signing commits";
@@ -46,12 +47,43 @@ pub const TOKEN_PERSONAL: &str = "personal access token";
 pub const TOKEN_OAUTH: &str = "OAuth";
 pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
 
+pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
+pub const ENGINE_CONSENT_EMPTY_HINT: &str = "Approve a host when connecting to a remote repository";
+pub const ENGINE_CONSENT_APPROVED: &str = "Daemon deployment approved";
+pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
+pub const ENGINE_NO_REPOSITORY_HINT: &str = "Open a repository to see its remotes";
+pub const ENGINE_RUNTIME_MISSING: &str = "Repository operations are unavailable";
+pub const ENGINE_REPOSITORY: &str = "Repository";
+pub const ENGINE_PATH: &str = "Path";
+pub const ENGINE_BRANCH: &str = "Branch";
+pub const ENGINE_DETACHED: &str = "Detached HEAD";
+pub const ENGINE_NO_REMOTES: &str = "No remotes configured";
+pub const ENGINE_NO_REMOTES_HINT: &str = "Add a remote to fetch or push";
+pub const ENGINE_FETCHED: &str = "Fetched";
+pub const ENGINE_PUSHED: &str = "Pushed";
+pub const ENGINE_LOCAL_OID: &str = "Local commit";
+pub const ENGINE_ADVERTISED_OID: &str = "Advertised remote commit";
+pub const ENGINE_ADVERTISED_UNKNOWN: &str = "Unknown";
+pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
+
+pub fn arrow(from: &str, to: &str) -> String {
+    format!("{from} -> {to}")
+}
+
+pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String {
+    match user {
+        Some(user) => format!("{user}@{host}:{port}"),
+        None => format!("{host}:{port}"),
+    }
+}
+
 pub fn page_label(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => "Git host accounts",
         ManagedPage::ModelProviders => "Model providers",
         ManagedPage::CommitSigning => "Commit signing",
         ManagedPage::UserLayers => "Guest layers",
+        ManagedPage::EngineRemotes => "Engine and remotes",
         ManagedPage::About => "About and storage",
     }
 }

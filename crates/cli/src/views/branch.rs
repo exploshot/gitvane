@@ -11,6 +11,7 @@ const LOCAL: &str = "local";
 const REMOTE: &str = "remote";
 const TAG: &str = "tag";
 const HEAD_MARKER: &str = "*";
+const UNREADABLE_WORKTREE: &str = "Unreadable worktree registration";
 const HYGIENE_TITLE: &str = "Branch hygiene";
 const HYGIENE_HEADERS: [&str; 5] = ["BRANCH", "VERDICT", "SINCE FORK", "WORKTREE", "DIRTY"];
 
@@ -122,7 +123,7 @@ pub fn upstream_set(name: &str) -> String {
 }
 
 pub fn fast_forwarded(outcome: &BranchFastForwardOutcome) -> String {
-    if outcome.up_to_date {
+    let mut text = if outcome.up_to_date {
         format!("Branch {} is up to date\n", sanitize(&outcome.branch_name))
     } else {
         format!(
@@ -130,5 +131,9 @@ pub fn fast_forwarded(outcome: &BranchFastForwardOutcome) -> String {
             sanitize(&outcome.branch_name),
             outcome.target_oid
         )
+    };
+    for path in &outcome.unreadable_worktrees {
+        text.push_str(&format!("{UNREADABLE_WORKTREE} {}\n", sanitize(path)));
     }
+    text
 }

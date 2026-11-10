@@ -1780,7 +1780,18 @@ fn remove_worktree_internal(
             return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
         }
     }
-    let state = worktree_state(&repo, &worktree)?;
+    let depth_capped = checkout_exists
+        && crate::staged_directory_removal::checkout_reaches_staged_depth_cap(checkout)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
+    let state = if depth_capped {
+        let is_current = match repo.workdir() {
+            Some(current_path) => paths_match(checkout, current_path)?,
+            None => false,
+        };
+        unavailable_state(record.clone(), is_current)
+    } else {
+        worktree_state(&repo, &worktree)?
+    };
     #[cfg(unix)]
     let state = WorktreeState { cleanup_recovery: std::mem::take(&mut recovery.outcomes), ..state };
     if registration_only
@@ -1800,7 +1811,7 @@ fn remove_worktree_internal(
         return Err(worktree_err(REMOVE_OPERATION, NESTED_REPOSITORY_BLOCKER));
     }
 
-    if checkout_exists && force < FORCE_OVERRIDE_DIRTY {
+    if checkout_exists && !depth_capped && force < FORCE_OVERRIDE_DIRTY {
         let linked = open_admitted_linked_worktree(checkout, REMOVE_OPERATION)?;
         let (nested, modified, untracked) = worktree_removal_status(&linked, checkout)?;
         if nested {
@@ -3041,7 +3052,7 @@ fn prune_worktrees_inner(
         if recovery.reserves_checkout(worktree.path()) {
             continue;
         }
-        if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
+        if registration_prunable(&worktree)? {
             let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);
@@ -4871,18 +4882,22 @@ pub(crate) fn worktree_state(
         || record.unavailable_reason.is_some()
         || directory_missing(worktree_path, STATE_OPERATION)?
     {
-        return Ok(WorktreeState {
-            cleanup_recovery: Vec::new(),
-            worktree: record,
-            is_current,
-            status: unavailable_status(),
-        });
+        return Ok(unavailable_state(record, is_current));
     }
     let path = record.path.clone();
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
     Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, is_current, status })
+}
+
+fn unavailable_state(worktree: Worktree, is_current: bool) -> WorktreeState {
+    WorktreeState {
+        cleanup_recovery: Vec::new(),
+        worktree,
+        is_current,
+        status: unavailable_status(),
+    }
 }
 
 fn unavailable_status() -> shared_types::RepositoryStatus {
@@ -4893,6 +4908,17 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
         merge_state: None,
         entries: Vec::new(),
     }
+}
+
+fn registration_prunable(worktree: &GitWorktree) -> Result<bool, Error> {
+    if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
+        return Ok(true);
+    }
+    if !directory_missing(worktree.path(), PRUNE_OPERATION)? {
+        return Ok(false);
+    }
+    let status = worktree.is_locked().map_err(|err| git_err(PRUNE_OPERATION, err))?;
+    Ok(matches!(status, WorktreeLockStatus::Unlocked))
 }
 
 fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
@@ -4956,24 +4982,21 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
     } else {
         canonicalize_path(worktree.path(), STATE_OPERATION)?
     };
+    let prunable = prunable || (missing && !locked);
     let unavailable_reason = if missing {
         Some(WorktreeUnavailableReason::Missing)
     } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {
         Some(worktree_unavailable_reason(worktree.path()))
     } else {
-        let path = path_as_string(&canonical, STATE_OPERATION)?;
         match open_admitted_linked_worktree(&canonical, STATE_OPERATION) {
             Ok(_) => None,
             Err(
-                error @ (Error::Repo { .. }
+                Error::Repo { .. }
                 | Error::RepositoryNotFound { .. }
                 | Error::RepositoryPathUnavailable { .. }
                 | Error::Validation { .. }
-                | Error::Git { .. }),
-            ) => {
-                eprintln!("worktree cannot be opened: {path}: {error}");
-                Some(worktree_unavailable_reason(worktree.path()))
-            }
+                | Error::Git { .. },
+            ) => Some(worktree_unavailable_reason(worktree.path())),
             Err(error) => return Err(error),
         }
     };

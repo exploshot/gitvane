@@ -878,8 +878,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             previous_oid: "a".repeat(40),
             target_oid: "b".repeat(40),
             up_to_date: false,
+            unreadable_worktrees: vec!["/work/gone".into()],
         },
-        ["branchName", "previousOid", "targetOid", "upToDate"]
+        ["branchName", "previousOid", "targetOid", "unreadableWorktrees", "upToDate"]
     );
     for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
         check!(CommitMoveDirection, direction, []);
@@ -958,6 +959,34 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         WorktreeLockRequest,
         WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: false, reason: None },
         ["locked", "reason", "worktreePath"]
+    );
+    check!(
+        RefSetRequest,
+        RefSetRequest {
+            ref_name: "refs/heads/topic".into(),
+            new_oid: "e".repeat(40),
+            expected_old_oid: Some("f".repeat(40)),
+            allow_protected: true
+        },
+        ["allowProtected", "expectedOldOid", "newOid", "refName"]
+    );
+    check!(
+        RefDeleteRequest,
+        RefDeleteRequest {
+            ref_name: "refs/heads/topic".into(),
+            expected_old_oid: None,
+            allow_protected: false
+        },
+        ["allowProtected", "expectedOldOid", "refName"]
+    );
+    check!(
+        RefWriteOutcome,
+        RefWriteOutcome {
+            ref_name: "refs/heads/topic".into(),
+            old_oid: None,
+            new_oid: Some("e".repeat(40))
+        },
+        ["newOid", "oldOid", "refName"]
     );
     check!(
         WorktreeRemoveWithBranchRequest,
@@ -1360,6 +1389,23 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check_input!(
         WorktreeLockRequest,
         WorktreeLockRequest { worktree_path: "/tmp/worktree".into(), locked: true, reason: None }
+    );
+    check_input!(
+        RefSetRequest,
+        RefSetRequest {
+            ref_name: "refs/heads/topic".into(),
+            new_oid: "e".repeat(40),
+            expected_old_oid: None,
+            allow_protected: false
+        }
+    );
+    check_input!(
+        RefDeleteRequest,
+        RefDeleteRequest {
+            ref_name: "refs/heads/topic".into(),
+            expected_old_oid: None,
+            allow_protected: false
+        }
     );
     check_input!(
         WorktreeRemoveWithBranchRequest,

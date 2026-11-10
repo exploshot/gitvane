@@ -41,6 +41,27 @@ pub(crate) const SNAPSHOT_ROOT_QUARANTINE_NAME: &str = "root";
 #[cfg(unix)]
 pub(crate) const MAX_STAGED_TREE_DEPTH: usize = 128;
 #[cfg(unix)]
+fn exceeds_staged_depth(relative: &Path) -> bool {
+    relative.components().count() >= MAX_STAGED_TREE_DEPTH
+}
+
+pub(crate) fn checkout_reaches_staged_depth_cap(checkout: &Path) -> io::Result<bool> {
+    let mut pending = vec![std::path::PathBuf::new()];
+    while let Some(prefix) = pending.pop() {
+        for entry in std::fs::read_dir(checkout.join(&prefix))? {
+            let entry = entry?;
+            let relative = prefix.join(entry.file_name());
+            if exceeds_staged_depth(&relative) {
+                return Ok(true);
+            }
+            if entry.file_type()?.is_dir() {
+                pending.push(relative);
+            }
+        }
+    }
+    Ok(false)
+}
+
 fn reserve_quarantine_path(parent: &Path) -> io::Result<std::path::PathBuf> {
     let mut nonce = [0u8; QUARANTINE_NONCE_BYTES];
     getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
@@ -350,7 +371,7 @@ pub fn record_staged_checkout_snapshot(
                 return Err(io::ErrorKind::InvalidData.into());
             };
             let relative = prefix.join(OsStr::from_bytes(name.as_bytes()));
-            if relative.components().count() >= MAX_STAGED_TREE_DEPTH {
+            if exceeds_staged_depth(&relative) {
                 return Err(crate::merge_cleanup::invalid_cleanup(
                     &staging.join(checkout_name).join(&relative),
                     crate::merge_cleanup::cleanup_check::STAGED_TREE_DEPTH,

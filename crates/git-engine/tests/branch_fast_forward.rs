@@ -182,25 +182,49 @@ fn corrupt_linked_worktree_head_is_refused_with_path() {
     assert_eq!(tip(&repo), seed);
 }
 
-#[test]
-fn unavailable_linked_worktree_with_readable_head_is_refused() {
-    let (root, repo, seed, _) = fixture();
-    let linked = root.path().join(LINKED_WORKTREE);
+fn add_linked_worktree(root: &Path, branch: &str) -> std::path::PathBuf {
+    let linked = root.join(LINKED_WORKTREE);
     let output = Command::new("git")
         .args(["worktree", "add"])
         .arg(&linked)
-        .arg(TARGET)
-        .current_dir(root.path())
+        .arg(branch)
+        .current_dir(root)
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    linked
+}
+
+#[test]
+fn unavailable_registration_holding_another_branch_does_not_block_and_is_reported() {
+    let (root, repo, _, advanced) = fixture();
+    let linked = add_linked_worktree(root.path(), TARGET);
     std::fs::remove_dir_all(&linked).unwrap();
     let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
-    assert!(worktrees.len() >= 2);
+    let unavailable: Vec<_> =
+        worktrees.iter().filter(|worktree| worktree.unavailable_reason.is_some()).collect();
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(unavailable[0].path, linked.to_str().unwrap());
+    assert_eq!(unavailable[0].branch_name.as_deref(), Some(TARGET));
+    assert!(unavailable[0].prunable);
+    let outcome = git_engine::fast_forward_branch(
+        root.path().to_str().unwrap(),
+        &request(Some(TARGET), None),
+    )
+    .unwrap();
+    assert_eq!(outcome.unreadable_worktrees, vec![linked.to_str().unwrap().to_owned()]);
+    assert_eq!(tip(&repo), advanced);
+}
+
+#[test]
+fn unavailable_registration_holding_the_target_branch_is_refused() {
+    let (root, repo, seed, _) = fixture();
+    let linked = add_linked_worktree(root.path(), BRANCH);
+    std::fs::remove_dir_all(&linked).unwrap();
+    let worktrees = git_engine::list_worktrees(root.path().to_str().unwrap()).unwrap();
     assert!(worktrees.iter().any(|worktree| {
         worktree.path == linked.to_str().unwrap()
-            && worktree.branch_name.as_deref() == Some(TARGET)
-            && worktree.head_oid.is_some()
+            && worktree.branch_name.as_deref() == Some(BRANCH)
             && worktree.unavailable_reason.is_some()
     }));
     let error = git_engine::fast_forward_branch(

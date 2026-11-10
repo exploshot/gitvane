@@ -20,6 +20,10 @@ const INVALID_TIP: &str = "the branch does not point to a commit";
 const UNKNOWN_WORKTREE_HEAD: &str = "worktree HEAD cannot be determined";
 const WORKTREE_SCAN_FAILED: &str = "worktree scan failed";
 const HEAD_REF: &str = "HEAD";
+const WORKTREE_ADMIN_DIR: &str = "worktrees";
+const HEAD_FILE: &str = "HEAD";
+const SYMBOLIC_REF_PREFIX: &str = "ref: ";
+const UNREADABLE_SEPARATOR: &str = ", ";
 
 pub fn fast_forward_branch(
     repo_path: &str,
@@ -43,7 +47,7 @@ pub fn fast_forward_branch(
             git_err(OPERATION, error)
         }
     })?;
-    refuse_occupied_worktree(repo_path, name)?;
+    let mut unreadable_worktrees = refuse_occupied_worktree(repo_path, name)?;
     let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     let previous = branch.get().target().ok_or_else(|| refused(name, INVALID_TIP))?;
     repo.find_commit(previous).map_err(|error| {
@@ -85,7 +89,7 @@ pub fn fast_forward_branch(
     if up_to_date {
         confirm_up_to_date(&repo, &branch_ref, name, target)?;
     } else {
-        refuse_occupied_worktree(repo_path, name)?;
+        unreadable_worktrees = refuse_occupied_worktree(repo_path, name)?;
         repo.reference_matching(&branch_ref, target, true, previous, REFLOG_MESSAGE).map_err(
             |error| {
                 if error.code() == ErrorCode::Modified || error.code() == ErrorCode::Locked {
@@ -101,24 +105,28 @@ pub fn fast_forward_branch(
         previous_oid: previous.to_string(),
         target_oid: target.to_string(),
         up_to_date,
+        unreadable_worktrees,
     })
 }
 
-fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<(), Error> {
+fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<Vec<String>, Error> {
     let worktrees = list_worktrees(repo_path)
         .map_err(|error| refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {error}")))?;
+    let mut unreadable = Vec::new();
+    let mut unknown_head = Vec::new();
     for worktree in worktrees {
-        if worktree.unavailable_reason.is_some() {
-            return Err(refused(
-                branch_name,
-                &format!("{UNKNOWN_WORKTREE_HEAD}: {}", worktree.path),
-            ));
-        }
         if worktree.branch_name.as_deref() == Some(branch_name) {
             return Err(refused(
                 branch_name,
                 &format!("branch is checked out in worktree {}", worktree.path),
             ));
+        }
+        if worktree.unavailable_reason.is_some() {
+            if worktree.branch_name.is_none() && worktree.head_oid.is_none() {
+                unknown_head.push(worktree.path.clone());
+            }
+            unreadable.push(worktree.path);
+            continue;
         }
         if worktree.branch_name.is_none()
             && worktree.head_oid.is_none()
@@ -130,7 +138,44 @@ fn refuse_occupied_worktree(repo_path: &str, branch_name: &str) -> Result<(), Er
             ));
         }
     }
-    Ok(())
+    if !unknown_head.is_empty() && registrations_may_hold_branch(repo_path, branch_name)? {
+        return Err(refused(
+            branch_name,
+            &format!("{UNKNOWN_WORKTREE_HEAD}: {}", unknown_head.join(UNREADABLE_SEPARATOR)),
+        ));
+    }
+    Ok(unreadable)
+}
+
+fn registrations_may_hold_branch(repo_path: &str, branch_name: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let root = repo.commondir().join(WORKTREE_ADMIN_DIR);
+    let entries = match std::fs::read_dir(&root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(scan_refusal(branch_name, &root, &error)),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| scan_refusal(branch_name, &root, &error))?;
+        let head_path = entry.path().join(HEAD_FILE);
+        let head = std::fs::read_to_string(&head_path).map_err(|error| {
+            refused(
+                branch_name,
+                &format!("{UNKNOWN_WORKTREE_HEAD}: {}: {error}", head_path.display()),
+            )
+        })?;
+        if head_may_hold_branch(head.trim(), branch_name) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn head_may_hold_branch(head: &str, branch_name: &str) -> bool {
+    match head.strip_prefix(SYMBOLIC_REF_PREFIX) {
+        Some(reference) => reference == format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"),
+        None => Oid::from_str(head).is_err(),
+    }
 }
 
 fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bool, Error> {
@@ -159,6 +204,10 @@ fn unborn_main_head_points_elsewhere(path: &str, branch_name: &str) -> Result<bo
             Err(refused(branch_name, &format!("{UNKNOWN_WORKTREE_HEAD}: {path}: {error}")))
         }
     }
+}
+
+fn scan_refusal(branch_name: &str, root: &Path, error: &std::io::Error) -> Error {
+    refused(branch_name, &format!("{WORKTREE_SCAN_FAILED}: {}: {error}", root.display()))
 }
 
 fn refused(branch_name: &str, detail: &str) -> Error {

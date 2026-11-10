@@ -197,6 +197,10 @@ const FEATURE_WORKTREE_PATH: &str = "feature-worktree";
 const PRUNABLE_BRANCH: &str = "prunable";
 const PRUNABLE_WORKTREE_NAME: &str = "prunable-worktree";
 const PRUNABLE_WORKTREE_PATH: &str = "prunable-worktree";
+const HEALTHY_BRANCH: &str = "healthy";
+const HEALTHY_WORKTREE_NAME: &str = "healthy-worktree";
+const HEALTHY_WORKTREE_PATH: &str = "healthy-worktree";
+const EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS: usize = 3;
 const DIRTY_FILE: &str = "dirty.txt";
 const SUBMODULE_DIRECTORY: &str = "module";
 const SUBMODULE_FILE: &str = "module.txt";
@@ -226,6 +230,8 @@ const SAVED_QUARANTINE_NAME: &str = "saved-quarantine";
 const STAGED_TREE_DEPTH_CAP: usize = 128;
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_COMPONENT: &str = "d";
+#[cfg(unix)]
+const STAGED_TREE_DEPTH_FILE: &str = "f";
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_DETAIL_TEXT: &str = "staged tree reaches the maximum depth";
 #[cfg(unix)]
@@ -308,7 +314,6 @@ const DANGLING_TARGET: &str = "dangling-target";
 const UNRESOLVABLE_ANCESTOR_FRAGMENT: &str = "ancestor cannot be canonicalized";
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
-const EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS: usize = 3;
 const ORDER_FIRST_WORKTREE_NAME: &str = "aaa-created-first";
 const ORDER_FIRST_WORKTREE_PATH: &str = "aaa-created-first";
 const ORDER_FIRST_BRANCH: &str = "zzz-branch";
@@ -5454,6 +5459,76 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     );
     let missing = worktrees.iter().find(|worktree| worktree.path == added.worktree.path).unwrap();
     assert_eq!(missing.unavailable_reason, Some(shared_types::WorktreeUnavailableReason::Missing));
+    assert!(missing.prunable, "a missing registration must be listed as prunable");
+}
+
+#[test]
+fn prune_removes_a_missing_registration_listed_as_prunable() {
+    let fixture = build_fixture("missing-listed-prunable");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    let prunable: Vec<_> = listed.iter().filter(|worktree| worktree.prunable).collect();
+    assert_population_and_count(listed.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, 1);
+    assert_eq!(prunable.len(), 1);
+    assert_eq!(prunable[0].path, added.worktree.path);
+    assert_eq!(
+        prunable[0].unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::Missing)
+    );
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("worktrees must prune");
+    assert_eq!(pruned.pruned_registrations.len(), prunable.len());
+    let after = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert!(after.iter().all(|worktree| !worktree.prunable));
+    assert_eq!(after.len(), listed.len() - prunable.len());
+}
+
+#[test]
+fn prune_removes_only_the_missing_registration_beside_a_healthy_one() {
+    let fixture = build_fixture("missing-beside-healthy");
+    let healthy = git_engine::add_worktree(
+        repo_path(&fixture),
+        HEALTHY_WORKTREE_NAME,
+        HEALTHY_WORKTREE_PATH,
+        HEALTHY_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("healthy worktree must be created");
+    let missing = git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population_and_count(
+        listed.len(),
+        EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS,
+        EXPECTED_PRIMARY_WORKTREE_COUNT,
+    );
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("prune must not fail");
+    assert_eq!(pruned.pruned_registrations.len(), 1);
+    assert_eq!(pruned.pruned_registrations[0].path, missing.worktree.path);
+    let after = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_eq!(after.len(), listed.len() - 1);
+    let survivor = after
+        .iter()
+        .find(|worktree| worktree.path == healthy.worktree.path)
+        .expect("the healthy worktree must survive");
+    assert!(!survivor.prunable);
+    assert!(survivor.unavailable_reason.is_none());
 }
 
 #[test]
@@ -6289,6 +6364,65 @@ fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
     assert!(staging_path.starts_with(checkout.parent().expect("checkout parent")), "{error:?}");
     let relative = deepest.strip_prefix(&checkout).expect("tree below checkout");
     assert!(staging_path.join(relative).is_dir());
+}
+
+#[cfg(unix)]
+fn assert_depth_cap_refused_before_dirty_counts(fixture: &Fixture, checkout: &Path) {
+    let Err(error) = git_engine::remove_worktree(
+        repo_path(fixture),
+        checkout.to_str().expect("checkout path must be utf8"),
+        0,
+    ) else {
+        panic!("a tree at the depth cap must be refused");
+    };
+    let Error::WorktreeStagedDeletionFailed { cause, .. } = &error else {
+        panic!("expected a staged deletion refusal, got {error:?}");
+    };
+    assert_eq!(*cause, shared_errors::StagedDeletionCause::StagedTreeDepth);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_refuses_a_modified_checkout_at_the_depth_cap_before_counting_dirt() {
+    let fixture = build_fixture("remove-depth-cap-modified");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(&added.worktree.path);
+    std::fs::write(checkout.join("README.md"), "modified").expect("tracked file must be modified");
+    create_depth_capped_tree(&checkout);
+
+    assert_depth_cap_refused_before_dirty_counts(&fixture, &checkout);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_refuses_a_file_at_the_depth_cap_inside_a_shallower_directory() {
+    let fixture = build_fixture("remove-depth-cap-file");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(&added.worktree.path);
+    std::fs::write(checkout.join("README.md"), "modified").expect("tracked file must be modified");
+    let shallow = (0..STAGED_TREE_DEPTH_CAP - 1)
+        .fold(checkout.clone(), |path, _| path.join(STAGED_TREE_DEPTH_COMPONENT));
+    std::fs::create_dir_all(&shallow).expect("shallow tree must be created");
+    let file = shallow.join(STAGED_TREE_DEPTH_FILE);
+    std::fs::write(&file, "deep").expect("deep file must be written");
+    let depth = file.strip_prefix(&checkout).expect("file below checkout").components().count();
+    assert_eq!(depth, STAGED_TREE_DEPTH_CAP);
+
+    assert_depth_cap_refused_before_dirty_counts(&fixture, &checkout);
 }
 
 #[cfg(unix)]

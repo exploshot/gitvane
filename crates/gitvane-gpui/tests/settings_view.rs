@@ -4,13 +4,18 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     SETTINGS_CLOSE_ID, SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
+use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{ManagedPage, RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
+use gitvane_gpui::model::{
+    ManagedPage, RepositoryTarget, SettingsDestination, SettingsModel, SettingsState,
+    ShellNavigation, ShellPage,
+};
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::{SettingsClosed, SettingsView};
@@ -472,6 +477,9 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 1);
 }
 const OPENED_CATEGORY: SettingCategory = SettingCategory::Keyboard;
+const OPENED_MANAGED: ManagedPage = ManagedPage::About;
+const ESCAPE_KEYSTROKE: &str = "escape";
+
 #[gpui::test]
 fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppContext) {
     let directory = tempfile::tempdir().expect("directory");
@@ -504,6 +512,76 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     window_cx.run_until_parked();
     assert_eq!(closed.get(), 1);
 }
+
+#[gpui::test]
+fn open_at_a_managed_page_selects_it_once_a_backend_is_attached(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    let store = std::sync::Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
+    let tokio = tokio::runtime::Runtime::new().expect("tokio runtime");
+    let environment =
+        ProviderEnvironment::from_store(std::sync::Arc::clone(&store)).expect("environment");
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        std::sync::Arc::clone(&store),
+        std::sync::Arc::clone(environment.provider()),
+        data_dir,
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let destination = SettingsDestination::Managed(OPENED_MANAGED);
+    view.update(window_cx, |view, cx| view.open_at(destination, cx));
+    assert!(view.read_with(window_cx, |view, _| view.managed_page().is_none()));
+    view.update(window_cx, |view, _| view.attach_managed(backend));
+    view.update(window_cx, |view, cx| view.open_at(destination, cx));
+    assert_eq!(view.read_with(window_cx, |view, _| view.managed_page()), Some(OPENED_MANAGED));
+    view.update(window_cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(OPENED_CATEGORY), cx)
+    });
+    assert_eq!(
+        view.read_with(window_cx, |view, _| view.model().page().selected),
+        Some(OPENED_CATEGORY)
+    );
+}
+
+#[gpui::test]
+fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let counter = closed.clone();
+    window_cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, _: &SettingsClosed, _| counter.set(counter.get() + 1)).detach()
+    });
+    window_cx.update(|window, cx| view.read(cx).focus(window, cx));
+    redraw(window_cx);
+    window_cx.simulate_keystrokes(ESCAPE_KEYSTROKE);
+    assert_eq!(closed.get(), 1);
+}
+
+#[test]
+fn closing_settings_returns_to_the_page_open_before_settings() {
+    let mut navigation = ShellNavigation::new();
+    assert_eq!(navigation.page(), ShellPage::Workspace);
+    navigation.select(ShellPage::Settings);
+    assert_eq!(navigation.page(), ShellPage::Settings);
+    navigation.select(ShellPage::Settings);
+    navigation.close_settings();
+    assert_eq!(navigation.page(), ShellPage::Workspace);
+    navigation.close_settings();
+    assert_eq!(navigation.page(), ShellPage::Workspace);
+}
+
 #[test]
 fn scope_switch_keeps_the_selected_category_when_the_scope_has_it() {
     let mut model = model(None);

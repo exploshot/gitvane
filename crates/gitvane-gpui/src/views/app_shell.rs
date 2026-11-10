@@ -13,7 +13,9 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
-use crate::model::{CommitDrafts, RepositoryTarget, SettingsDestination, ShellPage};
+use crate::model::{
+    CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
+};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
@@ -35,7 +37,7 @@ pub struct AppShell {
     repository_runtime: Option<RepositoryRuntime>,
     repository: Option<Entity<RepositoryView>>,
     drafts: Rc<RefCell<CommitDrafts>>,
-    page: ShellPage,
+    navigation: ShellNavigation,
     settings: Option<Entity<SettingsView>>,
     open_path: Option<PathBuf>,
     focus_settings: bool,
@@ -73,7 +75,7 @@ impl AppShell {
             repository_runtime: None,
             repository: None,
             drafts: Rc::default(),
-            page: ShellPage::Workspace,
+            navigation: ShellNavigation::new(),
             settings: None,
             open_path: None,
             focus_settings: false,
@@ -108,7 +110,8 @@ impl AppShell {
         })
         .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
-            this.select_page(ShellPage::Workspace, cx)
+            this.navigation.close_settings();
+            this.show_page(cx)
         })
         .detach();
         self.settings = Some(settings);
@@ -169,8 +172,12 @@ impl AppShell {
     }
 
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
-        self.page = page;
-        self.focus_settings = page == ShellPage::Settings;
+        self.navigation.select(page);
+        self.show_page(cx);
+    }
+
+    fn show_page(&mut self, cx: &mut Context<Self>) {
+        self.focus_settings = self.navigation.page() == ShellPage::Settings;
         cx.notify();
     }
 
@@ -213,7 +220,8 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let content: AnyElement = match (&self.page, &self.settings, &self.repository) {
+        let content: AnyElement = match (&self.navigation.page(), &self.settings, &self.repository)
+        {
             (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
             (_, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
@@ -288,7 +296,7 @@ impl Render for AppShell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail(self.page, &on_page))
+                    .child(icon_rail(self.navigation.page(), &on_page))
                     .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())

@@ -92,7 +92,7 @@ pub use repository_commands::{
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
     CategoryEntry, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, ShellPage,
+    SettingsState, ShellNavigation, ShellPage,
 };
 pub use summary::SummaryTabView;
 pub use working_tree::{

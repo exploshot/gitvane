@@ -665,6 +665,10 @@ impl SettingsView {
             return;
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
+            if event.keystroke.key == KEY_ESCAPE {
+                self.close(cx);
+                return;
+            }
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
                 self.model.set_query(query);
                 cx.notify();

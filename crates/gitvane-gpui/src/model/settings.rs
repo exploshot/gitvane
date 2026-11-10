@@ -19,6 +19,39 @@ pub enum ShellPage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShellNavigation {
+    page: ShellPage,
+    previous: ShellPage,
+}
+
+impl ShellNavigation {
+    pub fn new() -> Self {
+        Self { page: ShellPage::Workspace, previous: ShellPage::Workspace }
+    }
+
+    pub fn page(&self) -> ShellPage {
+        self.page
+    }
+
+    pub fn select(&mut self, page: ShellPage) {
+        if page == ShellPage::Settings && self.page != ShellPage::Settings {
+            self.previous = self.page;
+        }
+        self.page = page;
+    }
+
+    pub fn close_settings(&mut self) {
+        self.page = self.previous;
+    }
+}
+
+impl Default for ShellNavigation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsDestination {
     Category(SettingCategory),
     Managed(ManagedPage),

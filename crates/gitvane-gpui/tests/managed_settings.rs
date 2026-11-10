@@ -15,22 +15,25 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
-    RepositoryTarget, TagState, about_rows, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows, signing_rows,
+    RepositoryTarget, TagState, about_rows, agent_status_rows, cli_gate, engine_rows,
+    git_account_rows, guest_layer_rows, layer_rows, signing_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
-use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{RemoteEntry, SigningFormat, SigningSettings, SigningValues};
+use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory};
+use shared_types::{
+    AgentSettingsStatus, RemoteEntry, SigningFormat, SigningSettings, SigningValues,
+};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
@@ -61,6 +64,12 @@ const GRANT_HOST: &str = "build.example.test";
 const GRANT_PORT: u16 = 22;
 const GRANTED_AT: i64 = 1_700_000_000;
 const GRANT_SCHEMA: u16 = 1;
+const CODEX_OPTION: &str = "codex";
+const CLAUDE_CODE_OPTION: &str = "claudeCode";
+const FEATURE_CLI_KEY: &str = "agents.featureCli";
+const UNRELATED_KEY: &str = "agents.codexModel";
+const AGENT_STATUS_ROW_COUNT: usize = 2;
+const MCP_ADDRESS: &str = "127.0.0.1:7777";
 const GIT_IDENTITY: [&str; 4] =
     ["-c", "user.name=settings-test", "-c", "user.email=settings-test@example.test"];
 
@@ -587,4 +596,92 @@ fn revoking_a_missing_grant_reaches_the_message_centre(cx: &mut TestAppContext) 
     fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
+}
+
+fn agent_status(codex: Option<bool>, claude: Option<bool>, guest: bool) -> AgentSettingsStatus {
+    AgentSettingsStatus {
+        codex_installed: codex,
+        claude_code_installed: claude,
+        effective_backend: guest.then_some(IsolationClass::MicroVm),
+        fallback_reason: None,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    }
+}
+
+#[test]
+fn missing_agent_cli_is_disabled_with_a_status_label() {
+    let cli_keys: Vec<&str> = SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| descriptor.category == SettingCategory::Agents)
+        .map(|descriptor| descriptor.key)
+        .filter(|key| key.ends_with("Cli"))
+        .collect();
+    assert!(!cli_keys.is_empty());
+    for key in cli_keys {
+        let host = agent_status(Some(true), Some(false), false);
+        let installed = cli_gate(key, CODEX_OPTION, Some(&host));
+        assert!(installed.enabled);
+        assert_eq!(installed.status, Some(copy::AGENT_CLI_INSTALLED));
+        let missing = cli_gate(key, CLAUDE_CODE_OPTION, Some(&host));
+        assert!(!missing.enabled);
+        assert_eq!(missing.status, Some(copy::AGENT_CLI_MISSING));
+        let guest = agent_status(Some(false), Some(true), true);
+        assert_eq!(
+            cli_gate(key, CODEX_OPTION, Some(&guest)).status,
+            Some(copy::AGENT_CLI_GUEST_MISSING)
+        );
+        assert_eq!(
+            cli_gate(key, CLAUDE_CODE_OPTION, Some(&guest)).status,
+            Some(copy::AGENT_CLI_GUEST_INSTALLED)
+        );
+        let unknown = cli_gate(key, CODEX_OPTION, Some(&agent_status(None, None, false)));
+        assert!(!unknown.enabled && unknown.status.is_none());
+        assert!(!cli_gate(key, CODEX_OPTION, None).enabled);
+    }
+    let unrelated = cli_gate(UNRELATED_KEY, CODEX_OPTION, None);
+    assert!(unrelated.enabled && unrelated.status.is_none());
+    let other_key = cli_gate(FEATURE_CLI_KEY, CODEX_OPTION, None);
+    assert!(!other_key.enabled);
+}
+
+#[test]
+fn agent_status_rows_show_the_backend_and_the_mcp_endpoint() {
+    let mut status = agent_status(Some(true), Some(true), true);
+    let rows = agent_status_rows(&status);
+    assert_eq!(rows.len(), AGENT_STATUS_ROW_COUNT);
+    assert_eq!(rows[0].detail, ManagedDetail::Text(copy::AGENT_BACKEND_MICRO_VM.to_owned()));
+    assert_eq!(rows[1].detail, ManagedDetail::Text(copy::AGENT_MCP_UNAVAILABLE.to_owned()));
+    status.effective_backend = None;
+    status.fallback_reason = Some(shared_errors::MicroVmRefusal::MissingKvm);
+    status.mcp_endpoint_enabled = true;
+    status.mcp_endpoint_address = Some(MCP_ADDRESS.to_owned());
+    let rows = agent_status_rows(&status);
+    let ManagedDetail::Text(backend) = &rows[0].detail else {
+        panic!("backend detail");
+    };
+    assert!(backend.starts_with(copy::AGENT_BACKEND_NONE));
+    assert!(backend.contains(&shared_errors::MicroVmRefusal::MissingKvm.to_string()));
+    assert_eq!(rows[1].detail, ManagedDetail::Text(MCP_ADDRESS.to_owned()));
+}
+
+#[gpui::test]
+fn agents_category_loads_status_rows_without_messages(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    assert!(fixture.view.read_with(window_cx, |view, _| view.agent_status().is_none()));
+    fixture.view.update(window_cx, |view, cx| view.select(SettingCategory::Agents, cx));
+    assert!(settle(window_cx, |cx| {
+        fixture.view.read_with(cx, |view, _| view.agent_status().is_some())
+    }));
+    let status =
+        fixture.view.read_with(window_cx, |view, _| view.agent_status().cloned()).expect("status");
+    assert_eq!(status.effective_backend.is_none(), status.fallback_reason.is_some());
+    assert!(!status.mcp_endpoint_enabled);
+    window_cx.update(|window, cx| window.draw(cx).clear(cx));
+    for id in [copy::AGENT_BACKEND_ID, copy::AGENT_MCP_ID] {
+        let selector: &'static str =
+            Box::leak(gitvane_gpui::element_ids::managed_row_selector(id).into_boxed_str());
+        assert!(window_cx.debug_bounds(selector).is_some(), "{id}");
+    }
+    assert!(summaries(&fixture, window_cx).is_empty());
 }

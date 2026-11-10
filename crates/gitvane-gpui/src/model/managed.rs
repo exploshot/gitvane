@@ -4,6 +4,8 @@ use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, 
 use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use gitvane_core::provider_accounts::SavedAccounts;
 use shared_errors::{Error, Result};
+use shared_types::AgentSettingsStatus;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::ProviderTokenKind;
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{SigningFormat, SigningSettings};
@@ -13,6 +15,9 @@ use crate::copy;
 use crate::model::{CommandKind, CommandReport};
 
 const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
+const AGENT_CLI_KEYS: [&str; 3] = ["agents.reviewerCli", "agents.featureCli", "agents.conflictCli"];
+const CODEX_OPTION: &str = "codex";
+const CLAUDE_CODE_OPTION: &str = "claudeCode";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
@@ -397,4 +402,48 @@ pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> 
         ],
     ));
     Ok(rows)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliGate {
+    pub enabled: bool,
+    pub status: Option<&'static str>,
+}
+
+pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -> CliGate {
+    if !AGENT_CLI_KEYS.contains(&key) {
+        return CliGate { enabled: true, status: None };
+    }
+    let installed = status.and_then(|status| match option {
+        CODEX_OPTION => status.codex_installed,
+        CLAUDE_CODE_OPTION => status.claude_code_installed,
+        _ => None,
+    });
+    let guest =
+        status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
+    let label = match (installed, guest) {
+        (Some(true), true) => Some(copy::AGENT_CLI_GUEST_INSTALLED),
+        (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
+        (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
+        (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
+        (None, _) => None,
+    };
+    CliGate { enabled: installed == Some(true), status: label }
+}
+
+pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
+    let endpoint = match (status.mcp_endpoint_enabled, &status.mcp_endpoint_address) {
+        (true, Some(address)) => address.clone(),
+        (true, None) => copy::AGENT_MCP_AVAILABLE.to_owned(),
+        (false, _) => copy::AGENT_MCP_UNAVAILABLE.to_owned(),
+    };
+    vec![
+        row(
+            copy::AGENT_BACKEND_ID,
+            copy::AGENT_BACKEND_TITLE,
+            copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref()),
+            Vec::new(),
+        ),
+        row(copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, endpoint, Vec::new()),
+    ]
 }

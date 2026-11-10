@@ -5,8 +5,8 @@ use gitvane_core::model_providers;
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use shared_errors::{Error, Result};
-use shared_types::RepositoryCommandOptions;
 use shared_types::account_registry::AccountId;
+use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
@@ -101,6 +101,11 @@ impl ManagedBackend {
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
         self.engine = Some(engine);
         self
+    }
+
+    pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
+        let data_dir = self.data_dir.clone();
+        run_on(&self.handle, async move { model_providers::agent_settings_status(&data_dir).await })
     }
 
     pub fn load(

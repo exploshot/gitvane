@@ -4,6 +4,7 @@ use shared_errors::{
     AccountRegistryRejection, AgentHistoryRejection, AgentRunError, Error, MicroVmRefusal,
     MicroVmStage, Result,
 };
+use shared_types::AgentSettingsStatus;
 use shared_types::account_registry::{
     AccountCredentialReference, AccountId, AccountProfile, AccountRegistry, AccountToolKind,
     DEFAULT_ACCOUNT_CONCURRENCY_CAP,
@@ -521,6 +522,33 @@ pub fn tool_availability_for_settings_from_resolution(
         }) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub async fn agent_settings_status(data_dir: &Path) -> Result<AgentSettingsStatus> {
+    let (effective_backend, fallback_reason, codex_installed, claude_code_installed) =
+        match guest_layer_status(data_dir).await {
+            Ok(statuses) => {
+                let (codex, claude) = guest_cli_availabilities(&statuses)?;
+                (Some(IsolationClass::MicroVm), None, codex, claude)
+            }
+            Err(Error::MicroVmRefused {
+                reason:
+                    reason @ (MicroVmRefusal::GuestLayerUnavailable | MicroVmRefusal::WrongArchitecture),
+                ..
+            }) => {
+                let (codex, claude) = tool_availabilities_for_backend(None, None).await?;
+                (None, Some(reason), codex, claude)
+            }
+            Err(error) => return Err(error),
+        };
+    Ok(AgentSettingsStatus {
+        codex_installed,
+        claude_code_installed,
+        effective_backend,
+        fallback_reason,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    })
 }
 
 pub async fn tool_availabilities_for_backend(

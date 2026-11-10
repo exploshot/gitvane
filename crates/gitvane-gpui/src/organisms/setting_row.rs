@@ -2,17 +2,19 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Window, div, px};
+use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, muted_text, section_title, stepper, tab_pill,
-    text_action, text_input, toggle,
+    ActionHandler, BadgeTone, action_click, badge, muted_text, pressable, section_title, stepper,
+    tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
+use crate::model::cli_gate;
 use crate::molecules::{
     ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
 };
@@ -33,6 +35,7 @@ pub struct SettingRowState<'a> {
     pub editing: Option<&'a str>,
     pub recording: Option<&'a str>,
     pub shortcuts: &'a ShortcutRegistry,
+    pub agent_status: Option<&'a AgentSettingsStatus>,
 }
 
 fn set_click(
@@ -47,18 +50,20 @@ fn choice_control(
     key: &'static str,
     options: &'static [&'static str],
     current: &str,
+    status: Option<&AgentSettingsStatus>,
     handlers: &SettingRowHandlers,
 ) -> Div {
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
-        tab_pill(
-            div().id(setting_control_id(key, option)).cursor_pointer().text_sm().child(*option),
-            *option == current,
+        let gate = cli_gate(key, option, status);
+        pressable(
+            tab_pill(
+                div().text_sm().child(copy::agent_cli_option(option, gate.status)),
+                *option == current,
+            ),
+            setting_control_id(key, option),
+            gate.enabled,
+            set_click(&handlers.edit, key, SettingValue::Choice((*option).to_owned())),
         )
-        .on_click(set_click(
-            &handlers.edit,
-            key,
-            SettingValue::Choice((*option).to_owned()),
-        ))
     }))
 }
 
@@ -124,7 +129,7 @@ fn control(row: &SettingRow, state: SettingRowState, handlers: &SettingRowHandle
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, current, handlers)
+            choice_control(key, options, current, state.agent_status, handlers)
         }
         SettingDisplay::Number { value, bounds } => {
             number_control(key, *value, *bounds, editing, handlers)

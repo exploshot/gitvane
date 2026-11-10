@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};

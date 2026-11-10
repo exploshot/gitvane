@@ -6,8 +6,6 @@ use shared_types::durable::{
 };
 
 const VIOLET: u32 = 0xad9cff;
-const ROSE: u32 = 0xfb7185;
-const AMBER: u32 = 0xfbbf24;
 const BASE_REM_PX: f32 = 16.0;
 const PERCENT: f32 = 100.0;
 const ROW_PADDING_COMPACT_PX: f32 = 8.0;
@@ -77,8 +75,8 @@ fn accent_color(accent: AppearanceAccent) -> u32 {
         AppearanceAccent::Violet => VIOLET,
         AppearanceAccent::Blue => BLUE,
         AppearanceAccent::Teal => TEAL,
-        AppearanceAccent::Rose => ROSE,
-        AppearanceAccent::Amber => AMBER,
+        AppearanceAccent::Rose => 0xfb7185,
+        AppearanceAccent::Amber => 0xfbbf24,
     }
 }
 

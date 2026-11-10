@@ -109,7 +109,9 @@ fn job_row(
         .child(mark)
         .child(div().flex_1().min_w_0().truncate().child(label))
         .children(bar)
-        .children(status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)))
+        .children(
+            status.map(|status| div().text_color(rgb(theme::palette().text_muted)).child(status)),
+        )
 }
 
 fn active_row(job: &ActiveJob) -> Div {
@@ -151,7 +153,9 @@ pub fn jobs_panel(jobs: &BackgroundJobs) -> Div {
         .border_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface_raised))
-        .child(div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::JOBS_HEADING))
+        .child(
+            div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::JOBS_HEADING),
+        )
         .children(idle.then(|| div().child(copy::JOBS_IDLE)))
         .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING)))
         .children(running.into_iter().map(active_row))

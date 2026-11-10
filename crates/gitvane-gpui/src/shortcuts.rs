@@ -248,14 +248,20 @@ impl ShortcutRegistry {
             .into()
     }
 
+    pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
+        self.entries
+            .iter()
+            .filter_map(|entry| entry.chord.as_ref().map(|chord| (entry, chord)))
+            .map(|(entry, chord)| {
+                let keystroke = chord.keystroke(self.platform);
+                KeyBinding::load(&keystroke, (entry.action)(), None, false, None, cx)
+                    .map_err(|error| Error::Validation { reason: error.to_string() })
+            })
+            .collect()
+    }
+
     pub fn bind(&self, cx: &mut App) -> Result<()> {
-        for entry in &self.entries {
-            let Some(chord) = &entry.chord else { continue };
-            let keystroke = chord.keystroke(self.platform);
-            let binding = KeyBinding::load(&keystroke, (entry.action)(), None, false, None, cx)
-                .map_err(|error| Error::Validation { reason: error.to_string() })?;
-            cx.bind_keys([binding]);
-        }
+        cx.bind_keys(self.bindings(cx)?);
         Ok(())
     }
 }

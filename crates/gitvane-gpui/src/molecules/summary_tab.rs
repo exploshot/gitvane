@@ -11,7 +11,11 @@ pub fn summary_tab(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let selector = summary_tab_selector(tab.filter);
-    let background = if tab.selected { theme::palette().surface_raised } else { theme::palette().panel_background };
+    let background = if tab.selected {
+        theme::palette().surface_raised
+    } else {
+        theme::palette().panel_background
+    };
     let content = div()
         .flex()
         .flex_col()

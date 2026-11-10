@@ -134,7 +134,10 @@ pub fn message_list(
                 .items_center()
                 .justify_between()
                 .child(
-                    div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::MESSAGES_TITLE),
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::palette().text_muted))
+                        .child(copy::MESSAGES_TITLE),
                 )
                 .children((!rows.is_empty()).then(|| {
                     div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(action_button(

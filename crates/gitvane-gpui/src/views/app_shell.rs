@@ -110,9 +110,10 @@ impl AppShell {
         theme::apply(&settings.appearance, cx);
         let registry = ShortcutRegistry::with_overrides(Platform::current(), &settings.keyboard);
         let rebound = registry.and_then(|registry| {
+            let mut bindings = registry.bindings(cx)?;
+            bindings.push(quit::binding(quit::quit_keystroke(), cx)?);
             cx.clear_key_bindings();
-            quit::bind(quit::quit_keystroke(), cx)?;
-            registry.bind(cx)?;
+            cx.bind_keys(bindings);
             Ok(registry)
         });
         match rebound {

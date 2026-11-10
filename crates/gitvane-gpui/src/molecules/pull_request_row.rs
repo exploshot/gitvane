@@ -30,7 +30,11 @@ pub fn pull_request_row(
                     div().text_xs().text_color(rgb(theme::palette().text_muted)).child(account)
                 }))
                 .children(row.updated.clone().map(|updated| {
-                    div().ml_auto().text_xs().text_color(rgb(theme::palette().text_muted)).child(updated)
+                    div()
+                        .ml_auto()
+                        .text_xs()
+                        .text_color(rgb(theme::palette().text_muted))
+                        .child(updated)
                 })),
         )
         .when(clickable, |body| body.cursor_pointer().on_click(on_click));

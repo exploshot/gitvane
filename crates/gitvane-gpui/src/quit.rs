@@ -105,11 +105,9 @@ pub fn route_window_close_through_drain(window: &Window, cx: &App) {
     });
 }
 
-pub fn bind(keystroke: &str, cx: &mut App) -> Result<()> {
-    let binding = KeyBinding::load(keystroke, Box::new(QuitApplication), None, false, None, cx)
-        .map_err(|error| Error::Validation { reason: error.to_string() })?;
-    cx.bind_keys([binding]);
-    Ok(())
+pub fn binding(keystroke: &str, cx: &App) -> Result<KeyBinding> {
+    KeyBinding::load(keystroke, Box::new(QuitApplication), None, false, None, cx)
+        .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 pub fn install<D, T>(
@@ -125,7 +123,7 @@ where
     D: Fn() -> RuntimeFuture<()> + 'static,
     T: Fn(&App) + Clone + 'static,
 {
-    bind(keystroke, cx)?;
+    cx.bind_keys([binding(keystroke, cx)?]);
     cx.on_action(move |_: &QuitApplication, cx: &mut App| {
         match gate.request() {
             QuitStep::Wait => return,

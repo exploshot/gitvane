@@ -1,6 +1,5 @@
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, Platform, ShortcutRegistry};
 use gitvane_gpui::theme::resolve;
-use serde::de::DeserializeOwned;
 use shared_errors::Error;
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, KeyboardSettings, SurfaceDensity,

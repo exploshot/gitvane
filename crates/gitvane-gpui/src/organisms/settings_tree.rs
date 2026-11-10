@@ -27,7 +27,11 @@ pub fn settings_tree(
                 .py_1()
                 .rounded_md()
                 .text_sm()
-                .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
+                .bg(rgb(if active {
+                    theme::palette().surface_raised
+                } else {
+                    theme::palette().surface
+                }))
                 .child(label)
                 .child(muted_text(entry.count.to_string())),
             settings_category_id(label),

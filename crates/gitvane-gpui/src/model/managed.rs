@@ -3,9 +3,11 @@ use std::path::Path;
 use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
 use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use gitvane_core::provider_accounts::SavedAccounts;
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderTokenKind;
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{SigningFormat, SigningSettings};
+use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
 
@@ -16,15 +18,17 @@ pub enum ManagedPage {
     GitAccounts,
     ModelProviders,
     CommitSigning,
+    GuestImage,
     UserLayers,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::GitAccounts,
         Self::ModelProviders,
         Self::CommitSigning,
+        Self::GuestImage,
         Self::UserLayers,
         Self::About,
     ];
@@ -38,6 +42,11 @@ pub enum ManagedCommand {
     SetSigning { key: &'static str, value: &'static str },
     ActivateLayer(String),
     RemoveLayer(String),
+    FetchGuestLayer(String),
+    RemoveGuestLayer(String),
+    RemoveAllGuestLayers,
+    PruneGuestLayers,
+    RefreshGuestLayers,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -299,4 +308,61 @@ pub fn about_rows(
     .into_iter()
     .map(|(title, detail)| row(title, title, detail, Vec::new()))
     .collect()
+}
+
+fn known(value: Option<String>) -> String {
+    value.map_or_else(|| copy::GUEST_LAYER_UNKNOWN.to_owned(), |text| text)
+}
+
+fn guest_layer_state(layer: &GuestLayerStatus) -> &'static str {
+    match (layer.corrupt, layer.fetching, layer.installed) {
+        (true, _, _) => copy::GUEST_LAYER_DIGEST_MISMATCH,
+        (_, true, _) => copy::GUEST_LAYER_FETCHING,
+        (_, _, true) => copy::GUEST_LAYER_INSTALLED,
+        _ => copy::GUEST_LAYER_ABSENT,
+    }
+}
+
+fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
+    let present = layer.installed || layer.corrupt;
+    let fetch_label = if present { copy::GUEST_LAYER_UPDATE } else { copy::GUEST_LAYER_FETCH };
+    let mut actions =
+        vec![action(fetch_label, ManagedCommand::FetchGuestLayer(layer.name.clone()))];
+    if present {
+        actions.push(action(
+            copy::ACTION_REMOVE,
+            ManagedCommand::RemoveGuestLayer(layer.name.clone()),
+        ));
+    }
+    let detail = copy::guest_layer_detail(
+        guest_layer_state(layer),
+        &known(layer.version.clone()),
+        &known(layer.shipped_bytes.map(copy::guest_layer_bytes)),
+        &known(layer.installed_bytes.map(copy::guest_layer_bytes)),
+        &layer.pinned_digest,
+    );
+    row(&layer.name, label, detail, actions)
+}
+
+pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
+    let mut rows = copy::GUEST_LAYER_LABELS
+        .iter()
+        .map(|(name, label)| {
+            let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
+                Error::Validation { reason: format!("{}: {name}", copy::GUEST_LAYER_MISSING) }
+            })?;
+            Ok(guest_layer_row(label, layer))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    rows.push(row(
+        copy::GUEST_LAYER_ALL_ID,
+        copy::GUEST_LAYER_ALL_TITLE,
+        copy::GUEST_LAYER_ALL_DETAIL,
+        vec![
+            action(copy::GUEST_LAYER_REFRESH, ManagedCommand::RefreshGuestLayers),
+            action(copy::GUEST_LAYER_PRUNE, ManagedCommand::PruneGuestLayers),
+            action(copy::GUEST_LAYER_REMOVE_ALL, ManagedCommand::RemoveAllGuestLayers),
+        ],
+    ));
+    Ok(rows)
 }

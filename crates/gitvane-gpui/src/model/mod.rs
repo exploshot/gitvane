@@ -52,7 +52,7 @@ pub use inspection::{
 };
 pub use managed::{
     ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState,
-    about_rows, git_account_rows, layer_rows, model_provider_rows, signing_rows,
+    about_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows, signing_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,

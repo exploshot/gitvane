@@ -8,12 +8,12 @@ use shared_errors::{Error, Result};
 use shared_types::account_registry::AccountId;
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
-use workspace_runtime::user_layers;
+use workspace_runtime::{guest_layers, user_layers};
 
 use crate::copy;
 use crate::model::{
-    ManagedCommand, ManagedPage, ManagedRow, about_rows, git_account_rows, layer_rows,
-    model_provider_rows, signing_rows,
+    ManagedCommand, ManagedPage, ManagedRow, about_rows, git_account_rows, guest_layer_rows,
+    layer_rows, model_provider_rows, signing_rows,
 };
 use crate::runtime::{RuntimeFuture, run_on};
 
@@ -72,6 +72,9 @@ impl ManagedBackend {
                     })
                     .await
                 }
+                ManagedPage::GuestImage => guest_layers::status(&data_dir)
+                    .await
+                    .and_then(|layers| guest_layer_rows(&layers)),
                 ManagedPage::UserLayers => {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }
@@ -112,6 +115,22 @@ impl ManagedBackend {
                     user_layers::activate(&data_dir, &name).await.map(drop)
                 }
                 ManagedCommand::RemoveLayer(name) => user_layers::remove(&data_dir, &name).await,
+                ManagedCommand::FetchGuestLayer(name) => {
+                    let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
+                    guest_layers::fetch(&data_dir, &name, &fetcher).await.map(drop)
+                }
+                ManagedCommand::RemoveGuestLayer(name) => {
+                    guest_layers::remove(&data_dir, Some(name), None).await.map(drop)
+                }
+                ManagedCommand::RemoveAllGuestLayers => {
+                    guest_layers::remove(&data_dir, None, None).await.map(drop)
+                }
+                ManagedCommand::PruneGuestLayers => {
+                    guest_layers::prune(&data_dir, None).await.map(drop)
+                }
+                ManagedCommand::RefreshGuestLayers => {
+                    guest_layers::status(&data_dir).await.map(drop)
+                }
             }
         })
     }

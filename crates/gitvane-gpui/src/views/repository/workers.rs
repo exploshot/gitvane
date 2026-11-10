@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -44,11 +45,15 @@ impl WorkersState {
     }
 }
 
+pub(super) fn remote_endpoint(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    matches!(parse_repository_endpoint(text), Ok(RepositoryEndpoint::Remote { .. }))
+        .then(|| text.to_owned())
+}
+
 impl RepositoryView {
     fn worker_endpoint(&self) -> Option<String> {
-        let text = self.path.to_str()?;
-        matches!(parse_repository_endpoint(text), Ok(RepositoryEndpoint::Remote { .. }))
-            .then(|| text.to_owned())
+        remote_endpoint(&self.path)
     }
 
     fn report_worker_error(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {

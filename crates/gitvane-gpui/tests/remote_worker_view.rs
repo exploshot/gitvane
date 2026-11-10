@@ -13,29 +13,35 @@ use gitvane_core::remote_workers::{
     RemoteWorkerStream, RemoteWorkerSubscription, SendOutput,
 };
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
+};
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::CommitDrafts;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::RepositoryView;
-use gpui::{AppContext, Entity, TestAppContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::ResourceBundleStatus;
-use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseList};
+use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseId, RemoteLeaseList};
 use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
     RequestId, RpcResponse, RpcSuccess,
 };
 use shared_types::remote_workers::{
-    WorkerControlResult, WorkerProfile, WorkerProfileId, WorkerProfileLabel, WorkerProfileList,
+    WorkerControlOperation, WorkerControlResult, WorkerProfile, WorkerProfileId,
+    WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
 };
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+mod support;
 
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
 const ENDPOINT: &str =
@@ -46,6 +52,7 @@ const GRANT_ID: &str = "fixture-grant-0001";
 const PROFILE: &str = "codex";
 const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const OUTPUT_TEXT: &str = "worker output";
+const TYPED_INPUT: &str = "go";
 const END_REASON: &str = "worker host went away";
 const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -54,6 +61,7 @@ struct ScriptedSession {
     owner: Mutex<OutputOwner>,
     profile_requests: AtomicUsize,
     lease_requests: AtomicUsize,
+    launches: AtomicUsize,
     acknowledged: AtomicUsize,
     released: AtomicUsize,
 }
@@ -89,6 +97,14 @@ fn profiles() -> RepositoryResult {
     })
 }
 
+fn launched(profile_id: WorkerProfileId, task_id: WorkerTaskId) -> RepositoryResult {
+    RepositoryResult::WorkerControl(WorkerControlResult::Launched {
+        profile_id,
+        task_id,
+        lease_id: RemoteLeaseId::try_from(LEASE.to_owned()).unwrap(),
+    })
+}
+
 fn no_leases() -> RepositoryResult {
     RepositoryResult::LeaseControl(LeaseControlResult::Listed {
         leases: RemoteLeaseList::try_from(Vec::new()).unwrap(),
@@ -102,6 +118,14 @@ impl RemoteSession for ScriptedSession {
 
     fn request(&self, _endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
         let result = match operation {
+            RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
+                profile_id,
+                task_id,
+                ..
+            }) => {
+                self.launches.fetch_add(1, Ordering::SeqCst);
+                Ok(success(launched(profile_id, task_id)))
+            }
             RepositoryOperation::WorkerControl(_) => {
                 self.profile_requests.fetch_add(1, Ordering::SeqCst);
                 Ok(success(profiles()))
@@ -172,6 +196,7 @@ fn fixture() -> Fixture {
         owner: Mutex::new(OutputOwner::default()),
         profile_requests: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
+        launches: AtomicUsize::new(0),
         acknowledged: AtomicUsize::new(0),
         released: AtomicUsize::new(0),
     });
@@ -332,4 +357,76 @@ fn dropping_the_view_releases_the_subscription() {
         }))
         .unwrap();
     assert!(resubscribed.id > 0);
+}
+
+fn mount_in_window(
+    cx: &mut TestAppContext,
+    runtime: RepositoryRuntime,
+) -> (Mounted, &mut VisualTestContext) {
+    cx.executor().allow_parking();
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
+    let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
+    let (view, window) = cx.add_window_view(|_, cx| {
+        RepositoryView::new(runtime, ENDPOINT.into(), shared_messages, shared_jobs, drafts, cx)
+    });
+    (Mounted { view, messages, jobs }, window)
+}
+
+fn wait_redrawn(
+    cx: &mut VisualTestContext,
+    description: &str,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    for _ in 0..POLL_ATTEMPTS {
+        support::redraw(cx);
+        if ready(cx) {
+            return;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    panic!("timed out waiting for {description}");
+}
+
+fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
+    mounted.messages.read_with(cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+    })
+}
+
+#[test]
+fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "workers panel", |cx| {
+        support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
+    let shown = summaries(&mounted, window);
+    assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
+    drop(mounted.view);
+}
+
+#[test]
+fn launching_through_the_mounted_panel_reaches_the_session() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "launch control", |cx| {
+        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+            && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
+    support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    window.simulate_input(TYPED_INPUT);
+    wait_redrawn(window, "launch through the panel", |cx| {
+        support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        fixture.session.launches.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
+    let shown = summaries(&mounted, window);
+    assert!(!shown.iter().any(|summary| summary == copy::WORKER_LAUNCH_FAILED));
+    drop(mounted.view);
 }

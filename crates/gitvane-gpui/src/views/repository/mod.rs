@@ -60,6 +60,7 @@ mod workers;
 
 enum RepositoryState {
     Loading,
+    Remote,
     Ready(RepositoryData),
     Unavailable(RepositoryUnavailableReason),
     Failed,
@@ -131,6 +132,7 @@ impl RepositoryView {
         drafts: Rc<RefCell<CommitDrafts>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        let remote = workers::remote_endpoint(&path).is_some();
         let (stop, watching) = runtime.watch(path.clone());
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
@@ -142,7 +144,7 @@ impl RepositoryView {
             path,
             messages,
             jobs,
-            state: RepositoryState::Loading,
+            state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -178,9 +180,12 @@ impl RepositoryView {
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop,
         };
+        view.load_workers(cx);
+        if remote {
+            return view;
+        }
         view.reload(cx);
         view.load_sessions(cx);
-        view.load_workers(cx);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;
@@ -1259,6 +1264,9 @@ impl Render for RepositoryView {
                 Some(unavailable_line(*reason)),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
             )),
+            RepositoryState::Remote => {
+                div().flex_1().p_4().children(self.workers_panel(window, cx))
+            }
             RepositoryState::Ready(data) => {
                 let data = data.clone();
                 self.ready(&data, window, cx)

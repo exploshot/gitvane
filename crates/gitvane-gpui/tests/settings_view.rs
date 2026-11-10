@@ -880,14 +880,12 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
 fn every_accent_option_has_a_distinct_swatch() {
     let options = accent_options();
     assert!(options.len() > 1);
-    let swatches: Vec<u32> = options
-        .iter()
-        .map(|option| theme::accent_swatch(ACCENT_KEY, option).expect("swatch"))
-        .collect();
+    let swatches: Vec<u32> =
+        options.iter().map(|option| theme::accent_swatch(option).expect("swatch")).collect();
     assert_eq!(swatches.len(), options.len());
     let mut distinct = swatches.clone();
     distinct.sort_unstable();
     distinct.dedup();
     assert_eq!(distinct.len(), swatches.len());
-    assert!(theme::accent_swatch(ACCENT_KEY, UNKNOWN_ACCENT).is_err());
+    assert!(theme::accent_swatch(UNKNOWN_ACCENT).is_none());
 }

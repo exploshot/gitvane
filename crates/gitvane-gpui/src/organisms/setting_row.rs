@@ -48,10 +48,10 @@ fn set_click(
 }
 
 fn accent_swatch(key: &'static str, option: &str) -> Option<AnyElement> {
-    (key == ACCENT_KEY).then(|| match theme::accent_swatch(key, option) {
-        Ok(color) => status_dot(color).into_any_element(),
-        Err(error) => muted_text(error.to_string()).into_any_element(),
-    })
+    (key == ACCENT_KEY)
+        .then(|| theme::accent_swatch(option))
+        .flatten()
+        .map(|color| status_dot(color).into_any_element())
 }
 
 fn choice_control(

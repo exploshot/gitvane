@@ -1,7 +1,6 @@
 use std::cell::Cell;
 
 use gpui::{App, WindowAppearance};
-use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -81,20 +80,26 @@ fn accent_color(accent: AppearanceAccent) -> u32 {
     }
 }
 
-const ACCENT_OPTIONS: [(&str, AppearanceAccent); 5] = [
-    ("violet", AppearanceAccent::Violet),
-    ("blue", AppearanceAccent::Blue),
-    ("teal", AppearanceAccent::Teal),
-    ("rose", AppearanceAccent::Rose),
-    ("amber", AppearanceAccent::Amber),
+const ACCENTS: [AppearanceAccent; 5] = [
+    AppearanceAccent::Violet,
+    AppearanceAccent::Blue,
+    AppearanceAccent::Teal,
+    AppearanceAccent::Rose,
+    AppearanceAccent::Amber,
 ];
 
-pub fn accent_swatch(key: &'static str, option: &str) -> Result<u32> {
-    ACCENT_OPTIONS
-        .iter()
-        .find(|(name, _)| *name == option)
-        .map(|(_, accent)| accent_color(*accent))
-        .ok_or(Error::SettingsEdit { key, reason: SettingsEditRejection::ValueKindMismatch })
+fn accent_name(accent: AppearanceAccent) -> &'static str {
+    match accent {
+        AppearanceAccent::Violet => "violet",
+        AppearanceAccent::Blue => "blue",
+        AppearanceAccent::Teal => "teal",
+        AppearanceAccent::Rose => "rose",
+        AppearanceAccent::Amber => "amber",
+    }
+}
+
+pub fn accent_swatch(option: &str) -> Option<u32> {
+    ACCENTS.into_iter().find(|accent| accent_name(*accent) == option).map(accent_color)
 }
 
 fn row_padding(density: SurfaceDensity) -> f32 {

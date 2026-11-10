@@ -15,7 +15,7 @@ use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,
 };
-use crate::settings_file;
+use crate::settings_file::{self, SavedSettings};
 use crate::window_bounds::SavedWindowBounds;
 
 pub const DURABLE_RECORD_ENCODING_VERSION: u8 = 1;
@@ -77,7 +77,7 @@ pub fn get_app_settings(store: &SqlStore) -> Result<Option<AppSettings>, Error> 
 
 pub fn update_app_settings(
     store: &SqlStore,
-    change: impl FnOnce(&mut AppSettings) -> Result<(), Error>,
+    change: impl FnOnce(SavedSettings<AppSettings>) -> Result<AppSettings, Error>,
 ) -> Result<AppSettings, Error> {
     let path = settings_file::global_path(store)?;
     settings_file::require_available(store, &path)?;

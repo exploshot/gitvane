@@ -3,7 +3,7 @@ use shared_types::RepositorySettings;
 use shared_types::settings_schema::SettingScope;
 
 use crate::SqlStore;
-use crate::settings_file::{read, repository_path, require_available, update};
+use crate::settings_file::{SavedSettings, read, repository_path, require_available, update};
 
 pub fn get_repository_settings(
     store: &SqlStore,
@@ -19,7 +19,7 @@ pub fn get_repository_settings(
 pub fn update_repository_settings(
     store: &SqlStore,
     repository_identity: &str,
-    change: impl FnOnce(&mut RepositorySettings) -> Result<()>,
+    change: impl FnOnce(SavedSettings<RepositorySettings>) -> Result<RepositorySettings>,
 ) -> Result<RepositorySettings> {
     let path = repository_path(store, repository_identity)?;
     require_available(store, &path)?;

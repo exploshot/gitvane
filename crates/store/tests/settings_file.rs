@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
+
+use crate::sql_support::put_repository_settings;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
@@ -10,17 +12,6 @@ use store::{
     durable_engine_path, get_app_settings, get_raw_durable_blob_for_test, get_repository_settings,
     open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test,
 };
-
-fn put_repository_settings(
-    store: &store::SqlStore,
-    identity: &str,
-    settings: RepositorySettings,
-) -> shared_errors::Result<RepositorySettings> {
-    store::update_repository_settings(store, identity, |current| {
-        *current = settings;
-        Ok(())
-    })
-}
 
 const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
 const VANISHED_REPOSITORY: &str = "vanished";

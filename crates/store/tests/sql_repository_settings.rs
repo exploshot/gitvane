@@ -1,24 +1,13 @@
 use shared_types::RepositorySettings;
 use store::get_repository_settings;
 
-use crate::sql_support::scratch;
+use crate::sql_support::{put_repository_settings, scratch};
 
 fn repository(root: &tempfile::TempDir, name: &str) -> String {
     let common = root.path().join(name).join(".git");
     std::fs::create_dir_all(common.join("objects")).expect("objects");
     std::fs::write(common.join("HEAD"), "ref: refs/heads/main\n").expect("head");
     common.to_str().expect("utf-8 path").to_owned()
-}
-
-fn put_repository_settings(
-    store: &store::SqlStore,
-    identity: &str,
-    settings: RepositorySettings,
-) -> shared_errors::Result<RepositorySettings> {
-    store::update_repository_settings(store, identity, |current| {
-        *current = settings;
-        Ok(())
-    })
 }
 
 #[test]

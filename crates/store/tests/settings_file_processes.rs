@@ -273,13 +273,17 @@ fn two_processes_setting_different_keys_both_persist() {
         announce(READY_LINE);
         wait_for_release();
         for _ in 0..WRITER_ITERATIONS {
-            update_app_settings(&store, |settings| {
+            update_app_settings(&store, |saved| {
+                let mut settings = match saved {
+                    store::SavedSettings::Present(settings) => settings,
+                    store::SavedSettings::Absent => AppSettings::default(),
+                };
                 if restore {
                     settings.general.restore_session_on_launch = true;
                 } else {
                     settings.appearance.font_size_px = raised_font_size;
                 }
-                Ok(())
+                Ok(settings)
             })
             .expect("child update");
         }

@@ -263,19 +263,25 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_locked(path, value)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSettings<T> {
+    Present(T),
+    Absent,
+}
+
 pub(crate) fn update<T, F>(path: &Path, scope: SettingScope, change: F) -> Result<T>
 where
-    T: Serialize + DeserializeOwned + Default,
-    F: FnOnce(&mut T) -> Result<()>,
+    T: Serialize + DeserializeOwned,
+    F: FnOnce(SavedSettings<T>) -> Result<T>,
 {
     let _guard = lock(path)?;
-    let mut current = match read::<T>(path, scope)? {
-        Some(current) => current,
-        None => T::default(),
+    let saved = match read::<T>(path, scope)? {
+        Some(current) => SavedSettings::Present(current),
+        None => SavedSettings::Absent,
     };
-    change(&mut current)?;
-    write_locked(path, &current)?;
-    Ok(current)
+    let next = change(saved)?;
+    write_locked(path, &next)?;
+    Ok(next)
 }
 
 fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {

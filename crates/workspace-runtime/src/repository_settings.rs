@@ -27,7 +27,14 @@ pub fn update(
     common_directory: &Path,
     change: impl FnOnce(&mut RepositorySettings) -> Result<()>,
 ) -> Result<RepositorySettings> {
-    store::update_repository_settings(store, identity(common_directory)?, change)
+    store::update_repository_settings(store, identity(common_directory)?, |saved| {
+        let mut settings = match saved {
+            store::SavedSettings::Present(settings) => settings,
+            store::SavedSettings::Absent => RepositorySettings::default(),
+        };
+        change(&mut settings)?;
+        Ok(settings)
+    })
 }
 
 pub fn execute(

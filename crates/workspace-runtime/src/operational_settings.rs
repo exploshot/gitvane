@@ -40,8 +40,13 @@ pub fn update_app_settings(
     store: &store::SqlStore,
     change: impl FnOnce(&mut AppSettings) -> Result<()>,
 ) -> Result<AppSettings> {
-    store::update_app_settings(store, |settings| {
-        change(settings)?;
-        settings.validated().map(drop)
+    store::update_app_settings(store, |saved| {
+        let mut settings = match saved {
+            store::SavedSettings::Present(settings) => settings,
+            store::SavedSettings::Absent => AppSettings::default(),
+        };
+        change(&mut settings)?;
+        settings.validated()?;
+        Ok(settings)
     })
 }

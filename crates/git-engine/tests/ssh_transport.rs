@@ -1063,7 +1063,7 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::ScrubInherited,
     );
-    assert!(matches!(result, Err(Error::Validation { reason }) if reason.contains("pre-push")));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
 
@@ -2225,7 +2225,7 @@ fn caller_hooks_path_runs_pre_push_hook_before_ssh_upload() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert!(marker.exists());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }
@@ -2262,7 +2262,7 @@ fn caller_hooks_path_runs_pre_push_hook_before_local_upload() {
         &|_| Ok(()),
         git_engine::GitEnvironmentPolicy::HonourCaller,
     );
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    assert!(matches!(result, Err(Error::PushHookRejected { .. })));
     assert!(marker.exists());
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
 }

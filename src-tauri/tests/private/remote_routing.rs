@@ -2418,6 +2418,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("commit", IpcErrorCode::Commit),
         ("push_non_fast_forward", IpcErrorCode::PushNonFastForward),
         ("push_rejected", IpcErrorCode::PushRejected),
+        ("push_hook_rejected", IpcErrorCode::PushHookRejected),
         ("remote_branch_delete_refused", IpcErrorCode::RemoteBranchDeleteRefused),
         ("missing_credential", IpcErrorCode::Credential),
         ("credential_store_unavailable", IpcErrorCode::CredentialStoreUnavailable),

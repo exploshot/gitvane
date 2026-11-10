@@ -58,11 +58,12 @@ impl CommandKind {
         }
     }
 
-    pub fn failure(self) -> &'static str {
-        match self {
-            Self::Fetch => copy::FETCH_FAILED,
-            Self::Pull => copy::PULL_FAILED,
-            Self::Push => copy::PUSH_FAILED,
+    pub fn failure(self, error: &Error) -> &'static str {
+        match (self, error) {
+            (Self::Push, Error::PushHookRejected { .. }) => copy::PUSH_HOOK_REJECTED,
+            (Self::Fetch, _) => copy::FETCH_FAILED,
+            (Self::Pull, _) => copy::PULL_FAILED,
+            (Self::Push, _) => copy::PUSH_FAILED,
         }
     }
 }
@@ -146,6 +147,15 @@ pub fn command_unavailable(error: &Error) -> Option<RepositoryUnavailableReason>
         .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
 }
 
+pub fn settle_command_failure(
+    commands: &mut CommandsModel,
+    error: &Error,
+) -> Option<RepositoryUnavailableReason> {
+    let reason = command_unavailable(error)?;
+    commands.close();
+    Some(reason)
+}
+
 fn valid_oid(value: &str) -> bool {
     matches!(value.len(), SHA1_HEX_LENGTH | SHA256_HEX_LENGTH)
         && value.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -182,6 +192,7 @@ pub struct CommandPlan {
     pub operation: TransportOperation,
     remote: Option<String>,
     branch: Option<String>,
+    remotes: Vec<String>,
     policy: Option<PullPolicy>,
 }
 
@@ -254,9 +265,21 @@ fn status_fits_policy(status: PullStatus, policy: PullPolicy) -> bool {
 }
 
 impl CommandPlan {
+    fn require_pull_identity(&self, outcome: &PullOutcome) -> Result<()> {
+        let branch_matches = |name: &str| self.branch.as_deref() == Some(name);
+        let remote_listed = |name: &str| self.remotes.iter().any(|remote| remote == name);
+        require(outcome.branch_name.as_deref().is_none_or(branch_matches))?;
+        require(outcome.remote_name.as_deref().is_none_or(remote_listed))?;
+        require(
+            outcome.status == PullStatus::Refused
+                || (outcome.branch_name.is_some() && outcome.remote_name.is_some()),
+        )
+    }
+
     fn pull_report(&self, outcome: &PullOutcome) -> Result<CommandReport> {
         let policy = self.policy.ok_or_else(invalid_outcome)?;
         require(status_fits_policy(outcome.status, policy))?;
+        self.require_pull_identity(outcome)?;
         require((outcome.status == PullStatus::Refused) == outcome.refusal_reason.is_some())?;
         Ok(match (outcome.status, outcome.refusal_reason) {
             (PullStatus::UpToDate, _) => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
@@ -417,6 +440,7 @@ fn build_plan(
                 },
                 remote: Some(remote_name),
                 branch: None,
+                remotes: Vec::new(),
                 policy: None,
             })
         }
@@ -428,7 +452,8 @@ fn build_plan(
                     request: PullRequest { policy: options.pull_policy },
                 },
                 remote: None,
-                branch: None,
+                branch: branch.map(str::to_owned),
+                remotes: remotes.iter().map(|remote| remote.name.clone()).collect(),
                 policy: Some(options.pull_policy),
             })
         }
@@ -446,6 +471,7 @@ fn build_plan(
                 },
                 remote: Some(remote_name),
                 branch: Some(branch_name),
+                remotes: Vec::new(),
                 policy: None,
             })
         }

@@ -2117,6 +2117,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "commit" => Ok(IpcErrorCode::Commit),
         "push_non_fast_forward" => Ok(IpcErrorCode::PushNonFastForward),
         "push_rejected" => Ok(IpcErrorCode::PushRejected),
+        "push_hook_rejected" => Ok(IpcErrorCode::PushHookRejected),
         "remote_branch_delete_refused" => Ok(IpcErrorCode::RemoteBranchDeleteRefused),
         "missing_credential" => Ok(IpcErrorCode::Credential),
         "credential_store_unavailable" => Ok(IpcErrorCode::CredentialStoreUnavailable),

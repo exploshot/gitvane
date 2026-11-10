@@ -27,3 +27,9 @@ fn non_fast_forward_without_advertised_oid_is_explicit() {
         "push of 'main' to 'origin' refused: non-fast-forward (remote not advertised, local 2222222222222222222222222222222222222222)"
     );
 }
+
+#[test]
+fn hook_rejection_names_the_remote() {
+    let error = Error::PushHookRejected { remote_name: "origin".into() };
+    assert_eq!(error.to_string(), "push to 'origin' was refused by the pre-push hook");
+}

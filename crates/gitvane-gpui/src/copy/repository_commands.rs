@@ -14,6 +14,7 @@ pub const JOB_SAVING_COMMAND_OPTIONS: &str = "Saving repository command options"
 pub const FETCH_FAILED: &str = "Fetch failed";
 pub const PULL_FAILED: &str = "Pull failed";
 pub const PUSH_FAILED: &str = "Push failed";
+pub const PUSH_HOOK_REJECTED: &str = "Push refused by the pre-push hook";
 pub const COMMAND_OPTIONS_LOAD_FAILED: &str = "Could not load the repository command options";
 pub const COMMAND_OPTIONS_SAVE_FAILED: &str = "Could not save the repository command options";
 pub const COMMAND_OUTCOME_INVALID: &str = "The command returned invalid data";

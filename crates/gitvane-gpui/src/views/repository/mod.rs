@@ -554,7 +554,7 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     view.working.finish();
                     match outcome {
-                        Ok(()) => view.finish_mutation(commit, cx),
+                        Ok(_) => view.finish_mutation(commit, cx),
                         Err(error) => view.fail_mutation(failure, commit, error, cx),
                     }
                 });

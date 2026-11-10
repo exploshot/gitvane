@@ -1,7 +1,7 @@
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus,
+    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecoveryEntry,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -21,6 +21,7 @@ pub enum OperationRefusal {
     SessionUnavailable,
     MergeSkip,
     NoMergeSession,
+    RecoveryUnavailable,
     Unresolved,
     EmptyRebase,
     FirstStepFolds,
@@ -40,6 +41,7 @@ impl OperationRefusal {
             Self::SessionUnavailable => copy::REFUSAL_SESSION_UNAVAILABLE,
             Self::MergeSkip => copy::REFUSAL_MERGE_SKIP,
             Self::NoMergeSession => copy::REFUSAL_NO_MERGE_SESSION,
+            Self::RecoveryUnavailable => copy::REFUSAL_RECOVERY_UNAVAILABLE,
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
@@ -63,6 +65,9 @@ pub enum OperationAction {
     ConfirmIntegration,
     CloseIntegration,
     Resume(usize),
+    RecoverContinue(usize),
+    RecoverAbort(usize),
+    UndoIntegration,
     SelectConflict(usize),
     ChooseSide(ConflictSide),
     ChooseHunk(usize, ConflictSide),
@@ -289,6 +294,92 @@ pub fn session_rows(sessions: &[BranchIntegrationSession]) -> Vec<SessionRow> {
         .collect()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryRow {
+    pub index: usize,
+    pub label: String,
+    pub can_continue: bool,
+    pub can_abort: bool,
+}
+
+pub fn recovery_rows(entries: &[RebaseRecoveryEntry]) -> Vec<RecoveryRow> {
+    entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| match entry {
+            RebaseRecoveryEntry::Available(recovery) => RecoveryRow {
+                index,
+                label: recovery.detail.clone(),
+                can_continue: recovery.can_continue,
+                can_abort: recovery.can_abort,
+            },
+            RebaseRecoveryEntry::Unavailable(unavailable) => RecoveryRow {
+                index,
+                label: unavailable.detail.clone(),
+                can_continue: false,
+                can_abort: false,
+            },
+        })
+        .collect()
+}
+
+pub fn recovery_plan(
+    entries: &[RebaseRecoveryEntry],
+    index: usize,
+    action: OperationAction,
+) -> Result<OperationPlan, OperationRefusal> {
+    let Some(RebaseRecoveryEntry::Available(recovery)) = entries.get(index) else {
+        return Err(OperationRefusal::RecoveryUnavailable);
+    };
+    let pause = recovery.execution.pause.clone().ok_or(OperationRefusal::RecoveryUnavailable)?;
+    let (operation, job, failure) = match action {
+        OperationAction::Continue if recovery.can_continue => (
+            MutationOperation::ContinueRebase { pause },
+            copy::JOB_CONTINUING,
+            copy::CONTINUE_FAILED,
+        ),
+        OperationAction::Abort if recovery.can_abort => {
+            (MutationOperation::AbortRebase { pause }, copy::JOB_ABORTING, copy::ABORT_FAILED)
+        }
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    };
+    Ok(OperationPlan { operations: vec![operation], job, failure })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoOffer {
+    branch_ref: String,
+    expected_current_oid: String,
+    previous_oid: String,
+}
+
+impl UndoOffer {
+    pub fn plan(&self) -> OperationPlan {
+        OperationPlan {
+            operations: vec![MutationOperation::UndoBranchIntegration {
+                branch_ref: self.branch_ref.clone(),
+                expected_current_oid: self.expected_current_oid.clone(),
+                previous_oid: self.previous_oid.clone(),
+            }],
+            job: copy::JOB_UNDOING_INTEGRATION,
+            failure: copy::INTEGRATION_UNDO_FAILED,
+        }
+    }
+}
+
+pub fn undo_offer(outcome: &BranchIntegrationOutcome) -> Option<UndoOffer> {
+    match outcome {
+        BranchIntegrationOutcome::Applied { branch_ref, previous_oid, result_oid, .. } => {
+            Some(UndoOffer {
+                branch_ref: branch_ref.clone(),
+                expected_current_oid: result_oid.clone(),
+                previous_oid: previous_oid.clone(),
+            })
+        }
+        _ => None,
+    }
+}
+
 pub fn finish_plan(
     kind: OperationKind,
     action: OperationAction,
@@ -460,6 +551,8 @@ pub fn classify_results(
 pub struct OperationsModel {
     pub dialog: Option<IntegrationDialog>,
     pub sessions: Vec<BranchIntegrationSession>,
+    pub recoveries: Vec<RebaseRecoveryEntry>,
+    pub undo: Option<UndoOffer>,
     pub conflicts: Option<ConflictsModel>,
     pub rebase: Option<RebaseDraft>,
 }
@@ -473,5 +566,6 @@ impl OperationsModel {
         self.dialog = None;
         self.conflicts = None;
         self.rebase = None;
+        self.undo = None;
     }
 }

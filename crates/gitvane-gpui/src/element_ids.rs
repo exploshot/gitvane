@@ -404,6 +404,9 @@ pub const INTEGRATION_DIALOG_SELECTOR: &str = "integration-dialog";
 pub const INTEGRATION_CONFIRM_ID: &str = "integration-confirm";
 pub const INTEGRATION_CANCEL_ID: &str = "integration-cancel";
 pub const SESSIONS_PANEL_SELECTOR: &str = "recovered-sessions";
+pub const RECOVERIES_PANEL_SELECTOR: &str = "paused-rebases";
+pub const UNDO_PANEL_SELECTOR: &str = "integration-undo";
+pub const UNDO_INTEGRATION_ID: &str = "integration-undo-action";
 pub const CONFLICTS_PANEL_SELECTOR: &str = "conflicts-panel";
 pub const CONFLICTS_SUBMIT_ID: &str = "conflicts-submit";
 pub const CONFLICTS_CLOSE_ID: &str = "conflicts-close";
@@ -429,6 +432,8 @@ pub const REBASE_APPLY_ID: &str = "rebase-apply";
 pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
 const OPERATION_BUTTON_PREFIX: &str = "operation-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
+const RECOVERY_CONTINUE_PREFIX: &str = "recovery-continue-";
+const RECOVERY_ABORT_PREFIX: &str = "recovery-abort-";
 const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
 const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
@@ -445,6 +450,14 @@ pub fn operation_button_id(slug: &str) -> SharedString {
 
 pub fn integration_choice_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INTEGRATION_CHOICE_PREFIX}{slug}"))
+}
+
+pub fn recovery_continue_id(index: usize) -> SharedString {
+    SharedString::from(format!("{RECOVERY_CONTINUE_PREFIX}{index}"))
+}
+
+pub fn recovery_abort_id(index: usize) -> SharedString {
+    SharedString::from(format!("{RECOVERY_ABORT_PREFIX}{index}"))
 }
 
 pub fn session_resume_id(index: usize) -> SharedString {

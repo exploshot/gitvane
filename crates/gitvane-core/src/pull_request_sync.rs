@@ -21,6 +21,7 @@ use store::{
 };
 
 pub const MAX_SYNC_PAGE_COUNT: usize = MAX_SYNC_CURSOR_HISTORY;
+pub const MAX_SYNC_REVISION_RESTARTS: usize = 3;
 const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
@@ -265,6 +266,26 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
     clock: &dyn Clock,
     full_refresh: bool,
 ) -> Result<StoreSyncState> {
+    let mut restarts: usize = 0;
+    loop {
+        match run_sync_attempt(store, scope, source, clock, full_refresh).await {
+            Err(Error::PullRequestSyncRevisionFenced { .. })
+                if restarts < MAX_SYNC_REVISION_RESTARTS =>
+            {
+                restarts += 1;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+async fn run_sync_attempt<S: PullRequestPageSource>(
+    store: &SqlStore,
+    scope: &PullRequestSyncScope,
+    source: &S,
+    clock: &dyn Clock,
+    full_refresh: bool,
+) -> Result<StoreSyncState> {
     let started_at = clock.unix_seconds()?;
     let initial_state = if full_refresh {
         store.begin_pull_request_full_refresh(scope.clone(), started_at).await?
@@ -440,6 +461,7 @@ async fn sync_pull_requests_with_mode<S: PullRequestPageSource>(
 
         let outcome = match store.ingest_pull_request_page(ingest_page).await {
             Ok(outcome) => outcome,
+            Err(err @ Error::PullRequestSyncRevisionFenced { .. }) => return Err(err),
             Err(err) => {
                 let failure = classify_error_to_sync_failure(&err);
                 let failed_at = clock_or_fail_refresh(

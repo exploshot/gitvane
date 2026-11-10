@@ -665,6 +665,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Store { .. } => Store,
     shared_errors::Error::StoreBusy { .. } => StoreBusy,
     shared_errors::Error::StoreWriteConflict { .. } => Conflict,
+    shared_errors::Error::PullRequestSyncRevisionFenced { .. } => Conflict,
     shared_errors::Error::StoreNetworkFilesystem { .. } => Store,
     shared_errors::Error::StoreReservedKeyspace { .. } => Store,
     shared_errors::Error::RecordNotFound { .. } => NotFound,

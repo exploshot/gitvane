@@ -7,10 +7,11 @@ use syn::visit::Visit;
 
 use gitvane_core::provider_adapter::sync_pull_requests_with_source;
 use gitvane_core::pull_request_sync::{
-    MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
-    PROVIDER_RESPONSE_FAILURE_CODE, PullRequestPageSource, UNCLASSIFIED_FAILURE_MESSAGE,
-    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
-    map_reviewer_state, partial_sync_in_progress, sync_pull_requests,
+    MAX_SYNC_PAGE_COUNT, MAX_SYNC_REVISION_RESTARTS, PARTIAL_SYNC_STALL_BOUND_SECONDS,
+    PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE, PullRequestPageSource,
+    UNCLASSIFIED_FAILURE_MESSAGE, classify_error_to_sync_failure, map_observation,
+    map_pull_request_state, map_reviewer_kind, map_reviewer_state, partial_sync_in_progress,
+    sync_pull_requests,
 };
 use gitvane_core::pull_request_teams::TeamMembershipSource;
 use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
@@ -583,26 +584,41 @@ impl PullRequestPageSource for StaleGenerationPageSource {
     }
 }
 
-// see NGG-226: races the revision fence, as StaleGenerationPageSource does.
-struct StaleRevisionPageSource {
+struct InterferingPageSource {
     scope: AccountScope,
     repo_id: RemoteRepositoryId,
     store: Arc<SqlStore>,
     sync_scope: PullRequestSyncScope,
+    interferences_remaining: AtomicUsize,
+    fetches: AtomicUsize,
 }
 
-impl StaleRevisionPageSource {
+impl InterferingPageSource {
     fn new(
         scope: AccountScope,
         repo_id: RemoteRepositoryId,
         store: Arc<SqlStore>,
         sync_scope: PullRequestSyncScope,
+        interferences: usize,
     ) -> Self {
-        Self { scope, repo_id, store, sync_scope }
+        Self {
+            scope,
+            repo_id,
+            store,
+            sync_scope,
+            interferences_remaining: AtomicUsize::new(interferences),
+            fetches: AtomicUsize::new(0),
+        }
+    }
+
+    fn takes_interference(&self) -> bool {
+        self.interferences_remaining
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| remaining.checked_sub(1))
+            .is_ok()
     }
 }
 
-impl PullRequestPageSource for StaleRevisionPageSource {
+impl PullRequestPageSource for InterferingPageSource {
     fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor> {
         match checkpoint {
             Some(cursor) => PullRequestSyncCursor::next(&self.scope, &self.repo_id, cursor),
@@ -614,21 +630,29 @@ impl PullRequestPageSource for StaleRevisionPageSource {
         &self,
         _cursor: PullRequestSyncCursor,
     ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage>> + Send + '_>> {
-        let store = Arc::clone(&self.store);
-        let sync_scope = self.sync_scope.clone();
+        let fetch = self.fetches.fetch_add(1, Ordering::SeqCst);
+        let interfere = fetch > 0 && self.takes_interference();
         Box::pin(async move {
-            let racing_item = map_observation(make_test_item(901, 9, "Racing PR"))?;
-            let racing_page = PullRequestPage {
-                scope: sync_scope,
-                generation: 1,
-                expected_revision: 0,
-                items: vec![racing_item],
-                next_cursor: Some("racing_cursor".to_owned()),
-                observed_at: BASE_TIMESTAMP + 50,
-            };
-            store.ingest_pull_request_page(racing_page).await?;
+            if fetch == 0 {
+                let next_cursor =
+                    PullRequestSyncCursor::next(&self.scope, &self.repo_id, "page_2_cursor")?;
+                return Ok(PullRequestSyncPage {
+                    items: vec![make_test_item(101, 1, "Page 1")],
+                    next: Some(next_cursor),
+                    rate_limit: RateLimit::default(),
+                });
+            }
+            if interfere {
+                let mut records = self
+                    .store
+                    .list_pull_requests(self.sync_scope.provider_repository_id.clone())
+                    .await?;
+                let mut record = records.remove(0);
+                record.title = format!("Interference {fetch}");
+                self.store.upsert_pull_request(record).await?;
+            }
             Ok(PullRequestSyncPage {
-                items: vec![make_test_item(101, 1, "Stale Revision Page")],
+                items: vec![make_test_item(102, 2, "Page 2")],
                 next: None,
                 rate_limit: RateLimit::default(),
             })
@@ -864,23 +888,48 @@ async fn a_stale_generation_page_is_refused() {
 }
 
 #[tokio::test]
-async fn a_stale_revision_page_is_refused() {
+async fn an_upsert_between_page_ingests_restarts_the_refresh_and_completes() {
     let (_dir, store, scope) = setup_test_store().await;
     let clock = TestClock::new(BASE_TIMESTAMP);
-    let provider_scope = test_account_scope();
     let repo_id = RemoteRepositoryId::from_number(42);
 
-    let source =
-        StaleRevisionPageSource::new(provider_scope, repo_id, Arc::clone(&store), scope.clone());
-    let sync_result = sync_pull_requests(&store, &scope, &source, &clock).await;
-    assert!(sync_result.is_err());
-    let err_msg = sync_result.unwrap_err().to_string();
-    assert!(err_msg.contains("revision fence mismatch"));
+    let source = InterferingPageSource::new(
+        test_account_scope(),
+        repo_id,
+        Arc::clone(&store),
+        scope.clone(),
+        MAX_SYNC_REVISION_RESTARTS,
+    );
+    let state = sync_pull_requests(&store, &scope, &source, &clock).await.unwrap();
 
+    assert_eq!(state.status, PullRequestSyncStatus::Complete);
+    assert_eq!(state.generation, i64::try_from(MAX_SYNC_REVISION_RESTARTS).unwrap() + 1);
+    let fetches = source.fetches.load(Ordering::SeqCst);
+    assert_eq!(fetches, MAX_SYNC_REVISION_RESTARTS + 2);
+    let stored = store.list_pull_requests(scope.provider_repository_id.clone()).await.unwrap();
+    assert_eq!(stored.len(), 2);
+}
+
+#[tokio::test]
+async fn repeated_interference_past_the_restart_bound_surfaces_the_typed_error() {
+    let (_dir, store, scope) = setup_test_store().await;
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let repo_id = RemoteRepositoryId::from_number(42);
+
+    let source = InterferingPageSource::new(
+        test_account_scope(),
+        repo_id,
+        Arc::clone(&store),
+        scope.clone(),
+        MAX_SYNC_REVISION_RESTARTS + 1,
+    );
+    let error = sync_pull_requests(&store, &scope, &source, &clock).await.unwrap_err();
+
+    assert!(matches!(error, Error::PullRequestSyncRevisionFenced { .. }), "{error}");
+    assert!(error.to_string().contains("revision fence mismatch"));
+    assert_eq!(source.fetches.load(Ordering::SeqCst), MAX_SYNC_REVISION_RESTARTS + 2);
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Partial);
-    assert_eq!(state.generation, 1);
-    assert_eq!(state.revision, 1);
 }
 
 #[tokio::test]

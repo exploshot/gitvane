@@ -36,7 +36,6 @@ const REPOSITORY_NOT_FOUND: &str = "provider repository not found";
 const REPOSITORY_OWNERSHIP_MISMATCH: &str = "provider repository not owned by account";
 const SYNC_NOT_BEGUN: &str = "pull request sync refresh was not begun";
 const GENERATION_MISMATCH: &str = "generation fence mismatch";
-const REVISION_MISMATCH: &str = "revision fence mismatch";
 const INVALID_STATUS_FOR_OPERATION: &str = "sync state status does not permit this operation";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,11 +221,9 @@ fn fenced_state(
         });
     }
     if current.record.revision != expected_revision {
-        return Err(Error::Validation {
-            reason: format!(
-                "{REVISION_MISMATCH}: current {}, expected {expected_revision}",
-                current.record.revision
-            ),
+        return Err(Error::PullRequestSyncRevisionFenced {
+            current: current.record.revision,
+            expected: expected_revision,
         });
     }
     if current.record.status != PullRequestSyncStatus::Partial {

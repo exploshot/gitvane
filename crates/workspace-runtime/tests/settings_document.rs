@@ -177,7 +177,11 @@ fn repository_reset_clears_the_override_in_the_store() {
         os_sandbox_agents_enabled: Some(true),
         ..RepositorySettings::default()
     };
-    repository_settings::write(&store, &common, seeded).expect("seed");
+    repository_settings::update(&store, &common, |current| {
+        *current = seeded;
+        Ok(())
+    })
+    .expect("seed");
     save_edit(
         &store,
         Some(&common),

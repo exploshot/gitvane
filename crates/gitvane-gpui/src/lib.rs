@@ -16,3 +16,4 @@ pub mod shortcuts;
 pub mod theme;
 pub mod views;
 pub mod window_session;
+pub mod worker_reports;

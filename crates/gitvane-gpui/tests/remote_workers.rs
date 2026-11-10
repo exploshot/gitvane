@@ -3,7 +3,7 @@ use gitvane_core::remote_workers::{
     RemoteWorkerOutputUpdate, RemoteWorkerProfile, RemoteWorkerStream,
 };
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{MAX_EARLY_LEASES, MAX_LOG_RECORDS, MAX_RUNS};
+use gitvane_gpui::model::{MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS};
 use gitvane_gpui::model::{
     RemoteWorkersModel, SessionKey, WorkerRefusal, bundle_line, outcome_label,
 };
@@ -75,7 +75,7 @@ fn profiles_load_only_for_the_session_that_asked() {
     assert_eq!(model.finish_profiles(ENDPOINT, &stale, Ok(vec![profile(PROFILE)])), None);
     assert!(model.profiles_loading(ENDPOINT));
     model.finish_profiles(ENDPOINT, &session(), Ok(vec![profile(PROFILE)]));
-    assert_eq!(model.profiles(ENDPOINT).len(), 1);
+    assert_eq!(model.profiles(ENDPOINT).map(<[_]>::len), Some(1));
     assert!(model.profiles_loaded(ENDPOINT));
 }
 
@@ -86,7 +86,7 @@ fn duplicate_profiles_are_rejected_as_invalid() {
     let error =
         model.finish_profiles(ENDPOINT, &session(), Ok(vec![profile(PROFILE), profile(PROFILE)]));
     assert_eq!(error, Some(copy::WORKER_INVALID));
-    assert!(model.profiles(ENDPOINT).is_empty());
+    assert!(model.profiles(ENDPOINT).is_some_and(<[_]>::is_empty));
 }
 
 #[test]
@@ -220,7 +220,7 @@ fn retire_drops_every_endpoint_and_reports_the_interruption() {
     model.retire();
     assert!(!model.ready());
     assert_eq!(model.connection_error(), Some(copy::WORKER_INTERRUPTED));
-    assert!(model.profiles(ENDPOINT).is_empty());
+    assert!(model.profiles(ENDPOINT).is_none());
     assert!(!model.pending(ENDPOINT));
 }
 
@@ -264,4 +264,67 @@ fn unavailable_bundle_overrides_the_recorded_status() {
     );
     model.begin_launch(ENDPOINT, &session(), PROFILE, "x").expect("launch clears it");
     assert!(!model.bundle_unavailable(ENDPOINT));
+}
+
+#[test]
+fn first_profile_is_selected_and_cycling_wraps() {
+    let mut model = RemoteWorkersModel::default();
+    model.begin_profiles(ENDPOINT, session()).expect("capacity");
+    assert!(model.selected_profile(ENDPOINT).is_none());
+    model.finish_profiles(
+        ENDPOINT,
+        &session(),
+        Ok(vec![profile("first"), profile("second"), profile("third")]),
+    );
+    let loaded = model.profiles(ENDPOINT).map(<[_]>::len).expect("profiles");
+    let mut seen = vec![model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone())];
+    for _ in 0..loaded {
+        model.cycle_profile(ENDPOINT);
+        seen.push(model.selected_profile(ENDPOINT).map(|p| p.profile_id.clone()));
+    }
+    let expected: Vec<Option<String>> =
+        ["first", "second", "third", "first"].iter().map(|id| Some((*id).to_owned())).collect();
+    assert_eq!(seen.len(), loaded + 1);
+    assert_eq!(seen, expected);
+}
+
+#[test]
+fn empty_or_failed_profile_lists_select_nothing() {
+    let mut model = RemoteWorkersModel::default();
+    model.begin_profiles(ENDPOINT, session()).expect("capacity");
+    model.finish_profiles(ENDPOINT, &session(), Ok(Vec::new()));
+    model.cycle_profile(ENDPOINT);
+    assert!(model.selected_profile(ENDPOINT).is_none());
+    model.begin_profiles(ENDPOINT, session()).expect("capacity");
+    model.finish_profiles(ENDPOINT, &session(), Err("refused".to_owned()));
+    assert!(model.selected_profile(ENDPOINT).is_none());
+}
+
+#[test]
+fn byte_budget_evicts_oldest_records_below_the_record_cap() {
+    let mut model = launching();
+    model.complete_launch(ENDPOINT, &session(), PROFILE, launch(LEASE)).expect("complete");
+    let text = "x".repeat(MAX_LOG_BYTES / 2 + 1);
+    let sent = 3;
+    assert!(sent < MAX_LOG_RECORDS);
+    for sequence in 1..=sent {
+        assert!(model.receive(&frame(LEASE, sequence as u64, chunk(&text)), &session()));
+    }
+    let run = model.run(ENDPOINT).expect("run");
+    assert!(run.logs.len() < sent);
+    assert_eq!(run.logs.front().map(|log| log.sequence), Some(sent as u64));
+    assert_eq!(run.bytes, text.len());
+    assert!(run.bytes <= MAX_LOG_BYTES);
+    assert!(run.truncated);
+}
+
+#[test]
+fn consent_requirement_is_per_endpoint_and_cleared_by_a_new_launch() {
+    let mut model = ready_model();
+    model.require_consent("unknown", true);
+    assert!(!model.consent_required("unknown"));
+    model.require_consent(ENDPOINT, true);
+    assert!(model.consent_required(ENDPOINT));
+    model.begin_launch(ENDPOINT, &session(), PROFILE, "run it").expect("launch");
+    assert!(!model.consent_required(ENDPOINT));
 }

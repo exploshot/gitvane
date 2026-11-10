@@ -10,8 +10,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_LAUNCH_ID, WORKER_LOGS_SELECTOR,
-    WORKER_PANEL_SELECTOR, WORKER_PROFILE_ID, WORKER_UNAVAILABLE_SELECTOR,
+    WORKER_EMPTY_SELECTOR, WORKER_INPUT_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_ID,
+    WORKER_LAUNCH_SELECTOR, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR, WORKER_PROFILE_ID,
+    WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
 use crate::molecules::{empty_state, muted_row, option_row};
@@ -82,8 +83,6 @@ fn run_view(run: &WorkerRun, blocked: bool) -> Div {
         .children(
             (run.outcome.is_some() && blocked).then(|| muted_text(copy::WORKER_AWAITING_RELEASE)),
         )
-        .children(run.truncated.then(|| muted_text(copy::WORKER_TRUNCATED)))
-        .children(run.error.map(muted_text))
         .child(log_view(run))
 }
 
@@ -104,36 +103,39 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
             .children(selected_label.map(|label| {
                 option_row(
                     copy::WORKER_PROFILE,
-                    text_action(
+                    div().debug_selector(|| WORKER_PROFILE_SELECTOR.to_owned()).child(text_action(
                         WORKER_PROFILE_ID,
                         label,
                         editable,
                         action_click(on_action, WorkerAction::CycleProfile),
-                    ),
+                    )),
                 )
             }))
             .child(muted_text(copy::WORKER_TASK))
             .child(
-                text_input(
-                    WORKER_INPUT_ID,
-                    panel.input,
-                    copy::WORKER_TASK_PLACEHOLDER,
-                    panel.input_focused,
-                    INPUT_MIN_HEIGHT_PX,
-                )
-                .cursor_text()
-                .on_click({
-                    let on_action = Rc::clone(on_action);
-                    move |_, _, cx| on_action(WorkerAction::FocusInput, cx)
-                }),
+                div().debug_selector(|| WORKER_INPUT_SELECTOR.to_owned()).child(
+                    text_input(
+                        WORKER_INPUT_ID,
+                        panel.input,
+                        copy::WORKER_TASK_PLACEHOLDER,
+                        panel.input_focused && editable,
+                        INPUT_MIN_HEIGHT_PX,
+                    )
+                    .when(editable, |input| {
+                        let on_action = Rc::clone(on_action);
+                        input
+                            .cursor_text()
+                            .on_click(move |_, _, cx| on_action(WorkerAction::FocusInput, cx))
+                    }),
+                ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))
-            .child(action_button(
+            .child(div().debug_selector(|| WORKER_LAUNCH_SELECTOR.to_owned()).child(action_button(
                 WORKER_LAUNCH_ID,
                 copy::WORKER_LAUNCH,
-                panel.launchable,
+                panel.launchable && editable,
                 action_click(on_action, WorkerAction::Launch),
-            ))
+            )))
     });
     div()
         .debug_selector(|| WORKER_PANEL_SELECTOR.to_owned())
@@ -149,7 +151,6 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                 .debug_selector(|| WORKER_UNAVAILABLE_SELECTOR.to_owned())
                 .child(muted_text(bundle_line(panel.bundle)))
         }))
-        .children(panel.loading.then(|| muted_row(copy::WORKER_LOADING)))
         .children(empty.then(|| empty_state(copy::WORKER_EMPTY, None, WORKER_EMPTY_SELECTOR)))
         .children(form)
         .children(panel.run.map(|run| run_view(run, panel.blocked)))

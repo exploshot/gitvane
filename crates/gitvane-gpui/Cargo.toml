@@ -85,6 +85,10 @@ name = "repository_commands"
 path = "tests/repository_commands.rs"
 
 [[test]]
+name = "remote_worker_panel"
+path = "tests/remote_worker_panel.rs"
+
+[[test]]
 name = "remote_workers"
 path = "tests/remote_workers.rs"
 

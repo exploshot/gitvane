@@ -128,6 +128,7 @@ impl WorkerRun {
 struct ProfileState {
     session: SessionKey,
     profiles: Vec<RemoteWorkerProfile>,
+    selected: Option<usize>,
     loading: bool,
     error: Option<String>,
 }
@@ -208,8 +209,22 @@ impl RemoteWorkersModel {
         self.endpoints.remove(endpoint);
     }
 
-    pub fn profiles(&self, endpoint: &str) -> &[RemoteWorkerProfile] {
-        self.profile_state(endpoint).map_or(&[], |state| state.profiles.as_slice())
+    pub fn profiles(&self, endpoint: &str) -> Option<&[RemoteWorkerProfile]> {
+        self.profile_state(endpoint).map(|state| state.profiles.as_slice())
+    }
+
+    pub fn selected_profile(&self, endpoint: &str) -> Option<&RemoteWorkerProfile> {
+        let state = self.profile_state(endpoint)?;
+        state.selected.and_then(|index| state.profiles.get(index))
+    }
+
+    pub fn cycle_profile(&mut self, endpoint: &str) {
+        let Some(state) = self.endpoints.get_mut(endpoint).and_then(|s| s.profiles.as_mut()) else {
+            return;
+        };
+        if let Some(index) = state.selected {
+            state.selected = Some((index + 1) % state.profiles.len());
+        }
     }
 
     pub fn profiles_loaded(&self, endpoint: &str) -> bool {
@@ -292,8 +307,13 @@ impl RemoteWorkersModel {
             self.connection_error = Some(copy::WORKER_CAPACITY);
             return Err(WorkerRefusal::Capacity);
         }
-        self.endpoints.entry(endpoint.to_owned()).or_default().profiles =
-            Some(ProfileState { session, profiles: Vec::new(), loading: true, error: None });
+        self.endpoints.entry(endpoint.to_owned()).or_default().profiles = Some(ProfileState {
+            session,
+            profiles: Vec::new(),
+            selected: None,
+            loading: true,
+            error: None,
+        });
         Ok(())
     }
 
@@ -309,7 +329,10 @@ impl RemoteWorkersModel {
         }
         state.loading = false;
         match result {
-            Ok(profiles) if valid_profiles(&profiles) => state.profiles = profiles,
+            Ok(profiles) if valid_profiles(&profiles) => {
+                state.selected = (!profiles.is_empty()).then_some(0);
+                state.profiles = profiles;
+            }
             Ok(_) => state.error = Some(copy::WORKER_INVALID.to_owned()),
             Err(message) => state.error = Some(message),
         }
@@ -341,10 +364,6 @@ impl RemoteWorkersModel {
         }
         if input.trim().is_empty() || input.len() > MAX_WORKER_TASK_INPUT_BYTES {
             return Err(WorkerRefusal::InputInvalid);
-        }
-        let runs = self.endpoints.values().filter(|state| state.run.is_some()).count();
-        if runs >= MAX_RUNS && state.is_some_and(|state| state.run.is_none()) {
-            return Err(WorkerRefusal::Capacity);
         }
         let generation = self.generation;
         let state = self.endpoints.entry(endpoint.to_owned()).or_default();
@@ -381,10 +400,11 @@ impl RemoteWorkersModel {
             return Err(copy::WORKER_INVALID);
         }
         let mut early = pending.early;
-        state.run = Some(match early.remove(&launch.lease_id) {
-            Some(run) => run,
-            None => WorkerRun::start(launch.origin, launch.lease_id),
-        });
+        if let Some(run) = early.remove(&launch.lease_id) {
+            state.run = Some(run);
+        } else {
+            state.run = Some(WorkerRun::start(launch.origin, launch.lease_id));
+        }
         Ok(())
     }
 

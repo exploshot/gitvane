@@ -551,3 +551,6 @@ pub const WORKER_PROFILE_ID: &str = "remote-worker-profile";
 pub const WORKER_INPUT_ID: &str = "remote-worker-input";
 pub const WORKER_LAUNCH_ID: &str = "remote-worker-launch";
 pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
+pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
+pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
+pub const WORKER_LAUNCH_SELECTOR: &str = "remote-worker-launch-control";

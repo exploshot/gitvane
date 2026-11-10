@@ -2,7 +2,8 @@ use gpui::prelude::*;
 use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{muted_text, pressable};
-use crate::model::FileEntry;
+use crate::copy;
+use crate::model::{FileEntry, FileStats};
 use crate::molecules::stat_bar;
 use crate::theme;
 
@@ -22,7 +23,11 @@ pub fn changed_file_row(
             .text_sm()
             .when(selected, |row| row.bg(rgb(theme::palette().surface_raised)))
             .child(div().flex_1().min_w_0().truncate().child(file.title.clone()))
-            .children(file.counts.map(stat_bar))
+            .children(match file.stats {
+                FileStats::Pending => None,
+                FileStats::Ready(counts) => Some(stat_bar(counts)),
+                FileStats::Unavailable => Some(muted_text(copy::STATS_UNAVAILABLE)),
+            })
             .child(muted_text(SharedString::from(file.status))),
         id,
         true,

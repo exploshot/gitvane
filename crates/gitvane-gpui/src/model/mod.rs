@@ -35,8 +35,8 @@ pub use conflicts::{
     ConflictFile, ConflictScope, ConflictSide, ConflictsModel, PaneLine, PaneText,
 };
 pub use detail::{
-    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,
-    Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
+    StatCells, StatsTruncation, Unavailable,
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,

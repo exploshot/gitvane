@@ -664,18 +664,24 @@ impl SettingsView {
         cx.notify();
     }
 
-    pub fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
+    fn change_model(&mut self, change: impl FnOnce(&mut SettingsModel), cx: &mut Context<Self>) {
+        let before = self.model.page().selected;
+        change(&mut self.model);
+        if self.model.page().selected != before || self.agent_status.is_none() {
+            self.load_agent_status(cx);
+        }
+    }
+
+    fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.select(category);
+        self.change_model(|model| model.select(category), cx);
         self.managed = None;
-        self.load_agent_status(cx);
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.set_scope(scope);
-        self.load_agent_status(cx);
+        self.change_model(|model| model.set_scope(scope), cx);
         cx.notify();
     }
 
@@ -686,8 +692,7 @@ impl SettingsView {
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
-                self.model.set_query(query);
-                self.load_agent_status(cx);
+                self.change_model(|model| model.set_query(query), cx);
                 cx.notify();
             }
             return;
@@ -797,6 +802,15 @@ impl SettingsView {
         body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
     }
 
+    fn agent_status_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.page().selected != Some(SettingCategory::Agents) {
+            return None;
+        }
+        self.agent_status
+            .as_ref()
+            .map(|status| Self::managed_list(&agent_status_rows(status), &[], cx))
+    }
+
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
             return settings_page(self.managed_body(state, cx));
@@ -816,28 +830,21 @@ impl SettingsView {
             ),
             _ => {
                 let handlers = Self::handlers(cx);
-                div()
-                    .flex()
-                    .flex_col()
-                    .children(rows.iter().map(|row| {
-                        let buffer = self
-                            .editing
-                            .as_ref()
-                            .filter(|(key, _)| *key == row.descriptor.key)
-                            .map(|(_, buffer)| buffer.as_str());
-                        let state = SettingRowState {
-                            editing: buffer,
-                            recording: self.recording,
-                            shortcuts: &self.shortcuts,
-                            agent_status: self.agent_status.as_ref(),
-                        };
-                        setting_row(row, scope, state, &handlers)
-                    }))
-                    .children(
-                        self.agent_status
-                            .as_ref()
-                            .map(|status| Self::managed_list(&agent_status_rows(status), &[], cx)),
-                    )
+                let list = div().flex().flex_col().children(rows.iter().map(|row| {
+                    let buffer = self
+                        .editing
+                        .as_ref()
+                        .filter(|(key, _)| *key == row.descriptor.key)
+                        .map(|(_, buffer)| buffer.as_str());
+                    let state = SettingRowState {
+                        editing: buffer,
+                        recording: self.recording,
+                        shortcuts: &self.shortcuts,
+                        agent_status: self.agent_status.as_ref(),
+                    };
+                    setting_row(row, scope, state, &handlers)
+                }));
+                list.children(self.agent_status_group(cx))
             }
         };
         settings_page(body)

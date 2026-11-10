@@ -64,6 +64,23 @@ pub const ENGINE_PUSHED: &str = "Pushed";
 pub const ENGINE_LOCAL_OID: &str = "Local commit";
 pub const ENGINE_ADVERTISED_OID: &str = "Advertised remote commit";
 pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
+pub const JOB_LOADING_AGENT_STATUS: &str = "Checking agent CLIs";
+pub const AGENT_STATUS_LOAD_GROUP: &str = "settings-agent-status-load";
+pub const AGENT_STATUS_LOAD_FAILED: &str = "The agent status could not be loaded";
+pub const AGENT_CLI_INSTALLED: &str = "installed";
+pub const AGENT_CLI_MISSING: &str = "missing";
+pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
+pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
+pub const AGENT_BACKEND_ID: &str = "agents-backend";
+pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
+pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
+pub const AGENT_BACKEND_OS_SANDBOX: &str = "Host sandbox";
+pub const AGENT_BACKEND_DIRECT_PROCESS: &str = "Host process";
+pub const AGENT_BACKEND_NONE: &str = "None available";
+pub const AGENT_MCP_ID: &str = "agents-mcp";
+pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
+pub const AGENT_MCP_AVAILABLE: &str = "Available";
+pub const AGENT_MCP_UNAVAILABLE: &str = "Unavailable";
 
 pub fn arrow(from: &str, to: &str) -> String {
     format!("{from} -> {to}")
@@ -137,23 +154,6 @@ pub fn guest_layer_detail(
         .collect::<Vec<_>>()
         .join(GUEST_LAYER_DETAIL_SEPARATOR)
 }
-pub const JOB_LOADING_AGENT_STATUS: &str = "Checking agent CLIs";
-pub const AGENT_STATUS_LOAD_GROUP: &str = "settings-agent-status-load";
-pub const AGENT_STATUS_LOAD_FAILED: &str = "The agent status could not be loaded";
-pub const AGENT_CLI_INSTALLED: &str = "installed";
-pub const AGENT_CLI_MISSING: &str = "missing";
-pub const AGENT_CLI_GUEST_INSTALLED: &str = "installed in guest";
-pub const AGENT_CLI_GUEST_MISSING: &str = "missing in guest";
-pub const AGENT_BACKEND_ID: &str = "agents-backend";
-pub const AGENT_BACKEND_TITLE: &str = "Isolation in use";
-pub const AGENT_BACKEND_MICRO_VM: &str = "Guest microVM";
-pub const AGENT_BACKEND_OS_SANDBOX: &str = "Host sandbox";
-pub const AGENT_BACKEND_DIRECT_PROCESS: &str = "Host process";
-pub const AGENT_BACKEND_NONE: &str = "None available";
-pub const AGENT_MCP_ID: &str = "agents-mcp";
-pub const AGENT_MCP_TITLE: &str = "MCP endpoint";
-pub const AGENT_MCP_AVAILABLE: &str = "Available";
-pub const AGENT_MCP_UNAVAILABLE: &str = "Unavailable";
 
 pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {
     match status {

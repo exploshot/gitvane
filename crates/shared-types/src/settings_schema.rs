@@ -226,7 +226,13 @@ pub const OS_SANDBOX_AGENTS_KEY: &str = "osSandboxAgentsEnabled";
 pub const PULL_REQUESTS_AUTOMATIC_SYNC_KEY: &str = "pullRequests.automaticSync";
 pub const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 pub const FETCH_TAGS_KEY: &str = "git.fetch.tags";
-const CLI_OPTIONS: &[&str] = &["codex", "claudeCode"];
+pub const CODEX_CLI_OPTION: &str = "codex";
+pub const CLAUDE_CODE_CLI_OPTION: &str = "claudeCode";
+pub const REVIEWER_CLI_KEY: &str = "agents.reviewerCli";
+pub const FEATURE_CLI_KEY: &str = "agents.featureCli";
+pub const CONFLICT_CLI_KEY: &str = "agents.conflictCli";
+pub const AGENT_CLI_KEYS: [&str; 3] = [REVIEWER_CLI_KEY, FEATURE_CLI_KEY, CONFLICT_CLI_KEY];
+const CLI_OPTIONS: &[&str] = &[CODEX_CLI_OPTION, CLAUDE_CODE_CLI_OPTION];
 
 #[rustfmt::skip]
 pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
@@ -251,9 +257,9 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Bindings),
-    SettingDescriptor::global("agents.reviewerCli", Agents, "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
-    SettingDescriptor::global("agents.featureCli", Agents, "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
-    SettingDescriptor::global("agents.conflictCli", Agents, "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global(REVIEWER_CLI_KEY, Agents, "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global(FEATURE_CLI_KEY, Agents, "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
+    SettingDescriptor::global(CONFLICT_CLI_KEY, Agents, "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.codexModel", Agents, "Codex model", "Model used by the Codex CLI.", Text),
     SettingDescriptor::global("agents.claudeCodeModel", Agents, "Claude Code model", "Model used by the Claude Code CLI.", Text),
     SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))),

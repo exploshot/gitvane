@@ -7,6 +7,7 @@ use shared_errors::{Error, Result};
 use shared_types::AgentSettingsStatus;
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::ProviderTokenKind;
+use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
 use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{SigningFormat, SigningSettings};
 use workspace_runtime::guest_layers::GuestLayerStatus;
@@ -15,9 +16,6 @@ use crate::copy;
 use crate::model::{CommandKind, CommandReport};
 
 const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
-const AGENT_CLI_KEYS: [&str; 3] = ["agents.reviewerCli", "agents.featureCli", "agents.conflictCli"];
-const CODEX_OPTION: &str = "codex";
-const CLAUDE_CODE_OPTION: &str = "claudeCode";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
@@ -415,8 +413,8 @@ pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -
         return CliGate { enabled: true, status: None };
     }
     let installed = status.and_then(|status| match option {
-        CODEX_OPTION => status.codex_installed,
-        CLAUDE_CODE_OPTION => status.claude_code_installed,
+        CODEX_CLI_OPTION => status.codex_installed,
+        CLAUDE_CODE_CLI_OPTION => status.claude_code_installed,
         _ => None,
     });
     let guest =
@@ -428,7 +426,7 @@ pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -
         (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
         (None, _) => None,
     };
-    CliGate { enabled: installed == Some(true), status: label }
+    CliGate { enabled: installed != Some(false), status: label }
 }
 
 pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {

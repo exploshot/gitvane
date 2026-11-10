@@ -23,6 +23,16 @@ use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub type AgentStatusLoader =
+    Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
+
+fn core_agent_status(
+    store: Arc<SqlStore>,
+    data_dir: PathBuf,
+) -> RuntimeFuture<AgentSettingsStatus> {
+    Box::pin(async move { model_providers::agent_settings_status(&store, &data_dir).await })
+}
+
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -86,6 +96,7 @@ pub struct ManagedBackend {
     provider: Arc<ProviderService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
+    agent_status_loader: AgentStatusLoader,
 }
 
 impl ManagedBackend {
@@ -95,7 +106,14 @@ impl ManagedBackend {
         provider: Arc<ProviderService>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { handle, store, provider, data_dir, engine: None }
+        Self {
+            handle,
+            store,
+            provider,
+            data_dir,
+            engine: None,
+            agent_status_loader: Arc::new(core_agent_status),
+        }
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
@@ -103,9 +121,16 @@ impl ManagedBackend {
         self
     }
 
+    pub fn with_agent_status_loader(mut self, loader: AgentStatusLoader) -> Self {
+        self.agent_status_loader = loader;
+        self
+    }
+
     pub fn agent_status(&self) -> RuntimeFuture<AgentSettingsStatus> {
-        let data_dir = self.data_dir.clone();
-        run_on(&self.handle, async move { model_providers::agent_settings_status(&data_dir).await })
+        run_on(
+            &self.handle,
+            (self.agent_status_loader)(Arc::clone(&self.store), self.data_dir.clone()),
+        )
     }
 
     pub fn load(

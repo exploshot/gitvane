@@ -1,18 +1,36 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{App, Context, Div, IntoElement, Render, SharedString, Stateful, Window, div};
 
-use crate::atoms::{ClickHandler, muted_text, text_action};
+use crate::atoms::{ClickHandler, muted_text, text_action, text_input};
 use crate::copy;
-use crate::element_ids::{rebase_down_id, rebase_step_id, rebase_up_id};
-use crate::model::RebaseRow;
+use crate::element_ids::{
+    rebase_down_id, rebase_message_id, rebase_row_id, rebase_step_id, rebase_up_id,
+};
+use crate::model::{RebaseDrag, RebaseRow};
 use crate::theme;
 
-pub fn rebase_step_row(
-    row: &RebaseRow,
-    on_cycle: ClickHandler,
-    on_up: ClickHandler,
-    on_down: ClickHandler,
-) -> Div {
+pub type DropHandler = Box<dyn Fn(&RebaseDrag, &mut Window, &mut App)>;
+
+pub struct RebaseStepHandlers {
+    pub on_cycle: ClickHandler,
+    pub on_up: ClickHandler,
+    pub on_down: ClickHandler,
+    pub on_edit: ClickHandler,
+    pub on_drop: DropHandler,
+}
+
+struct RebaseDragPreview {
+    label: SharedString,
+}
+
+impl Render for RebaseDragPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        muted_text(self.label.clone())
+    }
+}
+
+pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Stateful<Div> {
+    let RebaseStepHandlers { on_cycle, on_up, on_down, on_edit, on_drop } = handlers;
     let note = if row.dropped {
         Some(copy::REBASE_DROPPED_NOTE)
     } else if row.folds {
@@ -20,29 +38,52 @@ pub fn rebase_step_row(
     } else {
         None
     };
+    let label = SharedString::from(row.short.clone());
+    let preview = label.clone();
     div()
+        .id(rebase_row_id(row.index))
         .flex()
-        .items_center()
-        .gap_3()
-        .h(gpui::px(theme::REF_ROW_HEIGHT_PX))
-        .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).child(text_action(
-            rebase_step_id(row.index),
-            row.label,
-            true,
-            move |event, window, cx| on_cycle(event, window, cx),
-        )))
-        .child(muted_text(SharedString::from(row.short.clone())))
-        .children(note.map(muted_text))
-        .child(text_action(
-            rebase_up_id(row.index),
-            copy::REBASE_MOVE_UP,
-            row.can_up,
-            move |event, window, cx| on_up(event, window, cx),
-        ))
-        .child(text_action(
-            rebase_down_id(row.index),
-            copy::REBASE_MOVE_DOWN,
-            row.can_down,
-            move |event, window, cx| on_down(event, window, cx),
-        ))
+        .flex_col()
+        .on_drag(RebaseDrag { index: row.index }, move |_, _, _, cx| {
+            cx.new(|_| RebaseDragPreview { label: preview.clone() })
+        })
+        .on_drop::<RebaseDrag>(on_drop)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .h(gpui::px(theme::REF_ROW_HEIGHT_PX))
+                .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).child(text_action(
+                    rebase_step_id(row.index),
+                    row.label,
+                    true,
+                    move |event, window, cx| on_cycle(event, window, cx),
+                )))
+                .child(muted_text(label))
+                .children(note.map(muted_text))
+                .child(text_action(
+                    rebase_up_id(row.index),
+                    copy::REBASE_MOVE_UP,
+                    row.can_up,
+                    move |event, window, cx| on_up(event, window, cx),
+                ))
+                .child(text_action(
+                    rebase_down_id(row.index),
+                    copy::REBASE_MOVE_DOWN,
+                    row.can_down,
+                    move |event, window, cx| on_down(event, window, cx),
+                )),
+        )
+        .children(row.message.as_deref().map(|message| {
+            text_input(
+                rebase_message_id(row.index),
+                message,
+                copy::REBASE_MESSAGE_PLACEHOLDER,
+                row.editing,
+                theme::REBASE_MESSAGE_MIN_HEIGHT_PX,
+            )
+            .cursor_text()
+            .on_click(move |event, window, cx| on_edit(event, window, cx))
+        }))
 }

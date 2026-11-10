@@ -24,6 +24,7 @@ pub enum OperationRefusal {
     Unresolved,
     EmptyRebase,
     FirstStepFolds,
+    BlankRewordMessage,
     ActionUnsupported,
 }
 
@@ -42,6 +43,7 @@ impl OperationRefusal {
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
+            Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
         }
     }
@@ -68,6 +70,8 @@ pub enum OperationAction {
     SubmitConflicts,
     CloseConflicts,
     CycleStep(usize),
+    EditStep(usize),
+    DropStep(usize, usize),
     MoveStep(usize, StepMove),
     ExecuteRebase,
     CancelRebase,

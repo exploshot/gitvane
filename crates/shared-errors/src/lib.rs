@@ -875,6 +875,12 @@ pub enum Error {
     #[error("tag '{tag_name}' already exists")]
     TagExists { tag_name: String },
 
+    #[error("reference '{ref_name}' is protected; pass the explicit flag to write it")]
+    RefWriteProtected { ref_name: String },
+
+    #[error("reference '{ref_name}' is not at the expected value {expected}")]
+    RefOldValueMismatch { ref_name: String, expected: String, actual: Option<String> },
+
     #[error("tag '{tag_name}' target {target_oid} is invalid: {detail}")]
     TagTargetInvalid { tag_name: String, target_oid: String, detail: String },
 

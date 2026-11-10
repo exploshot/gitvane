@@ -2459,6 +2459,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("branch_fast_forward_refused", IpcErrorCode::BranchFastForwardRefused),
         ("branch_mutation_refused", IpcErrorCode::BranchMutationRefused),
         ("tag_exists", IpcErrorCode::TagExists),
+        ("ref_write_protected", IpcErrorCode::RefWriteProtected),
+        ("ref_old_value_mismatch", IpcErrorCode::RefOldValueMismatch),
         ("tag_target_invalid", IpcErrorCode::TagTargetInvalid),
         ("patch_rejected", IpcErrorCode::PatchRejected),
         ("patch_path_refused", IpcErrorCode::PatchPathRefused),

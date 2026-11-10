@@ -134,6 +134,8 @@ mod provider_review;
 mod rebase;
 #[path = "../reflog_differential.rs"]
 mod reflog_differential;
+#[path = "../refs.rs"]
+mod refs;
 #[path = "../release_lease.rs"]
 mod release_lease;
 #[path = "../remote.rs"]

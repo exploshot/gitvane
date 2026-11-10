@@ -298,13 +298,16 @@ fn guest_layer_rows_offer_fetch_update_remove_and_the_cache_actions() {
     assert_eq!(labels(&rows[1]), vec![copy::GUEST_LAYER_UPDATE, copy::ACTION_REMOVE]);
     assert_eq!(labels(&rows[2]), vec![copy::GUEST_LAYER_UPDATE, copy::ACTION_REMOVE]);
     assert_eq!(labels(&rows[3]), vec![copy::GUEST_LAYER_FETCH]);
+    assert_eq!(labels(&rows[4]), vec![copy::GUEST_LAYER_FETCH]);
     let all = rows.last().expect("all row");
     assert_eq!(all.id, copy::GUEST_LAYER_ALL_ID);
     assert_eq!(
         labels(all),
         vec![copy::GUEST_LAYER_REFRESH, copy::GUEST_LAYER_PRUNE, copy::GUEST_LAYER_REMOVE_ALL]
     );
-    assert!(exposed_text(&rows[1]).contains(&copy::guest_layer_bytes(SHIPPED_BYTES)));
+    assert!(
+        exposed_text(&rows[1]).contains(&copy::guest_layer_bytes(SHIPPED_BYTES).to_lowercase())
+    );
 }
 
 #[test]

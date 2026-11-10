@@ -310,10 +310,6 @@ pub fn about_rows(
     .collect()
 }
 
-fn known(value: Option<String>) -> String {
-    value.map_or_else(|| copy::GUEST_LAYER_UNKNOWN.to_owned(), |text| text)
-}
-
 fn guest_layer_state(layer: &GuestLayerStatus) -> &'static str {
     match (layer.corrupt, layer.fetching, layer.installed) {
         (true, _, _) => copy::GUEST_LAYER_DIGEST_MISMATCH,
@@ -336,9 +332,9 @@ fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
     }
     let detail = copy::guest_layer_detail(
         guest_layer_state(layer),
-        &known(layer.version.clone()),
-        &known(layer.shipped_bytes.map(copy::guest_layer_bytes)),
-        &known(layer.installed_bytes.map(copy::guest_layer_bytes)),
+        layer.version.as_deref(),
+        layer.shipped_bytes,
+        layer.installed_bytes,
         &layer.pinned_digest,
     );
     row(&layer.name, label, detail, actions)

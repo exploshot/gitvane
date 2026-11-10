@@ -14,16 +14,18 @@ use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictScope, ConflictsModel, IntegrationDialog, OperationAction, OperationContext,
-    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft,
-    classify_results, finish_plan, mutation_unavailable_reason, session_from_outcome, session_rows,
-    submit_plan,
+    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft, UndoOffer,
+    classify_results, finish_plan, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    session_from_outcome, session_rows, submit_plan, undo_offer,
 };
 use crate::organisms::{
-    conflicts_panel, integration_dialog, operations_toolbar, rebase_panel, recovered_sessions,
+    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
+    rebase_panel, recovered_sessions,
 };
 
 impl RepositoryView {
-    pub(super) fn load_sessions(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_recoverable(&mut self, cx: &mut Context<Self>) {
+        self.load_recoveries(cx);
         let loading = self.runtime.integration_sessions(self.path.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -37,6 +39,27 @@ impl RepositoryView {
                     }
                     Err(error) => {
                         view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn load_recoveries(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.rebase_recoveries(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_RECOVERIES, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(recoveries) => {
+                        view.operations.recoveries = recoveries;
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::RECOVERIES_LOAD_FAILED, &error, cx)
                     }
                 });
             }
@@ -58,6 +81,20 @@ impl RepositoryView {
                 if let Some(session) = self.operations.sessions.get(index).cloned() {
                     self.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                 }
+            }
+            OperationAction::RecoverContinue(index) => {
+                let plan =
+                    recovery_plan(&self.operations.recoveries, index, OperationAction::Continue);
+                self.run_plan(Some(plan), cx);
+            }
+            OperationAction::RecoverAbort(index) => {
+                let plan =
+                    recovery_plan(&self.operations.recoveries, index, OperationAction::Abort);
+                self.run_plan(Some(plan), cx);
+            }
+            OperationAction::UndoIntegration => {
+                let plan = self.operations.undo.as_ref().map(UndoOffer::plan);
+                self.run_plan(plan.map(Ok), cx);
             }
             OperationAction::ChooseIntegration(operation) => {
                 if let Some(dialog) = self.operations.dialog.as_mut() {
@@ -246,7 +283,7 @@ impl RepositoryView {
     }
 
     fn finish_plan_outcome(&mut self, outcome: OperationOutcome, cx: &mut Context<Self>) {
-        self.load_sessions(cx);
+        self.load_recoverable(cx);
         self.reload(cx);
         match outcome {
             OperationOutcome::Completed => {
@@ -327,13 +364,14 @@ impl RepositoryView {
                     Ok(outcome) => match session_from_outcome(&outcome, &request) {
                         Some(session) => {
                             view.announce(copy::INTEGRATION_CONFLICTED, cx);
-                            view.load_sessions(cx);
+                            view.load_recoverable(cx);
                             view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                         }
                         None => {
                             view.operations.close_all();
+                            view.operations.undo = undo_offer(&outcome);
                             view.announce(copy::INTEGRATION_APPLIED, cx);
-                            view.load_sessions(cx);
+                            view.load_recoverable(cx);
                             view.reload(cx);
                         }
                     },
@@ -432,6 +470,12 @@ impl RepositoryView {
                     this.type_rebase_message(event, cx)
                 }));
             panels.push(panel);
+        }
+        if self.operations.undo.is_some() {
+            panels.push(integration_undo(&handler));
+        }
+        if !self.operations.recoveries.is_empty() {
+            panels.push(paused_rebases(&recovery_rows(&self.operations.recoveries), &handler));
         }
         if !self.operations.sessions.is_empty() {
             panels.push(recovered_sessions(&session_rows(&self.operations.sessions), &handler));

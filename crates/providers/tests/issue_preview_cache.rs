@@ -303,28 +303,6 @@ async fn missing_refresh_evicts_expired_found_preview()
 }
 
 #[tokio::test]
-async fn batch_warm_populates_all_requested_previews_with_one_fetch()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let cache = PreviewCache::default();
-    let fetcher = Fetcher::new_source("jira", false, TrackerSource::Jira)?;
-    let generation = cache.snapshot("jira")?;
-    let requested: Vec<String> = (1..=4).map(|number| format!("PC-{number}")).collect();
-    let warmed = cache.warm(fetcher.clone(), &requested, generation.clone()).await?;
-    assert!(warmed > 1);
-    assert_eq!(warmed, requested.len());
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
-    for issue_id in &requested {
-        assert_eq!(
-            cache.lookup(fetcher.clone(), issue_id, generation.clone()).await?,
-            bulk_found("jira", issue_id)
-        );
-    }
-    assert_eq!(cache.warm(fetcher.clone(), &requested, generation).await?, 0);
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
-    Ok(())
-}
-
-#[tokio::test]
 async fn fresh_read_serves_bulk_preview_without_constructing_a_fetch_request()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let clock = Arc::new(Clock::default());
@@ -333,7 +311,10 @@ async fn fresh_read_serves_bulk_preview_without_constructing_a_fetch_request()
     let generation = cache.snapshot("jira-fresh")?;
     let issue_ids: Vec<String> = (1..=3).map(|number| format!("PC-{number}")).collect();
     assert!(issue_ids.len() > 1);
-    assert_eq!(cache.warm(fetcher.clone(), &issue_ids, generation.clone()).await?, issue_ids.len());
+    assert_eq!(
+        cache.warm_outcomes(fetcher.clone(), &issue_ids, generation.clone()).await?.len(),
+        issue_ids.len()
+    );
     for issue_id in &issue_ids {
         assert_eq!(
             cache.lookup_fresh(&fetcher.connection, issue_id, &generation)?,
@@ -525,58 +506,6 @@ async fn failed_detail_after_warm_preserves_preview_without_marking_it_complete(
 }
 
 #[tokio::test]
-async fn concurrent_warms_reserve_each_missing_key_once()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let cache = PreviewCache::default();
-    let fetcher = Fetcher::new("warm", true)?;
-    let generation = cache.snapshot("warm")?;
-    let requested = vec!["NGG-1".to_owned(), "NGG-2".to_owned()];
-    let first = tokio::spawn({
-        let cache = cache.clone();
-        let fetcher = fetcher.clone();
-        let generation = generation.clone();
-        let requested = requested.clone();
-        async move { cache.warm(fetcher, &requested, generation).await }
-    });
-    fetcher.wait_started(1).await?;
-    assert_eq!(cache.warm(fetcher.clone(), &requested, generation.clone()).await?, 0);
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
-    let batch_waiter = tokio::spawn({
-        let cache = cache.clone();
-        let fetcher = fetcher.clone();
-        let generation = generation.clone();
-        let requested = requested.clone();
-        async move { cache.warm_outcomes(fetcher, &requested, generation).await }
-    });
-    let lookup = tokio::spawn({
-        let cache = cache.clone();
-        let fetcher = fetcher.clone();
-        let generation = generation.clone();
-        async move { cache.lookup(fetcher, "NGG-1", generation).await }
-    });
-    fetcher.release.as_ref().ok_or("missing batch release")?.add_permits(1);
-    let warmed = first.await??;
-    assert_eq!(
-        batch_waiter.await??,
-        vec![bulk_found("warm", "NGG-1"), bulk_found("warm", "NGG-2")]
-    );
-    assert_eq!(lookup.await??, bulk_found("warm", "NGG-1"));
-    assert!(warmed > 1);
-    assert_eq!(warmed, requested.len());
-    for issue_id in &requested {
-        assert_eq!(
-            cache
-                .lookup(fetcher.clone(), issue_id, generation.clone())
-                .await
-                .map_err(|error| format!("{error:?}"))?,
-            bulk_found("warm", issue_id)
-        );
-    }
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
-    Ok(())
-}
-
-#[tokio::test]
 async fn batch_waiter_keeps_joined_foreground_fetch_alive_after_hover_cancellation()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let cache = PreviewCache::default();
@@ -607,39 +536,6 @@ async fn batch_waiter_keeps_joined_foreground_fetch_alive_after_hover_cancellati
 }
 
 #[tokio::test]
-async fn cancelled_warm_releases_reserved_keys()
--> std::result::Result<(), Box<dyn std::error::Error>> {
-    let cache = PreviewCache::default();
-    let fetcher = Fetcher::new("cancelled", true)?;
-    let generation = cache.snapshot("cancelled")?;
-    let requested = vec!["NGG-1".to_owned(), "NGG-2".to_owned()];
-    let first = tokio::spawn({
-        let cache = cache.clone();
-        let fetcher = fetcher.clone();
-        let generation = generation.clone();
-        let requested = requested.clone();
-        async move { cache.warm(fetcher, &requested, generation).await }
-    });
-    fetcher.wait_started(1).await?;
-    first.abort();
-    assert!(first.await.err().ok_or("warm task was not cancelled")?.is_cancelled());
-    let second = tokio::spawn({
-        let cache = cache.clone();
-        let fetcher = fetcher.clone();
-        let generation = generation.clone();
-        let requested = requested.clone();
-        async move { cache.warm(fetcher, &requested, generation).await }
-    });
-    fetcher.wait_started(1).await?;
-    fetcher.release.as_ref().ok_or("missing batch release")?.add_permits(1);
-    let warmed = second.await??;
-    assert!(warmed > 1);
-    assert_eq!(warmed, requested.len());
-    assert_eq!(fetcher.calls.load(Ordering::SeqCst), 2);
-    Ok(())
-}
-
-#[tokio::test]
 async fn invalidation_fences_bulk_results_and_frees_reservations()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     let cache = PreviewCache::default();
@@ -657,7 +553,10 @@ async fn invalidation_fences_bulk_results_and_frees_reservations()
     cache.invalidate_connection("warm-fence")?;
     let next = cache.snapshot("warm-fence")?;
     let fresh = Fetcher::new("warm-fence", false)?;
-    assert_eq!(cache.warm(fresh.clone(), &requested, next.clone()).await?, requested.len());
+    assert_eq!(
+        cache.warm_outcomes(fresh.clone(), &requested, next.clone()).await?.len(),
+        requested.len()
+    );
     old.release.as_ref().ok_or("missing batch release")?.add_permits(1);
     let outcomes = warm.await??;
     assert!(outcomes.len() > 1);

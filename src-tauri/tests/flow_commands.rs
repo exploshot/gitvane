@@ -180,4 +180,30 @@ async fn gui_flow_start_persists_vanished_repository_and_refuses_ungranted_repos
         .expect("stored executions");
     assert_eq!(executions.len(), 1);
     assert_eq!(executions[0], unavailable);
+
+    let mut foreign = unavailable.clone();
+    foreign.package.repository_path = ungranted.to_str().expect("ungranted path").to_owned();
+    assert!(matches!(
+        ngg::flow_commands::require_execution_granted(&foreign),
+        Err(shared_errors::Error::RepositoryNotInSession { .. })
+    ));
+    let visible =
+        ngg::flow_commands::retain_granted_executions(vec![foreign.clone(), unavailable.clone()])
+            .expect("granted executions");
+    assert_eq!(visible, vec![unavailable.clone()]);
+    assert!(
+        ngg::flow_commands::retain_granted_executions(vec![foreign])
+            .expect("no granted executions")
+            .is_empty()
+    );
+
+    let stack_error = ngg::multiplan_commands::multiplan_create_from_stack(
+        "Stack plan".to_owned(),
+        ungranted.to_str().expect("ungranted path").to_owned(),
+        "stack".to_owned(),
+        app.state::<Arc<store::SqlStore>>(),
+    )
+    .await
+    .expect_err("ungranted stack repository");
+    assert_eq!(stack_error.code, IpcErrorCode::RepositoryNotInSession);
 }

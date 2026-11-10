@@ -297,6 +297,7 @@ pub async fn multiplan_create_from_stack(
     stack_id: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<MultiplanAnalysis, IpcError> {
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
     workspace_runtime::multiplan_imports::create_from_stack(
         &store,
         title,

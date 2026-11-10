@@ -152,7 +152,6 @@ struct WarmReservation {
 }
 
 struct WarmBatch {
-    count: usize,
     outcomes: HashMap<String, TrackerIssueOutcome>,
     pending: Vec<(String, watch::Receiver<Option<PreviewResult>>)>,
     _reservations: Vec<LookupReservation>,
@@ -267,15 +266,6 @@ impl PreviewCache {
         }
     }
 
-    pub async fn warm(
-        &self,
-        client: Arc<dyn PreviewFetcher>,
-        issue_ids: &[String],
-        generation: PreviewGeneration,
-    ) -> Result<usize> {
-        self.warm_batch(client, issue_ids, generation).await.map(|batch| batch.count)
-    }
-
     pub async fn warm_outcomes(
         &self,
         client: Arc<dyn PreviewFetcher>,
@@ -361,12 +351,7 @@ impl PreviewCache {
                         )
                     })
                     .collect();
-                return Ok(WarmBatch {
-                    count: 0,
-                    outcomes,
-                    pending: Vec::new(),
-                    _reservations: Vec::new(),
-                });
+                return Ok(WarmBatch { outcomes, pending: Vec::new(), _reservations: Vec::new() });
             }
             let now = checked_time(&self.inner, &mut state)?;
             let mut missing = Vec::new();
@@ -433,7 +418,7 @@ impl PreviewCache {
             (missing, keys, outcomes, receivers, reservations)
         };
         if missing.is_empty() {
-            return Ok(WarmBatch { count: 0, outcomes, pending, _reservations: reservations });
+            return Ok(WarmBatch { outcomes, pending, _reservations: reservations });
         }
         let reservation = WarmReservation { inner: Arc::clone(&self.inner), keys };
         let requested: std::collections::HashSet<&str> =
@@ -453,7 +438,6 @@ impl PreviewCache {
                 return Err(failure("issue preview batch response identity mismatch"));
             }
         }
-        let count = returned.len();
         drop(returned);
         for issue in issues {
             let key = Key {
@@ -500,14 +484,9 @@ impl PreviewCache {
                     )
                 })
                 .collect();
-            return Ok(WarmBatch {
-                count: 0,
-                outcomes,
-                pending: Vec::new(),
-                _reservations: reservations,
-            });
+            return Ok(WarmBatch { outcomes, pending: Vec::new(), _reservations: reservations });
         }
-        Ok(WarmBatch { count, outcomes, pending, _reservations: reservations })
+        Ok(WarmBatch { outcomes, pending, _reservations: reservations })
     }
 
     pub async fn lookup(

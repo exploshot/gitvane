@@ -639,7 +639,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 205] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 206] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -764,6 +764,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 205] = [
     ("../crates/workspace-runtime/src/multiplan.rs", "reconcile_merged_artifact"),
     ("../crates/workspace-runtime/src/multiplan.rs", "repository_memberships"),
     ("../crates/workspace-runtime/src/multiplan.rs", "require_repository_binding"),
+    ("../crates/workspace-runtime/src/multiplan_imports.rs", "create_from_stack"),
     ("../crates/workspace-runtime/src/multiplan_imports.rs", "repository_binding"),
     ("src/agent_run_commands.rs", "current_agent_host_approval"),
     ("src/review_analysis_commands.rs", "get_review_image_diff_impl"),
@@ -1359,7 +1360,20 @@ const ISSUE_PREVIEW_COMMANDS: [&str; 3] = [
     "warm_issue_tracker_previews",
 ];
 const MULTIPLAN_READY_BUILD_COMMAND: &str = "multiplan_start_ready_build";
+const MULTIPLAN_STACK_COMMAND: &str = "multiplan_create_from_stack";
 const GRANT_REQUIREMENT_CALL: &str = "require_granted_repository_path";
+const FLOW_COMMANDS_MODULE: &str = "src/flow_commands.rs";
+const FLOW_EXECUTION_GRANT_HELPER: &str = "require_execution_granted";
+const FLOW_EXECUTION_GRANT_ENTRYPOINTS: [&str; 2] =
+    ["require_execution_id_granted", "retain_granted_executions"];
+const FLOW_EXECUTION_COMMANDS: [(&str, &str); 6] = [
+    ("approve_flow_execution", "require_execution_id_granted"),
+    ("reject_flow_execution", "require_execution_id_granted"),
+    ("stop_flow_execution", "require_execution_id_granted"),
+    ("list_flow_executions", "retain_granted_executions"),
+    ("get_flow_execution", "require_execution_id_granted"),
+    ("get_flow_execution_for_run", "require_execution_granted"),
+];
 const CORE_ISSUE_PREVIEWS_SOURCE: &str = "../crates/gitvane-core/src/issue_previews.rs";
 const CORE_ISSUE_PREVIEWS_ENTRY: &str = "execute";
 const CORE_PREVIEW_MODE_ENTRY: &str = "preview_request_mode_admitted";
@@ -2701,6 +2715,42 @@ fn verified_phase4_scoped_commands(universe: &Universe) -> BTreeSet<String> {
         "{MULTIPLAN_READY_BUILD_COMMAND} must require the repository grant"
     );
     assert!(verified.insert(MULTIPLAN_READY_BUILD_COMMAND.to_owned()));
+
+    let (stack_signature, stack_block) =
+        universe.commands.get(MULTIPLAN_STACK_COMMAND).expect("stack import command");
+    assert!(takes_repository_path(stack_signature));
+    assert!(
+        matches!(
+            stack_block.stmts.first(),
+            Some(syn::Stmt::Expr(Expr::Try(check), Some(_)))
+                if matches!(check.expr.as_ref(), Expr::MethodCall(call)
+                    if call.method == GRANT_REQUIREMENT_CALL)
+        ),
+        "{MULTIPLAN_STACK_COMMAND} must require the repository grant before any engine call"
+    );
+    assert!(verified.insert(MULTIPLAN_STACK_COMMAND.to_owned()));
+
+    let flow_source = parse(FLOW_COMMANDS_MODULE);
+    let flow_functions = free_functions(&flow_source);
+    let grant_helper =
+        flow_functions.get(FLOW_EXECUTION_GRANT_HELPER).expect("flow execution grant helper");
+    assert!(EngineScan::of_block(&grant_helper.block).calls.contains(GRANT_REQUIREMENT_CALL));
+    for entrypoint in FLOW_EXECUTION_GRANT_ENTRYPOINTS {
+        let function = flow_functions.get(entrypoint).expect("flow execution grant entrypoint");
+        assert!(
+            EngineScan::of_block(&function.block).calls.contains(FLOW_EXECUTION_GRANT_HELPER),
+            "{entrypoint} must require the grant through {FLOW_EXECUTION_GRANT_HELPER}"
+        );
+    }
+    for (command, requirement) in FLOW_EXECUTION_COMMANDS {
+        let (signature, block) = universe.commands.get(command).expect("flow execution command");
+        assert!(takes_repository_path(signature));
+        assert!(
+            EngineScan::of_block(block).calls.contains(requirement),
+            "{command} must call {requirement} before acting on an execution"
+        );
+        assert!(verified.insert(command.to_owned()));
+    }
     verified
 }
 

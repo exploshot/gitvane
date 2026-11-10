@@ -51,6 +51,29 @@ fn remote_execution(result: FlowResult) -> Result<FlowExecution, IpcError> {
     }
 }
 
+pub fn require_execution_granted(execution: &FlowExecution) -> Result<(), Error> {
+    repository_scope()
+        .require_granted_repository_path(Path::new(&execution.package.repository_path))
+}
+
+async fn require_execution_id_granted(store: &store::SqlStore, id: String) -> Result<(), Error> {
+    require_execution_granted(&store.get_flow_execution(id).await?)
+}
+
+pub fn retain_granted_executions(
+    executions: Vec<FlowExecution>,
+) -> Result<Vec<FlowExecution>, Error> {
+    let mut granted = Vec::with_capacity(executions.len());
+    for execution in executions {
+        match require_execution_granted(&execution) {
+            Ok(()) => granted.push(execution),
+            Err(Error::RepositoryNotInSession { .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(granted)
+}
+
 pub(crate) fn live_flow_runner<R: Runtime>(
     store: &State<'_, Arc<store::SqlStore>>,
     services: &State<'_, Arc<RunServices>>,
@@ -177,6 +200,7 @@ pub async fn approve_flow_execution(
     {
         return remote_execution(result);
     }
+    require_execution_id_granted(&store, id.clone()).await?;
     flow_service(&store, &services, window.app_handle())
         .approve(id, expected_revision)
         .await
@@ -202,6 +226,7 @@ pub async fn reject_flow_execution(
     {
         return remote_execution(result);
     }
+    require_execution_id_granted(&store, id.clone()).await?;
     flow_service(&store, &services, window.app_handle())
         .reject(id, expected_revision)
         .await
@@ -227,6 +252,7 @@ pub async fn stop_flow_execution(
     {
         return remote_execution(result);
     }
+    require_execution_id_granted(&store, id.clone()).await?;
     flow_service(&store, &services, window.app_handle())
         .stop(id, expected_revision)
         .await
@@ -259,7 +285,8 @@ pub async fn list_flow_executions(
         };
         offset = next;
     }
-    list_flow_executions_shared(store.as_ref(), flow_id).await.map_err(IpcError::from)
+    let executions = list_flow_executions_shared(store.as_ref(), flow_id).await?;
+    retain_granted_executions(executions).map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -275,6 +302,7 @@ pub async fn get_flow_execution(
     {
         return remote_execution(result);
     }
+    require_execution_id_granted(&store, id.clone()).await?;
     reconcile_execution(store.as_ref(), id).await.map_err(IpcError::from)
 }
 
@@ -294,6 +322,9 @@ pub async fn get_flow_execution_for_run(
             FlowResult::ForRun(execution) => Ok(execution),
             _ => Err(Error::RemoteTransport { reason: REMOTE_FLOW_RESULT }.into()),
         };
+    }
+    if let Some(execution) = store.get_flow_execution_for_run(run_id.clone()).await? {
+        require_execution_granted(&execution)?;
     }
     lookup_flow_execution_for_run(store.as_ref(), run_id).await.map_err(IpcError::from)
 }

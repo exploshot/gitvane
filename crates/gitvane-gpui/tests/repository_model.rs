@@ -292,3 +292,16 @@ fn untyped_watch_failures_toast_without_an_unavailable_state() {
     assert_eq!(effect.unavailable, None);
     assert_eq!(effect.toast, Some(error.to_string()));
 }
+
+#[test]
+fn late_watch_failures_cannot_override_a_newer_load() {
+    let mut gate = LoadGate::default();
+    let started = gate.begin();
+    let effect = watch_start_effect(&Error::RepositoryNotFound { path: "/gone".into() });
+    assert_eq!(
+        gate.watch_unavailable(started, &effect),
+        Some(RepositoryUnavailableReason::Missing)
+    );
+    gate.begin();
+    assert_eq!(gate.watch_unavailable(started, &effect), None);
+}

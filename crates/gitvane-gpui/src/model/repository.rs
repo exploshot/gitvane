@@ -268,6 +268,14 @@ impl LoadGate {
         generation == self.latest
     }
 
+    pub fn watch_unavailable(
+        &self,
+        generation: u64,
+        effect: &WatchStartEffect,
+    ) -> Option<RepositoryUnavailableReason> {
+        effect.unavailable.filter(|_| self.admits(generation))
+    }
+
     pub fn resolve(&self, generation: u64, outcome: Result<RepositoryData>) -> LoadEffect {
         if !self.admits(generation) {
             return LoadEffect::Stale;

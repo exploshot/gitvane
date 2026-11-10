@@ -178,6 +178,7 @@ pub enum WatchMessage {
 #[derive(Clone)]
 pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
 
+#[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopOutcome {
     Requested,

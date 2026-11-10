@@ -427,6 +427,15 @@ impl SettingsView {
         report_to(&self.messages, copy::SETTINGS_GROUP, kind, code, summary, detail, cx);
     }
 
+    fn clear_report(&self, code: &str, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: copy::SETTINGS_GROUP.to_owned(),
+            kind: MessageKind::SettingsFailed,
+            code: Some(code.to_owned()),
+        };
+        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
+    }
+
     fn start_watch(&mut self, cx: &mut Context<Self>) {
         if let Some(watch) = self.watch.take()
             && let Err(error) = watch.stop()
@@ -567,7 +576,10 @@ impl SettingsView {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(()) => view.load_signing(cx),
+                Ok(()) => {
+                    view.clear_report(key.config_key(), cx);
+                    view.load_signing(cx)
+                }
                 Err(error) => view.report(
                     MessageKind::SettingsFailed,
                     Some(key.config_key().to_owned()),
@@ -595,17 +607,19 @@ impl SettingsView {
             let write = cx
                 .background_spawn(async move { save_edit(&store, common.as_deref(), scope, edit) });
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
-            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
-                view.update(cx, |view, cx| {
-                    view.report(
-                        MessageKind::SettingsFailed,
-                        Some(key.to_owned()),
-                        copy::SETTINGS_WRITE_FAILED,
-                        error.to_string(),
-                        cx,
-                    )
-                });
-            }
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(()) => view.clear_report(key, cx),
+                Err(error) => view.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.to_owned()),
+                    copy::SETTINGS_WRITE_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
         })
         .detach();
     }
@@ -645,6 +659,7 @@ impl SettingsView {
         });
         match outcome {
             Ok((key, binding)) => {
+                self.clear_report(id, cx);
                 self.apply_edit(SettingEdit { key, change: SettingChange::Binding(binding) }, cx)
             }
             Err(error) => self.report(
@@ -920,7 +935,7 @@ impl SettingsView {
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let body = match state {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
-            ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
+            ManagedState::Failed => div(),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
         };
@@ -987,16 +1002,14 @@ impl SettingsView {
         let body =
             match (scope, self.model.target(), self.model.state()) {
                 (_, _, SettingsState::Unavailable) => {
-                    empty_state(copy::SETTINGS_UNAVAILABLE, None, SETTINGS_UNAVAILABLE_SELECTOR)
+                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
                 }
                 (SettingScope::Repository, RepositoryTarget::None, _) => {
                     empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
                 }
-                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => empty_state(
-                    copy::SETTINGS_REPOSITORY_UNAVAILABLE,
-                    None,
-                    SETTINGS_UNAVAILABLE_SELECTOR,
-                ),
+                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
+                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+                }
                 _ => {
                     let handlers = Self::handlers(cx);
                     let state = |key: &str| SettingRowState {

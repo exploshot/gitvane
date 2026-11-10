@@ -297,6 +297,18 @@ impl MessageCentre {
         cx.notify();
     }
 
+    pub fn dismiss_key(&mut self, key: &MessageKey, cx: &mut Context<Self>) {
+        let dismissed = self
+            .entries
+            .iter()
+            .filter(|message| message.key.as_ref() == Some(key))
+            .map(|message| message.id)
+            .collect::<Vec<_>>();
+        self.entries.retain(|message| !dismissed.contains(&message.id));
+        self.forget_toast_entries(&dismissed);
+        cx.notify();
+    }
+
     fn forget_toast_entries(&mut self, ids: &[u64]) {
         self.toasts.retain_mut(|toast| {
             let tracked = toast.entries.len();

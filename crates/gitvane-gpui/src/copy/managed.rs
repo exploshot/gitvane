@@ -5,7 +5,6 @@ use workspace_runtime::guest_layers;
 
 pub const MANAGED_SECTION: &str = "Managed";
 pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
-pub const MANAGED_FAILED: &str = "Could not be loaded. Select the page again to retry.";
 pub const MANAGED_LOADING: &str = "Loading";
 pub const MANAGED_LOAD_FAILED: &str = "The managed settings could not be loaded";
 pub const MANAGED_MUTATION_FAILED: &str = "The managed setting could not be changed";

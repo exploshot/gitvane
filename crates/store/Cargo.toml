@@ -32,6 +32,8 @@ getrandom = { workspace = true, features = ["std"] }
 libc = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "net"] }
+toml = { workspace = true }
+toml_edit = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { workspace = true, features = ["fs", "process"] }

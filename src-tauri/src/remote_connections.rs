@@ -1939,6 +1939,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "transport_protocol" => Ok(IpcErrorCode::Transport),
         "transport" => Ok(IpcErrorCode::Transport),
         "validation" => Ok(IpcErrorCode::Validation),
+        "settings_file" => Ok(IpcErrorCode::Validation),
         "preview_draft_stale" => Ok(IpcErrorCode::PreviewDraftStale),
         "preview_proposal_stale" => Ok(IpcErrorCode::PreviewProposalStale),
         "multiplan_stale" => Ok(IpcErrorCode::MultiplanStale),

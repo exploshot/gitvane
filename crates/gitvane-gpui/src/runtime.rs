@@ -10,8 +10,8 @@ use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
-    MergeRecoveryToken, RebasePlan, RepositoryCommandOptions, RepositoryStatus,
-    SubmoduleInspection, SubmoduleListing, Worktree,
+    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositoryStatus, SubmoduleInspection, SubmoduleListing, Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -421,6 +421,17 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::BranchIntegrationSessions {})
                 .await?
                 .into_branch_integration_sessions()
+        })
+    }
+
+    pub fn rebase_recoveries(&self, path: PathBuf) -> RuntimeFuture<Vec<RebaseRecoveryEntry>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let listing = session
+                .read(path, ReadOperation::RebaseRecoveries {})
+                .await?
+                .into_list_rebase_recoveries()?;
+            Ok(listing.entries)
         })
     }
 

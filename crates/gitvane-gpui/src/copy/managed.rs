@@ -1,4 +1,5 @@
-use crate::model::ManagedPage;
+use crate::model::{ManagedCommand, ManagedPage};
+use workspace_runtime::guest_layers;
 
 pub const MANAGED_SECTION: &str = "Managed";
 pub const MANAGED_EMPTY: &str = "Nothing is configured here yet.";
@@ -51,8 +52,74 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::GitAccounts => "Git host accounts",
         ManagedPage::ModelProviders => "Model providers",
         ManagedPage::CommitSigning => "Commit signing",
+        ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::About => "About and storage",
     }
 }
 pub const MANAGED_TASK_FAILED: &str = "Managed settings task failed";
+pub const JOB_FETCHING_GUEST_LAYER: &str = "Fetching guest layer";
+pub const JOB_REMOVING_GUEST_LAYER: &str = "Removing guest layer";
+pub const JOB_REMOVING_ALL_GUEST_LAYERS: &str = "Removing all guest layers";
+pub const JOB_PRUNING_GUEST_LAYERS: &str = "Freeing unused guest cache";
+pub const JOB_REFRESHING_GUEST_LAYERS: &str = "Reading guest layers";
+pub const GUEST_LAYER_FETCH: &str = "Fetch";
+pub const GUEST_LAYER_UPDATE: &str = "Update";
+pub const GUEST_LAYER_REFRESH: &str = "Refresh layers";
+pub const GUEST_LAYER_PRUNE: &str = "Free unused cache";
+pub const GUEST_LAYER_REMOVE_ALL: &str = "Remove all";
+pub const GUEST_LAYER_ABSENT: &str = "Absent";
+pub const GUEST_LAYER_FETCHING: &str = "Fetching";
+pub const GUEST_LAYER_INSTALLED: &str = "Installed";
+pub const GUEST_LAYER_DIGEST_MISMATCH: &str = "Digest mismatch";
+pub const GUEST_LAYER_MISSING: &str = "The guest layer status is missing";
+pub const GUEST_LAYER_DETAIL_SEPARATOR: &str = " - ";
+pub const GUEST_LAYER_ALL_ID: &str = "all";
+pub const GUEST_LAYER_ALL_TITLE: &str = "All layers";
+pub const GUEST_LAYER_ALL_DETAIL: &str = "Refresh, free the unused cache or remove every layer";
+pub const GUEST_LAYER_LABELS: [(&str, &str); 5] = [
+    (guest_layers::BASE_LAYER_NAME, "Base image"),
+    (guest_layers::CODEX_LAYER_NAME, "Codex"),
+    (guest_layers::CLAUDE_CODE_LAYER_NAME, "Claude Code"),
+    (guest_layers::RUST_TOOLCHAIN_LAYER_NAME, "Rust toolchain"),
+    (guest_layers::NIX_BUILDER_LAYER_NAME, "Nix builder"),
+];
+
+pub fn guest_layer_bytes(bytes: u64) -> String {
+    format!("{bytes} B")
+}
+
+pub fn guest_layer_detail(
+    state: &str,
+    version: Option<&str>,
+    shipped: Option<u64>,
+    installed: Option<u64>,
+    digest: &str,
+) -> String {
+    let fields = [
+        version.map(|version| format!("version {version}")),
+        shipped.map(|bytes| format!("shipped {}", guest_layer_bytes(bytes))),
+        installed.map(|bytes| format!("installed {}", guest_layer_bytes(bytes))),
+    ];
+    std::iter::once(state.to_owned())
+        .chain(fields.into_iter().flatten())
+        .chain(std::iter::once(digest.to_owned()))
+        .collect::<Vec<_>>()
+        .join(GUEST_LAYER_DETAIL_SEPARATOR)
+}
+
+pub fn job_label(command: &ManagedCommand) -> &'static str {
+    match command {
+        ManagedCommand::FetchGuestLayer(_) => JOB_FETCHING_GUEST_LAYER,
+        ManagedCommand::RemoveGuestLayer(_) => JOB_REMOVING_GUEST_LAYER,
+        ManagedCommand::RemoveAllGuestLayers => JOB_REMOVING_ALL_GUEST_LAYERS,
+        ManagedCommand::PruneGuestLayers => JOB_PRUNING_GUEST_LAYERS,
+        ManagedCommand::RefreshGuestLayers => JOB_REFRESHING_GUEST_LAYERS,
+        ManagedCommand::Disconnect(_)
+        | ManagedCommand::SetModelEnabled { .. }
+        | ManagedCommand::RemoveModel { .. }
+        | ManagedCommand::SetSigning { .. }
+        | ManagedCommand::ActivateLayer(_)
+        | ManagedCommand::RemoveLayer(_) => JOB_CHANGING_MANAGED,
+    }
+}

@@ -10,7 +10,7 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    about_rows, git_account_rows, layer_rows, signing_rows,
+    about_rows, git_account_rows, guest_layer_rows, layer_rows, signing_rows,
 };
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
@@ -20,6 +20,7 @@ use shared_types::provider::{
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
 use shared_types::{SigningFormat, SigningSettings, SigningValues};
 use tokio::runtime::Runtime;
+use workspace_runtime::guest_layers::GuestLayerStatus;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
@@ -33,6 +34,8 @@ const SEEDED_LOGIN: &str = "seeded-login";
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
 const MISSING_LAYER: &str = "layer-that-does-not-exist";
+const PINNED_DIGEST: &str = "sha256:pinned";
+const SHIPPED_BYTES: u64 = 4096;
 
 struct Fixture {
     _directory: tempfile::TempDir,
@@ -92,7 +95,7 @@ fn loaded_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
 }
 
 fn guaranteed_rows(page: ManagedPage) -> bool {
-    matches!(page, ManagedPage::CommitSigning | ManagedPage::About)
+    matches!(page, ManagedPage::CommitSigning | ManagedPage::GuestImage | ManagedPage::About)
 }
 
 #[test]
@@ -261,4 +264,64 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
         .map(|descriptor| descriptor.key)
         .collect();
     assert!(offenders.is_empty(), "{offenders:?}");
+}
+
+fn guest_status(name: &str, installed: bool, corrupt: bool) -> GuestLayerStatus {
+    GuestLayerStatus {
+        name: name.to_owned(),
+        installed,
+        corrupt,
+        fetching: false,
+        sha256: None,
+        bytes: None,
+        version: None,
+        shipped_bytes: Some(SHIPPED_BYTES),
+        installed_bytes: None,
+        pinned_digest: PINNED_DIGEST.to_owned(),
+    }
+}
+
+fn labels(row: &ManagedRow) -> Vec<&str> {
+    row.actions.iter().map(|action| action.label.as_str()).collect()
+}
+
+#[test]
+fn guest_layer_rows_offer_fetch_update_remove_and_the_cache_actions() {
+    let statuses: Vec<GuestLayerStatus> = copy::GUEST_LAYER_LABELS
+        .iter()
+        .enumerate()
+        .map(|(index, (name, _))| guest_status(name, index == 1, index == 2))
+        .collect();
+    let rows = guest_layer_rows(&statuses).expect("rows");
+    assert_eq!(rows.len(), statuses.len() + 1);
+    assert_eq!(labels(&rows[0]), vec![copy::GUEST_LAYER_FETCH]);
+    assert_eq!(labels(&rows[1]), vec![copy::GUEST_LAYER_UPDATE, copy::ACTION_REMOVE]);
+    assert_eq!(labels(&rows[2]), vec![copy::GUEST_LAYER_UPDATE, copy::ACTION_REMOVE]);
+    assert_eq!(labels(&rows[3]), vec![copy::GUEST_LAYER_FETCH]);
+    assert_eq!(labels(&rows[4]), vec![copy::GUEST_LAYER_FETCH]);
+    let all = rows.last().expect("all row");
+    assert_eq!(all.id, copy::GUEST_LAYER_ALL_ID);
+    assert_eq!(
+        labels(all),
+        vec![copy::GUEST_LAYER_REFRESH, copy::GUEST_LAYER_PRUNE, copy::GUEST_LAYER_REMOVE_ALL]
+    );
+    assert!(
+        exposed_text(&rows[1]).contains(&copy::guest_layer_bytes(SHIPPED_BYTES).to_lowercase())
+    );
+}
+
+#[test]
+fn guest_layer_rows_refuse_a_missing_layer_status() {
+    assert!(
+        guest_layer_rows(&[guest_status(copy::GUEST_LAYER_LABELS[0].0, false, false)]).is_err()
+    );
+}
+
+#[gpui::test]
+fn failing_guest_layer_fetch_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let command = ManagedCommand::FetchGuestLayer(MISSING_LAYER.to_owned());
+    fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
 }

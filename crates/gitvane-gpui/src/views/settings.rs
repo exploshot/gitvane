@@ -197,9 +197,9 @@ impl SettingsView {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let label = copy::job_label(&command);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CHANGING_MANAGED, backend.run(command), cx).await;
+            let outcome = track(&jobs, &messages, label, backend.run(command), cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };

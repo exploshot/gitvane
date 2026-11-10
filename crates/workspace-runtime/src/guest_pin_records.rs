@@ -3,7 +3,18 @@ use std::error::Error;
 use std::fmt;
 
 pub const ARCHITECTURES: [&str; 2] = ["x86_64-linux", "aarch64-linux"];
-pub const ARTIFACTS: [&str; 5] = ["base", "codex", "claude-code", "rust-toolchain", "nix-builder"];
+pub const BASE_LAYER_NAME: &str = "base";
+pub const CODEX_LAYER_NAME: &str = "codex";
+pub const CLAUDE_CODE_LAYER_NAME: &str = "claude-code";
+pub const RUST_TOOLCHAIN_LAYER_NAME: &str = "rust-toolchain";
+pub const NIX_BUILDER_LAYER_NAME: &str = "nix-builder";
+pub const ARTIFACTS: [&str; 5] = [
+    BASE_LAYER_NAME,
+    CODEX_LAYER_NAME,
+    CLAUDE_CODE_LAYER_NAME,
+    RUST_TOOLCHAIN_LAYER_NAME,
+    NIX_BUILDER_LAYER_NAME,
+];
 pub const RELEASE_REPOSITORY: &str = "ghcr.io/exploshot/gitvane-agent-guest";
 const REPOSITORY_NAME: &str = "/gitvane-agent-guest";
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;

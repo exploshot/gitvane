@@ -1,9 +1,9 @@
 use crate::reply::{Failure, Output};
-use crate::{GlobalArgs, data_dir, live_client};
+use crate::{GlobalArgs, data_dir};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{
-    HeadlessRemoteConnection, ReleaseTransportError, ReleaseTransportInputs, RemoteWorkerFailure,
+    HeadlessRemoteConnection, ReleaseTransportError, ReleaseTransportInputs,
 };
 use gitvane_core::remote_consent::{ConsentPreviewFailure, DeploymentConsentService};
 use serde::{Deserialize, Serialize};
@@ -16,15 +16,12 @@ use shared_types::remote_consent::{
 use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use std::path::PathBuf;
 use std::sync::Arc;
-use workspace_runtime::live_control::{LiveConnection, LiveOperation, LiveResult};
+use workspace_runtime::live_control::LiveConnection;
 
 const HOSTS_COMMAND: &str = "remote-host.hosts";
 const DIRECTORY_COMMAND: &str = "remote-host.directory";
 const SPECS_COMMAND: &str = "remote-host.specs";
 const CONNECT_COMMAND: &str = "remote-host.connect";
-const WORKER_PROFILES_COMMAND: &str = "remote-host.worker-profiles";
-const LAUNCH_COMMAND: &str = "remote-host.launch";
-const OUTPUT_COMMAND: &str = "remote-host.output";
 const CONSENT_PREPARE_COMMAND: &str = "remote-host.consent.prepare";
 const CONSENT_GRANT_COMMAND: &str = "remote-host.consent.grant";
 const CONSENT_REVOKE_COMMAND: &str = "remote-host.consent.revoke";
@@ -37,7 +34,6 @@ const CONSENT_DISCOVERY_CODE: &str = "remote_connect";
 const CONSENT_REQUEST_INVALID: &str = "invalid consent request JSON";
 const CONSENT_TEXT_FAILED: &str = "consent text rendering failed";
 const CONNECT_INTENT_INVALID: &str = "invalid remote connection intent JSON";
-const NO_CONNECTED_REPOSITORY: &str = "connected host has no repository grant";
 const CONNECT_PROBE_KIND: &str = "probe";
 const CONNECT_PROBE_SUCCEEDED: &str = "Connection probe succeeded\n";
 const RESOURCE_BUNDLE_LABEL: &str = "Resource bundle";
@@ -154,34 +150,6 @@ pub enum RemoteHostCommand {
         #[command(flatten)]
         host: HostArgs,
     },
-    #[command(about = "List worker profiles on a connected host")]
-    WorkerProfiles {
-        #[command(flatten)]
-        connection: ConnectionArgs,
-    },
-    #[command(about = "Launch a worker on a connected host")]
-    Launch {
-        #[command(flatten)]
-        connection: ConnectionArgs,
-        #[arg(long, value_parser = crate::parse_text, help = "Remote worker profile to use")]
-        profile_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Remote task to launch")]
-        task_id: String,
-        #[arg(long, value_parser = crate::parse_text, help = "Input text for the remote task")]
-        input: String,
-    },
-    #[command(about = "Read a live worker's scoped output subscription")]
-    Output {
-        #[arg(long, help = "Remote output subscription to read")]
-        subscription: u64,
-    },
-    #[command(about = "Acknowledge an active worker output subscription")]
-    Ack {
-        #[arg(long, help = "Remote output subscription to read")]
-        subscription: u64,
-        #[arg(long, help = "Last delivered output sequence")]
-        delivered: u64,
-    },
     #[command(about = "Inspect and manage daemon deployment consent")]
     Consent {
         #[command(subcommand)]
@@ -280,62 +248,6 @@ pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Outp
             );
             Output::new(SPECS_COMMAND, &specs, text)
         }
-        RemoteHostCommand::WorkerProfiles { connection } => {
-            let connected = connect(connection).await?;
-            let endpoint = primary_endpoint(&connected)?;
-            let result = connected.list_worker_profiles(&endpoint).await.map_err(worker_failure);
-            let closed = connected.shutdown().await.map_err(connect_failure);
-            let profiles = settle_remote(result, closed)?;
-            let mut text = String::new();
-            for profile in &profiles {
-                text.push_str(&format!("{}\t{}\n", profile.profile_id, profile.label));
-            }
-            Output::new(WORKER_PROFILES_COMMAND, &profiles, text)
-        }
-        RemoteHostCommand::Launch { connection, profile_id, task_id, input } => {
-            let (result, warning) = live_client::request(
-                global,
-                LiveOperation::LaunchWorker {
-                    connection: live_connection(connection)?,
-                    profile_id,
-                    task_id,
-                    input,
-                },
-            )
-            .await?;
-            let LiveResult::WorkerStarted(launch) = result else {
-                return Err(crate::reply::result_mismatch(LAUNCH_COMMAND));
-            };
-            let text = format!(
-                "Worker {}\nLease {}\nSubscription {}\n",
-                launch.task_id, launch.lease_id, launch.subscription
-            );
-            Ok(Output::new(LAUNCH_COMMAND, &launch, text)?.with_warning(warning))
-        }
-        RemoteHostCommand::Output { subscription } => {
-            let (result, warning) =
-                live_client::request(global, LiveOperation::WorkerOutput { subscription }).await?;
-            let LiveResult::WorkerOutput(page) = result else {
-                return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
-            };
-            let mut text = String::new();
-            for frame in &page.frames {
-                text.push_str(&format!("{}\t{:?}\n", frame.sequence().value(), frame.update()));
-            }
-            Ok(Output::new(OUTPUT_COMMAND, &page, text)?.with_warning(warning))
-        }
-        RemoteHostCommand::Ack { subscription, delivered } => {
-            let (result, warning) = live_client::request(
-                global,
-                LiveOperation::AcknowledgeWorkerOutput { subscription, delivered },
-            )
-            .await?;
-            if !matches!(&result, LiveResult::WorkerOutputAcknowledged { .. }) {
-                return Err(crate::reply::result_mismatch(OUTPUT_COMMAND));
-            }
-            Ok(Output::new("remote-host.ack", &result, format!("{delivered}\n"))?
-                .with_warning(warning))
-        }
         RemoteHostCommand::Consent { command } => consent(command).await,
     }
 }
@@ -374,15 +286,6 @@ pub(crate) async fn connect(args: ConnectionArgs) -> Result<HeadlessRemoteConnec
         .map_err(connect_failure)
 }
 
-fn primary_endpoint(connection: &HeadlessRemoteConnection) -> Result<String, Failure> {
-    connection
-        .catalog()
-        .repositories()
-        .first()
-        .map(|repository| repository.endpoint().to_owned())
-        .ok_or_else(|| Error::RemoteTransport { reason: NO_CONNECTED_REPOSITORY }.into())
-}
-
 pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {
     match error {
         ReleaseTransportError::KnownHosts(error) => directory_failure(error),
@@ -393,28 +296,6 @@ pub fn release_transport_failure(error: ReleaseTransportError) -> Failure {
 pub fn connect_failure(error: shared_errors::RemoteConnectError) -> Failure {
     let (code, class) = error.typed_code_class();
     Failure::Remote { code, class, message: error.to_string() }
-}
-
-fn worker_failure(error: RemoteWorkerFailure) -> Failure {
-    match error {
-        RemoteWorkerFailure::Operation(error) => Failure::from(error),
-        RemoteWorkerFailure::Rpc(error) => Failure::from_rpc(*error),
-    }
-}
-
-pub(crate) fn settle_remote<T>(
-    result: Result<T, Failure>,
-    closed: Result<(), Failure>,
-) -> Result<T, Failure> {
-    match (result, closed) {
-        (Ok(value), Ok(())) => Ok(value),
-        (Err(primary), Ok(())) => Err(primary),
-        (Err(primary), Err(cleanup)) => Err(Failure::Settlement {
-            primary: Box::new(primary),
-            cleanup: Error::Ipc { detail: cleanup.message() },
-        }),
-        (Ok(_), Err(error)) => Err(error),
-    }
 }
 
 async fn consent(command: ConsentCommand) -> Result<Output, Failure> {

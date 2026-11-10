@@ -173,8 +173,8 @@ const EXCLUDED_REPOSITORY_TOOLS: [&str; 6] = [
 ];
 const EXCLUDED_OPERATOR_TOOLS: [&str; 6] = [
     "remote-host.connect",
-    "remote-host.launch",
-    "remote-host.ack",
+    "remote.worker.launch",
+    "remote.worker.logs",
     "remote-host.consent.grant",
     "remote-host.consent.revoke",
     "clone",

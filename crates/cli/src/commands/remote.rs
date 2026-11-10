@@ -1,3 +1,4 @@
+use crate::commands::remote_worker::WorkerCommand;
 use crate::reply::{Failure, Output, result_mismatch};
 use crate::target::Target;
 use crate::views;
@@ -11,6 +12,8 @@ const LIST_COMMAND: &str = "remote.list";
 const SHOW_ABOUT: &str = "Show one remote's URLs, branches, and configuration";
 const SHOW_COMMAND: &str = "remote.show";
 const SHOW_OPERATION: &str = "remote_show";
+const WORKER_COMMAND: &str = "remote.worker";
+const WORKER_ABOUT: &str = "List, launch and follow workers on a connected host";
 const ADD_ABOUT: &str = "Add a remote";
 const REMOVE_ABOUT: &str = "Remove a remote";
 const RENAME_ABOUT: &str = "Rename a remote";
@@ -49,6 +52,11 @@ pub enum RemoteCommand {
         #[arg(help = "New remote name", value_parser = crate::parse_text)]
         new_name: String,
     },
+    #[command(about = WORKER_ABOUT)]
+    Worker {
+        #[command(subcommand)]
+        command: WorkerCommand,
+    },
 }
 
 pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Failure> {
@@ -77,6 +85,7 @@ pub async fn run(command: RemoteCommand, target: &Target) -> Result<Output, Fail
             };
             mutation_output(RENAME_COMMAND, RENAME_OPERATION, &result, outcome)
         }
+        RemoteCommand::Worker { .. } => Err(result_mismatch(WORKER_COMMAND)),
     }
 }
 

@@ -164,7 +164,7 @@ fn lease_settlement_keeps_remote_primary_and_cleanup_diagnostic() {
 #[test]
 fn live_start_and_launch_keep_job_ids_when_shutdown_fails() {
     for (command, job_id) in
-        [("clone.local", "local-clone-fixture-job"), ("remote-host.launch", "worker-fixture-job")]
+        [("clone.local", "local-clone-fixture-job"), ("remote.worker.launch", "worker-fixture-job")]
     {
         let (returned, warning) = settle_live(
             Ok(job_id),

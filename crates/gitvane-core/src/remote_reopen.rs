@@ -91,8 +91,16 @@ pub async fn launch_session_worker(
 }
 
 pub async fn session_worktree_blocked(session: &dyn RemoteSession, endpoint: &str) -> Result<bool> {
+    worktree_blocked_impl(|operation| session.request(endpoint.to_owned(), operation)).await
+}
+
+pub async fn worktree_blocked_impl<F, Fut>(request_repository: F) -> Result<bool>
+where
+    F: FnOnce(RepositoryOperation) -> Fut,
+    Fut: Future<Output = Result<RpcResponse<RepositoryResult>>>,
+{
     let operation = RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {});
-    match session.request(endpoint.to_owned(), operation).await? {
+    match request_repository(operation).await? {
         RpcResponse::Success(success) => match success.result {
             RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
                 Ok(!leases.leases().is_empty())

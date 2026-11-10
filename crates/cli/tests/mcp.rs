@@ -3210,8 +3210,8 @@ fn initialize_and_list_match_the_clap_tree() {
         "repo.path.canonicalize",
         "repo.path.probe",
         "remote-host.connect",
-        "remote-host.launch",
-        "remote-host.ack",
+        "remote.worker.launch",
+        "remote.worker.logs",
         "clone.local",
         "clone.remote",
         "clone.progress",
@@ -3257,22 +3257,22 @@ fn initialize_and_list_match_the_clap_tree() {
         "remote-host.hosts",
         "remote-host.directory",
         "remote-host.specs",
-        "remote-host.worker-profiles",
-        "remote-host.output",
+        "remote.worker.list-profiles",
     ] {
         assert!(actual.iter().any(|tool| tool["name"] == advertised), "{advertised}");
     }
-    let output = actual.iter().find(|tool| tool["name"] == "remote-host.output").unwrap();
-    assert!(output["inputSchema"]["required"].as_array().unwrap().contains(&json!("subscription")));
-    assert!(output["inputSchema"]["properties"]["profile_id"].is_null());
-    assert!(output["inputSchema"]["properties"]["input"].is_null());
+    let profiles =
+        actual.iter().find(|tool| tool["name"] == "remote.worker.list-profiles").unwrap();
+    assert!(profiles["inputSchema"]["required"].as_array().unwrap().contains(&json!("intent")));
+    assert!(profiles["inputSchema"]["properties"]["profile_id"].is_null());
+    assert!(profiles["inputSchema"]["properties"]["input"].is_null());
     for omitted in [
         "repo.grant.revoke",
         "repo.settings.show",
         "repo.settings.set",
         "remote-host.connect",
-        "remote-host.launch",
-        "remote-host.ack",
+        "remote.worker.launch",
+        "remote.worker.logs",
         "clone.local",
         "clone.remote",
         "clone.cancel",

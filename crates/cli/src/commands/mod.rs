@@ -33,6 +33,7 @@ pub mod preview;
 pub mod rebase;
 pub mod remote;
 pub mod remote_host;
+pub mod remote_worker;
 pub mod repo;
 pub mod reset;
 pub mod review;
@@ -713,6 +714,9 @@ where
             return pr::run_resolve(global).await;
         }
         Command::RemoteHost { command } => return remote_host::run(command, global).await,
+        Command::Remote { command: remote::RemoteCommand::Worker { command } } => {
+            return remote_worker::run(command, global).await;
+        }
         Command::Clone { command } => return clone::run(command, global).await,
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global).await;

@@ -89,6 +89,8 @@ pub enum LiveOperation {
     StartRemote { request: RemoteCloneRequest, connection: LiveConnection },
     CloneProgress { job_id: RemoteCloneJobId, cursor: u64 },
     CancelClone { job_id: RemoteCloneJobId },
+    WorkerProfiles { connection: LiveConnection },
+    WorkerBlocked { connection: LiveConnection },
     LaunchWorker { connection: LiveConnection, profile_id: String, task_id: String, input: String },
     WorkerOutput { subscription: u64 },
     AcknowledgeWorkerOutput { subscription: u64, delivered: u64 },
@@ -114,6 +116,8 @@ impl RpcOperation for LiveOperation {
         match self {
             Self::CloneProgress { .. }
             | Self::WorkerOutput { .. }
+            | Self::WorkerProfiles { .. }
+            | Self::WorkerBlocked { .. }
             | Self::LayerStatus
             | Self::UserLayerStatus
             | Self::EngineCommit { .. } => false,
@@ -143,6 +147,13 @@ pub struct CloneProgressPage {
     pub complete: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LiveWorkerProfile {
+    pub profile_id: String,
+    pub label: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkerStarted {
@@ -167,6 +178,8 @@ pub enum LiveResult {
     CloneStarted(CloneStartOutcome),
     CloneProgress(CloneProgressPage),
     CloneCancelled(CloneCancelOutcome),
+    WorkerProfiles(Vec<LiveWorkerProfile>),
+    WorkerBlocked(bool),
     WorkerStarted(WorkerStarted),
     WorkerOutput(WorkerOutputPage),
     WorkerOutputAcknowledged { subscription: u64, delivered: u64 },
@@ -197,6 +210,8 @@ impl LiveResult {
                 LiveOperation::StartLocal { .. } | LiveOperation::StartRemote { .. }
             ) | (Self::CloneProgress(_), LiveOperation::CloneProgress { .. })
                 | (Self::CloneCancelled(_), LiveOperation::CancelClone { .. })
+                | (Self::WorkerProfiles(_), LiveOperation::WorkerProfiles { .. })
+                | (Self::WorkerBlocked(_), LiveOperation::WorkerBlocked { .. })
                 | (Self::WorkerStarted(_), LiveOperation::LaunchWorker { .. })
                 | (Self::WorkerOutput(_), LiveOperation::WorkerOutput { .. })
                 | (

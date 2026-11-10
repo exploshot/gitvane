@@ -15,8 +15,8 @@ use tokio::sync::{Notify, mpsc};
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::live_control::{
     CloneProgressPage, LIVE_CAPACITY_REASON, LiveCapacity, LiveConnection, LiveOperation,
-    LiveReservation, LiveResult, LiveWorkerSubscription, MAX_LIVE_EVENTS, MAX_LIVE_JOBS,
-    WorkerOutputPage, WorkerStarted,
+    LiveReservation, LiveResult, LiveWorkerProfile, LiveWorkerSubscription, MAX_LIVE_EVENTS,
+    MAX_LIVE_JOBS, WorkerOutputPage, WorkerStarted,
 };
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::repository_scope::RepositoryScope;
@@ -159,6 +159,12 @@ impl LiveJobController {
             }
             LiveOperation::CancelClone { job_id } => {
                 self.cancel_clone(&job_id).map(LiveResult::CloneCancelled)
+            }
+            LiveOperation::WorkerProfiles { connection } => {
+                self.worker_profiles(connection).await.map(LiveResult::WorkerProfiles)
+            }
+            LiveOperation::WorkerBlocked { connection } => {
+                self.worker_blocked(connection).await.map(LiveResult::WorkerBlocked)
             }
             LiveOperation::LaunchWorker { connection, profile_id, task_id, input } => self
                 .launch_worker(connection, profile_id, task_id, input)
@@ -395,6 +401,36 @@ impl LiveJobController {
         }
     }
 
+    async fn worker_profiles(&self, connection: LiveConnection) -> Result<Vec<LiveWorkerProfile>> {
+        let connected = connect(connection, self.database()?).await?;
+        let listed = async {
+            let endpoint = first_endpoint(&connected)?;
+            connected.list_worker_profiles(&endpoint).await.map_err(worker_failure)
+        }
+        .await;
+        let profiles = settle_connection(connected, listed).await?;
+        Ok(profiles
+            .into_iter()
+            .map(|profile| LiveWorkerProfile {
+                profile_id: profile.profile_id,
+                label: profile.label,
+            })
+            .collect())
+    }
+
+    async fn worker_blocked(&self, connection: LiveConnection) -> Result<bool> {
+        let connected = connect(connection, self.database()?).await?;
+        let blocked = async {
+            let endpoint = first_endpoint(&connected)?;
+            crate::remote_reopen::worktree_blocked_impl(|operation| {
+                connected.request_repository(&endpoint, operation)
+            })
+            .await
+        }
+        .await;
+        settle_connection(connected, blocked).await
+    }
+
     async fn launch_worker(
         &self,
         connection: LiveConnection,
@@ -406,15 +442,7 @@ impl LiveJobController {
         let mut connected = connect(connection, self.database()?).await?;
         let setup = async {
             let output = connected.take_worker_output().map_err(connection_failure)?;
-            let endpoint = connected
-                .catalog()
-                .repositories()
-                .first()
-                .ok_or_else(|| {
-                    connection_failure(shared_errors::RemoteConnectError::InvalidCatalog)
-                })?
-                .endpoint()
-                .to_owned();
+            let endpoint = first_endpoint(&connected)?;
             let launch = connected
                 .launch_worker(&endpoint, profile_id, task_id, input)
                 .await
@@ -602,6 +630,21 @@ async fn connect(
     remote_connections::connect_headless_staged(&transport.config, connection.intent)
         .await
         .map_err(connection_failure)
+}
+
+fn first_endpoint(connected: &HeadlessRemoteConnection) -> Result<String> {
+    let repository = connected
+        .catalog()
+        .repositories()
+        .first()
+        .ok_or_else(|| connection_failure(shared_errors::RemoteConnectError::InvalidCatalog))?;
+    Ok(repository.endpoint().to_owned())
+}
+
+async fn settle_connection<T>(connected: HeadlessRemoteConnection, result: Result<T>) -> Result<T> {
+    let closed = connected.shutdown().await.map_err(connection_failure);
+    let value = result?;
+    closed.map(|()| value)
 }
 
 pub fn clone_failure(error: RemoteCloneFailure) -> Error {

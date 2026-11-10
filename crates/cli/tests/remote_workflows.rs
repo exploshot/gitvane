@@ -99,9 +99,10 @@ fn remote_host_commands_parse_without_repository_selection() {
         assert!(matches!(cli.command, Command::RemoteHost { .. }));
         assert!(cli.global.repo.is_none());
     }
-    let output =
-        Cli::try_parse_from(["gv", "remote-host", "output", "--subscription", "42"]).unwrap();
-    assert!(matches!(output.command, Command::RemoteHost { .. }));
+    let logs =
+        Cli::try_parse_from(["gv", "remote", "worker", "logs", "--subscription", "42"]).unwrap();
+    assert!(matches!(logs.command, Command::Remote { .. }));
+    assert!(logs.global.repo.is_none());
 }
 
 #[test]
@@ -129,7 +130,7 @@ fn remote_host_connect_forwards_the_parsed_resource_directory() {
         .split("pub(crate) async fn connect(")
         .nth(1)
         .unwrap()
-        .split("fn primary_endpoint(")
+        .split("pub fn release_transport_failure(")
         .next()
         .unwrap();
     let compact = connect.split_whitespace().collect::<String>();
@@ -180,9 +181,9 @@ fn remote_host_connect_json_keeps_typed_consent_and_authentication_refusals() {
 }
 
 #[test]
-fn worker_output_ack_without_a_live_session_is_typed_unavailable() {
+fn worker_logs_without_a_live_session_is_typed_unavailable() {
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["remote-host", "ack", "--subscription", "1", "--delivered", "1", "--json"])
+        .args(["remote", "worker", "logs", "--subscription", "1", "--json"])
         .env_remove("GITVANE_DAEMON_RUNTIME_DIR")
         .output()
         .unwrap();
@@ -193,10 +194,10 @@ fn worker_output_ack_without_a_live_session_is_typed_unavailable() {
 }
 
 #[test]
-fn worker_output_read_without_daemon_token_is_typed_refusal() {
+fn worker_logs_without_daemon_token_is_typed_refusal() {
     let runtime = tempfile::tempdir().unwrap();
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["remote-host", "output", "--subscription", "42", "--daemon"])
+        .args(["remote", "worker", "logs", "--subscription", "42", "--daemon"])
         .arg(runtime.path())
         .arg("--json")
         .output()
@@ -210,7 +211,7 @@ fn worker_output_read_without_daemon_token_is_typed_refusal() {
 fn worker_launch_requires_daemon_owned_session_before_ssh() {
     let root = tempfile::tempdir().unwrap();
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
-        .args(["remote-host", "launch", "--intent", VALID_INTENT, "--artifact-dir"])
+        .args(["remote", "worker", "launch", "--intent", VALID_INTENT, "--artifact-dir"])
         .arg(root.path())
         .args(["--profile-id", "reviewer", "--task-id", "task", "--input", "review", "--daemon"])
         .arg(root.path().join("missing-daemon"))

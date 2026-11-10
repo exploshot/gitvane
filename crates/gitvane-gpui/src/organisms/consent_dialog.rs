@@ -73,7 +73,7 @@ pub fn consent_dialog(
         .rounded_md()
         .border_1()
         .border_color(rgb(theme::WARNING))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::palette().surface_raised))
         .child(section_title(copy::CONSENT_TITLE))
         .child(body)
         .child(

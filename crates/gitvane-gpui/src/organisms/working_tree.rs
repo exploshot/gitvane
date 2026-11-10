@@ -49,7 +49,7 @@ fn header_row(
         .justify_between()
         .px(px(theme::PANEL_PADDING_X_PX))
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(muted_text(SharedString::from(copy::group_count(group.label(), count))))
         .children(group.bulk_label(filtered).map(|label| {
             text_action(working_bulk_id(group.label()), label, true, move |_, _, cx| {

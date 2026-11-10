@@ -10,6 +10,6 @@ pub fn panel() -> Div {
         .min_w_0()
         .rounded_md()
         .border(px(theme::PANEL_BORDER_PX))
-        .border_color(rgb(theme::PANEL_BORDER))
-        .bg(rgb(theme::PANEL_BACKGROUND))
+        .border_color(rgb(theme::palette().panel_border))
+        .bg(rgb(theme::palette().panel_background))
 }

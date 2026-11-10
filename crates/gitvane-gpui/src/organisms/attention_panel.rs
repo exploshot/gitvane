@@ -30,7 +30,7 @@ fn section(group: &AttentionGroupView, on_item: &impl Fn(&AttentionView) -> Clic
         .child(
             div()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(group.heading.to_uppercase())),
         )
         .children(group.items.iter().map(|item| {

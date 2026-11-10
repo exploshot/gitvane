@@ -16,8 +16,8 @@ pub fn action_button(
             .py_1()
             .rounded_md()
             .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_RAISED))
+            .border_color(rgb(theme::palette().border))
+            .bg(rgb(theme::palette().surface_raised))
             .text_sm()
             .child(label.into()),
         id,
@@ -33,7 +33,7 @@ pub fn text_action(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     pressable(
-        div().text_sm().text_color(rgb(theme::ACCENT)).child(label.into()),
+        div().text_sm().text_color(rgb(theme::palette().accent)).child(label.into()),
         id,
         enabled,
         on_click,

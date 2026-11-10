@@ -29,9 +29,9 @@ pub fn search_field(
     placeholder: &'static str,
     focused: bool,
 ) -> Stateful<gpui::Div> {
-    let border = if focused { theme::TEXT_MUTED } else { theme::BORDER };
+    let border = if focused { theme::palette().text_muted } else { theme::palette().border };
     let shown = if text.is_empty() {
-        div().text_color(rgb(theme::TEXT_MUTED)).child(placeholder)
+        div().text_color(rgb(theme::palette().text_muted)).child(placeholder)
     } else {
         div().child(SharedString::from(text.to_owned()))
     };
@@ -46,8 +46,8 @@ pub fn search_field(
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::palette().surface))
         .text_sm()
-        .child(icon(IconName::Search, theme::TEXT_MUTED))
+        .child(icon(IconName::Search, theme::palette().text_muted))
         .child(shown)
 }

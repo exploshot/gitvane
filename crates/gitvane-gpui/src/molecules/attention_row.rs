@@ -16,7 +16,7 @@ pub fn attention_row(
     let selector = attention_row_selector(&item.path);
     let action_selector = attention_action_selector(&item.path);
     let action_id = attention_action_id(&item.path);
-    let tone = if urgent { theme::DANGER } else { theme::TEXT_SECONDARY };
+    let tone = if urgent { theme::DANGER } else { theme::palette().text_secondary };
     div()
         .debug_selector(move || selector)
         .flex()

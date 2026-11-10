@@ -36,7 +36,7 @@ pub fn ref_row(
     } else {
         theme::PANEL_PADDING_X_PX
     };
-    let label_color = if row.current { theme::TEXT } else { theme::TEXT_MUTED };
+    let label_color = if row.current { theme::palette().text } else { theme::palette().text_muted };
     let base = div()
         .debug_selector(move || selector.clone())
         .flex()
@@ -46,7 +46,7 @@ pub fn ref_row(
         .pl(px(leading))
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
-        .when(selected, |element| element.bg(rgb(theme::SURFACE_RAISED)))
+        .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
         .child(icon(glyph(row.kind), label_color))
         .child(
             div()

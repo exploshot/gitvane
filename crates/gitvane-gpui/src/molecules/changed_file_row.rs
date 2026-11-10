@@ -20,7 +20,7 @@ pub fn changed_file_row(
             .gap_2()
             .px(px(theme::PANEL_PADDING_X_PX))
             .text_sm()
-            .when(selected, |row| row.bg(rgb(theme::SURFACE_RAISED)))
+            .when(selected, |row| row.bg(rgb(theme::palette().surface_raised)))
             .child(div().flex_1().min_w_0().truncate().child(file.title.clone()))
             .children(file.counts.map(stat_bar))
             .child(muted_text(SharedString::from(file.status))),

@@ -33,9 +33,9 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
         .p_2()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .overflow_y_scroll()
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::palette().surface_raised))
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .children(row.refs.iter().map(|entry| {
             ref_chip(SharedString::from(entry.label.clone()), entry.kind, entry.current)
         }))

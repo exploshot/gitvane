@@ -1,9 +1,124 @@
-pub const BACKGROUND: u32 = 0x0f1115;
-pub const SURFACE: u32 = 0x171a21;
-pub const SURFACE_RAISED: u32 = 0x1e222b;
-pub const BORDER: u32 = 0x2a2f3a;
-pub const TEXT: u32 = 0xe6e8ee;
-pub const TEXT_MUTED: u32 = 0x8b93a5;
+use std::cell::Cell;
+
+use gpui::{App, WindowAppearance};
+use shared_types::durable::{
+    AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
+};
+
+const VIOLET: u32 = 0xad9cff;
+const BASE_REM_PX: f32 = 16.0;
+const PERCENT: f32 = 100.0;
+const ROW_PADDING_COMPACT_PX: f32 = 8.0;
+const ROW_PADDING_COMFORTABLE_PX: f32 = 12.0;
+const ROW_PADDING_SPACIOUS_PX: f32 = 16.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Palette {
+    pub background: u32,
+    pub surface: u32,
+    pub surface_raised: u32,
+    pub border: u32,
+    pub text: u32,
+    pub text_muted: u32,
+    pub text_secondary: u32,
+    pub panel_background: u32,
+    pub panel_border: u32,
+    pub status_bar_border: u32,
+    pub diff_addition_bg: u32,
+    pub diff_deletion_bg: u32,
+    pub diff_hunk_bg: u32,
+    pub accent: u32,
+    pub row_padding_y_px: f32,
+    pub font_size_px: f32,
+    pub rem_size_px: f32,
+}
+
+const DARK: Palette = Palette {
+    background: 0x0f1115,
+    surface: 0x171a21,
+    surface_raised: 0x1e222b,
+    border: 0x2a2f3a,
+    text: 0xe6e8ee,
+    text_muted: 0x8b93a5,
+    text_secondary: 0x98a1b1,
+    panel_background: 0x12141b,
+    panel_border: 0x1a1e27,
+    status_bar_border: 0x232733,
+    diff_addition_bg: 0x14291d,
+    diff_deletion_bg: 0x2f171b,
+    diff_hunk_bg: 0x1b2030,
+    accent: VIOLET,
+    row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
+    font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
+    rem_size_px: BASE_REM_PX,
+};
+
+const LIGHT: Palette = Palette {
+    background: 0xf6f7f9,
+    surface: 0xffffff,
+    surface_raised: 0xeceef2,
+    border: 0xd5d9e0,
+    text: 0x1c2028,
+    text_muted: 0x5f6878,
+    text_secondary: 0x4a5262,
+    panel_background: 0xffffff,
+    panel_border: 0xe1e4ea,
+    status_bar_border: 0xdfe2e8,
+    diff_addition_bg: 0xd7f0df,
+    diff_deletion_bg: 0xf8dadd,
+    diff_hunk_bg: 0xe3e8f4,
+    ..DARK
+};
+
+fn accent_color(accent: AppearanceAccent) -> u32 {
+    match accent {
+        AppearanceAccent::Violet => VIOLET,
+        AppearanceAccent::Blue => BLUE,
+        AppearanceAccent::Teal => TEAL,
+        AppearanceAccent::Rose => 0xfb7185,
+        AppearanceAccent::Amber => 0xfbbf24,
+    }
+}
+
+fn row_padding(density: SurfaceDensity) -> f32 {
+    match density {
+        SurfaceDensity::Compact => ROW_PADDING_COMPACT_PX,
+        SurfaceDensity::Comfortable => ROW_PADDING_COMFORTABLE_PX,
+        SurfaceDensity::Spacious => ROW_PADDING_SPACIOUS_PX,
+    }
+}
+
+pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
+    let base = match appearance.theme {
+        AppearanceTheme::Dark => DARK,
+        AppearanceTheme::Light => LIGHT,
+        AppearanceTheme::System if system_dark => DARK,
+        AppearanceTheme::System => LIGHT,
+    };
+    Palette {
+        accent: accent_color(appearance.accent),
+        row_padding_y_px: row_padding(appearance.density),
+        font_size_px: f32::from(appearance.font_size_px),
+        rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT,
+        ..base
+    }
+}
+
+thread_local! {
+    static CURRENT: Cell<Palette> = const { Cell::new(DARK) };
+}
+
+pub fn palette() -> Palette {
+    CURRENT.with(Cell::get)
+}
+
+pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
+    let system_dark =
+        matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
+    CURRENT.with(|current| current.set(resolve(appearance, system_dark)));
+    cx.refresh_windows();
+}
+
 pub const WARNING: u32 = 0xe0a64a;
 pub const DANGER: u32 = 0xe5646e;
 pub const SUCCESS: u32 = 0x4fb477;
@@ -13,15 +128,10 @@ pub const TITLEBAR_HEIGHT_PX: f32 = 52.0;
 pub const TITLEBAR_INSET_PX: f32 = if cfg!(target_os = "macos") { 72.0 } else { 12.0 };
 pub const TRAFFIC_LIGHT_X_PX: f32 = 10.0;
 pub const TRAFFIC_LIGHT_Y_PX: f32 = 24.0;
-pub const PANEL_BACKGROUND: u32 = 0x12141b;
-pub const PANEL_BORDER: u32 = 0x1a1e27;
-pub const TEXT_SECONDARY: u32 = 0x98a1b1;
-pub const ACCENT: u32 = 0xad9cff;
 pub const DASHBOARD_PADDING_PX: f32 = 16.0;
 pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
-pub const ROW_PADDING_Y_PX: f32 = 12.0;
 pub const MENU_WIDTH_PX: f32 = 200.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
 pub const TOAST_SUCCESS_DURATION: std::time::Duration = std::time::Duration::from_millis(5000);
@@ -59,7 +169,6 @@ pub const TEAL: u32 = 0x2dd4bf;
 pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;
 pub const MESSAGE_POPOVER_GAP_PX: f32 = 4.0;
-pub const STATUS_BAR_BORDER: u32 = 0x232733;
 pub const MONO_FONT_FAMILY: &str =
     if cfg!(target_os = "macos") { "Menlo" } else { "DejaVu Sans Mono" };
 pub const JOB_HISTORY_LIMIT: usize = 5;
@@ -98,9 +207,6 @@ pub const GRAPH_MENU_MAX_HEIGHT_PX: f32 = 240.0;
 pub const SHORT_SHA_LEN: usize = 7;
 pub const GRAPH_MENU_WIDTH_PX: f32 = 240.0;
 pub const DIFF_GUTTER_WIDTH_PX: f32 = 48.0;
-pub const DIFF_ADDITION_BG: u32 = 0x14291d;
-pub const DIFF_DELETION_BG: u32 = 0x2f171b;
-pub const DIFF_HUNK_BG: u32 = 0x1b2030;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
 pub const DETAIL_HEIGHT_PX: f32 = 220.0;

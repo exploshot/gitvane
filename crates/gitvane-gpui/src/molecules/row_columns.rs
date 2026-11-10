@@ -49,9 +49,9 @@ pub fn column_labels() -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .border_t_1()
-        .border_color(rgb(theme::PANEL_BORDER))
+        .border_color(rgb(theme::palette().panel_border))
         .text_xs()
-        .text_color(rgb(theme::TEXT_MUTED))
+        .text_color(rgb(theme::palette().text_muted))
         .child(fixed_column(theme::ROW_LEADING_WIDTH_PX))
         .child(
             main_columns()

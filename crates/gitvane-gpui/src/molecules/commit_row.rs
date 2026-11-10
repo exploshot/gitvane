@@ -28,7 +28,7 @@ fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Statefu
             .px_1()
             .font_family(theme::MONO_FONT_FAMILY)
             .text_xs()
-            .text_color(rgb(theme::TEXT_MUTED)),
+            .text_color(rgb(theme::palette().text_muted)),
         commit_overflow_id(sha),
         true,
         move |event, window, cx| {
@@ -40,7 +40,7 @@ fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Statefu
 }
 
 fn text_cell(width: f32, text: impl Into<SharedString>) -> Div {
-    fixed_column(width).truncate().text_color(rgb(theme::TEXT_MUTED)).child(text.into())
+    fixed_column(width).truncate().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }
 
 pub fn commit_row(
@@ -69,7 +69,7 @@ pub fn commit_row(
         .size_full()
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
-        .when(selected, |element| element.bg(rgb(theme::SURFACE_RAISED)))
+        .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
         .when(!view.matched, |element| element.opacity(theme::DISABLED_OPACITY))
         .child(lane_canvas(rail))
         .children(shown)
@@ -79,7 +79,7 @@ pub fn commit_row(
         .child(
             fixed_column(theme::COMMIT_SHA_WIDTH_PX)
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(view.short.clone())),
         )
         .child(text_cell(theme::COMMIT_DATE_WIDTH_PX, SharedString::from(view.date.clone())));

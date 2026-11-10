@@ -335,6 +335,27 @@ fn multiplan_rejections_have_distinct_registered_codes_and_classes() {
             ErrorClass::Unavailable,
         ),
         (MultiplanRejection::InvalidClock, "multiplan_invalid_clock", ErrorClass::InvalidInput),
+        (MultiplanRejection::StaleRevision, "multiplan_stale_revision", ErrorClass::Conflict),
+        (MultiplanRejection::Stale, "multiplan_stale", ErrorClass::Conflict),
+        (MultiplanRejection::QuestionsOpen, "multiplan_questions_open", ErrorClass::Refused),
+        (MultiplanRejection::ApprovalRequired, "multiplan_approval_required", ErrorClass::Refused),
+        (MultiplanRejection::BuildBlocked, "multiplan_build_blocked", ErrorClass::Refused),
+        (MultiplanRejection::AlreadyMerged, "multiplan_already_merged", ErrorClass::Refused),
+        (
+            MultiplanRejection::RepositoryUnavailable,
+            "multiplan_repository_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            MultiplanRejection::BuildUnavailable,
+            "multiplan_build_unavailable",
+            ErrorClass::Unavailable,
+        ),
+        (
+            MultiplanRejection::TimestampUnavailable,
+            "multiplan_timestamp_unavailable",
+            ErrorClass::Unavailable,
+        ),
     ];
     let cases: Vec<_> = cases
         .into_iter()

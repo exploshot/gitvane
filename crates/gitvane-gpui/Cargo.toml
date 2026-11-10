@@ -105,6 +105,12 @@ workspace-runtime = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[[test]]
+name = "appearance_palette"
+path = "tests/appearance_palette.rs"
 
 [[test]]
 name = "settings_view"

@@ -45,7 +45,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                     div()
                         .debug_selector(move || count_selector)
                         .font_family(theme::MONO_FONT_FAMILY)
-                        .text_color(rgb(theme::TEXT_MUTED))
+                        .text_color(rgb(theme::palette().text_muted))
                         .child(SharedString::from(format!("{count}{}", copy::REPEAT_SUFFIX)))
                 }))
                 .child(
@@ -58,7 +58,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                         },
                     )
                     .tooltip(text_tooltip(copy::DISMISS_MESSAGE))
-                    .child(icon(IconName::X, theme::TEXT_MUTED)),
+                    .child(icon(IconName::X, theme::palette().text_muted)),
                 ),
         )
         .children(row.head.detail.clone().filter(|detail| *detail != row.head.summary).map(
@@ -66,7 +66,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                 div()
                     .font_family(theme::MONO_FONT_FAMILY)
                     .text_xs()
-                    .text_color(rgb(theme::TEXT_MUTED))
+                    .text_color(rgb(theme::palette().text_muted))
                     .child(detail)
             },
         ))
@@ -76,7 +76,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                 .items_center()
                 .justify_between()
                 .text_xs()
-                .text_color(rgb(theme::TEXT_MUTED))
+                .text_color(rgb(theme::palette().text_muted))
                 .child(
                     div()
                         .debug_selector(move || time_selector)
@@ -126,15 +126,18 @@ pub fn message_list(
         .p_3()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE))
+        .border_color(rgb(theme::palette().border))
+        .bg(rgb(theme::palette().surface))
         .child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(
-                    div().text_xs().text_color(rgb(theme::TEXT_MUTED)).child(copy::MESSAGES_TITLE),
+                    div()
+                        .text_xs()
+                        .text_color(rgb(theme::palette().text_muted))
+                        .child(copy::MESSAGES_TITLE),
                 )
                 .children((!rows.is_empty()).then(|| {
                     div().debug_selector(|| MESSAGE_CLEAR_SELECTOR.to_owned()).child(action_button(

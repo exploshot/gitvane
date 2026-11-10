@@ -34,7 +34,7 @@ fn file_row(file: &FileHeader) -> Div {
         .items_center()
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
-        .bg(rgb(theme::SURFACE_RAISED))
+        .bg(rgb(theme::palette().surface_raised))
         .text_sm()
         .child(div().truncate().child(file.title.clone()))
         .child(muted_text(file.status))
@@ -107,7 +107,7 @@ fn header(model: &DiffModel, on_layout: &LayoutAction) -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(div().children(model.subject().map(|short| {
             muted_text(SharedString::from(copy::diff_summary(short, model.file_count())))
         })))

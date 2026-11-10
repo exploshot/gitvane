@@ -110,7 +110,7 @@ pub fn command_options_panel(
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .children(rows)
         .child(
             div()

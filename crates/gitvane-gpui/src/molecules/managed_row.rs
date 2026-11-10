@@ -33,7 +33,7 @@ pub fn managed_row(row: &ManagedRow, on_command: &ActionHandler<ManagedCommand>)
         .gap_4()
         .py_3()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()

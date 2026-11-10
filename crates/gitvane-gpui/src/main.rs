@@ -16,7 +16,7 @@ use gitvane_gpui::quit::{self, QuitGate};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
-use gitvane_gpui::theme::{TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
+use gitvane_gpui::theme::{self, TRAFFIC_LIGHT_X_PX, TRAFFIC_LIGHT_Y_PX};
 use gitvane_gpui::views::{AppShell, DashboardView, PullRequestPanel};
 use gitvane_gpui::window_session::{WindowBoundsSaver, launch_placement, restore_rect};
 use gpui::{App, AppContext, TitlebarOptions, WindowOptions, point, px};
@@ -132,6 +132,7 @@ fn main() {
             }
         })
         .detach();
+        theme::apply(&settings.appearance, cx);
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);
         }

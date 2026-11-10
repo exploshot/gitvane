@@ -9,8 +9,8 @@ pub fn toggle(
     on: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let track = if on { theme::ACCENT } else { theme::BORDER };
-    let knob = div().size(px(theme::TOGGLE_KNOB_PX)).rounded_full().bg(rgb(theme::TEXT));
+    let track = if on { theme::palette().accent } else { theme::palette().border };
+    let knob = div().size(px(theme::TOGGLE_KNOB_PX)).rounded_full().bg(rgb(theme::palette().text));
     let track_row = div()
         .flex()
         .items_center()

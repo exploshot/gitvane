@@ -19,8 +19,8 @@ pub fn summary_tabs(
         .p_0p5()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::PANEL_BORDER))
-        .bg(rgb(theme::PANEL_BACKGROUND))
+        .border_color(rgb(theme::palette().panel_border))
+        .bg(rgb(theme::palette().panel_background))
         .children(tabs.iter().map(|tab| {
             let handler = on_select(tab.filter);
             summary_tab(tab, move |event, window, cx| handler(event, window, cx))

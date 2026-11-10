@@ -1004,7 +1004,7 @@ impl RepositoryView {
             .px(px(theme::PANEL_PADDING_X_PX))
             .py_2()
             .border_b_1()
-            .border_color(rgb(theme::BORDER))
+            .border_color(rgb(theme::palette().border))
             .child(div().debug_selector(|| REPOSITORY_BACK_ID.to_owned()).child(action_button(
                 REPOSITORY_BACK_ID,
                 copy::BACK_TO_DASHBOARD,
@@ -1154,7 +1154,7 @@ impl RepositoryView {
                     .debug_selector(|| OPERATION_BANNER_SELECTOR.to_owned())
                     .px(px(theme::PANEL_PADDING_X_PX))
                     .py(px(theme::OPERATION_BANNER_PADDING_Y_PX))
-                    .bg(rgb(theme::SURFACE_RAISED))
+                    .bg(rgb(theme::palette().surface_raised))
                     .text_sm()
                     .text_color(rgb(theme::WARNING))
                     .child(operation.banner())
@@ -1248,7 +1248,7 @@ impl Render for RepositoryView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(rgb(theme::BACKGROUND))
+            .bg(rgb(theme::palette().background))
             .on_mouse_move(
                 cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),
             )

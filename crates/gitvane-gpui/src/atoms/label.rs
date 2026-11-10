@@ -12,5 +12,5 @@ pub fn section_title(text: impl Into<SharedString>) -> Div {
 }
 
 pub fn muted_text(text: impl Into<SharedString>) -> Div {
-    div().text_sm().text_color(rgb(theme::TEXT_MUTED)).child(text.into())
+    div().text_sm().text_color(rgb(theme::palette().text_muted)).child(text.into())
 }

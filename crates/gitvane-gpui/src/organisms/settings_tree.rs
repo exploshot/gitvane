@@ -20,7 +20,7 @@ fn tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
         .py_1()
         .rounded_md()
         .text_sm()
-        .bg(rgb(if active { theme::SURFACE_RAISED } else { theme::SURFACE }))
+        .bg(rgb(if active { theme::palette().surface_raised } else { theme::palette().surface }))
         .child(label)
         .children(count.map(|count| muted_text(count.to_string())))
 }
@@ -61,7 +61,7 @@ pub fn settings_tree(
         .p_3()
         .h_full()
         .border_r_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(search)
         .children(rows)
         .child(section_title(copy::MANAGED_SECTION))

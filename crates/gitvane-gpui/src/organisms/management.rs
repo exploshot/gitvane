@@ -99,7 +99,7 @@ pub fn management_panel(
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
         .border_b_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(
             div().flex().items_center().justify_between().child(section_title(tab.label())).child(
                 text_action(

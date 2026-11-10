@@ -36,7 +36,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
         .flex_1()
         .min_w_0()
         .border_1()
-        .border_color(rgb(theme::BORDER))
+        .border_color(rgb(theme::palette().border))
         .child(div().px_2().py_1().child(section_title(title)))
         .child(
             div()

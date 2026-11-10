@@ -23,9 +23,9 @@ pub fn text_input(
     focused: bool,
     min_height_px: f32,
 ) -> Stateful<gpui::Div> {
-    let border = if focused { theme::TEXT_MUTED } else { theme::BORDER };
+    let border = if focused { theme::palette().text_muted } else { theme::palette().border };
     let shown = if text.is_empty() {
-        div().text_color(rgb(theme::TEXT_MUTED)).child(placeholder)
+        div().text_color(rgb(theme::palette().text_muted)).child(placeholder)
     } else {
         div().flex().flex_col().children(
             text.split(LINE_BREAK).map(|line| div().child(SharedString::from(line.to_owned()))),
@@ -40,7 +40,7 @@ pub fn text_input(
         .rounded_md()
         .border_1()
         .border_color(rgb(border))
-        .bg(rgb(theme::SURFACE))
+        .bg(rgb(theme::palette().surface))
         .text_sm()
         .child(shown)
 }

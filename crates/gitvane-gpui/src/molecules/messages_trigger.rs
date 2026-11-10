@@ -43,7 +43,7 @@ pub fn messages_trigger(
             .child(
                 div()
                     .debug_selector(|| FOOTER_WARNING_ICON_SELECTOR.to_owned())
-                    .child(icon(IconName::TriangleAlert, theme::TEXT_MUTED)),
+                    .child(icon(IconName::TriangleAlert, theme::palette().text_muted)),
             )
             .child(copy::MESSAGES_TRIGGER)
             .children(props.unread.into_iter().filter(|(_, count)| *count > 0).map(

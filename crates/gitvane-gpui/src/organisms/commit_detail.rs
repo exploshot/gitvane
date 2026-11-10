@@ -140,7 +140,7 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_1()
         .border_b_1()
-        .border_color(rgb(theme::BORDER));
+        .border_color(rgb(theme::palette().border));
     if let Some(mode) = inspection.mode() {
         return header
             .child(text_action(

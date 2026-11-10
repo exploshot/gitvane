@@ -127,7 +127,7 @@ fn cherry_pick_applies_multiple_revisions_in_order_with_revert_style_json() {
     common::assert_success(&reply, "cherry-pick", "cherryPickCommits");
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
-    assert_eq!(reply["result"]["data"]["commitOid"], history[0].to_string());
+    assert_eq!(reply["result"]["data"]["commit"]["commitOid"], history[0].to_string());
     assert_eq!(fixture.repo.find_commit(history[0]).unwrap().message().unwrap(), SECOND_MESSAGE);
     assert_eq!(fixture.repo.find_commit(history[1]).unwrap().message().unwrap(), FIRST_MESSAGE);
     assert_eq!(history[2], target);
@@ -282,7 +282,7 @@ async fn remote_cherry_pick_executes_through_daemon_grant_with_the_same_json_env
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
     assert_eq!(history[2], target);
-    assert_eq!(reply["result"]["data"]["commitOid"], history[0].to_string());
+    assert_eq!(reply["result"]["data"]["commit"]["commitOid"], history[0].to_string());
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), PICKED_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
 }

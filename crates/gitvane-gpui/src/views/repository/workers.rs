@@ -8,7 +8,7 @@ use gitvane_core::remote_workers::{
 use gpui::prelude::*;
 use gpui::{
     AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity,
-    Window,
+    Window, div,
 };
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::ResourceBundleStatus;

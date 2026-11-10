@@ -24,9 +24,9 @@ use shared_types::remote_protocol::{
     ProtocolText, RemoteSessionId, RequestId, RpcRequest, ServerWelcome,
 };
 use shared_types::remote_workers::{
-    WORKER_OUTPUT_UNREGISTERED_LEASE, WorkerControlResult, WorkerOutcome, WorkerOutputText,
-    WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileLabel, WorkerProfileList,
-    WorkerStream, WorkerTaskInput,
+    WORKER_OUTPUT_UNREGISTERED_LEASE, WorkerControlResult, WorkerOutcome, WorkerOutputFrame,
+    WorkerOutputText, WorkerOutputUpdate, WorkerProfile, WorkerProfileId, WorkerProfileLabel,
+    WorkerProfileList, WorkerStream, WorkerTaskInput,
 };
 use shared_types::{AgentLeaseStatus, AgentWorktreeLease};
 use std::sync::atomic::AtomicUsize;

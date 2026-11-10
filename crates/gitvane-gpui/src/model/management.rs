@@ -1,0 +1,606 @@
+use std::path::Path;
+
+use shared_types::{
+    BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
+    BranchRemovalRequest, StashApplyRequest, StashDropRequest, StashEntry, StashSaveRequest,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    Worktree, WorktreeUnavailableReason,
+};
+use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
+
+use super::rebase::short_oid;
+use crate::copy;
+use crate::element_ids;
+
+pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
+const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
+const HIDDEN_NAME_PREFIX: char = '.';
+const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
+const DETAIL_SEPARATOR: &str = " \u{b7} ";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagementTab {
+    Worktrees,
+    Stashes,
+    Submodules,
+    BranchHealth,
+}
+
+impl ManagementTab {
+    pub const ALL: [Self; 4] =
+        [Self::Worktrees, Self::Stashes, Self::Submodules, Self::BranchHealth];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Worktrees => copy::MANAGE_WORKTREES,
+            Self::Stashes => copy::MANAGE_STASHES,
+            Self::Submodules => copy::MANAGE_SUBMODULES,
+            Self::BranchHealth => copy::MANAGE_BRANCH_HEALTH,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Worktrees => element_ids::SLUG_WORKTREES,
+            Self::Stashes => element_ids::SLUG_STASHES,
+            Self::Submodules => element_ids::SLUG_SUBMODULES,
+            Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
+        }
+    }
+
+    pub fn input(self) -> Option<ManagementInput> {
+        match self {
+            Self::Worktrees => Some(ManagementInput {
+                placeholder: copy::WORKTREE_NAME_PLACEHOLDER,
+                submit_label: copy::WORKTREE_ADD,
+                submit: ManagementAction::AddWorktree,
+            }),
+            Self::Stashes => Some(ManagementInput {
+                placeholder: copy::STASH_MESSAGE_PLACEHOLDER,
+                submit_label: copy::STASH_SAVE,
+                submit: ManagementAction::SaveStash,
+            }),
+            Self::Submodules | Self::BranchHealth => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManagementInput {
+    pub placeholder: &'static str,
+    pub submit_label: &'static str,
+    pub submit: ManagementAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagementAction {
+    Open(ManagementTab),
+    Close,
+    AddWorktree,
+    SaveStash,
+    RemoveWorktree(usize),
+    ApplyStash(usize),
+    DropStash(usize),
+    RemoveBranch(usize),
+    InspectSubmodule(usize),
+    Confirm,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagementRow {
+    pub label: String,
+    pub detail: String,
+    pub actions: Vec<(ManagementAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagementBody {
+    Loading,
+    Notice(&'static str),
+    Rows(Vec<ManagementRow>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagementRefusal {
+    EmptyName,
+    InvalidName,
+    NoParent,
+}
+
+impl ManagementRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::EmptyName => copy::REFUSAL_NAME_EMPTY,
+            Self::InvalidName => copy::REFUSAL_NAME_INVALID,
+            Self::NoParent => copy::REFUSAL_NO_PARENT,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagementConfirmation {
+    pub title: &'static str,
+    pub warning: &'static str,
+    pub confirm: &'static str,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagementPlan {
+    pub operation: MutationOperation,
+    pub job: &'static str,
+    pub failure: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pending {
+    RemoveWorktree(usize),
+    DropStash(usize),
+    RemoveBranch(usize),
+}
+
+#[derive(Debug, Default)]
+pub struct ManagementModel {
+    tab: Option<ManagementTab>,
+    draft: String,
+    worktrees: Option<Vec<Worktree>>,
+    submodules: Option<SubmoduleListing>,
+    inspection: Option<SubmoduleInspection>,
+    hygiene: Option<BranchHygieneReport>,
+    pending: Option<Pending>,
+}
+
+impl ManagementModel {
+    pub fn tab(&self) -> Option<ManagementTab> {
+        self.tab
+    }
+
+    pub fn open(&mut self, tab: ManagementTab) {
+        self.tab = Some(tab);
+        self.draft.clear();
+        self.pending = None;
+        match tab {
+            ManagementTab::Worktrees => self.worktrees = None,
+            ManagementTab::Stashes => {}
+            ManagementTab::Submodules => {
+                self.submodules = None;
+                self.inspection = None;
+            }
+            ManagementTab::BranchHealth => self.hygiene = None,
+        }
+    }
+
+    pub fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    pub fn set_draft(&mut self, draft: String) {
+        self.draft = draft;
+    }
+
+    pub fn set_worktrees(&mut self, worktrees: Vec<Worktree>) {
+        self.worktrees = Some(worktrees);
+    }
+
+    pub fn set_submodules(&mut self, listing: SubmoduleListing) {
+        self.submodules = Some(listing);
+    }
+
+    pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
+        self.inspection = Some(inspection);
+    }
+
+    pub fn set_hygiene(&mut self, report: BranchHygieneReport) {
+        self.hygiene = Some(report);
+    }
+
+    pub fn request_removal(&mut self, index: usize) {
+        self.pending = Some(Pending::RemoveWorktree(index));
+    }
+
+    pub fn request_drop(&mut self, index: usize) {
+        self.pending = Some(Pending::DropStash(index));
+    }
+
+    pub fn request_branch_removal(&mut self, index: usize) {
+        self.pending = Some(Pending::RemoveBranch(index));
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
+        match self.pending? {
+            Pending::RemoveWorktree(index) => {
+                let worktree = self.worktrees.as_ref()?.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::REMOVE_WORKTREE_TITLE,
+                    warning: copy::REMOVE_WORKTREE_WARNING,
+                    confirm: copy::WORKTREE_REMOVE,
+                    subject: copy::remove_subject(&worktree.path),
+                })
+            }
+            Pending::DropStash(index) => {
+                let stash = stashes.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::DROP_STASH_TITLE,
+                    warning: copy::DROP_STASH_WARNING,
+                    confirm: copy::STASH_DROP,
+                    subject: copy::drop_subject(&stash_label(stash)),
+                })
+            }
+            Pending::RemoveBranch(index) => {
+                let report = self.hygiene.as_ref()?;
+                let row = report.health.as_ref()?.rows.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::REMOVE_BRANCH_TITLE,
+                    warning: copy::REMOVE_BRANCH_WARNING,
+                    confirm: copy::HEALTH_REMOVE,
+                    subject: copy::remove_branch_subject(&row.branch_name),
+                })
+            }
+        }
+    }
+
+    pub fn confirm(&mut self, stashes: &[StashEntry]) -> Option<ManagementPlan> {
+        let pending = self.pending.take()?;
+        match pending {
+            Pending::RemoveWorktree(index) => {
+                self.worktrees.as_ref()?.get(index).map(remove_worktree_plan)
+            }
+            Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
+            Pending::RemoveBranch(index) => self.branch_removal_plan(index),
+        }
+    }
+
+    fn branch_removal_plan(&self, index: usize) -> Option<ManagementPlan> {
+        let report = self.hygiene.as_ref()?;
+        let row = report.health.as_ref()?.rows.get(index)?;
+        let entry = removable_entry(report, row)?;
+        Some(ManagementPlan {
+            operation: MutationOperation::RemoveBranchAndWorktree {
+                base_ref: report.base_ref.clone(),
+                request: BranchRemovalRequest {
+                    branch_name: entry.branch_name.clone(),
+                    observed_tip_oid: entry.tip_oid.clone()?,
+                    observed_verdict: entry.verdict.clone(),
+                },
+            },
+            job: copy::JOB_REMOVING_BRANCH,
+            failure: copy::BRANCH_REMOVE_FAILED,
+        })
+    }
+
+    pub fn add_worktree(&self, repository: &Path) -> Result<ManagementPlan, ManagementRefusal> {
+        let name = valid_name(&self.draft)?;
+        let parent = repository.parent().ok_or(ManagementRefusal::NoParent)?;
+        let folder = repository.file_name().ok_or(ManagementRefusal::NoParent)?;
+        let path = parent.join(format!("{}-{name}", folder.to_string_lossy()));
+        let worktree_path = path.to_str().ok_or(ManagementRefusal::NoParent)?.to_owned();
+        Ok(ManagementPlan {
+            operation: MutationOperation::AddWorktree {
+                name: name.to_owned(),
+                worktree_path,
+                branch_name: name.to_owned(),
+                placement: WorktreePlacement::OutsideRepository,
+            },
+            job: copy::JOB_ADDING_WORKTREE,
+            failure: copy::WORKTREE_ADD_FAILED,
+        })
+    }
+
+    pub fn save_stash(&self) -> ManagementPlan {
+        let message = self.draft.trim();
+        ManagementPlan {
+            operation: MutationOperation::SaveStash {
+                request: StashSaveRequest {
+                    message: (!message.is_empty()).then(|| message.to_owned()),
+                    include_untracked: false,
+                    keep_index: false,
+                },
+            },
+            job: copy::JOB_SAVING_STASH,
+            failure: copy::STASH_SAVE_FAILED,
+        }
+    }
+
+    pub fn apply_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
+        stashes.get(index).map(|stash| ManagementPlan {
+            operation: MutationOperation::ApplyStash {
+                request: StashApplyRequest {
+                    index: stash.index,
+                    oid: stash.oid.clone(),
+                    reinstate_index: false,
+                },
+            },
+            job: copy::JOB_APPLYING_STASH,
+            failure: copy::STASH_APPLY_FAILED,
+        })
+    }
+
+    pub fn submodule_path(&self, index: usize) -> Option<String> {
+        self.submodules.as_ref()?.entries.get(index).map(|entry| entry.path.clone())
+    }
+
+    pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
+        match self.tab {
+            None => ManagementBody::Notice(copy::MANAGEMENT_LOADING),
+            Some(ManagementTab::Worktrees) => match &self.worktrees {
+                None => ManagementBody::Loading,
+                Some(worktrees) => {
+                    rows_or(worktrees.iter().enumerate().map(worktree_row), copy::WORKTREE_EMPTY)
+                }
+            },
+            Some(ManagementTab::Stashes) => {
+                rows_or(stashes.iter().enumerate().map(stash_row), copy::STASH_EMPTY)
+            }
+            Some(ManagementTab::Submodules) => match &self.submodules {
+                None => ManagementBody::Loading,
+                Some(listing) => {
+                    let inspection = self.inspection.as_ref();
+                    let entries = listing
+                        .entries
+                        .iter()
+                        .enumerate()
+                        .map(|(index, entry)| submodule_row(index, entry, inspection));
+                    let issues = listing.issues.iter().map(|issue| ManagementRow {
+                        label: copy::SUBMODULE_ISSUE.to_owned(),
+                        detail: issue.path.clone().into_iter().collect(),
+                        actions: Vec::new(),
+                    });
+                    let truncated = listing.truncation.iter().map(|_| ManagementRow {
+                        label: copy::SUBMODULE_TRUNCATED.to_owned(),
+                        detail: String::new(),
+                        actions: Vec::new(),
+                    });
+                    rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+                }
+            },
+            Some(ManagementTab::BranchHealth) => match &self.hygiene {
+                None => ManagementBody::Loading,
+                Some(report) => match &report.health {
+                    None => ManagementBody::Notice(copy::HEALTH_EMPTY),
+                    Some(health) => rows_or(
+                        health
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .map(|(index, row)| health_row(index, row, report)),
+                        copy::HEALTH_EMPTY,
+                    ),
+                },
+            },
+        }
+    }
+}
+
+fn rows_or(rows: impl Iterator<Item = ManagementRow>, empty: &'static str) -> ManagementBody {
+    let rows: Vec<ManagementRow> = rows.collect();
+    if rows.is_empty() { ManagementBody::Notice(empty) } else { ManagementBody::Rows(rows) }
+}
+
+fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
+    let name = draft.trim();
+    if name.is_empty() {
+        return Err(ManagementRefusal::EmptyName);
+    }
+    if name.contains(FORBIDDEN_NAME_CHARACTERS) || name.starts_with(HIDDEN_NAME_PREFIX) {
+        return Err(ManagementRefusal::InvalidName);
+    }
+    Ok(name)
+}
+
+pub fn stash_label(stash: &StashEntry) -> String {
+    copy::stash_label(stash.index, &stash.message)
+}
+
+fn join(parts: impl IntoIterator<Item = String>) -> String {
+    parts.into_iter().collect::<Vec<_>>().join(DETAIL_SEPARATOR)
+}
+
+fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
+    match reason {
+        WorktreeUnavailableReason::Missing => copy::WORKTREE_MISSING,
+        WorktreeUnavailableReason::PermissionDenied => copy::WORKTREE_DENIED,
+        WorktreeUnavailableReason::InvalidRepository => copy::WORKTREE_INVALID,
+    }
+}
+
+pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
+    let operation = if worktree.prunable || worktree.unavailable_reason.is_some() {
+        MutationOperation::RemoveWorktreeRegistration { worktree_path: worktree.path.clone() }
+    } else {
+        MutationOperation::RemoveWorktree {
+            worktree_path: worktree.path.clone(),
+            force: WORKTREE_REMOVE_WITHOUT_FORCE,
+        }
+    };
+    ManagementPlan {
+        operation,
+        job: copy::JOB_REMOVING_WORKTREE,
+        failure: copy::WORKTREE_REMOVE_FAILED,
+    }
+}
+
+fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::DropStash {
+            request: StashDropRequest { index: stash.index, oid: stash.oid.clone() },
+        },
+        job: copy::JOB_DROPPING_STASH,
+        failure: copy::STASH_DROP_FAILED,
+    }
+}
+
+fn worktree_row((index, worktree): (usize, &Worktree)) -> ManagementRow {
+    let branch = match &worktree.branch_name {
+        Some(name) => name.clone(),
+        None => copy::WORKTREE_DETACHED.to_owned(),
+    };
+    let flags = [
+        worktree.locked.then(|| copy::WORKTREE_LOCKED.to_owned()),
+        worktree.prunable.then(|| copy::WORKTREE_PRUNABLE.to_owned()),
+        worktree.unavailable_reason.map(|reason| worktree_unavailable_line(reason).to_owned()),
+    ];
+    let label = if worktree.unavailable_reason.is_some() || worktree.prunable {
+        copy::WORKTREE_REMOVE_REGISTRATION
+    } else {
+        copy::WORKTREE_REMOVE
+    };
+    ManagementRow {
+        label: worktree.path.clone(),
+        detail: join(std::iter::once(branch).chain(flags.into_iter().flatten())),
+        actions: if worktree.locked {
+            Vec::new()
+        } else {
+            vec![(ManagementAction::RemoveWorktree(index), label)]
+        },
+    }
+}
+
+fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
+    ManagementRow {
+        label: stash_label(stash),
+        detail: stash.branch_name.clone().into_iter().collect(),
+        actions: vec![
+            (ManagementAction::ApplyStash(index), copy::STASH_APPLY),
+            (ManagementAction::DropStash(index), copy::STASH_DROP),
+        ],
+    }
+}
+
+fn presence_line(presence: &SubmodulePresence) -> &'static str {
+    match presence {
+        SubmodulePresence::Missing => copy::SUBMODULE_MISSING,
+        SubmodulePresence::Empty => copy::SUBMODULE_EMPTY_DIRECTORY,
+        SubmodulePresence::NotARepository => copy::SUBMODULE_NOT_REPOSITORY,
+        SubmodulePresence::Present => copy::SUBMODULE_PRESENT,
+        SubmodulePresence::Refused { .. } => copy::SUBMODULE_REFUSED,
+    }
+}
+
+fn pin_line(pin: &SubmodulePin) -> String {
+    match pin {
+        SubmodulePin::Pinned { oid } => format!("{} {}", copy::PIN_PINNED, short_oid(oid)),
+        SubmodulePin::Absent | SubmodulePin::Unborn => copy::PIN_ABSENT.to_owned(),
+        SubmodulePin::NotGitlink => copy::PIN_NOT_GITLINK.to_owned(),
+        SubmodulePin::Unavailable => copy::PIN_UNAVAILABLE.to_owned(),
+    }
+}
+
+fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
+    match pin {
+        SubmoduleIndexPin::Staged { oid } => {
+            Some(format!("{} {}", copy::PIN_PINNED, short_oid(oid)))
+        }
+        SubmoduleIndexPin::Conflicted { .. } => Some(copy::PIN_CONFLICTED.to_owned()),
+        SubmoduleIndexPin::Unavailable => Some(copy::PIN_UNAVAILABLE.to_owned()),
+        SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink => None,
+    }
+}
+
+fn head_line(head: &SubmoduleHead) -> String {
+    match head {
+        SubmoduleHead::Unborn => copy::SUBMODULE_UNBORN_HEAD.to_owned(),
+        SubmoduleHead::Detached { oid } => short_oid(oid),
+        SubmoduleHead::Branch { name, oid } => format!("{name} {}", short_oid(oid)),
+    }
+}
+
+fn dirty_line(dirty: &SubmoduleDirty) -> String {
+    match dirty {
+        SubmoduleDirty::Clean => copy::SUBMODULE_CLEAN.to_owned(),
+        SubmoduleDirty::Dirty { modified, staged, untracked, .. } => {
+            copy::dirty_counts(*modified, *staged, *untracked)
+        }
+        SubmoduleDirty::Unknown { .. } => copy::SUBMODULE_DIRTY_UNKNOWN.to_owned(),
+    }
+}
+
+fn checkout_line(checkout: &SubmoduleCheckout) -> String {
+    match checkout {
+        SubmoduleCheckout::Missing => copy::SUBMODULE_MISSING.to_owned(),
+        SubmoduleCheckout::NotARepository => copy::SUBMODULE_NOT_REPOSITORY.to_owned(),
+        SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED.to_owned(),
+        SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
+        SubmoduleCheckout::Available { head, dirty, .. } => {
+            format!("{}{DETAIL_SEPARATOR}{}", head_line(head), dirty_line(dirty))
+        }
+    }
+}
+
+fn submodule_row(
+    index: usize,
+    entry: &SubmoduleEntry,
+    inspection: Option<&SubmoduleInspection>,
+) -> ManagementRow {
+    let name = match &entry.metadata {
+        SubmoduleMetadata::Configured { name, .. } => name.clone(),
+        SubmoduleMetadata::Undeclared => copy::SUBMODULE_UNDECLARED.to_owned(),
+    };
+    let inspected = inspection.filter(|inspected| inspected.entry.path == entry.path);
+    let checkout = inspected.map(|inspected| checkout_line(&inspected.checkout));
+    ManagementRow {
+        label: entry.path.clone(),
+        detail: join(
+            [name, presence_line(&entry.presence).to_owned(), pin_line(&entry.head_pin)]
+                .into_iter()
+                .chain(index_pin_line(&entry.index_pin))
+                .chain(checkout),
+        ),
+        actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
+    }
+}
+
+fn reason_line(reason: BranchHealthReason) -> &'static str {
+    match reason {
+        BranchHealthReason::Unknown => copy::HEALTH_UNKNOWN,
+        BranchHealthReason::Merged => copy::HEALTH_MERGED,
+        BranchHealthReason::Stale => copy::HEALTH_STALE,
+        BranchHealthReason::Diverged => copy::HEALTH_DIVERGED,
+        BranchHealthReason::Current => copy::HEALTH_CURRENT,
+    }
+}
+
+fn removable_entry<'a>(
+    report: &'a BranchHygieneReport,
+    row: &BranchHealthRow,
+) -> Option<&'a BranchHygieneEntry> {
+    if row.protected {
+        return None;
+    }
+    report.entries.iter().find(|entry| {
+        entry.branch_name == row.branch_name && !entry.is_head && entry.tip_oid.is_some()
+    })
+}
+
+fn health_row(index: usize, row: &BranchHealthRow, report: &BranchHygieneReport) -> ManagementRow {
+    let divergence = match (row.ahead, row.behind) {
+        (Some(ahead), Some(behind)) => copy::ahead_behind(ahead, behind),
+        _ => copy::UNKNOWN_VALUE.to_owned(),
+    };
+    let age = match row.age_days {
+        Some(days) => copy::age_days(days),
+        None => copy::UNKNOWN_VALUE.to_owned(),
+    };
+    ManagementRow {
+        label: row.branch_name.clone(),
+        detail: join(
+            [reason_line(row.reason).to_owned(), divergence, age]
+                .into_iter()
+                .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned())),
+        ),
+        actions: if removable_entry(report, row).is_some() {
+            vec![(ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)]
+        } else {
+            Vec::new()
+        },
+    }
+}

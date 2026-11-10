@@ -6,6 +6,7 @@ mod diff;
 mod footer;
 mod graph;
 mod inspection;
+mod management;
 mod message_rows;
 mod operations;
 mod pull_requests;
@@ -44,6 +45,11 @@ pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest}
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
+};
+pub use management::{
+    DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
+    ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use operations::{

@@ -164,7 +164,7 @@ impl RepositoryView {
         });
     }
 
-    fn report_operation_error(
+    pub(super) fn report_operation_error(
         &mut self,
         summary: &'static str,
         error: &Error,
@@ -172,6 +172,7 @@ impl RepositoryView {
     ) {
         if let Some(reason) = mutation_unavailable_reason(error) {
             self.operations.close_all();
+            self.management.close();
             self.state = RepositoryState::Unavailable(reason);
         }
         self.messages
@@ -179,7 +180,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn announce(&mut self, line: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn announce(&mut self, line: &'static str, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Info, line, None, None, cx)
         });

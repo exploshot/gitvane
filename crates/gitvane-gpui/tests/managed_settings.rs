@@ -24,7 +24,6 @@ use tokio::runtime::Runtime;
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
 const SCHEMA: u32 = 14;
-const PAGE_COUNT: usize = 5;
 const ABOUT_ROW_COUNT: usize = 4;
 const SIGNING_ROW_COUNT: usize = 6;
 const FORMAT_SWITCH_COUNT: usize = 2;

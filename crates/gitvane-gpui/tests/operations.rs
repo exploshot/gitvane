@@ -405,6 +405,8 @@ fn rebase_draft_cycles_actions_and_reorders_steps() {
     assert!(rows[2].can_up && !rows[2].can_down);
     assert_eq!(rows[0].short, "aaaaaaa");
     assert!(draft.cycle_action(1));
+    assert_eq!(draft.rows()[1].label, copy::REBASE_REWORD);
+    assert!(draft.cycle_action(1));
     assert_eq!(draft.rows()[1].label, copy::REBASE_EDIT);
     assert!(draft.cycle_action(1));
     assert!(draft.rows()[1].folds);
@@ -428,11 +430,80 @@ fn rebase_draft_builds_the_execute_operation_and_refuses_folding_first() {
         &built.operations[0],
         MutationOperation::ExecuteRebase { plan } if plan.steps.len() == EXPECTED_STEPS
     ));
-    draft.cycle_action(0);
-    draft.cycle_action(0);
+    for _ in 0..3 {
+        draft.cycle_action(0);
+    }
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::FirstStepFolds);
     let empty = RebasePlan { steps: Vec::new(), ..plan() };
     assert_eq!(RebaseDraft::new(empty).unwrap_err(), OperationRefusal::EmptyRebase);
+}
+
+#[test]
+fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
+    let mut subjects = plan();
+    subjects.steps[1].message = Some("original".to_owned());
+    let mut draft = RebaseDraft::new(subjects).expect("draft");
+    assert!(!draft.begin_edit(1));
+    assert!(draft.editing_text().is_none());
+    assert!(draft.rows().iter().all(|row| row.message.is_none() && !row.editing));
+    assert!(draft.cycle_action(1));
+    assert!(draft.begin_edit(1));
+    assert_eq!(draft.editing_text(), Some("original"));
+    assert!(draft.set_editing_text("reworded".to_owned()));
+    let rows = draft.rows();
+    assert_eq!(rows.iter().filter(|row| row.message.is_some()).count(), 1);
+    assert_eq!(rows[1].message.as_deref(), Some("reworded"));
+    assert!(rows[1].editing);
+    let built = draft.execute().expect("execute plan");
+    assert!(matches!(
+        &built.operations[0],
+        MutationOperation::ExecuteRebase { plan }
+            if plan.steps[1].action == RebaseAction::Reword
+                && plan.steps[1].message.as_deref() == Some("reworded")
+    ));
+    assert!(draft.cycle_action(1));
+    assert!(draft.editing_text().is_none());
+    assert!(!draft.set_editing_text("ignored".to_owned()));
+    let restored = draft.execute().expect("execute plan");
+    assert!(matches!(
+        &restored.operations[0],
+        MutationOperation::ExecuteRebase { plan }
+            if plan.steps[1].message.as_deref() == Some("original")
+    ));
+}
+
+#[test]
+fn reword_without_a_message_is_refused() {
+    let mut draft = RebaseDraft::new(plan()).expect("draft");
+    assert!(draft.cycle_action(2));
+    assert!(draft.begin_edit(2));
+    assert_eq!(draft.editing_text(), Some(""));
+    assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
+    assert!(draft.set_editing_text("  \n".to_owned()));
+    assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
+    assert!(draft.set_editing_text("subject".to_owned()));
+    assert!(draft.execute().is_ok());
+    assert!(!OperationRefusal::BlankRewordMessage.line().is_empty());
+}
+
+#[test]
+fn dragging_a_step_reorders_it_and_ends_message_editing() {
+    let mut draft = RebaseDraft::new(plan()).expect("draft");
+    let before: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(before.len(), EXPECTED_STEPS);
+    assert!(draft.cycle_action(0));
+    assert!(draft.begin_edit(0));
+    assert!(draft.reorder(0, EXPECTED_STEPS - 1));
+    let after: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(after, [before[1].clone(), before[2].clone(), before[0].clone()]);
+    assert!(draft.rows().iter().all(|row| !row.editing));
+    assert!(draft.editing_text().is_none());
+    assert!(!draft.reorder(1, 1));
+    assert!(!draft.reorder(EXPECTED_STEPS, 0));
+    assert!(!draft.reorder(0, EXPECTED_STEPS));
+    assert!(draft.reorder(EXPECTED_STEPS - 1, 0));
+    let restored: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(restored, before);
 }
 
 #[test]

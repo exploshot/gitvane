@@ -22,6 +22,7 @@ pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
+pub const REFUSAL_BLANK_REWORD_MESSAGE: &str = "A reworded commit needs a message";
 pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the current operation";
 
 pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
@@ -97,6 +98,7 @@ pub const REBASE_DROP: &str = "drop";
 pub const REBASE_REWORD: &str = "reword";
 pub const REBASE_MOVE_UP: &str = "Up";
 pub const REBASE_MOVE_DOWN: &str = "Down";
+pub const REBASE_MESSAGE_PLACEHOLDER: &str = "Commit message";
 
 pub fn session_label(source: &str, target: &str, operation: &str) -> String {
     format!("{source} -> {target} ({operation})")

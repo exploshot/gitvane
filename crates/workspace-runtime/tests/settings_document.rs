@@ -172,6 +172,7 @@ fn repository_reset_clears_the_override_in_the_store() {
     let directory = tempfile::tempdir().expect("directory");
     let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
     let common = directory.path().join("repository.git");
+    git2::Repository::init_bare(&common).expect("repository");
     let seeded = RepositorySettings {
         structural_merge_enabled: Some(false),
         os_sandbox_agents_enabled: Some(true),

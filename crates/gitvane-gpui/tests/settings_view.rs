@@ -919,7 +919,7 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
         cx,
         setting_control_id(FONT_SIZE_KEY, copy::SETTINGS_TEXT_PLACEHOLDER).to_string(),
     );
-    cx.update(|window, cx| view.read(cx).focus(window, cx));
+    cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(cx);
 }
 

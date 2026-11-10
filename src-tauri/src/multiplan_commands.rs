@@ -17,7 +17,7 @@ use workspace_runtime::multiplan_actions;
 use workspace_runtime::multiplan_questions;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::repository_scope;
+use crate::ipc::dispatch::{GitOperationKind, repository_scope, run_repository_identity_operation};
 
 const RUN_SERVICES_UNAVAILABLE: &str = "run services unavailable";
 
@@ -297,10 +297,13 @@ pub async fn multiplan_create_from_stack(
     stack_id: String,
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<MultiplanAnalysis, IpcError> {
-    workspace_runtime::multiplan_imports::create_from_stack(
+    repository_scope().require_granted_repository_path(Path::new(&repository_path))?;
+    let repository_identity =
+        run_repository_identity_operation(repository_path, GitOperationKind::Read, Ok).await?;
+    workspace_runtime::multiplan_imports::create_from_stack_at_identity(
         &store,
         title,
-        &repository_path,
+        &repository_identity,
         &stack_id,
         now_ms()?,
     )

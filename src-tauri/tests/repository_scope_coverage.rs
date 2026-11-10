@@ -32,6 +32,8 @@ const AGENT_RUN_START_COMMAND: &str = "start_agent_run";
 const AGENT_RUN_CORE_SUBMIT: &str = "submit_agent_run";
 const AGENT_RUN_EXTERNAL_SUBMIT: &str = "submit_external";
 const AGENT_RUN_SUBMIT: &str = "submit";
+const AGENT_RUN_SUBMIT_ISOLATED: &str = "submit_with_author_isolation";
+const AGENT_RUN_ADMIT_SUBMISSION: &str = "admit_submission";
 const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agent_tooling.rs";
 const LOCAL_AGENT_REVIEW_SOURCE: &str = "src/local_agent_review_commands.rs";
 const LOCAL_AGENT_REVIEW_START: &str = "start_local_agent_review";
@@ -182,8 +184,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 73;
-const TYPED_READ_COMMANDS: usize = 41;
+const READ_REGISTRY_COMMANDS: usize = 75;
+const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
 const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
@@ -210,6 +212,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "HistorySearch",
     "HistoryPurges",
     "HistorySize",
+    "ImageBlob",
     "MergeConflicts",
     "MessageInsights",
     "ParseRebase",
@@ -230,7 +233,7 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
     "Worktrees",
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
-const CLI_TYPED_READ_COMMANDS: usize = 20;
+const CLI_TYPED_READ_COMMANDS: usize = 21;
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
@@ -320,6 +323,12 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "get_branch_integration_conflicts",
         "../crates/cli/src/commands/integrate.rs",
         "remaining_conflicts",
+    ),
+    (
+        "PrepareBranchCleanup",
+        "prepare_branch_cleanup",
+        "../crates/cli/src/commands/branch.rs",
+        "cleanup_branches",
     ),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 50;
@@ -446,22 +455,25 @@ const LOCAL_CHECK_REQUEST_ARGUMENT: &str = "request";
 const LOCAL_CHECK_CHOKEPOINT: &str = "run_custom_repository_mutation";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 8] = [
     "create_local_pull_request",
     "advance_local_pull_request",
     "merge_local_pull_request",
     "reply_local_review_thread",
     "resolve_local_review_thread",
     "run_local_checks",
+    "put_local_check_definition",
+    "remove_local_check_definition",
 ];
 const LOCAL_PULL_REQUEST_COMMAND_MARKERS: [&str; 3] =
     ["local_pull_request", "local_review_thread", "local_check"];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 5] = [
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 6] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "list_local_review_threads",
     "get_latest_local_check_run",
+    "list_local_check_definitions",
 ];
 const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str, IdentityArgument); 7] = [
     ("get_conflict_agent_bundle", "bundle", IdentityArgument::Direct(1)),
@@ -490,7 +502,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 37] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 40] = [
     "search_history",
     "start_agent_run",
     "start_preview",
@@ -535,10 +547,12 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 37] = [
     "get_branch_integration_conflicts",
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
+    "put_local_check_definition",
+    "list_local_check_definitions",
+    "remove_local_check_definition",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 24] = [
     "save_workspace_session",
-    "load_recent_repositories",
     "replace_recent_repositories",
     "get_provider_review",
     "get_ci_insights",
@@ -559,6 +573,9 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 22] = [
     "open_provider_issue_in_browser",
     "get_provider_issue",
     "resolve_review_pull_request_id",
+    "get_provider_reference",
+    "get_review_image_diff",
+    "read_review_image_blob",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const GLOBAL_SIGNING_WRITE_COMMAND: &str = "set_global_signing_value";
@@ -622,7 +639,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 187] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 207] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -662,7 +679,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 187] = [
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "use"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "classify_with_cache"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "cleanup_decision"),
-    ("../crates/workspace-runtime/src/branch_hygiene.rs", "execute_cleanup_guarded"),
+    ("../crates/workspace-runtime/src/branch_hygiene.rs", "protected_worktree_bases"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "fresh_worktree_skip_reason"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "remove"),
     ("../crates/workspace-runtime/src/branch_hygiene.rs", "undo"),
@@ -724,14 +741,43 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 187] = [
     ("../crates/workspace-runtime/src/local_review_quality.rs", "local_check_refusal"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::advance"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::create"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::matches_advance"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open"),
+    ("../crates/workspace-runtime/src/agent_runs.rs", "RunServices::cleanup_terminal_run"),
+    (
+        "../crates/workspace-runtime/src/lease_gate.rs",
+        "LeaseMutationAdmission::acquire_for_operation",
+    ),
+    (
+        "../crates/workspace-runtime/src/lease_gate.rs",
+        "LeaseMutationAdmission::acquire_worktree_cleanup",
+    ),
+    (
+        "../crates/workspace-runtime/src/lease_gate.rs",
+        "LeaseMutationAdmission::run_worktree_candidates",
+    ),
+    ("../crates/workspace-runtime/src/local_checks.rs", "definition_repository_identity"),
+    ("../crates/workspace-runtime/src/multiplan.rs", "build_target"),
+    ("../crates/workspace-runtime/src/multiplan.rs", "merged_delivery_recovery"),
+    ("../crates/workspace-runtime/src/multiplan.rs", "reconcile_merged_artifact"),
+    ("../crates/workspace-runtime/src/multiplan.rs", "repository_memberships"),
+    ("../crates/workspace-runtime/src/multiplan.rs", "require_repository_binding"),
+    ("../crates/workspace-runtime/src/multiplan_imports.rs", "create_from_stack"),
+    ("../crates/workspace-runtime/src/multiplan_imports.rs", "repository_binding"),
+    ("src/agent_run_commands.rs", "current_agent_host_approval"),
+    ("src/review_analysis_commands.rs", "get_review_image_diff_within"),
+    ("src/review_analysis_commands.rs", "read_review_image_blob_within"),
     ("../crates/workspace-runtime/src/agent_author.rs", "use"),
+    ("../crates/workspace-runtime/src/dashboard_session.rs", "use"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::head"),
     ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::position_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "prepare_author_worktree"),
     ("../crates/workspace-runtime/src/agent_author.rs", "author_artifact"),
     ("../crates/workspace-runtime/src/agent_author.rs", "publish_author_run"),
-    ("../crates/workspace-runtime/src/agent_author.rs", "publish_author_artifact"),
+    ("../crates/workspace-runtime/src/agent_author.rs", "publish_author_artifact_with_git"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "use"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "pinned_pull_request"),
     ("../crates/workspace-runtime/src/local_agent_review.rs", "list_admitted_local_agent_reviews"),
@@ -772,7 +818,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 187] = [
     ),
     (
         "../crates/workspace-runtime/src/repository_scope.rs",
-        "RepositoryScope::restore_repository_grant",
+        "RepositoryScope::restore_authorized_repository_grant",
     ),
     ("../crates/workspace-runtime/src/repository_scope.rs", "RepositoryScope::prepare_entry"),
     (
@@ -1308,6 +1354,31 @@ const ISSUE_TRACKER_COMMANDS_MODULE: &str = "src/issue_tracker_commands.rs";
 const ADMISSION_HELPERS: [(&str, &str); 1] = [(ISSUE_TRACKER_COMMANDS_MODULE, "admitted_bindings")];
 const CORE_ISSUE_TRACKER_SOURCE: &str = "../crates/gitvane-core/src/issue_trackers.rs";
 const CORE_ISSUE_TRACKER_MODULE: &str = "issue_trackers";
+const ISSUE_PREVIEW_EXECUTOR: &str = "execute_preview_operation";
+const ISSUE_PREVIEW_COMMANDS: [&str; 3] = [
+    "get_issue_tracker_preview",
+    "get_cancellable_issue_tracker_preview",
+    "warm_issue_tracker_previews",
+];
+const MULTIPLAN_READY_BUILD_COMMAND: &str = "multiplan_start_ready_build";
+const MULTIPLAN_STACK_COMMAND: &str = "multiplan_create_from_stack";
+const GRANT_REQUIREMENT_CALL: &str = "require_granted_repository_path";
+const FLOW_COMMANDS_MODULE: &str = "src/flow_commands.rs";
+const FLOW_EXECUTION_GRANT_HELPER: &str = "require_execution_granted";
+const FLOW_EXECUTION_GRANT_ENTRYPOINTS: [&str; 2] =
+    ["require_execution_id_granted", "retain_granted_executions"];
+const FLOW_EXECUTION_COMMANDS: [(&str, &str); 6] = [
+    ("approve_flow_execution", "require_execution_id_granted"),
+    ("reject_flow_execution", "require_execution_id_granted"),
+    ("stop_flow_execution", "require_execution_id_granted"),
+    ("list_flow_executions", "retain_granted_executions"),
+    ("get_flow_execution", "require_execution_id_granted"),
+    ("get_flow_execution_for_run", "require_execution_granted"),
+];
+const CORE_ISSUE_PREVIEWS_SOURCE: &str = "../crates/gitvane-core/src/issue_previews.rs";
+const CORE_ISSUE_PREVIEWS_ENTRY: &str = "execute";
+const CORE_PREVIEW_MODE_ENTRY: &str = "preview_request_mode_admitted";
+const CORE_PREVIEW_ENTRYPOINTS: usize = 4;
 const CORE_ADMITTED_SUFFIX: &str = "_admitted";
 const CORE_ADMISSION_PARAMETER: &str = "admitted";
 const JIRA_ACTION_COMMANDS: [&str; 4] = [
@@ -2549,8 +2620,17 @@ fn verified_agent_run_scoped_commands(universe: &Universe) -> BTreeSet<String> {
             );
             let external = methods.get(AGENT_RUN_EXTERNAL_SUBMIT).expect("external run submission");
             assert!(EngineScan::of_block(&external.block).calls.contains(AGENT_RUN_SUBMIT));
-            let submit = methods.get(AGENT_RUN_SUBMIT).expect("run submission");
-            assert!(EngineScan::of_block(&submit.block).calls.contains(admission));
+            for (caller, callee) in [
+                (AGENT_RUN_SUBMIT, AGENT_RUN_SUBMIT_ISOLATED),
+                (AGENT_RUN_SUBMIT_ISOLATED, AGENT_RUN_ADMIT_SUBMISSION),
+                (AGENT_RUN_ADMIT_SUBMISSION, admission),
+            ] {
+                let function = methods.get(caller).expect("run submission step");
+                assert!(
+                    EngineScan::of_block(&function.block).calls.contains(callee),
+                    "{caller} must reach {callee}"
+                );
+            }
             assert!(verified.insert(command.to_owned()));
             continue;
         }
@@ -2607,10 +2687,72 @@ fn verified_phase4_scoped_commands(universe: &Universe) -> BTreeSet<String> {
     let state_calls = EngineScan::of_block(&state.block).calls;
     assert!(state_calls.contains("run_repository_read"));
     assert!(state_calls.contains("run_repository_identity_operation"));
-    ["get_agent_run_stats", "start_flow_execution", "get_repository_pr_insights"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect()
+    let mut verified: BTreeSet<String> =
+        ["get_agent_run_stats", "start_flow_execution", "get_repository_pr_insights"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+
+    let tracker_source = parse(ISSUE_TRACKER_COMMANDS_MODULE);
+    let tracker_functions = free_functions(&tracker_source);
+    let executor =
+        tracker_functions.get(ISSUE_PREVIEW_EXECUTOR).expect("registered preview executor");
+    assert!(EngineScan::of_block(&executor.block).dispatches);
+    for command in ISSUE_PREVIEW_COMMANDS {
+        let (signature, block) = universe.commands.get(command).expect("preview command");
+        assert!(takes_repository_path(signature));
+        assert!(
+            EngineScan::of_block(block).calls.contains(ISSUE_PREVIEW_EXECUTOR),
+            "{command} must reach {ISSUE_PREVIEW_EXECUTOR}"
+        );
+        assert!(verified.insert(command.to_owned()));
+    }
+
+    let (ready_signature, ready_block) =
+        universe.commands.get(MULTIPLAN_READY_BUILD_COMMAND).expect("ready build command");
+    assert!(takes_repository_path(ready_signature));
+    assert!(
+        EngineScan::of_block(ready_block).calls.contains(GRANT_REQUIREMENT_CALL),
+        "{MULTIPLAN_READY_BUILD_COMMAND} must require the repository grant"
+    );
+    assert!(verified.insert(MULTIPLAN_READY_BUILD_COMMAND.to_owned()));
+
+    let (stack_signature, stack_block) =
+        universe.commands.get(MULTIPLAN_STACK_COMMAND).expect("stack import command");
+    assert!(takes_repository_path(stack_signature));
+    assert!(
+        matches!(
+            stack_block.stmts.first(),
+            Some(syn::Stmt::Expr(Expr::Try(check), Some(_)))
+                if matches!(check.expr.as_ref(), Expr::MethodCall(call)
+                    if call.method == GRANT_REQUIREMENT_CALL)
+        ),
+        "{MULTIPLAN_STACK_COMMAND} must require the repository grant before any engine call"
+    );
+    assert!(verified.insert(MULTIPLAN_STACK_COMMAND.to_owned()));
+
+    let flow_source = parse(FLOW_COMMANDS_MODULE);
+    let flow_functions = free_functions(&flow_source);
+    let grant_helper =
+        flow_functions.get(FLOW_EXECUTION_GRANT_HELPER).expect("flow execution grant helper");
+    assert!(EngineScan::of_block(&grant_helper.block).calls.contains(GRANT_REQUIREMENT_CALL));
+    for entrypoint in FLOW_EXECUTION_GRANT_ENTRYPOINTS {
+        let function = flow_functions.get(entrypoint).expect("flow execution grant entrypoint");
+        assert!(
+            EngineScan::of_block(&function.block).calls.contains(FLOW_EXECUTION_GRANT_HELPER),
+            "{entrypoint} must require the grant through {FLOW_EXECUTION_GRANT_HELPER}"
+        );
+    }
+    for (command, requirement) in FLOW_EXECUTION_COMMANDS {
+        let (signature, block) = universe.commands.get(command).expect("flow execution command");
+        assert!(takes_repository_path(signature));
+        assert!(
+            EngineScan::of_block(block).calls.contains(requirement),
+            "{command} must call {requirement} before acting on an execution"
+        );
+        assert!(verified.insert(command.to_owned()));
+    }
+    verified
 }
 
 fn verified_agent_tooling_scoped_commands(universe: &Universe) -> BTreeSet<String> {
@@ -4952,7 +5094,7 @@ fn indexed_history_engine_helpers_stay_inside_the_admitted_read_dispatch() {
 
     let reads = parse("../crates/workspace-runtime/src/reads.rs");
     let functions = free_functions(&reads);
-    for name in ["execute_read_in_lane", "execute_admitted_read_in_lane"] {
+    for name in ["execute_read_in_lane_with_hook", "execute_admitted_read_in_lane"] {
         let function = functions
             .get(name)
             .unwrap_or_else(|| panic!("{name} must keep its admitted read dispatch"));
@@ -4997,12 +5139,8 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     let functions = free_functions(&commands);
     let operations = [
         ("get_repository_settings", "read", "run_repository_identity_operation"),
-        ("set_repository_settings", "set", "run_custom_repository_identity_mutation"),
-        (
-            "set_os_sandbox_agents_enabled",
-            "set_os_sandbox_agents",
-            "run_custom_repository_identity_mutation",
-        ),
+        ("set_repository_settings", "execute", "run_custom_repository_identity_mutation"),
+        ("set_os_sandbox_agents_enabled", "execute", "run_custom_repository_identity_mutation"),
     ];
     for (name, operation, chokepoint) in operations {
         let command = functions.get(name).expect("repository settings command");
@@ -5014,20 +5152,14 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     let runtime = parse("../crates/workspace-runtime/src/repository_settings.rs");
     let runtime_functions = free_functions(&runtime);
     assert!(runtime_functions.len() >= operations.len());
-    assert!(
-        history_call_names(&runtime_functions.get("read").expect("read").block)
-            .contains("get_repository_settings")
-    );
-    assert!(
-        history_call_names(&runtime_functions.get("set").expect("set").block)
-            .contains("put_repository_settings")
-    );
-    assert!(
-        history_call_names(
-            &runtime_functions.get("set_os_sandbox_agents").expect("OS sandbox setting").block
-        )
-        .contains("put_repository_settings")
-    );
+    let runtime_calls = |name: &str| {
+        history_call_names(&runtime_functions.get(name).expect("runtime function").block)
+    };
+    assert!(runtime_calls("read").contains("get_repository_settings"));
+    assert!(runtime_calls("write").contains("put_repository_settings"));
+    let execute = runtime_calls("execute");
+    assert!(execute.contains("read"));
+    assert!(execute.contains("write"));
 }
 
 #[test]
@@ -5374,6 +5506,10 @@ struct SelectBranches(Vec<Expr>);
 impl syn::parse::Parse for SelectBranches {
     fn parse(input: syn::parse::ParseStream<'_>) -> syn::Result<Self> {
         let mut expressions = Vec::new();
+        if input.peek(syn::Ident) && input.peek2(syn::Token![;]) {
+            input.parse::<syn::Ident>()?;
+            input.parse::<syn::Token![;]>()?;
+        }
         while !input.is_empty() {
             let _: syn::Ident = input.parse()?;
             input.parse::<syn::Token![=]>()?;
@@ -5700,9 +5836,9 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         assert!(matches!(functions[helper].vis, syn::Visibility::Inherited));
     }
     let mut execute = OrderedReadCalls::default();
-    execute.visit_block(&functions["execute_read_in_lane"].block);
+    execute.visit_block(&functions["execute_read_in_lane_with_hook"].block);
     let mut scheduled = ScheduledReadClosures::default();
-    scheduled.visit_block(&functions["execute_read_in_lane"].block);
+    scheduled.visit_block(&functions["execute_read_in_lane_with_hook"].block);
     assert_eq!(scheduled.bodies.len(), 1);
     let mut execution = OrderedReadCalls::default();
     execution.visit_expr(&scheduled.bodies[0]);
@@ -5728,7 +5864,8 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_read") {
             assert!(
-                ["execute_read_in_lane", "execute_admitted_read_in_lane"].contains(&name.as_str())
+                ["execute_read_in_lane_with_hook", "execute_admitted_read_in_lane"]
+                    .contains(&name.as_str())
             );
         }
         for helper in ["graph_page", "log_page"] {
@@ -5997,10 +6134,13 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     let mut guarded_calls = OrderedReadCalls::default();
     guarded_calls.visit_expr(&guarded.bodies[0]);
     let guarded_position = |name| guarded_calls.calls.iter().position(|call| call == name).unwrap();
-    assert!(guarded_position("validate_repository_admission") < guarded_position("acquire"));
-    assert!(guarded_position("acquire") < guarded_position("dispatch_mutation"));
+    assert!(
+        guarded_position("validate_repository_admission")
+            < guarded_position("acquire_for_operation")
+    );
+    assert!(guarded_position("acquire_for_operation") < guarded_position("dispatch_mutation"));
     assert!(guarded_position("checkpoint") < guarded_position("dispatch_mutation"));
-    assert!(guarded_position("external_checkpoint") < guarded_position("acquire"));
+    assert!(guarded_position("external_checkpoint") < guarded_position("acquire_for_operation"));
     let mut admitted_calls = OrderedReadCalls::default();
     admitted_calls.visit_block(&functions["execute_admitted_guarded_mutation"].block);
     assert!(!admitted_calls.calls.iter().any(|call| call == "admit"));
@@ -6331,11 +6471,11 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     execution.visit_expr(&scheduled_execution.bodies[0]);
     let execution_pos = |name| execution.calls.iter().position(|call| call == name).unwrap();
     assert!(execution_pos("validate_repository_admission") < execution_pos("dispatch_transport"));
-    assert!(execution_pos("validate_repository_admission") < execution_pos("acquire"));
+    assert!(execution_pos("validate_repository_admission") < execution_pos("enter_for"));
     assert!(execution_pos("checkpoint") < execution_pos("dispatch_transport"));
-    assert!(execution_pos("checkpoint") < execution_pos("acquire"));
-    assert!(execution_pos("external_checkpoint") < execution_pos("acquire"));
-    assert!(execution_pos("acquire") < execution_pos("dispatch_transport"));
+    assert!(execution_pos("checkpoint") < execution_pos("enter_for"));
+    assert!(execution_pos("external_checkpoint") < execution_pos("enter_for"));
+    assert!(execution_pos("enter_for") < execution_pos("dispatch_transport"));
     assert!(!execution.calls.iter().any(|call| call == "admit"));
 
     let mut admitted_calls = OrderedReadCalls::default();
@@ -7730,6 +7870,24 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
          the grant chokepoint: {undispatched:?}"
     );
 
+    let command_module = parse(ISSUE_TRACKER_COMMANDS_MODULE);
+    let command_functions = free_functions(&command_module);
+    let preview_executor =
+        command_functions.get(ISSUE_PREVIEW_EXECUTOR).expect("registered preview executor");
+    assert!(
+        EngineScan::of_block(&preview_executor.block).dispatches,
+        "{ISSUE_PREVIEW_EXECUTOR} must reach the grant chokepoint before the core uses bindings"
+    );
+    assert!(history_call_names(&preview_executor.block).contains(CORE_ISSUE_PREVIEWS_ENTRY));
+    let preview_source = parse(CORE_ISSUE_PREVIEWS_SOURCE);
+    let preview_functions = free_functions(&preview_source);
+    let preview_entry =
+        preview_functions.get(CORE_ISSUE_PREVIEWS_ENTRY).expect("core preview entrypoint");
+    let mut preview_references = CoreAdmittedReferences::default();
+    preview_references.visit_block(&preview_entry.block);
+    assert_eq!(preview_references.names.len(), CORE_PREVIEW_ENTRYPOINTS);
+    referenced.extend(preview_references.names);
+
     referenced.extend(verified_jira_admitted_commands(&commands.items).1);
 
     let core = parse(CORE_ISSUE_TRACKER_SOURCE);
@@ -7748,11 +7906,15 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
     referenced.insert("list_issues_admitted".to_owned());
     let preview = admitted.get("preview_admitted").expect("registered preview entrypoint");
     assert!(history_call_names(&preview.block).contains("preview_admitted_with_request"));
-    let request =
-        admitted.get("preview_request_admitted").expect("registered preview request entrypoint");
-    let warm = admitted.get("warm_previews_admitted").expect("registered warm preview entrypoint");
+    for wrapper in ["preview_request_admitted", "preview_refresh_admitted"] {
+        let function = admitted.get(wrapper).expect("registered preview request entrypoint");
+        assert!(history_call_names(&function.block).contains(CORE_PREVIEW_MODE_ENTRY));
+    }
+    let mode = admitted.get(CORE_PREVIEW_MODE_ENTRY).expect("registered preview mode entrypoint");
+    let batch =
+        admitted.get("batch_previews_admitted").expect("registered batch preview entrypoint");
     for (function, delegate) in
-        [(request, "preview_admitted_with_request"), (warm, "warm_previews_inner")]
+        [(mode, "preview_admitted_with_request"), (batch, "batch_previews_inner")]
     {
         let mut calls = EngineScan::default();
         for expression in select_branch_expressions(&function.block) {
@@ -7761,11 +7923,12 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         assert!(calls.calls.contains(delegate));
     }
     let core_functions = free_functions(&core);
-    for helper in ["preview_admitted_with_request", "warm_previews_inner"] {
+    for helper in ["preview_admitted_with_request", "batch_previews_inner"] {
         let function = core_functions.get(helper).expect("preview admission delegate");
         assert!(history_call_names(&function.block).contains("preview_connection_admitted"));
     }
     referenced.insert("preview_connection_admitted".to_owned());
+    referenced.insert(CORE_PREVIEW_MODE_ENTRY.to_owned());
     assert_eq!(
         admitted.keys().cloned().collect::<BTreeSet<String>>(),
         referenced,
@@ -7777,13 +7940,15 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         "list_open_admitted",
         "preview_admitted",
         "preview_request_admitted",
-        "warm_previews_admitted",
+        "preview_refresh_admitted",
+        CORE_PREVIEW_MODE_ENTRY,
+        "batch_previews_admitted",
     ];
     let skipping: Vec<&String> = admitted
         .iter()
         .filter(|(name, function)| {
             let mut uses = NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block);
-            if matches!(name.as_str(), "preview_request_admitted" | "warm_previews_admitted") {
+            if matches!(name.as_str(), CORE_PREVIEW_MODE_ENTRY | "batch_previews_admitted") {
                 for expression in select_branch_expressions(&function.block) {
                     uses.visit_expr(&expression);
                 }

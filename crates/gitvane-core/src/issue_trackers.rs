@@ -1712,32 +1712,6 @@ where
     )
 }
 
-pub async fn warm_previews_admitted<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    issue_ids: Vec<String>,
-    request_id: String,
-    admitted: F,
-) -> Result<usize, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    let (_request, mut cancelled) = service.begin_preview_request(&request_id)?;
-    if *cancelled.borrow() {
-        return Ok(0);
-    }
-    tokio::select!(
-        result = warm_previews_inner(service, repo_path, connection_id, issue_ids, admitted) => result,
-        changed = cancelled.changed() => {
-            changed.map_err(|_| E::from(invalid("issue preview warm cancellation unavailable")))?;
-            Ok(0)
-        }
-    )
-}
-
 pub async fn batch_previews_admitted<F, Fut, E>(
     service: &TrackerService,
     repo_path: String,
@@ -1829,53 +1803,6 @@ where
             .into_iter()
             .map(|issue_id| preview_unavailable(connection_id.clone(), issue_id))
             .collect());
-    }
-    result
-}
-
-async fn warm_previews_inner<F, Fut, E>(
-    service: &TrackerService,
-    repo_path: String,
-    connection_id: String,
-    issue_ids: Vec<String>,
-    admitted: F,
-) -> Result<usize, E>
-where
-    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
-    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
-    E: From<Error>,
-{
-    if issue_ids.is_empty() || issue_ids.len() > issue_tracker::PREVIEW_BATCH_CAPACITY {
-        return Err(E::from(invalid("invalid issue preview batch size")));
-    }
-    let prefixes =
-        issue_ids.iter().map(|issue_id| issue_prefix(issue_id)).collect::<Result<Vec<_>, _>>()?;
-    let Some((binding, context)) = preview_connection_admitted(
-        service,
-        repo_path,
-        connection_id.clone(),
-        &prefixes,
-        false,
-        admitted,
-    )
-    .await?
-    else {
-        return Ok(0);
-    };
-    let client = service.preview_client(&binding.connection, &context).await?;
-    if !service.preview_is_current(&connection_id, &context).await? {
-        return Ok(0);
-    }
-    let result = match client {
-        Some(client) => service
-            .cache
-            .warm(client, &issue_ids, context.generation.clone())
-            .await
-            .map_err(E::from),
-        None => Ok(0),
-    };
-    if !service.preview_is_current(&connection_id, &context).await? {
-        return Ok(0);
     }
     result
 }

@@ -1568,7 +1568,6 @@ async fn get_review_image_diff_impl(
     let prepared =
         prepare_image_repository(&review, base_oid.as_deref(), &head_oid, provider, service)
             .await?;
-    let access = Arc::clone(&prepared.access);
     let request = (
         review.clone(),
         prepared.scope.base_oid.clone(),
@@ -1576,9 +1575,29 @@ async fn get_review_image_diff_impl(
         path.clone(),
         previous_path.clone(),
     );
-    let comparison_base_oid = prepared.scope.base_oid.clone();
-    let diff = access
-        .run(&request, move |repository_path| {
+    let diff = get_review_image_diff_within(
+        &prepared.access,
+        &request,
+        prepared.scope.base_oid.clone(),
+        head_oid,
+        path,
+        previous_path,
+    )
+    .await?;
+    revalidate_image_repository(&review, &prepared, provider).await?;
+    Ok(diff)
+}
+
+async fn get_review_image_diff_within(
+    access: &Arc<ResolvedReviewRepository>,
+    request: &impl serde::Serialize,
+    comparison_base_oid: String,
+    head_oid: String,
+    path: String,
+    previous_path: Option<String>,
+) -> Result<Option<DiffFile>, IpcError> {
+    access
+        .run(request, move |repository_path| {
             let repository_path =
                 repository_path.to_str().ok_or_else(|| invalid(REVIEW_IMAGE_PATH_UNAVAILABLE))?;
             git_engine::checked_review_file_diff(
@@ -1590,9 +1609,7 @@ async fn get_review_image_diff_impl(
                 &|| Ok(()),
             )
         })
-        .await?;
-    revalidate_image_repository(&review, &prepared, provider).await?;
-    Ok(diff)
+        .await
 }
 
 #[tauri::command]
@@ -1625,17 +1642,24 @@ pub(crate) async fn read_review_image_blob_impl(
     let prepared =
         prepare_image_repository(&review, base_oid.as_deref(), &head_oid, provider, service)
             .await?;
-    let access = Arc::clone(&prepared.access);
-    let request = (review.clone(), base_oid.clone(), head_oid.clone(), oid.clone());
-    let image = access
-        .run(&request, move |repository_path| {
+    let request = (review.clone(), base_oid, head_oid, oid.clone());
+    let image = read_review_image_blob_within(&prepared.access, &request, oid).await?;
+    revalidate_image_repository(&review, &prepared, provider).await?;
+    Ok(image)
+}
+
+async fn read_review_image_blob_within(
+    access: &Arc<ResolvedReviewRepository>,
+    request: &impl serde::Serialize,
+    oid: String,
+) -> Result<ImageBlobRead, IpcError> {
+    access
+        .run(request, move |repository_path| {
             let repository_path =
                 repository_path.to_str().ok_or_else(|| invalid(REVIEW_IMAGE_PATH_UNAVAILABLE))?;
             git_engine::read_image_blob(repository_path, &oid)
         })
-        .await?;
-    revalidate_image_repository(&review, &prepared, provider).await?;
-    Ok(image)
+        .await
 }
 
 #[tauri::command]

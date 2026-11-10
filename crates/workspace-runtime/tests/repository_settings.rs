@@ -16,8 +16,14 @@ fn unknown_repository_uses_enabled_policy_until_a_setting_is_saved() {
         StructuralPolicy::Enabled
     );
 
-    let disabled = workspace_runtime::repository_settings::set(&store, &common, false)
-        .expect("disable structural merge");
+    let disabled = workspace_runtime::repository_settings::execute(
+        &store,
+        &common,
+        shared_types::repository_settings::RepositorySettingsOperation::SetStructuralMergeEnabled(
+            false,
+        ),
+    )
+    .expect("disable structural merge");
     assert!(!disabled.structural_merge());
     let loaded = workspace_runtime::repository_settings::read(&store, &common).expect("reload");
     assert_eq!(loaded, disabled);

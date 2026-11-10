@@ -218,14 +218,14 @@ CONSOLIDATED_TESTS = {
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 955),
     'ngg': ('ngg_integration', 719),
-    'providers': ('providers_integration', 1032),
+    'providers': ('providers_integration', 1029),
     'shared-errors': ('shared_errors_integration', 58),
     'shared-types': ('shared_types_integration', 513),
-    'workspace-runtime': ('workspace_runtime_integration', 1786),
-    'gitvane-cli': ('gitvane_cli_integration', 1511),
+    'workspace-runtime': ('workspace_runtime_integration', 1791),
+    'gitvane-cli': ('gitvane_cli_integration', 1512),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1793, 'gitvane-cli': 1511}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1816}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1798, 'gitvane-cli': 1512}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1821}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
     ('gitvane-core', 'stack_land', 27),
@@ -279,7 +279,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1809)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1814)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/summary_model': 'a6cf97be0056e80a44c384c96ff8b360b86698753fbf8ac261e7f4c227bf8d88',
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
@@ -300,7 +300,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-daemon/daemon_unit': 'd254c3c2d9243c23e58831a6a87f00b5ae95dcc4d518314a70db788d12319227',
     'gitvane-daemon/owned_process': 'ac8fe2a9cf7e84636ea1e6e6b7ce08015da88fcecefac9e5cc43fc94bd1ba3ae',
     'store': '67152474220dc529183d8fe69536d3ec514b93a5c0abcae815eb7d1ea1a61bb1',
-    'providers': '66f6417d2f72d5bd44f47c0e778852bae70f16968dd9d8a5ff5412dc08cafe22',
+    'providers': 'bdb263f65b67b925f26dec20e175b070f74b86e141297829139bbe639107416d',
     'shared-errors': '97fb3e25b76b2b803eea5b21d6c52a683f0639f584ac6eaea19e54b1802cf725',
     'shared-types': '0bbcdfa77c70edd8ea23871fdd5c832234517e346b4cf79675e87901369e9829',
     'gitvane-cli': 'c38619789b159cd12651587fec677d8780a214ba3b99c94af85308a126bc3ed9',
@@ -427,6 +427,11 @@ ADDED_TEST_NAMES = {
         'agent_run_io::cli_stderr_tail_masks_evicted_json_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_fully_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',
+        'settings_watch::an_external_valid_write_gives_one_changed_within_the_coalesce_window',
+        'settings_watch::an_invalid_write_reports_the_line_and_keeps_the_last_good_value',
+        'settings_watch::recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again',
+        'settings_watch::a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_empty',
+        'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
     ),
     'shared-types': (
         'agent_tooling::credential_prefix_decodes_every_production_marker_at_every_escape_split',
@@ -443,6 +448,7 @@ ADDED_TEST_NAMES = {
         'jira_commands::jira_list_renders_fixture_success_and_next_page',
         'jira_commands::jira_show_renders_fixture_success',
         'jira_commands::jira_search_renders_fixture_success',
+        'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
     ),
 }
 

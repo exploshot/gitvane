@@ -717,7 +717,9 @@ where
         Command::Repo { command } if repo::global(&command) => {
             return repo::run_global(command, global).await;
         }
-        Command::Settings { command } => return repo::run_app_settings(command),
+        Command::Settings { command } if global.repo.is_none() => {
+            return repo::run_app_settings(command);
+        }
         other => other,
     };
     if let Command::Dependency { command: dependency::DependencyCommand::Corpus { command } } =
@@ -870,7 +872,9 @@ async fn dispatch(
         Command::Agent { command } => agent::run(command, target, global.json).await,
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
-        Command::Settings { command } => repo::run_app_settings(command),
+        Command::Settings { command } => {
+            repo::run(repo::RepoCommand::Settings { command }, target).await
+        }
         Command::Pr { command } => pr::run(command, target).await,
         Command::Preview { command: preview::PreviewCommand::Mapping } => {
             preview::run_mapping(target).await

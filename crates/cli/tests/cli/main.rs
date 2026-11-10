@@ -154,6 +154,8 @@ mod reset;
 mod review;
 #[path = "../schema.rs"]
 mod schema;
+#[path = "../settings_scopes.rs"]
+mod settings_scopes;
 #[path = "../show.rs"]
 mod show;
 #[path = "../stack.rs"]

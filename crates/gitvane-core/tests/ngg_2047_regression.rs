@@ -393,10 +393,12 @@ async fn desktop_zero_account_startup_keeps_os_sandbox_runs_model_free() {
     let ZeroAccountStartup { repository, store, services, .. } = &startup;
     let metadata = git_engine::repository_metadata(repository.to_str().expect("repository UTF-8"))
         .expect("repository metadata");
-    workspace_runtime::repository_settings::set_os_sandbox_agents(
+    workspace_runtime::repository_settings::execute(
         store.as_ref(),
         metadata.common(),
-        true,
+        shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(
+            true,
+        ),
     )
     .expect("enable OS sandbox");
     let request = local_task(repository, IsolationClass::OsSandbox, None);

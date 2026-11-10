@@ -1,0 +1,100 @@
+pub const MANAGE_WORKTREES: &str = "Worktrees";
+pub const MANAGE_STASHES: &str = "Stashes";
+pub const MANAGE_SUBMODULES: &str = "Submodules";
+pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
+pub const MANAGE_CLOSE: &str = "Close";
+
+pub const WORKTREE_ADD: &str = "Add worktree";
+pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
+pub const WORKTREE_REMOVE: &str = "Remove";
+pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
+pub const WORKTREE_LOCKED: &str = "Locked";
+pub const WORKTREE_PRUNABLE: &str = "Prunable";
+pub const WORKTREE_DETACHED: &str = "Detached";
+pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";
+pub const WORKTREE_DENIED: &str = "Unavailable: permission denied";
+pub const WORKTREE_INVALID: &str = "Unavailable: not a Git repository";
+pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";
+
+pub const STASH_SAVE: &str = "Save stash";
+pub const STASH_MESSAGE_PLACEHOLDER: &str = "Stash message";
+pub const STASH_APPLY: &str = "Apply";
+pub const STASH_DROP: &str = "Drop";
+pub const STASH_EMPTY: &str = "There are no stashes";
+pub const STASH_NO_MESSAGE: &str = "WIP";
+
+pub const SUBMODULE_INSPECT: &str = "Inspect";
+pub const SUBMODULE_EMPTY: &str = "This repository has no submodules";
+pub const SUBMODULE_PRESENT: &str = "Present";
+pub const SUBMODULE_MISSING: &str = "Not checked out";
+pub const SUBMODULE_EMPTY_DIRECTORY: &str = "Empty directory";
+pub const SUBMODULE_NOT_REPOSITORY: &str = "Not a repository";
+pub const SUBMODULE_REFUSED: &str = "Refused";
+pub const SUBMODULE_UNREADABLE: &str = "Unreadable";
+pub const SUBMODULE_UNDECLARED: &str = "Undeclared";
+pub const SUBMODULE_ISSUE: &str = "Submodule issue";
+pub const SUBMODULE_TRUNCATED: &str = "The submodule list was truncated";
+pub const SUBMODULE_UNBORN_HEAD: &str = "Unborn HEAD";
+pub const SUBMODULE_CLEAN: &str = "Clean";
+pub const SUBMODULE_DIRTY_UNKNOWN: &str = "Dirty state unknown";
+pub const PIN_PINNED: &str = "Pinned";
+pub const PIN_ABSENT: &str = "No pin";
+pub const PIN_UNAVAILABLE: &str = "Pin unavailable";
+pub const PIN_CONFLICTED: &str = "Pin conflicted";
+pub const PIN_NOT_GITLINK: &str = "Not a gitlink";
+
+pub const HEALTH_EMPTY: &str = "No branch health report is available";
+pub const HEALTH_NO_BASE: &str = "Check out a branch to compare against first";
+pub const HEALTH_MERGED: &str = "Merged";
+pub const HEALTH_STALE: &str = "Stale";
+pub const HEALTH_DIVERGED: &str = "Diverged";
+pub const HEALTH_CURRENT: &str = "Current";
+pub const HEALTH_UNKNOWN: &str = "Unknown";
+pub const HEALTH_PROTECTED: &str = "Protected";
+pub const UNKNOWN_VALUE: &str = "\u{2014}";
+
+pub const MANAGEMENT_LOADING: &str = "Loading";
+pub const MANAGEMENT_DONE: &str = "Done";
+pub const REFUSAL_NAME_EMPTY: &str = "Enter a name first";
+pub const REFUSAL_NAME_INVALID: &str = "The name must not contain path separators or leading dots";
+pub const REFUSAL_NO_PARENT: &str = "The repository has no parent directory for a worktree";
+
+pub const JOB_LOADING_WORKTREES: &str = "Loading worktrees";
+pub const JOB_LOADING_SUBMODULES: &str = "Loading submodules";
+pub const JOB_INSPECTING_SUBMODULE: &str = "Inspecting submodule";
+pub const JOB_LOADING_BRANCH_HEALTH: &str = "Loading branch health";
+pub const JOB_ADDING_WORKTREE: &str = "Adding worktree";
+pub const JOB_REMOVING_WORKTREE: &str = "Removing worktree";
+pub const JOB_SAVING_STASH: &str = "Saving stash";
+pub const JOB_APPLYING_STASH: &str = "Applying stash";
+pub const JOB_DROPPING_STASH: &str = "Dropping stash";
+
+pub const WORKTREES_LOAD_FAILED: &str = "Could not load worktrees";
+pub const SUBMODULES_LOAD_FAILED: &str = "Could not load submodules";
+pub const SUBMODULE_INSPECT_FAILED: &str = "Could not inspect the submodule";
+pub const BRANCH_HEALTH_LOAD_FAILED: &str = "Could not load branch health";
+pub const WORKTREE_ADD_FAILED: &str = "Could not add the worktree";
+pub const WORKTREE_REMOVE_FAILED: &str = "Could not remove the worktree";
+pub const STASH_SAVE_FAILED: &str = "Could not save the stash";
+pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";
+pub const STASH_DROP_FAILED: &str = "Could not drop the stash";
+
+pub fn stash_label(index: usize, message: &str) -> String {
+    format!("stash@{{{index}}}: {message}")
+}
+
+pub fn drop_subject(label: &str) -> String {
+    format!("{STASH_DROP} {label}")
+}
+
+pub fn remove_subject(path: &str) -> String {
+    format!("{WORKTREE_REMOVE} {path}")
+}
+
+pub fn ahead_behind(ahead: usize, behind: usize) -> String {
+    format!("+{ahead} -{behind}")
+}
+
+pub fn age_days(days: u64) -> String {
+    format!("{days}d")
+}

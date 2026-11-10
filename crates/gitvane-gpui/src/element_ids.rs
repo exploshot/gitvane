@@ -462,3 +462,24 @@ pub fn rebase_up_id(index: usize) -> SharedString {
 pub fn rebase_down_id(index: usize) -> SharedString {
     SharedString::from(format!("{REBASE_DOWN_PREFIX}{index}"))
 }
+pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
+pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
+pub const MANAGEMENT_LIST_ID: &str = "management-list";
+pub const MANAGEMENT_INPUT_ID: &str = "management-input";
+pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
+pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
+pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
+const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
+const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
+
+pub fn management_tab_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
+}
+
+pub fn management_row_id(index: usize) -> String {
+    format!("{MANAGEMENT_ROW_PREFIX}{index}")
+}
+
+pub fn management_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))
+}

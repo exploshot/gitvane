@@ -1,0 +1,221 @@
+use std::path::Path;
+
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
+    mutation_unavailable_reason, remove_worktree_plan,
+};
+use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_types::{
+    BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneReport,
+    RepositoryUnavailableReason, StashEntry, SubmoduleEntry, SubmoduleIndexPin, SubmoduleListing,
+    SubmoduleMetadata, SubmodulePin, SubmodulePresence, Worktree, WorktreeUnavailableReason,
+};
+use workspace_runtime::mutations::MutationOperation;
+
+const REPOSITORY: &str = "/work/repo";
+const OID: &str = "0123456789abcdef0123456789abcdef01234567";
+const EXPECTED_WORKTREES: usize = 3;
+const EXPECTED_STASHES: usize = 2;
+const EXPECTED_HEALTH_ROWS: usize = 2;
+
+fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
+    Worktree {
+        path: path.to_owned(),
+        branch_name: Some("feature".to_owned()),
+        head_oid: Some(OID.to_owned()),
+        locked,
+        lock_reason: None,
+        prunable,
+        unavailable_reason: missing.then_some(WorktreeUnavailableReason::Missing),
+    }
+}
+
+fn stash(index: usize) -> StashEntry {
+    StashEntry {
+        index,
+        message: format!("work {index}"),
+        oid: OID.to_owned(),
+        parent_oid: OID.to_owned(),
+        untracked_parent_oid: None,
+        branch_name: Some("main".to_owned()),
+        created_at: None,
+    }
+}
+
+fn rows(body: ManagementBody) -> Vec<gitvane_gpui::model::ManagementRow> {
+    match body {
+        ManagementBody::Rows(rows) => rows,
+        other => panic!("expected rows, got {other:?}"),
+    }
+}
+
+#[test]
+fn worktree_rows_offer_removal_except_locked() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Worktrees);
+    assert!(matches!(model.body(&[]), ManagementBody::Loading));
+    model.set_worktrees(vec![
+        worktree("/work/a", false, false, false),
+        worktree("/work/b", true, false, false),
+        worktree("/work/c", false, false, true),
+    ]);
+    let rows = rows(model.body(&[]));
+    assert_eq!(rows.len(), EXPECTED_WORKTREES);
+    assert_eq!(rows[0].actions.len(), 1);
+    assert!(rows[1].actions.is_empty());
+    assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
+    assert!(rows[2].detail.contains(copy::WORKTREE_MISSING));
+}
+
+#[test]
+fn removal_uses_registration_for_unavailable_worktrees() {
+    let live = remove_worktree_plan(&worktree("/work/a", false, false, false));
+    let prunable = remove_worktree_plan(&worktree("/work/b", false, true, false));
+    let vanished = remove_worktree_plan(&worktree("/work/c", false, false, true));
+    assert!(matches!(live.operation, MutationOperation::RemoveWorktree { force: 0, .. }));
+    assert!(matches!(prunable.operation, MutationOperation::RemoveWorktreeRegistration { .. }));
+    assert!(matches!(vanished.operation, MutationOperation::RemoveWorktreeRegistration { .. }));
+}
+
+#[test]
+fn removal_needs_confirmation() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Worktrees);
+    model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    assert!(model.confirmation_subject(&[]).is_none());
+    model.request_removal(0);
+    assert!(model.confirmation_subject(&[]).is_some());
+    model.cancel();
+    assert!(model.confirm(&[]).is_none());
+    model.request_removal(0);
+    assert!(model.confirm(&[]).is_some());
+}
+
+#[test]
+fn add_worktree_validates_name_and_places_sibling() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Worktrees);
+    let repository = Path::new(REPOSITORY);
+    assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::EmptyName));
+    for invalid in ["a/b", "a\\b", ".hidden"] {
+        model.set_draft(invalid.to_owned());
+        assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::InvalidName));
+    }
+    model.set_draft("topic".to_owned());
+    let plan = model.add_worktree(repository).ok();
+    let Some(plan) = plan else { panic!("valid name refused") };
+    match plan.operation {
+        MutationOperation::AddWorktree { worktree_path, branch_name, .. } => {
+            assert_eq!(worktree_path, "/work/repo-topic");
+            assert_eq!(branch_name, "topic");
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(model.add_worktree(Path::new("/")).err(), Some(ManagementRefusal::NoParent));
+}
+
+#[test]
+fn stash_actions_dispatch_save_apply_drop() {
+    let stashes = vec![stash(0), stash(1)];
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Stashes);
+    let listed = rows(model.body(&stashes));
+    assert_eq!(listed.len(), EXPECTED_STASHES);
+    assert!(matches!(model.body(&[]), ManagementBody::Notice(_)));
+    model.set_draft("  note ".to_owned());
+    match model.save_stash().operation {
+        MutationOperation::SaveStash { request } => {
+            assert_eq!(request.message.as_deref(), Some("note"));
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert!(matches!(
+        ManagementModel::apply_stash(&stashes, 1).map(|plan| plan.operation),
+        Some(MutationOperation::ApplyStash { .. })
+    ));
+    assert!(ManagementModel::apply_stash(&stashes, 5).is_none());
+    model.request_drop(1);
+    assert!(model.confirmation_subject(&stashes).is_some());
+    assert!(matches!(
+        model.confirm(&stashes).map(|plan| plan.operation),
+        Some(MutationOperation::DropStash { .. })
+    ));
+}
+
+#[test]
+fn submodule_rows_expose_inspection() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Submodules);
+    assert!(model.submodule_path(0).is_none());
+    model.set_submodules(SubmoduleListing {
+        entries: vec![SubmoduleEntry {
+            path: "vendor/lib".to_owned(),
+            metadata: SubmoduleMetadata::Undeclared,
+            head_pin: SubmodulePin::Pinned { oid: OID.to_owned() },
+            index_pin: SubmoduleIndexPin::Absent,
+            presence: SubmodulePresence::Missing,
+        }],
+        truncation: None,
+        issues: Vec::new(),
+    });
+    let listed = rows(model.body(&[]));
+    assert_eq!(listed.len(), model.submodule_path(0).iter().count());
+    assert_eq!(listed[0].label, "vendor/lib");
+    assert!(matches!(listed[0].actions[0].0, ManagementAction::InspectSubmodule(0)));
+    assert!(listed[0].detail.contains(copy::SUBMODULE_MISSING));
+}
+
+#[test]
+fn branch_health_rows_map_report() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::BranchHealth);
+    assert!(matches!(model.body(&[]), ManagementBody::Loading));
+    let row = |name: &str, reason, protected| BranchHealthRow {
+        branch_name: name.to_owned(),
+        tip_oid: None,
+        age_days: Some(40),
+        ahead: Some(1),
+        behind: Some(2),
+        stale: true,
+        merged: false,
+        debt: None,
+        reason,
+        protected,
+    };
+    model.set_hygiene(BranchHygieneReport {
+        base_ref: "refs/heads/main".to_owned(),
+        base_ref_name: "main".to_owned(),
+        base_tip_oid: OID.to_owned(),
+        entries: Vec::new(),
+        health: Some(BranchHealthReport {
+            stale_after_days: 30,
+            rows: vec![
+                row("old", BranchHealthReason::Stale, false),
+                row("main", BranchHealthReason::Current, true),
+            ],
+        }),
+    });
+    let listed = rows(model.body(&[]));
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
+    assert!(listed[0].detail.contains(copy::HEALTH_STALE));
+    assert!(listed[1].detail.contains(copy::HEALTH_PROTECTED));
+    assert!(listed.iter().all(|row| row.actions.is_empty()));
+}
+
+#[test]
+fn vanished_repository_is_a_typed_unavailable_state() {
+    let errors = [
+        Error::RepositoryNotFound { path: REPOSITORY.into() },
+        Error::PreviewSourceUnavailable {
+            reason: PreviewSourceUnavailableReason::PermissionDenied,
+            path: REPOSITORY.into(),
+        },
+    ];
+    let expected =
+        [RepositoryUnavailableReason::Missing, RepositoryUnavailableReason::PermissionDenied];
+    assert_eq!(errors.len(), expected.len());
+    for (error, reason) in errors.iter().zip(expected) {
+        assert_eq!(mutation_unavailable_reason(error), Some(reason));
+    }
+}

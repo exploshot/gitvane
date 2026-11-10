@@ -33,9 +33,9 @@ use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, LoadEffect, LoadGate, OperationsModel, PageEffect, RepositoryData,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
+    RepositoryData, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -53,6 +53,7 @@ use crate::theme;
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
+mod management;
 mod operations;
 
 enum RepositoryState {
@@ -102,6 +103,8 @@ pub struct RepositoryView {
     drag: Option<(f32, f32)>,
     commands: CommandsModel,
     operations: OperationsModel,
+    management: ManagementModel,
+    management_focus: FocusHandle,
     stop: WatchStop,
 }
 
@@ -167,6 +170,8 @@ impl RepositoryView {
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
+            management: ManagementModel::default(),
+            management_focus: cx.focus_handle(),
             stop,
         };
         view.reload(cx);
@@ -214,6 +219,7 @@ impl RepositoryView {
             LoadEffect::Unavailable(reason) => {
                 self.commands.close();
                 self.operations.close_all();
+                self.management.close();
                 self.working.mark_unavailable(reason);
                 RepositoryState::Unavailable(reason)
             }
@@ -278,6 +284,7 @@ impl RepositoryView {
         if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
             self.commands.close();
             self.operations.close_all();
+            self.management.close();
             self.working.mark_unavailable(reason);
             self.state = RepositoryState::Unavailable(reason);
             cx.notify();
@@ -1011,6 +1018,7 @@ impl RepositoryView {
             }))
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
+            .child(self.management_toolbar(cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1248,6 +1256,7 @@ impl Render for RepositoryView {
             .child(self.toolbar(cx))
             .children(self.command_panel(cx))
             .children(self.operation_panels(cx))
+            .children(self.management_panel(window, cx))
             .child(body)
     }
 }

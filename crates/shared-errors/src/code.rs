@@ -468,6 +468,7 @@ define_error_codes! {
     Error::Store { .. } => "store", Internal,
     Error::StoreBusy { .. } => "store_busy", Busy,
     Error::StoreWriteConflict { .. } => "store_write_conflict", Conflict,
+    Error::PullRequestSyncRevisionFenced { .. } => "pull_request_sync_revision_fenced", Conflict,
     Error::StoreNetworkFilesystem { .. } => "store_network_filesystem", Refused,
     Error::StoreReservedKeyspace { .. } => "store_reserved_keyspace", Refused,
     Error::RecordNotFound { .. } => "record_not_found", NotFound,

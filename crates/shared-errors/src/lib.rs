@@ -556,6 +556,9 @@ pub enum Error {
     #[error("store write to keyspace '{keyspace}' expected version {expected}, found {found}")]
     StoreWriteConflict { keyspace: &'static str, expected: u64, found: u64 },
 
+    #[error("revision fence mismatch: current {current}, expected {expected}")]
+    PullRequestSyncRevisionFenced { current: i64, expected: i64 },
+
     #[error("store file '{path}' is not on a supported local filesystem")]
     StoreNetworkFilesystem { path: String },
 

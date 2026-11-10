@@ -1,26 +1,31 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{App, Div, div};
+use gpui::{AnyElement, Div, div};
 
-use crate::atoms::{muted_text, section_title, text_action};
+use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
+use crate::molecules::label_actions_row;
 use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
 
-pub type ShortcutHandler = Rc<dyn Fn(&'static str, Option<Rebinding>, &mut App)>;
+const SHORTCUT_RESET_ALL_SCOPE: &str = "shortcuts";
+
+#[derive(Debug, Clone)]
+pub enum ShortcutCommand {
+    Record(&'static str),
+    Rebind(&'static str, Rebinding),
+    ResetAll,
+}
+
+pub type ShortcutHandler = ActionHandler<ShortcutCommand>;
 
 fn action(
     entry: &ShortcutEntry,
     label: &'static str,
-    rebinding: Option<Rebinding>,
+    command: ShortcutCommand,
     handler: &ShortcutHandler,
-) -> impl IntoElement {
-    let handler = Rc::clone(handler);
-    let id = entry.id;
-    text_action(setting_control_id(id, label), label, true, move |_, _, cx| {
-        handler(id, rebinding.clone(), cx)
-    })
+) -> AnyElement {
+    text_action(setting_control_id(entry.id, label), label, true, action_click(handler, command))
+        .into_any_element()
 }
 
 fn chord_label(entry: &ShortcutEntry, recording: bool, platform: Platform) -> String {
@@ -37,15 +42,35 @@ fn shortcut_row(
     platform: Platform,
     handler: &ShortcutHandler,
 ) -> Div {
-    div().flex().items_center().justify_between().gap_3().child(section_title(entry.label)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(muted_text(chord_label(entry, recording == Some(entry.id), platform)))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_RECORD, None, handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_DEFAULT, Some(Rebinding::Reset), handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_CLEAR, Some(Rebinding::Clear), handler)),
+    label_actions_row(
+        entry.label,
+        [
+            entry.changed.then(|| muted_text(copy::SETTINGS_SHORTCUT_CHANGED).into_any_element()),
+            Some(
+                muted_text(chord_label(entry, recording == Some(entry.id), platform))
+                    .into_any_element(),
+            ),
+            Some(action(
+                entry,
+                copy::SETTINGS_SHORTCUT_RECORD,
+                ShortcutCommand::Record(entry.id),
+                handler,
+            )),
+            Some(action(
+                entry,
+                copy::SETTINGS_SHORTCUT_DEFAULT,
+                ShortcutCommand::Rebind(entry.id, Rebinding::Reset),
+                handler,
+            )),
+            Some(action(
+                entry,
+                copy::SETTINGS_SHORTCUT_CLEAR,
+                ShortcutCommand::Rebind(entry.id, Rebinding::Clear),
+                handler,
+            )),
+        ]
+        .into_iter()
+        .flatten(),
     )
 }
 
@@ -54,10 +79,22 @@ pub fn shortcut_editor(
     recording: Option<&str>,
     handler: &ShortcutHandler,
 ) -> Div {
-    div().flex().flex_col().gap_2().children(
-        registry
-            .entries()
-            .iter()
-            .map(|entry| shortcut_row(entry, recording, registry.platform(), handler)),
-    )
+    let any_changed = registry.entries().iter().any(|entry| entry.changed);
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .children(
+            registry
+                .entries()
+                .iter()
+                .map(|entry| shortcut_row(entry, recording, registry.platform(), handler)),
+        )
+        .child(text_action(
+            setting_control_id(SHORTCUT_RESET_ALL_SCOPE, copy::SETTINGS_SHORTCUT_RESET_ALL),
+            copy::SETTINGS_SHORTCUT_RESET_ALL,
+            any_changed,
+            action_click(handler, ShortcutCommand::ResetAll),
+        ))
+        .child(muted_text(copy::SETTINGS_SHORTCUT_HINT))
 }

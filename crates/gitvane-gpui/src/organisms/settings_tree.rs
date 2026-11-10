@@ -5,7 +5,8 @@ use shared_types::settings_schema::SettingCategory;
 use crate::atoms::{ActionHandler, action_click, muted_text, pressable, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SETTINGS_EMPTY_SELECTOR, SETTINGS_TREE_SELECTOR, managed_page_id, settings_category_id,
+    SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
+    settings_category_id, settings_category_selector,
 };
 use crate::model::{CategoryEntry, ManagedPage};
 use crate::molecules::empty_state;
@@ -30,6 +31,7 @@ pub fn settings_tree(
     entries: &[CategoryEntry],
     selected: Option<SettingCategory>,
     on_select: &ActionHandler<SettingCategory>,
+    pages: &[ManagedPage],
     managed: Option<ManagedPage>,
     on_managed: &ActionHandler<ManagedPage>,
 ) -> Div {
@@ -37,13 +39,14 @@ pub fn settings_tree(
         let label = copy::category_label(entry.category);
         let active = managed.is_none() && Some(entry.category) == selected;
         pressable(
-            tree_row(label, active, Some(entry.count)),
+            tree_row(label, active, Some(entry.count))
+                .debug_selector(|| settings_category_selector(label)),
             settings_category_id(label),
             true,
             action_click(on_select, entry.category),
         )
     });
-    let managed_rows = ManagedPage::ALL.into_iter().map(|page| {
+    let managed_rows = pages.iter().copied().map(|page| {
         let label = copy::page_label(page);
         pressable(
             tree_row(label, managed == Some(page), None),
@@ -62,13 +65,12 @@ pub fn settings_tree(
         .h_full()
         .border_r_1()
         .border_color(rgb(theme::palette().border))
-        .child(search)
+        .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
         .children(rows)
-        .child(section_title(copy::MANAGED_SECTION))
+        .children((!pages.is_empty()).then(|| section_title(copy::MANAGED_SECTION)))
         .children(managed_rows)
         .children(
-            entries
-                .is_empty()
+            (entries.is_empty() && pages.is_empty())
                 .then(|| empty_state(copy::SETTINGS_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),
         )
 }

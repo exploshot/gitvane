@@ -521,13 +521,37 @@ pub fn rebase_down_id(index: usize) -> SharedString {
 pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
 pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
 pub const SETTINGS_PAGE_SELECTOR: &str = "settings-page";
+pub const SETTINGS_LIVE_EFFECT_SELECTOR: &str = "settings-live-effect";
+pub const SETTINGS_LIVE_EFFECT_CARD_SELECTOR: &str = "settings-live-effect-card";
 pub const SETTINGS_SEARCH_ID: &str = "settings-search";
 pub const SETTINGS_PAGE_ID: &str = "settings-page-scroll";
 pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";
+pub const SETTINGS_CLOSE_ID: &str = "settings-close";
+pub const APPEARANCE_PREVIEW_SELECTOR: &str = "settings-appearance-preview";
 pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
 pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
 pub const RAIL_SETTINGS_ID: &str = "rail-settings";
 pub const MANAGED_PAGE_SELECTOR: &str = "managed-page";
+pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
+pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
+pub const ACCOUNT_SIGN_IN_CODE_SELECTOR: &str = "account-sign-in-code";
+pub const ACCOUNT_SIGN_IN_NOTE_SELECTOR: &str = "account-sign-in-note";
+pub const ACCOUNT_TOGGLE_ID: &str = "account-toggle";
+pub const ACCOUNT_SIGN_IN_ID: &str = "account-sign-in-github";
+pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
+pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
+pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
+pub const LAYER_BUILD_SELECTOR: &str = "layer-build";
+pub const LAYER_SOURCE_ID: &str = "layer-source";
+pub const LAYER_BUILD_ID: &str = "layer-build-submit";
+pub const LAYER_REFRESH_ID: &str = "layer-refresh";
+pub const ACCOUNT_SCOPE_ID: &str = "account-scope";
+pub const ACCOUNT_KIND_ID: &str = "account-kind";
+pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
+pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
+pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
+const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
+const LAYER_FIELD_PREFIX: &str = "layer-field-";
 const MANAGED_PAGE_PREFIX: &str = "managed-page-";
 const MANAGED_ROW_PREFIX: &str = "managed-row-";
 const MANAGED_ACTION_PREFIX: &str = "managed-action-";
@@ -541,6 +565,10 @@ const SETTING_RESET_PREFIX: &str = "setting-reset-";
 
 pub fn settings_category_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
+}
+
+pub fn settings_category_selector(slug: &str) -> String {
+    format!("{SETTINGS_CATEGORY_PREFIX}{slug}")
 }
 
 pub fn settings_scope_id(scope: SettingScope) -> SharedString {
@@ -593,6 +621,14 @@ pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
 }
 
+pub fn account_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
+}
+
+pub fn layer_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
+}
+
 pub fn managed_action_id(row: &str, label: &str) -> SharedString {
     SharedString::from(format!("{MANAGED_ACTION_PREFIX}{row}-{label}"))
 }
@@ -607,3 +643,27 @@ pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";
 pub const WORKER_PROFILE_SELECTOR: &str = "remote-worker-profile-control";
 pub const WORKER_INPUT_SELECTOR: &str = "remote-worker-input-control";
 pub const WORKER_LAUNCH_SELECTOR: &str = "remote-worker-launch-control";
+pub const MODEL_TILE_CLAUDE_ID: &str = "model-tile-claude-code";
+pub const MODEL_TILE_CODEX_ID: &str = "model-tile-codex";
+pub const MODEL_CAPACITY_ID: &str = "model-capacity";
+pub const MODEL_FORM_ID: &str = "model-provider-form";
+const MODEL_FIELD_PREFIX: &str = "model-field-";
+pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
+pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
+pub const MODEL_RENAME_SAVE_ID: &str = "model-rename-save";
+pub const MODEL_RENAME_CANCEL_ID: &str = "model-rename-cancel";
+pub const MODEL_REMOVE_CONFIRM_ID: &str = "model-remove-confirm";
+pub const MODEL_REMOVE_CANCEL_ID: &str = "model-remove-cancel";
+pub const MODEL_REMOVE_CONFIRM_SELECTOR: &str = "model-remove-confirmation";
+pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: MODEL_REMOVE_CONFIRM_ID,
+    cancel_id: MODEL_REMOVE_CANCEL_ID,
+    selector: MODEL_REMOVE_CONFIRM_SELECTOR,
+};
+pub const MODEL_LANE_ID: &str = "model-add-lane";
+pub const MODEL_TOOL_ID: &str = "model-add-tool";
+pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
+
+pub fn model_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{MODEL_FIELD_PREFIX}{label}"))
+}

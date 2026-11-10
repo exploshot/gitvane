@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use gitvane_gpui::model::{ManagedCommand, ModelField, ModelForm, ModelFormRefusal};
 use gitvane_gpui::shortcuts::{
     Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, Rebinding, ShortcutRegistry,
 };
+use gitvane_gpui::theme;
 use gpui::Keystroke;
 use shared_errors::{Error, SettingsEditRejection};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
@@ -250,4 +252,142 @@ fn the_list_reducer_toggles_appends_removes_swaps_and_refuses_bad_indices() {
         out_of_range,
         Error::SettingsEdit { reason: SettingsEditRejection::MissingSlot, .. }
     ));
+}
+
+#[test]
+fn only_overridden_entries_are_marked_changed() {
+    let defaults = ShortcutRegistry::defaults(Platform::Mac);
+    assert!(!defaults.entries().is_empty());
+    assert!(defaults.entries().iter().all(|entry| !entry.changed));
+    let overridden = ShortcutRegistry::with_overrides(
+        Platform::Mac,
+        &KeyboardSettings {
+            bindings: [(REFRESH_REPOSITORY_ID.to_owned(), "Mod+KeyG".to_owned())].into(),
+        },
+    )
+    .expect("registry");
+    let changed: Vec<&str> =
+        overridden.entries().iter().filter(|entry| entry.changed).map(|entry| entry.id).collect();
+    assert_eq!(changed, [REFRESH_REPOSITORY_ID]);
+}
+
+#[test]
+fn resetting_all_bindings_empties_the_saved_map() {
+    let seeded = SettingEdit {
+        key: BINDINGS_KEY,
+        change: SettingChange::Set(SettingValue::Bindings(
+            [(OPEN_SHORTCUTS_ID, "Mod+KeyJ"), (REFRESH_REPOSITORY_ID, "Mod+KeyG")]
+                .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                .into(),
+        )),
+    };
+    let SettingsWrite::App(app) = document().change(SettingScope::Global, seeded).expect("seed")
+    else {
+        panic!("global write")
+    };
+    assert_eq!(app.keyboard.bindings.len(), 2);
+    let cleared = SettingEdit {
+        key: BINDINGS_KEY,
+        change: SettingChange::Set(SettingValue::Bindings(BTreeMap::new())),
+    };
+    let reset = SettingsDocument::new(
+        &EffectiveSettings {
+            app: *app,
+            structural_merge: Sourced { value: true, source: SettingScope::Global },
+            os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
+        },
+        None,
+    )
+    .expect("document")
+    .change(SettingScope::Global, cleared)
+    .expect("reset");
+    let SettingsWrite::App(app) = reset else { panic!("global write") };
+    assert!(app.keyboard.bindings.is_empty());
+}
+
+const FORM_LABEL: &str = "Work key";
+const FORM_HANDLE: &str = "keychain:work";
+const FORM_ENDPOINT: &str = "https://localhost:11434";
+const FORM_ACCOUNT: &str = "account-1";
+const FORM_REVISION: &str = "revision-1";
+
+fn filled(label: &str, credential: &str) -> ModelForm {
+    let mut form = ModelForm::default();
+    form.toggle();
+    form.set_text(ModelField::Label, label.to_owned());
+    form.set_text(ModelField::Credential, credential.to_owned());
+    form
+}
+
+#[test]
+fn model_form_refuses_an_incomplete_or_non_https_connection() {
+    assert!(matches!(
+        filled("", FORM_HANDLE).submit(),
+        Err(ModelFormRefusal::Incomplete(ModelField::Label, _))
+    ));
+    assert!(matches!(
+        filled(FORM_LABEL, "").submit(),
+        Err(ModelFormRefusal::Incomplete(ModelField::Credential, _))
+    ));
+    let mut local = filled(FORM_LABEL, "http://localhost");
+    local.cycle_lane();
+    local.set_text(ModelField::Credential, "http://localhost".to_owned());
+    assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
+    local.set_text(ModelField::Credential, theme::MODEL_ENDPOINT_PREFIX.to_owned());
+    assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
+    local.set_text(ModelField::Credential, FORM_ENDPOINT.to_owned());
+    assert!(matches!(local.submit(), Ok(ManagedCommand::AddModel { .. })));
+    assert!(matches!(
+        filled(FORM_LABEL, FORM_HANDLE).submit(),
+        Ok(ManagedCommand::AddModel { cap: 1, .. })
+    ));
+}
+
+#[test]
+fn model_form_concurrency_never_drops_below_the_minimum() {
+    let mut form = filled(FORM_LABEL, FORM_HANDLE);
+    form.fewer_runs();
+    assert_eq!(form.cap(), theme::MODEL_MIN_CONCURRENCY);
+    form.more_runs();
+    form.more_runs();
+    assert_eq!(form.cap(), theme::MODEL_MIN_CONCURRENCY + 2);
+    form.fewer_runs();
+    assert!(matches!(
+        form.submit(),
+        Ok(ManagedCommand::AddModel { cap, .. }) if cap == theme::MODEL_MIN_CONCURRENCY + 1
+    ));
+}
+
+#[test]
+fn model_form_rename_submits_the_edited_label_with_its_revision() {
+    let mut form = ModelForm::default();
+    form.open_rename(FORM_ACCOUNT.to_owned(), FORM_LABEL.to_owned(), FORM_REVISION.to_owned());
+    assert!(form.is_open() && form.renaming());
+    assert_eq!(
+        form.submit(),
+        Ok(ManagedCommand::RenameModel {
+            account: FORM_ACCOUNT.to_owned(),
+            label: FORM_LABEL.to_owned(),
+            revision: FORM_REVISION.to_owned(),
+        })
+    );
+    form.set_text(ModelField::Label, String::new());
+    assert!(form.submit().is_err());
+    form.close();
+    assert!(!form.is_open());
+}
+
+#[test]
+fn model_form_remove_confirms_with_the_account_and_revision() {
+    let mut form = ModelForm::default();
+    form.open_remove(FORM_ACCOUNT.to_owned(), FORM_LABEL.to_owned(), FORM_REVISION.to_owned());
+    assert!(form.is_open());
+    assert_eq!(form.removing(), Some(FORM_LABEL));
+    assert_eq!(
+        form.submit(),
+        Ok(ManagedCommand::RemoveModel {
+            account: FORM_ACCOUNT.to_owned(),
+            revision: FORM_REVISION.to_owned(),
+        })
+    );
 }

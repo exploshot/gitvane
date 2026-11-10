@@ -1,4 +1,5 @@
 mod ahead_behind;
+mod appearance_preview;
 mod attention_row;
 mod branch_chip;
 mod changed_file_row;
@@ -22,18 +23,21 @@ mod pull_request_row;
 mod rebase_step_row;
 mod ref_row;
 mod row_columns;
-mod setting_row;
+mod settings_row_frame;
 mod shortcut_editor;
 mod stat_bar;
 mod summary_tab;
 
 pub use ahead_behind::ahead_behind;
+pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
 pub use changed_file_row::changed_file_row;
 pub use commit_header::commit_header;
 pub use commit_row::{CommitRowHandlers, commit_row};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
+pub use derivation_editor::derivation_editor;
+pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::empty_state;
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::hunk_header;
@@ -49,9 +53,9 @@ pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
-pub use setting_row::{
-    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, setting_row,
+pub use settings_row_frame::{
+    FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
-pub use shortcut_editor::ShortcutHandler;
+pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;

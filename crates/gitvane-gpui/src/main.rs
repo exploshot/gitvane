@@ -32,6 +32,7 @@ const STAGE_LOGGING: &str = "logging initialisation failed";
 const STAGE_RUNTIME: &str = "tokio runtime failed";
 const STAGE_DATA_DIR: &str = "application data directory unavailable";
 const STAGE_STORE: &str = "application store failed";
+const STAGE_CACHE: &str = "cache database failed";
 const STAGE_REMOTE: &str = "remote runtime failed";
 const STAGE_PROVIDERS: &str = "provider environment failed";
 const STAGE_SETTINGS: &str = "application settings failed";
@@ -69,6 +70,10 @@ fn main() {
         Ok(store) => Arc::new(store),
         Err(error) => fail(STAGE_STORE, error),
     };
+    let cache = match store::open_gui_cache_store(&data_dir) {
+        Ok(cache) => Arc::new(cache),
+        Err(error) => fail(STAGE_CACHE, error),
+    };
     let settings = match app_settings(&store) {
         Ok(settings) => settings,
         Err(error) => fail(STAGE_SETTINGS, error),
@@ -102,16 +107,23 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let settings_store = Arc::clone(&store);
-    let managed_backend = ManagedBackend::new(
+    let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
+        .with_remote(Arc::clone(&remote));
+    let managed_backend = match ManagedBackend::new(
         handle.clone(),
         Arc::clone(&store),
         Arc::clone(environment.provider()),
         data_dir.clone(),
-    );
+    )
+    .with_engine(repository_runtime.clone())
+    .with_cache(cache)
+    .with_sign_in()
+    {
+        Ok(backend) => backend,
+        Err(error) => fail(STAGE_PROVIDERS, error),
+    };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
-    let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
-        .with_remote(Arc::clone(&remote));
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     handle.spawn(async move { restoring.restore_grants().await });

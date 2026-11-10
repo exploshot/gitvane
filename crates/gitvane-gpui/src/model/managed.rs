@@ -1,31 +1,43 @@
+use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::{Duration, UNIX_EPOCH};
 
-use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
-use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
-use gitvane_core::provider_accounts::SavedAccounts;
+use gitvane_core::model_providers::{
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+};
+use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
+use shared_errors::{Error, Result};
+use shared_types::account_registry::{AccountCredentialReference, AccountToolKind};
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::ProviderTokenKind;
+use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
 use shared_types::user_guest_layer::UserLayerStatus;
-use shared_types::{SigningFormat, SigningSettings};
+use shared_types::{AgentSettingsStatus, StoreIdentity};
+use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
-
-const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
+use crate::element_ids;
+use crate::model::times::message_label;
+use crate::model::{CommandKind, CommandReport};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
     GitAccounts,
     ModelProviders,
-    CommitSigning,
+    GuestImage,
     UserLayers,
+    EngineRemotes,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::GitAccounts,
         Self::ModelProviders,
-        Self::CommitSigning,
+        Self::GuestImage,
         Self::UserLayers,
+        Self::EngineRemotes,
         Self::About,
     ];
 }
@@ -33,11 +45,142 @@ impl ManagedPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManagedCommand {
     Disconnect(String),
-    SetModelEnabled { account: String, enabled: bool, revision: String },
-    RemoveModel { account: String, revision: String },
-    SetSigning { key: &'static str, value: &'static str },
+    SetModelEnabled {
+        account: String,
+        enabled: bool,
+        revision: String,
+    },
+    RemoveModel {
+        account: String,
+        revision: String,
+    },
+    RenameModel {
+        account: String,
+        label: String,
+        revision: String,
+    },
+    BeginRenameModel {
+        account: String,
+        label: String,
+        revision: String,
+    },
+    BeginRemoveModel {
+        account: String,
+        label: String,
+        revision: String,
+    },
+    SetModelConcurrency {
+        account: String,
+        cap: usize,
+        revision: String,
+    },
+    ReorderModels {
+        order: Vec<String>,
+        revision: String,
+    },
+    AddModel {
+        tool: AccountToolKind,
+        label: String,
+        credential: AccountCredentialReference,
+        cap: usize,
+    },
+    ConnectModel(AccountToolKind),
+    SignInModel {
+        account: String,
+        tool: AccountToolKind,
+    },
+    CancelModelLogin(String),
+    CopyText(String),
     ActivateLayer(String),
     RemoveLayer(String),
+    BuildLayer {
+        name: String,
+        packages: Vec<String>,
+        flake_ref: Option<String>,
+    },
+    RefreshLayers,
+    FetchGuestLayer(String),
+    RemoveGuestLayer(String),
+    RemoveAllGuestLayers,
+    PruneGuestLayers,
+    RefreshGuestLayers,
+    RefreshStorage,
+    RevokeConsent(String),
+    Fetch(String),
+    Push(String),
+}
+
+impl ManagedCommand {
+    pub fn job(&self) -> &'static str {
+        match self {
+            Self::Fetch(_) => CommandKind::Fetch.job(),
+            Self::Push(_) => CommandKind::Push.job(),
+            Self::FetchGuestLayer(_) => copy::JOB_FETCHING_GUEST_LAYER,
+            Self::RemoveGuestLayer(_) => copy::JOB_REMOVING_GUEST_LAYER,
+            Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
+            Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
+            Self::AddModel { .. } => copy::JOB_ADDING_MODEL,
+            Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
+            Self::RefreshStorage => copy::JOB_REFRESHING_STORAGE,
+            Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
+            Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
+            _ => copy::JOB_CHANGING_MANAGED,
+        }
+    }
+
+    pub fn model_claims(&self) -> Vec<String> {
+        match self {
+            Self::SetModelEnabled { account, .. }
+            | Self::RemoveModel { account, .. }
+            | Self::RenameModel { account, .. }
+            | Self::BeginRenameModel { account, .. }
+            | Self::BeginRemoveModel { account, .. }
+            | Self::SetModelConcurrency { account, .. }
+            | Self::SignInModel { account, .. } => vec![account.clone()],
+            Self::ReorderModels { order, .. } => order.clone(),
+            Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn failure(&self, error: &Error) -> &'static str {
+        match self {
+            Self::Fetch(_) => CommandKind::Fetch.failure(error),
+            Self::Push(_) => CommandKind::Push.failure(error),
+            Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
+            _ => copy::MANAGED_MUTATION_FAILED,
+        }
+    }
+
+    pub fn builds_layer(&self) -> bool {
+        matches!(self, Self::BuildLayer { .. })
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ModelBusy(BTreeSet<String>);
+
+impl ModelBusy {
+    pub fn blocks(&self, command: &ManagedCommand) -> bool {
+        command.model_claims().iter().any(|claim| self.0.contains(claim))
+    }
+
+    pub fn begin(&mut self, command: &ManagedCommand) {
+        self.0.extend(command.model_claims());
+    }
+
+    pub fn end(&mut self, command: &ManagedCommand) {
+        for claim in command.model_claims() {
+            self.0.remove(&claim);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineOutcome {
+    pub report: CommandReport,
+    pub warning: Option<String>,
+    pub rows: Vec<ManagedRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,11 +237,11 @@ pub struct ManagedRow {
     pub actions: Vec<ManagedAction>,
 }
 
-fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
+pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
     ManagedAction { label: label.into(), command }
 }
 
-fn row(
+pub(super) fn row(
     id: impl Into<String>,
     title: impl Into<String>,
     detail: impl Into<ManagedDetail>,
@@ -107,8 +250,11 @@ fn row(
     ManagedRow { id: id.into(), title: title.into(), detail: detail.into(), actions }
 }
 
-fn on_off(on: bool) -> &'static str {
-    if on { copy::VALUE_ON } else { copy::VALUE_OFF }
+fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
+    match entry.credential_store_reason {
+        Some(reason) => copy::credential_note(reason).to_owned(),
+        None => entry.detail.clone(),
+    }
 }
 
 pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
@@ -118,10 +264,14 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
             ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
             ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
         };
+        let verdict = saved
+            .compatibility
+            .as_ref()
+            .map(|found| copy::compatibility_verdict(found.verdict, &found.minimum_version));
         row(
             &account.connection_id,
             &account.login,
-            format!("{} - {token}", account.web_origin),
+            copy::account_detail(&account.web_origin, token, verdict),
             vec![action(
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(account.connection_id.clone()),
@@ -132,7 +282,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
         row(
             &entry.connection_id,
             format!("{} ({})", entry.connection_id, copy::UNAVAILABLE_ACCOUNT),
-            &entry.detail,
+            unavailable_detail(entry),
             vec![action(
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(entry.connection_id.clone()),
@@ -142,41 +292,263 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     saved.chain(unavailable).collect()
 }
 
-pub fn model_provider_rows(snapshot: &ModelProviderSnapshot) -> Vec<ManagedRow> {
-    snapshot
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelLogin {
+    pub account_id: String,
+    pub tool: AccountToolKind,
+    pub connecting: bool,
+    pub terminal_fallback: bool,
+}
+
+struct Tile {
+    id: &'static str,
+    tool: AccountToolKind,
+    description: &'static str,
+    install: &'static str,
+}
+
+const TILES: [Tile; 2] = [
+    Tile {
+        id: element_ids::MODEL_TILE_CLAUDE_ID,
+        tool: AccountToolKind::ClaudeCode,
+        description: copy::MODEL_CLAUDE_DESCRIPTION,
+        install: copy::MODEL_CLAUDE_INSTALL,
+    },
+    Tile {
+        id: element_ids::MODEL_TILE_CODEX_ID,
+        tool: AccountToolKind::Codex,
+        description: copy::MODEL_CODEX_DESCRIPTION,
+        install: copy::MODEL_CODEX_INSTALL,
+    },
+];
+
+fn cli_available(snapshot: &ModelProviderSnapshot, tool: AccountToolKind) -> bool {
+    match tool {
+        AccountToolKind::ClaudeCode => snapshot.claude_available,
+        AccountToolKind::Codex => snapshot.codex_available,
+    }
+}
+
+fn tile_row(snapshot: &ModelProviderSnapshot, logins: &[ModelLogin], tile: &Tile) -> ManagedRow {
+    let name = copy::tool_name(tile.tool);
+    let connecting = logins.iter().find(|login| login.connecting);
+    let (state, actions) = match (cli_available(snapshot, tile.tool), connecting) {
+        (false, _) => (
+            format!(
+                "{name} {}{}{}",
+                copy::MODEL_CLI_MISSING,
+                copy::MODEL_SEPARATOR,
+                copy::MODEL_INSTALL_GUIDANCE
+            ),
+            vec![action(
+                copy::MODEL_ACTION_COPY_INSTALL,
+                ManagedCommand::CopyText(tile.install.to_owned()),
+            )],
+        ),
+        (true, Some(login)) if login.tool == tile.tool => (
+            copy::MODEL_WAITING.to_owned(),
+            vec![action(
+                copy::MODEL_ACTION_CANCEL,
+                ManagedCommand::CancelModelLogin(login.account_id.clone()),
+            )],
+        ),
+        (true, Some(_)) => (copy::MODEL_CLI_FOUND.to_owned(), Vec::new()),
+        (true, None) => (
+            copy::MODEL_CLI_FOUND.to_owned(),
+            vec![action(copy::MODEL_ACTION_CONNECT, ManagedCommand::ConnectModel(tile.tool))],
+        ),
+    };
+    let detail = [tile.description, state.as_str()].join(copy::MODEL_SEPARATOR);
+    row(tile.id, name, detail, actions)
+}
+
+fn capacity_row(snapshot: &ModelProviderSnapshot) -> ManagedRow {
+    let detail = format!(
+        "{}: {}{}{}: {}",
+        copy::MODEL_AVAILABLE_CAPACITY,
+        snapshot.available_capacity,
+        copy::MODEL_SEPARATOR,
+        copy::MODEL_COOLING_CAPACITY,
+        snapshot.cooling_capacity
+    );
+    row(element_ids::MODEL_CAPACITY_ID, copy::MODEL_CAPACITY_TITLE, detail, Vec::new())
+}
+
+fn model_status(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+    signing_in: bool,
+) -> Result<String> {
+    if signing_in {
+        return Ok(copy::MODEL_SIGNING_IN.to_owned());
+    }
+    if !account.enabled {
+        return Ok(match account.running {
+            0 => copy::MODEL_DISABLED.to_owned(),
+            running => format!(
+                "{}{}{}",
+                copy::MODEL_DISABLED,
+                copy::MODEL_SEPARATOR,
+                copy::model_count(running, copy::MODEL_RUNNING)
+            ),
+        });
+    }
+    let missing_cli = matches!(account.lane, ModelProviderLane::Subscription)
+        && !cli_available(snapshot, account.tool);
+    match (account.availability, missing_cli) {
+        (ModelProviderAvailability::Unavailable, true) => {
+            return Ok(copy::MODEL_CLI_MISSING.to_owned());
+        }
+        (
+            ModelProviderAvailability::SignedOut
+            | ModelProviderAvailability::Unavailable
+            | ModelProviderAvailability::Unreachable,
+            _,
+        ) => return Ok(availability_label(account.availability).to_owned()),
+        _ => {}
+    }
+    if let Some(cooling) = &account.cooling {
+        let millis = u64::try_from(cooling.until_ms)
+            .map_err(|_| Error::Validation { reason: copy::MODEL_COOLING_INVALID.to_owned() })?;
+        let at = UNIX_EPOCH + Duration::from_millis(millis);
+        return Ok(copy::model_cooling(&message_label(at, &chrono::Local), cooling.estimated));
+    }
+    if account.running > 0 {
+        return Ok(copy::model_count(account.running, copy::MODEL_RUNNING));
+    }
+    Ok(availability_label(account.availability).to_owned())
+}
+
+fn lane_label(lane: ModelProviderLane) -> &'static str {
+    match lane {
+        ModelProviderLane::Subscription => copy::MODEL_LANE_SUBSCRIPTION,
+        ModelProviderLane::ApiKey => copy::MODEL_LANE_API_KEY,
+        ModelProviderLane::Local => copy::MODEL_LANE_LOCAL,
+    }
+}
+
+fn account_actions(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+    index: usize,
+    login: Option<&ModelLogin>,
+) -> Vec<ManagedAction> {
+    if let Some(login) = login {
+        return vec![action(
+            copy::MODEL_ACTION_CANCEL,
+            ManagedCommand::CancelModelLogin(login.account_id.clone()),
+        )];
+    }
+    let revision = snapshot.revision.clone();
+    let id = account.id.clone();
+    let subscription = matches!(account.lane, ModelProviderLane::Subscription);
+    let toggle_label = if account.enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE };
+    let mut actions = vec![action(
+        toggle_label,
+        ManagedCommand::SetModelEnabled {
+            account: id.clone(),
+            enabled: !account.enabled,
+            revision: revision.clone(),
+        },
+    )];
+    if subscription && cli_available(snapshot, account.tool) {
+        let label = match account.availability {
+            ModelProviderAvailability::SignedOut => copy::MODEL_ACTION_SIGN_IN,
+            _ => copy::MODEL_ACTION_SIGN_IN_AGAIN,
+        };
+        actions.push(action(
+            label,
+            ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
+        ));
+    }
+    if let (true, Some(command)) = (subscription, &account.login_command) {
+        actions
+            .push(action(copy::MODEL_ACTION_COPY_LOGIN, ManagedCommand::CopyText(command.clone())));
+    }
+    actions.push(action(
+        copy::MODEL_ACTION_RENAME,
+        ManagedCommand::BeginRenameModel {
+            account: id.clone(),
+            label: account.label.clone(),
+            revision: revision.clone(),
+        },
+    ));
+    let reduced =
+        account.concurrency_cap.checked_sub(1).filter(|cap| *cap >= theme::MODEL_MIN_CONCURRENCY);
+    let concurrency = |label, cap| {
+        action(
+            label,
+            ManagedCommand::SetModelConcurrency {
+                account: id.clone(),
+                cap,
+                revision: revision.clone(),
+            },
+        )
+    };
+    actions.extend(reduced.map(|cap| concurrency(copy::MODEL_ACTION_FEWER_RUNS, cap)));
+    actions
+        .push(concurrency(copy::MODEL_ACTION_MORE_RUNS, account.concurrency_cap.saturating_add(1)));
+    let order: Vec<String> = snapshot.accounts.iter().map(|other| other.id.clone()).collect();
+    let moved = |from: usize, to: usize| {
+        let mut order = order.clone();
+        order.swap(from, to);
+        ManagedCommand::ReorderModels { order, revision: revision.clone() }
+    };
+    if let Some(above) = index.checked_sub(1) {
+        actions.push(action(copy::MODEL_ACTION_MOVE_UP, moved(index, above)));
+    }
+    if index + 1 < snapshot.accounts.len() {
+        actions.push(action(copy::MODEL_ACTION_MOVE_DOWN, moved(index, index + 1)));
+    }
+    actions.push(action(
+        copy::ACTION_REMOVE,
+        ManagedCommand::BeginRemoveModel {
+            account: id.clone(),
+            label: account.label.clone(),
+            revision: revision.clone(),
+        },
+    ));
+    actions
+}
+
+fn account_row(
+    snapshot: &ModelProviderSnapshot,
+    account: &ModelProviderAccount,
+    index: usize,
+    logins: &[ModelLogin],
+) -> Result<ManagedRow> {
+    let login = logins.iter().find(|login| login.account_id == account.id);
+    let mut fields = vec![
+        lane_label(account.lane).to_owned(),
+        copy::tool_name(account.tool).to_owned(),
+        model_status(snapshot, account, login.is_some())?,
+        format!("{} {}", account.concurrency_cap, copy::MODEL_PARALLEL),
+    ];
+    if let (Some(login), Some(command)) = (login, &account.login_command)
+        && login.terminal_fallback
+    {
+        fields.push(format!("{}: {command}", copy::MODEL_TERMINAL_COMMAND));
+    }
+    Ok(row(
+        &account.id,
+        &account.label,
+        fields.join(copy::MODEL_SEPARATOR),
+        account_actions(snapshot, account, index, login),
+    ))
+}
+
+pub fn model_provider_rows(
+    snapshot: &ModelProviderSnapshot,
+    logins: &[ModelLogin],
+) -> Result<Vec<ManagedRow>> {
+    let tiles = TILES.iter().map(|tile| tile_row(snapshot, logins, tile));
+    let accounts = snapshot
         .accounts
         .iter()
-        .map(|account| {
-            let toggle = action(
-                if account.enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE },
-                ManagedCommand::SetModelEnabled {
-                    account: account.id.clone(),
-                    enabled: !account.enabled,
-                    revision: snapshot.revision.clone(),
-                },
-            );
-            row(
-                &account.id,
-                &account.label,
-                format!(
-                    "{} - {} - {}",
-                    availability_label(account.availability),
-                    on_off(account.enabled),
-                    account.concurrency_cap
-                ),
-                vec![
-                    toggle,
-                    action(
-                        copy::ACTION_REMOVE,
-                        ManagedCommand::RemoveModel {
-                            account: account.id.clone(),
-                            revision: snapshot.revision.clone(),
-                        },
-                    ),
-                ],
-            )
-        })
-        .collect()
+        .enumerate()
+        .map(|(index, account)| account_row(snapshot, account, index, logins))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(tiles.chain([capacity_row(snapshot)]).chain(accounts).collect())
 }
 
 fn availability_label(availability: ModelProviderAvailability) -> &'static str {
@@ -187,77 +559,6 @@ fn availability_label(availability: ModelProviderAvailability) -> &'static str {
         ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
         ModelProviderAvailability::Unavailable => copy::MODEL_UNAVAILABLE,
     }
-}
-
-fn format_name(format: SigningFormat) -> &'static str {
-    match format {
-        SigningFormat::Openpgp => OPENPGP,
-        SigningFormat::Ssh => SSH,
-        SigningFormat::X509 => X509,
-    }
-}
-
-fn toggle_action(
-    on: bool,
-    key: &'static str,
-    enable: &'static str,
-    disable: &'static str,
-) -> ManagedAction {
-    let (label, value) = if on { (disable, FALSE) } else { (enable, TRUE) };
-    action(label, ManagedCommand::SetSigning { key, value })
-}
-
-pub fn signing_rows(settings: &SigningSettings) -> Vec<ManagedRow> {
-    let global = &settings.global;
-    let current = format_name(global.format);
-    let formats = SIGNING_FORMATS
-        .iter()
-        .filter(|name| **name != current)
-        .map(|name| {
-            action(
-                format!("{} {name}", copy::ACTION_FORMAT_PREFIX),
-                ManagedCommand::SetSigning { key: FORMAT_KEY, value: name },
-            )
-        })
-        .collect();
-    vec![
-        row(FORMAT_KEY, copy::SIGNING_FORMAT_TITLE, current, formats),
-        row(
-            COMMIT_KEY,
-            copy::SIGNING_COMMITS_TITLE,
-            on_off(global.commit_sign),
-            vec![toggle_action(
-                global.commit_sign,
-                COMMIT_KEY,
-                copy::ACTION_SIGN_COMMITS,
-                copy::ACTION_STOP_SIGNING_COMMITS,
-            )],
-        ),
-        row(
-            TAG_KEY,
-            copy::SIGNING_TAGS_TITLE,
-            on_off(global.tag_sign),
-            vec![toggle_action(
-                global.tag_sign,
-                TAG_KEY,
-                copy::ACTION_SIGN_TAGS,
-                copy::ACTION_STOP_SIGNING_TAGS,
-            )],
-        ),
-        row(copy::SIGNING_KEY_TITLE, copy::SIGNING_KEY_TITLE, &global.key, Vec::new()),
-        row(
-            copy::SIGNING_GPG_PROGRAM_TITLE,
-            copy::SIGNING_GPG_PROGRAM_TITLE,
-            &global.gpg_program,
-            Vec::new(),
-        ),
-        row(
-            copy::SIGNING_SSH_PROGRAM_TITLE,
-            copy::SIGNING_SSH_PROGRAM_TITLE,
-            &global.ssh_program,
-            Vec::new(),
-        ),
-    ]
 }
 
 pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
@@ -279,24 +580,142 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
             } else {
                 vec![activate, remove]
             };
-            row(&layer.name, &layer.name, state, actions)
+            let detail = copy::layer_detail(
+                state,
+                layer.unverified,
+                layer.sha256.as_deref(),
+                layer.bytes,
+                layer.nixpkgs_revision.as_deref(),
+            );
+            row(&layer.name, &layer.name, detail, actions)
         })
         .collect()
 }
 
 pub fn about_rows(
+    name: &str,
     version: &str,
     data_dir: &Path,
     settings_file: &Path,
-    schema: u32,
+    identity: &StoreIdentity,
 ) -> Vec<ManagedRow> {
-    [
+    let mut rows: Vec<ManagedRow> = [
+        (copy::ABOUT_NAME, name.to_owned()),
         (copy::ABOUT_VERSION, version.to_owned()),
         (copy::ABOUT_DATA_DIRECTORY, data_dir.display().to_string()),
         (copy::ABOUT_SETTINGS_FILE, settings_file.display().to_string()),
-        (copy::ABOUT_SCHEMA, schema.to_string()),
+        (copy::ABOUT_SCHEMA, identity.schema_version.to_string()),
+        (copy::STORAGE_FILE, identity.file_name.clone()),
+        (copy::STORAGE_GRAPH_ROWS, identity.commit_graph_cache_rows.to_string()),
+        (copy::STORAGE_VIEW_ROWS, identity.worktree_view_state_rows.to_string()),
+        (copy::STORAGE_SETTINGS_ROWS, identity.app_settings_rows.to_string()),
+        (copy::STORAGE_SESSION_ROWS, identity.workspace_session_rows.to_string()),
     ]
     .into_iter()
     .map(|(title, detail)| row(title, title, detail, Vec::new()))
-    .collect()
+    .collect();
+    rows.push(row(
+        copy::STORAGE_REFRESH_ID,
+        copy::STORAGE_REFRESH_TITLE,
+        copy::STORAGE_REFRESH_DETAIL,
+        vec![action(copy::STORAGE_REFRESH, ManagedCommand::RefreshStorage)],
+    ));
+    rows
+}
+
+fn guest_layer_state(layer: &GuestLayerStatus) -> &'static str {
+    match (layer.corrupt, layer.fetching, layer.installed) {
+        (true, _, _) => copy::GUEST_LAYER_DIGEST_MISMATCH,
+        (_, true, _) => copy::GUEST_LAYER_FETCHING,
+        (_, _, true) => copy::GUEST_LAYER_INSTALLED,
+        _ => copy::GUEST_LAYER_ABSENT,
+    }
+}
+
+fn guest_layer_row(label: &str, layer: &GuestLayerStatus) -> ManagedRow {
+    let present = layer.installed || layer.corrupt;
+    let fetch_label = if present { copy::GUEST_LAYER_UPDATE } else { copy::GUEST_LAYER_FETCH };
+    let mut actions =
+        vec![action(fetch_label, ManagedCommand::FetchGuestLayer(layer.name.clone()))];
+    if present {
+        actions.push(action(
+            copy::ACTION_REMOVE,
+            ManagedCommand::RemoveGuestLayer(layer.name.clone()),
+        ));
+    }
+    let detail = copy::guest_layer_detail(
+        guest_layer_state(layer),
+        layer.version.as_deref(),
+        layer.shipped_bytes,
+        layer.installed_bytes,
+        &layer.pinned_digest,
+    );
+    row(&layer.name, label, detail, actions)
+}
+
+pub fn guest_layer_rows(layers: &[GuestLayerStatus]) -> Result<Vec<ManagedRow>> {
+    let mut rows = copy::GUEST_LAYER_LABELS
+        .iter()
+        .map(|(name, label)| {
+            let layer = layers.iter().find(|layer| layer.name == *name).ok_or_else(|| {
+                Error::Validation { reason: format!("{}: {name}", copy::GUEST_LAYER_MISSING) }
+            })?;
+            Ok(guest_layer_row(label, layer))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    rows.push(row(
+        copy::GUEST_LAYER_ALL_ID,
+        copy::GUEST_LAYER_ALL_TITLE,
+        copy::GUEST_LAYER_ALL_DETAIL,
+        vec![
+            action(copy::GUEST_LAYER_REFRESH, ManagedCommand::RefreshGuestLayers),
+            action(copy::GUEST_LAYER_PRUNE, ManagedCommand::PruneGuestLayers),
+            action(copy::GUEST_LAYER_REMOVE_ALL, ManagedCommand::RemoveAllGuestLayers),
+        ],
+    ));
+    Ok(rows)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliGate {
+    pub enabled: bool,
+    pub status: Option<&'static str>,
+}
+
+pub fn cli_gate(key: &str, option: &str, status: Option<&AgentSettingsStatus>) -> CliGate {
+    if !AGENT_CLI_KEYS.contains(&key) {
+        return CliGate { enabled: true, status: None };
+    }
+    let installed = status.and_then(|status| match option {
+        CODEX_CLI_OPTION => status.codex_installed,
+        CLAUDE_CODE_CLI_OPTION => status.claude_code_installed,
+        _ => None,
+    });
+    let guest =
+        status.is_some_and(|status| status.effective_backend == Some(IsolationClass::MicroVm));
+    let label = match (installed, guest) {
+        (Some(true), true) => Some(copy::AGENT_CLI_GUEST_INSTALLED),
+        (Some(true), false) => Some(copy::AGENT_CLI_INSTALLED),
+        (Some(false), true) => Some(copy::AGENT_CLI_GUEST_MISSING),
+        (Some(false), false) => Some(copy::AGENT_CLI_MISSING),
+        (None, _) => None,
+    };
+    CliGate { enabled: installed != Some(false), status: label }
+}
+
+pub fn agent_status_rows(status: &AgentSettingsStatus) -> Vec<ManagedRow> {
+    let endpoint = match (status.mcp_endpoint_enabled, &status.mcp_endpoint_address) {
+        (true, Some(address)) => address.clone(),
+        (true, None) => copy::AGENT_MCP_AVAILABLE.to_owned(),
+        (false, _) => copy::AGENT_MCP_UNAVAILABLE.to_owned(),
+    };
+    vec![
+        row(
+            copy::AGENT_BACKEND_ID,
+            copy::AGENT_BACKEND_TITLE,
+            copy::agent_backend_detail(status.effective_backend, status.fallback_reason.as_ref()),
+            Vec::new(),
+        ),
+        row(copy::AGENT_MCP_ID, copy::AGENT_MCP_TITLE, endpoint, Vec::new()),
+    ]
 }

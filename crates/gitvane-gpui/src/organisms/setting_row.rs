@@ -1,29 +1,32 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
+use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
+use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
+use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    BadgeTone, badge, muted_text, section_title, stepper, tab_pill, text_action, text_input, toggle,
+    ActionHandler, BadgeTone, action_click, badge, muted_text, pressable, section_title,
+    status_dot, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::molecules::derivation_editor::derivation_editor;
-use crate::molecules::ecosystem_editor::ecosystem_editor;
-use crate::molecules::shortcut_editor::{ShortcutHandler, shortcut_editor};
+use crate::model::{ACCENT_KEY, cli_gate};
+use crate::molecules::{
+    ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
+};
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
-pub type EditHandler = Rc<dyn Fn(SettingEdit, &mut App)>;
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
-    pub edit: EditHandler,
+    pub edit: ActionHandler<SettingEdit>,
     pub begin: BeginEditHandler,
     pub shortcut: ShortcutHandler,
 }
@@ -33,41 +36,47 @@ pub struct SettingRowState<'a> {
     pub editing: Option<&'a str>,
     pub recording: Option<&'a str>,
     pub shortcuts: &'a ShortcutRegistry,
-}
-
-fn edit_click(
-    handler: &EditHandler,
-    key: &'static str,
-    change: SettingChange,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    let handler = Rc::clone(handler);
-    move |_, _, cx| handler(SettingEdit { key, change: change.clone() }, cx)
+    pub agent_status: Option<&'a AgentSettingsStatus>,
 }
 
 fn set_click(
-    handler: &EditHandler,
+    handler: &ActionHandler<SettingEdit>,
     key: &'static str,
     value: SettingValue,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    edit_click(handler, key, SettingChange::Set(value))
+    action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
+}
+
+fn accent_swatch(key: &'static str, option: &str) -> Option<AnyElement> {
+    (key == ACCENT_KEY)
+        .then(|| theme::accent_swatch(option))
+        .flatten()
+        .map(|color| status_dot(color).into_any_element())
 }
 
 fn choice_control(
     key: &'static str,
     options: &'static [&'static str],
     current: &str,
+    status: Option<&AgentSettingsStatus>,
     handlers: &SettingRowHandlers,
 ) -> Div {
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
-        tab_pill(
-            div().id(setting_control_id(key, option)).cursor_pointer().text_sm().child(*option),
-            *option == current,
+        let gate = cli_gate(key, option, status);
+        pressable(
+            tab_pill(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(accent_swatch(key, option))
+                    .child(div().text_sm().child(copy::agent_cli_option(option, gate.status))),
+                *option == current,
+            ),
+            setting_control_id(key, option),
+            gate.enabled,
+            set_click(&handlers.edit, key, SettingValue::Choice((*option).to_owned())),
         )
-        .on_click(set_click(
-            &handlers.edit,
-            key,
-            SettingValue::Choice((*option).to_owned()),
-        ))
     }))
 }
 
@@ -91,7 +100,12 @@ fn editable_field(
     )
     .cursor_text()
     .on_click(move |_, _, cx| begin(key, cx));
-    div().w(px(theme::SETTINGS_CONTROL_WIDTH_PX)).child(field)
+    div()
+        .debug_selector(move || {
+            setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()
+        })
+        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+        .child(field)
 }
 
 fn number_control(
@@ -122,10 +136,14 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
     )
 }
 
-fn control(row: &SettingRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
-    let key = row.descriptor.key;
+fn control(
+    key: &'static str,
+    display: &SettingDisplay,
+    state: SettingRowState,
+    handlers: &SettingRowHandlers,
+) -> Div {
     let editing = state.editing;
-    match &row.display {
+    match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
             *on,
@@ -133,12 +151,15 @@ fn control(row: &SettingRow, state: SettingRowState, handlers: &SettingRowHandle
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
         SettingDisplay::Choice { options, current } => {
-            choice_control(key, options, current, handlers)
+            choice_control(key, options, current, state.agent_status, handlers)
         }
         SettingDisplay::Number { value, bounds } => {
             number_control(key, *value, *bounds, editing, handlers)
         }
         SettingDisplay::Text(current) => editable_field(key, current, editing, handlers),
+        SettingDisplay::UnsetText => {
+            editable_field(key, "", editing, handlers).child(muted_text(copy::SETTINGS_NOT_SET))
+        }
         SettingDisplay::Bindings(_) => {
             shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
         }
@@ -178,42 +199,43 @@ pub fn setting_row(
                 setting_reset_id(key),
                 copy::SETTINGS_RESET,
                 true,
-                edit_click(&handlers.edit, key, SettingChange::Reset),
+                action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
             )
         });
-    let selector = setting_row_selector(key);
-    div()
-        .debug_selector(move || selector.clone())
+    let title = div()
         .flex()
         .items_center()
-        .justify_between()
-        .gap_4()
-        .py_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(section_title(row.descriptor.label))
-                        .children(origin_badge(row, scope)),
-                )
-                .child(muted_text(row.descriptor.description))
-                .child(muted_text(key)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(control(row, state, handlers))
-                .children(reset),
-        )
+        .gap_2()
+        .child(section_title(row.descriptor.label))
+        .children(origin_badge(row, scope));
+    settings_row_frame(
+        setting_row_selector(key),
+        [
+            title.into_any_element(),
+            muted_text(row.descriptor.description).into_any_element(),
+            muted_text(key).into_any_element(),
+        ],
+        [control(key, &row.display, state, handlers).into_any_element()]
+            .into_iter()
+            .chain(reset.map(IntoElement::into_any_element)),
+    )
+}
+
+pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
+    let key = row.key.config_key();
+    settings_row_frame(
+        setting_row_selector(key),
+        [
+            section_title(copy::signing_label(row.key)).into_any_element(),
+            muted_text(copy::signing_description(row.key)).into_any_element(),
+            muted_text(key).into_any_element(),
+        ]
+        .into_iter()
+        .chain(
+            row.effective
+                .as_ref()
+                .map(|effective| muted_text(copy::signing_effective(effective)).into_any_element()),
+        ),
+        [control(key, &row.display, state, handlers).into_any_element()],
+    )
 }

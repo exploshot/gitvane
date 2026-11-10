@@ -621,6 +621,7 @@ impl ReadResult {
         into_branch_hygiene => BranchHygiene: shared_types::BranchHygieneReport,
         into_prepare_branch_cleanup => PrepareBranchCleanup: crate::branch_hygiene::BranchCleanupPreparation,
         into_tags => Tags: Vec<String>,
+        into_configured_fetch_refspecs => ConfiguredFetchRefspecs: Vec<String>,
         into_resolve_merge_base => ResolveMergeBase: String,
         into_status => Status: RepositoryStatus,
         into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,

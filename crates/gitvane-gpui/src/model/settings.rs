@@ -3,18 +3,63 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::copy;
+use crate::model::ManagedPage;
+use crate::theme::AppearanceDraft;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
 use workspace_runtime::settings_document::{SettingDisplay, SettingRow, SettingsDocument};
+use workspace_runtime::signing_rows::SigningRow;
 
+pub const ACCENT_KEY: &str = "appearance.accent";
+pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
+pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
     Workspace,
     Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShellNavigation {
+    page: ShellPage,
+    previous: ShellPage,
+}
+
+impl ShellNavigation {
+    pub fn new() -> Self {
+        Self { page: ShellPage::Workspace, previous: ShellPage::Workspace }
+    }
+
+    pub fn page(&self) -> ShellPage {
+        self.page
+    }
+
+    pub fn select(&mut self, page: ShellPage) {
+        if page == ShellPage::Settings && self.page != ShellPage::Settings {
+            self.previous = self.page;
+        }
+        self.page = page;
+    }
+
+    pub fn close_settings(&mut self) {
+        self.page = self.previous;
+    }
+}
+
+impl Default for ShellNavigation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsDestination {
+    Category(SettingCategory),
+    Managed(ManagedPage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,8 +93,10 @@ pub struct CategoryEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsPage<'a> {
     pub categories: Vec<CategoryEntry>,
+    pub pages: Vec<ManagedPage>,
     pub selected: Option<SettingCategory>,
     pub rows: Vec<&'a SettingRow>,
+    pub signing: Vec<&'a SigningRow>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +107,7 @@ pub struct SettingsModel {
     matching: Vec<&'static SettingDescriptor>,
     state: SettingsState,
     target: RepositoryTarget,
+    signing: Vec<SigningRow>,
 }
 
 static SEARCH_TEXT: OnceLock<Vec<String>> = OnceLock::new();
@@ -69,9 +117,14 @@ fn search_text() -> &'static [String] {
         SETTING_DESCRIPTORS
             .iter()
             .map(|descriptor| {
-                [descriptor.label, descriptor.key, descriptor.description]
-                    .join(SEARCH_FIELD_SEPARATOR)
-                    .to_lowercase()
+                [
+                    descriptor.label,
+                    descriptor.key,
+                    descriptor.description,
+                    copy::category_label(descriptor.category),
+                ]
+                .join(SEARCH_FIELD_SEPARATOR)
+                .to_lowercase()
             })
             .collect()
     })
@@ -87,6 +140,14 @@ fn matching_descriptors(scope: SettingScope, query: &str) -> Vec<&'static Settin
         .collect()
 }
 
+fn signing_matches(row: &SigningRow, needle: &str) -> bool {
+    let key = row.key.config_key();
+    [copy::signing_label(row.key), copy::signing_description(row.key), key]
+        .join(SEARCH_FIELD_SEPARATOR)
+        .to_lowercase()
+        .contains(needle)
+}
+
 impl SettingsModel {
     pub fn new(state: SettingsState, target: RepositoryTarget) -> Self {
         Self {
@@ -96,6 +157,7 @@ impl SettingsModel {
             matching: matching_descriptors(SettingScope::Global, ""),
             state,
             target,
+            signing: Vec::new(),
         }
     }
 
@@ -130,7 +192,6 @@ impl SettingsModel {
 
     pub fn set_scope(&mut self, scope: SettingScope) {
         self.scope = scope;
-        self.category = None;
         self.matching = matching_descriptors(scope, &self.query);
     }
 
@@ -143,6 +204,44 @@ impl SettingsModel {
         self.category = Some(category);
     }
 
+    pub fn set_signing(&mut self, signing: Vec<SigningRow>) {
+        self.signing = signing;
+    }
+
+    pub fn signing(&self) -> &[SigningRow] {
+        &self.signing
+    }
+
+    pub fn display(&self, key: &str) -> Option<&SettingDisplay> {
+        let signing = self.signing.iter().find(|row| row.key.config_key() == key);
+        match signing {
+            Some(row) => Some(&row.display),
+            None => self.row(key).map(|row| &row.display),
+        }
+    }
+
+    pub fn appearance_draft(
+        &self,
+        key: &'static str,
+        text: &str,
+    ) -> Result<Option<AppearanceDraft>> {
+        let Some(SettingDisplay::Number { bounds, .. }) = self.display(key) else {
+            return Ok(None);
+        };
+        let reject = |reason| Error::SettingsEdit { key, reason };
+        let value = bounds.parse(text).map_err(reject)?;
+        let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
+        match key {
+            FONT_SIZE_KEY => u8::try_from(value)
+                .map(|px| Some(AppearanceDraft::FontSize(px)))
+                .map_err(out_of_range),
+            SCALE_PERCENT_KEY => u16::try_from(value)
+                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
+                .map_err(out_of_range),
+            _ => Ok(None),
+        }
+    }
+
     pub fn row(&self, key: &str) -> Option<&SettingRow> {
         match &self.state {
             SettingsState::Loaded(document) => {
@@ -150,6 +249,16 @@ impl SettingsModel {
             }
             SettingsState::Unavailable => None,
         }
+    }
+
+    pub fn global_rows(&self, category: SettingCategory) -> impl Iterator<Item = &SettingRow> {
+        match &self.state {
+            SettingsState::Loaded(document) => Some(document),
+            SettingsState::Unavailable => None,
+        }
+        .into_iter()
+        .flat_map(|document| document.rows(SettingScope::Global))
+        .filter(move |row| row.descriptor.category == category)
     }
 
     pub fn bindings(&self) -> Result<(&'static str, BTreeMap<String, String>)> {
@@ -180,6 +289,20 @@ impl SettingsModel {
                 None => categories.push(CategoryEntry { category: descriptor.category, count: 1 }),
             }
         }
+        let needle = self.query.to_lowercase();
+        let signing: Vec<&SigningRow> = match self.scope {
+            SettingScope::Global => {
+                self.signing.iter().filter(|row| signing_matches(row, &needle)).collect()
+            }
+            SettingScope::Repository => Vec::new(),
+        };
+        if !signing.is_empty() {
+            match categories.iter_mut().find(|entry| entry.category == SettingCategory::Git) {
+                Some(entry) => entry.count += signing.len(),
+                None => categories
+                    .push(CategoryEntry { category: SettingCategory::Git, count: signing.len() }),
+            }
+        }
         let selected = categories
             .iter()
             .find(|entry| Some(entry.category) == self.category)
@@ -195,6 +318,11 @@ impl SettingsModel {
                 .collect(),
             SettingsState::Unavailable => Vec::new(),
         };
-        SettingsPage { categories, selected, rows }
+        let signing = if selected == Some(SettingCategory::Git) { signing } else { Vec::new() };
+        let pages = ManagedPage::ALL
+            .into_iter()
+            .filter(|page| copy::page_label(*page).to_lowercase().contains(&needle))
+            .collect();
+        SettingsPage { categories, pages, selected, rows, signing }
     }
 }

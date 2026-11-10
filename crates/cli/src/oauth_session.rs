@@ -7,10 +7,10 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gitvane_core::oauth::{SessionRequest, SessionResponse, session_protocol, session_unavailable};
-use providers::oauth::attempt::{
-    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInSink,
+use gitvane_core::oauth::{
+    SessionRequest, SessionResponse, SystemBrowser, session_protocol, session_unavailable,
 };
+use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInSink};
 use providers::oauth::secret::OsOAuthCredentialStore;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use rustix::fs::{FlockOperation, flock};
@@ -23,13 +23,8 @@ use crate::data_dir;
 
 const SOCKET_LOCK_NAME: &str = "oauth-session.lock";
 const SERVICE_ARGUMENT: &str = "--oauth-session-service";
-const BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
 const CALLBACK_INPUT_INVALID: &str = "provider callback input is invalid";
 const CALLBACK_LINE_END_BYTES: usize = 2;
-#[cfg(target_os = "macos")]
-const BROWSER_COMMAND: &str = "open";
-#[cfg(target_os = "linux")]
-const BROWSER_COMMAND: &str = "xdg-open";
 const SERVICE_IDLE_SECONDS: u64 = 60 * 15;
 const FIXTURE_IDLE_SECONDS: u64 = 60;
 const START_RETRIES: usize = 100;
@@ -39,70 +34,6 @@ const READY_RETRY_MILLIS: u64 = 100;
 const SOCKET_PERMISSIONS: u32 = 0o600;
 const SOCKET_CONNECT_OPERATION: &str = "oauth_socket_connect";
 const SOCKET_INSPECTION_OPERATION: &str = "oauth_socket_inspection";
-
-fn browser_unavailable() -> Error {
-    Error::Ipc { detail: BROWSER_UNAVAILABLE.to_owned() }
-}
-
-fn reap_browser(mut child: std::process::Child) -> shared_errors::Result<BrowserExit> {
-    let (sender, receiver) = std::sync::mpsc::channel::<std::process::Child>();
-    let (result_sender, result_receiver) = tokio::sync::oneshot::channel();
-    if std::thread::Builder::new()
-        .spawn(move || {
-            let result = receiver
-                .recv()
-                .map_err(|_| browser_unavailable())
-                .and_then(|mut child| child.wait().map_err(|_| browser_unavailable()))
-                .and_then(
-                    |status| {
-                        if status.success() { Ok(()) } else { Err(browser_unavailable()) }
-                    },
-                );
-            let _ = result_sender.send(result);
-        })
-        .is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(browser_unavailable());
-    }
-    if let Err(error) = sender.send(child) {
-        let mut child = error.0;
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(browser_unavailable());
-    }
-    Ok(Box::pin(async move { result_receiver.await.map_err(|_| browser_unavailable())? }))
-}
-
-struct SystemBrowser;
-
-impl BrowserOpener for SystemBrowser {
-    fn open(&self, url: &str) -> shared_errors::Result<BrowserExit> {
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        {
-            let mut child = std::process::Command::new(BROWSER_COMMAND)
-                .arg(url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|_| browser_unavailable())?;
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => {
-                    return Ok(Box::pin(std::future::ready(Ok(()))));
-                }
-                Ok(Some(_)) => return Err(browser_unavailable()),
-                Ok(None) => return reap_browser(child),
-                Err(_) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-            }
-        }
-        Err(browser_unavailable())
-    }
-}
 
 struct AccountSink {
     database: Arc<store::SqlStore>,

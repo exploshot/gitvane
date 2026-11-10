@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
+use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, consented_release_transport, load_packaged_daemon_catalog,
 };
@@ -19,7 +20,10 @@ use gitvane_core::remote_workers::{
     RemoteWorkerSubscription, SendOutput,
 };
 use shared_errors::{Error, RemoteConnectError, Result};
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, ResourceBundleStatus};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentList, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
+    ResourceBundleStatus,
+};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
@@ -223,6 +227,35 @@ impl RemoteRuntime {
     pub fn decline(&self, request: RemoteDeploymentConsentRequest) -> RuntimeFuture<()> {
         let consent = Arc::clone(&self.consent);
         run_on(&self.handle, async move { consent.decline(&request).map(|_| ()) })
+    }
+
+    pub fn consent_grants(&self) -> RuntimeFuture<RemoteDeploymentConsentList> {
+        let consent = Arc::clone(&self.consent);
+        run_on(
+            &self.handle,
+            async move { consent.on_blocking(move |service| service.list()).await },
+        )
+    }
+
+    pub fn revoke_consent(&self, key: String) -> RuntimeFuture<()> {
+        let consent = Arc::clone(&self.consent);
+        run_on(&self.handle, async move {
+            consent
+                .on_blocking(move |service| {
+                    let grant = service
+                        .list()?
+                        .grants
+                        .into_iter()
+                        .find(|grant| grant.consent_key() == key)
+                        .ok_or(Error::RemoteGrantRevoked)?;
+                    let target = RemoteDeploymentTarget::new(grant.host, grant.user, grant.port)
+                        .and_then(|target| target.with_proxy_command(grant.proxy_command))
+                        .and_then(|target| target.with_proxy_jump(grant.proxy_jump))
+                        .map_err(connection_failure)?;
+                    service.revoke(&target).map(drop)
+                })
+                .await
+        })
     }
 
     pub fn take_cleanup_failures(&self) -> Result<Vec<String>> {

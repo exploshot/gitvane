@@ -13,15 +13,17 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
-use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
+use crate::model::{
+    CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
+};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied, SettingsView,
-    StatusFooter,
+    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
+    SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use store::SqlStore;
@@ -35,7 +37,7 @@ pub struct AppShell {
     repository_runtime: Option<RepositoryRuntime>,
     repository: Option<Entity<RepositoryView>>,
     drafts: Rc<RefCell<CommitDrafts>>,
-    page: ShellPage,
+    navigation: ShellNavigation,
     settings: Option<Entity<SettingsView>>,
     open_path: Option<PathBuf>,
     focus_settings: bool,
@@ -73,7 +75,7 @@ impl AppShell {
             repository_runtime: None,
             repository: None,
             drafts: Rc::default(),
-            page: ShellPage::Workspace,
+            navigation: ShellNavigation::new(),
             settings: None,
             open_path: None,
             focus_settings: false,
@@ -100,11 +102,16 @@ impl AppShell {
         let applied_store = Arc::clone(&store);
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
-            view.attach_managed(backend);
+            view.attach_managed(backend, cx);
             view
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {
             this.apply_settings(&applied_store, cx)
+        })
+        .detach();
+        cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
+            this.navigation.close_settings();
+            this.show_page(cx)
         })
         .detach();
         self.settings = Some(settings);
@@ -146,15 +153,32 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        settings.update(cx, |settings, cx| match resolved {
-            Ok(target) => settings.set_target(target, cx),
-            Err(error) => settings.target_unresolved(error.to_string(), cx),
+        let repository = self.open_path.clone();
+        settings.update(cx, |settings, cx| {
+            match resolved {
+                Ok(target) => settings.set_target(target, cx),
+                Err(error) => settings.target_unresolved(error.to_string(), cx),
+            }
+            settings.set_repository(repository, cx)
         });
     }
 
+    pub fn open_settings(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        let Some(settings) = &self.settings else {
+            let error = Error::Validation { reason: copy::SETTINGS_NOT_ATTACHED.to_owned() };
+            return self.report(copy::SETTINGS_UNAVAILABLE, error, cx);
+        };
+        settings.update(cx, |settings, cx| settings.open_at(destination, cx));
+        self.select_page(ShellPage::Settings, cx);
+    }
+
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
-        self.page = page;
-        self.focus_settings = page == ShellPage::Settings;
+        self.navigation.select(page);
+        self.show_page(cx);
+    }
+
+    fn show_page(&mut self, cx: &mut Context<Self>) {
+        self.focus_settings = self.navigation.page() == ShellPage::Settings;
         cx.notify();
     }
 
@@ -197,7 +221,8 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let content: AnyElement = match (&self.page, &self.settings, &self.repository) {
+        let content: AnyElement = match (&self.navigation.page(), &self.settings, &self.repository)
+        {
             (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
             (_, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
@@ -272,7 +297,7 @@ impl Render for AppShell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail(self.page, &on_page))
+                    .child(icon_rail(self.navigation.page(), &on_page))
                     .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())

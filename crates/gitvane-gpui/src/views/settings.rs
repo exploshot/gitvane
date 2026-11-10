@@ -1,3 +1,8 @@
+mod accounts;
+mod layers;
+mod model_providers;
+
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -6,39 +11,45 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
-    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
-    SettingsDocument, parse_derivation, save_edit,
+    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
+    parse_derivation, save_edit,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
+use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
-    ActionHandler, edited_query, edited_text, heading, pressable, search_field, section_title,
-    tab_pill, text_action,
+    ActionHandler, edited_query, edited_text, pressable, search_field, section_title, tab_pill,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
-    SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_CLOSE_ID,
+    SETTINGS_OPEN_FILE_ID, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
+    EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
+    ModelBusy, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    agent_status_rows, live_effect,
 };
 use crate::molecules::{
-    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, ShortcutHandler,
-    managed_row, muted_row, setting_row,
+    ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
 };
-use crate::organisms::settings_tree;
+use crate::organisms::{
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
+    settings_page, settings_shell, settings_tree, signing_row,
+};
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
@@ -87,6 +98,10 @@ pub struct SettingsApplied;
 
 impl EventEmitter<SettingsApplied> for SettingsView {}
 
+pub struct SettingsClosed;
+
+impl EventEmitter<SettingsClosed> for SettingsView {}
+
 pub struct SettingsView {
     store: Arc<SqlStore>,
     messages: Entity<MessageCentre>,
@@ -94,12 +109,21 @@ pub struct SettingsView {
     model: SettingsModel,
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
+    previewing: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
     shortcuts: ShortcutRegistry,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
+    repository: Option<PathBuf>,
+    signing_generation: u64,
+    outcome: Vec<ManagedRow>,
+    agent_status: Option<AgentSettingsStatus>,
+    agent_status_loading: bool,
+    accounts: accounts::AccountsState,
+    layers: layers::LayersState,
+    models: model_providers::ModelProvidersState,
 }
 
 impl SettingsView {
@@ -118,20 +142,69 @@ impl SettingsView {
             model: SettingsModel::new(state, target),
             focus: cx.focus_handle(),
             editing: None,
+            previewing: false,
             recording: None,
             focus_out: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
             watch: None,
             backend: None,
             managed: None,
+            repository: None,
+            signing_generation: 0,
+            outcome: Vec::new(),
+            agent_status: None,
+            agent_status_loading: false,
+            accounts: accounts::AccountsState::default(),
+            layers: layers::LayersState::default(),
+            models: model_providers::ModelProvidersState::default(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
         view
     }
 
-    pub fn attach_managed(&mut self, backend: ManagedBackend) {
+    pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.backend = Some(backend);
+        self.load_signing(cx);
+    }
+
+    fn load_signing(&mut self, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        self.signing_generation += 1;
+        let generation = self.signing_generation;
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let loading =
+                cx.background_spawn(async move { signing_rows::load(repository.as_deref()) });
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_SIGNING, loading, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                _ if view.signing_generation != generation => {}
+                Ok(rows) => {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(copy::SIGNING_LOAD_GROUP, cx)
+                    });
+                    view.model.set_signing(rows);
+                    cx.notify();
+                }
+                Err(error) => report_to(
+                    &view.messages,
+                    copy::SIGNING_LOAD_GROUP,
+                    MessageKind::SettingsFailed,
+                    None,
+                    copy::SIGNING_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    pub fn agent_status(&self) -> Option<&AgentSettingsStatus> {
+        self.agent_status.as_ref()
     }
 
     pub fn managed_page(&self) -> Option<ManagedPage> {
@@ -142,13 +215,86 @@ impl SettingsView {
         self.managed.as_ref().map(|(_, state)| state)
     }
 
+    pub fn engine_outcome(&self) -> &[ManagedRow] {
+        &self.outcome
+    }
+
+    pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.repository = repository;
+        self.outcome.clear();
+        self.load_signing(cx);
+        if self.managed_page() == Some(ManagedPage::EngineRemotes) {
+            self.load_managed(ManagedPage::EngineRemotes, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        match destination {
+            SettingsDestination::Category(category) => self.select(category, cx),
+            SettingsDestination::Managed(page) => self.select_managed(page, cx),
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
+        cx.emit(SettingsClosed);
+    }
+
+    fn load_agent_status(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.agent_status_loading || self.model.page().selected != Some(SettingCategory::Agents)
+        {
+            return;
+        }
+        self.agent_status_loading = true;
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let loading = backend.agent_status();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_AGENT_STATUS, loading, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.agent_status_loading = false;
+                match outcome {
+                    Ok(status) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::AGENT_STATUS_LOAD_GROUP, cx)
+                        });
+                        view.agent_status = Some(status);
+                        cx.notify();
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::AGENT_STATUS_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        None,
+                        copy::AGENT_STATUS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
         if self.backend.is_none() {
             return;
         }
+        self.outcome.clear();
+        self.accounts.unfocus();
+        self.layers.unfocus();
+        self.models.unfocus();
         self.managed = Some((page, ManagedState::Loading));
-        self.editing = None;
+        self.clear_editing(cx);
         self.load_managed(page, cx);
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
@@ -157,9 +303,9 @@ impl SettingsView {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let loading = backend.load(page, self.repository.as_deref());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_MANAGED, backend.load(page), cx).await;
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
@@ -194,37 +340,70 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
+        if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
+            return;
+        }
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        self.models.busy.begin(&command);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let (job, running) =
+            (command.job(), backend.run(command.clone(), self.repository.as_deref()));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_CHANGING_MANAGED, backend.run(command), cx).await;
+            let outcome = track(&jobs, &messages, job, running, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(()) => {
+                Ok(engine) => {
+                    view.models.busy.end(&command);
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
                     });
+                    if let Some(engine) = engine {
+                        view.show_engine_outcome(engine, cx);
+                    }
+                    if command.builds_layer() {
+                        view.layers.form.clear();
+                    }
                     if let Some(page) = view.managed_page() {
                         view.load_managed(page, cx);
                     }
                 }
-                Err(error) => report_to(
-                    &view.messages,
-                    copy::MANAGED_MUTATION_GROUP,
-                    MessageKind::SettingsFailed,
-                    None,
-                    copy::MANAGED_MUTATION_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    view.models.busy.end(&command);
+                    report_to(
+                        &view.messages,
+                        copy::MANAGED_MUTATION_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(command.failure(&error).to_owned()),
+                        command.failure(&error),
+                        error.to_string(),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
+    }
+
+    fn show_engine_outcome(&mut self, engine: EngineOutcome, cx: &mut Context<Self>) {
+        let detail =
+            (!engine.report.warnings.is_empty()).then(|| engine.report.warnings.join("\n"));
+        self.messages.update(cx, |messages, cx| {
+            if let Some(warning) = engine.warning {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::CREDENTIAL_WARNING,
+                    Some(warning),
+                    None,
+                    cx,
+                );
+            }
+            messages.push_severity(engine.report.tone, engine.report.summary, detail, None, cx)
+        });
+        self.outcome = engine.rows;
     }
 
     pub fn model(&self) -> &SettingsModel {
@@ -242,7 +421,7 @@ impl SettingsView {
         }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
-        self.editing = None;
+        self.clear_editing(cx);
         self.refresh_shortcuts(cx);
         self.start_watch(cx);
         cx.notify();
@@ -270,6 +449,15 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) {
         report_to(&self.messages, copy::SETTINGS_GROUP, kind, code, summary, detail, cx);
+    }
+
+    fn clear_report(&self, code: &str, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: copy::SETTINGS_GROUP.to_owned(),
+            kind: MessageKind::SettingsFailed,
+            code: Some(code.to_owned()),
+        };
+        self.messages.update(cx, |messages, cx| messages.dismiss_key(&key, cx));
     }
 
     fn start_watch(&mut self, cx: &mut Context<Self>) {
@@ -392,7 +580,47 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
+    fn apply_signing(&mut self, key: SigningKey, change: SettingChange, cx: &mut Context<Self>) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx.background_spawn(async move {
+                match change {
+                    SettingChange::Set(value) => signing_rows::save(key, value),
+                    SettingChange::Ecosystems(_)
+                    | SettingChange::Derivations(_)
+                    | SettingChange::Binding(_)
+                    | SettingChange::Reset => Err(Error::SettingsEdit {
+                        key: key.config_key(),
+                        reason: SettingsEditRejection::ValueKindMismatch,
+                    }),
+                }
+            });
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(()) => {
+                    view.clear_report(key.config_key(), cx);
+                    view.load_signing(cx)
+                }
+                Err(error) => view.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.config_key().to_owned()),
+                    copy::SETTINGS_WRITE_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    pub fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
+        if let Some(key) = SigningKey::from_config_key(edit.key) {
+            self.apply_signing(key, edit.change, cx);
+            return;
+        }
         let key = edit.key;
         let store = Arc::clone(&self.store);
         let common = self.model.common().map(Path::to_path_buf);
@@ -403,17 +631,22 @@ impl SettingsView {
             let write = cx
                 .background_spawn(async move { save_edit(&store, common.as_deref(), scope, edit) });
             let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
-            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
-                view.update(cx, |view, cx| {
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(()) => view.clear_report(key, cx),
+                Err(error) => {
                     view.report(
                         MessageKind::SettingsFailed,
                         Some(key.to_owned()),
                         copy::SETTINGS_WRITE_FAILED,
                         error.to_string(),
                         cx,
-                    )
-                });
-            }
+                    );
+                    cx.emit(SettingsApplied);
+                }
+            });
         })
         .detach();
     }
@@ -453,6 +686,7 @@ impl SettingsView {
         });
         match outcome {
             Ok((key, binding)) => {
+                self.clear_report(id, cx);
                 self.apply_edit(SettingEdit { key, change: SettingChange::Binding(binding) }, cx)
             }
             Err(error) => self.report(
@@ -465,17 +699,32 @@ impl SettingsView {
         }
     }
 
-    fn shortcut_action(
-        &mut self,
-        id: &'static str,
-        rebinding: Option<Rebinding>,
-        cx: &mut Context<Self>,
-    ) {
-        match rebinding {
-            None => self.recording = Some(id),
-            Some(rebinding) => self.rebind(id, rebinding, cx),
+    fn shortcut_action(&mut self, command: ShortcutCommand, cx: &mut Context<Self>) {
+        match command {
+            ShortcutCommand::Record(id) => self.recording = Some(id),
+            ShortcutCommand::Rebind(id, rebinding) => self.rebind(id, rebinding, cx),
+            ShortcutCommand::ResetAll => self.reset_all_shortcuts(cx),
         }
         cx.notify();
+    }
+
+    pub fn reset_all_shortcuts(&mut self, cx: &mut Context<Self>) {
+        match self.model.bindings() {
+            Ok((key, _)) => self.apply_edit(
+                SettingEdit {
+                    key,
+                    change: SettingChange::Set(SettingValue::Bindings(BTreeMap::new())),
+                },
+                cx,
+            ),
+            Err(error) => self.report(
+                MessageKind::SettingsFailed,
+                Some(copy::SETTINGS_BINDINGS_SUBJECT.to_owned()),
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
     }
 
     fn record(&mut self, id: &'static str, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -497,11 +746,36 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn clear_editing(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.revert_preview(cx);
+    }
+
+    fn preview_editing(&mut self, cx: &mut Context<Self>) {
+        let draft = match &self.editing {
+            Some((key, buffer)) => self.model.appearance_draft(key, buffer),
+            None => Ok(None),
+        };
+        match draft {
+            Ok(Some(draft)) => {
+                theme::preview(draft, cx);
+                self.previewing = true;
+            }
+            Ok(None) | Err(_) => self.revert_preview(cx),
+        }
+    }
+
+    fn revert_preview(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.previewing) {
+            cx.emit(SettingsApplied);
+        }
+    }
+
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let current = match self.model.row(key).map(|row| &row.display) {
+        let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
             Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
-            Some(SettingDisplay::Derivations(_)) => Ok(String::new()),
+            Some(SettingDisplay::Derivations(_) | SettingDisplay::UnsetText) => Ok(String::new()),
             Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
             None => Err(SettingsEditRejection::StoredValueMissing),
         };
@@ -527,28 +801,37 @@ impl SettingsView {
         let Some((key, text)) = self.editing.take() else {
             return;
         };
-        let Some(row) = self.model.row(key) else {
+        let Some(display) = self.model.display(key).cloned() else {
             self.reject(key, SettingsEditRejection::StoredValueMissing, cx);
             return;
         };
-        match row.display.clone() {
+        match display {
             SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
-                Ok(parsed) if parsed == value => {}
-                Ok(parsed) => self.apply_edit(
-                    SettingEdit { key, change: SettingChange::Set(SettingValue::Number(parsed)) },
-                    cx,
-                ),
-                Err(reason) => self.report(
-                    MessageKind::SettingsFailed,
-                    Some(key.to_owned()),
-                    copy::SETTINGS_NUMBER_REJECTED,
-                    copy::number_rejection(
-                        &Error::SettingsEdit { key, reason }.to_string(),
-                        &text,
-                        &bounds.range_label(),
-                    ),
-                    cx,
-                ),
+                Ok(parsed) if parsed == value => self.revert_preview(cx),
+                Ok(parsed) => {
+                    self.previewing = false;
+                    self.apply_edit(
+                        SettingEdit {
+                            key,
+                            change: SettingChange::Set(SettingValue::Number(parsed)),
+                        },
+                        cx,
+                    )
+                }
+                Err(reason) => {
+                    self.revert_preview(cx);
+                    self.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::SETTINGS_NUMBER_REJECTED,
+                        copy::number_rejection(
+                            &Error::SettingsEdit { key, reason }.to_string(),
+                            &text,
+                            &bounds.range_label(),
+                        ),
+                        cx,
+                    )
+                }
             },
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
             SettingDisplay::Derivations(_) => match parse_derivation(&text) {
@@ -565,6 +848,7 @@ impl SettingsView {
                 ),
             },
             SettingDisplay::Text(current) if current == text => {}
+            SettingDisplay::UnsetText if text.is_empty() => {}
             _ => self.apply_edit(
                 SettingEdit { key, change: SettingChange::Set(SettingValue::Text(text)) },
                 cx,
@@ -573,16 +857,28 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn change_model(&mut self, change: impl FnOnce(&mut SettingsModel), cx: &mut Context<Self>) {
+        let before = self.model.page().selected;
+        change(&mut self.model);
+        if self.model.page().selected != before || self.agent_status.is_none() {
+            self.load_agent_status(cx);
+        }
+    }
+
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.select(category);
+        self.change_model(|model| model.select(category), cx);
+        self.accounts.unfocus();
+        self.layers.unfocus();
+        self.models.unfocus();
         self.managed = None;
+        self.restart_model_refresh(cx);
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.set_scope(scope);
+        self.change_model(|model| model.set_scope(scope), cx);
         cx.notify();
     }
 
@@ -591,19 +887,27 @@ impl SettingsView {
             self.record(id, event, cx);
             return;
         }
+        if self.account_key(event, cx) || self.layer_key(event, cx) || self.model_key(event, cx) {
+            return;
+        }
         let Some((_, buffer)) = self.editing.as_mut() else {
+            if event.keystroke.key == KEY_ESCAPE {
+                self.close(cx);
+                return;
+            }
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
-                self.model.set_query(query);
+                self.change_model(|model| model.set_query(query), cx);
                 cx.notify();
             }
             return;
         };
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB => self.commit_editing(cx),
-            KEY_ESCAPE => self.editing = None,
+            KEY_ESCAPE => self.clear_editing(cx),
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
                     *buffer = edited;
+                    self.preview_editing(cx);
                 }
             }
         }
@@ -648,106 +952,175 @@ impl SettingsView {
         }
     }
 
-    fn scope_switch(&self, cx: &Context<Self>) -> Div {
-        let pills = [
-            (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
-            (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
-        ]
-        .map(|(scope, label)| {
-            pressable(
-                tab_pill(div().text_sm().child(label), self.model.scope() == scope),
-                settings_scope_id(scope),
-                true,
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
+    fn scope_switch(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .gap_2()
+            .children(
+                [
+                    (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
+                    (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
+                ]
+                .map(|(scope, label)| {
+                    pressable(
+                        tab_pill(section_title(label), self.model.scope() == scope),
+                        settings_scope_id(scope),
+                        true,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
+                    )
+                }),
             )
-        });
-        div().flex().gap_2().children(pills)
+            .into_any_element()
     }
 
     fn handlers(cx: &mut Context<Self>) -> SettingRowHandlers {
-        let editor = cx.entity();
-        let edit: EditHandler =
+        let view = cx.entity();
+        let editor = view.clone();
+        let edit: ActionHandler<SettingEdit> =
             Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
-        let beginner = cx.entity();
+        let beginner = view.clone();
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
-        let shortcutter = cx.entity();
-        let shortcut: ShortcutHandler = Rc::new(move |id, rebinding, cx| {
-            shortcutter.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
+        let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
+            view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
         SettingRowHandlers { edit, begin, shortcut }
     }
 
-    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
+    fn managed_list(
+        rows: &[ManagedRow],
+        extra: &[ManagedRow],
+        busy: &ModelBusy,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy)))
+    }
+
+    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let body = match state {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
-            ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
-            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
-            ManagedState::Loaded(rows) => div()
-                .flex()
-                .flex_col()
-                .children(rows.iter().map(|row| managed_row(row, &on_command))),
+            ManagedState::Failed => div(),
+            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
+            ManagedState::Loaded(rows) => {
+                Self::managed_list(rows, &self.outcome, &self.models.busy, cx)
+            }
         };
-        body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
+        let section = match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
+            Some(ManagedPage::ModelProviders) => Some(self.model_providers_section(cx)),
+            Some(ManagedPage::UserLayers) => Some(self.layers_section(cx)),
+            _ => None,
+        };
+        div()
+            .flex()
+            .flex_col()
+            .children(section)
+            .child(body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned()))
     }
 
-    fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
+    fn empty_line(&self) -> &'static str {
+        match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => copy::ACCOUNTS_EMPTY,
+            _ => copy::MANAGED_EMPTY,
+        }
+    }
+
+    fn agent_status_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.page().selected != Some(SettingCategory::Agents) {
+            return None;
+        }
+        self.agent_status.as_ref().map(|status| {
+            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), cx)
+        })
+    }
+
+    pub fn live_effect(&self) -> Result<Vec<EffectCard>> {
+        live_effect(&EffectInputs {
+            model: &self.model,
+            selected: self.model.page().selected,
+            managed: self.managed.as_ref().map(|(page, state)| (*page, state)),
+            agent_status: self.agent_status.as_ref(),
+            repository: self.repository.as_deref(),
+            shortcuts: self.shortcuts.entries().len(),
+        })
+    }
+
+    fn live_effect_aside(&self, cx: &mut Context<Self>) -> Div {
+        let cards = match self.live_effect() {
+            Ok(cards) => cards,
+            Err(error) => {
+                let view = cx.entity();
+                cx.defer(move |cx| {
+                    view.update(cx, |this, cx| {
+                        this.report(
+                            MessageKind::SettingsFailed,
+                            None,
+                            copy::SETTINGS_LIVE_EFFECT_FAILED,
+                            error.to_string(),
+                            cx,
+                        )
+                    })
+                });
+                Vec::new()
+            }
+        };
+        settings_live_effect(&cards)
+    }
+
+    fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
-            return self.page_frame(self.managed_body(state, cx));
+            return settings_page(self.managed_body(state, cx));
         }
         let scope = self.model.scope();
-        let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable) => unavailable(copy::SETTINGS_UNAVAILABLE),
-            (SettingScope::Repository, RepositoryTarget::None, _) => {
-                unavailable(copy::SETTINGS_NO_REPOSITORY)
-            }
-            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
-                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE)
-            }
-            _ => {
-                let handlers = Self::handlers(cx);
-                div().flex().flex_col().children(rows.iter().map(|row| {
-                    let buffer = self
-                        .editing
-                        .as_ref()
-                        .filter(|(key, _)| *key == row.descriptor.key)
-                        .map(|(_, buffer)| buffer.as_str());
-                    let state = SettingRowState {
-                        editing: buffer,
+        let body =
+            match (scope, self.model.target(), self.model.state()) {
+                (_, _, SettingsState::Unavailable) => {
+                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+                }
+                (SettingScope::Repository, RepositoryTarget::None, _) => {
+                    empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
+                }
+                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
+                    div().debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
+                }
+                _ => {
+                    let handlers = Self::handlers(cx);
+                    let state = |key: &str| SettingRowState {
+                        editing: self
+                            .editing
+                            .as_ref()
+                            .filter(|(editing, _)| *editing == key)
+                            .map(|(_, buffer)| buffer.as_str()),
                         recording: self.recording,
                         shortcuts: &self.shortcuts,
+                        agent_status: self.agent_status.as_ref(),
                     };
-                    setting_row(row, scope, state, &handlers)
-                }))
-            }
-        };
-        self.page_frame(body)
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(page.rows.iter().map(|row| {
+                            setting_row(row, scope, state(row.descriptor.key), &handlers)
+                        }))
+                        .children(
+                            page.signing.iter().map(|row| {
+                                signing_row(row, state(row.key.config_key()), &handlers)
+                            }),
+                        )
+                        .children(self.agent_status_group(cx))
+                        .children(
+                            (self.model.page().selected == Some(SettingCategory::Appearance))
+                                .then(appearance_preview),
+                        )
+                }
+            };
+        settings_page(body)
     }
-
-    fn page_frame(&self, body: Div) -> AnyElement {
-        div()
-            .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
-            .id(SETTINGS_PAGE_ID)
-            .flex_1()
-            .min_w_0()
-            .p_4()
-            .overflow_y_scroll()
-            .child(body)
-            .into_any_element()
-    }
-}
-
-fn unavailable(line: &'static str) -> Div {
-    div()
-        .debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .py_4()
-        .child(section_title(line))
 }
 
 impl Render for SettingsView {
@@ -762,17 +1135,15 @@ impl Render for SettingsView {
         let entity = cx.entity();
         let on_select: ActionHandler<SettingCategory> =
             Rc::new(move |category, cx| entity.update(cx, |view, cx| view.select(category, cx)));
-        let search = div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(
-            search_field(
-                SETTINGS_SEARCH_ID,
-                self.model.query(),
-                copy::SETTINGS_SEARCH_PLACEHOLDER,
-                focused && self.editing.is_none(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
-            ),
+        let search = search_field(
+            SETTINGS_SEARCH_ID,
+            self.model.query(),
+            copy::SETTINGS_SEARCH_PLACEHOLDER,
+            focused && self.editing.is_none(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
         );
         let managed_entity = cx.entity();
         let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
@@ -783,42 +1154,46 @@ impl Render for SettingsView {
             &page.categories,
             page.selected,
             &on_select,
+            &page.pages,
             self.managed_page(),
             &on_managed,
         );
-        let page = self.render_page(&page.rows, cx);
-        div()
-            .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
-            .track_focus(&self.focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.commit_editing(cx);
-                    window.focus(&this.focus, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_3()
-                    .border_b_1()
-                    .border_color(rgb(theme::palette().border))
-                    .child(heading(copy::SETTINGS_TITLE))
-                    .when(self.managed.is_none(), |header| {
-                        header.child(self.scope_switch(cx)).child(text_action(
-                            SETTINGS_OPEN_FILE_ID,
-                            copy::SETTINGS_OPEN_AS_FILE,
-                            true,
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
-                        ))
-                    }),
-            )
-            .child(div().flex().flex_1().min_h_0().child(tree).child(page))
+        let page = self.render_page(&page, cx);
+        let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(text_action(
+            SETTINGS_CLOSE_ID,
+            copy::SETTINGS_CLOSE,
+            true,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
+        ));
+        let controls = self.managed.is_none().then(|| {
+            [
+                self.scope_switch(cx),
+                text_action(
+                    SETTINGS_OPEN_FILE_ID,
+                    copy::SETTINGS_OPEN_AS_FILE,
+                    true,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
+                )
+                .into_any_element(),
+            ]
+        });
+        settings_shell(
+            copy::SETTINGS_TITLE,
+            controls,
+            close,
+            tree,
+            page,
+            self.live_effect_aside(cx),
+        )
+        .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
+        .track_focus(&self.focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.commit_editing(cx);
+                window.focus(&this.focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
     }
 }

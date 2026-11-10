@@ -11,6 +11,7 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
+use gitvane_gpui::model::{ManagedPage, SettingsDestination};
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
 use gitvane_gpui::theme;
@@ -499,4 +500,19 @@ fn informational_notices_are_capped_while_errors_are_kept() {
     assert!(pushed > theme::MESSAGE_LIMIT);
     assert_eq!(info, theme::MESSAGE_LIMIT);
     assert_eq!(errors, 1);
+}
+
+#[test]
+fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mounted = mount(&mut cx, runtime(&tokio));
+    assert_eq!(mounted.messages.read_with(&*mounted.cx, |m, _| m.entries().len()), 0);
+    mounted.shell.update(&mut *mounted.cx, |shell, cx| {
+        shell.open_settings(SettingsDestination::Managed(ManagedPage::About), cx)
+    });
+    let summaries: Vec<String> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+    });
+    assert_eq!(summaries, vec![copy::SETTINGS_UNAVAILABLE.to_owned()]);
 }

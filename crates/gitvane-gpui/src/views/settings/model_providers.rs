@@ -1,0 +1,368 @@
+use std::rc::Rc;
+
+use gitvane_core::model_providers::{ModelProviderLoginPhase, ModelProviderLoginStatus};
+use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
+use shared_errors::Error;
+use shared_types::account_registry::AccountToolKind;
+
+use super::{SettingsView, report_to};
+use crate::atoms::{ActionHandler, edited_text};
+use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::jobs::{JobOutcome, track};
+use crate::managed::ManagedBackend;
+use crate::messages::{MessageKind, deliver_from_task};
+use crate::model::{
+    ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy, ModelForm, ModelFormAction,
+};
+use crate::organisms::model_provider_form;
+use crate::runtime::RuntimeFuture;
+use crate::theme;
+
+struct LoginEnd {
+    outcome: JobOutcome,
+    report: Option<(&'static str, String)>,
+}
+
+impl LoginEnd {
+    fn quiet(outcome: JobOutcome) -> Self {
+        Self { outcome, report: None }
+    }
+
+    fn failed(summary: &'static str, error: Error) -> Self {
+        Self { outcome: JobOutcome::Failed, report: Some((summary, error.to_string())) }
+    }
+
+    fn of(status: &ModelProviderLoginStatus) -> Option<Self> {
+        match status.phase {
+            ModelProviderLoginPhase::Running => None,
+            ModelProviderLoginPhase::SignedIn => Some(Self::quiet(JobOutcome::Finished)),
+            ModelProviderLoginPhase::Cancelled => Some(Self::quiet(JobOutcome::Cancelled)),
+            ModelProviderLoginPhase::Failed => {
+                Some(Self::failed(copy::MODEL_LOGIN_FAILED, Error::ModelProviderLoginFailed))
+            }
+            ModelProviderLoginPhase::Unavailable => Some(Self::failed(
+                copy::MODEL_LOGIN_UNAVAILABLE,
+                Error::ModelProviderLoginUnavailable,
+            )),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ModelProvidersState {
+    form: ModelForm,
+    generation: u64,
+    pub(super) busy: ModelBusy,
+}
+
+impl ModelProvidersState {
+    pub(super) fn unfocus(&mut self) {
+        self.form.focus(None);
+    }
+}
+
+impl SettingsView {
+    pub(super) fn model_providers_section(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_action: ActionHandler<ModelFormAction> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| view.model_form_action(action, cx))
+        });
+        model_provider_form(&self.models.form, &on_action)
+    }
+
+    pub fn model_form_action(&mut self, action: ModelFormAction, cx: &mut Context<Self>) {
+        let form = &mut self.models.form;
+        match action {
+            ModelFormAction::Toggle => form.toggle(),
+            ModelFormAction::Focus(field) => form.focus(Some(field)),
+            ModelFormAction::CycleLane => form.cycle_lane(),
+            ModelFormAction::CycleTool => form.cycle_tool(),
+            ModelFormAction::FewerRuns => form.fewer_runs(),
+            ModelFormAction::MoreRuns => form.more_runs(),
+            ModelFormAction::Submit => self.submit_model_form(cx),
+            ModelFormAction::Cancel => form.close(),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn model_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(field) = self.models.form.focused() else {
+            return false;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER => self.submit_model_form(cx),
+            KEY_TAB => self.models.form.focus_next(),
+            KEY_ESCAPE => self.models.form.focus(None),
+            _ => {
+                if let Some(edited) =
+                    edited_text(self.models.form.text(field), &event.keystroke, false)
+                {
+                    self.models.form.set_text(field, edited);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn submit_model_form(&mut self, cx: &mut Context<Self>) {
+        match self.models.form.submit() {
+            Ok(command) => {
+                self.messages
+                    .update(cx, |messages, cx| messages.dismiss_group(copy::MODEL_FORM_GROUP, cx));
+                self.models.form.close();
+                self.run_managed(command, cx);
+            }
+            Err(refusal) => report_to(
+                &self.messages,
+                copy::MODEL_FORM_GROUP,
+                MessageKind::SettingsFailed,
+                Some(refusal.detail()),
+                refusal.summary(),
+                refusal.detail(),
+                cx,
+            ),
+        }
+    }
+
+    pub(super) fn run_model_view_command(
+        &mut self,
+        command: &ManagedCommand,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        match command {
+            ManagedCommand::BeginRenameModel { account, label, revision } => {
+                self.models.form.open_rename(account.clone(), label.clone(), revision.clone());
+            }
+            ManagedCommand::CopyText(text) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()))
+            }
+            ManagedCommand::BeginRemoveModel { account, label, revision } => {
+                self.models.form.open_remove(account.clone(), label.clone(), revision.clone());
+            }
+            ManagedCommand::ConnectModel(tool) => self.begin_model_login(command, *tool, None, cx),
+            ManagedCommand::SignInModel { account, tool } => {
+                self.begin_model_login(command, *tool, Some(account.clone()), cx)
+            }
+            ManagedCommand::CancelModelLogin(account) => {
+                self.cancel_model_login(account.clone(), cx)
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+
+    fn report_model_login(&self, summary: &'static str, detail: String, cx: &mut Context<Self>) {
+        report_to(
+            &self.messages,
+            copy::MODEL_LOGIN_GROUP,
+            MessageKind::SettingsFailed,
+            Some(summary.to_owned()),
+            summary,
+            detail,
+            cx,
+        );
+    }
+
+    fn finish_model_job(&self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
+        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(job, outcome, cx)) {
+            self.report_model_login(copy::JOB_UNTRACKED, error.to_string(), cx);
+        }
+    }
+
+    fn reload_models(&mut self, cx: &mut Context<Self>) {
+        if self.managed_page() == Some(ManagedPage::ModelProviders) {
+            self.load_managed(ManagedPage::ModelProviders, cx);
+        }
+    }
+
+    fn begin_model_login(
+        &mut self,
+        claim: &ManagedCommand,
+        tool: AccountToolKind,
+        existing: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.models.busy.begin(claim);
+        let claim = claim.clone();
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let job = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_MODEL_SIGNING_IN, cx));
+        let beginning = backend.model_login_begin(tool, existing);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut watched = None;
+            let ended = Self::drive_model_login(&this, &backend, beginning, &mut watched, cx).await;
+            let forgotten = match watched {
+                Some(account) => backend.model_login_forget(&account),
+                None => Ok(()),
+            };
+            let end = match forgotten {
+                Ok(()) => ended,
+                Err(error) => LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
+            };
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| view.finish_model_login(&claim, job, end, cx))
+                }
+                None => {
+                    if let Err(error) =
+                        jobs.update(cx, |jobs, cx| jobs.finish(job, end.outcome, cx))
+                    {
+                        deliver_from_task(
+                            &messages,
+                            copy::JOB_UNTRACKED,
+                            Some(error.to_string()),
+                            cx,
+                        );
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    async fn drive_model_login(
+        this: &WeakEntity<Self>,
+        backend: &ManagedBackend,
+        beginning: RuntimeFuture<ModelProviderLoginStatus>,
+        watched: &mut Option<String>,
+        cx: &mut AsyncApp,
+    ) -> LoginEnd {
+        let mut status = match beginning.await {
+            Ok(status) => status,
+            Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_FAILED, error),
+        };
+        let mut shown = None;
+        loop {
+            let Some(view) = this.upgrade() else {
+                return LoginEnd::quiet(JobOutcome::Cancelled);
+            };
+            let ended = LoginEnd::of(&status);
+            let seen = Some((status.phase, status.terminal_fallback));
+            if ended.is_none() && shown != seen {
+                view.update(cx, |view, cx| view.reload_models(cx));
+            }
+            shown = seen;
+            if let Some(end) = ended {
+                return end;
+            }
+            let Some(account) = status.account_id.clone() else {
+                return LoginEnd::failed(
+                    copy::MODEL_LOGIN_POLL_FAILED,
+                    Error::ModelProviderLoginFailed,
+                );
+            };
+            *watched = Some(account.clone());
+            cx.background_executor().timer(theme::MODEL_LOGIN_POLL_INTERVAL).await;
+            status = match backend.model_login_poll(account).await {
+                Ok(status) => status,
+                Err(error) => return LoginEnd::failed(copy::MODEL_LOGIN_POLL_FAILED, error),
+            };
+        }
+    }
+
+    fn finish_model_login(
+        &mut self,
+        claim: &ManagedCommand,
+        job: u64,
+        end: LoginEnd,
+        cx: &mut Context<Self>,
+    ) {
+        self.models.busy.end(claim);
+        self.finish_model_job(job, end.outcome, cx);
+        match end.report {
+            Some((summary, detail)) => self.report_model_login(summary, detail, cx),
+            None if end.outcome == JobOutcome::Finished => self
+                .messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::MODEL_LOGIN_GROUP, cx)),
+            None => {}
+        }
+        self.reload_models(cx);
+        cx.notify();
+    }
+
+    fn cancel_model_login(&mut self, account: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let cancelling = backend.model_login_cancel(account);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_CANCELLING_MODEL_SIGN_IN, cancelling, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            if let Err(error) = outcome {
+                view.update(cx, |view, cx| {
+                    view.report_model_login(copy::MODEL_LOGIN_CANCEL_FAILED, error.to_string(), cx)
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn restart_model_refresh(&mut self, cx: &mut Context<Self>) {
+        self.models.generation += 1;
+        let generation = self.models.generation;
+        if self.managed_page() != Some(ManagedPage::ModelProviders) {
+            return;
+        }
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            loop {
+                cx.background_executor().timer(theme::MODEL_REFRESH_INTERVAL).await;
+                let Some(view) = this.upgrade() else {
+                    return;
+                };
+                let Some(loading) =
+                    view.update(cx, |view, _| -> Option<RuntimeFuture<Vec<ManagedRow>>> {
+                        let current = view.models.generation == generation
+                            && view.managed_page() == Some(ManagedPage::ModelProviders);
+                        let backend = view.backend.as_ref().filter(|_| current)?;
+                        Some(backend.load(ManagedPage::ModelProviders, None))
+                    })
+                else {
+                    return;
+                };
+                let outcome = loading.await;
+                view.update(cx, |view, cx| view.apply_model_refresh(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_model_refresh(
+        &mut self,
+        generation: u64,
+        outcome: shared_errors::Result<Vec<ManagedRow>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.models.generation != generation
+            || self.managed_page() != Some(ManagedPage::ModelProviders)
+        {
+            return;
+        }
+        match outcome {
+            Ok(rows) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
+                });
+                self.managed = Some((ManagedPage::ModelProviders, ManagedState::Loaded(rows)));
+                cx.notify();
+            }
+            Err(error) => report_to(
+                &self.messages,
+                copy::MANAGED_LOAD_GROUP,
+                MessageKind::SettingsFailed,
+                Some(copy::page_label(ManagedPage::ModelProviders).to_owned()),
+                copy::MANAGED_LOAD_FAILED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+}

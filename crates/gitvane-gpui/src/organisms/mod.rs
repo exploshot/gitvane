@@ -1,3 +1,4 @@
+mod account_connect;
 mod attention_panel;
 mod background_jobs;
 mod commit_composer;
@@ -7,14 +8,19 @@ mod consent_dialog;
 mod diff_viewer;
 mod discard_confirmation;
 mod icon_rail;
+mod layer_build;
 mod management;
 mod message_list;
+mod model_provider_form;
 mod operations;
 mod pull_request_card;
 mod remote_worker_panel;
 mod repository_commands;
 mod repository_row;
 mod repository_sidebar;
+mod setting_row;
+mod settings_live_effect;
+mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
 mod status_bar;
@@ -22,6 +28,7 @@ mod summary_tabs;
 mod tab_strip;
 mod working_tree;
 
+pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use commit_composer::{CommitComposer, commit_composer};
@@ -33,8 +40,10 @@ pub use consent_dialog::consent_dialog;
 pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
+pub use layer_build::layer_build;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
+pub use model_provider_form::model_provider_form;
 pub use operations::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
     rebase_panel, recovered_sessions,
@@ -44,6 +53,11 @@ pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_w
 pub use repository_commands::{CommandHandler, command_options_panel, command_toolbar};
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
 pub use repository_sidebar::{SelectRef, repository_sidebar};
+pub use setting_row::{
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
+};
+pub use settings_live_effect::settings_live_effect;
+pub use settings_shell::{settings_page, settings_shell};
 pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};

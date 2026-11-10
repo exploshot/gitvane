@@ -80,6 +80,28 @@ fn accent_color(accent: AppearanceAccent) -> u32 {
     }
 }
 
+const ACCENTS: [AppearanceAccent; 5] = [
+    AppearanceAccent::Violet,
+    AppearanceAccent::Blue,
+    AppearanceAccent::Teal,
+    AppearanceAccent::Rose,
+    AppearanceAccent::Amber,
+];
+
+fn accent_name(accent: AppearanceAccent) -> &'static str {
+    match accent {
+        AppearanceAccent::Violet => "violet",
+        AppearanceAccent::Blue => "blue",
+        AppearanceAccent::Teal => "teal",
+        AppearanceAccent::Rose => "rose",
+        AppearanceAccent::Amber => "amber",
+    }
+}
+
+pub fn accent_swatch(option: &str) -> Option<u32> {
+    ACCENTS.into_iter().find(|accent| accent_name(*accent) == option).map(accent_color)
+}
+
 fn row_padding(density: SurfaceDensity) -> f32 {
     match density {
         SurfaceDensity::Compact => ROW_PADDING_COMPACT_PX,
@@ -119,6 +141,25 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     cx.refresh_windows();
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppearanceDraft {
+    FontSize(u8),
+    ScalePercent(u16),
+}
+
+pub fn preview(draft: AppearanceDraft, cx: &mut App) {
+    CURRENT.with(|current| {
+        let shown = current.get();
+        current.set(match draft {
+            AppearanceDraft::FontSize(px) => Palette { font_size_px: f32::from(px), ..shown },
+            AppearanceDraft::ScalePercent(percent) => {
+                Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT, ..shown }
+            }
+        })
+    });
+    cx.refresh_windows();
+}
+
 pub const WARNING: u32 = 0xe0a64a;
 pub const DANGER: u32 = 0xe5646e;
 pub const SUCCESS: u32 = 0x4fb477;
@@ -133,6 +174,7 @@ pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
 pub const MENU_WIDTH_PX: f32 = 200.0;
+pub const SETTINGS_ASIDE_WIDTH_PX: f32 = 280.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
 pub const TOAST_RIGHT_OFFSET_PX: f32 = 16.0;
 pub const TOAST_STATUS_BAR_GAP_PX: f32 = 12.0;
@@ -168,6 +210,7 @@ pub const STATUS_BAR_PADDING_X_PX: f32 = 14.0;
 pub const STATUS_BAR_TEXT_PX: f32 = 11.5;
 pub const STATUS_BAR_SYNC_GAP_PX: f32 = 6.0;
 pub const STATUS_BAR_SYNC_TEXT_PX: f32 = 11.0;
+pub const PREVIEW_CARD_GAP_PX: f32 = 8.0;
 pub const TEAL: u32 = 0x2dd4bf;
 pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;
@@ -180,6 +223,11 @@ pub const PROGRESS_TRACK_HEIGHT_PX: f32 = 4.0;
 pub const JOBS_PANEL_WIDTH_PX: f32 = 392.0;
 pub const SHORTCUTS_MODAL_WIDTH_PX: f32 = 420.0;
 pub const SETTINGS_WATCH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+pub const MODEL_MIN_CONCURRENCY: usize =
+    shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
+pub const MODEL_ENDPOINT_PREFIX: &str = "https://";
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 280.0;
 pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;

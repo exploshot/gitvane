@@ -1,14 +1,20 @@
+mod account_form;
 mod attention;
 mod composer;
 mod conflicts;
 mod detail;
 mod diff;
+mod engine;
 mod footer;
+mod form_focus;
 mod graph;
 mod inspection;
+mod layer_form;
+mod live_effect;
 mod managed;
 mod management;
 mod message_rows;
+mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
@@ -30,6 +36,10 @@ use workspace_runtime::dashboard_filter::{
 };
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
+pub use account_form::{
+    AccountAction, AccountField, AccountForm, SignInAvailability, sign_in_failure_detail,
+    sign_in_finished, sign_in_line,
+};
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
@@ -44,15 +54,19 @@ pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
     FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
+pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
+pub use layer_form::{LayerAction, LayerField, LayerForm};
+pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{
-    ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState,
-    about_rows, git_account_rows, layer_rows, model_provider_rows, signing_rows,
+    CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
+    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
@@ -60,6 +74,7 @@ pub use management::{
     ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
+pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
     OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,
@@ -88,7 +103,8 @@ pub use repository_commands::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
-    CategoryEntry, RepositoryTarget, SettingsModel, SettingsPage, SettingsState, ShellPage,
+    ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
 pub use summary::SummaryTabView;
 pub use working_tree::{

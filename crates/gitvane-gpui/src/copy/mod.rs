@@ -1,3 +1,4 @@
+mod accounts;
 mod attention;
 mod consent;
 mod detail;
@@ -7,6 +8,7 @@ mod jobs;
 mod managed;
 mod management;
 mod messages;
+mod model_providers;
 mod operations;
 mod profile_writer;
 mod pull_requests;
@@ -19,6 +21,7 @@ mod shortcuts;
 mod summary;
 mod working_tree;
 
+pub use accounts::*;
 pub use attention::*;
 pub use consent::*;
 pub use detail::*;
@@ -28,6 +31,7 @@ pub use jobs::*;
 pub use managed::*;
 pub use management::*;
 pub use messages::*;
+pub use model_providers::*;
 pub use operations::*;
 pub use profile_writer::*;
 pub use pull_requests::*;

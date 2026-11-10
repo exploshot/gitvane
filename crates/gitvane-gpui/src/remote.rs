@@ -72,14 +72,23 @@ impl RemoteRuntime {
             grantee: store::DurableGrantee::Gui,
         })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
-        Ok(Self {
+        Ok(Self::with_reopener(handle, transport.consent, reopener, resource_dir_failure))
+    }
+
+    pub fn with_reopener(
+        handle: Handle,
+        consent: Arc<DeploymentConsentService>,
+        reopener: Arc<SessionRemoteReopener>,
+        resource_dir_failure: Option<String>,
+    ) -> Self {
+        Self {
             handle,
             next_ticket: AtomicU64::new(0),
             latest_tickets: Arc::new(Mutex::new(HashMap::new())),
-            consent: transport.consent,
+            consent,
             reopener,
             resource_dir_failure,
-        })
+        }
     }
 
     pub fn resource_dir_failure(&self) -> Option<&str> {
@@ -123,6 +132,14 @@ impl RemoteRuntime {
         delivered: u64,
     ) -> Result<()> {
         self.session(endpoint)?.acknowledge_worker_output(subscription, delivered)
+    }
+
+    pub fn release_worker_output(&self, endpoint: &str, subscription: u64) -> Result<()> {
+        self.session(endpoint)?.release_worker_output(subscription)
+    }
+
+    pub fn worker_output_ended(&self, endpoint: &str) -> Result<Option<String>> {
+        self.session(endpoint)?.worker_output_ended()
     }
 
     pub fn worker_profiles(&self, endpoint: &str) -> RuntimeFuture<Vec<RemoteWorkerProfile>> {

@@ -20,9 +20,7 @@ use crate::jobs::track;
 use crate::model::{RemoteWorkersModel, SessionKey};
 use crate::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use crate::remote::{RemoteRuntime, WorkerOutput};
-use crate::worker_reports::report_profiles_failure;
-
-const NO_PROFILE: &str = "";
+use crate::worker_reports::{report_acknowledge_failure, report_profiles_failure};
 
 pub(super) struct WorkersState {
     model: RemoteWorkersModel,
@@ -72,12 +70,32 @@ impl RepositoryView {
                         .update(cx, |messages, cx| messages.push(refusal.line(), None, cx));
                     return;
                 }
+                self.release_worker_output_on_drop(&remote, &endpoint, output.subscription.id, cx);
                 self.spawn_worker_profiles(&remote, &endpoint, &key, cx);
                 self.spawn_worker_output(remote.clone(), endpoint.clone(), key, output, cx);
                 self.refresh_worker_blocked(&remote, &endpoint, cx);
             }
             Err(error) => self.report_worker_error(copy::WORKER_CONNECT_FAILED, &error, cx),
         }
+    }
+
+    fn release_worker_output_on_drop(
+        &self,
+        remote: &Arc<RemoteRuntime>,
+        endpoint: &str,
+        subscription: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let (remote, endpoint, messages) =
+            (Arc::clone(remote), endpoint.to_owned(), self.messages.clone());
+        cx.on_release(move |_, cx| {
+            if let Err(error) = remote.release_worker_output(&endpoint, subscription) {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::WORKER_RELEASE_FAILED, Some(error.to_string()), cx)
+                });
+            }
+        })
+        .detach();
     }
 
     fn connect_workers(
@@ -153,14 +171,25 @@ impl RepositoryView {
                     view.apply_worker_event(&remote, &endpoint, &key, &event, acknowledged, cx)
                 });
             }
+            let ended = remote.worker_output_ended(&endpoint);
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.workers.model.retire();
+                    view.report_worker_ended(ended, cx);
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn report_worker_ended(&self, ended: Result<Option<String>>, cx: &mut Context<Self>) {
+        let detail = match ended {
+            Ok(detail) => detail,
+            Err(error) => Some(error.to_string()),
+        };
+        self.messages
+            .update(cx, |messages, cx| messages.push(copy::WORKER_INTERRUPTED, detail, cx));
     }
 
     fn apply_worker_event(
@@ -173,7 +202,10 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Err(error) = acknowledged {
-            self.report_worker_error(copy::WORKER_ACKNOWLEDGE_FAILED, &error, cx);
+            let detail = error.to_string();
+            self.messages.update(cx, |messages, cx| {
+                report_acknowledge_failure(messages, endpoint, &detail, cx)
+            });
         }
         if self.workers.model.receive(event, key) {
             let finished =
@@ -217,9 +249,6 @@ impl RepositoryView {
         match action {
             WorkerAction::CycleProfile => self.workers.model.cycle_profile(&endpoint),
             WorkerAction::Launch => self.launch_worker(&endpoint, cx),
-            WorkerAction::FocusInput
-            | WorkerAction::ApproveConsent
-            | WorkerAction::DeclineConsent => {}
         }
         cx.notify();
     }
@@ -288,14 +317,11 @@ impl RepositoryView {
             Rc::new(move |action, cx| entity.update(cx, |view, cx| view.worker_action(action, cx)));
         let model = &self.workers.model;
         let profiles = model.profiles(&endpoint)?;
-        let selected = match model.selected_profile(&endpoint) {
-            Some(profile) => profile.profile_id.as_str(),
-            None => NO_PROFILE,
-        };
-        let bundle = model.bundle_status(&endpoint, self.workers.bundle);
+        let selected = model.selected_profile(&endpoint).map(|profile| profile.profile_id.as_str());
+        let bundle = self.workers.bundle;
         let panel = WorkerPanel {
             profiles,
-            selected: selected,
+            selected,
             input: &self.workers.input,
             input_focused: self.workers.focus.is_focused(window),
             loading: model.profiles_loading(&endpoint),
@@ -311,8 +337,6 @@ impl RepositoryView {
             ),
             bundle,
             run: model.run(&endpoint),
-            consent: None,
-            consent_open: false,
         };
         Some(
             div()

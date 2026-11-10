@@ -48,6 +48,8 @@ pub trait RemoteSession: Send + Sync {
     fn resource_bundle_status(&self) -> ResourceBundleStatus;
     fn subscribe_worker_output(&self, send: SendOutput) -> Result<RemoteWorkerSubscription>;
     fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()>;
+    fn release_worker_output(&self, subscription: u64) -> Result<()>;
+    fn worker_output_ended(&self) -> Result<Option<String>>;
 }
 
 impl RemoteWorkerFailure {
@@ -110,7 +112,7 @@ pub struct HeadlessSession {
     resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
     outputs: Arc<Mutex<OutputOwner>>,
-    forwarding: tokio::task::JoinHandle<RemoteConnectError>,
+    forwarding: tokio::task::JoinHandle<()>,
 }
 
 impl HeadlessSession {
@@ -120,7 +122,13 @@ impl HeadlessSession {
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));
         let forwarding = tokio::spawn({
             let (catalog, outputs) = (catalog.clone(), Arc::clone(&outputs));
-            async move { forward_worker_output(&catalog, &outputs, frames).await }
+            async move {
+                let ended = forward_worker_output(&catalog, &outputs, frames).await;
+                match outputs.lock() {
+                    Ok(mut owner) => owner.end(ended.to_string()),
+                    Err(poisoned) => poisoned.into_inner().end(ended.to_string()),
+                }
+            }
         });
         Ok(Self {
             catalog,
@@ -188,6 +196,15 @@ impl RemoteSession for HeadlessSession {
 
     fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()> {
         self.outputs()?.acknowledge(subscription, delivered)
+    }
+
+    fn release_worker_output(&self, subscription: u64) -> Result<()> {
+        self.outputs()?.unsubscribe(subscription);
+        Ok(())
+    }
+
+    fn worker_output_ended(&self) -> Result<Option<String>> {
+        Ok(self.outputs()?.ended().map(str::to_owned))
     }
 }
 

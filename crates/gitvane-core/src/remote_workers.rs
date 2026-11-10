@@ -43,6 +43,7 @@ pub struct OutputOwner {
     sent: u64,
     acknowledged: u64,
     closed: bool,
+    ended: Option<String>,
 }
 impl OutputOwner {
     fn outstanding(&self) -> u64 {
@@ -90,8 +91,17 @@ impl OutputOwner {
         Ok(())
     }
 
+    pub fn unsubscribe(&mut self, id: u64) {
+        if self.subscription == Some(id) {
+            *self = Self { closed: self.closed, ended: self.ended.take(), ..Self::default() };
+        }
+    }
+
     pub fn deliver(&mut self, event: RemoteWorkerOutputEvent) -> Result<(), ConnectError> {
-        let send = self.send.clone().ok_or_else(|| refused(SUBSCRIBER_MISSING))?;
+        if self.closed {
+            return Err(refused(REGISTRY_CLOSED));
+        }
+        let Some(send) = self.send.clone() else { return Ok(()) };
         if self.outstanding() >= MAX_UNACKNOWLEDGED_WORKER_OUTPUTS {
             self.send = None;
             return Err(refused(SUBSCRIBER_STALLED));
@@ -108,6 +118,15 @@ impl OutputOwner {
     pub fn close(&mut self) {
         self.closed = true;
         self.send = None;
+    }
+
+    pub fn end(&mut self, reason: String) {
+        self.close();
+        self.ended = Some(reason);
+    }
+
+    pub fn ended(&self) -> Option<&str> {
+        self.ended.as_deref()
     }
 }
 
@@ -276,7 +295,7 @@ pub async fn forward_worker_output(
     outputs: &Mutex<OutputOwner>,
     mut frames: impl WorkerFrames,
 ) -> ConnectError {
-    let ended = loop {
+    loop {
         let delivered = match frames.next().await {
             Ok(frame) => project(catalog, &frame).and_then(|event| {
                 outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
@@ -286,11 +305,7 @@ pub async fn forward_worker_output(
         if let Err(error) = delivered {
             break error;
         }
-    };
-    if let Ok(mut owner) = outputs.lock() {
-        owner.close();
     }
-    ended
 }
 
 fn transport(reason: &'static str) -> Error {

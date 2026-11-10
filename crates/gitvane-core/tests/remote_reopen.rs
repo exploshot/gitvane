@@ -158,6 +158,14 @@ impl RemoteSession for FakeSession {
     fn acknowledge_worker_output(&self, _subscription: u64, _delivered: u64) -> Result<(), Error> {
         Err(Error::RemoteSessionUnavailable)
     }
+
+    fn release_worker_output(&self, _subscription: u64) -> Result<(), Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn worker_output_ended(&self) -> Result<Option<String>, Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
 }
 
 struct FakeConnector {

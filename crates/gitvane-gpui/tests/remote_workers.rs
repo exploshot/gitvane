@@ -104,7 +104,6 @@ fn profile_capacity_is_bounded_per_endpoint_population() {
         model.begin_profiles(&format!("{ENDPOINT}-{index}"), session()).expect("within capacity");
     }
     assert_eq!(model.begin_profiles("one-more", session()), Err(WorkerRefusal::Capacity));
-    assert_eq!(model.connection_error(), Some(copy::WORKER_CAPACITY));
     assert!(model.begin_profiles(&format!("{ENDPOINT}-0"), session()).is_ok());
 }
 
@@ -219,7 +218,6 @@ fn retire_drops_every_endpoint_and_reports_the_interruption() {
     let mut model = launching();
     model.retire();
     assert!(!model.ready());
-    assert_eq!(model.connection_error(), Some(copy::WORKER_INTERRUPTED));
     assert!(model.profiles(ENDPOINT).is_none());
     assert!(!model.pending(ENDPOINT));
 }
@@ -228,18 +226,18 @@ fn retire_drops_every_endpoint_and_reports_the_interruption() {
 fn launch_gating_follows_bundle_status_and_input() {
     let model = ready_model();
     let available = ResourceBundleStatus::Available;
-    assert!(model.can_launch(ENDPOINT, available, false, PROFILE, "x"));
-    assert!(!model.can_launch(ENDPOINT, available, true, PROFILE, "x"));
-    assert!(!model.can_launch(ENDPOINT, available, false, PROFILE, " "));
-    assert!(!model.can_launch(ENDPOINT, ResourceBundleStatus::Unknown, false, PROFILE, "x"));
+    assert!(model.can_launch(ENDPOINT, available, false, Some(PROFILE), "x"));
+    assert!(!model.can_launch(ENDPOINT, available, true, Some(PROFILE), "x"));
+    assert!(!model.can_launch(ENDPOINT, available, false, Some(PROFILE), " "));
+    assert!(!model.can_launch(ENDPOINT, ResourceBundleStatus::Unknown, false, Some(PROFILE), "x"));
     assert!(!model.can_launch(
         ENDPOINT,
         ResourceBundleStatus::FailedVerification,
         false,
-        PROFILE,
+        Some(PROFILE),
         "x"
     ));
-    assert!(model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, PROFILE, "x"));
+    assert!(model.can_launch(ENDPOINT, ResourceBundleStatus::Missing, false, Some(PROFILE), "x"));
 }
 
 #[test]
@@ -252,18 +250,6 @@ fn bundle_lines_are_distinct_per_status() {
     ];
     let distinct: std::collections::HashSet<&str> = lines.iter().copied().collect();
     assert_eq!(distinct.len(), lines.len());
-}
-
-#[test]
-fn unavailable_bundle_overrides_the_recorded_status() {
-    let mut model = ready_model();
-    model.mark_bundle_unavailable(ENDPOINT);
-    assert_eq!(
-        model.bundle_status(ENDPOINT, ResourceBundleStatus::Available),
-        ResourceBundleStatus::Missing
-    );
-    model.begin_launch(ENDPOINT, &session(), PROFILE, "x").expect("launch clears it");
-    assert!(!model.bundle_unavailable(ENDPOINT));
 }
 
 #[test]
@@ -316,15 +302,4 @@ fn byte_budget_evicts_oldest_records_below_the_record_cap() {
     assert_eq!(run.bytes, text.len());
     assert!(run.bytes <= MAX_LOG_BYTES);
     assert!(run.truncated);
-}
-
-#[test]
-fn consent_requirement_is_per_endpoint_and_cleared_by_a_new_launch() {
-    let mut model = ready_model();
-    model.require_consent("unknown", true);
-    assert!(!model.consent_required("unknown"));
-    model.require_consent(ENDPOINT, true);
-    assert!(model.consent_required(ENDPOINT));
-    model.begin_launch(ENDPOINT, &session(), PROFILE, "run it").expect("launch");
-    assert!(!model.consent_required(ENDPOINT));
 }

@@ -1,9 +1,7 @@
-use std::rc::Rc;
-
 use gitvane_core::remote_workers::{RemoteWorkerProfile, RemoteWorkerStream};
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, ResourceBundleStatus};
+use shared_types::remote_consent::ResourceBundleStatus;
 
 use crate::atoms::{
     ActionHandler, action_button, action_click, muted_text, section_title, text_action, text_input,
@@ -16,7 +14,6 @@ use crate::element_ids::{
 };
 use crate::model::{WorkerRun, bundle_line, outcome_label};
 use crate::molecules::{empty_state, muted_row, option_row};
-use crate::organisms::consent_dialog;
 use crate::theme;
 
 const INPUT_MIN_HEIGHT_PX: f32 = 72.0;
@@ -25,17 +22,14 @@ const LOGS_MAX_HEIGHT_PX: f32 = 256.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkerAction {
     CycleProfile,
-    FocusInput,
     Launch,
-    ApproveConsent,
-    DeclineConsent,
 }
 
 pub type WorkerHandler = ActionHandler<WorkerAction>;
 
 pub struct WorkerPanel<'a> {
     pub profiles: &'a [RemoteWorkerProfile],
-    pub selected: &'a str,
+    pub selected: Option<&'a str>,
     pub input: &'a str,
     pub input_focused: bool,
     pub loading: bool,
@@ -45,8 +39,6 @@ pub struct WorkerPanel<'a> {
     pub launchable: bool,
     pub bundle: ResourceBundleStatus,
     pub run: Option<&'a WorkerRun>,
-    pub consent: Option<&'a RemoteDeploymentConsentRequest>,
-    pub consent_open: bool,
 }
 
 fn log_view(run: &WorkerRun) -> Div {
@@ -91,7 +83,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
     let selected_label = panel
         .profiles
         .iter()
-        .find(|profile| profile.profile_id == panel.selected)
+        .find(|profile| Some(profile.profile_id.as_str()) == panel.selected)
         .map(|profile| profile.label.clone());
     let editable = !panel.pending && !panel.blocked;
     let empty = !failed && !panel.loading && !panel.load_failed && panel.profiles.is_empty();
@@ -121,12 +113,7 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
                         panel.input_focused && editable,
                         INPUT_MIN_HEIGHT_PX,
                     )
-                    .when(editable, |input| {
-                        let on_action = Rc::clone(on_action);
-                        input
-                            .cursor_text()
-                            .on_click(move |_, _, cx| on_action(WorkerAction::FocusInput, cx))
-                    }),
+                    .when(editable, |input| input.cursor_text()),
                 ),
             )
             .children(panel.blocked.then(|| muted_row(copy::WORKER_BUSY)))
@@ -154,12 +141,4 @@ pub fn remote_worker_panel(panel: &WorkerPanel, on_action: &WorkerHandler) -> Di
         .children(empty.then(|| empty_state(copy::WORKER_EMPTY, None, WORKER_EMPTY_SELECTOR)))
         .children(form)
         .children(panel.run.map(|run| run_view(run, panel.blocked)))
-        .children(panel.consent_open.then(|| {
-            consent_dialog(
-                panel.consent,
-                false,
-                Box::new(action_click(on_action, WorkerAction::ApproveConsent)),
-                Box::new(action_click(on_action, WorkerAction::DeclineConsent)),
-            )
-        }))
 }

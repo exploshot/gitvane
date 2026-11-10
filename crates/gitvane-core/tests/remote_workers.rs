@@ -78,3 +78,38 @@ fn output_credit_bounds_delivery_without_a_window() {
     ));
     assert_eq!(Arc::strong_count(&events), 1);
 }
+
+fn sequences(events: &Arc<Mutex<Vec<RemoteWorkerOutputEvent>>>) -> Vec<u64> {
+    events.lock().unwrap().iter().map(|event| event.sequence).collect()
+}
+
+#[test]
+fn frames_without_a_subscriber_are_dropped_until_one_attaches() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut owner = OutputOwner::default();
+    owner.deliver(event(1)).unwrap();
+    let first = owner.subscribe_channel(capture(&events)).unwrap();
+    owner.deliver(event(2)).unwrap();
+    owner.unsubscribe(first.id);
+    assert_eq!(Arc::strong_count(&events), 1, "an unsubscribed channel must be dropped");
+    owner.deliver(event(3)).unwrap();
+    let second = owner.subscribe_channel(capture(&events)).unwrap();
+    owner.unsubscribe(first.id);
+    owner.deliver(event(4)).unwrap();
+    owner.acknowledge(second.id, 1).unwrap();
+    assert_eq!(sequences(&events), [2, 4]);
+}
+
+#[test]
+fn an_ended_owner_records_why_and_refuses_frames_and_subscriptions() {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let mut owner = OutputOwner::default();
+    assert_eq!(owner.ended(), None);
+    owner.subscribe_channel(capture(&events)).unwrap();
+    owner.end(STALLED.to_owned());
+    assert_eq!(owner.ended(), Some(STALLED));
+    assert!(owner.deliver(event(1)).is_err());
+    assert!(owner.subscribe_channel(capture(&events)).is_err());
+    assert_eq!(Arc::strong_count(&events), 1);
+    assert!(events.lock().unwrap().is_empty());
+}

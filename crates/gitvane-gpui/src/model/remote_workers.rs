@@ -145,15 +145,12 @@ struct EndpointState {
     profiles: Option<ProfileState>,
     pending: Option<PendingLaunch>,
     run: Option<WorkerRun>,
-    consent_required: bool,
-    bundle_unavailable: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RemoteWorkersModel {
     ready: bool,
     generation: u64,
-    connection_error: Option<&'static str>,
     endpoints: HashMap<String, EndpointState>,
 }
 
@@ -189,24 +186,14 @@ impl RemoteWorkersModel {
         self.ready
     }
 
-    pub fn connection_error(&self) -> Option<&'static str> {
-        self.connection_error
-    }
-
     pub fn subscription_ready(&mut self) {
         self.ready = true;
-        self.connection_error = None;
     }
 
     pub fn retire(&mut self) {
         self.ready = false;
         self.generation += 1;
-        self.connection_error = Some(copy::WORKER_INTERRUPTED);
         self.endpoints.clear();
-    }
-
-    pub fn retire_endpoint(&mut self, endpoint: &str) {
-        self.endpoints.remove(endpoint);
     }
 
     pub fn profiles(&self, endpoint: &str) -> Option<&[RemoteWorkerProfile]> {
@@ -247,40 +234,12 @@ impl RemoteWorkersModel {
         self.endpoints.get(endpoint).is_some_and(|state| state.pending.is_some())
     }
 
-    pub fn consent_required(&self, endpoint: &str) -> bool {
-        self.endpoints.get(endpoint).is_some_and(|state| state.consent_required)
-    }
-
-    pub fn bundle_unavailable(&self, endpoint: &str) -> bool {
-        self.endpoints.get(endpoint).is_some_and(|state| state.bundle_unavailable)
-    }
-
-    pub fn require_consent(&mut self, endpoint: &str, required: bool) {
-        if let Some(state) = self.endpoints.get_mut(endpoint) {
-            state.consent_required = required;
-        }
-    }
-
-    pub fn mark_bundle_unavailable(&mut self, endpoint: &str) {
-        if let Some(state) = self.endpoints.get_mut(endpoint) {
-            state.bundle_unavailable = true;
-        }
-    }
-
-    pub fn bundle_status(
-        &self,
-        endpoint: &str,
-        recorded: ResourceBundleStatus,
-    ) -> ResourceBundleStatus {
-        if self.bundle_unavailable(endpoint) { ResourceBundleStatus::Missing } else { recorded }
-    }
-
     pub fn can_launch(
         &self,
         endpoint: &str,
         status: ResourceBundleStatus,
         blocked: bool,
-        profile_id: &str,
+        profile_id: Option<&str>,
         input: &str,
     ) -> bool {
         let bundle_checked = !matches!(
@@ -292,7 +251,7 @@ impl RemoteWorkersModel {
             && self.ready
             && !self.pending(endpoint)
             && self.profiles_loaded(endpoint)
-            && !profile_id.is_empty()
+            && profile_id.is_some()
             && !input.trim().is_empty()
     }
 
@@ -304,7 +263,6 @@ impl RemoteWorkersModel {
         let known = self.endpoints.get(endpoint).is_some_and(|state| state.profiles.is_some());
         let held = self.endpoints.values().filter(|state| state.profiles.is_some()).count();
         if !known && held >= MAX_RUNS {
-            self.connection_error = Some(copy::WORKER_CAPACITY);
             return Err(WorkerRefusal::Capacity);
         }
         self.endpoints.entry(endpoint.to_owned()).or_default().profiles = Some(ProfileState {
@@ -367,8 +325,6 @@ impl RemoteWorkersModel {
         }
         let generation = self.generation;
         let state = self.endpoints.entry(endpoint.to_owned()).or_default();
-        state.consent_required = false;
-        state.bundle_unavailable = false;
         state.pending =
             Some(PendingLaunch { session: session.clone(), generation, early: HashMap::new() });
         Ok(())

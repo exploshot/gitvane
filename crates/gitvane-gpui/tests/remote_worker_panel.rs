@@ -6,9 +6,8 @@ use gitvane_core::remote_workers::{
     RemoteWorkerProfile, RemoteWorkerStream,
 };
 use gitvane_gpui::element_ids::{
-    CONSENT_DECLINE_SELECTOR, CONSENT_DIALOG_SELECTOR, WORKER_EMPTY_SELECTOR,
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_LOGS_SELECTOR, WORKER_PANEL_SELECTOR,
-    WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
+    WORKER_EMPTY_SELECTOR, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_LOGS_SELECTOR,
+    WORKER_PANEL_SELECTOR, WORKER_PROFILE_SELECTOR, WORKER_UNAVAILABLE_SELECTOR,
 };
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRun};
@@ -46,7 +45,6 @@ struct PanelHost {
     launchable: bool,
     bundle: ResourceBundleStatus,
     run: Option<WorkerRun>,
-    consent_open: bool,
     actions: Actions,
 }
 
@@ -56,7 +54,7 @@ impl Render for PanelHost {
         let handler: WorkerHandler = Rc::new(move |action, _| actions.borrow_mut().push(action));
         let panel = WorkerPanel {
             profiles: &self.profiles,
-            selected: PROFILE,
+            selected: Some(PROFILE),
             input: "",
             input_focused: true,
             loading: self.loading,
@@ -66,8 +64,6 @@ impl Render for PanelHost {
             launchable: self.launchable,
             bundle: self.bundle,
             run: self.run.as_ref(),
-            consent: None,
-            consent_open: self.consent_open,
         };
         div().child(remote_worker_panel(&panel, &handler))
     }
@@ -87,7 +83,6 @@ fn host() -> PanelHost {
         launchable: true,
         bundle: ResourceBundleStatus::Available,
         run: None,
-        consent_open: false,
         actions: Rc::default(),
     }
 }
@@ -183,9 +178,8 @@ fn controls_dispatch_their_actions() {
     let mut cx = TestAppContext::single();
     let (actions, window) = mount(&mut cx, host());
     support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
-    support::click(window, WORKER_INPUT_SELECTOR.to_owned());
     support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
-    let expected = vec![WorkerAction::CycleProfile, WorkerAction::FocusInput, WorkerAction::Launch];
+    let expected = vec![WorkerAction::CycleProfile, WorkerAction::Launch];
     assert_eq!(*actions.borrow(), expected);
 }
 
@@ -214,22 +208,6 @@ fn logs_render_only_with_a_run() {
     let mut cx = TestAppContext::single();
     let (_, window) = mount(&mut cx, PanelHost { run: Some(running()), ..host() });
     assert!(present(window, WORKER_LOGS_SELECTOR));
-}
-
-#[test]
-fn open_consent_dialog_declines_through_the_handler() {
-    let mut cx = TestAppContext::single();
-    let (actions, window) = mount(&mut cx, PanelHost { consent_open: true, ..host() });
-    assert!(present(window, CONSENT_DIALOG_SELECTOR));
-    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
-    assert_eq!(*actions.borrow(), vec![WorkerAction::DeclineConsent]);
-}
-
-#[test]
-fn closed_consent_dialog_is_absent() {
-    let mut cx = TestAppContext::single();
-    let (_, window) = mount(&mut cx, host());
-    assert!(!present(window, CONSENT_DIALOG_SELECTOR));
 }
 
 #[test]

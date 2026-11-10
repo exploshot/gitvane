@@ -36,6 +36,7 @@ pub enum MessageKind {
     SettingsFailed,
     RepositoryTagsFailed,
     RemoteWorkerProfilesFailed,
+    RemoteWorkerAcknowledgeFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

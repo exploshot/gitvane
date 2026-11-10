@@ -77,7 +77,7 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
             WorkingItem::Header { .. } => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(files.len(), 5);
+    assert_eq!(files.len(), 6);
     assert!(files.iter().all(|(index, row)| model.row(*index) == Some(row.as_ref())));
 }
 

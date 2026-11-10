@@ -8,10 +8,10 @@ use gitvane_core::provider_service::ProviderService;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::account_registry::AccountId;
-use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
+use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;

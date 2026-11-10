@@ -923,8 +923,8 @@ impl SettingsView {
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
         };
-        let section =
-            (self.managed_page() == Some(ManagedPage::GitAccounts)).then(|| self.accounts_section(cx));
+        let section = (self.managed_page() == Some(ManagedPage::GitAccounts))
+            .then(|| self.accounts_section(cx));
         div()
             .flex()
             .flex_col()

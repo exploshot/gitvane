@@ -1,6 +1,8 @@
 use crate::guarded_mutation_execution::execute_mutation;
 use shared_types::remote_protocol::{RpcMethod, RpcOperation};
-use shared_types::{CommitOutcome, ConflictResolution, ConflictResolutionChoice};
+use shared_types::{
+    CherryPickOutcome, CommitOutcome, ConflictResolution, ConflictResolutionChoice,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
@@ -119,7 +121,8 @@ async fn admitted_cherry_pick_mutation_and_state_read_use_the_scheduled_runtime(
         .into_cherry_pick_commits()
         .unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(outcome.commit_oid, head.id().to_string());
+    assert!(outcome.conflict.is_none());
+    assert_eq!(outcome.commit.commit_oid, head.id().to_string());
     assert_eq!(head.parent_id(0).unwrap(), fixture.target);
     assert_eq!(std::fs::read_to_string(fixture.path.join(FILE)).unwrap(), PICKED_CONTENT);
     assert!(!fixture.in_progress().await);
@@ -131,8 +134,11 @@ async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequ
     let fixture = Fixture::new(true);
     let outcome = fixture
         .mutate(MutationOperation::CherryPickCommits { revisions: vec![fixture.pick.to_string()] })
-        .await;
-    assert!(outcome.is_err());
+        .await
+        .unwrap()
+        .into_cherry_pick_commits()
+        .unwrap();
+    assert!(outcome.conflict.is_some());
     assert!(fixture.in_progress().await);
     let conflicts = git_engine::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
     assert!(!conflicts.is_empty());
@@ -155,7 +161,8 @@ async fn admitted_conflict_resolution_and_continue_preserve_the_cherry_pick_sequ
         .into_continue_cherry_pick()
         .unwrap();
     let head = fixture.repo.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(outcome.commit_oid, head.id().to_string());
+    assert!(outcome.conflict.is_none());
+    assert_eq!(outcome.commit.commit_oid, head.id().to_string());
     assert_eq!(head.parent_id(0).unwrap(), fixture.target);
     assert_eq!(std::fs::read_to_string(fixture.path.join(FILE)).unwrap(), PICKED_CONTENT);
     assert!(!fixture.in_progress().await);
@@ -184,17 +191,18 @@ fn remote_cherry_pick_envelopes_round_trip_and_reject_mismatched_controls() {
         stdout: None,
         stderr: None,
     };
+    let pick = CherryPickOutcome { commit: commit.clone(), conflict: None };
     let pairs = [
         (
             MutationOperation::CherryPickCommits { revisions: vec![commit.commit_oid.clone()] },
-            MutationResult::CherryPickCommits(commit.clone()),
+            MutationResult::CherryPickCommits(pick.clone()),
         ),
         (
             MutationOperation::ContinueCherryPick {},
-            MutationResult::ContinueCherryPick(commit.clone()),
+            MutationResult::ContinueCherryPick(pick.clone()),
         ),
         (MutationOperation::AbortCherryPick {}, MutationResult::AbortCherryPick(commit.clone())),
-        (MutationOperation::SkipCherryPick {}, MutationResult::SkipCherryPick(commit)),
+        (MutationOperation::SkipCherryPick {}, MutationResult::SkipCherryPick(pick)),
     ];
     let decoded: Vec<(RepositoryOperation, RepositoryResult)> = pairs
         .into_iter()

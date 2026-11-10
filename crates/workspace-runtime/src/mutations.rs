@@ -10,8 +10,8 @@ use shared_types::history_purge::{PurgeReport, PurgeRequest};
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchFastForwardOutcome, BranchFastForwardRequest,
     BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest,
-    HunkSelection, JobId,
+    BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest, CherryPickOutcome, CommitOutcome,
+    CommitRequest, HunkSelection, JobId,
 };
 use shared_types::{BranchIntegrationOutcome, BranchIntegrationRequest};
 use shared_types::{
@@ -377,10 +377,10 @@ pub enum MutationResult {
     RevertNoCommit(CommitOutcome),
     ContinueRevert(CommitOutcome),
     AbortRevert(CommitOutcome),
-    CherryPickCommits(CommitOutcome),
-    ContinueCherryPick(CommitOutcome),
+    CherryPickCommits(CherryPickOutcome),
+    ContinueCherryPick(CherryPickOutcome),
     AbortCherryPick(CommitOutcome),
-    SkipCherryPick(CommitOutcome),
+    SkipCherryPick(CherryPickOutcome),
     HistoryEdit(RebaseExecution),
     PurgeHistory(PurgeReport),
     UndoHistoryPurge(PurgeReport),
@@ -559,10 +559,10 @@ impl MutationResult {
         into_revert_no_commit => RevertNoCommit: CommitOutcome,
         into_continue_revert => ContinueRevert: CommitOutcome,
         into_abort_revert => AbortRevert: CommitOutcome,
-        into_cherry_pick_commits => CherryPickCommits: CommitOutcome,
-        into_continue_cherry_pick => ContinueCherryPick: CommitOutcome,
+        into_cherry_pick_commits => CherryPickCommits: CherryPickOutcome,
+        into_continue_cherry_pick => ContinueCherryPick: CherryPickOutcome,
         into_abort_cherry_pick => AbortCherryPick: CommitOutcome,
-        into_skip_cherry_pick => SkipCherryPick: CommitOutcome,
+        into_skip_cherry_pick => SkipCherryPick: CherryPickOutcome,
         into_apply_history_edit => HistoryEdit: RebaseExecution,
         into_purge_history => PurgeHistory: PurgeReport,
         into_undo_history_purge => UndoHistoryPurge: PurgeReport,

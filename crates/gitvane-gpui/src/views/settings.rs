@@ -6,7 +6,7 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
@@ -19,14 +19,13 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
 use crate::atoms::{
-    ActionHandler, edited_query, edited_text, heading, pressable, search_field, section_title,
-    tab_pill, text_action,
+    ActionHandler, edited_query, edited_text, pressable, search_field, section_title, tab_pill,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
-    SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
-    SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID,
+    SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
@@ -34,11 +33,11 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
-use crate::molecules::{
-    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, ShortcutHandler,
-    managed_row, muted_row, setting_row,
+use crate::molecules::{ShortcutHandler, empty_state, managed_row, muted_row};
+use crate::organisms::{
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_page,
+    settings_shell, settings_tree,
 };
-use crate::organisms::settings_tree;
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
 use shared_types::durable::KeyboardSettings;
@@ -648,32 +647,37 @@ impl SettingsView {
         }
     }
 
-    fn scope_switch(&self, cx: &Context<Self>) -> Div {
-        let pills = [
-            (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
-            (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
-        ]
-        .map(|(scope, label)| {
-            pressable(
-                tab_pill(div().text_sm().child(label), self.model.scope() == scope),
-                settings_scope_id(scope),
-                true,
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
+    fn scope_switch(&self, cx: &Context<Self>) -> AnyElement {
+        div()
+            .flex()
+            .gap_2()
+            .children(
+                [
+                    (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
+                    (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
+                ]
+                .map(|(scope, label)| {
+                    pressable(
+                        tab_pill(section_title(label), self.model.scope() == scope),
+                        settings_scope_id(scope),
+                        true,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
+                    )
+                }),
             )
-        });
-        div().flex().gap_2().children(pills)
+            .into_any_element()
     }
 
     fn handlers(cx: &mut Context<Self>) -> SettingRowHandlers {
-        let editor = cx.entity();
-        let edit: EditHandler =
+        let view = cx.entity();
+        let editor = view.clone();
+        let edit: ActionHandler<SettingEdit> =
             Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
-        let beginner = cx.entity();
+        let beginner = view.clone();
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
-        let shortcutter = cx.entity();
-        let shortcut: ShortcutHandler = Rc::new(move |id, rebinding, cx| {
-            shortcutter.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
+        let shortcut: ShortcutHandler = Rc::new(move |(id, rebinding), cx| {
+            view.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
         });
         SettingRowHandlers { edit, begin, shortcut }
     }
@@ -696,17 +700,21 @@ impl SettingsView {
 
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
-            return self.page_frame(self.managed_body(state, cx));
+            return settings_page(self.managed_body(state, cx));
         }
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable) => unavailable(copy::SETTINGS_UNAVAILABLE),
+            (_, _, SettingsState::Unavailable) => {
+                empty_state(copy::SETTINGS_UNAVAILABLE, None, SETTINGS_UNAVAILABLE_SELECTOR)
+            }
             (SettingScope::Repository, RepositoryTarget::None, _) => {
-                unavailable(copy::SETTINGS_NO_REPOSITORY)
+                empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
             }
-            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
-                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE)
-            }
+            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => empty_state(
+                copy::SETTINGS_REPOSITORY_UNAVAILABLE,
+                None,
+                SETTINGS_UNAVAILABLE_SELECTOR,
+            ),
             _ => {
                 let handlers = Self::handlers(cx);
                 div().flex().flex_col().children(rows.iter().map(|row| {
@@ -724,30 +732,8 @@ impl SettingsView {
                 }))
             }
         };
-        self.page_frame(body)
+        settings_page(body)
     }
-
-    fn page_frame(&self, body: Div) -> AnyElement {
-        div()
-            .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
-            .id(SETTINGS_PAGE_ID)
-            .flex_1()
-            .min_w_0()
-            .p_4()
-            .overflow_y_scroll()
-            .child(body)
-            .into_any_element()
-    }
-}
-
-fn unavailable(line: &'static str) -> Div {
-    div()
-        .debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
-        .gap_1()
-        .py_4()
-        .child(section_title(line))
 }
 
 impl Render for SettingsView {
@@ -762,17 +748,15 @@ impl Render for SettingsView {
         let entity = cx.entity();
         let on_select: ActionHandler<SettingCategory> =
             Rc::new(move |category, cx| entity.update(cx, |view, cx| view.select(category, cx)));
-        let search = div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(
-            search_field(
-                SETTINGS_SEARCH_ID,
-                self.model.query(),
-                copy::SETTINGS_SEARCH_PLACEHOLDER,
-                focused && self.editing.is_none(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
-            ),
+        let search = search_field(
+            SETTINGS_SEARCH_ID,
+            self.model.query(),
+            copy::SETTINGS_SEARCH_PLACEHOLDER,
+            focused && self.editing.is_none(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
         );
         let managed_entity = cx.entity();
         let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
@@ -787,7 +771,19 @@ impl Render for SettingsView {
             &on_managed,
         );
         let page = self.render_page(&page.rows, cx);
-        div()
+        let controls = self.managed.is_none().then(|| {
+            [
+                self.scope_switch(cx),
+                text_action(
+                    SETTINGS_OPEN_FILE_ID,
+                    copy::SETTINGS_OPEN_AS_FILE,
+                    true,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
+                )
+                .into_any_element(),
+            ]
+        });
+        settings_shell(copy::SETTINGS_TITLE, controls, tree, page)
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
             .on_mouse_down(
@@ -798,27 +794,5 @@ impl Render for SettingsView {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p_3()
-                    .border_b_1()
-                    .border_color(rgb(theme::palette().border))
-                    .child(heading(copy::SETTINGS_TITLE))
-                    .when(self.managed.is_none(), |header| {
-                        header.child(self.scope_switch(cx)).child(text_action(
-                            SETTINGS_OPEN_FILE_ID,
-                            copy::SETTINGS_OPEN_AS_FILE,
-                            true,
-                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
-                        ))
-                    }),
-            )
-            .child(div().flex().flex_1().min_h_0().child(tree).child(page))
     }
 }

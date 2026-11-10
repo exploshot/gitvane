@@ -1,26 +1,23 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{App, Div, div};
+use gpui::{AnyElement, Div, div};
 
-use crate::atoms::{muted_text, section_title, text_action};
+use crate::atoms::{ActionHandler, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
+use crate::molecules::label_actions_row;
 use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
 
-pub type ShortcutHandler = Rc<dyn Fn(&'static str, Option<Rebinding>, &mut App)>;
+pub type ShortcutHandler = ActionHandler<(&'static str, Option<Rebinding>)>;
 
 fn action(
     entry: &ShortcutEntry,
     label: &'static str,
     rebinding: Option<Rebinding>,
     handler: &ShortcutHandler,
-) -> impl IntoElement {
-    let handler = Rc::clone(handler);
+) -> AnyElement {
     let id = entry.id;
-    text_action(setting_control_id(id, label), label, true, move |_, _, cx| {
-        handler(id, rebinding.clone(), cx)
-    })
+    text_action(setting_control_id(id, label), label, true, action_click(handler, (id, rebinding)))
+        .into_any_element()
 }
 
 fn chord_label(entry: &ShortcutEntry, recording: bool, platform: Platform) -> String {
@@ -37,15 +34,15 @@ fn shortcut_row(
     platform: Platform,
     handler: &ShortcutHandler,
 ) -> Div {
-    div().flex().items_center().justify_between().gap_3().child(section_title(entry.label)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(muted_text(chord_label(entry, recording == Some(entry.id), platform)))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_RECORD, None, handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_DEFAULT, Some(Rebinding::Reset), handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_CLEAR, Some(Rebinding::Clear), handler)),
+    label_actions_row(
+        entry.label,
+        [
+            muted_text(chord_label(entry, recording == Some(entry.id), platform))
+                .into_any_element(),
+            action(entry, copy::SETTINGS_SHORTCUT_RECORD, None, handler),
+            action(entry, copy::SETTINGS_SHORTCUT_DEFAULT, Some(Rebinding::Reset), handler),
+            action(entry, copy::SETTINGS_SHORTCUT_CLEAR, Some(Rebinding::Clear), handler),
+        ],
     )
 }
 

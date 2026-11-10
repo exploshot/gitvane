@@ -20,10 +20,10 @@ pub fn pressable(
         .when(!enabled, |element| element.opacity(theme::DISABLED_OPACITY))
 }
 
-pub fn action_click<A: Copy + 'static>(
+pub fn action_click<A: Clone + 'static>(
     handler: &ActionHandler<A>,
     action: A,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let handler = Rc::clone(handler);
-    move |_, _, cx| handler(action, cx)
+    move |_, _, cx| handler(action.clone(), cx)
 }

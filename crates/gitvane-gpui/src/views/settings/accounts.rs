@@ -12,12 +12,13 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, ManagedPage, ManagedState, sign_in_failure_detail,
-    sign_in_finished,
+    AccountAction, AccountForm, ManagedPage, ManagedState, SignInAvailability,
+    sign_in_failure_detail, sign_in_finished,
 };
 use crate::organisms::account_connect;
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const SIGN_IN_KIND: ProviderKind = ProviderKind::GitHub;
 
 struct SignInProgress {
     job: u64,
@@ -28,6 +29,7 @@ struct SignInProgress {
 pub(super) struct AccountsState {
     form: AccountForm,
     sign_in: Option<SignInProgress>,
+    beginning: bool,
 }
 
 impl AccountsState {
@@ -39,14 +41,16 @@ impl AccountsState {
 impl SettingsView {
     pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_action: ActionHandler<AccountAction> =
-            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.account_action(action, cx)));
+        let on_action: ActionHandler<AccountAction> = Rc::new(move |action, cx| {
+            entity.update(cx, |view, cx| view.account_action(action, cx))
+        });
         let no_accounts =
             matches!(self.managed_state(), Some(ManagedState::Loaded(rows)) if rows.is_empty());
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
             self.accounts.sign_in.as_ref().map(|progress| &progress.status),
+            SignInAvailability::of(SIGN_IN_KIND, self.accounts.beginning),
             &on_action,
         )
     }
@@ -71,6 +75,7 @@ impl SettingsView {
                     cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
                 }
             }
+            AccountAction::CycleScope => self.accounts.form.cycle_scope(),
             AccountAction::CycleKind => self.accounts.form.cycle_kind(),
             AccountAction::CycleDeployment => self.accounts.form.cycle_deployment(),
             AccountAction::CycleTokenKind => self.accounts.form.cycle_token_kind(),
@@ -130,24 +135,28 @@ impl SettingsView {
         let Some(backend) = self.backend.clone() else {
             return;
         };
-        if self.accounts.sign_in.is_some() {
+        if self.accounts.sign_in.is_some() || self.accounts.beginning {
             return;
         }
+        self.accounts.beginning = true;
         let job = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_SIGNING_IN, cx));
-        let beginning = backend.sign_in_begin(ProviderKind::GitHub);
+        let beginning = backend.sign_in_begin(SIGN_IN_KIND, self.accounts.form.scope());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let began = beginning.await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let mut next = view.update(cx, |view, cx| match began {
-                Ok(status) => {
-                    view.accounts.sign_in = Some(SignInProgress { job, status });
-                    view.advance_sign_in(job, cx)
-                }
-                Err(error) => {
-                    view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_FAILED, error, cx);
-                    None
+            let mut next = view.update(cx, |view, cx| {
+                view.accounts.beginning = false;
+                match began {
+                    Ok(status) => {
+                        view.accounts.sign_in = Some(SignInProgress { job, status });
+                        view.advance_sign_in(job, cx)
+                    }
+                    Err(error) => {
+                        view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_FAILED, error, cx);
+                        None
+                    }
                 }
             });
             while let Some(attempt) = next {

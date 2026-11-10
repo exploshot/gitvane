@@ -2,18 +2,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::model_providers;
-use gitvane_core::oauth::sign_in_registry;
+use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
-use providers::oauth::attempt::{
-    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
-};
+use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryCommandOptions;
+use shared_types::account_registry::AccountId;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
-use shared_types::account_registry::AccountId;
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
@@ -29,28 +27,6 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-#[cfg(target_os = "macos")]
-const BROWSER_COMMAND: &str = "open";
-#[cfg(not(target_os = "macos"))]
-const BROWSER_COMMAND: &str = "xdg-open";
-
-struct SystemBrowser;
-
-impl BrowserOpener for SystemBrowser {
-    fn open(&self, url: &str) -> Result<BrowserExit> {
-        let opened = std::process::Command::new(BROWSER_COMMAND)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map_err(|_| Error::Ipc { detail: copy::ACCOUNT_BROWSER_UNAVAILABLE.to_owned() })?;
-        if !opened.success() {
-            return Err(Error::Ipc { detail: copy::ACCOUNT_BROWSER_UNAVAILABLE.to_owned() });
-        }
-        Ok(Box::pin(std::future::ready(Ok(()))))
-    }
-}
 
 struct AccountSink {
     provider: Arc<ProviderService>,
@@ -150,16 +126,18 @@ impl ManagedBackend {
     }
 
     fn registry(&self) -> Result<Arc<SignInRegistry>> {
-        self.sign_in
-            .clone()
-            .ok_or_else(|| Error::Validation { reason: copy::ACCOUNT_SIGN_IN_UNAVAILABLE.to_owned() })
+        self.sign_in.clone().ok_or_else(|| Error::Validation {
+            reason: copy::ACCOUNT_SIGN_IN_UNAVAILABLE.to_owned(),
+        })
     }
 
-    pub fn sign_in_begin(&self, kind: ProviderKind) -> RuntimeFuture<ProviderSignInStatus> {
+    pub fn sign_in_begin(
+        &self,
+        kind: ProviderKind,
+        scope: ProviderScopeProfile,
+    ) -> RuntimeFuture<ProviderSignInStatus> {
         let registry = self.registry();
-        run_on(&self.handle, async move {
-            registry?.begin(kind, ProviderScopeProfile::Full).await
-        })
+        run_on(&self.handle, async move { registry?.begin(kind, scope).await })
     }
 
     pub fn sign_in_poll(&self, attempt: String) -> RuntimeFuture<ProviderSignInStatus> {

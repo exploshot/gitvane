@@ -2,7 +2,9 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 use shared_types::provider::ProviderSignInStatus;
 
-use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action, text_input};
+use crate::atoms::{
+    ActionHandler, action_click, muted_text, section_title, text_action, text_input,
+};
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
@@ -10,7 +12,7 @@ use crate::element_ids::{
     ACCOUNT_SIGN_IN_NOTE_SELECTOR, ACCOUNT_SIGN_IN_OPEN_ID, ACCOUNT_SIGN_IN_SELECTOR,
     ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, account_field_id,
 };
-use crate::model::{AccountAction, AccountField, AccountForm, sign_in_line};
+use crate::model::{AccountAction, AccountField, AccountForm, SignInAvailability, sign_in_line};
 use crate::molecules::{label_actions_row, settings_row_frame};
 
 const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
@@ -44,12 +46,11 @@ fn field_row(
     field: AccountField,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
-    let height =
-        if field.multiline() { TRUSTED_ROOT_MIN_HEIGHT_PX } else { FIELD_MIN_HEIGHT_PX };
+    let height = if field.multiline() { TRUSTED_ROOT_MIN_HEIGHT_PX } else { FIELD_MIN_HEIGHT_PX };
     let input = text_input(
         account_field_id(field.label()),
         &shown(form, field),
-        "",
+        field.placeholder(),
         form.focused() == Some(field),
         height,
     )
@@ -58,7 +59,9 @@ fn field_row(
 }
 
 fn sign_in_panel(
+    form: &AccountForm,
     status: Option<&ProviderSignInStatus>,
+    availability: SignInAvailability,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let panel = div()
@@ -69,14 +72,23 @@ fn sign_in_panel(
         .child(section_title(copy::ACCOUNT_SIGN_IN_TITLE))
         .child(muted_text(copy::ACCOUNT_SIGN_IN_HELP));
     let Some(status) = status else {
-        return panel.child(
-            text_action(
+        let note = (availability == SignInAvailability::NotConfigured)
+            .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
+        return panel
+            .child(cycle(
+                ACCOUNT_SCOPE_ID,
+                copy::ACCOUNT_SCOPE,
+                form.scope_label(),
+                on_action,
+                AccountAction::CycleScope,
+            ))
+            .children(note)
+            .child(text_action(
                 ACCOUNT_SIGN_IN_ID,
                 copy::ACCOUNT_SIGN_IN_GITHUB,
-                true,
+                availability.startable(),
                 action_click(on_action, AccountAction::SignIn),
-            ),
-        );
+            ));
     };
     let code = status.user_code.as_ref().map(|code| {
         div()
@@ -88,7 +100,8 @@ fn sign_in_panel(
             .child(section_title(code.clone()))
             .child(muted_text(copy::ACCOUNT_SIGN_IN_CODE_HELP))
     });
-    let expires = status.expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));
+    let expires =
+        status.expires_in_seconds.map(|seconds| muted_text(copy::account_expires(seconds)));
     let verification = status.verification_url.is_some().then(|| {
         text_action(
             ACCOUNT_SIGN_IN_OPEN_ID,
@@ -107,24 +120,25 @@ fn sign_in_panel(
     });
     panel
         .children(sign_in_line(status.state).map(|line| {
-            div().debug_selector(|| ACCOUNT_SIGN_IN_NOTE_SELECTOR.to_owned()).child(muted_text(line))
+            div()
+                .debug_selector(|| ACCOUNT_SIGN_IN_NOTE_SELECTOR.to_owned())
+                .child(muted_text(line))
         }))
         .children(code)
         .children(expires)
-        .child(
-            div().flex().gap_3().children(copy_code).children(verification).child(text_action(
-                ACCOUNT_SIGN_IN_CANCEL_ID,
-                copy::ACCOUNT_SIGN_IN_CANCEL,
-                true,
-                action_click(on_action, AccountAction::CancelSignIn),
-            )),
-        )
+        .child(div().flex().gap_3().children(copy_code).children(verification).child(text_action(
+            ACCOUNT_SIGN_IN_CANCEL_ID,
+            copy::ACCOUNT_SIGN_IN_CANCEL,
+            true,
+            action_click(on_action, AccountAction::CancelSignIn),
+        )))
 }
 
 pub fn account_connect(
     form: &AccountForm,
     visible: bool,
     sign_in: Option<&ProviderSignInStatus>,
+    availability: SignInAvailability,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let toggle = text_action(
@@ -140,7 +154,6 @@ pub fn account_connect(
             .flex()
             .flex_col()
             .gap_3()
-            .child(sign_in_panel(sign_in, on_action))
             .child(cycle(
                 ACCOUNT_KIND_ID,
                 copy::ACCOUNT_PROVIDER,
@@ -172,5 +185,12 @@ pub fn account_connect(
             ))
             .into_any_element()
     });
-    div().flex().flex_col().gap_3().pb_4().child(header).children(body)
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .pb_4()
+        .child(sign_in_panel(form, sign_in, availability, on_action))
+        .child(header)
+        .children(body)
 }

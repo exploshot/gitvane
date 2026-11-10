@@ -537,6 +537,7 @@ pub const ACCOUNT_SIGN_IN_ID: &str = "account-sign-in-github";
 pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
 pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
 pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
+pub const ACCOUNT_SCOPE_ID: &str = "account-scope";
 pub const ACCOUNT_KIND_ID: &str = "account-kind";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";

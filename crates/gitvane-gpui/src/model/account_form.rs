@@ -1,7 +1,7 @@
-use providers::oauth::config::{api_origin, web_origin};
+use providers::oauth::config::{OAuthClientConfig, api_origin, web_origin};
 use shared_types::provider::{
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderSignInState,
-    ProviderSignInStatus, ProviderTokenKind,
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
+    ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
 
 use crate::copy;
@@ -14,6 +14,7 @@ pub enum AccountAction {
     OpenVerification,
     CopyCode,
     CycleKind,
+    CycleScope,
     CycleDeployment,
     CycleTokenKind,
     Focus(AccountField),
@@ -40,6 +41,16 @@ impl AccountField {
             Self::Token => copy::ACCOUNT_TOKEN,
             Self::Proxy => copy::ACCOUNT_PROXY,
             Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT,
+        }
+    }
+
+    pub fn placeholder(self) -> &'static str {
+        match self {
+            Self::ApiOrigin => copy::ACCOUNT_API_ORIGIN_PLACEHOLDER,
+            Self::WebOrigin => copy::ACCOUNT_WEB_ORIGIN_PLACEHOLDER,
+            Self::Token => copy::ACCOUNT_TOKEN_PLACEHOLDER,
+            Self::Proxy => copy::ACCOUNT_PROXY_PLACEHOLDER,
+            Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER,
         }
     }
 
@@ -75,6 +86,7 @@ pub struct AccountForm {
     kind: ProviderKind,
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
+    scope: ProviderScopeProfile,
     focus: Option<AccountField>,
     api_origin: String,
     web_origin: String,
@@ -90,6 +102,7 @@ impl Default for AccountForm {
             kind: ProviderKind::GitHub,
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
+            scope: ProviderScopeProfile::Full,
             focus: None,
             api_origin: api_origin(ProviderKind::GitHub).to_owned(),
             web_origin: web_origin(ProviderKind::GitHub).to_owned(),
@@ -133,6 +146,24 @@ impl AccountForm {
             ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
             ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
         }
+    }
+
+    pub fn scope(&self) -> ProviderScopeProfile {
+        self.scope
+    }
+
+    pub fn scope_label(&self) -> &'static str {
+        match self.scope {
+            ProviderScopeProfile::Full => copy::ACCOUNT_SCOPE_FULL,
+            ProviderScopeProfile::ReadOnly => copy::ACCOUNT_SCOPE_READ_ONLY,
+        }
+    }
+
+    pub fn cycle_scope(&mut self) {
+        self.scope = match self.scope {
+            ProviderScopeProfile::Full => ProviderScopeProfile::ReadOnly,
+            ProviderScopeProfile::ReadOnly => ProviderScopeProfile::Full,
+        };
     }
 
     pub fn focused(&self) -> Option<AccountField> {
@@ -227,6 +258,29 @@ impl AccountForm {
 
     pub fn clear_token(&mut self) {
         self.token.clear();
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInAvailability {
+    Ready,
+    Starting,
+    NotConfigured,
+}
+
+impl SignInAvailability {
+    pub fn of(kind: ProviderKind, starting: bool) -> Self {
+        if OAuthClientConfig::resolve(kind).is_err() {
+            Self::NotConfigured
+        } else if starting {
+            Self::Starting
+        } else {
+            Self::Ready
+        }
+    }
+
+    pub fn startable(self) -> bool {
+        self == Self::Ready
     }
 }
 

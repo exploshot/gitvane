@@ -28,7 +28,16 @@ pub const ACCOUNT_SIGN_IN_DENIED: &str = "Sign-in was denied";
 pub const ACCOUNT_SIGN_IN_FAILED: &str = "Sign-in did not complete";
 pub const ACCOUNT_CONNECT_FAILED: &str = "The account could not be connected";
 pub const ACCOUNT_SIGN_IN_UNAVAILABLE: &str = "Sign-in is not available in this session";
-pub const ACCOUNT_BROWSER_UNAVAILABLE: &str = "the system browser could not be opened";
+pub const ACCOUNT_SIGN_IN_NOT_CONFIGURED: &str =
+    "Sign-in is not configured for this build. Connect with a token instead.";
+pub const ACCOUNT_SCOPE: &str = "Access";
+pub const ACCOUNT_SCOPE_FULL: &str = "Full access";
+pub const ACCOUNT_SCOPE_READ_ONLY: &str = "Read only";
+pub const ACCOUNT_API_ORIGIN_PLACEHOLDER: &str = "https://api.example.com";
+pub const ACCOUNT_WEB_ORIGIN_PLACEHOLDER: &str = "https://example.com";
+pub const ACCOUNT_TOKEN_PLACEHOLDER: &str = "Paste your access token";
+pub const ACCOUNT_PROXY_PLACEHOLDER: &str = "Optional proxy URL";
+pub const ACCOUNT_TRUSTED_ROOT_PLACEHOLDER: &str = "Optional PEM certificate";
 pub const ACCOUNT_SIGN_IN_GROUP: &str = "settings-account-sign-in";
 pub const ACCOUNT_CONNECT_GROUP: &str = "settings-account-connect";
 pub const JOB_SIGNING_IN: &str = "Signing in to a Git host";

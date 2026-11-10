@@ -14,9 +14,9 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
-    RepositoryTarget, TagState, about_rows, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows, signing_rows,
+    AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage,
+    ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability, TagState,
+    about_rows, engine_rows, git_account_rows, guest_layer_rows, layer_rows, signing_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -25,7 +25,7 @@ use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{CredentialStoreUnavailableReason, Error};
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
-    ProviderKind, ProviderTokenKind,
+    ProviderKind, ProviderScopeProfile, ProviderTokenKind,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -280,7 +280,9 @@ fn saved_account(id: &str, compatibility: Option<ProviderCompatibility>) -> Save
     }
 }
 
-fn unavailable_account(reason: Option<CredentialStoreUnavailableReason>) -> SavedAccountUnavailable {
+fn unavailable_account(
+    reason: Option<CredentialStoreUnavailableReason>,
+) -> SavedAccountUnavailable {
     SavedAccountUnavailable {
         connection_id: "three".to_owned(),
         detail: LOCKED_DETAIL.to_owned(),
@@ -695,6 +697,29 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     assert_eq!(form.request().err(), Some(AccountField::WebOrigin));
     form.clear_token();
     assert!(form.text(AccountField::Token).is_empty());
+    let placeholders: std::collections::BTreeSet<&str> =
+        AccountField::ALL.iter().map(|field| field.placeholder()).collect();
+    assert_eq!(placeholders.len(), AccountField::ALL.len());
+    assert!(placeholders.iter().all(|placeholder| !placeholder.is_empty()));
+}
+
+#[test]
+fn account_form_scope_profile_cycles_between_full_and_read_only() {
+    let mut form = AccountForm::default();
+    assert_eq!(form.scope(), ProviderScopeProfile::Full);
+    assert_eq!(form.scope_label(), copy::ACCOUNT_SCOPE_FULL);
+    form.cycle_scope();
+    assert_eq!(form.scope(), ProviderScopeProfile::ReadOnly);
+    assert_eq!(form.scope_label(), copy::ACCOUNT_SCOPE_READ_ONLY);
+    form.cycle_scope();
+    assert_eq!(form.scope(), ProviderScopeProfile::Full);
+}
+
+#[test]
+fn sign_in_is_startable_only_when_configured_and_idle() {
+    assert!(SignInAvailability::Ready.startable());
+    assert!(!SignInAvailability::Starting.startable());
+    assert!(!SignInAvailability::NotConfigured.startable());
 }
 
 #[gpui::test]
@@ -716,4 +741,22 @@ fn failed_sign_in_runs_as_a_job_and_reports_only_to_the_message_centre(cx: &mut 
     });
     assert_eq!(finished, vec![(copy::JOB_SIGNING_IN.to_owned(), JobOutcome::Failed)]);
     assert_eq!(fixture.jobs.read_with(window_cx, |jobs, _| jobs.active_count()), 0);
+}
+
+#[gpui::test]
+fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, window_cx) = mount(cx);
+    let clicks = 2;
+    fixture.view.update(window_cx, |view, cx| {
+        for _ in 0..clicks {
+            view.account_action(AccountAction::SignIn, cx);
+        }
+    });
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert!(settle(window_cx, |cx| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
+    let finished = fixture.jobs.read_with(window_cx, |jobs, _| jobs.finished().len());
+    assert_eq!(finished, 1);
 }

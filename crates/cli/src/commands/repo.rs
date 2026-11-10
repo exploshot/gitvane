@@ -12,6 +12,7 @@ use shared_types::durable::DEFAULT_INTERFACE_SCALE_PERCENT;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::remote_protocol::ProtocolText;
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingDescriptor, SettingScope};
 use shared_types::{
     AppSettings, CommitIdentity, RepositoryEndpoint, RepositorySettings,
     RepositoryUnavailableReason,
@@ -72,6 +73,7 @@ const SETTINGS_DISABLED: &str = "disabled";
 const SETTINGS_APP_KEY_ALIASES: &[&str] =
     &["diffLayout", "performance.", "agents.", "sandboxing.", "worktrees."];
 const SETTINGS_KEYBOARD_PREFIX: &str = "keyboard.";
+const SETTINGS_REPOSITORY_PREFIX: &str = "repository.";
 const PATH_CANONICALIZE_COMMAND: &str = "repo.path.canonicalize";
 const PATH_PROBE_COMMAND: &str = "repo.path.probe";
 const OPEN_ABOUT: &str = "Open and grant a repository, locally or on a running daemon";
@@ -295,6 +297,19 @@ fn path_output(path: Result<std::path::PathBuf, Error>) -> Result<Output, Failur
     Output::new(SETTINGS_PATH_COMMAND, &text, format!("{text}\n"))
 }
 
+impl SettingsCommand {
+    pub fn require_repository_scope(&self) -> Result<(), Error> {
+        let (Self::Get { key } | Self::Set { key, .. }) = self else {
+            return Ok(());
+        };
+        if SettingsKey::parse(key)?.is_repository() {
+            Ok(())
+        } else {
+            Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+        }
+    }
+}
+
 pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
@@ -329,8 +344,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SettingsKey {
-    StructuralMergeEnabled,
-    OsSandboxAgentsEnabled,
+    Repository(&'static str),
     RestoreSessionOnLaunch,
     AppearanceDensity,
     AppearanceTheme,
@@ -377,8 +391,6 @@ enum SettingsKey {
 }
 
 const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
-    ("repository.structuralMergeEnabled", SettingsKey::StructuralMergeEnabled),
-    ("repository.osSandboxAgentsEnabled", SettingsKey::OsSandboxAgentsEnabled),
     ("app.general.restoreSessionOnLaunch", SettingsKey::RestoreSessionOnLaunch),
     ("app.appearance.density", SettingsKey::AppearanceDensity),
     ("app.appearance.theme", SettingsKey::AppearanceTheme),
@@ -424,31 +436,34 @@ const SETTINGS_KEYS: &[(&str, SettingsKey)] = &[
     ("signing.sshProgram", SettingsKey::SigningSshProgram),
 ];
 
-pub fn settings_key_names() -> impl Iterator<Item = &'static str> {
-    SETTINGS_KEYS.iter().map(|(name, _)| *name)
+fn repository_descriptors() -> impl Iterator<Item = &'static SettingDescriptor> {
+    SETTING_DESCRIPTORS.iter().filter(|descriptor| descriptor.scope == SettingScope::Repository)
+}
+
+pub fn settings_key_names() -> impl Iterator<Item = String> {
+    repository_descriptors()
+        .map(|descriptor| format!("{SETTINGS_REPOSITORY_PREFIX}{}", descriptor.key))
+        .chain(SETTINGS_KEYS.iter().map(|(name, _)| (*name).to_owned()))
 }
 
 impl SettingsKey {
     fn is_repository(&self) -> bool {
-        matches!(self, Self::StructuralMergeEnabled | Self::OsSandboxAgentsEnabled)
+        matches!(self, Self::Repository(_))
     }
 
     fn repository_value(&self, settings: &RepositorySettings) -> Result<serde_json::Value, Error> {
         match self {
-            Self::StructuralMergeEnabled => setting_value(&settings.structural_merge()),
-            Self::OsSandboxAgentsEnabled => setting_value(&settings.os_sandbox_agents()),
+            Self::Repository(key) => settings
+                .toggle(key)
+                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
+                .and_then(|value| setting_value(&value)),
             _ => Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() }),
         }
     }
 
     fn repository_operation(&self, value: bool) -> Option<RepositorySettingsOperation> {
         match self {
-            Self::StructuralMergeEnabled => {
-                Some(RepositorySettingsOperation::SetStructuralMergeEnabled(value))
-            }
-            Self::OsSandboxAgentsEnabled => {
-                Some(RepositorySettingsOperation::SetOsSandboxAgentsEnabled(value))
-            }
+            Self::Repository(key) => RepositorySettingsOperation::set(key, value),
             _ => None,
         }
     }
@@ -467,8 +482,7 @@ impl SettingsKey {
 
     fn value(&self, settings: &SettingsScopes) -> Result<serde_json::Value, Error> {
         match self {
-            Self::StructuralMergeEnabled => setting_value(&settings.repository.structural_merge()),
-            Self::OsSandboxAgentsEnabled => setting_value(&settings.repository.os_sandbox_agents()),
+            Self::Repository(_) => self.repository_value(&settings.repository),
             Self::RestoreSessionOnLaunch => {
                 setting_value(&settings.app.general.restore_session_on_launch)
             }
@@ -553,6 +567,12 @@ impl SettingsKey {
     }
 
     fn parse(key: &str) -> Result<Self, Error> {
+        if let Some(descriptor_key) = key.strip_prefix(SETTINGS_REPOSITORY_PREFIX) {
+            return repository_descriptors()
+                .find(|descriptor| descriptor.key == descriptor_key)
+                .map(|descriptor| Self::Repository(descriptor.key))
+                .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() });
+        }
         let canonical = if SETTINGS_APP_KEY_ALIASES.iter().any(|alias| key.starts_with(alias)) {
             format!("app.{key}")
         } else {
@@ -580,7 +600,7 @@ impl SettingsKey {
     fn parse_app(key: &str) -> Result<Self, Error> {
         let parsed = Self::parse(key)?;
         match parsed {
-            Self::StructuralMergeEnabled | Self::OsSandboxAgentsEnabled => {
+            Self::Repository(_) => {
                 Err(Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })
             }
             other => Ok(other),
@@ -624,13 +644,13 @@ impl SettingsKey {
             }
         };
         match self {
-            Self::StructuralMergeEnabled => {
-                settings.repository.structural_merge_enabled =
-                    Some(value.parse().map_err(|_| invalid())?)
-            }
-            Self::OsSandboxAgentsEnabled => {
-                settings.repository.os_sandbox_agents_enabled =
-                    Some(value.parse().map_err(|_| invalid())?)
+            Self::Repository(key) => {
+                let operation =
+                    RepositorySettingsOperation::set(key, value.parse().map_err(|_| invalid())?)
+                        .ok_or_else(|| Error::Validation {
+                            reason: SETTINGS_UNKNOWN_KEY.to_owned(),
+                        })?;
+                settings.repository.apply(operation);
             }
             Self::RestoreSessionOnLaunch => {
                 settings.app.general.restore_session_on_launch =

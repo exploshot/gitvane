@@ -22,7 +22,7 @@ use workspace_runtime::repository_scope::{
 const SECRET: [u8; 32] = [83; 32];
 const GRANT_LABEL: &str = "settings fixture";
 const PRIVATE_MODE: u32 = 0o700;
-const MIN_REPOSITORY_KEYS: usize = 2;
+const MIN_REPOSITORY_KEYS: usize = 5;
 
 pub(crate) struct Fixture {
     repository: common::Fixture,
@@ -126,13 +126,14 @@ pub(crate) async fn call(fixture: &Fixture, daemon: bool, args: &[&str]) -> Valu
 #[tokio::test(flavor = "multi_thread")]
 async fn daemon_and_remote_settings_round_trip_every_repository_key() {
     let fixture = fixture().await;
-    let keys: Vec<_> = settings_key_names().filter(|key| key.starts_with("repository.")).collect();
+    let keys: Vec<String> =
+        settings_key_names().filter(|key| key.starts_with("repository.")).collect();
     assert!(keys.len() >= MIN_REPOSITORY_KEYS, "repository key population: {}", keys.len());
     let common =
         git_engine::repository_metadata(fixture.repository.path.to_str().expect("repository path"))
             .expect("metadata");
     for daemon in [true, false] {
-        for &key in &keys {
+        for key in keys.iter().map(String::as_str) {
             let set = call(&fixture, daemon, &["repo", "settings", "set", key, "false"]).await;
             assert_eq!(set["status"], "success", "{key}: {set}");
             let get = call(&fixture, daemon, &["repo", "settings", "get", key]).await;
@@ -147,6 +148,11 @@ async fn daemon_and_remote_settings_round_trip_every_repository_key() {
             match key {
                 "repository.structuralMergeEnabled" => assert!(!stored.structural_merge()),
                 "repository.osSandboxAgentsEnabled" => assert!(!stored.os_sandbox_agents()),
+                "repository.pullRequests.automaticSync" => {
+                    assert_eq!(stored.pull_requests.automatic_sync, Some(false))
+                }
+                "repository.git.fetch.prune" => assert_eq!(stored.git.fetch.prune, Some(false)),
+                "repository.git.fetch.tags" => assert_eq!(stored.git.fetch.tags, Some(false)),
                 _ => panic!("repository key has no storage assertion: {key}"),
             }
             let set = call(&fixture, daemon, &["repo", "settings", "set", key, "true"]).await;

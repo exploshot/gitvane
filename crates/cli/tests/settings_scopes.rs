@@ -1,8 +1,17 @@
 use std::path::Path;
 use std::process::Command as ProcessCommand;
 
-const SCOPED_ROUNDS: [(&str, &str, &[&str]); 2] =
-    [("app.diffLayout", "split", &[]), ("repository.structuralMergeEnabled", "false", &["--repo"])];
+const GLOBAL_ONLY_KEY: &str = "app.diffLayout";
+const GLOBAL_ONLY_VALUE: &str = "split";
+const UNKNOWN_KEY_MESSAGE: &str = "validation rejected input: unknown settings key";
+
+const SCOPED_ROUNDS: [(&str, &str, &[&str]); 5] = [
+    ("app.diffLayout", "split", &[]),
+    ("repository.structuralMergeEnabled", "false", &["--repo"]),
+    ("repository.pullRequests.automaticSync", "false", &["--repo"]),
+    ("repository.git.fetch.prune", "true", &["--repo"]),
+    ("repository.git.fetch.tags", "false", &["--repo"]),
+];
 
 fn run(data: &Path, repository: &Path, scoped: bool, args: &[&str]) -> std::process::Output {
     let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
@@ -38,4 +47,48 @@ fn settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file() {
     assert!(Path::new(global_path).is_file());
     assert!(Path::new(repo_path).is_file());
     assert_ne!(global_path, repo_path);
+}
+
+#[test]
+fn every_repository_scope_descriptor_has_a_repository_key_and_round_trips_under_repo() {
+    let expected = shared_types::settings_schema::SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| {
+            descriptor.scope == shared_types::settings_schema::SettingScope::Repository
+        })
+        .count();
+    let repository_keys: Vec<String> = gitvane_cli::commands::repo::settings_key_names()
+        .filter(|key| key.starts_with("repository."))
+        .collect();
+    assert!(expected >= SCOPED_ROUNDS.len() - 1, "repository descriptor population: {expected}");
+    assert_eq!(repository_keys.len(), expected);
+    for (key, _, flags) in SCOPED_ROUNDS.iter().filter(|(_, _, flags)| !flags.is_empty()) {
+        assert!(repository_keys.iter().any(|name| name == *key), "{key} {flags:?}");
+    }
+}
+
+#[test]
+fn a_global_only_key_under_repo_is_refused_and_writes_nothing() {
+    let data = tempfile::tempdir().expect("data");
+    let repository = tempfile::tempdir().expect("repository");
+    git2::Repository::init(repository.path()).expect("init");
+    let before = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
+    for args in [
+        vec!["settings", "set", GLOBAL_ONLY_KEY, GLOBAL_ONLY_VALUE],
+        vec!["settings", "get", GLOBAL_ONLY_KEY],
+    ] {
+        let refused = run(data.path(), repository.path(), true, &args);
+        assert!(!refused.status.success());
+        let reply: serde_json::Value =
+            serde_json::from_slice(&refused.stdout).expect("failure reply");
+        assert_eq!(reply["status"], "failure", "{reply}");
+        assert_eq!(reply["code"], "validation", "{reply}");
+        assert_eq!(reply["class"], "invalid_input", "{reply}");
+        assert_eq!(reply["message"], UNKNOWN_KEY_MESSAGE, "{reply}");
+    }
+    let after = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
+    assert_eq!(after["result"], before["result"]);
+    let global =
+        json(&run(data.path(), repository.path(), false, &["settings", "get", GLOBAL_ONLY_KEY]));
+    assert_ne!(global["result"], GLOBAL_ONLY_VALUE);
 }

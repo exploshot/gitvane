@@ -873,6 +873,7 @@ async fn dispatch(
         Command::Job { command } => job::run(command, target).await,
         Command::Repo { command } => repo::run(command, target).await,
         Command::Settings { command } => {
+            command.require_repository_scope()?;
             repo::run(repo::RepoCommand::Settings { command }, target).await
         }
         Command::Pr { command } => pr::run(command, target).await,

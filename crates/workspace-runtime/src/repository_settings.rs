@@ -36,15 +36,10 @@ pub fn execute(
     operation: RepositorySettingsOperation,
 ) -> Result<RepositorySettings> {
     let mut settings = read(store, common_directory)?;
-    match operation {
-        RepositorySettingsOperation::Show => return Ok(settings),
-        RepositorySettingsOperation::SetStructuralMergeEnabled(enabled) => {
-            settings.structural_merge_enabled = Some(enabled);
-        }
-        RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled) => {
-            settings.os_sandbox_agents_enabled = Some(enabled);
-        }
+    if operation == RepositorySettingsOperation::Show {
+        return Ok(settings);
     }
+    settings.apply(operation);
     write(store, common_directory, settings)
 }
 

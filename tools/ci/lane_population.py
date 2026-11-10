@@ -222,9 +222,9 @@ CONSOLIDATED_TESTS = {
     'shared-errors': ('shared_errors_integration', 58),
     'shared-types': ('shared_types_integration', 513),
     'workspace-runtime': ('workspace_runtime_integration', 1791),
-    'gitvane-cli': ('gitvane_cli_integration', 1512),
+    'gitvane-cli': ('gitvane_cli_integration', 1514),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1798, 'gitvane-cli': 1512}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1798, 'gitvane-cli': 1514}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1821}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
@@ -447,6 +447,8 @@ ADDED_TEST_NAMES = {
         'jira_commands::jira_show_renders_fixture_success',
         'jira_commands::jira_search_renders_fixture_success',
         'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
+        'settings_scopes::every_repository_scope_descriptor_has_a_repository_key_and_round_trips_under_repo',
+        'settings_scopes::a_global_only_key_under_repo_is_refused_and_writes_nothing',
     ),
 }
 

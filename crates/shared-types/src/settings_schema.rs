@@ -70,6 +70,11 @@ const fn number(min: u64, max: u64, step: u64, unit: &'static str) -> SettingKin
     SettingKind::Number { min, max, step, unit }
 }
 
+pub const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
+pub const OS_SANDBOX_AGENTS_KEY: &str = "osSandboxAgentsEnabled";
+pub const PULL_REQUESTS_AUTOMATIC_SYNC_KEY: &str = "pullRequests.automaticSync";
+pub const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
+pub const FETCH_TAGS_KEY: &str = "git.fetch.tags";
 const CLI_OPTIONS: &[&str] = &["codex", "claudeCode"];
 
 #[rustfmt::skip]
@@ -110,9 +115,9 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Parent directory", "Where new worktrees are created.", Text),
     SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Branch prefix", "Prefix of new worktree branches.", Text),
     SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Prune on open", "Prune stale worktrees on open.", Toggle),
-    SettingDescriptor::global("structuralMergeEnabled", Git, "Structural merge", "Resolve merges structurally.", Toggle) .repository(),
-    SettingDescriptor::global("osSandboxAgentsEnabled", Sandboxing, "OS sandbox", "Run agents in an OS sandbox.", Toggle) .repository(),
-    SettingDescriptor::global("pullRequests.automaticSync", PullRequests, "Automatic sync", "Sync pull requests in the background.", Toggle) .repository(),
-    SettingDescriptor::global("git.fetch.prune", Git, "Prune on fetch", "Prune deleted remote branches.", Toggle) .repository(),
-    SettingDescriptor::global("git.fetch.tags", Git, "Fetch tags", "Fetch tags with every fetch.", Toggle) .repository(),
+    SettingDescriptor::global(STRUCTURAL_MERGE_KEY, Git, "Structural merge", "Resolve merges structurally.", Toggle) .repository(),
+    SettingDescriptor::global(OS_SANDBOX_AGENTS_KEY, Sandboxing, "OS sandbox", "Run agents in an OS sandbox.", Toggle) .repository(),
+    SettingDescriptor::global(PULL_REQUESTS_AUTOMATIC_SYNC_KEY, PullRequests, "Automatic sync", "Sync pull requests in the background.", Toggle) .repository(),
+    SettingDescriptor::global(FETCH_PRUNE_KEY, Git, "Prune on fetch", "Prune deleted remote branches.", Toggle) .repository(),
+    SettingDescriptor::global(FETCH_TAGS_KEY, Git, "Fetch tags", "Fetch tags with every fetch.", Toggle) .repository(),
 ];

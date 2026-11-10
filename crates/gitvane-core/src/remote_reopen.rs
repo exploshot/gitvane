@@ -4,8 +4,9 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, RemoteConnectError, Result};
-use shared_types::remote_connect::{RemoteConnectIntent, SSH_CONFIG_PORT};
-use shared_types::remote_consent::RemoteDeploymentTarget;
+use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog, SSH_CONFIG_PORT};
+use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
+use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use workspace_runtime::dashboard::DashboardFuture;
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopener};
@@ -17,13 +18,21 @@ use workspace_runtime::recent_repositories::{
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
 use crate::remote_connections::{
-    HeadlessRemoteConnection, RemoteTransportConfig, connect_headless_staged,
+    HeadlessRemoteConnection, RemoteTransportConfig, RemoteWorkerFailure, connect_headless_staged,
+    launch_worker_impl, list_worker_profiles_impl,
+};
+use crate::remote_workers::{
+    OutputOwner, RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerProfile,
+    RemoteWorkerSubscription, SendOutput, forward_worker_output,
 };
 
 pub const MAX_REMOTE_SESSIONS: usize = 16;
 pub const MAX_RETAINED_CLEANUP_FAILURES: usize = MAX_REMOTE_SESSIONS;
 const SESSION_STATE: &str = "remote reopen sessions";
 const SESSION_OWNER: &str = "gitvane_core::remote_reopen";
+const LEASE_RESULT_MISMATCH: &str = "remote lease result mismatch";
+const TASK_ID_ENTROPY_BYTES: usize = 16;
+const OUTPUT_STATE: &str = "remote worker output";
 const SESSION_CAPACITY_REACHED: &str = "remote reopen session capacity reached";
 
 pub type SessionFuture<'a, T> =
@@ -35,6 +44,63 @@ pub trait RemoteSession: Send + Sync {
     fn endpoints(&self) -> Vec<String>;
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_>;
     fn shutdown(&self) -> SessionFuture<'_, ()>;
+    fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin>;
+    fn resource_bundle_status(&self) -> ResourceBundleStatus;
+    fn subscribe_worker_output(&self, send: SendOutput) -> Result<RemoteWorkerSubscription>;
+    fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()>;
+    fn release_worker_output(&self, subscription: u64) -> Result<()>;
+    fn worker_output_ended(&self) -> Result<Option<String>>;
+}
+
+impl RemoteWorkerFailure {
+    pub fn into_error(self) -> Error {
+        match self {
+            Self::Operation(error) => error,
+            Self::Rpc(failure) => crate::live_jobs::rpc_failure(*failure),
+        }
+    }
+}
+
+pub async fn list_session_worker_profiles(
+    session: &dyn RemoteSession,
+    endpoint: &str,
+) -> Result<Vec<RemoteWorkerProfile>> {
+    list_worker_profiles_impl(|operation| session.request(endpoint.to_owned(), operation))
+        .await
+        .map_err(RemoteWorkerFailure::into_error)
+}
+
+pub async fn launch_session_worker(
+    session: &dyn RemoteSession,
+    endpoint: &str,
+    profile_id: String,
+    input: String,
+) -> Result<RemoteWorkerLaunch> {
+    let origin = session.worker_origin(endpoint)?;
+    let mut entropy = [0u8; TASK_ID_ENTROPY_BYTES];
+    getrandom::fill(&mut entropy).map_err(|_| Error::ProcessStateUnavailable {
+        state: OUTPUT_STATE,
+        owner: SESSION_OWNER,
+    })?;
+    let task_id = entropy.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    launch_worker_impl(profile_id, task_id, input, |operation| async move {
+        Ok((session.request(endpoint.to_owned(), operation).await?, origin))
+    })
+    .await
+    .map_err(RemoteWorkerFailure::into_error)
+}
+
+pub async fn session_worktree_blocked(session: &dyn RemoteSession, endpoint: &str) -> Result<bool> {
+    let operation = RepositoryOperation::LeaseControl(LeaseControlOperation::ListRepository {});
+    match session.request(endpoint.to_owned(), operation).await? {
+        RpcResponse::Success(success) => match success.result {
+            RepositoryResult::LeaseControl(LeaseControlResult::Listed { leases }) => {
+                Ok(!leases.leases().is_empty())
+            }
+            _ => Err(Error::RemoteTransport { reason: LEASE_RESULT_MISMATCH }),
+        },
+        RpcResponse::Failure(failure) => Err(crate::live_jobs::rpc_failure(failure)),
+    }
 }
 
 pub trait RemoteSessionConnector: Send + Sync + 'static {
@@ -42,25 +108,60 @@ pub trait RemoteSessionConnector: Send + Sync + 'static {
 }
 
 pub struct HeadlessSession {
-    endpoints: Vec<String>,
+    catalog: RemoteConnectionCatalog,
+    resource_bundle_status: ResourceBundleStatus,
     connection: tokio::sync::RwLock<Option<HeadlessRemoteConnection>>,
+    outputs: Arc<Mutex<OutputOwner>>,
+    forwarding: tokio::task::JoinHandle<()>,
 }
 
 impl HeadlessSession {
-    pub fn new(connection: HeadlessRemoteConnection) -> Self {
-        let endpoints = connection
-            .catalog()
-            .repositories()
-            .iter()
-            .map(|repository| repository.endpoint().to_owned())
-            .collect();
-        Self { endpoints, connection: tokio::sync::RwLock::new(Some(connection)) }
+    pub fn new(
+        mut connection: HeadlessRemoteConnection,
+    ) -> std::result::Result<Self, RemoteConnectError> {
+        let frames = connection.take_worker_output()?;
+        let catalog = connection.catalog().clone();
+        let outputs = Arc::new(Mutex::new(OutputOwner::default()));
+        let forwarding = tokio::spawn({
+            let (catalog, outputs) = (catalog.clone(), Arc::clone(&outputs));
+            async move {
+                let ended = forward_worker_output(&catalog, &outputs, frames).await;
+                match outputs.lock() {
+                    Ok(mut owner) => owner.end(ended.to_string()),
+                    Err(poisoned) => poisoned.into_inner().end(ended.to_string()),
+                }
+            }
+        });
+        Ok(Self {
+            catalog,
+            resource_bundle_status: connection.resource_bundle_status(),
+            connection: tokio::sync::RwLock::new(Some(connection)),
+            outputs,
+            forwarding,
+        })
+    }
+
+    fn outputs(&self) -> Result<MutexGuard<'_, OutputOwner>> {
+        self.outputs.lock().map_err(|_| Error::ProcessStateUnavailable {
+            state: OUTPUT_STATE,
+            owner: SESSION_OWNER,
+        })
+    }
+}
+
+impl Drop for HeadlessSession {
+    fn drop(&mut self) {
+        self.forwarding.abort();
     }
 }
 
 impl RemoteSession for HeadlessSession {
     fn endpoints(&self) -> Vec<String> {
-        self.endpoints.clone()
+        self.catalog
+            .repositories()
+            .iter()
+            .map(|repository| repository.endpoint().to_owned())
+            .collect()
     }
 
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -75,11 +176,37 @@ impl RemoteSession for HeadlessSession {
 
     fn shutdown(&self) -> SessionFuture<'_, ()> {
         Box::pin(async move {
+            self.forwarding.abort();
             match self.connection.write().await.take() {
                 Some(connection) => connection.shutdown().await,
                 None => Ok(()),
             }
         })
+    }
+
+    fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        RemoteWorkerOrigin::for_endpoint(&self.catalog, endpoint)
+    }
+
+    fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        self.resource_bundle_status
+    }
+
+    fn subscribe_worker_output(&self, send: SendOutput) -> Result<RemoteWorkerSubscription> {
+        self.outputs()?.subscribe_channel(send)
+    }
+
+    fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()> {
+        self.outputs()?.acknowledge(subscription, delivered)
+    }
+
+    fn release_worker_output(&self, subscription: u64) -> Result<()> {
+        self.outputs()?.unsubscribe(subscription);
+        Ok(())
+    }
+
+    fn worker_output_ended(&self) -> Result<Option<String>> {
+        Ok(self.outputs()?.ended().map(str::to_owned))
     }
 }
 
@@ -97,7 +224,7 @@ impl RemoteSessionConnector for StagedConnector {
     fn connect(&self, intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
         Box::pin(async move {
             let connection = connect_headless_staged(&self.config, intent).await?;
-            Ok(Arc::new(HeadlessSession::new(connection)) as Arc<dyn RemoteSession>)
+            Ok(Arc::new(HeadlessSession::new(connection)?) as Arc<dyn RemoteSession>)
         })
     }
 }

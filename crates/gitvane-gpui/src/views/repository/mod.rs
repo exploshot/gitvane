@@ -56,9 +56,11 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod management;
 mod operations;
+mod workers;
 
 enum RepositoryState {
     Loading,
+    Remote,
     Ready(RepositoryData),
     Unavailable(RepositoryUnavailableReason),
     Failed,
@@ -107,7 +109,8 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     management_focus: FocusHandle,
-    stop: WatchStop,
+    workers: workers::WorkersState,
+    stop: Option<WatchStop>,
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
@@ -115,8 +118,10 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
-        match self.stop.stop() {
-            StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+        if let Some(stop) = &self.stop {
+            match stop.stop() {
+                StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+            }
         }
     }
 }
@@ -130,7 +135,7 @@ impl RepositoryView {
         drafts: Rc<RefCell<CommitDrafts>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (stop, watching) = runtime.watch(path.clone());
+        let remote = workers::remote_endpoint(&path).is_some();
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -141,7 +146,7 @@ impl RepositoryView {
             path,
             messages,
             jobs,
-            state: RepositoryState::Loading,
+            state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
@@ -175,8 +180,15 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             management_focus: cx.focus_handle(),
-            stop,
+            workers: workers::WorkersState::new(cx.focus_handle()),
+            stop: None,
         };
+        view.load_workers(cx);
+        if remote {
+            return view;
+        }
+        let (stop, watching) = view.runtime.watch(view.path.clone());
+        view.stop = Some(stop);
         view.reload(cx);
         view.load_recoverable(cx);
         let generation = view.loads.current();
@@ -1177,6 +1189,7 @@ impl RepositoryView {
                     .text_color(rgb(theme::WARNING))
                     .child(operation.banner())
             }))
+            .children(self.workers_panel(window, cx))
             .child(
                 div()
                     .flex()
@@ -1256,6 +1269,9 @@ impl Render for RepositoryView {
                 Some(unavailable_line(*reason)),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
             )),
+            RepositoryState::Remote => {
+                div().flex_1().p_4().children(self.workers_panel(window, cx))
+            }
             RepositoryState::Ready(data) => {
                 let data = data.clone();
                 self.ready(&data, window, cx)

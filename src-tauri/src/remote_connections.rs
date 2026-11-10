@@ -34,7 +34,7 @@ use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_protocol::{
     ProtocolText, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
 };
-use shared_types::remote_workers::{WorkerControlOperation, WorkerOutputFrame};
+use shared_types::remote_workers::WorkerControlOperation;
 use shared_types::{
     JobCancelRequest, JobId, JobProgress, PullStatus, RepositoryEndpoint, parse_repository_endpoint,
 };
@@ -68,8 +68,8 @@ type ConnectResult<T> = std::result::Result<T, ConnectError>;
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 type Emit = Arc<dyn Fn(RemoteRepositoryEvent) -> ConnectResult<()> + Send + Sync>;
 type EmitCloneProgress = Arc<dyn Fn(CloneProgressFrame) -> ConnectResult<()> + Send + Sync>;
-type Streams = workers::Streams<ClientInvalidations, ClientCloneProgress, ClientWorkerOutput>;
-type Delivery = workers::Delivery<RepositoryInvalidation, CloneProgressFrame, WorkerOutputFrame>;
+type Streams = workers::Streams<ClientInvalidations, ClientCloneProgress>;
+type Delivery = workers::Delivery<RepositoryInvalidation, CloneProgressFrame>;
 #[cfg(not(test))]
 type DaemonOwner = OwnedRemoteDaemon;
 #[cfg(test)]
@@ -123,9 +123,6 @@ impl RemoteWindow {
     }
     fn output_ready(&self) -> shared_errors::Result<()> {
         self.outputs.lock().map_err(|_| transport(STATE_UNAVAILABLE))?.ready()
-    }
-    fn deliver_output(&self, event: workers::RemoteWorkerOutputEvent) -> ConnectResult<()> {
-        lock(&self.outputs)?.deliver(event)
     }
     fn close_outputs(&self) {
         recover(&self.outputs).close();
@@ -474,10 +471,11 @@ impl RemoteConnections {
         let progress = client.take_clone_progress();
         let outputs = client.take_worker_output();
         let client = Arc::new(client);
-        let (catalog, streams) = match (catalog, invalidations, progress, outputs) {
+        let (catalog, streams, outputs) = match (catalog, invalidations, progress, outputs) {
             (Ok(catalog), Some(invalidations), Some(progress), Some(outputs)) => (
                 catalog.with_resource_bundle_status(resource_bundle_status),
-                Streams::new(invalidations, progress, outputs),
+                Streams::new(invalidations, progress),
+                outputs,
             ),
             (catalog, _, _, _) => {
                 let primary = match catalog {
@@ -506,8 +504,9 @@ impl RemoteConnections {
         });
         let worker_session = Arc::clone(&session);
         let state = Arc::downgrade(&self.state);
-        let worker = runtime
-            .spawn(async move { supervise(state, worker_session, streams, tunnel, daemon).await });
+        let worker = runtime.spawn(async move {
+            supervise(state, worker_session, streams, outputs, tunnel, daemon).await
+        });
         let mut guard = RemotePublication {
             state: Arc::downgrade(&self.state),
             session: Arc::clone(&session),
@@ -1152,6 +1151,7 @@ async fn supervise(
     state: Weak<Mutex<Connections>>,
     session: Arc<Session>,
     mut streams: Streams,
+    outputs: ClientWorkerOutput,
     tunnel: SshTunnel,
     mut daemon: DaemonOwner,
 ) -> ConnectResult<()> {
@@ -1167,6 +1167,13 @@ async fn supervise(
         Err(error) => (false, Err(error), RemoteDisconnectReason::TransportLost),
     };
     if activated {
+        let mut pump = tokio::spawn({
+            let session = Arc::clone(&session);
+            async move {
+                workers::forward_worker_output(&session.catalog, &session.owner.outputs, outputs)
+                    .await
+            }
+        });
         result = loop {
             tokio::select! {
                 biased;
@@ -1175,11 +1182,16 @@ async fn supervise(
                     reason = RemoteDisconnectReason::TransportLost;
                     break exited.and(Err(ConnectError::LauncherExited));
                 },
+                ended = &mut pump => {
+                    reason = RemoteDisconnectReason::TransportLost;
+                    break ended.map_err(|_| ConnectError::SupervisorStopped).and_then(Err);
+                },
                 delivery = streams.next() => {
                     if let Err(error) = deliver(&session, delivery) { reason = RemoteDisconnectReason::TransportLost; break Err(error); }
                 }
             }
         };
+        pump.abort();
     }
     let cause = match reason {
         RemoteDisconnectReason::Requested => None,
@@ -1245,10 +1257,6 @@ fn deliver(session: &Session, delivery: Delivery) -> ConnectResult<()> {
         Delivery::Progress(frame) => frame
             .map_err(ConnectError::Protocol)
             .and_then(|frame| (session.owner.emit_clone_progress)(frame)),
-        Delivery::Output(frame) => frame
-            .map_err(ConnectError::Protocol)
-            .and_then(|frame| workers::project(&session.catalog, &frame))
-            .and_then(|event| session.owner.deliver_output(event)),
     }
 }
 async fn cleanup(

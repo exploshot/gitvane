@@ -1,0 +1,432 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gitvane_core::remote_consent::DeploymentConsentService;
+use gitvane_core::remote_reopen::{
+    RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture, SessionRemoteReopener,
+};
+use gitvane_core::remote_workers::{
+    OutputOwner, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerOutputUpdate,
+    RemoteWorkerStream, RemoteWorkerSubscription, SendOutput,
+};
+use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
+};
+use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::CommitDrafts;
+use gitvane_gpui::remote::RemoteRuntime;
+use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::views::RepositoryView;
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use shared_errors::{Error, Result};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_consent::ResourceBundleStatus;
+use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseId, RemoteLeaseList};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
+    RequestId, RpcResponse, RpcSuccess,
+};
+use shared_types::remote_workers::{
+    WorkerControlOperation, WorkerControlResult, WorkerProfile, WorkerProfileId,
+    WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
+};
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_reopen::RemoteReopener;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
+
+mod support;
+
+const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
+const ENDPOINT: &str =
+    "remote://20-fixture-session-0000-fixture-incarnation-0001/fixture-grant-0001";
+const SESSION_ID: &str = "fixture-session-0000";
+const INCARNATION_ID: &str = "fixture-incarnation-0001";
+const GRANT_ID: &str = "fixture-grant-0001";
+const PROFILE: &str = "codex";
+const LEASE: &str = "0123456789abcdef0123456789abcdef";
+const OUTPUT_TEXT: &str = "worker output";
+const TYPED_INPUT: &str = "go";
+const END_REASON: &str = "worker host went away";
+const POLL_ATTEMPTS: usize = 400;
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+struct ScriptedSession {
+    owner: Mutex<OutputOwner>,
+    profile_requests: AtomicUsize,
+    lease_requests: AtomicUsize,
+    launches: AtomicUsize,
+    acknowledged: AtomicUsize,
+    released: AtomicUsize,
+}
+
+fn origin() -> RemoteWorkerOrigin {
+    RemoteWorkerOrigin {
+        endpoint: ENDPOINT.to_owned(),
+        session_id: SESSION_ID.to_owned(),
+        incarnation: INCARNATION_ID.to_owned(),
+        grant_id: GRANT_ID.to_owned(),
+    }
+}
+
+fn success(result: RepositoryResult) -> RpcResponse<RepositoryResult> {
+    RpcResponse::Success(RpcSuccess {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from(SESSION_ID.to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from(INCARNATION_ID.to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from(GRANT_ID.to_owned()).unwrap(),
+        result,
+    })
+}
+
+fn profiles() -> RepositoryResult {
+    let profile = WorkerProfile {
+        profile_id: WorkerProfileId::try_from(PROFILE.to_owned()).unwrap(),
+        label: WorkerProfileLabel::try_from(PROFILE.to_owned()).unwrap(),
+    };
+    RepositoryResult::WorkerControl(WorkerControlResult::ProfilesListed {
+        profiles: WorkerProfileList::try_from(vec![profile]).unwrap(),
+    })
+}
+
+fn launched(profile_id: WorkerProfileId, task_id: WorkerTaskId) -> RepositoryResult {
+    RepositoryResult::WorkerControl(WorkerControlResult::Launched {
+        profile_id,
+        task_id,
+        lease_id: RemoteLeaseId::try_from(LEASE.to_owned()).unwrap(),
+    })
+}
+
+fn no_leases() -> RepositoryResult {
+    RepositoryResult::LeaseControl(LeaseControlResult::Listed {
+        leases: RemoteLeaseList::try_from(Vec::new()).unwrap(),
+    })
+}
+
+impl RemoteSession for ScriptedSession {
+    fn endpoints(&self) -> Vec<String> {
+        vec![ENDPOINT.to_owned()]
+    }
+
+    fn request(&self, _endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
+        let result = match operation {
+            RepositoryOperation::WorkerControl(WorkerControlOperation::Launch {
+                profile_id,
+                task_id,
+                ..
+            }) => {
+                self.launches.fetch_add(1, Ordering::SeqCst);
+                Ok(success(launched(profile_id, task_id)))
+            }
+            RepositoryOperation::WorkerControl(_) => {
+                self.profile_requests.fetch_add(1, Ordering::SeqCst);
+                Ok(success(profiles()))
+            }
+            RepositoryOperation::LeaseControl(_) => {
+                self.lease_requests.fetch_add(1, Ordering::SeqCst);
+                Ok(success(no_leases()))
+            }
+            _ => Err(Error::RemoteSessionUnavailable),
+        };
+        Box::pin(async move { result })
+    }
+
+    fn shutdown(&self) -> SessionFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        Ok(origin())
+    }
+
+    fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        ResourceBundleStatus::Available
+    }
+
+    fn subscribe_worker_output(&self, send: SendOutput) -> Result<RemoteWorkerSubscription> {
+        self.owner.lock().unwrap().subscribe_channel(send)
+    }
+
+    fn acknowledge_worker_output(&self, subscription: u64, delivered: u64) -> Result<()> {
+        self.owner.lock().unwrap().acknowledge(subscription, delivered)?;
+        self.acknowledged.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn release_worker_output(&self, subscription: u64) -> Result<()> {
+        self.owner.lock().unwrap().unsubscribe(subscription);
+        self.released.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn worker_output_ended(&self) -> Result<Option<String>> {
+        Ok(self.owner.lock().unwrap().ended().map(str::to_owned))
+    }
+}
+
+struct ScriptedConnector(Arc<ScriptedSession>);
+
+impl RemoteSessionConnector for ScriptedConnector {
+    fn connect(&self, _intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
+        let session = Arc::clone(&self.0) as Arc<dyn RemoteSession>;
+        Box::pin(async move { Ok(session) })
+    }
+}
+
+struct Fixture {
+    _tokio: Runtime,
+    _root: tempfile::TempDir,
+    session: Arc<ScriptedSession>,
+    runtime: RepositoryRuntime,
+}
+
+fn fixture() -> Fixture {
+    let tokio = Runtime::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let session = Arc::new(ScriptedSession {
+        owner: Mutex::new(OutputOwner::default()),
+        profile_requests: AtomicUsize::new(0),
+        lease_requests: AtomicUsize::new(0),
+        launches: AtomicUsize::new(0),
+        acknowledged: AtomicUsize::new(0),
+        released: AtomicUsize::new(0),
+    });
+    let reopener =
+        Arc::new(SessionRemoteReopener::new(Arc::new(ScriptedConnector(Arc::clone(&session)))));
+    let connected = tokio.block_on(reopener.connect(RECENT.to_owned())).unwrap();
+    assert_eq!(connected, ENDPOINT);
+    let consent = Arc::new(DeploymentConsentService::new(
+        Arc::clone(&database),
+        Vec::new(),
+        None,
+        store::DurableGrantee::Gui,
+    ));
+    let remote =
+        Arc::new(RemoteRuntime::with_reopener(tokio.handle().clone(), consent, reopener, None));
+    let dashboard = Arc::new(
+        DashboardSession::open(
+            database,
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+        )
+        .unwrap(),
+    );
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote);
+    Fixture { _tokio: tokio, _root: root, session, runtime }
+}
+
+struct Mounted {
+    view: Entity<RepositoryView>,
+    messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+}
+
+fn mount(cx: &mut TestAppContext, runtime: RepositoryRuntime) -> Mounted {
+    cx.executor().allow_parking();
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
+    let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
+    let view = cx.new(|cx| {
+        RepositoryView::new(runtime, ENDPOINT.into(), shared_messages, shared_jobs, drafts, cx)
+    });
+    Mounted { view, messages, jobs }
+}
+
+fn wait_until(
+    cx: &mut TestAppContext,
+    description: &str,
+    ready: impl Fn(&mut TestAppContext) -> bool,
+) {
+    for _ in 0..POLL_ATTEMPTS {
+        cx.run_until_parked();
+        if ready(cx) {
+            return;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    panic!("timed out waiting for {description}");
+}
+
+fn output_event() -> RemoteWorkerOutputEvent {
+    RemoteWorkerOutputEvent {
+        origin: origin(),
+        lease_id: LEASE.to_owned(),
+        sequence: 0,
+        update: RemoteWorkerOutputUpdate::Chunk {
+            stream: RemoteWorkerStream::Stdout,
+            text: OUTPUT_TEXT.to_owned(),
+        },
+    }
+}
+
+fn profile_job_finished(mounted: &Mounted, cx: &TestAppContext) -> bool {
+    mounted.jobs.read_with(cx, |jobs, _| {
+        jobs.finished().iter().any(|job| {
+            job.label.as_ref() == copy::JOB_LOADING_WORKER_PROFILES
+                && job.outcome == JobOutcome::Finished
+        })
+    })
+}
+
+#[test]
+fn profiles_and_leases_load_through_the_live_session() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mounted = mount(&mut cx, fixture.runtime.clone());
+    wait_until(&mut cx, "profiles job finished", |cx| profile_job_finished(&mounted, cx));
+    wait_until(&mut cx, "lease check", |_| {
+        fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
+    let summaries: Vec<String> = mounted.messages.read_with(&cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+    });
+    for refused in
+        [copy::WORKER_CONNECT_FAILED, copy::WORKER_PROFILES_FAILED, copy::WORKER_LEASES_FAILED]
+    {
+        assert!(!summaries.iter().any(|summary| summary == refused));
+    }
+    drop(mounted.view);
+}
+
+#[test]
+fn delivered_output_is_acknowledged() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mounted = mount(&mut cx, fixture.runtime.clone());
+    wait_until(&mut cx, "profiles job finished", |cx| profile_job_finished(&mounted, cx));
+    fixture.session.owner.lock().unwrap().deliver(output_event()).unwrap();
+    wait_until(&mut cx, "acknowledgement", |_| {
+        fixture.session.acknowledged.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.acknowledged.load(Ordering::SeqCst), 1);
+    let acknowledge_failures = mounted.messages.read_with(&cx, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .filter(|entry| entry.summary.as_ref() == copy::WORKER_ACKNOWLEDGE_FAILED)
+            .count()
+    });
+    assert_eq!(acknowledge_failures, 0);
+    drop(mounted.view);
+}
+
+#[test]
+fn ended_output_reports_the_reason_to_the_message_centre() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mounted = mount(&mut cx, fixture.runtime.clone());
+    wait_until(&mut cx, "profiles job finished", |cx| profile_job_finished(&mounted, cx));
+    fixture.session.owner.lock().unwrap().end(END_REASON.to_owned());
+    wait_until(&mut cx, "interruption message", |cx| {
+        mounted.messages.read_with(cx, |messages, _| {
+            messages.entries().iter().any(|entry| {
+                entry.summary.as_ref() == copy::WORKER_INTERRUPTED
+                    && entry.detail.as_deref() == Some(END_REASON)
+            })
+        })
+    });
+    drop(mounted.view);
+}
+
+#[test]
+fn dropping_the_view_releases_the_subscription() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mounted = mount(&mut cx, fixture.runtime.clone());
+    wait_until(&mut cx, "profiles job finished", |cx| profile_job_finished(&mounted, cx));
+    assert_eq!(fixture.session.released.load(Ordering::SeqCst), 0);
+    drop(mounted.view);
+    cx.update(|_| ());
+    assert_eq!(fixture.session.released.load(Ordering::SeqCst), 1);
+    let (send, _events) = tokio::sync::mpsc::unbounded_channel();
+    let resubscribed = fixture
+        .session
+        .subscribe_worker_output(Arc::new(move |event| {
+            send.send(event).map_err(|_| shared_errors::RemoteConnectError::SupervisorStopped)
+        }))
+        .unwrap();
+    assert!(resubscribed.id > 0);
+}
+
+fn mount_in_window(
+    cx: &mut TestAppContext,
+    runtime: RepositoryRuntime,
+) -> (Mounted, &mut VisualTestContext) {
+    cx.executor().allow_parking();
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
+    let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
+    let (view, window) = cx.add_window_view(|_, cx| {
+        RepositoryView::new(runtime, ENDPOINT.into(), shared_messages, shared_jobs, drafts, cx)
+    });
+    (Mounted { view, messages, jobs }, window)
+}
+
+fn wait_redrawn(
+    cx: &mut VisualTestContext,
+    description: &str,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    for _ in 0..POLL_ATTEMPTS {
+        support::redraw(cx);
+        if ready(cx) {
+            return;
+        }
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    panic!("timed out waiting for {description}");
+}
+
+fn summaries(mounted: &Mounted, cx: &VisualTestContext) -> Vec<String> {
+    mounted.messages.read_with(cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+    })
+}
+
+#[test]
+fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "workers panel", |cx| {
+        support::bounds(cx, WORKER_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
+    let shown = summaries(&mounted, window);
+    assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
+    drop(mounted.view);
+}
+
+#[test]
+fn launching_through_the_mounted_panel_reaches_the_session() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "launch control", |cx| {
+        support::bounds(cx, WORKER_LAUNCH_SELECTOR.to_owned()).is_some()
+            && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
+    support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    window.simulate_input(TYPED_INPUT);
+    wait_redrawn(window, "launch through the panel", |cx| {
+        support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        fixture.session.launches.load(Ordering::SeqCst) > 0
+    });
+    assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
+    let shown = summaries(&mounted, window);
+    assert!(!shown.iter().any(|summary| summary == copy::WORKER_LAUNCH_FAILED));
+    drop(mounted.view);
+}

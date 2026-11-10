@@ -641,44 +641,41 @@ fn budget(ready: usize) -> (Budget, Arc<AtomicUsize>) {
     let ready = Arc::new(AtomicUsize::new(ready));
     (Budget { ready: Arc::clone(&ready) }, ready)
 }
-fn served(delivery: Delivery<(), (), ()>) -> usize {
+fn served(delivery: Delivery<(), ()>) -> usize {
     match delivery {
         Delivery::Invalidation(item) => item.map(|()| 0).unwrap(),
         Delivery::Progress(item) => item.map(|()| 1).unwrap(),
-        Delivery::Output(item) => item.map(|()| 2).unwrap(),
     }
 }
 
 #[tokio::test]
 async fn worker_streams_rotate_so_every_ready_stream_is_served_within_one_round() {
-    let (invalidations, invalidations_left) = budget(ROUNDS);
+    let (invalidations, invalidations_left) = budget(FLOOD);
     let (progress, progress_left) = budget(ROUNDS);
-    let (outputs, outputs_left) = budget(FLOOD);
-    let mut streams = workers::Streams::new(invalidations, progress, outputs);
+    let mut streams = workers::Streams::new(invalidations, progress);
 
     let mut order = Vec::new();
-    for _ in 0..ROUNDS * 3 {
+    for _ in 0..ROUNDS * 2 {
         order.push(served(streams.next().await));
     }
-    assert_eq!(order.len(), ROUNDS * 3, "expected vs actual deliveries");
-    let rounds: Vec<&[usize]> = order.chunks(3).collect();
+    assert_eq!(order.len(), ROUNDS * 2, "expected vs actual deliveries");
+    let rounds: Vec<&[usize]> = order.chunks(2).collect();
     assert_eq!(rounds.len(), ROUNDS);
-    assert!(rounds.iter().all(|round| *round == [0, 1, 2]), "{order:?}");
-    assert_eq!(invalidations_left.load(Ordering::SeqCst), 0);
+    assert!(rounds.iter().all(|round| *round == [0, 1]), "{order:?}");
     assert_eq!(progress_left.load(Ordering::SeqCst), 0);
 
-    let flooded = outputs_left.load(Ordering::SeqCst);
-    assert!(flooded > 1, "the output flood must outlast the other streams");
+    let flooded = invalidations_left.load(Ordering::SeqCst);
+    assert!(flooded > 1, "the invalidation flood must outlast the progress stream");
     let mut drained = Vec::new();
     for _ in 0..flooded - 1 {
         drained.push(served(streams.next().await));
     }
     assert_eq!(drained.len(), flooded - 1);
-    assert!(drained.iter().all(|stream| *stream == 2), "{drained:?}");
-    invalidations_left.store(1, Ordering::SeqCst);
-    assert_eq!(served(streams.next().await), 0, "a newly ready stream waits at most one turn");
-    assert_eq!(served(streams.next().await), 2);
-    assert_eq!(outputs_left.load(Ordering::SeqCst), 0);
+    assert!(drained.iter().all(|stream| *stream == 0), "{drained:?}");
+    progress_left.store(1, Ordering::SeqCst);
+    assert_eq!(served(streams.next().await), 1, "a newly ready stream waits at most one turn");
+    assert_eq!(served(streams.next().await), 0);
+    assert_eq!(invalidations_left.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

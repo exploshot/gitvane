@@ -10,10 +10,18 @@ use gitvane_core::remote_connections::{
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
-use gitvane_core::remote_reopen::{SessionRemoteReopener, consent_target_for_recent};
-use shared_errors::{Error, Result};
-use shared_types::remote_consent::RemoteDeploymentConsentRequest;
+use gitvane_core::remote_reopen::{
+    RemoteSession, SessionRemoteReopener, consent_target_for_recent, launch_session_worker,
+    list_session_worker_profiles, session_worktree_blocked,
+};
+use gitvane_core::remote_workers::{
+    RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile,
+    RemoteWorkerSubscription, SendOutput,
+};
+use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_consent::{RemoteDeploymentConsentRequest, ResourceBundleStatus};
 use tokio::runtime::Handle;
+use tokio::sync::mpsc;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_source::RemoteSessionsProvider;
 
@@ -34,6 +42,11 @@ fn preview_failure(failure: ConsentPreviewFailure) -> Error {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrepareTicket(u64);
+
+pub struct WorkerOutput {
+    pub subscription: RemoteWorkerSubscription,
+    pub events: mpsc::UnboundedReceiver<RemoteWorkerOutputEvent>,
+}
 
 pub struct RemoteRuntime {
     handle: Handle,
@@ -59,14 +72,23 @@ impl RemoteRuntime {
             grantee: store::DurableGrantee::Gui,
         })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
-        Ok(Self {
+        Ok(Self::with_reopener(handle, transport.consent, reopener, resource_dir_failure))
+    }
+
+    pub fn with_reopener(
+        handle: Handle,
+        consent: Arc<DeploymentConsentService>,
+        reopener: Arc<SessionRemoteReopener>,
+        resource_dir_failure: Option<String>,
+    ) -> Self {
+        Self {
             handle,
             next_ticket: AtomicU64::new(0),
             latest_tickets: Arc::new(Mutex::new(HashMap::new())),
-            consent: transport.consent,
+            consent,
             reopener,
             resource_dir_failure,
-        })
+        }
     }
 
     pub fn resource_dir_failure(&self) -> Option<&str> {
@@ -80,6 +102,74 @@ impl RemoteRuntime {
     pub fn sessions_provider(&self) -> RemoteSessionsProvider {
         let reopener = Arc::clone(&self.reopener);
         Arc::new(move || reopener.sessions())
+    }
+
+    fn session(&self, endpoint: &str) -> Result<Arc<dyn RemoteSession>> {
+        self.reopener.session(endpoint)?.ok_or(Error::RemoteSessionUnavailable)
+    }
+
+    pub fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        self.session(endpoint)?.worker_origin(endpoint)
+    }
+
+    pub fn resource_bundle_status(&self, endpoint: &str) -> Result<ResourceBundleStatus> {
+        Ok(self.session(endpoint)?.resource_bundle_status())
+    }
+
+    pub fn subscribe_worker_output(&self, endpoint: &str) -> Result<WorkerOutput> {
+        let (sender, events) = mpsc::unbounded_channel();
+        let send: SendOutput = Arc::new(move |event| {
+            sender.send(event).map_err(|_| RemoteConnectError::SupervisorStopped)
+        });
+        let subscription = self.session(endpoint)?.subscribe_worker_output(send)?;
+        Ok(WorkerOutput { subscription, events })
+    }
+
+    pub fn acknowledge_worker_output(
+        &self,
+        endpoint: &str,
+        subscription: u64,
+        delivered: u64,
+    ) -> Result<()> {
+        self.session(endpoint)?.acknowledge_worker_output(subscription, delivered)
+    }
+
+    pub fn release_worker_output(&self, endpoint: &str, subscription: u64) -> Result<()> {
+        self.session(endpoint)?.release_worker_output(subscription)
+    }
+
+    pub fn worker_output_ended(&self, endpoint: &str) -> Result<Option<String>> {
+        self.session(endpoint)?.worker_output_ended()
+    }
+
+    pub fn worker_profiles(&self, endpoint: &str) -> RuntimeFuture<Vec<RemoteWorkerProfile>> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(&self.handle, async move {
+            list_session_worker_profiles(session?.as_ref(), &endpoint).await
+        })
+    }
+
+    pub fn launch_worker(
+        &self,
+        endpoint: &str,
+        profile_id: String,
+        input: String,
+    ) -> RuntimeFuture<RemoteWorkerLaunch> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(&self.handle, async move {
+            launch_session_worker(session?.as_ref(), &endpoint, profile_id, input).await
+        })
+    }
+
+    pub fn worker_blocked(&self, endpoint: &str) -> RuntimeFuture<bool> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(
+            &self.handle,
+            async move { session_worktree_blocked(session?.as_ref(), &endpoint).await },
+        )
     }
 
     pub fn prepare(

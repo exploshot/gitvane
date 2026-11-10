@@ -30,6 +30,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData, TagState,
 };
+use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -171,6 +172,7 @@ impl DashboardRuntime {
 pub struct RepositoryRuntime {
     handle: Handle,
     session: Arc<DashboardSession>,
+    remote: Option<Arc<RemoteRuntime>>,
 }
 
 pub enum WatchMessage {
@@ -221,7 +223,16 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session }
+        Self { handle, session, remote: None }
+    }
+
+    pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
+        self.remote = Some(remote);
+        self
+    }
+
+    pub fn remote(&self) -> Option<&Arc<RemoteRuntime>> {
+        self.remote.as_ref()
     }
 
     pub fn common_directory(&self, path: &Path) -> Result<PathBuf> {

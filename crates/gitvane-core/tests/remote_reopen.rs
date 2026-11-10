@@ -14,13 +14,16 @@ use gitvane_core::remote_reopen::{
     MAX_REMOTE_SESSIONS, RemoteSession, RemoteSessionConnector, RequestFuture, SessionFuture,
     SessionRemoteReopener, consent_target_for_recent,
 };
+use gitvane_core::remote_workers::{RemoteWorkerOrigin, RemoteWorkerSubscription, SendOutput};
 use providers_remote::{
     DaemonDeploymentConsent, VerifiedDaemonArtifact, verify_daemon_artifact_bundle,
 };
 use shared_errors::{Error, ErrorClass, RemoteConnectError, RemoteConnectPhase};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_connect::RemoteConnectIntent;
-use shared_types::remote_consent::{RemoteDeploymentConsentRequest, RemoteDeploymentTarget};
+use shared_types::remote_consent::{
+    RemoteDeploymentConsentRequest, RemoteDeploymentTarget, ResourceBundleStatus,
+};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId,
     RemoteSessionId, RequestId, RpcErrorResponse, RpcFailure, RpcFailureCode, RpcResponse,
@@ -135,6 +138,33 @@ impl RemoteSession for FakeSession {
         Box::pin(async move {
             if failing { Err(RemoteConnectError::SupervisorStopped) } else { Ok(()) }
         })
+    }
+
+    fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin, Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn resource_bundle_status(&self) -> ResourceBundleStatus {
+        ResourceBundleStatus::Unknown
+    }
+
+    fn subscribe_worker_output(
+        &self,
+        _send: SendOutput,
+    ) -> Result<RemoteWorkerSubscription, Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn acknowledge_worker_output(&self, _subscription: u64, _delivered: u64) -> Result<(), Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn release_worker_output(&self, _subscription: u64) -> Result<(), Error> {
+        Err(Error::RemoteSessionUnavailable)
+    }
+
+    fn worker_output_ended(&self) -> Result<Option<String>, Error> {
+        Err(Error::RemoteSessionUnavailable)
     }
 }
 

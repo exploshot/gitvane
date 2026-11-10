@@ -461,6 +461,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
         ["commitOid"]
     );
+    check!(
+        CherryPickOutcome,
+        CherryPickOutcome {
+            commit: CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
+            conflict: Some("a.txt".into())
+        },
+        ["commit", "conflict"]
+    );
     let cleanup_recovery = MergeCleanupRecoveryOutcome {
         path: "/tmp/attention".into(),
         status: StagedPathStatus::RequiresAttention,

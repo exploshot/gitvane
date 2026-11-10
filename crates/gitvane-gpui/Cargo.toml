@@ -76,6 +76,10 @@ path = "tests/window_placement.rs"
 name = "working_tree"
 path = "tests/working_tree.rs"
 
+[[test]]
+name = "repository_commands"
+path = "tests/repository_commands.rs"
+
 [dependencies]
 chrono = { workspace = true }
 gitvane-core = { workspace = true }

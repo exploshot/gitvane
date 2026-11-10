@@ -3,23 +3,26 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
+use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest,
-    ImageBlobRead, RepositoryStatus,
+    ImageBlobRead, RepositoryCommandOptions, RepositoryStatus,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::commit_diff::commit_diff_target;
+use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{PageRequest, RepositoryData};
 
@@ -235,6 +238,31 @@ impl RepositoryRuntime {
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn command_options(&self, path: PathBuf) -> RuntimeFuture<RepositoryCommandOptions> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.command_options(path).await })
+    }
+
+    pub fn set_command_options(
+        &self,
+        path: PathBuf,
+        options: RepositoryCommandOptions,
+    ) -> RuntimeFuture<RepositoryCommandOptions> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.set_command_options(path, options).await })
+    }
+
+    pub fn transport(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+    ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials)).await)
         })
     }
 

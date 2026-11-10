@@ -30,11 +30,11 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
-    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget, FileLocation,
-    GraphModel, HunkAction as HunkKind, LoadGate, PageEffect, RepositoryData, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, sidebar_sections, unavailable_line,
-    unavailable_reason,
+    CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
+    ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
+    FileLocation, GraphModel, HunkAction as HunkKind, LoadGate, PageEffect, RepositoryData,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, sidebar_sections,
+    unavailable_line, unavailable_reason,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -47,6 +47,8 @@ use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMes
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
+
+mod commands;
 
 enum RepositoryState {
     Loading,
@@ -92,6 +94,7 @@ pub struct RepositoryView {
     identity: Option<CommitIdentity>,
     sidebar_width: f32,
     drag: Option<(f32, f32)>,
+    commands: CommandsModel,
     stop: WatchStop,
 }
 
@@ -156,6 +159,7 @@ impl RepositoryView {
             identity: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             drag: None,
+            commands: CommandsModel::default(),
             stop,
         };
         view.reload(cx);
@@ -189,6 +193,7 @@ impl RepositoryView {
             Ok(data) => {
                 self.load_working(cx);
                 self.load_identity(cx);
+                self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
                 self.clear_selection();
                 self.graph.begin_reload();
@@ -197,6 +202,7 @@ impl RepositoryView {
             }
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) => {
+                    self.commands.close();
                     self.working.mark_unavailable(reason);
                     RepositoryState::Unavailable(reason)
                 }
@@ -889,6 +895,7 @@ impl RepositoryView {
                     .text_color(rgb(theme::TEAL))
                     .child(SharedString::from(name))
             }))
+            .child(self.command_toolbar(cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1113,6 +1120,7 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(cx))
+            .children(self.command_panel(cx))
             .child(body)
     }
 }

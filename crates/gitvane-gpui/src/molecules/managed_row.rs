@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
+use gpui::Div;
 use gpui::prelude::*;
-use gpui::{Div, div, rgb};
 
 use crate::atoms::{ActionHandler, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{managed_action_id, managed_row_selector};
 use crate::model::{ManagedCommand, ManagedDetail, ManagedRow};
-use crate::theme;
+use crate::molecules::settings_row_frame;
 
 pub fn managed_row(row: &ManagedRow, on_command: &ActionHandler<ManagedCommand>) -> Div {
     let selector = managed_row_selector(&row.id);
@@ -25,23 +25,12 @@ pub fn managed_row(row: &ManagedRow, on_command: &ActionHandler<ManagedCommand>)
             move |_, _, cx| handler(command.clone(), cx),
         )
     });
-    div()
-        .debug_selector(move || selector.clone())
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .py_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(section_title(row.title.clone()))
-                .child(muted_text(detail)),
-        )
-        .child(div().flex().items_center().gap_3().children(actions))
+    settings_row_frame(
+        selector,
+        [
+            section_title(row.title.clone()).into_any_element(),
+            muted_text(detail).into_any_element(),
+        ],
+        actions.map(IntoElement::into_any_element),
+    )
 }

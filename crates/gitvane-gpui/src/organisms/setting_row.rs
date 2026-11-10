@@ -1,24 +1,25 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Window, div, px};
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
 
 use crate::atoms::{
-    BadgeTone, badge, muted_text, section_title, stepper, tab_pill, text_action, text_input, toggle,
+    BadgeTone, action_click, badge, muted_text, section_title, stepper, tab_pill, text_action,
+    text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::molecules::derivation_editor::derivation_editor;
-use crate::molecules::ecosystem_editor::ecosystem_editor;
-use crate::molecules::shortcut_editor::{ShortcutHandler, shortcut_editor};
+use crate::molecules::{
+    EditHandler, ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame,
+    shortcut_editor,
+};
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
-pub type EditHandler = Rc<dyn Fn(SettingEdit, &mut App)>;
 pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
 #[derive(Clone)]
@@ -35,21 +36,12 @@ pub struct SettingRowState<'a> {
     pub shortcuts: &'a ShortcutRegistry,
 }
 
-fn edit_click(
-    handler: &EditHandler,
-    key: &'static str,
-    change: SettingChange,
-) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    let handler = Rc::clone(handler);
-    move |_, _, cx| handler(SettingEdit { key, change: change.clone() }, cx)
-}
-
 fn set_click(
     handler: &EditHandler,
     key: &'static str,
     value: SettingValue,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
-    edit_click(handler, key, SettingChange::Set(value))
+    action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
 fn choice_control(
@@ -178,42 +170,24 @@ pub fn setting_row(
                 setting_reset_id(key),
                 copy::SETTINGS_RESET,
                 true,
-                edit_click(&handlers.edit, key, SettingChange::Reset),
+                action_click(&handlers.edit, SettingEdit { key, change: SettingChange::Reset }),
             )
         });
-    let selector = setting_row_selector(key);
-    div()
-        .debug_selector(move || selector.clone())
+    let title = div()
         .flex()
         .items_center()
-        .justify_between()
-        .gap_4()
-        .py_3()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(section_title(row.descriptor.label))
-                        .children(origin_badge(row, scope)),
-                )
-                .child(muted_text(row.descriptor.description))
-                .child(muted_text(key)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(control(row, state, handlers))
-                .children(reset),
-        )
+        .gap_2()
+        .child(section_title(row.descriptor.label))
+        .children(origin_badge(row, scope));
+    settings_row_frame(
+        setting_row_selector(key),
+        [
+            title.into_any_element(),
+            muted_text(row.descriptor.description).into_any_element(),
+            muted_text(key).into_any_element(),
+        ],
+        [control(row, state, handlers).into_any_element()]
+            .into_iter()
+            .chain(reset.map(IntoElement::into_any_element)),
+    )
 }

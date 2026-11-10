@@ -9,7 +9,7 @@ use gitvane_gpui::element_ids::{SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selec
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
-use gitvane_gpui::molecules::{SettingRowHandlers, SettingRowState, setting_row};
+use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::SettingsView;
 use gpui::prelude::*;
@@ -167,7 +167,7 @@ impl Render for RowHost {
         let handlers = SettingRowHandlers {
             edit: Rc::new(|_, _| {}),
             begin: Rc::new(|_, _| {}),
-            shortcut: Rc::new(|_, _, _| {}),
+            shortcut: Rc::new(|_, _| {}),
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);
         gpui::div().flex().flex_col().children(self.rows.iter().map(|row| {

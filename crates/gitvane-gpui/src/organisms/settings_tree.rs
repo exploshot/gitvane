@@ -5,7 +5,8 @@ use shared_types::settings_schema::SettingCategory;
 use crate::atoms::{ActionHandler, action_click, muted_text, pressable, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SETTINGS_EMPTY_SELECTOR, SETTINGS_TREE_SELECTOR, managed_page_id, settings_category_id,
+    SETTINGS_EMPTY_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_TREE_SELECTOR, managed_page_id,
+    settings_category_id,
 };
 use crate::model::{CategoryEntry, ManagedPage};
 use crate::molecules::empty_state;
@@ -62,7 +63,7 @@ pub fn settings_tree(
         .h_full()
         .border_r_1()
         .border_color(rgb(theme::palette().border))
-        .child(search)
+        .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
         .children(rows)
         .child(section_title(copy::MANAGED_SECTION))
         .children(managed_rows)

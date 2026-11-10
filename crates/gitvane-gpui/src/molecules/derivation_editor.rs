@@ -1,14 +1,12 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{ClickEvent, Div, Window, div};
+use gpui::{AnyElement, Div, div};
 use shared_types::ReviewDerivationRule;
 use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit};
 
-use crate::atoms::{muted_text, section_title, text_action};
+use crate::atoms::{action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
-use crate::molecules::EditHandler;
+use crate::molecules::{EditHandler, label_actions_row};
 
 const CONTROL_ID_SEPARATOR: &str = "-";
 const RULE_TEXT_SEPARATOR: &str = " ";
@@ -25,17 +23,11 @@ fn rule_action(
     enabled: bool,
     list: ListEdit<ReviewDerivationRule>,
     edit: &EditHandler,
-) -> impl IntoElement {
-    let edit = Rc::clone(edit);
+) -> AnyElement {
     let control = [label, &index.to_string()].join(CONTROL_ID_SEPARATOR);
-    text_action(
-        setting_control_id(key, &control),
-        label,
-        enabled,
-        move |_: &ClickEvent, _: &mut Window, cx| {
-            edit(SettingEdit { key, change: SettingChange::Derivations(list.clone()) }, cx)
-        },
-    )
+    let change = SettingEdit { key, change: SettingChange::Derivations(list) };
+    text_action(setting_control_id(key, &control), label, enabled, action_click(edit, change))
+        .into_any_element()
 }
 
 fn rule_row(
@@ -45,42 +37,35 @@ fn rule_row(
     edit: &EditHandler,
 ) -> Div {
     let last = rules.len() - 1;
-    div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(section_title(rule_text(&rules[index])))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(rule_action(
-                    key,
-                    index,
-                    copy::SETTINGS_RULE_UP,
-                    index > 0,
-                    ListEdit::Swap(index, index.saturating_sub(1)),
-                    edit,
-                ))
-                .child(rule_action(
-                    key,
-                    index,
-                    copy::SETTINGS_RULE_DOWN,
-                    index < last,
-                    ListEdit::Swap(index, (index + 1).min(last)),
-                    edit,
-                ))
-                .child(rule_action(
-                    key,
-                    index,
-                    copy::SETTINGS_RULE_REMOVE,
-                    true,
-                    ListEdit::Remove(index),
-                    edit,
-                )),
-        )
+    label_actions_row(
+        rule_text(&rules[index]),
+        [
+            rule_action(
+                key,
+                index,
+                copy::SETTINGS_RULE_UP,
+                index > 0,
+                ListEdit::Swap(index, index.saturating_sub(1)),
+                edit,
+            ),
+            rule_action(
+                key,
+                index,
+                copy::SETTINGS_RULE_DOWN,
+                index < last,
+                ListEdit::Swap(index, (index + 1).min(last)),
+                edit,
+            ),
+            rule_action(
+                key,
+                index,
+                copy::SETTINGS_RULE_REMOVE,
+                true,
+                ListEdit::Remove(index),
+                edit,
+            ),
+        ],
+    )
 }
 
 pub fn derivation_editor(

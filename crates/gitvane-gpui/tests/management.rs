@@ -7,9 +7,10 @@ use gitvane_gpui::model::{
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
-    BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneReport,
-    RepositoryUnavailableReason, StashEntry, SubmoduleEntry, SubmoduleIndexPin, SubmoduleListing,
-    SubmoduleMetadata, SubmodulePin, SubmodulePresence, Worktree, WorktreeUnavailableReason,
+    BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
+    BranchHygieneReport, BranchHygieneVerdict, RepositoryUnavailableReason, StashEntry,
+    SubmoduleEntry, SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
+    SubmodulePresence, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -18,6 +19,7 @@ const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const EXPECTED_WORKTREES: usize = 3;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
+const EXPECTED_REMOVABLE: usize = 1;
 
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
     Worktree {
@@ -83,9 +85,9 @@ fn removal_needs_confirmation() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
-    assert!(model.confirmation_subject(&[]).is_none());
+    assert!(model.confirmation(&[]).is_none());
     model.request_removal(0);
-    assert!(model.confirmation_subject(&[]).is_some());
+    assert!(model.confirmation(&[]).is_some());
     model.cancel();
     assert!(model.confirm(&[]).is_none());
     model.request_removal(0);
@@ -136,7 +138,7 @@ fn stash_actions_dispatch_save_apply_drop() {
     ));
     assert!(ManagementModel::apply_stash(&stashes, 5).is_none());
     model.request_drop(1);
-    assert!(model.confirmation_subject(&stashes).is_some());
+    assert!(model.confirmation(&stashes).is_some());
     assert!(matches!(
         model.confirm(&stashes).map(|plan| plan.operation),
         Some(MutationOperation::DropStash { .. })
@@ -160,7 +162,8 @@ fn submodule_rows_expose_inspection() {
         issues: Vec::new(),
     });
     let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), model.submodule_path(0).iter().count());
+    assert_eq!(listed.len(), 1);
+    assert_eq!(model.submodule_path(0).as_deref(), Some("vendor/lib"));
     assert_eq!(listed[0].label, "vendor/lib");
     assert!(matches!(listed[0].actions[0].0, ManagementAction::InspectSubmodule(0)));
     assert!(listed[0].detail.contains(copy::SUBMODULE_MISSING));
@@ -218,4 +221,74 @@ fn vanished_repository_is_a_typed_unavailable_state() {
     for (error, reason) in errors.iter().zip(expected) {
         assert_eq!(mutation_unavailable_reason(error), Some(reason));
     }
+}
+
+fn hygiene_entry(name: &str, is_head: bool) -> BranchHygieneEntry {
+    BranchHygieneEntry {
+        branch_name: name.to_owned(),
+        tip_oid: Some(OID.to_owned()),
+        is_head,
+        upstream_ref: None,
+        last_activity_unix_seconds: None,
+        verdict: BranchHygieneVerdict::Fresh,
+        worktree: None,
+        worktrees: Vec::new(),
+        worktree_path: None,
+        worktree_paths: Vec::new(),
+        worktree_dirty: None,
+        commits_since_fork: None,
+    }
+}
+
+#[test]
+fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::BranchHealth);
+    let row = |name: &str, protected| BranchHealthRow {
+        branch_name: name.to_owned(),
+        tip_oid: None,
+        age_days: None,
+        ahead: None,
+        behind: None,
+        stale: false,
+        merged: false,
+        debt: None,
+        reason: BranchHealthReason::Current,
+        protected,
+    };
+    model.set_hygiene(BranchHygieneReport {
+        base_ref: "refs/heads/main".to_owned(),
+        base_ref_name: "main".to_owned(),
+        base_tip_oid: OID.to_owned(),
+        entries: vec![hygiene_entry("topic", false), hygiene_entry("main", true)],
+        health: Some(BranchHealthReport {
+            stale_after_days: 30,
+            rows: vec![row("topic", false), row("main", true)],
+        }),
+    });
+    let listed = rows(model.body(&[]));
+    let removable: Vec<_> = listed.iter().filter(|row| !row.actions.is_empty()).collect();
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
+    assert_eq!(removable.len(), EXPECTED_REMOVABLE);
+    assert!(matches!(removable[0].actions[0].0, ManagementAction::RemoveBranch(0)));
+    model.request_branch_removal(0);
+    let confirmation = model.confirmation(&[]);
+    assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));
+    assert!(matches!(
+        model.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveBranchAndWorktree { .. })
+    ));
+}
+
+#[test]
+fn confirmation_wording_matches_the_action() {
+    let stashes = vec![stash(0)];
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Stashes);
+    model.request_drop(0);
+    assert_eq!(model.confirmation(&stashes).map(|text| text.confirm), Some(copy::STASH_DROP));
+    model.open(ManagementTab::Worktrees);
+    model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    model.request_removal(0);
+    assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_WORKTREE_TITLE));
 }

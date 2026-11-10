@@ -98,3 +98,23 @@ pub fn ahead_behind(ahead: usize, behind: usize) -> String {
 pub fn age_days(days: u64) -> String {
     format!("{days}d")
 }
+
+pub const HEALTH_REMOVE: &str = "Remove branch";
+pub const JOB_REMOVING_BRANCH: &str = "Removing branch";
+pub const BRANCH_REMOVE_FAILED: &str = "Could not remove the branch";
+pub const REMOVE_WORKTREE_TITLE: &str = "Remove this worktree?";
+pub const REMOVE_WORKTREE_WARNING: &str =
+    "The worktree directory is deleted. Uncommitted changes in it are lost.";
+pub const DROP_STASH_TITLE: &str = "Drop this stash?";
+pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
+pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";
+pub const REMOVE_BRANCH_WARNING: &str =
+    "The branch and its worktree are removed. A backup ref is kept for undo.";
+
+pub fn remove_branch_subject(name: &str) -> String {
+    format!("{HEALTH_REMOVE} {name}")
+}
+
+pub fn dirty_counts(modified: usize, staged: usize, untracked: usize) -> String {
+    format!("{modified}M {staged}S {untracked}U")
+}

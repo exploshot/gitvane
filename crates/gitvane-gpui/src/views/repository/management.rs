@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
@@ -34,6 +35,7 @@ impl RepositoryView {
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
             ManagementAction::DropStash(index) => self.management.request_drop(index),
+            ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
             ManagementAction::ApplyStash(index) => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => {
@@ -218,7 +220,7 @@ impl RepositoryView {
             tab,
             &self.management.body(&data.stashes),
             input,
-            self.management.confirmation_subject(&data.stashes),
+            self.management.confirmation(&data.stashes),
             &handler,
         ))
     }

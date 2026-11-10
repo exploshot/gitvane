@@ -47,9 +47,9 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use management::{
-    DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementRefusal, ManagementRow, ManagementTab, remove_worktree_plan,
-    stash_label,
+    DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
+    ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use operations::{

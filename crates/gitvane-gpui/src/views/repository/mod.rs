@@ -926,7 +926,10 @@ impl RepositoryView {
             let confirm = entity.clone();
             let cancel = entity.clone();
             discard_confirmation(
+                copy::DISCARD_TITLE,
                 &target.subject,
+                copy::DISCARD_WARNING,
+                copy::ACTION_DISCARD,
                 Box::new(move |_, _, cx| confirm.update(cx, |view, cx| view.confirm_discard(cx))),
                 Box::new(move |_, _, cx| cancel.update(cx, |view, cx| view.cancel_discard(cx))),
             )

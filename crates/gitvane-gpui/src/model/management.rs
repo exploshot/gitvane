@@ -1,19 +1,22 @@
 use std::path::Path;
 
 use shared_types::{
-    BranchHealthReason, BranchHygieneReport, StashApplyRequest, StashDropRequest, StashEntry,
-    StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, Worktree, WorktreeUnavailableReason,
+    BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
+    BranchRemovalRequest, StashApplyRequest, StashDropRequest, StashEntry, StashSaveRequest,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::rebase::short_oid;
 use crate::copy;
-use crate::theme::SHORT_OID_LENGTH;
+use crate::element_ids;
 
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
+const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,10 +42,10 @@ impl ManagementTab {
 
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Worktrees => "worktrees",
-            Self::Stashes => "stashes",
-            Self::Submodules => "submodules",
-            Self::BranchHealth => "branch-health",
+            Self::Worktrees => element_ids::SLUG_WORKTREES,
+            Self::Stashes => element_ids::SLUG_STASHES,
+            Self::Submodules => element_ids::SLUG_SUBMODULES,
+            Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
         }
     }
 
@@ -79,6 +82,7 @@ pub enum ManagementAction {
     RemoveWorktree(usize),
     ApplyStash(usize),
     DropStash(usize),
+    RemoveBranch(usize),
     InspectSubmodule(usize),
     Confirm,
     Cancel,
@@ -115,6 +119,14 @@ impl ManagementRefusal {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagementConfirmation {
+    pub title: &'static str,
+    pub warning: &'static str,
+    pub confirm: &'static str,
+    pub subject: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ManagementPlan {
     pub operation: MutationOperation,
@@ -126,6 +138,7 @@ pub struct ManagementPlan {
 enum Pending {
     RemoveWorktree(usize),
     DropStash(usize),
+    RemoveBranch(usize),
 }
 
 #[derive(Debug, Default)]
@@ -195,19 +208,43 @@ impl ManagementModel {
         self.pending = Some(Pending::DropStash(index));
     }
 
+    pub fn request_branch_removal(&mut self, index: usize) {
+        self.pending = Some(Pending::RemoveBranch(index));
+    }
+
     pub fn cancel(&mut self) {
         self.pending = None;
     }
 
-    pub fn confirmation_subject(&self, stashes: &[StashEntry]) -> Option<String> {
+    pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
         match self.pending? {
-            Pending::RemoveWorktree(index) => self
-                .worktrees
-                .as_ref()?
-                .get(index)
-                .map(|worktree| copy::remove_subject(&worktree.path)),
+            Pending::RemoveWorktree(index) => {
+                let worktree = self.worktrees.as_ref()?.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::REMOVE_WORKTREE_TITLE,
+                    warning: copy::REMOVE_WORKTREE_WARNING,
+                    confirm: copy::WORKTREE_REMOVE,
+                    subject: copy::remove_subject(&worktree.path),
+                })
+            }
             Pending::DropStash(index) => {
-                stashes.get(index).map(|stash| copy::drop_subject(&stash_label(stash)))
+                let stash = stashes.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::DROP_STASH_TITLE,
+                    warning: copy::DROP_STASH_WARNING,
+                    confirm: copy::STASH_DROP,
+                    subject: copy::drop_subject(&stash_label(stash)),
+                })
+            }
+            Pending::RemoveBranch(index) => {
+                let report = self.hygiene.as_ref()?;
+                let row = report.health.as_ref()?.rows.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::REMOVE_BRANCH_TITLE,
+                    warning: copy::REMOVE_BRANCH_WARNING,
+                    confirm: copy::HEALTH_REMOVE,
+                    subject: copy::remove_branch_subject(&row.branch_name),
+                })
             }
         }
     }
@@ -219,7 +256,26 @@ impl ManagementModel {
                 self.worktrees.as_ref()?.get(index).map(remove_worktree_plan)
             }
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
+            Pending::RemoveBranch(index) => self.branch_removal_plan(index),
         }
+    }
+
+    fn branch_removal_plan(&self, index: usize) -> Option<ManagementPlan> {
+        let report = self.hygiene.as_ref()?;
+        let row = report.health.as_ref()?.rows.get(index)?;
+        let entry = removable_entry(report, row)?;
+        Some(ManagementPlan {
+            operation: MutationOperation::RemoveBranchAndWorktree {
+                base_ref: report.base_ref.clone(),
+                request: BranchRemovalRequest {
+                    branch_name: entry.branch_name.clone(),
+                    observed_tip_oid: entry.tip_oid.clone()?,
+                    observed_verdict: entry.verdict.clone(),
+                },
+            },
+            job: copy::JOB_REMOVING_BRANCH,
+            failure: copy::BRANCH_REMOVE_FAILED,
+        })
     }
 
     pub fn add_worktree(&self, repository: &Path) -> Result<ManagementPlan, ManagementRefusal> {
@@ -311,7 +367,14 @@ impl ManagementModel {
                 None => ManagementBody::Loading,
                 Some(report) => match &report.health {
                     None => ManagementBody::Notice(copy::HEALTH_EMPTY),
-                    Some(health) => rows_or(health.rows.iter().map(health_row), copy::HEALTH_EMPTY),
+                    Some(health) => rows_or(
+                        health
+                            .rows
+                            .iter()
+                            .enumerate()
+                            .map(|(index, row)| health_row(index, row, report)),
+                        copy::HEALTH_EMPTY,
+                    ),
                 },
             },
         }
@@ -334,10 +397,6 @@ fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
     Ok(name)
 }
 
-fn short(oid: &str) -> String {
-    oid.chars().take(SHORT_OID_LENGTH).collect()
-}
-
 pub fn stash_label(stash: &StashEntry) -> String {
     copy::stash_label(stash.index, &stash.message)
 }
@@ -358,7 +417,10 @@ pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
     let operation = if worktree.prunable || worktree.unavailable_reason.is_some() {
         MutationOperation::RemoveWorktreeRegistration { worktree_path: worktree.path.clone() }
     } else {
-        MutationOperation::RemoveWorktree { worktree_path: worktree.path.clone(), force: 0 }
+        MutationOperation::RemoveWorktree {
+            worktree_path: worktree.path.clone(),
+            force: WORKTREE_REMOVE_WITHOUT_FORCE,
+        }
     };
     ManagementPlan {
         operation,
@@ -426,7 +488,7 @@ fn presence_line(presence: &SubmodulePresence) -> &'static str {
 
 fn pin_line(pin: &SubmodulePin) -> String {
     match pin {
-        SubmodulePin::Pinned { oid } => format!("{} {}", copy::PIN_PINNED, short(oid)),
+        SubmodulePin::Pinned { oid } => format!("{} {}", copy::PIN_PINNED, short_oid(oid)),
         SubmodulePin::Absent | SubmodulePin::Unborn => copy::PIN_ABSENT.to_owned(),
         SubmodulePin::NotGitlink => copy::PIN_NOT_GITLINK.to_owned(),
         SubmodulePin::Unavailable => copy::PIN_UNAVAILABLE.to_owned(),
@@ -435,7 +497,9 @@ fn pin_line(pin: &SubmodulePin) -> String {
 
 fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
     match pin {
-        SubmoduleIndexPin::Staged { oid } => Some(format!("{} {}", copy::PIN_PINNED, short(oid))),
+        SubmoduleIndexPin::Staged { oid } => {
+            Some(format!("{} {}", copy::PIN_PINNED, short_oid(oid)))
+        }
         SubmoduleIndexPin::Conflicted { .. } => Some(copy::PIN_CONFLICTED.to_owned()),
         SubmoduleIndexPin::Unavailable => Some(copy::PIN_UNAVAILABLE.to_owned()),
         SubmoduleIndexPin::Absent | SubmoduleIndexPin::NotGitlink => None,
@@ -445,8 +509,8 @@ fn index_pin_line(pin: &SubmoduleIndexPin) -> Option<String> {
 fn head_line(head: &SubmoduleHead) -> String {
     match head {
         SubmoduleHead::Unborn => copy::SUBMODULE_UNBORN_HEAD.to_owned(),
-        SubmoduleHead::Detached { oid } => short(oid),
-        SubmoduleHead::Branch { name, oid } => format!("{name} {}", short(oid)),
+        SubmoduleHead::Detached { oid } => short_oid(oid),
+        SubmoduleHead::Branch { name, oid } => format!("{name} {}", short_oid(oid)),
     }
 }
 
@@ -454,7 +518,7 @@ fn dirty_line(dirty: &SubmoduleDirty) -> String {
     match dirty {
         SubmoduleDirty::Clean => copy::SUBMODULE_CLEAN.to_owned(),
         SubmoduleDirty::Dirty { modified, staged, untracked, .. } => {
-            format!("{modified}M {staged}S {untracked}U")
+            copy::dirty_counts(*modified, *staged, *untracked)
         }
         SubmoduleDirty::Unknown { .. } => copy::SUBMODULE_DIRTY_UNKNOWN.to_owned(),
     }
@@ -505,7 +569,19 @@ fn reason_line(reason: BranchHealthReason) -> &'static str {
     }
 }
 
-fn health_row(row: &shared_types::BranchHealthRow) -> ManagementRow {
+fn removable_entry<'a>(
+    report: &'a BranchHygieneReport,
+    row: &BranchHealthRow,
+) -> Option<&'a BranchHygieneEntry> {
+    if row.protected {
+        return None;
+    }
+    report.entries.iter().find(|entry| {
+        entry.branch_name == row.branch_name && !entry.is_head && entry.tip_oid.is_some()
+    })
+}
+
+fn health_row(index: usize, row: &BranchHealthRow, report: &BranchHygieneReport) -> ManagementRow {
     let divergence = match (row.ahead, row.behind) {
         (Some(ahead), Some(behind)) => copy::ahead_behind(ahead, behind),
         _ => copy::UNKNOWN_VALUE.to_owned(),
@@ -521,6 +597,10 @@ fn health_row(row: &shared_types::BranchHealthRow) -> ManagementRow {
                 .into_iter()
                 .chain(row.protected.then(|| copy::HEALTH_PROTECTED.to_owned())),
         ),
-        actions: Vec::new(),
+        actions: if removable_entry(report, row).is_some() {
+            vec![(ManagementAction::RemoveBranch(index), copy::HEALTH_REMOVE)]
+        } else {
+            Vec::new()
+        },
     }
 }

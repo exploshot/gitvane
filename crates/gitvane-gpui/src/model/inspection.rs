@@ -100,7 +100,7 @@ pub struct InspectionModel {
 }
 
 fn short(sha: &str) -> SharedString {
-    SharedString::from(sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>())
+    SharedString::from(super::rebase::short_oid(sha))
 }
 
 fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {

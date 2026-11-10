@@ -67,7 +67,7 @@ pub fn management_panel(
     tab: ManagementTab,
     body: &ManagementBody,
     input: Option<(ManagementInput, Stateful<Div>)>,
-    confirmation: Option<String>,
+    confirmation: Option<ManagementConfirmation>,
     on_action: &ManagementHandler,
 ) -> Div {
     let list = match body {
@@ -77,14 +77,18 @@ pub fn management_panel(
         ManagementBody::Notice(line) => {
             div().child(empty_state(*line, None, MANAGEMENT_NOTICE_SELECTOR))
         }
-        ManagementBody::Rows(rows) => div()
-            .id(MANAGEMENT_LIST_ID)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
+        ManagementBody::Rows(rows) => div().child(
+            div()
+                .id(MANAGEMENT_LIST_ID)
+                .flex()
+                .flex_col()
+                .gap_1()
+                .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .children(
+                    rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action)),
+                ),
+        ),
     };
     div()
         .debug_selector(|| MANAGEMENT_PANEL_SELECTOR.to_owned())
@@ -115,9 +119,12 @@ pub fn management_panel(
                 ),
             )
         }))
-        .children(confirmation.map(|subject| {
+        .children(confirmation.map(|text| {
             discard_confirmation(
-                &subject,
+                text.title,
+                &text.subject,
+                text.warning,
+                text.confirm,
                 Box::new(action_click(on_action, ManagementAction::Confirm)),
                 Box::new(action_click(on_action, ManagementAction::Cancel)),
             )

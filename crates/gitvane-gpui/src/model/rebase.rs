@@ -3,8 +3,7 @@ use workspace_runtime::mutations::MutationOperation;
 
 use super::operations::{OperationPlan, OperationRefusal};
 use crate::copy;
-
-const SHORT_OID_LEN: usize = 7;
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepMove {
@@ -49,8 +48,8 @@ fn next_action(action: RebaseAction) -> RebaseAction {
     }
 }
 
-fn short(oid: &str) -> String {
-    oid.chars().take(SHORT_OID_LEN).collect()
+pub fn short_oid(oid: &str) -> String {
+    oid.chars().take(theme::SHORT_SHA_LEN).collect()
 }
 
 impl RebaseDraft {
@@ -69,7 +68,7 @@ impl RebaseDraft {
             .enumerate()
             .map(|(index, step)| RebaseRow {
                 index,
-                short: short(&step.commit_oid),
+                short: short_oid(&step.commit_oid),
                 label: action_label(step.action),
                 folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                 dropped: matches!(step.action, RebaseAction::Drop),
@@ -104,7 +103,7 @@ impl RebaseDraft {
     }
 
     pub fn summary(&self) -> String {
-        copy::rebase_summary(self.plan.steps.len(), &short(&self.plan.upstream_oid))
+        copy::rebase_summary(self.plan.steps.len(), &short_oid(&self.plan.upstream_oid))
     }
 
     pub fn execute(&self) -> Result<OperationPlan, OperationRefusal> {

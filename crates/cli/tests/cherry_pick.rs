@@ -127,7 +127,7 @@ fn cherry_pick_applies_multiple_revisions_in_order_with_revert_style_json() {
     common::assert_success(&reply, "cherry-pick", "cherryPickCommits");
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
-    assert_eq!(reply["result"]["data"]["commitOid"], history[0].to_string());
+    assert_eq!(reply["result"]["data"]["commit"]["commitOid"], history[0].to_string());
     assert_eq!(fixture.repo.find_commit(history[0]).unwrap().message().unwrap(), SECOND_MESSAGE);
     assert_eq!(fixture.repo.find_commit(history[1]).unwrap().message().unwrap(), FIRST_MESSAGE);
     assert_eq!(history[2], target);
@@ -142,6 +142,7 @@ fn cherry_pick_resolves_with_existing_conflict_command_and_continues_remaining_c
     let (exit, reply) =
         json_in(&fixture.path, ["cherry-pick", &picks[0].to_string(), &picks[1].to_string()]);
     assert_ne!(exit, 0, "{reply}");
+    assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
     assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
     let (exit, conflicts) = json_in(&fixture.path, ["conflicts", "list"]);
     assert_eq!(exit, 0, "{conflicts}");
@@ -167,6 +168,7 @@ fn cherry_pick_abort_restores_head_before_an_already_applied_prefix() {
     let (exit, reply) =
         json_in(&fixture.path, ["cherry-pick", &picks[1].to_string(), &picks[0].to_string()]);
     assert_ne!(exit, 0, "{reply}");
+    assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
     assert_ne!(fixture.repo.head().unwrap().target(), Some(target));
     assert!(fixture.path.join(AFTER_PATH).exists());
     let conflicts = git_engine::get_merge_conflicts(fixture.path.to_str().unwrap()).unwrap();
@@ -187,6 +189,7 @@ fn cherry_pick_skip_applies_the_next_commit_and_preserves_ours() {
     let (exit, reply) =
         json_in(&fixture.path, ["cherry-pick", &picks[0].to_string(), &picks[1].to_string()]);
     assert_ne!(exit, 0, "{reply}");
+    assert!(reply["result"]["data"]["conflict"].is_string(), "{reply}");
     assert!(git_engine::cherry_pick_in_progress(fixture.path.to_str().unwrap()).unwrap());
     let (exit, reply) = json_in(&fixture.path, ["cherry-pick", "--skip"]);
     assert_eq!(exit, 0, "{reply}");
@@ -279,7 +282,7 @@ async fn remote_cherry_pick_executes_through_daemon_grant_with_the_same_json_env
     let history = history(&fixture);
     assert!(history.len() >= MINIMUM_HISTORY);
     assert_eq!(history[2], target);
-    assert_eq!(reply["result"]["data"]["commitOid"], history[0].to_string());
+    assert_eq!(reply["result"]["data"]["commit"]["commitOid"], history[0].to_string());
     assert_eq!(fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), PICKED_CONTENT);
     assert_eq!(fs::read_to_string(fixture.path.join(AFTER_PATH)).unwrap(), AFTER_CONTENT);
 }

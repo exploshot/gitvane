@@ -11,11 +11,11 @@ use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictHunk, MergeCleanup,
-    MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
-    RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep, RefKind,
-    RepositoryCommandOptions, RepositoryUnavailableReason, WorktreeUnavailableReason,
+    BranchIntegrationSession, BranchRef, CherryPickOutcome, CommitOutcome, ConflictBlob,
+    ConflictHunk, MergeCleanup, MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus,
+    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryPhase, RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
+    RefKind, RepositoryCommandOptions, RepositoryUnavailableReason, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -708,11 +708,7 @@ fn conflicted_integration_outcome_carries_the_resumable_session() {
 
 #[test]
 fn a_conflict_anywhere_in_the_plan_outranks_a_pause_and_success() {
-    let commit = MutationResult::CherryPickCommits(CommitOutcome {
-        commit_oid: HEAD_OID.to_owned(),
-        stdout: None,
-        stderr: None,
-    });
+    let commit = pick_result(None);
     let results = [commit, rebase_result(true), merge_result(MergeStatus::Conflicted)];
     assert_eq!(classify_results(&results, None), OperationOutcome::Conflicted(None));
     assert_eq!(classify_results(&results[..2], None), OperationOutcome::Paused);
@@ -830,4 +826,20 @@ fn only_an_applied_integration_offers_an_undo_and_an_undone_one_completes() {
         classify_results(&[MutationResult::UndoBranchIntegration(undone)], None),
         OperationOutcome::Completed
     );
+}
+fn pick_result(conflict: Option<&str>) -> MutationResult {
+    MutationResult::CherryPickCommits(CherryPickOutcome {
+        commit: CommitOutcome { commit_oid: HEAD_OID.to_owned(), stdout: None, stderr: None },
+        conflict: conflict.map(str::to_owned),
+    })
+}
+#[test]
+fn a_conflicted_cherry_pick_classifies_as_conflicted() {
+    let cases = [
+        (None, OperationOutcome::Completed),
+        (Some("conflict"), OperationOutcome::Conflicted(None)),
+    ];
+    for (conflict, expected) in cases {
+        assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
+    }
 }

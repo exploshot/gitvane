@@ -1,3 +1,6 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
@@ -5,6 +8,7 @@ use gpui::{
 };
 
 use crate::messages::MessageCentre;
+use crate::model::CommitDrafts;
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
@@ -18,6 +22,7 @@ pub struct AppShell {
     root_focus: FocusHandle,
     repository_runtime: Option<RepositoryRuntime>,
     repository: Option<Entity<RepositoryView>>,
+    drafts: Rc<RefCell<CommitDrafts>>,
 }
 
 impl AppShell {
@@ -51,6 +56,7 @@ impl AppShell {
             root_focus: cx.focus_handle(),
             repository_runtime: None,
             repository: None,
+            drafts: Rc::default(),
         }
     }
 
@@ -69,7 +75,8 @@ impl AppShell {
         };
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
-        let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, cx));
+        let drafts = Rc::clone(&self.drafts);
+        let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, drafts, cx));
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => {
                 this.repository = None;

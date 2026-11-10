@@ -112,7 +112,7 @@ impl RepositoryData {
     }
 }
 
-fn matches_query(label: &str, query: &str) -> bool {
+pub(super) fn matches_query(label: &str, query: &str) -> bool {
     query.is_empty() || label.to_lowercase().contains(&query.to_lowercase())
 }
 

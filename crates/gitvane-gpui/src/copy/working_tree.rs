@@ -1,0 +1,63 @@
+pub const WORKING_TITLE: &str = "Working tree";
+pub const WORKING_LOADING: &str = "Loading working tree…";
+pub const WORKING_LOAD_FAILED: &str = "Could not load the working tree status";
+pub const WORKING_CLEAN: &str = "Working tree clean";
+pub const WORKING_UNAVAILABLE: &str = "Working tree unavailable";
+pub const JOB_LOADING_WORKING: &str = "Loading working tree";
+pub const JOB_LOADING_WORKING_DIFF: &str = "Loading working tree diff";
+pub const WORKING_DIFF_SUBJECT: &str = "working tree";
+pub const GROUP_CONFLICTED: &str = "Conflicted";
+pub const GROUP_STAGED: &str = "Staged";
+pub const GROUP_UNSTAGED: &str = "Unstaged";
+pub const ACTION_STAGE: &str = "Stage";
+pub const ACTION_UNSTAGE: &str = "Unstage";
+pub const ACTION_DISCARD: &str = "Discard";
+pub const ACTION_STAGE_ALL: &str = "Stage all";
+pub const ACTION_UNSTAGE_ALL: &str = "Unstage all";
+pub const ACTION_STAGE_FILTERED: &str = "Stage filtered";
+pub const ACTION_UNSTAGE_FILTERED: &str = "Unstage filtered";
+pub const ACTION_IGNORE: &str = "Ignore";
+pub const WORKING_FILTER_PLACEHOLDER: &str = "Filter files";
+pub const WORKING_NO_MATCH: &str = "No files match the filter";
+pub const JOB_IGNORING: &str = "Ignoring file";
+pub const IGNORE_FAILED: &str = "Could not ignore the file";
+pub const COMPOSER_BUSY: &str = "Another change is still running";
+pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
+pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
+    "HEAD moved since amend was enabled; toggle amend again to target the current commit";
+pub const COMPOSER_AMEND_CHECKED: &str = "[x]";
+pub const COMPOSER_AMEND_UNCHECKED: &str = "[ ]";
+pub const ACTION_CANCEL: &str = "Cancel";
+pub const STATUS_UNTRACKED: &str = "Untracked";
+pub const STATUS_CONFLICTED: &str = "Conflicted";
+pub const JOB_STAGING: &str = "Staging changes";
+pub const JOB_UNSTAGING: &str = "Unstaging changes";
+pub const JOB_DISCARDING: &str = "Discarding changes";
+pub const JOB_COMMITTING: &str = "Creating commit";
+pub const STAGE_FAILED: &str = "Could not stage the changes";
+pub const UNSTAGE_FAILED: &str = "Could not unstage the changes";
+pub const DISCARD_FAILED: &str = "Could not discard the changes";
+pub const COMMIT_FAILED: &str = "Could not create the commit";
+pub const HUNK_NOT_ACTIONABLE: &str = "This hunk cannot be staged or discarded";
+pub const DISCARD_TITLE: &str = "Discard this hunk?";
+pub const DISCARD_WARNING: &str =
+    "The changes in this hunk are removed from the working tree and cannot be recovered.";
+pub const COMPOSER_TITLE: &str = "Commit";
+pub const COMPOSER_SUMMARY_PLACEHOLDER: &str = "Summary";
+pub const COMPOSER_DESCRIPTION_PLACEHOLDER: &str = "Description";
+pub const COMPOSER_AMEND: &str = "Amend previous commit";
+pub const COMPOSER_COMMIT: &str = "Commit";
+pub const COMPOSER_COMMITTING: &str = "Committing…";
+pub const COMPOSER_EMPTY_MESSAGE: &str = "Enter a commit summary";
+pub const COMPOSER_NOTHING_STAGED: &str = "Stage changes before committing";
+pub const COMPOSER_IDENTITY_MISSING: &str = "Set user.name and user.email before committing";
+pub const IDENTITY_LOAD_FAILED: &str = "Could not read the commit identity";
+pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
+
+pub fn group_count(label: &str, count: usize) -> String {
+    format!("{label} ({count})")
+}
+
+pub fn amend_label(mark: &str) -> String {
+    format!("{mark} {COMPOSER_AMEND}")
+}

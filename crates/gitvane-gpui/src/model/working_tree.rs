@@ -1,0 +1,443 @@
+use std::rc::Rc;
+
+use gpui::SharedString;
+use shared_types::{
+    CommitIdentity, DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason,
+    WorkingTreeStatus,
+};
+use workspace_runtime::mutations::MutationOperation;
+
+use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
+use super::detail::FileEntry;
+use super::diff::path_title;
+use super::repository::{LoadGate, matches_query, unavailable_reason};
+use crate::copy;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkingGroup {
+    Conflicted,
+    Staged,
+    Unstaged,
+}
+
+impl WorkingGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Conflicted => copy::GROUP_CONFLICTED,
+            Self::Staged => copy::GROUP_STAGED,
+            Self::Unstaged => copy::GROUP_UNSTAGED,
+        }
+    }
+
+    pub fn diff_target(self) -> DiffTarget {
+        match self {
+            Self::Staged => DiffTarget::IndexToHead,
+            Self::Conflicted | Self::Unstaged => DiffTarget::WorkdirToIndex,
+        }
+    }
+
+    fn counterpart(self) -> Option<Self> {
+        match self {
+            Self::Conflicted => None,
+            Self::Staged => Some(Self::Unstaged),
+            Self::Unstaged => Some(Self::Staged),
+        }
+    }
+
+    pub fn bulk_label(self, filtered: bool) -> Option<&'static str> {
+        match (self, filtered) {
+            (Self::Conflicted, _) => None,
+            (Self::Staged, false) => Some(copy::ACTION_UNSTAGE_ALL),
+            (Self::Staged, true) => Some(copy::ACTION_UNSTAGE_FILTERED),
+            (Self::Unstaged, false) => Some(copy::ACTION_STAGE_ALL),
+            (Self::Unstaged, true) => Some(copy::ACTION_STAGE_FILTERED),
+        }
+    }
+
+    pub fn action_label(self) -> Option<&'static str> {
+        match self {
+            Self::Conflicted => None,
+            Self::Staged => Some(copy::ACTION_UNSTAGE),
+            Self::Unstaged => Some(copy::ACTION_STAGE),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkingRow {
+    pub group: WorkingGroup,
+    pub path: String,
+    pub entry: FileEntry,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkingItem {
+    Header { group: WorkingGroup, count: usize, filtered: bool },
+    File { index: usize, row: Rc<WorkingRow> },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WorkingStatus {
+    #[default]
+    Loading,
+    Ready,
+    Unavailable(RepositoryUnavailableReason),
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkingEffect {
+    Stale,
+    Applied,
+    Unavailable,
+    Failed(String),
+}
+
+type PathOperation = fn(String) -> MutationOperation;
+
+fn stage_operation(path: String) -> MutationOperation {
+    MutationOperation::StageFile { path }
+}
+
+fn unstage_operation(path: String) -> MutationOperation {
+    MutationOperation::UnstageFile { path }
+}
+
+pub type WorkingSelection = (WorkingGroup, String);
+
+#[derive(Debug)]
+pub struct WorkingMutation {
+    pub job: &'static str,
+    pub failure: &'static str,
+    pub operations: Vec<MutationOperation>,
+    pub follow: Option<WorkingSelection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkAction {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+impl WorkingMutation {
+    pub fn for_hunk(action: HunkAction, selection: HunkSelection) -> Self {
+        let (job, failure, operation) = match action {
+            HunkAction::Stage => {
+                (copy::JOB_STAGING, copy::STAGE_FAILED, MutationOperation::StageHunk { selection })
+            }
+            HunkAction::Unstage => (
+                copy::JOB_UNSTAGING,
+                copy::UNSTAGE_FAILED,
+                MutationOperation::UnstageHunk { selection },
+            ),
+            HunkAction::Discard => (
+                copy::JOB_DISCARDING,
+                copy::DISCARD_FAILED,
+                MutationOperation::DiscardHunk { selection },
+            ),
+        };
+        Self { job, failure, operations: vec![operation], follow: None }
+    }
+
+    pub fn commit(operation: MutationOperation) -> Self {
+        Self {
+            job: copy::JOB_COMMITTING,
+            failure: copy::COMMIT_FAILED,
+            operations: vec![operation],
+            follow: None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct WorkingTreeModel {
+    gate: LoadGate,
+    status: WorkingStatus,
+    source: Vec<Rc<WorkingRow>>,
+    rows: Vec<Rc<WorkingRow>>,
+    items: Vec<WorkingItem>,
+    filter: String,
+    head_sha: Option<String>,
+    selected: Option<WorkingSelection>,
+    mutating: bool,
+    committing: bool,
+}
+
+fn status_label(status: WorkingTreeStatus) -> Option<&'static str> {
+    match status {
+        WorkingTreeStatus::Unmodified | WorkingTreeStatus::Ignored => None,
+        WorkingTreeStatus::Modified => Some(copy::STATUS_MODIFIED),
+        WorkingTreeStatus::Added => Some(copy::STATUS_ADDED),
+        WorkingTreeStatus::Deleted => Some(copy::STATUS_DELETED),
+        WorkingTreeStatus::Renamed => Some(copy::STATUS_RENAMED),
+        WorkingTreeStatus::Copied => Some(copy::STATUS_COPIED),
+        WorkingTreeStatus::Untracked => Some(copy::STATUS_UNTRACKED),
+        WorkingTreeStatus::Conflicted => Some(copy::STATUS_CONFLICTED),
+    }
+}
+
+fn row(
+    group: WorkingGroup,
+    path: &str,
+    orig_path: &Option<String>,
+    status: &'static str,
+) -> WorkingRow {
+    WorkingRow {
+        group,
+        path: path.to_owned(),
+        entry: FileEntry {
+            title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
+            status,
+        },
+    }
+}
+
+fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
+    let mut rows = Vec::new();
+    for entry in &status.entries {
+        let conflicted = matches!(entry.index_status, WorkingTreeStatus::Conflicted)
+            || matches!(entry.worktree_status, WorkingTreeStatus::Conflicted);
+        if conflicted {
+            rows.push(row(
+                WorkingGroup::Conflicted,
+                &entry.path,
+                &entry.orig_path,
+                copy::STATUS_CONFLICTED,
+            ));
+            continue;
+        }
+        let staged = match entry.index_status {
+            WorkingTreeStatus::Untracked => None,
+            other => status_label(other),
+        };
+        if let Some(label) = staged {
+            rows.push(row(WorkingGroup::Staged, &entry.path, &entry.orig_path, label));
+        }
+        if let Some(label) = status_label(entry.worktree_status) {
+            rows.push(row(WorkingGroup::Unstaged, &entry.path, &None, label));
+        }
+    }
+    rows.sort_by_key(|row| row.group as u8);
+    rows
+}
+
+fn items_of(rows: &[Rc<WorkingRow>], filtered: bool) -> Vec<WorkingItem> {
+    let mut items = Vec::new();
+    let mut current = None;
+    for (index, row) in rows.iter().enumerate() {
+        if current != Some(row.group) {
+            current = Some(row.group);
+            let count = rows.iter().filter(|other| other.group == row.group).count();
+            items.push(WorkingItem::Header { group: row.group, count, filtered });
+        }
+        items.push(WorkingItem::File { index, row: Rc::clone(row) });
+    }
+    items
+}
+
+impl WorkingTreeModel {
+    pub fn begin(&mut self) -> u64 {
+        self.gate.begin()
+    }
+
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        outcome: shared_errors::Result<RepositoryStatus>,
+    ) -> WorkingEffect {
+        if !self.gate.admits(generation) {
+            return WorkingEffect::Stale;
+        }
+        match outcome {
+            Ok(status) => {
+                self.source = rows_of(&status).into_iter().map(Rc::new).collect();
+                self.head_sha = status.head_sha;
+                self.rebuild();
+                self.status = WorkingStatus::Ready;
+                WorkingEffect::Applied
+            }
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) => {
+                    self.clear();
+                    self.status = WorkingStatus::Unavailable(reason);
+                    WorkingEffect::Unavailable
+                }
+                None => {
+                    self.clear();
+                    self.status = WorkingStatus::Failed;
+                    WorkingEffect::Failed(error.to_string())
+                }
+            },
+        }
+    }
+
+    pub fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+        self.gate.begin();
+        self.clear();
+        self.status = WorkingStatus::Unavailable(reason);
+    }
+
+    fn clear(&mut self) {
+        self.source.clear();
+        self.rows.clear();
+        self.items.clear();
+        self.head_sha = None;
+        self.selected = None;
+    }
+
+    fn rebuild(&mut self) {
+        let filtered = !self.filter.trim().is_empty();
+        self.rows = self
+            .source
+            .iter()
+            .filter(|row| matches_query(&row.path, self.filter.trim()))
+            .map(Rc::clone)
+            .collect();
+        self.items = items_of(&self.rows, filtered);
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: String) {
+        self.filter = filter;
+        self.rebuild();
+    }
+
+    pub fn head_sha(&self) -> Option<&str> {
+        self.head_sha.as_deref()
+    }
+
+    pub fn filtered_out(&self) -> bool {
+        self.rows.is_empty() && !self.source.is_empty()
+    }
+
+    pub fn start(&mut self, plan: WorkingMutation, commit: bool) -> Option<WorkingMutation> {
+        if std::mem::replace(&mut self.mutating, true) {
+            return None;
+        }
+        self.committing = commit;
+        self.follow(plan.follow.clone());
+        Some(plan)
+    }
+
+    pub fn finish(&mut self) {
+        self.mutating = false;
+        self.committing = false;
+    }
+
+    pub fn committing(&self) -> bool {
+        self.committing
+    }
+
+    pub fn submit_commit(
+        &mut self,
+        composer: &ComposerModel,
+        identity: Option<&CommitIdentity>,
+        moment: CommitMoment,
+    ) -> Result<WorkingMutation, ComposerRefusal> {
+        let operation = composer.submit(self.staged_count(), identity, self.head_sha(), moment)?;
+        self.start(WorkingMutation::commit(operation), true).ok_or(ComposerRefusal::Busy)
+    }
+
+    pub fn follow(&mut self, selection: Option<WorkingSelection>) {
+        if let Some(selection) = selection {
+            self.selected = Some(selection);
+        }
+    }
+
+    fn move_plan(
+        group: WorkingGroup,
+        paths: Vec<String>,
+        follow: Option<WorkingSelection>,
+    ) -> Option<WorkingMutation> {
+        if paths.is_empty() {
+            return None;
+        }
+        let (job, failure, operation) = match group {
+            WorkingGroup::Conflicted => return None,
+            WorkingGroup::Staged => {
+                (copy::JOB_UNSTAGING, copy::UNSTAGE_FAILED, unstage_operation as PathOperation)
+            }
+            WorkingGroup::Unstaged => {
+                (copy::JOB_STAGING, copy::STAGE_FAILED, stage_operation as PathOperation)
+            }
+        };
+        Some(WorkingMutation {
+            job,
+            failure,
+            operations: paths.into_iter().map(operation).collect(),
+            follow,
+        })
+    }
+
+    fn destination(&self, group: WorkingGroup, path: &str) -> Option<WorkingSelection> {
+        let selected = self.selected.as_ref()?;
+        (selected.0 == group && selected.1 == path)
+            .then(|| group.counterpart().map(|counterpart| (counterpart, path.to_owned())))?
+    }
+
+    pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
+        let row = self.rows.get(index)?;
+        let follow = self.destination(row.group, &row.path);
+        Self::move_plan(row.group, vec![row.path.clone()], follow)
+    }
+
+    pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
+        let paths: Vec<String> =
+            self.rows.iter().filter(|row| row.group == group).map(|row| row.path.clone()).collect();
+        let follow = self.selected.as_ref().and_then(|(selected, path)| {
+            paths.contains(path).then(|| self.destination(*selected, path)).flatten()
+        });
+        Self::move_plan(group, paths, follow)
+    }
+
+    pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
+        let row = self.rows.get(index)?;
+        (row.group == WorkingGroup::Unstaged).then(|| WorkingMutation {
+            job: copy::JOB_IGNORING,
+            failure: copy::IGNORE_FAILED,
+            operations: vec![MutationOperation::IgnoreFile { file: row.path.clone() }],
+            follow: None,
+        })
+    }
+
+    pub fn status(&self) -> WorkingStatus {
+        self.status
+    }
+
+    pub fn items(&self) -> &[WorkingItem] {
+        &self.items
+    }
+
+    pub fn row(&self, index: usize) -> Option<&WorkingRow> {
+        self.rows.get(index).map(Rc::as_ref)
+    }
+
+    pub fn staged_count(&self) -> usize {
+        self.rows.iter().filter(|row| row.group == WorkingGroup::Staged).count()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.source.is_empty()
+    }
+
+    pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {
+        let row = self.rows.get(index)?;
+        self.selected = Some((row.group, row.path.clone()));
+        Some(row.as_ref())
+    }
+
+    pub fn is_selected(&self, index: usize) -> bool {
+        self.rows
+            .get(index)
+            .zip(self.selected.as_ref())
+            .is_some_and(|(row, (group, path))| row.group == *group && row.path == *path)
+    }
+
+    pub fn selected_group(&self) -> Option<WorkingGroup> {
+        self.selected.as_ref().map(|(group, _)| *group)
+    }
+}

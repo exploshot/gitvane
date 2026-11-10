@@ -1,0 +1,142 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{muted_text, panel, scrolled_rows, text_action, virtual_list};
+use crate::copy;
+use crate::element_ids::{
+    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, working_action_id,
+    working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
+    working_row_selector,
+};
+use crate::model::{
+    WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel, unavailable_line,
+};
+use crate::molecules::{changed_file_row, empty_state, panel_header};
+use crate::theme;
+
+pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
+pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
+
+pub struct WorkingTree<'a> {
+    pub model: &'a WorkingTreeModel,
+    pub scroll: &'a ScrollHandle,
+}
+
+pub struct WorkingActions {
+    pub select: WorkingRowAction,
+    pub toggle: WorkingRowAction,
+    pub ignore: WorkingRowAction,
+    pub bulk: WorkingGroupAction,
+}
+
+fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
+    empty_state(line, detail, WORKING_EMPTY_SELECTOR).p_3().into_any_element()
+}
+
+fn header_row(
+    group: WorkingGroup,
+    count: usize,
+    filtered: bool,
+    on_bulk: &WorkingGroupAction,
+) -> AnyElement {
+    let bulk = Rc::clone(on_bulk);
+    div()
+        .flex()
+        .size_full()
+        .items_center()
+        .justify_between()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .child(muted_text(SharedString::from(copy::group_count(group.label(), count))))
+        .children(group.bulk_label(filtered).map(|label| {
+            text_action(working_bulk_id(group.label()), label, true, move |_, _, cx| {
+                bulk(group, cx)
+            })
+        }))
+        .into_any_element()
+}
+
+fn file_row(
+    model: &WorkingTreeModel,
+    index: usize,
+    row: &WorkingRow,
+    actions: &WorkingActions,
+) -> AnyElement {
+    let select = Rc::clone(&actions.select);
+    let toggle = Rc::clone(&actions.toggle);
+    let ignore = Rc::clone(&actions.ignore);
+    let ignorable = row.group == WorkingGroup::Unstaged;
+    div()
+        .debug_selector(move || working_row_selector(index))
+        .flex()
+        .size_full()
+        .items_center()
+        .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
+            working_row_id(index),
+            &row.entry,
+            model.is_selected(index),
+            move |_, _, cx| select(index, cx),
+        )))
+        .child(
+            div()
+                .debug_selector(move || working_action_selector(index))
+                .flex()
+                .flex_none()
+                .gap_3()
+                .px(px(theme::PANEL_PADDING_X_PX))
+                .children(ignorable.then(|| {
+                    text_action(
+                        working_ignore_id(index),
+                        copy::ACTION_IGNORE,
+                        true,
+                        move |_, _, cx| ignore(index, cx),
+                    )
+                }))
+                .children(row.group.action_label().map(|label| {
+                    text_action(working_action_id(index), label, true, move |_, _, cx| {
+                        toggle(index, cx)
+                    })
+                })),
+        )
+        .into_any_element()
+}
+
+fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
+    let model = props.model;
+    let items = model.items();
+    let window = scrolled_rows(props.scroll, items.len());
+    let rows = items[window.clone()]
+        .iter()
+        .map(|item| match item {
+            WorkingItem::Header { group, count, filtered } => {
+                header_row(*group, *count, *filtered, &actions.bulk)
+            }
+            WorkingItem::File { index, row } => file_row(model, *index, row, actions),
+        })
+        .collect();
+    virtual_list(WORKING_LIST_ID, props.scroll, items.len(), window, rows)
+        .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
+        .into_any_element()
+}
+
+pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {
+    let body = match props.model.status() {
+        WorkingStatus::Loading => notice(copy::WORKING_LOADING, None),
+        WorkingStatus::Failed => notice(copy::WORKING_LOAD_FAILED, None),
+        WorkingStatus::Unavailable(reason) => {
+            notice(copy::WORKING_UNAVAILABLE, Some(unavailable_line(reason)))
+        }
+        WorkingStatus::Ready if props.model.filtered_out() => notice(copy::WORKING_NO_MATCH, None),
+        WorkingStatus::Ready if props.model.is_empty() => notice(copy::WORKING_CLEAN, None),
+        WorkingStatus::Ready => list(props, actions),
+    };
+    panel()
+        .flex_1()
+        .min_h_0()
+        .child(panel_header(copy::WORKING_TITLE))
+        .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
+        .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+}

@@ -3,7 +3,6 @@ import { commitDiffTarget, isWorkingDiffTarget } from '@/composables/useDiffTarg
 import { storeToRefs } from 'pinia'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { matchesKeyboardShortcut, REFRESH_REPOSITORY_SHORTCUT, STAGE_SELECTED_FILE_SHORTCUT, UNSTAGE_SELECTED_FILE_SHORTCUT } from '@/constants/keyboardShortcuts'
-import type GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import type GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import { useHistoryPurgeStore } from '@/stores/historyPurge'
@@ -19,7 +18,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useOpenRepositoryStore } from '@/stores/openRepository'
 import { useRecentRepositories } from '@/stores/recentRepositories'
 import { useCompactWidth } from '@/composables/useCompactWidth'
-import { useWorkingTreeRows, workingTreeRowKey } from '@/composables/useWorkingTreeRows'
+import { useWorkingTreeRows } from '@/composables/useWorkingTreeRows'
 import { useSubmodules } from '@/composables/useSubmodules'
 import { SUBMODULE_COPY, SUBTREE_ADD_ACTION_KEY, SUBTREE_PULL_ACTION_KEY_PREFIX } from '@/constants/submodules'
 import { useWorktreeInspection } from '@/composables/useWorktreeInspection'
@@ -28,7 +27,6 @@ import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
 import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewPersistence'
 import type { HistoryScrollAnchor } from '@/composables/historyScrollAnchor'
 import { DIFF_COPY } from '@/constants/diff'
-import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { DEFAULT_REPOSITORY_SURFACE } from '@/constants/repositoryView'
 import { REPOSITORY_HEADER_COMPACT_BELOW_PX } from '@/constants/repositoryHeader'
 import { REPO_LAYOUT, REPO_PANE_FOCUS, REPO_DIFF_RETURN_FOCUS, RESIZE_HANDLE_MIN_HIT_AREA_PX, WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
@@ -113,7 +111,6 @@ useRepositoryStatusTasks(inspection, submodules, submoduleActionPending)
 const isSubtreePullPending = (prefix: string): boolean => submodules.isActionPending(`${SUBTREE_PULL_ACTION_KEY_PREFIX}${prefix}`)
 const isAddSubtreePending = computed(() => submodules.isActionPending(SUBTREE_ADD_ACTION_KEY))
 const inspectorContent = ref<HTMLElement | null>(null)
-const commitComposer = ref<InstanceType<typeof GcCommitComposer> | null>(null)
 const repositoryCommands = ref<InstanceType<typeof GcRepositoryCommands> | null>(null)
 const worktreeInitialBranch = ref('')
 const inspectedWorktreeOpenError = ref<string | null>(null)
@@ -313,7 +310,6 @@ async function focusCommit(): Promise<void> {
   focused.value = false
   void repository.loadDiff(true)
   await nextTick()
-  commitComposer.value?.focus()
 }
 async function showChanges(): Promise<void> {
   rememberHistorySelection()
@@ -386,15 +382,6 @@ async function inspectWorktree(path: string, reveal = false): Promise<void> {
     repository.selectUncommitted()
     await repository.loadWorktrees()
   }
-}
-async function selectStatusFile(path: string, group: RepositoryStatusGroup): Promise<void> {
-  acceptSelection()
-  submodules.clearInspection()
-  repository.setDiffTarget({ kind: group === 'staged' ? 'indexToHead' : 'workdirToIndex' })
-  workingPath.value = path
-  workingRowKey.value = workingTreeRowKey(group, path)
-  diffClosed.value = false
-  await repository.loadDiff(false, null, path)
 }
 function selectWorkingFile(path: string): void {
   const staged = diffTarget.value.kind === 'indexToHead'
@@ -558,12 +545,12 @@ async function refresh(): Promise<void> {
 }
 return {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure, repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection,
-  toasts, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, worktreeInitialBranch, now, leftWidth,
+  toasts, submodules, submoduleActionPending, isSubtreePullPending, isAddSubtreePending, inspectorContent, repositoryCommands, worktreeInitialBranch, now, leftWidth,
   rightWidth, diffHeight, leftCollapsed, rightCollapsed, settingsOpen, stashSaveDialogOpen, tab, historySearchOpen, search, explorerQuery, workspaceElement, compactHeader,
   graphScrollAnchor, diffScrollTop, diffScrollLeft, graphReveal, focused, diffClosed, columnsElement, availableDiffHeight, displayedDiffHeight, workingPath, workingRowKey, workingCounts,
   file, filePath, paneLoading, paneError, hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel,
   comparisonTarget, inspectorHeading, inspectorEntries, fileQuery, workingComparison, onWorkspaceKeydown, changeCount, acceptSelection, focusCommit, showChanges, showHistory, createBranchAt,
-  checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectStatusFile, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule,
+  checkoutBranch, createWorktreeFromBranch, inspectWorktree, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles, selectRef, openStackHistory, openStackDiff, inspectSubmodule,
   retrySubmodule, openSubmodule, openInspectedWorktree, initSubmodule, syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree, parentTab, backToParent, closeDiff,
   retryInspection, retryDiff, refresh, repoPath, selectedSha, selectedPath, commitDiffLoadState, commitDiffError, status, diffFileSummaries, workingDiffPath, diffTarget,
   diffLoadState, diffError, stagingPending, discardConfirmation, surface, managingWorktrees, integrationConflicts, branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts,

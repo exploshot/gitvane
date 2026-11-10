@@ -1,0 +1,46 @@
+use gpui::prelude::*;
+use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
+
+use crate::atoms::edited_query;
+use crate::theme;
+
+const ENTER_KEY: &str = "enter";
+const LINE_BREAK: char = '\n';
+
+pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option<String> {
+    if multiline && keystroke.key == ENTER_KEY {
+        let mut edited = text.to_owned();
+        edited.push(LINE_BREAK);
+        return Some(edited);
+    }
+    edited_query(text, keystroke)
+}
+
+pub fn text_input(
+    id: impl Into<ElementId>,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    min_height_px: f32,
+) -> Stateful<gpui::Div> {
+    let border = if focused { theme::TEXT_MUTED } else { theme::BORDER };
+    let shown = if text.is_empty() {
+        div().text_color(rgb(theme::TEXT_MUTED)).child(placeholder)
+    } else {
+        div().flex().flex_col().children(
+            text.split(LINE_BREAK).map(|line| div().child(SharedString::from(line.to_owned()))),
+        )
+    };
+    div()
+        .id(id)
+        .w_full()
+        .min_h(gpui::px(min_height_px))
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(border))
+        .bg(rgb(theme::SURFACE))
+        .text_sm()
+        .child(shown)
+}

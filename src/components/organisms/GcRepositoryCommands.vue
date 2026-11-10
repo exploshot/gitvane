@@ -13,7 +13,6 @@ import GcMenuItem from '@/components/atoms/GcMenuItem.vue'
 import GcSplitButton from '@/components/molecules/GcSplitButton.vue'
 import GcPopover from '@/components/molecules/GcPopover.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
-import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { registerRepositoryCommandAvailability, repositoryActionUnavailability, subscribeRepositoryPalette } from '@/composables/repositoryPaletteEvents'
 import { useBackgroundStatusTask } from '@/composables/useBackgroundStatusTask'
@@ -281,8 +280,7 @@ onBeforeUnmount(() => {
     <GcPopover v-if="active" inline :id="panelId" :anchor="trigger" :label="copy[active]" :aria-label="copy[active]" class="command-panel" :style="panelStyle" @element="panel = $event" @close="close(false)">
       <header><GcSectionHeader variant="panel" :title="copy[active]"><template #actions><GcButton size="control" variant="quiet" type="button" @click="close()">{{ copy.close }}</GcButton></template></GcSectionHeader></header>
 
-      <GcCommitComposer v-if="active === 'commit'" />
-      <template v-else-if="active === 'branch'">
+      <template v-if="active === 'branch'">
         <form @submit.prevent="createBranch">
           <GcFormField required :label="copy.branchName"><GcTextInput v-model="branchName" required :disabled="pending" /></GcFormField>
           <GcFormField required :label="copy.startPoint"><GcTextInput v-model="startPoint" required :disabled="pending" /></GcFormField>

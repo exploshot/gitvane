@@ -5,7 +5,8 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, ImageBlobRead,
+    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkSelection,
+    ImageBlobRead,
 };
 
 use crate::copy;
@@ -151,6 +152,12 @@ pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DiscardTarget {
+    pub subject: String,
+    pub selection: HunkSelection,
+}
+
 fn file_title(file: &DiffFile) -> String {
     path_title(&file.old_path, &file.new_path)
 }
@@ -277,6 +284,16 @@ impl Default for DiffModel {
 }
 
 impl DiffModel {
+    pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
+        self.files.get(file)?.hunks.get(hunk)?.selection.clone()
+    }
+
+    pub fn discard_target(&self, file: usize, hunk: usize) -> Option<DiscardTarget> {
+        let selection = self.hunk_selection(file, hunk)?;
+        let subject = file_title(self.files.get(file)?);
+        Some(DiscardTarget { subject, selection })
+    }
+
     pub fn begin(&mut self, subject: &str) -> u64 {
         self.status = DiffStatus::Loading;
         self.subject = Some(subject.to_owned());

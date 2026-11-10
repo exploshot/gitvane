@@ -1,4 +1,5 @@
 mod attention;
+mod composer;
 mod detail;
 mod diff;
 mod footer;
@@ -9,6 +10,7 @@ mod repository;
 mod rows;
 mod summary;
 pub mod times;
+mod working_tree;
 
 use std::fmt::Display;
 
@@ -20,10 +22,11 @@ use workspace_runtime::dashboard_filter::{
 use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use detail::{CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, Unavailable};
 pub use diff::{
-    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, FileLocation,
-    ImageNotice, ImagePreview, flatten, image_preview,
+    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
+    FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
@@ -38,6 +41,10 @@ pub use repository::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;
+pub use working_tree::{
+    HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,
+    WorkingSelection, WorkingStatus, WorkingTreeModel,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

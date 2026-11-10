@@ -345,8 +345,19 @@ pub async fn create_from_stack(
     stack_id: &str,
     now_ms: i64,
 ) -> Result<MultiplanAnalysis> {
-    let path = git_engine::repository_identity(repository_path)?;
-    let path = path.to_str().ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
+    let identity = git_engine::repository_identity(repository_path)?;
+    create_from_stack_at_identity(store, title, &identity, stack_id, now_ms).await
+}
+
+pub async fn create_from_stack_at_identity(
+    store: &SqlStore,
+    title: String,
+    repository_identity: &Path,
+    stack_id: &str,
+    now_ms: i64,
+) -> Result<MultiplanAnalysis> {
+    let path =
+        repository_identity.to_str().ok_or_else(|| refused(MultiplanRejection::InvalidState))?;
     let repository = store
         .find_repository_by_canonical_git_dir(LocalDirectoryPath::parse(path)?)
         .await?

@@ -32,6 +32,7 @@ const INSTANCE: &str = "live-client-drop-instance";
 const VERSION: &str = "fixture-version";
 const DAEMON_SESSION_CODE: &str = "remote_session_unavailable";
 const HOST_CONTROLLER_CODE: &str = "process_state_unavailable";
+const TIMEOUT_CODE: &str = "operation_timed_out";
 const OUTCOME_UNKNOWN_CODE: &str = "remote_outcome_unknown";
 const UNAVAILABLE_CLASS: &str = "unavailable";
 const TRANSPORT_CLASS: &str = "transport";
@@ -241,6 +242,7 @@ async fn mutating_live_request_dropped_before_reply_reports_outcome_unknown() {
 struct ScriptedWorkerHost {
     pages: Arc<Mutex<VecDeque<WorkerOutputPage>>>,
     acknowledged: Arc<Mutex<Vec<u64>>>,
+    idle_when_drained: bool,
 }
 
 impl ScriptedWorkerHost {
@@ -290,9 +292,17 @@ impl ReadHandler for ScriptedWorkerHost {
                     subscription: SUBSCRIPTION,
                 })
             }
-            LiveOperation::WorkerOutput { .. } => LiveResult::WorkerOutput(
-                self.pages.lock().unwrap().pop_front().ok_or_else(Self::unscripted)?,
-            ),
+            LiveOperation::WorkerOutput { subscription } => {
+                let page = self.pages.lock().unwrap().pop_front();
+                match page {
+                    Some(page) => LiveResult::WorkerOutput(page),
+                    None if self.idle_when_drained => {
+                        LiveResult::WorkerOutput(idle_page(subscription))
+                    }
+                    None => return Err(Self::unscripted()),
+                }
+            }
+            LiveOperation::WorkerBlocked { .. } => LiveResult::WorkerBlocked(true),
             LiveOperation::AcknowledgeWorkerOutput { subscription, delivered } => {
                 self.acknowledged.lock().unwrap().push(delivered);
                 LiveResult::WorkerOutputAcknowledged { subscription, delivered }
@@ -323,10 +333,15 @@ fn output_page(delivered: u64, update: WorkerOutputUpdate, complete: bool) -> Wo
     }
 }
 
-async fn scripted_worker_reply(
+fn idle_page(subscription: u64) -> WorkerOutputPage {
+    WorkerOutputPage { subscription, delivered: 0, frames: Vec::new(), complete: false }
+}
+
+async fn scripted_worker_run(
     pages: Vec<WorkerOutputPage>,
+    idle_when_drained: bool,
     command: &[&str],
-) -> (Value, Vec<u64>, usize) {
+) -> (std::process::Output, Vec<u64>, usize) {
     let directory = tempfile::tempdir().unwrap();
     let (runtime, listener) = bind_runtime(directory.path());
     let pages = Arc::new(Mutex::new(VecDeque::from(pages)));
@@ -334,6 +349,7 @@ async fn scripted_worker_reply(
     let server = Arc::new(fixture_server(ScriptedWorkerHost {
         pages: Arc::clone(&pages),
         acknowledged: Arc::clone(&acknowledged),
+        idle_when_drained,
     }));
     let serving = tokio::spawn(async move {
         loop {
@@ -350,11 +366,18 @@ async fn scripted_worker_reply(
     .await
     .unwrap();
     serving.abort();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
-    let reply = serde_json::from_slice(&output.stdout).unwrap();
     let acknowledged = acknowledged.lock().unwrap().clone();
     let undelivered = pages.lock().unwrap().len();
-    (reply, acknowledged, undelivered)
+    (output, acknowledged, undelivered)
+}
+
+async fn scripted_worker_reply(
+    pages: Vec<WorkerOutputPage>,
+    command: &[&str],
+) -> (Value, Vec<u64>, usize) {
+    let (output, acknowledged, undelivered) = scripted_worker_run(pages, false, command).await;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
+    (serde_json::from_slice(&output.stdout).unwrap(), acknowledged, undelivered)
 }
 
 fn connection_arguments<'a>(command: &'a [&'a str]) -> Vec<&'a str> {
@@ -403,4 +426,24 @@ async fn remote_worker_logs_follow_output_until_the_worker_finishes() {
     assert_eq!(reply["result"]["subscription"], SUBSCRIPTION);
     assert_eq!(acknowledged, vec![1, 2]);
     assert_eq!(undelivered, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_worker_blocked_reports_the_hosts_worktree_state() {
+    let (reply, _, _) =
+        scripted_worker_reply(Vec::new(), &connection_arguments(&["blocked"])).await;
+    assert_eq!(reply["result"], true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_worker_logs_time_out_when_the_worker_never_finishes() {
+    let (output, _, _) = scripted_worker_run(
+        Vec::new(),
+        true,
+        &["remote", "worker", "logs", "--subscription", SUBSCRIPTION_ID, "--timeout-seconds", "0"],
+    )
+    .await;
+    assert_eq!(output.status.code(), Some(i32::from(EXIT_TRANSPORT)));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&reply, TIMEOUT_CODE, TRANSPORT_CLASS);
 }

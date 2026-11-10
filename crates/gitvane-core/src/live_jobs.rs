@@ -643,8 +643,12 @@ fn first_endpoint(connected: &HeadlessRemoteConnection) -> Result<String> {
 
 async fn settle_connection<T>(connected: HeadlessRemoteConnection, result: Result<T>) -> Result<T> {
     let closed = connected.shutdown().await.map_err(connection_failure);
-    let value = result?;
-    closed.map(|()| value)
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Ok(_), Err(cleanup)) => Err(cleanup),
+        (Err(primary), Ok(())) => Err(primary),
+        (Err(primary), Err(cleanup)) => Err(primary.with_cleanup(cleanup)),
+    }
 }
 
 pub fn clone_failure(error: RemoteCloneFailure) -> Error {

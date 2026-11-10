@@ -2,7 +2,7 @@ use std::process::Command;
 
 use git2::{Repository, RepositoryState, Status, StatusOptions};
 use shared_errors::Error;
-use shared_types::CommitOutcome;
+use shared_types::{CherryPickOutcome, CommitOutcome};
 
 use crate::{
     git_environment::{GitEnvironmentPolicy, capture_capped_output, select_repository_location},
@@ -11,7 +11,7 @@ use crate::{
     validation::repository_operation_in_progress,
 };
 
-const OPERATION: &str = "cherry_pick";
+pub const OPERATION: &str = "cherry_pick";
 const EMPTY_REVISIONS: &str = "cherry-pick requires at least one revision";
 const INVALID_REVISION: &str = "cherry-pick revision is invalid";
 const MERGE_UNSUPPORTED: &str = "cherry-pick requires a non-merge commit";
@@ -40,7 +40,7 @@ pub fn cherry_pick_commits(
     repo_path: &str,
     revisions: &[String],
     environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
+) -> Result<CherryPickOutcome, Error> {
     if revisions.is_empty() {
         return Err(validation_error(EMPTY_REVISIONS));
     }
@@ -54,29 +54,33 @@ pub fn cherry_pick_commits(
     require_identity(&repo, environment)?;
     let mut command = git_command(&repo, environment)?;
     command.arg(GIT_CHERRY_PICK).arg(GIT_NO_EDIT).args(commits);
-    run_command(&mut command)?;
-    head_outcome(&repo)
+    run_resumable(&repo, &mut command)
 }
 
 pub fn continue_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
-    run_control(repo_path, GIT_CONTINUE, environment)
+) -> Result<CherryPickOutcome, Error> {
+    resume_control(repo_path, GIT_CONTINUE, environment)
 }
 
 pub fn abort_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
 ) -> Result<CommitOutcome, Error> {
-    run_control(repo_path, GIT_ABORT, environment)
+    let repo = open_active(repo_path)?;
+    let mut command = control_command(&repo, GIT_ABORT, environment)?;
+    if let Some(detail) = run_command(&mut command)? {
+        return Err(Error::Git { operation: OPERATION, detail });
+    }
+    head_outcome(&repo)
 }
 
 pub fn skip_cherry_pick(
     repo_path: &str,
     environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
-    run_control(repo_path, GIT_SKIP, environment)
+) -> Result<CherryPickOutcome, Error> {
+    resume_control(repo_path, GIT_SKIP, environment)
 }
 
 pub fn cherry_pick_in_progress(repo_path: &str) -> Result<bool, Error> {
@@ -107,19 +111,51 @@ fn resolve_commits(repo: &Repository, revisions: &[String]) -> Result<Vec<String
         .collect()
 }
 
-fn run_control(
-    repo_path: &str,
-    action: &str,
-    environment: GitEnvironmentPolicy,
-) -> Result<CommitOutcome, Error> {
+fn open_active(repo_path: &str) -> Result<Repository, Error> {
     let repo = open_repository(repo_path)?;
     if !is_cherry_pick(&repo) {
         return Err(validation_error(NO_ACTIVE_CHERRY_PICK));
     }
-    let mut command = git_command(&repo, environment)?;
+    Ok(repo)
+}
+
+fn control_command(
+    repo: &Repository,
+    action: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<Command, Error> {
+    let mut command = git_command(repo, environment)?;
     command.arg(GIT_CHERRY_PICK).arg(action);
-    run_command(&mut command)?;
-    head_outcome(&repo)
+    Ok(command)
+}
+
+fn resume_control(
+    repo_path: &str,
+    action: &str,
+    environment: GitEnvironmentPolicy,
+) -> Result<CherryPickOutcome, Error> {
+    let repo = open_active(repo_path)?;
+    let mut command = control_command(&repo, action, environment)?;
+    run_resumable(&repo, &mut command)
+}
+
+fn run_resumable(repo: &Repository, command: &mut Command) -> Result<CherryPickOutcome, Error> {
+    let Some(detail) = run_command(command)? else {
+        return Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: None });
+    };
+    if !stopped_on_conflict(repo)? {
+        return Err(Error::Git { operation: OPERATION, detail });
+    }
+    Ok(CherryPickOutcome { commit: head_outcome(repo)?, conflict: Some(detail) })
+}
+
+fn stopped_on_conflict(repo: &Repository) -> Result<bool, Error> {
+    if !is_cherry_pick(repo) {
+        return Ok(false);
+    }
+    let mut index = repo.index().map_err(|error| git_err(OPERATION, error))?;
+    index.read(true).map_err(|error| git_err(OPERATION, error))?;
+    Ok(index.has_conflicts())
 }
 
 fn is_cherry_pick(repo: &Repository) -> bool {
@@ -159,15 +195,15 @@ fn require_identity(repo: &Repository, environment: GitEnvironmentPolicy) -> Res
     Ok(())
 }
 
-fn run_command(command: &mut Command) -> Result<(), Error> {
+fn run_command(command: &mut Command) -> Result<Option<String>, Error> {
     let output = capture_capped_output(command, OPERATION, MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES)?;
     if output.status.success() {
-        return Ok(());
+        return Ok(None);
     }
     let detail: String =
         String::from_utf8_lossy(&output.stderr).trim().chars().take(MAX_ERROR_CHARS).collect();
     let detail = if detail.is_empty() { GIT_FAILURE.to_owned() } else { detail };
-    Err(Error::Git { operation: OPERATION, detail })
+    Ok(Some(detail))
 }
 
 fn git_command(repo: &Repository, environment: GitEnvironmentPolicy) -> Result<Command, Error> {

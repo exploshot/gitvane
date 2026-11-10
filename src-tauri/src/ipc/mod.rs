@@ -17,17 +17,17 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
-    CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest, ConflictResolution,
-    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation, DiffContextRequest,
-    DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest,
-    FileBlame, FileHistoryEntry, GraphDateMap, GraphDateMapOutcome, GraphDateSelection,
-    GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRange, GraphHeatRangeOutcome,
-    GraphInsightUnavailableReason, GraphPage, GraphPageRequest, GraphRefsPage,
-    GraphRefsPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HistorySearchOutcome,
-    HistorySearchRequest, HunkSelection, ImageBlobRead, JobCancelRequest, JobId, JobProgress,
-    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
-    PullRequest, PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability, RebaseExecution,
-    RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
+    CherryPickOutcome, CommitGraph, CommitIdentity, CommitOutcome, CommitRange, CommitRequest,
+    ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
+    FetchOutcome, FetchRequest, FileBlame, FileHistoryEntry, GraphDateMap, GraphDateMapOutcome,
+    GraphDateSelection, GraphDateSelectionOutcome, GraphHeatMetric, GraphHeatRange,
+    GraphHeatRangeOutcome, GraphInsightUnavailableReason, GraphPage, GraphPageRequest,
+    GraphRefsPage, GraphRefsPageRequest, GraphSeedFilter, HistoryEdit, HistoryIndexStatus,
+    HistorySearchOutcome, HistorySearchRequest, HunkSelection, ImageBlobRead, JobCancelRequest,
+    JobId, JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
+    PullOutcome, PullRequest, PushOutcome, PushRefspecRequest, PushRequest, RebaseAvailability,
+    RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryListing, RemoteEntry,
     RepositoryCommandOptions, RepositoryEndpoint, RepositorySettings, RepositoryStatus,
     ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry, StashListing,
     StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection, SubmoduleListing,
@@ -1373,6 +1373,16 @@ pub async fn revert_commit(
     .map_err(IpcError::from)
 }
 
+fn completed_cherry_pick(outcome: CherryPickOutcome) -> Result<CommitOutcome, IpcError> {
+    match outcome.conflict {
+        Some(detail) => Err(IpcError::from(shared_errors::Error::Git {
+            operation: git_engine::CHERRY_PICK_OPERATION,
+            detail,
+        })),
+        None => Ok(outcome.commit),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn cherry_pick_commits(
@@ -1391,6 +1401,7 @@ pub async fn cherry_pick_commits(
     .await?
     .into_cherry_pick_commits()
     .map_err(IpcError::from)
+    .and_then(completed_cherry_pick)
 }
 
 #[tauri::command]
@@ -1410,6 +1421,7 @@ pub async fn continue_cherry_pick(
     .await?
     .into_continue_cherry_pick()
     .map_err(IpcError::from)
+    .and_then(completed_cherry_pick)
 }
 
 #[tauri::command]
@@ -1448,6 +1460,7 @@ pub async fn skip_cherry_pick(
     .await?
     .into_skip_cherry_pick()
     .map_err(IpcError::from)
+    .and_then(completed_cherry_pick)
 }
 
 #[tauri::command]

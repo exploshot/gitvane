@@ -5,16 +5,18 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector};
+use gitvane_gpui::element_ids::{
+    SETTINGS_CLOSE_ID, SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
+};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
+use gitvane_gpui::model::{RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
-use gitvane_gpui::views::SettingsView;
+use gitvane_gpui::views::{SettingsClosed, SettingsView};
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
-use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingScope};
+use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{AppSettings, RepositorySettings};
 use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument,
@@ -457,4 +459,37 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
     view.update(window_cx, |view, cx| view.reset_all_shortcuts(cx));
     redraw(window_cx);
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 1);
+}
+const OPENED_CATEGORY: SettingCategory = SettingCategory::Keyboard;
+#[gpui::test]
+fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let closed = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let counter = closed.clone();
+    window_cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, _: &SettingsClosed, _| counter.set(counter.get() + 1)).detach()
+    });
+    let categories = view.read_with(window_cx, |view, _| view.model().page().categories.len());
+    assert!(categories > 1);
+    let initial = view.read_with(window_cx, |view, _| view.model().page().selected);
+    assert_ne!(initial, Some(OPENED_CATEGORY));
+    view.update(window_cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(OPENED_CATEGORY), cx)
+    });
+    let opened = view.read_with(window_cx, |view, _| view.model().page().selected);
+    assert_eq!(opened, Some(OPENED_CATEGORY));
+    assert!(view.read_with(window_cx, |view, _| view.managed_page().is_none()));
+    redraw(window_cx);
+    assert_eq!(closed.get(), 0);
+    support::click(window_cx, SETTINGS_CLOSE_ID.to_owned());
+    window_cx.run_until_parked();
+    assert_eq!(closed.get(), 1);
 }

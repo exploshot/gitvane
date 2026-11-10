@@ -25,15 +25,16 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID,
-    SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_CLOSE_ID,
+    SETTINGS_OPEN_FILE_ID, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
+    SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    SettingsModel, SettingsState,
+    SettingsDestination, SettingsModel, SettingsState,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
@@ -87,6 +88,10 @@ fn load_state(
 pub struct SettingsApplied;
 
 impl EventEmitter<SettingsApplied> for SettingsView {}
+
+pub struct SettingsClosed;
+
+impl EventEmitter<SettingsClosed> for SettingsView {}
 
 pub struct SettingsView {
     store: Arc<SqlStore>,
@@ -158,6 +163,18 @@ impl SettingsView {
             self.load_managed(ManagedPage::EngineRemotes, cx);
         }
         cx.notify();
+    }
+
+    pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        match destination {
+            SettingsDestination::Category(category) => self.select(category, cx),
+            SettingsDestination::Managed(page) => self.select_managed(page, cx),
+        }
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
+        cx.emit(SettingsClosed);
     }
 
     pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
@@ -827,6 +844,12 @@ impl Render for SettingsView {
             &on_managed,
         );
         let page = self.render_page(&page.rows, cx);
+        let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(text_action(
+            SETTINGS_CLOSE_ID,
+            copy::SETTINGS_CLOSE,
+            true,
+            cx.listener(|this, _: &ClickEvent, _, cx| this.close(cx)),
+        ));
         let controls = self.managed.is_none().then(|| {
             [
                 self.scope_switch(cx),
@@ -839,7 +862,7 @@ impl Render for SettingsView {
                 .into_any_element(),
             ]
         });
-        settings_shell(copy::SETTINGS_TITLE, controls, tree, page)
+        settings_shell(copy::SETTINGS_TITLE, controls, close, tree, page)
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
             .on_mouse_down(

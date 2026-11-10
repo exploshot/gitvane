@@ -331,7 +331,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/repository_model': '642ff458930e3efb02aac41e34272a674d4f0149ab81acaedeafe6a67991b0a3',
     'gitvane-gpui/diff_viewer': '20118e227e7fe5791e940884eb8fb1e3cd68856299563cd06e8a5eda66b1ffc2',
     'gitvane-gpui/managed_settings': 'd5c1569cc3977a020cb87e71accd30dab46b6933ff2a75638a3ae4342e1446b5',
-    'gitvane-gpui/settings_view': '2a546740071c2f7719ef01a4eb49dd1773e8b61dfd63213079af990d9b867578',
+    'gitvane-gpui/settings_view': '940ed6aab46ab1dd67b4906160e06f60227d36b8c594e27b1987b4e614c96765',
     'gitvane-gpui/commit_detail': 'd2f088f2ffd0c08665d01163e498965d44dfe8ce0b7cbde64a82c1a0e6cf2792',
     'gitvane-gpui/commit_graph': '356ca22280396b2b7553b4691932c887f8caeed02958dd93289248c0d4e274ee',
     'gitvane-gpui/working_tree': '8d0de4ed6d86c338ef0ce091af890f0d3e344599b7feb9973b7a962b721eaabe',

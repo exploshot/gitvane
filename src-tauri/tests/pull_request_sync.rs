@@ -65,6 +65,8 @@ const CAUSE_SPLIT_ERROR_VARIANT: &str = "Transport";
 const PROVIDER_RESPONSE_VARIANT: &str = "ProviderResponse";
 const PROVIDER_RESPONSE_ARM_PREFIX: &str = "Error::ProviderResponse {";
 const TRANSPORT_CAUSE_ENUM: &str = "TransportCause";
+const RATE_LIMIT_RETRY_AFTER_SECONDS: i64 = 60;
+const RATE_LIMITED_REPLY_COUNT: i64 = 3;
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
 const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
 const EXPECTED_STORE_FAILURE_CODE: &str = "store";
@@ -234,6 +236,14 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
         .count();
     // see NGG-1974
     assert!(remote_clone_code_count > 1, "RemoteClone splits the clone code");
+    let history_index_retry_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches("Error::HistoryIndexRetry {")
+        .count();
+    assert!(history_index_retry_code_count > 1, "HistoryIndexRetry splits its code");
+    let job_cancelled_code_count = include_str!("../../crates/shared-errors/src/code.rs")
+        .matches("Error::JobCancelled {")
+        .count();
+    assert!(job_cancelled_code_count > 1, "JobCancelled splits its code");
     let transport_cause_count = enum_variants(source, TRANSPORT_CAUSE_ENUM).len();
     assert!(transport_cause_count > 1, "{TRANSPORT_CAUSE_ENUM} splits the transport code");
     let agent_run_source = include_str!("../../crates/shared-errors/src/agent_run.rs");
@@ -274,6 +284,10 @@ fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
             - 1
             // see NGG-1974
             + remote_clone_code_count
+            - 1
+            + history_index_retry_code_count
+            - 1
+            + job_cancelled_code_count
             - 1
             + transport_cause_count
             + agent_run_reason_count
@@ -1052,7 +1066,7 @@ async fn a_rate_limited_refusal_records_the_rate_limited_failure() {
     let mut rate_headers = HeaderMap::new();
     rate_headers.insert(
         reqwest::header::HeaderName::from_static("retry-after"),
-        reqwest::header::HeaderValue::from_static("60"),
+        reqwest::header::HeaderValue::from(RATE_LIMIT_RETRY_AFTER_SECONDS.unsigned_abs()),
     );
     let replies = vec![
         Ok(HttpResponse {
@@ -1088,7 +1102,14 @@ async fn a_rate_limited_refusal_records_the_rate_limited_failure() {
 
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited { reset_at: None }));
+    assert_eq!(
+        state.failure,
+        Some(PullRequestSyncFailure::RateLimited {
+            reset_at: Some(
+                BASE_TIMESTAMP + RATE_LIMIT_RETRY_AFTER_SECONDS * RATE_LIMITED_REPLY_COUNT
+            ),
+        })
+    );
 }
 
 #[tokio::test]
@@ -1811,7 +1832,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     let mut rate_headers = HeaderMap::new();
     rate_headers.insert(
         reqwest::header::HeaderName::from_static("retry-after"),
-        reqwest::header::HeaderValue::from_static("60"),
+        reqwest::header::HeaderValue::from(RATE_LIMIT_RETRY_AFTER_SECONDS.unsigned_abs()),
     );
     let mut ok_headers = HeaderMap::new();
     ok_headers.insert(
@@ -1859,7 +1880,14 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
 
     let state = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
-    assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited { reset_at: None }));
+    assert_eq!(
+        state.failure,
+        Some(PullRequestSyncFailure::RateLimited {
+            reset_at: Some(
+                BASE_TIMESTAMP + RATE_LIMIT_RETRY_AFTER_SECONDS * RATE_LIMITED_REPLY_COUNT
+            ),
+        })
+    );
     let expected_checkpoint = "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc&with_merge_status_recheck=true&with_labels_details=true";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 

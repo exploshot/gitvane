@@ -28,7 +28,7 @@ use crate::element_ids::{
     hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, deliver_from_task};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
@@ -50,6 +50,7 @@ use crate::runtime::{
 };
 use crate::theme;
 
+const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
@@ -207,6 +208,22 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(data) => {
+                self.messages.update(cx, |messages, cx| match data.tags.failure() {
+                    Some(error) => {
+                        let key = MessageKey {
+                            group: TAGS_MESSAGE_GROUP.to_owned(),
+                            kind: MessageKind::RepositoryTagsFailed,
+                            code: Some(error.code().to_owned()),
+                        };
+                        messages.push_keyed(
+                            key,
+                            copy::TAGS_LOAD_FAILED,
+                            Some(error.to_string()),
+                            cx,
+                        );
+                    }
+                    None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
+                });
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);

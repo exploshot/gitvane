@@ -81,9 +81,31 @@ impl OperationKind {
 }
 
 #[derive(Debug, Clone)]
+pub enum TagState {
+    Listed(Vec<String>),
+    Unavailable(Error),
+}
+
+impl TagState {
+    pub fn from_read(read: Result<Vec<String>>) -> Self {
+        match read {
+            Ok(tags) => Self::Listed(tags),
+            Err(error) => Self::Unavailable(error),
+        }
+    }
+
+    pub fn failure(&self) -> Option<&Error> {
+        match self {
+            Self::Listed(_) => None,
+            Self::Unavailable(error) => Some(error),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
-    pub tags: Vec<String>,
+    pub tags: TagState,
     pub remotes: Vec<RemoteEntry>,
     pub stashes: Vec<StashEntry>,
     pub merging: bool,
@@ -189,8 +211,13 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
 }
 
 fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let mut names: Vec<&String> =
-        data.tags.iter().filter(|tag| matches_query(tag, query)).collect();
+    let tags = match &data.tags {
+        TagState::Listed(tags) => tags,
+        TagState::Unavailable(_) => {
+            return RefGroup { heading: Some(copy::TAGS_UNAVAILABLE.to_owned()), rows: Vec::new() };
+        }
+    };
+    let mut names: Vec<&String> = tags.iter().filter(|tag| matches_query(tag, query)).collect();
     names.sort_unstable();
     RefGroup {
         heading: None,
@@ -237,8 +264,14 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     ];
     sections
         .into_iter()
-        .filter(|section| section.row_count() > 0 || is_open_remote(section))
+        .filter(|section| {
+            section.row_count() > 0 || is_open_remote(section) || is_unavailable_tags(section, data)
+        })
         .collect()
+}
+
+fn is_unavailable_tags(section: &RefSection, data: &RepositoryData) -> bool {
+    matches!(section.kind, RefSectionKind::Tags) && data.tags.failure().is_some()
 }
 
 fn is_open_remote(section: &RefSection) -> bool {

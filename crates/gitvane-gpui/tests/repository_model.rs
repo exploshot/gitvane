@@ -1,6 +1,6 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
+    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData, TagState,
     sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -41,7 +41,7 @@ fn data() -> RepositoryData {
             branch("origin/main", RefKind::RemoteBranch, Some("origin"), false, 0),
             branch("origin/feature", RefKind::RemoteBranch, Some("origin"), false, 0),
         ],
-        tags: vec!["v2".to_owned(), "v1".to_owned()],
+        tags: TagState::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
         remotes: vec![
             RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
             RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
@@ -50,6 +50,13 @@ fn data() -> RepositoryData {
         merging: false,
         rebasing: false,
         cherry_picking: false,
+    }
+}
+
+fn listed_tag_count(data: &RepositoryData) -> usize {
+    match &data.tags {
+        TagState::Listed(tags) => tags.len(),
+        TagState::Unavailable(_) => 0,
     }
 }
 
@@ -140,7 +147,7 @@ fn row_ids_are_unique_across_kinds() {
     unique.sort();
     unique.dedup();
     let fixture = data();
-    let population = fixture.branches.len() + fixture.tags.len() + fixture.stashes.len();
+    let population = fixture.branches.len() + listed_tag_count(&fixture) + fixture.stashes.len();
     assert!(population > 0);
     assert_eq!(ids.len(), population);
     assert_eq!(unique.len(), ids.len());
@@ -304,4 +311,39 @@ fn late_watch_failures_cannot_override_a_newer_load() {
     );
     gate.begin();
     assert_eq!(gate.watch_unavailable(started, &effect), None);
+}
+
+#[test]
+fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
+    let detail = Error::Git { operation: "list_tags", detail: "tag read failed".to_owned() };
+    let tags = TagState::from_read(Err(detail));
+    let failure = tags.failure().map(Error::to_string);
+    assert!(failure.as_deref().is_some_and(|text| text.contains("tag read failed")));
+    let fixture = RepositoryData { tags, ..data() };
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(fixture)) else {
+        panic!("a failed tag read must not fail the load");
+    };
+    let sections = sidebar_sections(&loaded, "");
+    let tags: Vec<_> =
+        sections.iter().filter(|section| section.kind == RefSectionKind::Tags).collect();
+    assert_eq!(tags.len(), 1);
+    assert_eq!(tags[0].row_count(), 0);
+    assert_eq!(tags[0].groups[0].heading.as_deref(), Some(copy::TAGS_UNAVAILABLE));
+    assert!(!labels(&loaded, "", RefSectionKind::Branches).is_empty());
+}
+
+#[test]
+fn a_failed_branch_read_still_fails_the_load() {
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let error = Error::Git { operation: "list_branches", detail: "refs unreadable".to_owned() };
+    assert!(matches!(gate.resolve(generation, Err(error)), LoadEffect::Failed(_)));
+}
+
+#[test]
+fn a_listed_tag_read_reports_no_failure() {
+    let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
+    assert!(tags.failure().is_none());
 }

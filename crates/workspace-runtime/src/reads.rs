@@ -1415,7 +1415,7 @@ fn dispatch_read(
                 indexed_nodes.as_deref(),
             )?))
         }
-        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path, environment)?)),
+        ReadOperation::Tags {} => Ok(ReadResult::Tags(git_engine::list_tags(path)?)),
         ReadOperation::ResolveRevision { revision } => {
             git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
         }

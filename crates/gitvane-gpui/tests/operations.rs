@@ -2,8 +2,8 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog, OperationAction,
     OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
-    RebaseDraft, RepositoryData, StepMove, classify_results, finish_plan, integration_slug,
-    mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
+    RebaseDraft, RepositoryData, StepMove, TagState, classify_results, finish_plan,
+    integration_slug, mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
     unavailable_reason,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -42,7 +42,7 @@ fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
 fn data() -> RepositoryData {
     RepositoryData {
         branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
-        tags: Vec::new(),
+        tags: TagState::Listed(Vec::new()),
         remotes: Vec::new(),
         stashes: Vec::new(),
         merging: false,

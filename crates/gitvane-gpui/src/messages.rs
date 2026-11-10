@@ -34,6 +34,7 @@ pub enum MessageKind {
     WindowBoundsSaveFailed,
     SettingsInvalid,
     SettingsFailed,
+    RepositoryTagsFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +127,20 @@ enum ToastTone {
 #[derive(Clone)]
 struct Toast {
     id: u64,
+    entries: Vec<u64>,
     summary: SharedString,
     tone: ToastTone,
     action: Option<ToastAction>,
+    count: usize,
+}
+
+impl Toast {
+    fn repeats(&self, other: &Self) -> bool {
+        self.summary == other.summary
+            && self.tone == other.tone
+            && self.action.is_none()
+            && other.action.is_none()
+    }
 }
 
 pub struct MessageCentre {
@@ -154,7 +166,16 @@ impl MessageCentre {
         self.toasts.iter().map(|toast| toast.summary.clone()).collect()
     }
 
-    fn show(&mut self, toast: Toast, cx: &mut Context<Self>) {
+    pub fn toast_counts(&self) -> Vec<usize> {
+        self.toasts.iter().map(|toast| toast.count).collect()
+    }
+
+    fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
+        if let Some(position) = self.toasts.iter().position(|shown| shown.repeats(&toast)) {
+            let repeated = self.toasts.remove(position);
+            toast.count = repeated.count + 1;
+            toast.entries.extend(repeated.entries);
+        }
         let id = toast.id;
         let lifetime = match toast.tone {
             ToastTone::Failure => theme::TOAST_ERROR_DURATION,
@@ -197,7 +218,10 @@ impl MessageCentre {
     ) {
         let summary = summary.into();
         let id = self.insert(severity, summary.clone(), detail, None, action.clone());
-        self.show(Toast { id, summary, tone: severity.toast_tone(), action }, cx);
+        self.show(
+            Toast { id, entries: vec![id], summary, tone: severity.toast_tone(), action, count: 1 },
+            cx,
+        );
         cx.notify();
     }
 
@@ -209,7 +233,14 @@ impl MessageCentre {
     ) {
         let id = self.next_toast_id();
         self.show(
-            Toast { id, summary: summary.into(), tone: ToastTone::Success, action: Some(action) },
+            Toast {
+                id,
+                entries: Vec::new(),
+                summary: summary.into(),
+                tone: ToastTone::Success,
+                action: Some(action),
+                count: 1,
+            },
             cx,
         );
         cx.notify();
@@ -238,7 +269,17 @@ impl MessageCentre {
         }
         let summary = summary.into();
         let id = self.insert(severity, summary.clone(), detail, Some(key), None);
-        self.show(Toast { id, summary, tone: severity.toast_tone(), action: None }, cx);
+        self.show(
+            Toast {
+                id,
+                entries: vec![id],
+                summary,
+                tone: severity.toast_tone(),
+                action: None,
+                count: 1,
+            },
+            cx,
+        );
         cx.notify();
     }
 
@@ -250,8 +291,19 @@ impl MessageCentre {
             .map(|message| message.id)
             .collect::<Vec<_>>();
         self.entries.retain(|message| !dismissed.contains(&message.id));
-        self.toasts.retain(|toast| !dismissed.contains(&toast.id));
+        self.forget_toast_entries(&dismissed);
         cx.notify();
+    }
+
+    fn forget_toast_entries(&mut self, ids: &[u64]) {
+        self.toasts.retain_mut(|toast| {
+            let tracked = toast.entries.len();
+            toast.entries.retain(|id| !ids.contains(id));
+            if tracked > 0 {
+                toast.count = toast.entries.len();
+            }
+            tracked == 0 || !toast.entries.is_empty()
+        });
     }
 
     fn insert(
@@ -292,7 +344,7 @@ impl MessageCentre {
 
     pub fn dismiss_entries(&mut self, ids: &[u64], cx: &mut Context<Self>) {
         self.entries.retain(|message| !ids.contains(&message.id));
-        self.toasts.retain(|toast| !ids.contains(&toast.id));
+        self.forget_toast_entries(ids);
         cx.notify();
     }
 
@@ -360,6 +412,9 @@ impl MessageCentre {
             .border_color(rgb(border))
             .bg(rgb(theme::palette().surface_raised))
             .child(div().child(toast.summary))
+            .children((toast.count > 1).then(|| {
+                div().child(SharedString::from(format!("{}{}", toast.count, copy::REPEAT_SUFFIX)))
+            }))
             .child(div().flex().gap_2().children(action).child(action_button(
                 toast_dismiss_id(id),
                 copy::DISMISS,
@@ -380,6 +435,9 @@ impl Render for MessageCentre {
         let hidden = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
         let toasts = self.toasts[hidden..].to_vec();
         div()
+            .absolute()
+            .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
+            .right(px(theme::TOAST_RIGHT_OFFSET_PX))
             .flex()
             .flex_col()
             .gap_2()

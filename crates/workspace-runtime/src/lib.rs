@@ -83,6 +83,7 @@ pub mod repository_watch;
 mod result_accessors;
 pub mod settings_document;
 pub mod settings_watch;
+pub mod signing_rows;
 pub mod stack_mutation;
 pub mod structural_helper;
 pub mod subproject_path;

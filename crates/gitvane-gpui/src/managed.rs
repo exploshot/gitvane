@@ -16,7 +16,7 @@ use crate::copy;
 use crate::model::{
     CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
     ManagedRow, about_rows, engine_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, push_outcome_rows, signing_rows,
+    layer_rows, model_provider_rows, push_outcome_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -125,13 +125,6 @@ impl ManagedBackend {
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;
                     Ok(model_provider_rows(&snapshot))
                 }
-                ManagedPage::CommitSigning => {
-                    blocking(|| {
-                        git_engine::get_signing_settings(None)
-                            .map(|settings| signing_rows(&settings))
-                    })
-                    .await
-                }
                 ManagedPage::GuestImage => guest_layers::status(&data_dir)
                     .await
                     .and_then(|layers| guest_layer_rows(&layers)),
@@ -183,11 +176,6 @@ impl ManagedBackend {
                     model_providers::mutate_with_probe(store, &root, revision, mutation)
                         .await
                         .map(|_| None)
-                }
-                ManagedCommand::SetSigning { key, value } => {
-                    blocking(move || git_engine::set_global_signing_value(key, value))
-                        .await
-                        .map(|()| None)
                 }
                 ManagedCommand::ActivateLayer(name) => {
                     user_layers::activate(&data_dir, &name).await.map(|_| None)

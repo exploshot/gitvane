@@ -17,17 +17,6 @@ pub const ACTION_DISABLE: &str = "Disable";
 pub const ACTION_REMOVE: &str = "Remove";
 pub const ACTION_REVOKE: &str = "Revoke";
 pub const ACTION_ACTIVATE: &str = "Activate";
-pub const ACTION_SIGN_COMMITS: &str = "Sign commits";
-pub const ACTION_STOP_SIGNING_COMMITS: &str = "Stop signing commits";
-pub const ACTION_SIGN_TAGS: &str = "Sign tags";
-pub const ACTION_STOP_SIGNING_TAGS: &str = "Stop signing tags";
-pub const ACTION_FORMAT_PREFIX: &str = "Use";
-pub const SIGNING_FORMAT_TITLE: &str = "Signature format";
-pub const SIGNING_KEY_TITLE: &str = "Signing key";
-pub const SIGNING_COMMITS_TITLE: &str = "Commit signing";
-pub const SIGNING_TAGS_TITLE: &str = "Tag signing";
-pub const SIGNING_GPG_PROGRAM_TITLE: &str = "GPG program";
-pub const SIGNING_SSH_PROGRAM_TITLE: &str = "SSH signing program";
 pub const MODEL_READY: &str = "ready";
 pub const MODEL_SIGNED_IN: &str = "signed in";
 pub const MODEL_SIGNED_OUT: &str = "signed out";
@@ -78,7 +67,6 @@ pub fn page_label(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => "Git host accounts",
         ManagedPage::ModelProviders => "Model providers",
-        ManagedPage::CommitSigning => "Commit signing",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
         ManagedPage::EngineRemotes => "Engine and remotes",

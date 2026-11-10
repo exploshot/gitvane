@@ -1,24 +1,19 @@
 use std::path::Path;
 
-use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
 use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use gitvane_core::provider_accounts::SavedAccounts;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderTokenKind;
 use shared_types::user_guest_layer::UserLayerStatus;
-use shared_types::{SigningFormat, SigningSettings};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
 use crate::model::{CommandKind, CommandReport};
 
-const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
     GitAccounts,
     ModelProviders,
-    CommitSigning,
     GuestImage,
     UserLayers,
     EngineRemotes,
@@ -26,10 +21,9 @@ pub enum ManagedPage {
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::GitAccounts,
         Self::ModelProviders,
-        Self::CommitSigning,
         Self::GuestImage,
         Self::UserLayers,
         Self::EngineRemotes,
@@ -42,7 +36,6 @@ pub enum ManagedCommand {
     Disconnect(String),
     SetModelEnabled { account: String, enabled: bool, revision: String },
     RemoveModel { account: String, revision: String },
-    SetSigning { key: &'static str, value: &'static str },
     ActivateLayer(String),
     RemoveLayer(String),
     FetchGuestLayer(String),
@@ -232,77 +225,6 @@ fn availability_label(availability: ModelProviderAvailability) -> &'static str {
         ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
         ModelProviderAvailability::Unavailable => copy::MODEL_UNAVAILABLE,
     }
-}
-
-fn format_name(format: SigningFormat) -> &'static str {
-    match format {
-        SigningFormat::Openpgp => OPENPGP,
-        SigningFormat::Ssh => SSH,
-        SigningFormat::X509 => X509,
-    }
-}
-
-fn toggle_action(
-    on: bool,
-    key: &'static str,
-    enable: &'static str,
-    disable: &'static str,
-) -> ManagedAction {
-    let (label, value) = if on { (disable, FALSE) } else { (enable, TRUE) };
-    action(label, ManagedCommand::SetSigning { key, value })
-}
-
-pub fn signing_rows(settings: &SigningSettings) -> Vec<ManagedRow> {
-    let global = &settings.global;
-    let current = format_name(global.format);
-    let formats = SIGNING_FORMATS
-        .iter()
-        .filter(|name| **name != current)
-        .map(|name| {
-            action(
-                format!("{} {name}", copy::ACTION_FORMAT_PREFIX),
-                ManagedCommand::SetSigning { key: FORMAT_KEY, value: name },
-            )
-        })
-        .collect();
-    vec![
-        row(FORMAT_KEY, copy::SIGNING_FORMAT_TITLE, current, formats),
-        row(
-            COMMIT_KEY,
-            copy::SIGNING_COMMITS_TITLE,
-            on_off(global.commit_sign),
-            vec![toggle_action(
-                global.commit_sign,
-                COMMIT_KEY,
-                copy::ACTION_SIGN_COMMITS,
-                copy::ACTION_STOP_SIGNING_COMMITS,
-            )],
-        ),
-        row(
-            TAG_KEY,
-            copy::SIGNING_TAGS_TITLE,
-            on_off(global.tag_sign),
-            vec![toggle_action(
-                global.tag_sign,
-                TAG_KEY,
-                copy::ACTION_SIGN_TAGS,
-                copy::ACTION_STOP_SIGNING_TAGS,
-            )],
-        ),
-        row(copy::SIGNING_KEY_TITLE, copy::SIGNING_KEY_TITLE, &global.key, Vec::new()),
-        row(
-            copy::SIGNING_GPG_PROGRAM_TITLE,
-            copy::SIGNING_GPG_PROGRAM_TITLE,
-            &global.gpg_program,
-            Vec::new(),
-        ),
-        row(
-            copy::SIGNING_SSH_PROGRAM_TITLE,
-            copy::SIGNING_SSH_PROGRAM_TITLE,
-            &global.ssh_program,
-            Vec::new(),
-        ),
-    ]
 }
 
 pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {

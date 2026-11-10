@@ -6,6 +6,7 @@ use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
 };
+use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_click, badge, muted_text, section_title, stepper, tab_pill,
@@ -113,10 +114,14 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
     )
 }
 
-fn control(row: &SettingRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
-    let key = row.descriptor.key;
+fn control(
+    key: &'static str,
+    display: &SettingDisplay,
+    state: SettingRowState,
+    handlers: &SettingRowHandlers,
+) -> Div {
     let editing = state.editing;
-    match &row.display {
+    match display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
             *on,
@@ -185,8 +190,27 @@ pub fn setting_row(
             muted_text(row.descriptor.description).into_any_element(),
             muted_text(key).into_any_element(),
         ],
-        [control(row, state, handlers).into_any_element()]
+        [control(key, &row.display, state, handlers).into_any_element()]
             .into_iter()
             .chain(reset.map(IntoElement::into_any_element)),
+    )
+}
+
+pub fn signing_row(row: &SigningRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
+    let key = row.key.config_key();
+    settings_row_frame(
+        setting_row_selector(key),
+        [
+            section_title(copy::signing_label(row.key)).into_any_element(),
+            muted_text(copy::signing_description(row.key)).into_any_element(),
+            muted_text(key).into_any_element(),
+        ]
+        .into_iter()
+        .chain(
+            row.effective
+                .as_ref()
+                .map(|effective| muted_text(copy::signing_effective(effective)).into_any_element()),
+        ),
+        [control(key, &row.display, state, handlers).into_any_element()],
     )
 }

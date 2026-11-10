@@ -10,6 +10,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use workspace_runtime::repository_settings;
@@ -35,7 +36,7 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, agent_status_rows,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
@@ -110,6 +111,8 @@ pub struct SettingsView {
     repository: Option<PathBuf>,
     signing_generation: u64,
     outcome: Vec<ManagedRow>,
+    agent_status: Option<AgentSettingsStatus>,
+    agent_status_loading: bool,
 }
 
 impl SettingsView {
@@ -137,6 +140,8 @@ impl SettingsView {
             repository: None,
             signing_generation: 0,
             outcome: Vec::new(),
+            agent_status: None,
+            agent_status_loading: false,
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -183,6 +188,10 @@ impl SettingsView {
         .detach();
     }
 
+    pub fn agent_status(&self) -> Option<&AgentSettingsStatus> {
+        self.agent_status.as_ref()
+    }
+
     pub fn managed_page(&self) -> Option<ManagedPage> {
         self.managed.as_ref().map(|(page, _)| *page)
     }
@@ -215,6 +224,48 @@ impl SettingsView {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         cx.emit(SettingsClosed);
+    }
+
+    fn load_agent_status(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.agent_status_loading || self.model.page().selected != Some(SettingCategory::Agents)
+        {
+            return;
+        }
+        self.agent_status_loading = true;
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let loading = backend.agent_status();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_AGENT_STATUS, loading, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.agent_status_loading = false;
+                match outcome {
+                    Ok(status) => {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.dismiss_group(copy::AGENT_STATUS_LOAD_GROUP, cx)
+                        });
+                        view.agent_status = Some(status);
+                        cx.notify();
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        copy::AGENT_STATUS_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        None,
+                        copy::AGENT_STATUS_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
@@ -724,16 +775,24 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn change_model(&mut self, change: impl FnOnce(&mut SettingsModel), cx: &mut Context<Self>) {
+        let before = self.model.page().selected;
+        change(&mut self.model);
+        if self.model.page().selected != before || self.agent_status.is_none() {
+            self.load_agent_status(cx);
+        }
+    }
+
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.select(category);
+        self.change_model(|model| model.select(category), cx);
         self.managed = None;
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
         self.commit_editing(cx);
-        self.model.set_scope(scope);
+        self.change_model(|model| model.set_scope(scope), cx);
         cx.notify();
     }
 
@@ -748,7 +807,7 @@ impl SettingsView {
                 return;
             }
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
-                self.model.set_query(query);
+                self.change_model(|model| model.set_query(query), cx);
                 cx.notify();
             }
             return;
@@ -838,19 +897,33 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, shortcut }
     }
 
-    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
+    fn managed_list(rows: &[ManagedRow], extra: &[ManagedRow], cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        div()
+            .flex()
+            .flex_col()
+            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command)))
+    }
+
+    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let body = match state {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
-            ManagedState::Loaded(rows) => div().flex().flex_col().children(
-                rows.iter().chain(&self.outcome).map(|row| managed_row(row, &on_command)),
-            ),
+            ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
         };
         body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
+    }
+
+    fn agent_status_group(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if self.model.page().selected != Some(SettingCategory::Agents) {
+            return None;
+        }
+        self.agent_status
+            .as_ref()
+            .map(|status| Self::managed_list(&agent_status_rows(status), &[], cx))
     }
 
     fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
@@ -881,6 +954,7 @@ impl SettingsView {
                             .map(|(_, buffer)| buffer.as_str()),
                         recording: self.recording,
                         shortcuts: &self.shortcuts,
+                        agent_status: self.agent_status.as_ref(),
                     };
                     div()
                         .flex()
@@ -893,6 +967,7 @@ impl SettingsView {
                                 signing_row(row, state(row.key.config_key()), &handlers)
                             }),
                         )
+                        .children(self.agent_status_group(cx))
                 }
             };
         settings_page(body)

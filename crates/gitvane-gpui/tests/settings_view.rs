@@ -198,7 +198,12 @@ impl Render for RowHost {
             setting_row(
                 row,
                 self.scope,
-                SettingRowState { editing: None, recording: None, shortcuts: &shortcuts },
+                SettingRowState {
+                    editing: None,
+                    recording: None,
+                    shortcuts: &shortcuts,
+                    agent_status: None,
+                },
                 &handlers,
             )
         }))

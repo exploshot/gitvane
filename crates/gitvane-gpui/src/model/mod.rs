@@ -53,8 +53,8 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use managed::{
-    EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, about_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
+    ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,

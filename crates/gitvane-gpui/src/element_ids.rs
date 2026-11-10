@@ -544,6 +544,10 @@ pub fn settings_category_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
 }
 
+pub fn settings_category_selector(slug: &str) -> String {
+    format!("{SETTINGS_CATEGORY_PREFIX}{slug}")
+}
+
 pub fn settings_scope_id(scope: SettingScope) -> SharedString {
     let slug = match scope {
         SettingScope::Global => SETTINGS_SCOPE_GLOBAL_SLUG,

@@ -10,6 +10,7 @@ use shared_types::account_registry::{
 };
 use shared_types::agent_runtime::{AgentRunId, IsolationClass};
 use shared_types::model_pool_history::ModelPoolObservability;
+use shared_types::{AgentSettingsStatus, IsolationBackendPreference};
 use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -29,6 +30,7 @@ pub use workspace_runtime::agent_run_launch::{
 use workspace_runtime::guest_layers::{
     CLAUDE_CODE_LAYER_NAME, CODEX_LAYER_NAME, GuestLayerStatus, status as guest_layer_status,
 };
+use workspace_runtime::operational_settings;
 
 const MODEL_PROVIDER_PROFILE_DIRECTORY: &str = "model-provider-profiles";
 const MODEL_PROVIDER_PROBE_CONCURRENCY: usize = 8;
@@ -521,6 +523,68 @@ pub fn tool_availability_for_settings_from_resolution(
         }) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+pub async fn agent_settings_status(
+    store: &SqlStore,
+    data_dir: &Path,
+) -> Result<AgentSettingsStatus> {
+    let preference = operational_settings::app_settings(store)?.sandboxing.isolation_backend;
+    agent_settings_status_with_guest_status(preference, data_dir, |directory| async move {
+        guest_layer_status(&directory).await
+    })
+    .await
+}
+
+pub async fn agent_settings_status_with_guest_status<F, Fut>(
+    preference: IsolationBackendPreference,
+    data_dir: &Path,
+    guest_status: F,
+) -> Result<AgentSettingsStatus>
+where
+    F: FnOnce(PathBuf) -> Fut,
+    Fut: Future<Output = Result<Vec<GuestLayerStatus>>>,
+{
+    let preferred = match preference {
+        IsolationBackendPreference::MicroVm => IsolationClass::MicroVm,
+    };
+    let (effective_backend, fallback_reason, layers) =
+        match guest_status(data_dir.to_path_buf()).await {
+            Ok(layers) => (Some(preferred), None, layers),
+            Err(error) => {
+                (host_isolation_fallback(), Some(recoverable_guest_refusal(error)?), Vec::new())
+            }
+        };
+    let (codex_installed, claude_code_installed) =
+        tool_availabilities_for_backend_with_guest_status(
+            effective_backend,
+            Some(data_dir),
+            |_| async move { Ok(layers) },
+        )
+        .await?;
+    Ok(AgentSettingsStatus {
+        codex_installed,
+        claude_code_installed,
+        effective_backend,
+        fallback_reason,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    })
+}
+
+fn recoverable_guest_refusal(error: Error) -> Result<MicroVmRefusal> {
+    use MicroVmRefusal::{GuestLayerUnavailable, WrongArchitecture};
+    match error {
+        Error::MicroVmRefused {
+            reason: reason @ (GuestLayerUnavailable | WrongArchitecture),
+            ..
+        } => Ok(reason),
+        error => Err(error),
+    }
+}
+
+fn host_isolation_fallback() -> Option<IsolationClass> {
+    cfg!(any(target_os = "macos", target_os = "linux")).then_some(IsolationClass::OsSandbox)
 }
 
 pub async fn tool_availabilities_for_backend(

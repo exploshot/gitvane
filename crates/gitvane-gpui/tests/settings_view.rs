@@ -546,7 +546,7 @@ fn open_at_a_managed_page_selects_it_once_a_backend_is_attached(cx: &mut TestApp
     let destination = SettingsDestination::Managed(OPENED_MANAGED);
     view.update(window_cx, |view, cx| view.open_at(destination, cx));
     assert!(view.read_with(window_cx, |view, _| view.managed_page().is_none()));
-    view.update(window_cx, |view, _| view.attach_managed(backend));
+    view.update(window_cx, |view, cx| view.attach_managed(backend, cx));
     view.update(window_cx, |view, cx| view.open_at(destination, cx));
     assert_eq!(view.read_with(window_cx, |view, _| view.managed_page()), Some(OPENED_MANAGED));
     view.update(window_cx, |view, cx| {
@@ -574,7 +574,7 @@ fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppCo
     window_cx.update(|_, cx| {
         cx.subscribe(&view, move |_, _: &SettingsClosed, _| counter.set(counter.get() + 1)).detach()
     });
-    window_cx.update(|window, cx| view.read(cx).focus(window, cx));
+    window_cx.update(|window, cx| view.update(cx, |view, cx| view.focus(window, cx)));
     support::redraw(window_cx);
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(closed.get(), 1);

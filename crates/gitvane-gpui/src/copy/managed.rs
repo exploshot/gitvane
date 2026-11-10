@@ -1,4 +1,4 @@
-use crate::model::{ManagedCommand, ManagedPage};
+use crate::model::ManagedPage;
 use workspace_runtime::guest_layers;
 
 pub const MANAGED_SECTION: &str = "Managed";
@@ -15,6 +15,7 @@ pub const ACTION_DISCONNECT: &str = "Disconnect";
 pub const ACTION_ENABLE: &str = "Enable";
 pub const ACTION_DISABLE: &str = "Disable";
 pub const ACTION_REMOVE: &str = "Remove";
+pub const ACTION_REVOKE: &str = "Revoke";
 pub const ACTION_ACTIVATE: &str = "Activate";
 pub const ACTION_SIGN_COMMITS: &str = "Sign commits";
 pub const ACTION_STOP_SIGNING_COMMITS: &str = "Stop signing commits";
@@ -47,6 +48,32 @@ pub const TOKEN_PERSONAL: &str = "personal access token";
 pub const TOKEN_OAUTH: &str = "OAuth";
 pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
 
+pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
+pub const ENGINE_CONSENT_EMPTY_HINT: &str = "Approve a host when connecting to a remote repository";
+pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
+pub const ENGINE_NO_REPOSITORY_HINT: &str = "Open a repository to see its remotes";
+pub const ENGINE_REPOSITORY: &str = "Repository";
+pub const ENGINE_PATH: &str = "Path";
+pub const ENGINE_BRANCH: &str = "Branch";
+pub const ENGINE_NO_REMOTES: &str = "No remotes configured";
+pub const ENGINE_NO_REMOTES_HINT: &str = "Add a remote to fetch or push";
+pub const ENGINE_FETCHED: &str = "Fetched";
+pub const ENGINE_PUSHED: &str = "Pushed";
+pub const ENGINE_LOCAL_OID: &str = "Local commit";
+pub const ENGINE_ADVERTISED_OID: &str = "Advertised remote commit";
+pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
+
+pub fn arrow(from: &str, to: &str) -> String {
+    format!("{from} -> {to}")
+}
+
+pub fn consent_destination(user: Option<&str>, host: &str, port: u16) -> String {
+    match user {
+        Some(user) => format!("{user}@{host}:{port}"),
+        None => format!("{host}:{port}"),
+    }
+}
+
 pub fn page_label(page: ManagedPage) -> &'static str {
     match page {
         ManagedPage::GitAccounts => "Git host accounts",
@@ -54,6 +81,7 @@ pub fn page_label(page: ManagedPage) -> &'static str {
         ManagedPage::CommitSigning => "Commit signing",
         ManagedPage::GuestImage => "Guest image",
         ManagedPage::UserLayers => "Guest layers",
+        ManagedPage::EngineRemotes => "Engine and remotes",
         ManagedPage::About => "About and storage",
     }
 }
@@ -106,20 +134,4 @@ pub fn guest_layer_detail(
         .chain(std::iter::once(digest.to_owned()))
         .collect::<Vec<_>>()
         .join(GUEST_LAYER_DETAIL_SEPARATOR)
-}
-
-pub fn job_label(command: &ManagedCommand) -> &'static str {
-    match command {
-        ManagedCommand::FetchGuestLayer(_) => JOB_FETCHING_GUEST_LAYER,
-        ManagedCommand::RemoveGuestLayer(_) => JOB_REMOVING_GUEST_LAYER,
-        ManagedCommand::RemoveAllGuestLayers => JOB_REMOVING_ALL_GUEST_LAYERS,
-        ManagedCommand::PruneGuestLayers => JOB_PRUNING_GUEST_LAYERS,
-        ManagedCommand::RefreshGuestLayers => JOB_REFRESHING_GUEST_LAYERS,
-        ManagedCommand::Disconnect(_)
-        | ManagedCommand::SetModelEnabled { .. }
-        | ManagedCommand::RemoveModel { .. }
-        | ManagedCommand::SetSigning { .. }
-        | ManagedCommand::ActivateLayer(_)
-        | ManagedCommand::RemoveLayer(_) => JOB_CHANGING_MANAGED,
-    }
 }

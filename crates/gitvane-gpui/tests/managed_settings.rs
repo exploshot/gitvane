@@ -1,25 +1,38 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::provider_accounts::{SavedAccount, SavedAccountUnavailable, SavedAccounts};
 use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::remote_consent::DeploymentConsentService;
+use gitvane_core::remote_reopen::{
+    RemoteSession, RemoteSessionConnector, SessionFuture, SessionRemoteReopener,
+};
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    about_rows, git_account_rows, guest_layer_rows, layer_rows, signing_rows,
+    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
+    RepositoryTarget, TagState, about_rows, engine_rows, git_account_rows, guest_layer_rows,
+    layer_rows, signing_rows,
 };
+use gitvane_gpui::remote::RemoteRuntime;
+use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use shared_errors::Error;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::remote_connect::RemoteConnectIntent;
+use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{SigningFormat, SigningSettings, SigningValues};
+use shared_types::{RemoteEntry, SigningFormat, SigningSettings, SigningValues};
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 const SETTLE_ATTEMPTS: usize = 200;
@@ -36,10 +49,33 @@ const REJECTED_ACCOUNT: &str = "not a valid account id";
 const MISSING_LAYER: &str = "layer-that-does-not-exist";
 const PINNED_DIGEST: &str = "sha256:pinned";
 const SHIPPED_BYTES: u64 = 4096;
+const MISSING_GRANT: &str = "grant-that-does-not-exist";
+const ORIGIN: &str = "origin";
+const MAIN: &str = "main";
+const REPOSITORY_INFO_ROWS: usize = 3;
+const PUSH_OUTCOME_ROWS: usize = 4;
+const FETCH_OUTCOME_HEADER_ROWS: usize = 1;
+const FETCH_AND_PUSH: usize = 2;
+const FETCH_ONLY: usize = 1;
+const GRANT_HOST: &str = "build.example.test";
+const GRANT_PORT: u16 = 22;
+const GRANTED_AT: i64 = 1_700_000_000;
+const GRANT_SCHEMA: u16 = 1;
+const GIT_IDENTITY: [&str; 4] =
+    ["-c", "user.name=settings-test", "-c", "user.email=settings-test@example.test"];
+
+struct NoConnector;
+
+impl RemoteSessionConnector for NoConnector {
+    fn connect(&self, _intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
+        Box::pin(async { Err(Error::RemoteSessionUnavailable) })
+    }
+}
 
 struct Fixture {
-    _directory: tempfile::TempDir,
-    _tokio: Runtime,
+    directory: tempfile::TempDir,
+    tokio: Runtime,
+    session: Arc<DashboardSession>,
     view: Entity<SettingsView>,
     messages: Entity<MessageCentre>,
 }
@@ -50,12 +86,35 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let store = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
     let tokio = Runtime::new().expect("tokio runtime");
     let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let consent = Arc::new(DeploymentConsentService::new(
+        Arc::clone(&store),
+        Vec::new(),
+        None,
+        store::DurableGrantee::Gui,
+    ));
+    let remote = Arc::new(RemoteRuntime::with_reopener(
+        tokio.handle().clone(),
+        consent,
+        Arc::new(SessionRemoteReopener::new(Arc::new(NoConnector))),
+        None,
+    ));
+    let session = Arc::new(
+        DashboardSession::open(
+            Arc::clone(&store),
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+        )
+        .expect("session"),
+    );
+    let engine =
+        RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session)).with_remote(remote);
     let backend = ManagedBackend::new(
         tokio.handle().clone(),
         Arc::clone(&store),
         Arc::clone(environment.provider()),
         data_dir,
-    );
+    )
+    .with_engine(engine);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let (view, window_cx) = cx.add_window_view({
@@ -66,7 +125,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
             view
         }
     });
-    (Fixture { _directory: directory, _tokio: tokio, view, messages }, window_cx)
+    (Fixture { directory, tokio, session, view, messages }, window_cx)
 }
 
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
@@ -95,7 +154,13 @@ fn loaded_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
 }
 
 fn guaranteed_rows(page: ManagedPage) -> bool {
-    matches!(page, ManagedPage::CommitSigning | ManagedPage::GuestImage | ManagedPage::About)
+    matches!(
+        page,
+        ManagedPage::CommitSigning
+            | ManagedPage::GuestImage
+            | ManagedPage::EngineRemotes
+            | ManagedPage::About
+    )
 }
 
 #[test]
@@ -321,6 +386,204 @@ fn guest_layer_rows_refuse_a_missing_layer_status() {
 fn failing_guest_layer_fetch_reaches_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
     let command = ManagedCommand::FetchGuestLayer(MISSING_LAYER.to_owned());
+    fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
+}
+
+fn git(directory: &Path, arguments: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(directory)
+        .args(GIT_IDENTITY)
+        .args(arguments)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "{arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn commit(directory: &Path, message: &str) {
+    git(directory, &["commit", "--allow-empty", "-m", message]);
+}
+
+struct Repositories {
+    work: PathBuf,
+    bare: PathBuf,
+}
+
+fn repositories(fixture: &Fixture, remote_url: Option<&Path>) -> Repositories {
+    let work = fixture.directory.path().join("work");
+    let bare = fixture.directory.path().join("remote.git");
+    std::fs::create_dir_all(&work).expect("work");
+    std::fs::create_dir_all(&bare).expect("bare");
+    git(&bare, &["init", "--bare", "-b", MAIN]);
+    git(&work, &["init", "-b", MAIN]);
+    git(&work, &["remote", "add", ORIGIN, &remote_url.unwrap_or(&bare).display().to_string()]);
+    commit(&work, "first");
+    let granted = fixture
+        .tokio
+        .block_on(fixture.session.open_repository(work.clone()))
+        .expect("granted repository");
+    Repositories { work: granted, bare }
+}
+
+fn show_engine(
+    fixture: &Fixture,
+    repository: &Path,
+    cx: &mut VisualTestContext,
+) -> Vec<ManagedRow> {
+    fixture.view.update(cx, |view, cx| {
+        view.set_repository(Some(repository.to_path_buf()), cx);
+        view.select_managed(ManagedPage::EngineRemotes, cx)
+    });
+    assert!(settle(cx, |cx| loaded_rows(fixture, cx).is_some()));
+    loaded(fixture, cx)
+}
+
+fn loaded(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
+    fixture.view.read_with(cx, |view, _| match view.managed_state() {
+        Some(ManagedState::Loaded(rows)) => rows.clone(),
+        _ => Vec::new(),
+    })
+}
+
+fn remote_row(rows: &[ManagedRow]) -> &ManagedRow {
+    rows.iter().find(|row| row.title == ORIGIN).expect("origin row")
+}
+
+fn outcome_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<ManagedRow> {
+    fixture.view.read_with(cx, |view, _| view.engine_outcome().to_vec())
+}
+
+fn grant() -> RemoteDeploymentConsentGrant {
+    RemoteDeploymentConsentGrant {
+        schema_version: GRANT_SCHEMA,
+        host: GRANT_HOST.to_owned(),
+        user: None,
+        port: GRANT_PORT,
+        proxy_command: None,
+        proxy_jump: None,
+        artifacts: Vec::new(),
+        resources: Vec::new(),
+        granted_at_unix_seconds: GRANTED_AT,
+    }
+}
+
+#[test]
+fn engine_rows_list_one_revoke_per_grant_and_a_placeholder_without_repository() {
+    let granted = RemoteDeploymentConsentList::new(vec![grant()], 0);
+    let rows = engine_rows(&granted, None);
+    let revokes: Vec<&ManagedCommand> =
+        rows.iter().flat_map(|row| &row.actions).map(|action| &action.command).collect();
+    assert_eq!(revokes, [&ManagedCommand::RevokeConsent(grant().consent_key())]);
+    assert_eq!(rows.len(), granted.grants.len() + 1);
+    let empty = engine_rows(&RemoteDeploymentConsentList::new(Vec::new(), 0), None);
+    assert_eq!(empty.len(), 2);
+    assert!(empty.iter().all(|row| row.actions.is_empty()));
+}
+
+#[test]
+fn engine_rows_offer_push_only_on_a_branch() {
+    let remotes = vec![RemoteEntry {
+        name: ORIGIN.to_owned(),
+        sanitized_url: "https://example.test/repo.git".to_owned(),
+    }];
+    let detached = RepositoryData {
+        branches: Vec::new(),
+        tags: TagState::Listed(Vec::new()),
+        remotes,
+        stashes: Vec::new(),
+        merging: false,
+        rebasing: false,
+        cherry_picking: false,
+    };
+    let none = RemoteDeploymentConsentList::new(Vec::new(), 0);
+    let rows = engine_rows(&none, Some((Path::new("/work/repo"), &detached)));
+    assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + detached.remotes.len());
+    assert_eq!(remote_row(&rows).actions.len(), FETCH_ONLY);
+}
+
+#[gpui::test]
+fn engine_page_without_repository_shows_placeholders_only(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::EngineRemotes, cx));
+    assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()));
+    let rows = loaded(&fixture, window_cx);
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.actions.is_empty()));
+    assert!(summaries(&fixture, window_cx).is_empty());
+}
+
+#[gpui::test]
+fn push_runs_through_the_runtime_and_reports_the_outcome(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let repositories = repositories(&fixture, None);
+    let rows = show_engine(&fixture, &repositories.work, window_cx);
+    assert_eq!(rows.len(), 1 + REPOSITORY_INFO_ROWS + 1);
+    assert_eq!(remote_row(&rows).actions.len(), FETCH_AND_PUSH);
+    fixture.view.update(window_cx, |view, cx| {
+        view.run_managed(ManagedCommand::Push(ORIGIN.to_owned()), cx)
+    });
+    assert!(settle(window_cx, |cx| !outcome_rows(&fixture, cx).is_empty()));
+    assert_eq!(outcome_rows(&fixture, window_cx).len(), PUSH_OUTCOME_ROWS);
+    assert_eq!(
+        git(&repositories.bare, &["rev-parse", MAIN]),
+        git(&repositories.work, &["rev-parse", MAIN])
+    );
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::push_done(MAIN, ORIGIN)]);
+}
+
+#[gpui::test]
+fn fetch_reports_each_updated_reference(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let repositories = repositories(&fixture, None);
+    git(&repositories.work, &["push", ORIGIN, MAIN]);
+    git(&repositories.work, &["fetch", ORIGIN]);
+    let other = fixture.directory.path().join("other");
+    git(fixture.directory.path(), &["clone", &repositories.bare.display().to_string(), "other"]);
+    commit(&other, "second");
+    git(&other, &["push", ORIGIN, MAIN]);
+    let advanced = git(&other, &["rev-parse", MAIN]);
+    show_engine(&fixture, &repositories.work, window_cx);
+    fixture.view.update(window_cx, |view, cx| {
+        view.run_managed(ManagedCommand::Fetch(ORIGIN.to_owned()), cx)
+    });
+    assert!(settle(window_cx, |cx| !outcome_rows(&fixture, cx).is_empty()));
+    let outcome = outcome_rows(&fixture, window_cx);
+    let updates = outcome.len() - FETCH_OUTCOME_HEADER_ROWS;
+    assert_eq!(updates, 1);
+    assert!(matches!(&outcome[1].detail, ManagedDetail::Text(text) if text.ends_with(&advanced)));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::fetch_done(ORIGIN, updates)]);
+}
+
+#[gpui::test]
+fn failing_fetch_reaches_the_message_centre_without_inline_state(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let missing = fixture.directory.path().join("missing.git");
+    let repositories = repositories(&fixture, Some(&missing));
+    let rows = show_engine(&fixture, &repositories.work, window_cx);
+    fixture.view.update(window_cx, |view, cx| {
+        view.run_managed(ManagedCommand::Fetch(ORIGIN.to_owned()), cx)
+    });
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::FETCH_FAILED.to_owned()]);
+    assert!(outcome_rows(&fixture, window_cx).is_empty());
+    assert_eq!(loaded(&fixture, window_cx), rows);
+}
+
+#[gpui::test]
+fn detached_head_offers_fetch_without_push(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let repositories = repositories(&fixture, None);
+    git(&repositories.work, &["checkout", "--detach"]);
+    let rows = show_engine(&fixture, &repositories.work, window_cx);
+    assert_eq!(remote_row(&rows).actions.len(), FETCH_ONLY);
+}
+
+#[gpui::test]
+fn revoking_a_missing_grant_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let command = ManagedCommand::RevokeConsent(MISSING_GRANT.to_owned());
     fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);

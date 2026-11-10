@@ -1,21 +1,25 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::model_providers;
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use shared_errors::{Error, Result};
+use shared_types::RepositoryCommandOptions;
 use shared_types::account_registry::AccountId;
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
+use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
 
 use crate::copy;
 use crate::model::{
-    ManagedCommand, ManagedPage, ManagedRow, about_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows, signing_rows,
+    CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
+    ManagedRow, about_rows, engine_rows, fetch_outcome_rows, git_account_rows, guest_layer_rows,
+    layer_rows, model_provider_rows, push_outcome_rows, signing_rows,
 };
-use crate::runtime::{RuntimeFuture, run_on};
+use crate::remote::RemoteRuntime;
+use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -31,12 +35,54 @@ fn account(id: String) -> Result<AccountId> {
     AccountId::try_from(id).map_err(|reason| Error::AccountRegistry { reason })
 }
 
+fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
+    engine.ok_or(Error::RepositoryNotInSession { path: None })
+}
+
+fn engine_remote(runtime: &RepositoryRuntime) -> Result<Arc<RemoteRuntime>> {
+    runtime.remote().cloned().ok_or(Error::RemoteSessionUnavailable)
+}
+
+fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
+    match result {
+        TransportResult::Fetch(outcome) => Ok(fetch_outcome_rows(outcome)),
+        TransportResult::Push(outcome) => Ok(push_outcome_rows(outcome)),
+        TransportResult::Pull(_) => {
+            Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
+        }
+    }
+}
+
+async fn transport(
+    engine: Option<RepositoryRuntime>,
+    repository: Option<PathBuf>,
+    kind: CommandKind,
+    choose_remote: impl FnOnce(&mut RepositoryCommandOptions),
+) -> Result<EngineOutcome> {
+    let runtime = engine_runtime(engine)?;
+    let path = repository.ok_or(Error::RepositoryNotInSession { path: None })?;
+    let data = runtime.load(path.clone()).await?;
+    let mut options = runtime.command_options(path.clone()).await?;
+    choose_remote(&mut options);
+    let mut commands = CommandsModel::default();
+    commands.set_options(options);
+    let plan = commands
+        .run(kind, &data.remotes, data.current_branch())
+        .map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
+    let settlement = runtime.transport(path, plan.operation.clone()).await?;
+    let result = settlement.result?;
+    let rows = transport_rows(&result)?;
+    let report: CommandReport = plan.report(result)?;
+    Ok(EngineOutcome { report, warning: settlement.warning, rows })
+}
+
 #[derive(Clone)]
 pub struct ManagedBackend {
     handle: Handle,
     store: Arc<SqlStore>,
     provider: Arc<ProviderService>,
     data_dir: PathBuf,
+    engine: Option<RepositoryRuntime>,
 }
 
 impl ManagedBackend {
@@ -46,12 +92,23 @@ impl ManagedBackend {
         provider: Arc<ProviderService>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { handle, store, provider, data_dir }
+        Self { handle, store, provider, data_dir, engine: None }
     }
 
-    pub fn load(&self, page: ManagedPage) -> RuntimeFuture<Vec<ManagedRow>> {
+    pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
+        self.engine = Some(engine);
+        self
+    }
+
+    pub fn load(
+        &self,
+        page: ManagedPage,
+        repository: Option<&Path>,
+    ) -> RuntimeFuture<Vec<ManagedRow>> {
         let store = Arc::clone(&self.store);
         let data_dir = self.data_dir.clone();
+        let engine = self.engine.clone();
+        let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
                 ManagedPage::GitAccounts => {
@@ -78,6 +135,16 @@ impl ManagedBackend {
                 ManagedPage::UserLayers => {
                     user_layers::status(&data_dir).await.map(|layers| layer_rows(&layers))
                 }
+                ManagedPage::EngineRemotes => {
+                    let runtime = engine_runtime(engine)?;
+                    let grants = engine_remote(&runtime)?.consent_grants().await?;
+                    let loaded = match repository {
+                        Some(path) => Some((path.clone(), runtime.load(path).await?)),
+                        None => None,
+                    };
+                    let repository = loaded.as_ref().map(|(path, data)| (path.as_path(), data));
+                    Ok(engine_rows(&grants, repository))
+                }
                 ManagedPage::About => {
                     let settings_file =
                         blocking(move || store::global_settings_path(&store)).await?;
@@ -87,49 +154,77 @@ impl ManagedBackend {
         })
     }
 
-    pub fn run(&self, command: ManagedCommand) -> RuntimeFuture<()> {
+    pub fn run(
+        &self,
+        command: ManagedCommand,
+        repository: Option<&Path>,
+    ) -> RuntimeFuture<Option<EngineOutcome>> {
         let store = Arc::clone(&self.store);
         let provider = Arc::clone(&self.provider);
         let data_dir = self.data_dir.clone();
+        let engine = self.engine.clone();
+        let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             let root = model_providers::model_provider_profile_root(&data_dir);
             match command {
-                ManagedCommand::Disconnect(id) => provider.disconnect(&id).await,
+                ManagedCommand::Disconnect(id) => provider.disconnect(&id).await.map(|()| None),
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =
                         AccountRegistryMutation::SetEnabled { account: account(id)?, enabled };
                     model_providers::mutate_with_probe(store, &root, revision, mutation)
                         .await
-                        .map(drop)
+                        .map(|_| None)
                 }
                 ManagedCommand::RemoveModel { account: id, revision } => {
                     let mutation = AccountRegistryMutation::Remove(account(id)?);
                     model_providers::mutate_with_probe(store, &root, revision, mutation)
                         .await
-                        .map(drop)
+                        .map(|_| None)
                 }
                 ManagedCommand::SetSigning { key, value } => {
-                    blocking(move || git_engine::set_global_signing_value(key, value)).await
+                    blocking(move || git_engine::set_global_signing_value(key, value))
+                        .await
+                        .map(|()| None)
                 }
                 ManagedCommand::ActivateLayer(name) => {
-                    user_layers::activate(&data_dir, &name).await.map(drop)
+                    user_layers::activate(&data_dir, &name).await.map(|_| None)
                 }
-                ManagedCommand::RemoveLayer(name) => user_layers::remove(&data_dir, &name).await,
+                ManagedCommand::RemoveLayer(name) => {
+                    user_layers::remove(&data_dir, &name).await.map(|()| None)
+                }
+                ManagedCommand::RevokeConsent(key) => {
+                    let remote = engine_remote(&engine_runtime(engine)?)?;
+                    remote.revoke_consent(key).await.map(|()| None)
+                }
+                ManagedCommand::Fetch(remote) => {
+                    transport(engine, repository, CommandKind::Fetch, move |options| {
+                        options.fetch_remote = Some(remote)
+                    })
+                    .await
+                    .map(Some)
+                }
+                ManagedCommand::Push(remote) => {
+                    transport(engine, repository, CommandKind::Push, move |options| {
+                        options.push_remote = Some(remote)
+                    })
+                    .await
+                    .map(Some)
+                }
                 ManagedCommand::FetchGuestLayer(name) => {
                     let fetcher = providers::guest_layers::GuestLayerFetcher::new()?;
-                    guest_layers::fetch(&data_dir, &name, &fetcher).await.map(drop)
+                    guest_layers::fetch(&data_dir, &name, &fetcher).await.map(|_| None)
                 }
                 ManagedCommand::RemoveGuestLayer(name) => {
-                    guest_layers::remove(&data_dir, Some(name), None).await.map(drop)
+                    guest_layers::remove(&data_dir, Some(name), None).await.map(|_| None)
                 }
                 ManagedCommand::RemoveAllGuestLayers => {
-                    guest_layers::remove(&data_dir, None, None).await.map(drop)
+                    guest_layers::remove(&data_dir, None, None).await.map(|_| None)
                 }
                 ManagedCommand::PruneGuestLayers => {
-                    guest_layers::prune(&data_dir, None).await.map(drop)
+                    guest_layers::prune(&data_dir, None).await.map(|_| None)
                 }
                 ManagedCommand::RefreshGuestLayers => {
-                    guest_layers::status(&data_dir).await.map(drop)
+                    guest_layers::status(&data_dir).await.map(|_| None)
                 }
             }
         })

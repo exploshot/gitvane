@@ -29,9 +29,10 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
-use crate::messages::{MessageCentre, MessageKey, MessageKind};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
+    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
+    SettingsModel, SettingsState,
 };
 use crate::molecules::{ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
@@ -99,6 +100,8 @@ pub struct SettingsView {
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
+    repository: Option<PathBuf>,
+    outcome: Vec<ManagedRow>,
 }
 
 impl SettingsView {
@@ -123,6 +126,8 @@ impl SettingsView {
             watch: None,
             backend: None,
             managed: None,
+            repository: None,
+            outcome: Vec::new(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -141,10 +146,24 @@ impl SettingsView {
         self.managed.as_ref().map(|(_, state)| state)
     }
 
+    pub fn engine_outcome(&self) -> &[ManagedRow] {
+        &self.outcome
+    }
+
+    pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.repository = repository;
+        self.outcome.clear();
+        if self.managed_page() == Some(ManagedPage::EngineRemotes) {
+            self.load_managed(ManagedPage::EngineRemotes, cx);
+        }
+        cx.notify();
+    }
+
     pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
         if self.backend.is_none() {
             return;
         }
+        self.outcome.clear();
         self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
@@ -156,9 +175,9 @@ impl SettingsView {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let loading = backend.load(page, self.repository.as_deref());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_LOADING_MANAGED, backend.load(page), cx).await;
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
@@ -197,17 +216,21 @@ impl SettingsView {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let label = copy::job_label(&command);
+        let (job, running) =
+            (command.job(), backend.run(command.clone(), self.repository.as_deref()));
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, label, backend.run(command), cx).await;
+            let outcome = track(&jobs, &messages, job, running, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(()) => {
+                Ok(engine) => {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
                     });
+                    if let Some(engine) = engine {
+                        view.show_engine_outcome(engine, cx);
+                    }
                     if let Some(page) = view.managed_page() {
                         view.load_managed(page, cx);
                     }
@@ -216,14 +239,32 @@ impl SettingsView {
                     &view.messages,
                     copy::MANAGED_MUTATION_GROUP,
                     MessageKind::SettingsFailed,
-                    None,
-                    copy::MANAGED_MUTATION_FAILED,
+                    Some(command.failure(&error).to_owned()),
+                    command.failure(&error),
                     error.to_string(),
                     cx,
                 ),
             });
         })
         .detach();
+    }
+
+    fn show_engine_outcome(&mut self, engine: EngineOutcome, cx: &mut Context<Self>) {
+        let detail =
+            (!engine.report.warnings.is_empty()).then(|| engine.report.warnings.join("\n"));
+        self.messages.update(cx, |messages, cx| {
+            if let Some(warning) = engine.warning {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::CREDENTIAL_WARNING,
+                    Some(warning),
+                    None,
+                    cx,
+                );
+            }
+            messages.push_severity(engine.report.tone, engine.report.summary, detail, None, cx)
+        });
+        self.outcome = engine.rows;
     }
 
     pub fn model(&self) -> &SettingsModel {
@@ -690,10 +731,9 @@ impl SettingsView {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
-            ManagedState::Loaded(rows) => div()
-                .flex()
-                .flex_col()
-                .children(rows.iter().map(|row| managed_row(row, &on_command))),
+            ManagedState::Loaded(rows) => div().flex().flex_col().children(
+                rows.iter().chain(&self.outcome).map(|row| managed_row(row, &on_command)),
+            ),
         };
         body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
     }

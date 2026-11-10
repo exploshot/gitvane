@@ -10,6 +10,7 @@ use shared_types::{SigningFormat, SigningSettings};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
+use crate::model::{CommandKind, CommandReport};
 
 const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
 
@@ -20,16 +21,18 @@ pub enum ManagedPage {
     CommitSigning,
     GuestImage,
     UserLayers,
+    EngineRemotes,
     About,
 }
 
 impl ManagedPage {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::GitAccounts,
         Self::ModelProviders,
         Self::CommitSigning,
         Self::GuestImage,
         Self::UserLayers,
+        Self::EngineRemotes,
         Self::About,
     ];
 }
@@ -47,6 +50,39 @@ pub enum ManagedCommand {
     RemoveAllGuestLayers,
     PruneGuestLayers,
     RefreshGuestLayers,
+    RevokeConsent(String),
+    Fetch(String),
+    Push(String),
+}
+
+impl ManagedCommand {
+    pub fn job(&self) -> &'static str {
+        match self {
+            Self::Fetch(_) => CommandKind::Fetch.job(),
+            Self::Push(_) => CommandKind::Push.job(),
+            Self::FetchGuestLayer(_) => copy::JOB_FETCHING_GUEST_LAYER,
+            Self::RemoveGuestLayer(_) => copy::JOB_REMOVING_GUEST_LAYER,
+            Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
+            Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
+            Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
+            _ => copy::JOB_CHANGING_MANAGED,
+        }
+    }
+
+    pub fn failure(&self, error: &Error) -> &'static str {
+        match self {
+            Self::Fetch(_) => CommandKind::Fetch.failure(error),
+            Self::Push(_) => CommandKind::Push.failure(error),
+            _ => copy::MANAGED_MUTATION_FAILED,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineOutcome {
+    pub report: CommandReport,
+    pub warning: Option<String>,
+    pub rows: Vec<ManagedRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,11 +139,11 @@ pub struct ManagedRow {
     pub actions: Vec<ManagedAction>,
 }
 
-fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
+pub(super) fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
     ManagedAction { label: label.into(), command }
 }
 
-fn row(
+pub(super) fn row(
     id: impl Into<String>,
     title: impl Into<String>,
     detail: impl Into<ManagedDetail>,

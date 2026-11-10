@@ -58,9 +58,9 @@ pub use pull_requests::{
 };
 pub use rebase::{RebaseDraft, RebaseRow, StepMove, action_label};
 pub use repository::{
-    LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind,
-    RepositoryData, mutation_unavailable_reason, sidebar_sections, unavailable_line,
-    unavailable_reason,
+    LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, RepositoryData, WatchStartEffect, mutation_unavailable_reason,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

@@ -33,9 +33,9 @@ use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, LoadGate, OperationsModel, PageEffect, RepositoryData, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, sidebar_sections, unavailable_line,
-    unavailable_reason,
+    InspectionMode, LoadEffect, LoadGate, OperationsModel, PageEffect, RepositoryData,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -45,7 +45,9 @@ use crate::organisms::{
     commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
     working_tree,
 };
-use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
+use crate::runtime::{
+    RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
+};
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -108,7 +110,9 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
-        self.stop.stop();
+        match self.stop.stop() {
+            StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+        }
     }
 }
 
@@ -123,10 +127,6 @@ impl RepositoryView {
     ) -> Self {
         let (stop, watching) = runtime.watch(path.clone());
         let followed = messages.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            follow(&this, &followed, watching, cx).await;
-        })
-        .detach();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
             composer = draft;
@@ -171,6 +171,11 @@ impl RepositoryView {
         };
         view.reload(cx);
         view.load_sessions(cx);
+        let generation = view.loads.current();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            follow(&this, &followed, watching, generation, cx).await;
+        })
+        .detach();
         view
     }
 
@@ -194,11 +199,9 @@ impl RepositoryView {
         outcome: Result<RepositoryData>,
         cx: &mut Context<Self>,
     ) {
-        if !self.loads.admits(generation) {
-            return;
-        }
-        self.state = match outcome {
-            Ok(data) => {
+        self.state = match self.loads.resolve(generation, outcome) {
+            LoadEffect::Stale => return,
+            LoadEffect::Ready(data) => {
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
@@ -208,20 +211,18 @@ impl RepositoryView {
                 self.load_page(cx);
                 RepositoryState::Ready(data)
             }
-            Err(error) => match unavailable_reason(&error) {
-                Some(reason) => {
-                    self.commands.close();
-                    self.operations.close_all();
-                    self.working.mark_unavailable(reason);
-                    RepositoryState::Unavailable(reason)
-                }
-                None => {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(copy::REPOSITORY_LOAD_FAILED, Some(error.to_string()), cx)
-                    });
-                    RepositoryState::Failed
-                }
-            },
+            LoadEffect::Unavailable(reason) => {
+                self.commands.close();
+                self.operations.close_all();
+                self.working.mark_unavailable(reason);
+                RepositoryState::Unavailable(reason)
+            }
+            LoadEffect::Failed(detail) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail), cx)
+                });
+                RepositoryState::Failed
+            }
         };
         cx.notify();
     }
@@ -266,6 +267,21 @@ impl RepositoryView {
     fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
         self.messages
             .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
+    }
+
+    fn apply_watch_start_failure(
+        &mut self,
+        generation: u64,
+        effect: &WatchStartEffect,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
+            self.commands.close();
+            self.operations.close_all();
+            self.working.mark_unavailable(reason);
+            self.state = RepositoryState::Unavailable(reason);
+            cx.notify();
+        }
     }
 
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
@@ -1159,18 +1175,19 @@ async fn follow(
     view: &WeakEntity<RepositoryView>,
     messages: &Entity<MessageCentre>,
     watching: RuntimeFuture<RepositoryWatch>,
+    generation: u64,
     cx: &mut AsyncApp,
 ) {
     let mut watch = match watching.await {
         Ok(watch) => watch,
         Err(error) => {
-            if unavailable_reason(&error).is_none() {
-                deliver_from_task(
-                    messages,
-                    copy::REPOSITORY_WATCH_FAILED,
-                    Some(error.to_string()),
-                    cx,
-                );
+            let effect = watch_start_effect(&error);
+            if let Some(detail) = effect.toast.clone() {
+                deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(detail), cx);
+            }
+            if let Some(entity) = view.upgrade() {
+                entity
+                    .update(cx, |view, cx| view.apply_watch_start_failure(generation, &effect, cx));
             }
             return;
         }

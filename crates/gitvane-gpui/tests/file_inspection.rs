@@ -180,7 +180,7 @@ fn a_vanished_repository_is_a_typed_unavailable_state() {
         detail.inspection_mut().begin(InspectionMode::Blame, PATH.to_owned(), REVISION.to_owned());
     let failed = detail
         .inspection_mut()
-        .apply(request.generation, Err(Error::Validation { reason: "broken".to_owned() }));
+        .apply(request.generation, Err(Error::Ipc { detail: "closed".to_owned() }));
     assert!(matches!(failed, InspectionEffect::Failed(_)));
     assert_eq!(detail.inspection().status(), InspectionStatus::Failed);
 }

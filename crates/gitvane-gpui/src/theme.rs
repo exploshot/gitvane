@@ -133,6 +133,7 @@ pub const DASHBOARD_GAP_PX: f32 = 16.0;
 pub const GRID_GAP_PX: f32 = 20.0;
 pub const PANEL_PADDING_X_PX: f32 = 16.0;
 pub const MENU_WIDTH_PX: f32 = 200.0;
+pub const SETTINGS_ASIDE_WIDTH_PX: f32 = 280.0;
 pub const TOAST_WIDTH_PX: f32 = 360.0;
 pub const TOAST_RIGHT_OFFSET_PX: f32 = 16.0;
 pub const TOAST_STATUS_BAR_GAP_PX: f32 = 12.0;

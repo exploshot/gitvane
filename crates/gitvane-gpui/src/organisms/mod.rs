@@ -17,6 +17,7 @@ mod repository_commands;
 mod repository_row;
 mod repository_sidebar;
 mod setting_row;
+mod settings_live_effect;
 mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
@@ -51,6 +52,7 @@ pub use repository_sidebar::{SelectRef, repository_sidebar};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
 };
+pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{settings_page, settings_shell};
 pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;

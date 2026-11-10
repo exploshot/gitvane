@@ -124,3 +124,21 @@ pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     };
     format!("{SIGNING_EFFECTIVE}: {value} ({source})")
 }
+
+pub const SETTINGS_LIVE_EFFECT: &str = "Live effect";
+pub const SETTINGS_LIVE_EFFECT_FAILED: &str = "The live effect could not be shown";
+pub const EFFECT_ENABLED: &str = "Enabled";
+pub const EFFECT_DISABLED: &str = "Disabled";
+pub const EFFECT_SIGNING: &str = "Commit signing";
+pub const EFFECT_SHORTCUTS: &str = "Available shortcuts";
+pub const EFFECT_KEYBOARD: &str = "Shortcuts can be changed in Settings.";
+pub const EFFECT_BACKEND: &str = "Isolation in use";
+pub const EFFECT_NETWORK: &str = "Network";
+pub const EFFECT_NETWORK_OFF: &str = "Off";
+pub const EFFECT_ENGINE_SCOPE: &str = "Applies to this repository.";
+pub const EFFECT_ENGINE_NO_REPOSITORY: &str = "No repository is open.";
+const EFFECT_LINE_SEPARATOR: &str = ": ";
+
+pub fn effect_line(label: &str, value: &str) -> String {
+    format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
+}

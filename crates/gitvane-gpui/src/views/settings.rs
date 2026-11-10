@@ -37,13 +37,14 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    SettingsDestination, SettingsModel, SettingsPage, SettingsState, agent_status_rows,
+    EffectCard, EffectInputs, EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState,
+    RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    agent_status_rows, live_effect,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_page,
-    settings_shell, settings_tree, signing_row,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
+    settings_page, settings_shell, settings_tree, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -948,6 +949,36 @@ impl SettingsView {
             .map(|status| Self::managed_list(&agent_status_rows(status), &[], cx))
     }
 
+    pub fn live_effect(&self) -> Result<Vec<EffectCard>> {
+        live_effect(&EffectInputs {
+            model: &self.model,
+            selected: self.model.page().selected,
+            managed: self.managed.as_ref().map(|(page, state)| (*page, state)),
+            agent_status: self.agent_status.as_ref(),
+            repository: self.repository.as_deref(),
+            shortcuts: self.shortcuts.entries().len(),
+        })
+    }
+
+    fn live_effect_aside(&self, cx: &mut Context<Self>) -> Div {
+        let cards = match self.live_effect() {
+            Ok(cards) => cards,
+            Err(error) => {
+                cx.defer(move |this, cx| {
+                    this.report(
+                        MessageKind::SettingsFailed,
+                        None,
+                        copy::SETTINGS_LIVE_EFFECT_FAILED,
+                        error.to_string(),
+                        cx,
+                    )
+                });
+                Vec::new()
+            }
+        };
+        settings_live_effect(&cards)
+    }
+
     fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
             return settings_page(self.managed_body(state, cx));
@@ -1050,16 +1081,23 @@ impl Render for SettingsView {
                 .into_any_element(),
             ]
         });
-        settings_shell(copy::SETTINGS_TITLE, controls, close, tree, page)
-            .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
-            .track_focus(&self.focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    this.commit_editing(cx);
-                    window.focus(&this.focus, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+        settings_shell(
+            copy::SETTINGS_TITLE,
+            controls,
+            close,
+            tree,
+            page,
+            self.live_effect_aside(cx),
+        )
+        .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
+        .track_focus(&self.focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                this.commit_editing(cx);
+                window.focus(&this.focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
     }
 }

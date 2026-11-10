@@ -225,6 +225,16 @@ impl SettingsModel {
         }
     }
 
+    pub fn global_rows(&self, category: SettingCategory) -> impl Iterator<Item = &SettingRow> {
+        match &self.state {
+            SettingsState::Loaded(document) => Some(document),
+            SettingsState::Unavailable => None,
+        }
+        .into_iter()
+        .flat_map(|document| document.rows(SettingScope::Global))
+        .filter(move |row| row.descriptor.category == category)
+    }
+
     pub fn bindings(&self) -> Result<(&'static str, BTreeMap<String, String>)> {
         let missing = Error::SettingsEdit {
             key: copy::SETTINGS_BINDINGS_SUBJECT,

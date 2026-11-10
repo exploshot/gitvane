@@ -105,11 +105,13 @@ impl RepositoryView {
         let kind = plan.kind;
         let saving =
             save.map(|options| self.runtime.set_command_options(self.path.clone(), options));
-        let settled = self.runtime.transport(self.path.clone(), plan.operation.clone());
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let operation = plan.operation.clone();
         let warning = Rc::new(RefCell::new(None));
         let sink = Rc::clone(&warning);
         let work = async move {
-            let settlement = settled.await?;
+            let settlement = runtime.transport(path, operation).await?;
             *sink.borrow_mut() = settlement.warning;
             settlement.result
         };

@@ -258,7 +258,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'working_tree', 26),
     ('gitvane-gpui', 'repository_commands', 17),
     ('gitvane-gpui', 'file_inspection', 7),
-    ('gitvane-gpui', 'operations', 25),
+    ('gitvane-gpui', 'operations', 28),
     ('gitvane-gpui', 'management', 10),
     ('gitvane-gpui', 'appearance_palette', 4),
 )
@@ -328,7 +328,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/working_tree': '8d0de4ed6d86c338ef0ce091af890f0d3e344599b7feb9973b7a962b721eaabe',
     'gitvane-gpui/repository_commands': 'a0fc21f97697a3c5681f9ed8f0e13932ae41694b7fddc9a6b45de3087fee3d19',
     'gitvane-gpui/file_inspection': '6d5ab2ea473a5581debedf11fbb5fd5d34051df2c750840d84c5bcb299226464',
-    'gitvane-gpui/operations': '2cdb793877296f618dafccd588a17b3f8b283e3651cba5466c1f3c1284797f8b',
+    'gitvane-gpui/operations': 'b7a98cb0acd603d6730d13639449b21e6898fe633715888b07413d1d403ad31d',
     'gitvane-gpui/management': '3e23a8111a8a80e0a98d831f3e2abfa8ee0eed8a740260c89468f59b6e1c6298',
 }
 MACOS_NAME_DIGESTS = {

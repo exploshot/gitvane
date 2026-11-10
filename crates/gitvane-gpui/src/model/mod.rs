@@ -68,7 +68,7 @@ pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseRow, StepMove, action_label};
+pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
 pub use repository::{
     LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
     RefSectionKind, RepositoryData, TagState, WatchStartEffect, close_surfaces,

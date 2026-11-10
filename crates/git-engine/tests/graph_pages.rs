@@ -15,6 +15,8 @@ use shared_types::{
 };
 use tempfile::TempDir;
 
+const UNMATCHED_AUTHOR_PATTERN: &str = r"\(";
+
 const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
 const NEGATIVE_ONLY_LOG_CHECKPOINTS: usize = 2;
 const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
@@ -1563,6 +1565,26 @@ fn log_order_does_not_seed_an_unused_frontier() {
             .contains("let mut frontier = if log_exclusions {\n            None\n        } else {")
     );
     assert_eq!(capture.matches("CommitFrontier::seeded(").count(), 1);
+}
+
+#[test]
+fn git_log_child_failure_is_a_typed_git_error() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(2);
+    assert_eq!(commits.len(), 2);
+    let positive = vec![commits[1].to_string()];
+    let filter =
+        LogFilter { author: Some(UNMATCHED_AUTHOR_PATTERN.to_owned()), ..LogFilter::default() };
+    let result = GraphPageSession::capture_for_log(
+        fixture.path(),
+        test_limits(),
+        1,
+        None,
+        LogPageSelection { positive_refs: &positive, filter: &filter, graph: false },
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        || Ok(()),
+    );
+    assert!(matches!(result, Err(Error::Git { detail, .. }) if detail.contains("fatal:")));
 }
 
 #[test]

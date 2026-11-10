@@ -925,7 +925,10 @@ fn git_log_failure(error: impl std::fmt::Display) -> Error {
 }
 
 fn git_log_rejected(stderr: &[u8]) -> Error {
-    Error::Validation { reason: String::from_utf8_lossy(stderr).trim().to_owned() }
+    Error::Git {
+        operation: GIT_LOG_OPERATION,
+        detail: String::from_utf8_lossy(stderr).trim().to_owned(),
+    }
 }
 
 pub fn render_stock_log(

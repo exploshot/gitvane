@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -20,7 +22,9 @@ use crate::model::{
     ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, SessionRow,
     StepMove, integration_commits_line, integration_label, integration_slug,
 };
-use crate::molecules::{conflict_pane, empty_state, muted_row, panel_header, rebase_step_row};
+use crate::molecules::{
+    RebaseStepHandlers, conflict_pane, empty_state, muted_row, panel_header, rebase_step_row,
+};
 use crate::theme;
 
 const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
@@ -239,11 +243,24 @@ pub fn rebase_panel(draft: &RebaseDraft, on_action: &ActionHandler<OperationActi
         .child(muted_row(SharedString::from(draft.summary())))
         .children(draft.rows().iter().map(|row| {
             let index = row.index;
+            let handler = Rc::clone(on_action);
             rebase_step_row(
                 row,
-                Box::new(action_click(on_action, OperationAction::CycleStep(index))),
-                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Up))),
-                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Down))),
+                RebaseStepHandlers {
+                    on_cycle: Box::new(action_click(on_action, OperationAction::CycleStep(index))),
+                    on_up: Box::new(action_click(
+                        on_action,
+                        OperationAction::MoveStep(index, StepMove::Up),
+                    )),
+                    on_down: Box::new(action_click(
+                        on_action,
+                        OperationAction::MoveStep(index, StepMove::Down),
+                    )),
+                    on_edit: Box::new(action_click(on_action, OperationAction::EditStep(index))),
+                    on_drop: Box::new(move |drag, _, cx| {
+                        handler(OperationAction::DropStep(drag.index, index), cx)
+                    }),
+                },
             )
         }))
         .child(

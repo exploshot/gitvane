@@ -261,6 +261,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'operations', 25),
     ('gitvane-gpui', 'management', 10),
     ('gitvane-gpui', 'appearance_palette', 4),
+    ('gitvane-gpui', 'remote_workers', 16),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'ae6c232674a0f2ba530e6cf055db528178a305fdf7a589f9898314c94b5c8fed'
@@ -327,6 +328,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/commit_graph': '356ca22280396b2b7553b4691932c887f8caeed02958dd93289248c0d4e274ee',
     'gitvane-gpui/working_tree': '8d0de4ed6d86c338ef0ce091af890f0d3e344599b7feb9973b7a962b721eaabe',
     'gitvane-gpui/repository_commands': '2ccf3d86e286cd228e7d8c52865210a8bbc8f092176ae262deff579d1fef1e5a',
+    'gitvane-gpui/remote_workers': '9b0ddf1a36d408f91afb6da2fc9f0809e37e4b3c6fd19e0b79a1b57734569e98',
     'gitvane-gpui/file_inspection': '6d5ab2ea473a5581debedf11fbb5fd5d34051df2c750840d84c5bcb299226464',
     'gitvane-gpui/operations': '2cdb793877296f618dafccd588a17b3f8b283e3651cba5466c1f3c1284797f8b',
     'gitvane-gpui/management': '3e23a8111a8a80e0a98d831f3e2abfa8ee0eed8a740260c89468f59b6e1c6298',

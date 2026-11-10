@@ -543,3 +543,11 @@ pub fn managed_row_selector(row: &str) -> String {
 pub fn managed_action_id(row: &str, label: &str) -> SharedString {
     SharedString::from(format!("{MANAGED_ACTION_PREFIX}{row}-{label}"))
 }
+
+pub const WORKER_PANEL_SELECTOR: &str = "remote-worker-panel";
+pub const WORKER_UNAVAILABLE_SELECTOR: &str = "remote-worker-unavailable";
+pub const WORKER_EMPTY_SELECTOR: &str = "remote-worker-empty";
+pub const WORKER_PROFILE_ID: &str = "remote-worker-profile";
+pub const WORKER_INPUT_ID: &str = "remote-worker-input";
+pub const WORKER_LAUNCH_ID: &str = "remote-worker-launch";
+pub const WORKER_LOGS_SELECTOR: &str = "remote-worker-logs";

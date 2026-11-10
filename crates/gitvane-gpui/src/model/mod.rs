@@ -12,6 +12,7 @@ mod message_rows;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod remote_workers;
 mod repository;
 mod repository_commands;
 mod rows;
@@ -69,6 +70,10 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use rebase::{RebaseDraft, RebaseRow, StepMove, action_label};
+pub use remote_workers::{
+    MAX_EARLY_LEASES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey, WorkerLog,
+    WorkerRefusal, WorkerRun, bundle_line, outcome_label,
+};
 pub use repository::{
     LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
     RefSectionKind, RepositoryData, TagState, WatchStartEffect, close_surfaces,

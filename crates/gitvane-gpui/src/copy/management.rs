@@ -115,6 +115,6 @@ pub fn remove_branch_subject(name: &str) -> String {
     format!("{HEALTH_REMOVE} {name}")
 }
 
-pub fn dirty_counts(modified: usize, staged: usize, untracked: usize) -> String {
+pub fn dirty_counts(modified: u32, staged: u32, untracked: u32) -> String {
     format!("{modified}M {staged}S {untracked}U")
 }

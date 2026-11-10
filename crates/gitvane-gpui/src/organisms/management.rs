@@ -11,7 +11,8 @@ use crate::element_ids::{
     management_tab_id,
 };
 use crate::model::{
-    ManagementAction, ManagementBody, ManagementInput, ManagementRow, ManagementTab,
+    ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementRow,
+    ManagementTab,
 };
 use crate::molecules::{empty_state, name_column};
 use crate::organisms::discard_confirmation;

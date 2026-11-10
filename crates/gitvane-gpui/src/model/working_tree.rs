@@ -189,6 +189,7 @@ fn row(
         entry: FileEntry {
             title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
             status,
+            counts: None,
         },
     }
 }

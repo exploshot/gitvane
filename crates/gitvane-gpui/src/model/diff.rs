@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, SharedString};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkSelection,
     ImageBlobRead,
@@ -400,12 +400,6 @@ impl DiffModel {
         let end = window.end.min(self.rows.len());
         let start = window.start.min(end);
         &self.rows[start..end]
-    }
-
-    pub fn reject(&mut self, subject: &str, error: &Error) -> DiffEffect {
-        self.begin(subject);
-        self.status = DiffStatus::Failed;
-        DiffEffect::Failed(error.to_string())
     }
 
     pub fn preview(&self, oid: Option<&str>) -> Option<&ImagePreview> {

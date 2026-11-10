@@ -20,6 +20,7 @@ const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size 
 pub struct CommitRowView {
     pub index: usize,
     pub sha: String,
+    pub parents: Vec<String>,
     pub short: String,
     pub summary: String,
     pub author: String,
@@ -93,12 +94,16 @@ fn ref_row_view(branch: &BranchRef) -> RefRowView {
     }
 }
 
-fn commit_date(signature: &Signature) -> Result<String> {
+pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
     let invalid = || Error::Validation { reason: INVALID_COMMIT_DATE.to_owned() };
-    let seconds = signature.offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
+    let seconds = offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
     let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
-    let time = DateTime::from_timestamp(signature.timestamp, 0).ok_or_else(invalid)?;
+    let time = DateTime::from_timestamp(timestamp, 0).ok_or_else(invalid)?;
     Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
+}
+
+fn commit_date(signature: &Signature) -> Result<String> {
+    timestamp_label(signature.timestamp, signature.offset_minutes)
 }
 
 fn matches_query(node: &CommitNode, query: &str) -> bool {
@@ -226,10 +231,6 @@ impl GraphModel {
             && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
     }
 
-    pub fn parents(&self, sha: &str) -> Option<Vec<String>> {
-        self.rows.nodes().iter().find(|node| node.sha == sha).map(|node| node.parents.clone())
-    }
-
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
         self.rows
             .nodes()
@@ -260,6 +261,7 @@ impl GraphModel {
         CommitRowView {
             index,
             sha: node.sha.clone(),
+            parents: node.parents.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: node.summary.clone(),
             author: node.author.name.clone(),

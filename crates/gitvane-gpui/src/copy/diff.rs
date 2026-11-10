@@ -3,7 +3,6 @@ pub const JOB_LOADING_IMAGE: &str = "Loading image";
 pub const DIFF_LOAD_FAILED: &str = "Could not load the diff";
 pub const IMAGE_LOAD_FAILED: &str = "Could not load the image";
 pub const DIFF_IDLE: &str = "Select a commit to see its changes";
-pub const DIFF_PARENTS_UNKNOWN: &str = "Commit parents are unknown";
 pub const DIFF_LOADING: &str = "Loading diff…";
 pub const DIFF_NO_CHANGES: &str = "This commit has no file changes";
 pub const DIFF_LAYOUT_UNIFIED: &str = "Unified";

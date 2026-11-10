@@ -7,8 +7,8 @@ use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest,
-    ImageBlobRead, RepositoryCommandOptions, RepositoryStatus,
+    CommitIdentity, DiffFile, DiffFileStats, DiffFileSummary, DiffTarget, GraphPage,
+    GraphPageRequest, ImageBlobRead, RepositoryCommandOptions, RepositoryStatus,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -24,7 +24,9 @@ use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
-use crate::model::{PageRequest, RepositoryData};
+use crate::model::{
+    FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData,
+};
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
@@ -305,6 +307,49 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::DiffFiles { target, tracked_only: false })
                 .await?
                 .into_diff_files()
+        })
+    }
+
+    pub fn commit_stats(
+        &self,
+        path: PathBuf,
+        sha: String,
+        parents: Vec<String>,
+    ) -> RuntimeFuture<Vec<DiffFileStats>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = commit_diff_target(&sha, &parents);
+            session
+                .read(
+                    path,
+                    ReadOperation::DiffStats { target, paths: Vec::new(), tracked_only: false },
+                )
+                .await?
+                .into_diff_stats()
+        })
+    }
+
+    pub fn file_inspection(
+        &self,
+        path: PathBuf,
+        request: InspectionRequest,
+    ) -> RuntimeFuture<FileInspection> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let InspectionRequest { mode, path: file, revision, .. } = request;
+            let revision = Some(revision);
+            match mode {
+                InspectionMode::History => session
+                    .read(path, ReadOperation::FileHistory { path: file, revision })
+                    .await?
+                    .into_file_history()
+                    .map(FileInspection::History),
+                InspectionMode::Blame => session
+                    .read(path, ReadOperation::FileBlame { path: file, revision })
+                    .await?
+                    .into_file_blame()
+                    .map(FileInspection::Blame),
+            }
         })
     }
 

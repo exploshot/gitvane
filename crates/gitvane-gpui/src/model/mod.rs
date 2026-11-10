@@ -4,6 +4,7 @@ mod detail;
 mod diff;
 mod footer;
 mod graph;
+mod inspection;
 mod message_rows;
 mod pull_requests;
 mod repository;
@@ -24,13 +25,20 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
-pub use detail::{CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, Unavailable};
+pub use detail::{
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,
+    Unavailable,
+};
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
     FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use inspection::{
+    Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
+    InspectionRow, InspectionStatus,
+};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,

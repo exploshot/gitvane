@@ -81,16 +81,31 @@ impl LineCounts {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FileStats {
+    #[default]
+    Pending,
+    Ready(LineCounts),
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatsTruncation {
+    pub shown: u32,
+    pub total: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub title: SharedString,
     pub status: &'static str,
-    pub counts: Option<LineCounts>,
+    pub stats: FileStats,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unavailable {
     Commit,
+    OutsideWindow,
     Repository(RepositoryUnavailableReason),
 }
 
@@ -98,6 +113,7 @@ impl Unavailable {
     pub fn line(self) -> &'static str {
         match self {
             Self::Commit => copy::DETAIL_COMMIT_MISSING,
+            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW,
             Self::Repository(_) => copy::DETAIL_REPOSITORY_UNAVAILABLE,
         }
     }
@@ -105,6 +121,7 @@ impl Unavailable {
     pub fn detail(self) -> &'static str {
         match self {
             Self::Commit => copy::DETAIL_COMMIT_MISSING_LINE,
+            Self::OutsideWindow => copy::DETAIL_OUTSIDE_WINDOW_LINE,
             Self::Repository(reason) => super::repository::unavailable_line(reason),
         }
     }
@@ -136,6 +153,7 @@ pub struct DetailModel {
     files: Vec<FileEntry>,
     paths: Vec<Option<String>>,
     selected: Option<usize>,
+    truncation: Option<StatsTruncation>,
     inspection: InspectionModel,
 }
 
@@ -143,7 +161,7 @@ fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
         status: status_label(file.status),
-        counts: None,
+        stats: FileStats::Pending,
     }
 }
 
@@ -178,6 +196,7 @@ impl DetailModel {
         self.files.clear();
         self.paths.clear();
         self.selected = None;
+        self.truncation = None;
         self.inspection.close();
     }
 
@@ -219,19 +238,33 @@ impl DetailModel {
         }
         match outcome {
             Ok(stats) => {
-                let counts: HashMap<&str, LineCounts> = stats
+                let by_path: HashMap<&str, FileStats> = stats
                     .iter()
                     .filter_map(|stat| match stat {
                         DiffFileStats::Ready { path, additions, deletions, .. } => Some((
                             path.as_str(),
-                            LineCounts { additions: *additions, deletions: *deletions },
+                            FileStats::Ready(LineCounts {
+                                additions: *additions,
+                                deletions: *deletions,
+                            }),
                         )),
-                        _ => None,
+                        DiffFileStats::Unavailable { path, .. } => {
+                            Some((path.as_str(), FileStats::Unavailable))
+                        }
+                        DiffFileStats::Truncated { .. } => None,
                     })
                     .collect();
                 for (file, path) in self.files.iter_mut().zip(&self.paths) {
-                    file.counts = path.as_deref().and_then(|path| counts.get(path).copied());
+                    if let Some(stat) = path.as_deref().and_then(|path| by_path.get(path)) {
+                        file.stats = *stat;
+                    }
                 }
+                self.truncation = stats.iter().find_map(|stat| match stat {
+                    DiffFileStats::Truncated { shown, total } => {
+                        Some(StatsTruncation { shown: *shown, total: *total })
+                    }
+                    _ => None,
+                });
                 DetailEffect::Applied
             }
             Err(error) => DetailEffect::Failed(error.to_string()),
@@ -244,6 +277,10 @@ impl DetailModel {
 
     pub fn selected_path(&self) -> Option<&str> {
         self.paths.get(self.selected?)?.as_deref()
+    }
+
+    pub fn truncation(&self) -> Option<StatsTruncation> {
+        self.truncation
     }
 
     pub fn inspection(&self) -> &InspectionModel {

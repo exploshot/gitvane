@@ -9,8 +9,6 @@ use super::graph::timestamp_label;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
 
-const UTC_OFFSET_MINUTES: i32 = 0;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InspectionMode {
     History,
@@ -107,7 +105,7 @@ fn history_row(entry: &FileHistoryEntry) -> Result<InspectionRow> {
         sha: entry.sha.clone(),
         number: None,
         short: short(&entry.sha),
-        date: SharedString::from(timestamp_label(entry.timestamp, UTC_OFFSET_MINUTES)?),
+        date: SharedString::from(timestamp_label(entry.timestamp, entry.offset_minutes)?),
         summary: SharedString::from(entry.summary.clone()),
         content: None,
         before: None,
@@ -129,7 +127,7 @@ fn rows_of(inspection: FileInspection) -> Result<Vec<InspectionRow>> {
                     short: short(&line.sha),
                     sha: line.sha,
                     number: Some(SharedString::from(line.number.to_string())),
-                    date: SharedString::from(timestamp_label(line.timestamp, UTC_OFFSET_MINUTES)?),
+                    date: SharedString::from(timestamp_label(line.timestamp, line.offset_minutes)?),
                     summary: SharedString::from(line.summary),
                     content: Some(SharedString::from(line.content)),
                     before,
@@ -151,6 +149,12 @@ impl InspectionModel {
         self.status = InspectionStatus::Loading;
         self.rows.clear();
         InspectionRequest { generation: self.gate.begin(), mode, path, revision }
+    }
+
+    pub fn mark_outside_window(&mut self) {
+        self.gate.begin();
+        self.status = InspectionStatus::Unavailable(Unavailable::OutsideWindow);
+        self.rows.clear();
     }
 
     pub fn close(&mut self) {

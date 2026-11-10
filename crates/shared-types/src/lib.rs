@@ -390,6 +390,7 @@ pub struct FileHistoryEntry {
     pub parent_sha: Option<String>,
     pub summary: String,
     pub timestamp: i64,
+    pub offset_minutes: i32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -401,6 +402,7 @@ pub struct FileBlameLine {
     pub original_path: String,
     pub original_line: usize,
     pub timestamp: i64,
+    pub offset_minutes: i32,
     pub summary: String,
     pub parent_sha: Option<String>,
     pub parent_path: Option<String>,

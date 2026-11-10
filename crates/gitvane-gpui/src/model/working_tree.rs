@@ -8,7 +8,7 @@ use shared_types::{
 use workspace_runtime::mutations::MutationOperation;
 
 use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
-use super::detail::FileEntry;
+use super::detail::{FileEntry, FileStats};
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
@@ -189,7 +189,7 @@ fn row(
         entry: FileEntry {
             title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
             status,
-            counts: None,
+            stats: FileStats::Pending,
         },
     }
 }

@@ -468,7 +468,10 @@ impl RepositoryView {
                     let parents = node.parents.clone();
                     self.select_commit(&sha, parents, cx)
                 }
-                None => self.detail.mark_commit_missing(),
+                None => {
+                    self.detail.inspection_mut().mark_outside_window();
+                    cx.notify();
+                }
             },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)

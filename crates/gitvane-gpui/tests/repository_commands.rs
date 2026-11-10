@@ -1,0 +1,265 @@
+use gitvane_gpui::copy;
+use gitvane_gpui::messages::MessageSeverity;
+use gitvane_gpui::model::{
+    CommandKind, CommandRefusal, CommandsModel, default_remote_name, unavailable_reason,
+};
+use shared_errors::Error;
+use shared_types::{
+    FetchOutcome, PullOutcome, PullPolicy, PullRefusalReason, PullStatus, PushOutcome, PushWarning,
+    RefUpdate, RemoteEntry, RepositoryCommandOptions, RepositoryUnavailableReason,
+};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
+
+const OID: &str = "0123456789abcdef0123456789abcdef01234567";
+const OTHER_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
+const BRANCH: &str = "main";
+
+fn remote(name: &str) -> RemoteEntry {
+    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://example.com/{name}.git") }
+}
+
+fn remotes() -> Vec<RemoteEntry> {
+    vec![remote("upstream"), remote("origin")]
+}
+
+fn model(options: RepositoryCommandOptions) -> CommandsModel {
+    let mut model = CommandsModel::default();
+    model.set_options(options);
+    model
+}
+
+fn push_outcome(warnings: Vec<PushWarning>) -> PushOutcome {
+    PushOutcome {
+        remote_name: "origin".to_owned(),
+        branch_name: BRANCH.to_owned(),
+        local_oid: OID.to_owned(),
+        advertised_remote_oid: Some(OTHER_OID.to_owned()),
+        remote_oid: OID.to_owned(),
+        warnings,
+    }
+}
+
+fn pull_outcome(status: PullStatus, reason: Option<PullRefusalReason>) -> PullOutcome {
+    PullOutcome {
+        branch_name: Some(BRANCH.to_owned()),
+        remote_name: Some("origin".to_owned()),
+        upstream_ref: None,
+        previous_oid: None,
+        target_oid: None,
+        head_oid: None,
+        status,
+        refusal_reason: reason,
+        rebase: None,
+    }
+}
+
+#[test]
+fn command_population_covers_fetch_pull_and_push() {
+    let slugs: Vec<&str> = CommandKind::ALL.iter().map(|kind| kind.slug()).collect();
+    assert!(slugs.len() >= 3);
+    assert_eq!(slugs, ["fetch", "pull", "push"]);
+}
+
+#[test]
+fn fetch_dispatch_carries_remembered_options() {
+    let options = RepositoryCommandOptions {
+        fetch_remote: Some("upstream".to_owned()),
+        fetch_prune: true,
+        fetch_tags: false,
+        ..RepositoryCommandOptions::default()
+    };
+    let plan = model(options).run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap();
+    let TransportOperation::Fetch { request } = plan.operation else {
+        panic!("expected fetch");
+    };
+    assert_eq!(request.remote_name, "upstream");
+    assert!(request.prune);
+    assert!(!request.download_tags);
+    assert!(request.refspecs.is_empty());
+}
+
+#[test]
+fn pull_dispatch_uses_the_policy_and_needs_a_branch() {
+    let options = RepositoryCommandOptions {
+        pull_policy: PullPolicy::Rebase,
+        ..RepositoryCommandOptions::default()
+    };
+    let mut commands = model(options);
+    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
+    let TransportOperation::Pull { request } = plan.operation else {
+        panic!("expected pull");
+    };
+    assert_eq!(request.policy, PullPolicy::Rebase);
+    commands.finish();
+    assert_eq!(
+        commands.run(CommandKind::Pull, &remotes(), None).unwrap_err(),
+        CommandRefusal::NoBranch(CommandKind::Pull)
+    );
+}
+
+#[test]
+fn push_dispatch_prefers_origin_and_never_forces() {
+    let plan = model(RepositoryCommandOptions::default())
+        .run(CommandKind::Push, &remotes(), Some(BRANCH))
+        .unwrap();
+    let TransportOperation::Push { request } = plan.operation else {
+        panic!("expected push");
+    };
+    assert_eq!(request.remote_name, "origin");
+    assert_eq!(request.branch_name, BRANCH);
+    assert!(!request.force);
+}
+
+#[test]
+fn refusals_cover_missing_branch_remote_options_and_busy() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    assert_eq!(
+        commands.run(CommandKind::Push, &remotes(), None).unwrap_err(),
+        CommandRefusal::NoBranch(CommandKind::Push)
+    );
+    assert_eq!(
+        commands.run(CommandKind::Fetch, &[], Some(BRANCH)).unwrap_err(),
+        CommandRefusal::NoRemote
+    );
+    commands.run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap();
+    assert_eq!(
+        commands.run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap_err(),
+        CommandRefusal::Busy
+    );
+    commands.finish();
+    assert!(commands.run(CommandKind::Fetch, &remotes(), Some(BRANCH)).is_ok());
+    assert_eq!(
+        CommandsModel::default().run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap_err(),
+        CommandRefusal::OptionsUnavailable
+    );
+}
+
+#[test]
+fn default_remote_prefers_remembered_then_origin_then_the_only_remote() {
+    let two = remotes();
+    assert_eq!(default_remote_name(&two, Some("upstream")), Some("upstream"));
+    assert_eq!(default_remote_name(&two, Some("missing")), Some("origin"));
+    assert_eq!(default_remote_name(&two, None), Some("origin"));
+    let only = vec![remote("fork")];
+    assert_eq!(default_remote_name(&only, None), Some("fork"));
+    let ambiguous = vec![remote("a"), remote("b")];
+    assert_eq!(default_remote_name(&ambiguous, None), None);
+    assert_eq!(default_remote_name(&[], None), None);
+}
+
+#[test]
+fn options_panel_edits_a_draft_and_submit_saves_it() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    commands.toggle(CommandKind::Fetch).unwrap();
+    commands.toggle_prune();
+    commands.toggle_tags();
+    commands.cycle_remote(&remotes());
+    let (saved, plan) = commands.submit(&remotes(), Some(BRANCH)).unwrap().unwrap();
+    assert!(saved.fetch_prune);
+    assert!(!saved.fetch_tags);
+    assert_eq!(saved.fetch_remote.as_deref(), Some("upstream"));
+    assert_eq!(plan.kind, CommandKind::Fetch);
+    assert_eq!(commands.open(), None);
+    assert_eq!(commands.options(), Some(&saved));
+}
+
+#[test]
+fn options_panel_cycles_the_pull_policy_through_every_policy() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    commands.toggle(CommandKind::Pull).unwrap();
+    let mut seen = vec![commands.draft().pull_policy];
+    for _ in 0..3 {
+        commands.cycle_policy();
+        seen.push(commands.draft().pull_policy);
+    }
+    assert_eq!(
+        seen,
+        [
+            PullPolicy::FastForwardOnly,
+            PullPolicy::Merge,
+            PullPolicy::Rebase,
+            PullPolicy::FastForwardOnly
+        ]
+    );
+}
+
+#[test]
+fn push_warnings_map_to_the_legacy_copy() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let plan = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
+    let outcome = push_outcome(vec![
+        PushWarning::IgnoredHook { path: "pre-push".to_owned() },
+        PushWarning::TrackingRefStale,
+    ]);
+    let report = plan.report(TransportResult::Push(outcome)).unwrap();
+    assert_eq!(report.tone, MessageSeverity::Warning);
+    assert_eq!(
+        report.warnings,
+        [
+            "The 'pre-push' hook was ignored because it's not set as executable.".to_owned(),
+            copy::PUSH_TRACKING_REF_STALE.to_owned(),
+        ]
+    );
+    let clean = plan.report(TransportResult::Push(push_outcome(Vec::new()))).unwrap();
+    assert_eq!(clean.tone, MessageSeverity::Info);
+    assert!(clean.warnings.is_empty());
+}
+
+#[test]
+fn outcomes_that_do_not_match_the_request_are_rejected() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let push = commands.run(CommandKind::Push, &remotes(), Some(BRANCH)).unwrap();
+    let mut wrong_branch = push_outcome(Vec::new());
+    wrong_branch.branch_name = "other".to_owned();
+    assert!(push.report(TransportResult::Push(wrong_branch)).is_err());
+    let mut bad_oid = push_outcome(Vec::new());
+    bad_oid.local_oid = "xyz".to_owned();
+    assert!(push.report(TransportResult::Push(bad_oid)).is_err());
+    let mismatched = TransportResult::Fetch(FetchOutcome {
+        remote_name: "origin".to_owned(),
+        updates: Vec::new(),
+    });
+    assert!(push.report(mismatched).is_err());
+    commands.finish();
+    let fetch = commands.run(CommandKind::Fetch, &remotes(), Some(BRANCH)).unwrap();
+    let foreign = FetchOutcome { remote_name: "upstream".to_owned(), updates: Vec::new() };
+    assert!(fetch.report(TransportResult::Fetch(foreign)).is_err());
+    let updated = FetchOutcome {
+        remote_name: "origin".to_owned(),
+        updates: vec![RefUpdate {
+            ref_name: "refs/remotes/origin/main".to_owned(),
+            old_oid: OTHER_OID.to_owned(),
+            new_oid: OID.to_owned(),
+        }],
+    };
+    let report = fetch.report(TransportResult::Fetch(updated)).unwrap();
+    assert_eq!(report.tone, MessageSeverity::Info);
+    assert_eq!(report.summary, copy::fetch_done("origin", 1));
+}
+
+#[test]
+fn pull_statuses_map_to_message_tones() {
+    let mut commands = model(RepositoryCommandOptions::default());
+    let plan = commands.run(CommandKind::Pull, &remotes(), Some(BRANCH)).unwrap();
+    let tone = |status, reason| {
+        plan.report(TransportResult::Pull(pull_outcome(status, reason))).unwrap().tone
+    };
+    assert_eq!(tone(PullStatus::UpToDate, None), MessageSeverity::Info);
+    assert_eq!(tone(PullStatus::FastForwarded, None), MessageSeverity::Info);
+    assert_eq!(tone(PullStatus::Paused, None), MessageSeverity::Warning);
+    assert_eq!(tone(PullStatus::Cancelled, None), MessageSeverity::Warning);
+    let refused = plan
+        .report(TransportResult::Pull(pull_outcome(
+            PullStatus::Refused,
+            Some(PullRefusalReason::DirtyWorktree),
+        )))
+        .unwrap();
+    assert_eq!(refused.tone, MessageSeverity::Warning);
+    assert_eq!(refused.summary, copy::pull_refusal(copy::REFUSAL_DIRTY_WORKTREE));
+}
+
+#[test]
+fn vanished_repository_errors_map_to_the_unavailable_state() {
+    let missing = Error::RepositoryNotFound { path: "/gone".into() };
+    assert_eq!(unavailable_reason(&missing), Some(RepositoryUnavailableReason::Missing));
+}

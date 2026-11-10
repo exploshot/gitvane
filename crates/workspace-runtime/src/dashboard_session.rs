@@ -4,12 +4,14 @@ use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
-use git_engine::GitEnvironmentPolicy;
+use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::RepositoryCommandOptions;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
+use crate::credential_settlement::{CredentialSettlement, settle_credentials_off_runtime};
 use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, DashboardService};
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
@@ -25,8 +27,12 @@ use crate::operational_repository::{
 };
 use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use crate::recent_repositories::{self, RemoteSessions};
+use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
+use crate::transport::{
+    TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
+};
 use crate::unix_millis;
 
 pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -162,6 +168,55 @@ impl DashboardSession {
             GitEnvironmentPolicy::ScrubInherited,
         )
         .await
+    }
+
+    pub async fn transport(
+        &self,
+        path: PathBuf,
+        operation: TransportOperation,
+        credentials: Arc<dyn RepositoryCredentials>,
+    ) -> CredentialSettlement<TransportResult> {
+        let source = credentials.for_repository(&path);
+        let result = execute_guarded_transport(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            Arc::clone(&source),
+            Arc::clone(&self.gate),
+            TransportRequest {
+                path,
+                operation,
+                job: None,
+                environment: GitEnvironmentPolicy::HonourCaller,
+            },
+        )
+        .await;
+        settle_credentials_off_runtime(source, result).await
+    }
+
+    pub async fn command_options(&self, path: PathBuf) -> Result<RepositoryCommandOptions> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || repository_command_options::read(&store, &common))
+            .await
+    }
+
+    pub async fn set_command_options(
+        &self,
+        path: PathBuf,
+        options: RepositoryCommandOptions,
+    ) -> Result<RepositoryCommandOptions> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || {
+            repository_command_options::set(&store, &common, options)
+        })
+        .await
+    }
+
+    fn granted_common(&self, path: &Path) -> Result<PathBuf> {
+        self.scope
+            .granted_common_for_path(path)?
+            .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path.to_path_buf()) })
     }
 
     pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {

@@ -7,6 +7,7 @@ mod graph;
 mod message_rows;
 mod pull_requests;
 mod repository;
+mod repository_commands;
 mod rows;
 mod summary;
 pub mod times;
@@ -38,6 +39,10 @@ pub use pull_requests::{
 pub use repository::{
     LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind,
     RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+};
+pub use repository_commands::{
+    CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
+    default_remote_name, policy_label,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use summary::SummaryTabView;

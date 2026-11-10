@@ -1,0 +1,425 @@
+use shared_errors::{Error, Result};
+use shared_types::{
+    FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
+    PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
+};
+use workspace_runtime::transport::{TransportOperation, TransportResult};
+
+use crate::copy;
+use crate::messages::MessageSeverity;
+
+const DEFAULT_REMOTE: &str = "origin";
+const SHA1_HEX_LENGTH: usize = 40;
+const SHA256_HEX_LENGTH: usize = 64;
+const POLICIES: [PullPolicy; 3] =
+    [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandKind {
+    Fetch,
+    Pull,
+    Push,
+}
+
+impl CommandKind {
+    pub const ALL: [Self; 3] = [Self::Fetch, Self::Pull, Self::Push];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Fetch => "fetch",
+            Self::Pull => "pull",
+            Self::Push => "push",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fetch => copy::COMMAND_FETCH,
+            Self::Pull => copy::COMMAND_PULL,
+            Self::Push => copy::COMMAND_PUSH,
+        }
+    }
+
+    pub fn run_label(self) -> &'static str {
+        match self {
+            Self::Fetch => copy::COMMAND_RUN_FETCH,
+            Self::Pull => copy::COMMAND_RUN_PULL,
+            Self::Push => copy::COMMAND_RUN_PUSH,
+        }
+    }
+
+    pub fn job(self) -> &'static str {
+        match self {
+            Self::Fetch => copy::JOB_FETCHING,
+            Self::Pull => copy::JOB_PULLING,
+            Self::Push => copy::JOB_PUSHING,
+        }
+    }
+
+    pub fn failure(self) -> &'static str {
+        match self {
+            Self::Fetch => copy::FETCH_FAILED,
+            Self::Pull => copy::PULL_FAILED,
+            Self::Push => copy::PUSH_FAILED,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandAction {
+    Run(CommandKind),
+    Options(CommandKind),
+    CycleRemote,
+    TogglePrune,
+    ToggleTags,
+    CyclePolicy,
+    Submit,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandRefusal {
+    Busy,
+    OptionsUnavailable,
+    NoBranch(CommandKind),
+    NoRemote,
+}
+
+impl CommandRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::Busy => copy::COMMAND_BUSY,
+            Self::OptionsUnavailable => copy::COMMAND_OPTIONS_UNAVAILABLE,
+            Self::NoBranch(CommandKind::Pull) => copy::COMMAND_NO_BRANCH_PULL,
+            Self::NoBranch(_) => copy::COMMAND_NO_BRANCH_PUSH,
+            Self::NoRemote => copy::COMMAND_NO_REMOTE,
+        }
+    }
+}
+
+pub fn default_remote_name<'a>(
+    remotes: &'a [RemoteEntry],
+    remembered: Option<&str>,
+) -> Option<&'a str> {
+    let named = |name: &str| remotes.iter().find(|remote| remote.name == name);
+    if let Some(remembered) = remembered.and_then(named) {
+        return Some(&remembered.name);
+    }
+    if let Some(origin) = named(DEFAULT_REMOTE) {
+        return Some(&origin.name);
+    }
+    match remotes {
+        [only] => Some(&only.name),
+        _ => None,
+    }
+}
+
+fn next_remote(remotes: &[RemoteEntry], current: Option<&str>) -> Option<String> {
+    let position = remotes.iter().position(|remote| Some(remote.name.as_str()) == current);
+    let next = match position {
+        Some(index) => remotes.get((index + 1) % remotes.len()),
+        None => remotes.first(),
+    };
+    next.map(|remote| remote.name.clone())
+}
+
+fn next_policy(current: PullPolicy) -> PullPolicy {
+    match current {
+        PullPolicy::FastForwardOnly => PullPolicy::Merge,
+        PullPolicy::Merge => PullPolicy::Rebase,
+        PullPolicy::Rebase => PullPolicy::FastForwardOnly,
+    }
+}
+
+pub fn policy_label(policy: PullPolicy) -> &'static str {
+    match policy {
+        PullPolicy::FastForwardOnly => copy::POLICY_FAST_FORWARD_ONLY,
+        PullPolicy::Merge => copy::POLICY_MERGE,
+        PullPolicy::Rebase => copy::POLICY_REBASE,
+    }
+}
+
+fn valid_oid(value: &str) -> bool {
+    matches!(value.len(), SHA1_HEX_LENGTH | SHA256_HEX_LENGTH)
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn invalid_outcome() -> Error {
+    Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() }
+}
+
+fn require(condition: bool) -> Result<()> {
+    if condition { Ok(()) } else { Err(invalid_outcome()) }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandReport {
+    pub tone: MessageSeverity,
+    pub summary: String,
+    pub warnings: Vec<String>,
+}
+
+impl CommandReport {
+    fn info(summary: String) -> Self {
+        Self { tone: MessageSeverity::Info, summary, warnings: Vec::new() }
+    }
+
+    fn warning(summary: String) -> Self {
+        Self { tone: MessageSeverity::Warning, summary, warnings: Vec::new() }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct CommandPlan {
+    pub kind: CommandKind,
+    pub operation: TransportOperation,
+    remote: Option<String>,
+    branch: Option<String>,
+}
+
+impl CommandPlan {
+    pub fn report(&self, result: TransportResult) -> Result<CommandReport> {
+        match (self.kind, result) {
+            (CommandKind::Fetch, TransportResult::Fetch(outcome)) => self.fetch_report(outcome),
+            (CommandKind::Pull, TransportResult::Pull(outcome)) => Ok(pull_report(&outcome)),
+            (CommandKind::Push, TransportResult::Push(outcome)) => self.push_report(outcome),
+            _ => Err(invalid_outcome()),
+        }
+    }
+
+    fn fetch_report(&self, outcome: FetchOutcome) -> Result<CommandReport> {
+        require(self.remote.as_deref() == Some(outcome.remote_name.as_str()))?;
+        require(outcome.updates.iter().all(|update| {
+            !update.ref_name.is_empty() && valid_oid(&update.old_oid) && valid_oid(&update.new_oid)
+        }))?;
+        Ok(CommandReport::info(copy::fetch_done(&outcome.remote_name, outcome.updates.len())))
+    }
+
+    fn push_report(&self, outcome: PushOutcome) -> Result<CommandReport> {
+        require(self.remote.as_deref() == Some(outcome.remote_name.as_str()))?;
+        require(self.branch.as_deref() == Some(outcome.branch_name.as_str()))?;
+        require(valid_oid(&outcome.local_oid) && valid_oid(&outcome.remote_oid))?;
+        require(outcome.advertised_remote_oid.as_deref().is_none_or(valid_oid))?;
+        let warnings = push_warning_lines(&outcome.warnings);
+        let tone =
+            if warnings.is_empty() { MessageSeverity::Info } else { MessageSeverity::Warning };
+        Ok(CommandReport {
+            tone,
+            summary: copy::push_done(&outcome.branch_name, &outcome.remote_name),
+            warnings,
+        })
+    }
+}
+
+pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
+    warnings
+        .iter()
+        .map(|warning| match warning {
+            PushWarning::TrackingRefStale => copy::PUSH_TRACKING_REF_STALE.to_owned(),
+            PushWarning::IgnoredHook { path } => copy::push_ignored_hook(path),
+        })
+        .collect()
+}
+
+fn refusal_line(reason: Option<PullRefusalReason>) -> &'static str {
+    match reason {
+        Some(PullRefusalReason::MissingUpstream) => copy::REFUSAL_MISSING_UPSTREAM,
+        Some(PullRefusalReason::DetachedHead) => copy::REFUSAL_DETACHED_HEAD,
+        Some(PullRefusalReason::DirtyWorktree) => copy::REFUSAL_DIRTY_WORKTREE,
+        Some(PullRefusalReason::OperationInProgress) => copy::REFUSAL_OPERATION_IN_PROGRESS,
+        Some(PullRefusalReason::Diverged) => copy::REFUSAL_DIVERGED,
+        Some(PullRefusalReason::HeadChanged) => copy::REFUSAL_HEAD_CHANGED,
+        Some(PullRefusalReason::UnrelatedHistories) => copy::REFUSAL_UNRELATED_HISTORIES,
+        None => copy::COMMAND_OUTCOME_INVALID,
+    }
+}
+
+fn pull_report(outcome: &PullOutcome) -> CommandReport {
+    match outcome.status {
+        PullStatus::UpToDate => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
+        PullStatus::FastForwarded => {
+            CommandReport::info(copy::pull_done(copy::POLICY_FAST_FORWARD_ONLY))
+        }
+        PullStatus::Merged => CommandReport::info(copy::pull_done(copy::POLICY_MERGE)),
+        PullStatus::Rebased => CommandReport::info(copy::pull_done(copy::POLICY_REBASE)),
+        PullStatus::Paused => CommandReport::warning(copy::PULL_PAUSED.to_owned()),
+        PullStatus::Cancelled => CommandReport::warning(copy::PULL_CANCELLED.to_owned()),
+        PullStatus::Refused => {
+            CommandReport::warning(copy::pull_refusal(refusal_line(outcome.refusal_reason)))
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct CommandsModel {
+    options: Option<RepositoryCommandOptions>,
+    draft: RepositoryCommandOptions,
+    open: Option<CommandKind>,
+    busy: bool,
+}
+
+impl CommandsModel {
+    pub fn set_options(&mut self, options: RepositoryCommandOptions) {
+        self.options = Some(options);
+    }
+
+    pub fn options(&self) -> Option<&RepositoryCommandOptions> {
+        self.options.as_ref()
+    }
+
+    pub fn draft(&self) -> &RepositoryCommandOptions {
+        &self.draft
+    }
+
+    pub fn open(&self) -> Option<CommandKind> {
+        self.open
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    pub fn finish(&mut self) {
+        self.busy = false;
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    pub fn toggle(&mut self, kind: CommandKind) -> Result<(), CommandRefusal> {
+        if self.open == Some(kind) {
+            self.open = None;
+            return Ok(());
+        }
+        let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
+        self.draft = options;
+        self.open = Some(kind);
+        Ok(())
+    }
+
+    pub fn cycle_remote(&mut self, remotes: &[RemoteEntry]) {
+        match self.open {
+            Some(CommandKind::Fetch) => {
+                let current = self.draft.fetch_remote.as_deref();
+                self.draft.fetch_remote =
+                    next_remote(remotes, default_remote_name(remotes, current));
+            }
+            Some(CommandKind::Push) => {
+                let current = self.draft.push_remote.as_deref();
+                self.draft.push_remote =
+                    next_remote(remotes, default_remote_name(remotes, current));
+            }
+            Some(CommandKind::Pull) | None => {}
+        }
+    }
+
+    pub fn toggle_prune(&mut self) {
+        self.draft.fetch_prune = !self.draft.fetch_prune;
+    }
+
+    pub fn toggle_tags(&mut self) {
+        self.draft.fetch_tags = !self.draft.fetch_tags;
+    }
+
+    pub fn cycle_policy(&mut self) {
+        self.draft.pull_policy = next_policy(self.draft.pull_policy);
+    }
+
+    pub fn submit(
+        &mut self,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Option<Result<(RepositoryCommandOptions, CommandPlan), CommandRefusal>> {
+        let kind = self.open?;
+        let draft = self.draft.clone();
+        Some(self.plan_with(kind, &draft, remotes, branch).map(|plan| {
+            self.options = Some(draft.clone());
+            self.open = None;
+            (draft, plan)
+        }))
+    }
+
+    pub fn run(
+        &mut self,
+        kind: CommandKind,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Result<CommandPlan, CommandRefusal> {
+        let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
+        self.plan_with(kind, &options, remotes, branch)
+    }
+
+    fn plan_with(
+        &mut self,
+        kind: CommandKind,
+        options: &RepositoryCommandOptions,
+        remotes: &[RemoteEntry],
+        branch: Option<&str>,
+    ) -> Result<CommandPlan, CommandRefusal> {
+        if self.busy {
+            return Err(CommandRefusal::Busy);
+        }
+        let plan = build_plan(kind, options, remotes, branch)?;
+        self.busy = true;
+        Ok(plan)
+    }
+}
+
+fn build_plan(
+    kind: CommandKind,
+    options: &RepositoryCommandOptions,
+    remotes: &[RemoteEntry],
+    branch: Option<&str>,
+) -> Result<CommandPlan, CommandRefusal> {
+    let remote = |remembered: &Option<String>| {
+        default_remote_name(remotes, remembered.as_deref())
+            .map(str::to_owned)
+            .ok_or(CommandRefusal::NoRemote)
+    };
+    match kind {
+        CommandKind::Fetch => {
+            let remote_name = remote(&options.fetch_remote)?;
+            Ok(CommandPlan {
+                kind,
+                operation: TransportOperation::Fetch {
+                    request: FetchRequest {
+                        remote_name: remote_name.clone(),
+                        refspecs: Vec::new(),
+                        prune: options.fetch_prune,
+                        download_tags: options.fetch_tags,
+                    },
+                },
+                remote: Some(remote_name),
+                branch: None,
+            })
+        }
+        CommandKind::Pull => {
+            branch.ok_or(CommandRefusal::NoBranch(kind))?;
+            Ok(CommandPlan {
+                kind,
+                operation: TransportOperation::Pull {
+                    request: PullRequest { policy: options.pull_policy },
+                },
+                remote: None,
+                branch: None,
+            })
+        }
+        CommandKind::Push => {
+            let branch_name = branch.ok_or(CommandRefusal::NoBranch(kind))?.to_owned();
+            let remote_name = remote(&options.push_remote)?;
+            Ok(CommandPlan {
+                kind,
+                operation: TransportOperation::Push {
+                    request: PushRequest {
+                        remote_name: remote_name.clone(),
+                        branch_name: branch_name.clone(),
+                        force: false,
+                    },
+                },
+                remote: Some(remote_name),
+                branch: Some(branch_name),
+            })
+        }
+    }
+}

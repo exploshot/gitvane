@@ -447,7 +447,7 @@ ADDED_TEST_NAMES = {
         'jira_commands::jira_show_renders_fixture_success',
         'jira_commands::jira_search_renders_fixture_success',
         'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
-        'settings_scopes::every_repository_scope_descriptor_has_a_repository_key_and_round_trips_under_repo',
+        'settings_scopes::every_repository_scope_descriptor_is_listed_as_a_repository_key',
         'settings_scopes::a_global_only_key_under_repo_is_refused_and_writes_nothing',
     ),
 }

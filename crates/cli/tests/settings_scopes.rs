@@ -50,7 +50,7 @@ fn settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file() {
 }
 
 #[test]
-fn every_repository_scope_descriptor_has_a_repository_key_and_round_trips_under_repo() {
+fn every_repository_scope_descriptor_is_listed_as_a_repository_key() {
     let expected = shared_types::settings_schema::SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| {

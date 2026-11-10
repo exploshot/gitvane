@@ -268,12 +268,36 @@ struct AppSettingsScope {
 struct SettingsScopes {
     app: AppSettings,
     signing: shared_types::SigningSettings,
+    #[serde(serialize_with = "serialize_resolved_repository")]
     repository: RepositorySettings,
 }
 
 #[derive(Serialize)]
 struct RepositorySettingsScope {
+    #[serde(serialize_with = "serialize_resolved_repository")]
     repository: RepositorySettings,
+}
+
+fn resolved_repository(settings: &RepositorySettings) -> Result<serde_json::Value, Error> {
+    let mut value = setting_value(settings)?;
+    for descriptor in repository_descriptors() {
+        let resolved = settings
+            .toggle(descriptor.key)
+            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })?;
+        let pointer = format!("/{}", descriptor.key.replace('.', "/"));
+        *value
+            .pointer_mut(&pointer)
+            .ok_or_else(|| Error::Validation { reason: SETTINGS_UNKNOWN_KEY.to_owned() })? =
+            serde_json::Value::Bool(resolved);
+    }
+    Ok(value)
+}
+
+fn serialize_resolved_repository<S: serde::Serializer>(
+    settings: &RepositorySettings,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    resolved_repository(settings).map_err(serde::ser::Error::custom)?.serialize(serializer)
 }
 
 fn setting_output(key: SettingsKey, settings: &SettingsScopes) -> Result<Output, Failure> {

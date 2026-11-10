@@ -1,6 +1,6 @@
 use crate::settings_schema::{
     FETCH_PRUNE_KEY, FETCH_TAGS_KEY, OS_SANDBOX_AGENTS_KEY, PULL_REQUESTS_AUTOMATIC_SYNC_KEY,
-    STRUCTURAL_MERGE_KEY,
+    STRUCTURAL_MERGE_KEY, SettingDescriptor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,14 +41,18 @@ impl RepositorySettings {
         self.os_sandbox_agents_enabled == Some(true)
     }
 
-    pub fn toggle(&self, key: &str) -> Option<Option<bool>> {
-        match key {
-            STRUCTURAL_MERGE_KEY => Some(Some(self.structural_merge())),
-            OS_SANDBOX_AGENTS_KEY => Some(Some(self.os_sandbox_agents())),
-            PULL_REQUESTS_AUTOMATIC_SYNC_KEY => Some(self.pull_requests.automatic_sync),
-            FETCH_PRUNE_KEY => Some(self.git.fetch.prune),
-            FETCH_TAGS_KEY => Some(self.git.fetch.tags),
-            _ => None,
+    pub fn toggle(&self, key: &str) -> Option<bool> {
+        let stored = match key {
+            STRUCTURAL_MERGE_KEY => self.structural_merge_enabled,
+            OS_SANDBOX_AGENTS_KEY => self.os_sandbox_agents_enabled,
+            PULL_REQUESTS_AUTOMATIC_SYNC_KEY => self.pull_requests.automatic_sync,
+            FETCH_PRUNE_KEY => self.git.fetch.prune,
+            FETCH_TAGS_KEY => self.git.fetch.tags,
+            _ => return None,
+        };
+        match stored {
+            Some(enabled) => Some(enabled),
+            None => SettingDescriptor::repository_toggle_default(key),
         }
     }
 

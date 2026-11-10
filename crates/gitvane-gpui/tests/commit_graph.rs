@@ -20,6 +20,7 @@ const SNAPSHOT: &str = "snapshot";
 const PAGE_ROWS: usize = 50;
 const VIEWPORT_PX: f32 = 900.0;
 const RESTART_LIMIT: usize = 4;
+const NULL_DEVICE: &str = "/dev/null";
 
 fn sha(index: usize) -> String {
     format!("{index:040x}")
@@ -347,7 +348,10 @@ fn session_graph_page_read_returns_the_fixture_commits() {
         assert!(
             Command::new("git")
                 .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
                 .args(["commit", "--quiet", "--allow-empty", "-m", &message])
+                .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+                .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
                 .current_dir(&repository)
                 .status()
                 .unwrap()
@@ -366,7 +370,7 @@ fn session_graph_page_read_returns_the_fixture_commits() {
             })
             .unwrap(),
     );
-    let runtime = RepositoryRuntime::from_session(tokio.handle().clone(), Arc::clone(&dashboard));
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&dashboard));
     let canonical = tokio.block_on(dashboard.open_repository(repository)).unwrap();
     let page =
         tokio
@@ -376,6 +380,15 @@ fn session_graph_page_read_returns_the_fixture_commits() {
             ))
             .unwrap();
     assert_eq!(page.nodes.len(), commits);
+    let ReadResult::CommitGraph(cached) = tokio
+        .block_on(
+            dashboard.read(canonical.clone(), ReadOperation::CommitGraph { seed_filter: None }),
+        )
+        .unwrap()
+    else {
+        panic!("graph cache read returned another result");
+    };
+    assert_eq!(cached.len(), commits);
     let ReadResult::MessageInsightsSample(sample) =
         tokio.block_on(dashboard.read(canonical, ReadOperation::MessageInsightsSample {})).unwrap()
     else {

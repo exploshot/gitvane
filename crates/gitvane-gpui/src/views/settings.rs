@@ -36,13 +36,14 @@ use crate::theme;
 
 fn report_to(
     messages: &Entity<MessageCentre>,
+    group: &'static str,
     kind: MessageKind,
     code: Option<String>,
     summary: &'static str,
     detail: String,
     cx: &mut App,
 ) {
-    let key = MessageKey { group: copy::SETTINGS_GROUP.to_owned(), kind, code };
+    let key = MessageKey { group: group.to_owned(), kind, code };
     messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
 }
 
@@ -53,10 +54,15 @@ fn load_state(
     cx: &mut App,
 ) -> SettingsState {
     match SettingsDocument::load(store, common) {
-        Ok(document) => SettingsState::Loaded(document),
+        Ok(document) => {
+            messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::SETTINGS_LOAD_GROUP, cx));
+            SettingsState::Loaded(document)
+        }
         Err(error) => {
             report_to(
                 messages,
+                copy::SETTINGS_LOAD_GROUP,
                 MessageKind::SettingsFailed,
                 None,
                 copy::SETTINGS_LOAD_FAILED,
@@ -116,6 +122,19 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn target_unresolved(&mut self, detail: String, cx: &mut Context<Self>) {
+        self.set_target(RepositoryTarget::Unresolved, cx);
+        report_to(
+            &self.messages,
+            copy::SETTINGS_LOAD_GROUP,
+            MessageKind::SettingsFailed,
+            None,
+            copy::SETTINGS_REPOSITORY_UNAVAILABLE,
+            detail,
+            cx,
+        );
+    }
+
     fn report(
         &self,
         kind: MessageKind,
@@ -124,7 +143,7 @@ impl SettingsView {
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        report_to(&self.messages, kind, code, summary, detail, cx);
+        report_to(&self.messages, copy::SETTINGS_GROUP, kind, code, summary, detail, cx);
     }
 
     fn start_watch(&mut self, cx: &mut Context<Self>) {
@@ -185,7 +204,18 @@ impl SettingsView {
                 let detail = format!("{}{location}: {reason}", path.display());
                 let scope = match self.scope_of(&path) {
                     Ok(Some(scope)) => scope,
-                    Ok(None) => return,
+                    Ok(None) => {
+                        if self.model.common().is_some() {
+                            self.report(
+                                MessageKind::SettingsFailed,
+                                Some(path.display().to_string()),
+                                copy::SETTINGS_EVENT_UNRESOLVED,
+                                detail,
+                                cx,
+                            );
+                        }
+                        return;
+                    }
                     Err(error) => {
                         self.report(
                             MessageKind::SettingsFailed,

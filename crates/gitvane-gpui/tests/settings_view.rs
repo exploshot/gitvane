@@ -1,8 +1,11 @@
+use std::ffi::OsString;
 use std::mem::discriminant;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::setting_row_selector;
+use gitvane_gpui::element_ids::{SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
@@ -25,6 +28,7 @@ const DESCRIPTOR_FLOOR: usize = 30;
 const DISPLAY_KIND_COUNT: usize = 6;
 const SANDBOX_QUERY: &str = "SANDBOX";
 const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
+const NON_UTF8_BYTE: u8 = 0xff;
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
 
@@ -256,4 +260,151 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
             .count()
     });
     assert_eq!(remaining, 0);
+}
+
+fn non_utf8_common() -> PathBuf {
+    PathBuf::from(OsString::from_vec(vec![NON_UTF8_BYTE]))
+}
+
+fn summaries(messages: &gpui::Entity<MessageCentre>, cx: &mut VisualTestContext) -> Vec<String> {
+    messages.read_with(cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
+    })
+}
+
+fn count(summaries: &[String], summary: &str) -> usize {
+    summaries.iter().filter(|candidate| candidate.as_str() == summary).count()
+}
+
+#[gpui::test]
+fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view({
+        let messages = messages.clone();
+        move |_, cx| {
+            SettingsView::new(
+                store,
+                messages,
+                jobs,
+                RepositoryTarget::Resolved(non_utf8_common()),
+                cx,
+            )
+        }
+    });
+    redraw(window_cx);
+    let reported = summaries(&messages, window_cx);
+    assert_eq!(count(&reported, copy::SETTINGS_LOAD_FAILED), 1);
+    assert_eq!(
+        view.read_with(window_cx, |view, _| view.model().state().clone()),
+        SettingsState::Unavailable
+    );
+    assert!(window_cx.debug_bounds(SETTINGS_UNAVAILABLE_SELECTOR).is_some());
+    view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
+    let recovered = summaries(&messages, window_cx);
+    assert_eq!(count(&recovered, copy::SETTINGS_LOAD_FAILED), 0);
+    assert!(matches!(
+        view.read_with(window_cx, |view, _| view.model().state().clone()),
+        SettingsState::Loaded(_)
+    ));
+}
+
+#[gpui::test]
+fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view({
+        let messages = messages.clone();
+        move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    view.update(window_cx, |view, cx| view.target_unresolved("not a repository".to_owned(), cx));
+    redraw(window_cx);
+    let reported = summaries(&messages, window_cx);
+    assert_eq!(count(&reported, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 1);
+    assert_eq!(
+        view.read_with(window_cx, |view, _| view.model().target().clone()),
+        RepositoryTarget::Unresolved
+    );
+    view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
+    let recovered = summaries(&messages, window_cx);
+    assert_eq!(count(&recovered, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 0);
+}
+
+#[gpui::test]
+fn event_attribution_failures_reach_the_message_centre(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view({
+        let messages = messages.clone();
+        move |_, cx| {
+            SettingsView::new(
+                store,
+                messages,
+                jobs,
+                RepositoryTarget::Resolved(non_utf8_common()),
+                cx,
+            )
+        }
+    });
+    let unrelated = || SettingsEvent::Invalid {
+        path: directory.path().join("unrelated.toml"),
+        line: None,
+        reason: INVALID_REASON.to_owned(),
+    };
+    view.update(window_cx, |view, cx| view.apply_event(unrelated(), cx));
+    let errored = summaries(&messages, window_cx);
+    assert_eq!(count(&errored, copy::SETTINGS_EVENT_UNRESOLVED), 1);
+
+    let resolvable = directory.path().to_path_buf();
+    view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::Resolved(resolvable), cx));
+    assert!(view.read_with(window_cx, |view, _| view.model().common().is_some()));
+    messages.update(window_cx, |messages, cx| messages.clear(cx));
+    view.update(window_cx, |view, cx| view.apply_event(unrelated(), cx));
+    let mismatched = summaries(&messages, window_cx);
+    assert_eq!(count(&mismatched, copy::SETTINGS_EVENT_UNRESOLVED), 1);
+}
+
+#[test]
+fn cached_matches_follow_scope_and_query_changes() {
+    let mut model = model(None);
+    let expected = |scope: SettingScope, needle: &str| {
+        SETTING_DESCRIPTORS
+            .iter()
+            .filter(|descriptor| {
+                descriptor.scope == scope
+                    && [descriptor.label, descriptor.key, descriptor.description]
+                        .iter()
+                        .any(|field| field.to_lowercase().contains(needle))
+            })
+            .count()
+    };
+    let total = |model: &mut SettingsModel| {
+        model.page().categories.iter().map(|entry| entry.count).sum::<usize>()
+    };
+    let global_all = expected(SettingScope::Global, "");
+    assert_eq!(total(&mut model), global_all);
+    model.set_query(SANDBOX_QUERY.to_owned());
+    let global_sandbox = expected(SettingScope::Global, &SANDBOX_QUERY.to_lowercase());
+    assert!(global_sandbox > 0 && global_sandbox < global_all);
+    assert_eq!(total(&mut model), global_sandbox);
+    model.set_scope(SettingScope::Repository);
+    let repository_sandbox = expected(SettingScope::Repository, &SANDBOX_QUERY.to_lowercase());
+    assert!(repository_sandbox > 0);
+    assert_eq!(total(&mut model), repository_sandbox);
+    model.set_query(String::new());
+    assert_eq!(total(&mut model), expected(SettingScope::Repository, ""));
+    model.set_scope(SettingScope::Global);
+    assert_eq!(total(&mut model), global_all);
 }

@@ -26,6 +26,7 @@ pub const STEPPER_DECREASE: &str = "-";
 pub const STEPPER_INCREASE: &str = "+";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
 pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
+pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
 pub const SETTINGS_GROUP: &str = "settings";
 pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";
 pub const SETTINGS_REPOSITORY_INVALID_GROUP: &str = "settings-invalid-repository";

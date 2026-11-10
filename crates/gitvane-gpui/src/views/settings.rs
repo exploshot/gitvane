@@ -1,3 +1,5 @@
+mod accounts;
+
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -102,6 +104,7 @@ pub struct SettingsView {
     managed: Option<(ManagedPage, ManagedState)>,
     repository: Option<PathBuf>,
     outcome: Vec<ManagedRow>,
+    accounts: accounts::AccountsState,
 }
 
 impl SettingsView {
@@ -128,6 +131,7 @@ impl SettingsView {
             managed: None,
             repository: None,
             outcome: Vec::new(),
+            accounts: accounts::AccountsState::default(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -164,6 +168,7 @@ impl SettingsView {
             return;
         }
         self.outcome.clear();
+        self.accounts.unfocus();
         self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
@@ -616,6 +621,7 @@ impl SettingsView {
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.commit_editing(cx);
         self.model.select(category);
+        self.accounts.unfocus();
         self.managed = None;
         cx.notify();
     }
@@ -629,6 +635,9 @@ impl SettingsView {
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         if let Some(id) = self.recording {
             self.record(id, event, cx);
+            return;
+        }
+        if self.account_key(event, cx) {
             return;
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
@@ -730,12 +739,25 @@ impl SettingsView {
         let body = match state {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
-            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
+            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => div().flex().flex_col().children(
                 rows.iter().chain(&self.outcome).map(|row| managed_row(row, &on_command)),
             ),
         };
-        body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
+        let section =
+            (self.managed_page() == Some(ManagedPage::GitAccounts)).then(|| self.accounts_section(cx));
+        div()
+            .flex()
+            .flex_col()
+            .children(section)
+            .child(body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned()))
+    }
+
+    fn empty_line(&self) -> &'static str {
+        match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => copy::ACCOUNTS_EMPTY,
+            _ => copy::MANAGED_EMPTY,
+        }
     }
 
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {

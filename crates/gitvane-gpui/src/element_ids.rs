@@ -528,6 +528,20 @@ pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
 pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
 pub const RAIL_SETTINGS_ID: &str = "rail-settings";
 pub const MANAGED_PAGE_SELECTOR: &str = "managed-page";
+pub const ACCOUNT_CONNECT_SELECTOR: &str = "account-connect";
+pub const ACCOUNT_SIGN_IN_SELECTOR: &str = "account-sign-in";
+pub const ACCOUNT_SIGN_IN_CODE_SELECTOR: &str = "account-sign-in-code";
+pub const ACCOUNT_SIGN_IN_NOTE_SELECTOR: &str = "account-sign-in-note";
+pub const ACCOUNT_TOGGLE_ID: &str = "account-toggle";
+pub const ACCOUNT_SIGN_IN_ID: &str = "account-sign-in-github";
+pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
+pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
+pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
+pub const ACCOUNT_KIND_ID: &str = "account-kind";
+pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
+pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
+pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
+const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
 const MANAGED_PAGE_PREFIX: &str = "managed-page-";
 const MANAGED_ROW_PREFIX: &str = "managed-row-";
 const MANAGED_ACTION_PREFIX: &str = "managed-action-";
@@ -591,6 +605,10 @@ pub fn managed_page_id(label: &str) -> SharedString {
 
 pub fn managed_row_selector(row: &str) -> String {
     format!("{MANAGED_ROW_PREFIX}{row}")
+}
+
+pub fn account_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
 }
 
 pub fn managed_action_id(row: &str, label: &str) -> SharedString {

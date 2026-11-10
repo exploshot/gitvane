@@ -2,10 +2,17 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::model_providers;
+use gitvane_core::oauth::sign_in_registry;
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
+use providers::oauth::attempt::{
+    BrowserExit, BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
+};
 use shared_errors::{Error, Result};
 use shared_types::RepositoryCommandOptions;
+use shared_types::provider::{
+    ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
+};
 use shared_types::account_registry::AccountId;
 use store::{AccountRegistryMutation, SqlStore};
 use tokio::runtime::Handle;
@@ -22,6 +29,38 @@ use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(target_os = "macos")]
+const BROWSER_COMMAND: &str = "open";
+#[cfg(not(target_os = "macos"))]
+const BROWSER_COMMAND: &str = "xdg-open";
+
+struct SystemBrowser;
+
+impl BrowserOpener for SystemBrowser {
+    fn open(&self, url: &str) -> Result<BrowserExit> {
+        let opened = std::process::Command::new(BROWSER_COMMAND)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map_err(|_| Error::Ipc { detail: copy::ACCOUNT_BROWSER_UNAVAILABLE.to_owned() })?;
+        if !opened.success() {
+            return Err(Error::Ipc { detail: copy::ACCOUNT_BROWSER_UNAVAILABLE.to_owned() });
+        }
+        Ok(Box::pin(std::future::ready(Ok(()))))
+    }
+}
+
+struct AccountSink {
+    provider: Arc<ProviderService>,
+}
+
+impl SignInSink for AccountSink {
+    fn connect(&self, completion: SignInCompletion) -> ConnectFuture<'_> {
+        Box::pin(self.provider.connect_oauth(completion))
+    }
+}
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T> + Send + 'static,
@@ -86,6 +125,7 @@ pub struct ManagedBackend {
     provider: Arc<ProviderService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
+    sign_in: Option<Arc<SignInRegistry>>,
 }
 
 impl ManagedBackend {
@@ -95,12 +135,54 @@ impl ManagedBackend {
         provider: Arc<ProviderService>,
         data_dir: PathBuf,
     ) -> Self {
-        Self { handle, store, provider, data_dir, engine: None }
+        Self { handle, store, provider, data_dir, engine: None, sign_in: None }
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {
         self.engine = Some(engine);
         self
+    }
+
+    pub fn with_sign_in(mut self) -> Result<Self> {
+        let sink = Arc::new(AccountSink { provider: Arc::clone(&self.provider) });
+        self.sign_in = Some(sign_in_registry(Arc::new(SystemBrowser), sink)?);
+        Ok(self)
+    }
+
+    fn registry(&self) -> Result<Arc<SignInRegistry>> {
+        self.sign_in
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: copy::ACCOUNT_SIGN_IN_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn sign_in_begin(&self, kind: ProviderKind) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move {
+            registry?.begin(kind, ProviderScopeProfile::Full).await
+        })
+    }
+
+    pub fn sign_in_poll(&self, attempt: String) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.status(&attempt).await })
+    }
+
+    pub fn sign_in_cancel(&self, attempt: String) -> RuntimeFuture<ProviderSignInStatus> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.cancel(&attempt).await })
+    }
+
+    pub fn sign_in_open(&self, attempt: String) -> RuntimeFuture<()> {
+        let registry = self.registry();
+        run_on(&self.handle, async move { registry?.reopen_verification(&attempt).await })
+    }
+
+    pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
+        let provider = Arc::clone(&self.provider);
+        run_on(&self.handle, async move {
+            let transport = provider_accounts::connect_transport(&request)?;
+            provider.connect_with_transport(request, transport).await.map(|_| ())
+        })
     }
 
     pub fn load(

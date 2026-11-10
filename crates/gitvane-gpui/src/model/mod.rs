@@ -1,3 +1,4 @@
+mod account_form;
 mod attention;
 mod composer;
 mod conflicts;
@@ -51,6 +52,10 @@ pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest}
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
+};
+pub use account_form::{
+    AccountAction, AccountField, AccountForm, sign_in_failure_detail, sign_in_finished,
+    sign_in_line,
 };
 pub use managed::{
     EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,

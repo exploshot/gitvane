@@ -1,0 +1,346 @@
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
+use shared_errors::Error;
+use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
+
+use super::{SettingsView, report_to};
+use crate::atoms::{ActionHandler, edited_text};
+use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::jobs::{JobOutcome, track};
+use crate::messages::MessageKind;
+use crate::model::{
+    AccountAction, AccountForm, ManagedPage, ManagedState, sign_in_failure_detail,
+    sign_in_finished,
+};
+use crate::organisms::account_connect;
+
+const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+struct SignInProgress {
+    job: u64,
+    status: ProviderSignInStatus,
+}
+
+#[derive(Default)]
+pub(super) struct AccountsState {
+    form: AccountForm,
+    sign_in: Option<SignInProgress>,
+}
+
+impl AccountsState {
+    pub(super) fn unfocus(&mut self) {
+        self.form.focus(None);
+    }
+}
+
+impl SettingsView {
+    pub(super) fn accounts_section(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_action: ActionHandler<AccountAction> =
+            Rc::new(move |action, cx| entity.update(cx, |view, cx| view.account_action(action, cx)));
+        let no_accounts =
+            matches!(self.managed_state(), Some(ManagedState::Loaded(rows)) if rows.is_empty());
+        account_connect(
+            &self.accounts.form,
+            self.accounts.form.visible(no_accounts),
+            self.accounts.sign_in.as_ref().map(|progress| &progress.status),
+            &on_action,
+        )
+    }
+
+    pub fn account_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {
+        match action {
+            AccountAction::Toggle => {
+                let no_accounts = matches!(
+                    self.managed_state(),
+                    Some(ManagedState::Loaded(rows)) if rows.is_empty()
+                );
+                let visible = self.accounts.form.visible(no_accounts);
+                self.accounts.form.toggle(visible);
+            }
+            AccountAction::SignIn => self.begin_sign_in(cx),
+            AccountAction::CancelSignIn => self.cancel_sign_in(cx),
+            AccountAction::OpenVerification => self.open_verification(cx),
+            AccountAction::CopyCode => {
+                if let Some(progress) = &self.accounts.sign_in
+                    && let Some(code) = &progress.status.user_code
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                }
+            }
+            AccountAction::CycleKind => self.accounts.form.cycle_kind(),
+            AccountAction::CycleDeployment => self.accounts.form.cycle_deployment(),
+            AccountAction::CycleTokenKind => self.accounts.form.cycle_token_kind(),
+            AccountAction::Focus(field) => self.accounts.form.focus(Some(field)),
+            AccountAction::Submit => self.submit_account(cx),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn account_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        let Some(field) = self.accounts.form.focused() else {
+            return false;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER if !field.multiline() => self.submit_account(cx),
+            KEY_TAB => self.accounts.form.focus_next(),
+            KEY_ESCAPE => self.accounts.form.focus(None),
+            _ => {
+                let text = self.accounts.form.text(field);
+                if let Some(edited) = edited_text(text, &event.keystroke, field.multiline()) {
+                    self.accounts.form.set_text(field, edited);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    fn report_account(
+        &self,
+        group: &'static str,
+        code: Option<String>,
+        summary: &'static str,
+        detail: String,
+        cx: &mut Context<Self>,
+    ) {
+        report_to(&self.messages, group, MessageKind::SettingsFailed, code, summary, detail, cx);
+    }
+
+    fn finish_job(&self, job: u64, outcome: JobOutcome, cx: &mut Context<Self>) {
+        if let Err(error) = self.jobs.update(cx, |jobs, cx| jobs.finish(job, outcome, cx)) {
+            self.report_account(
+                copy::ACCOUNT_SIGN_IN_GROUP,
+                None,
+                copy::JOB_UNTRACKED,
+                error.to_string(),
+                cx,
+            );
+        }
+    }
+
+    fn signing(&self, job: u64) -> bool {
+        self.accounts.sign_in.as_ref().is_some_and(|progress| progress.job == job)
+    }
+
+    fn begin_sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        if self.accounts.sign_in.is_some() {
+            return;
+        }
+        let job = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_SIGNING_IN, cx));
+        let beginning = backend.sign_in_begin(ProviderKind::GitHub);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let began = beginning.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let mut next = view.update(cx, |view, cx| match began {
+                Ok(status) => {
+                    view.accounts.sign_in = Some(SignInProgress { job, status });
+                    view.advance_sign_in(job, cx)
+                }
+                Err(error) => {
+                    view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_FAILED, error, cx);
+                    None
+                }
+            });
+            while let Some(attempt) = next {
+                cx.background_executor().timer(SIGN_IN_POLL_INTERVAL).await;
+                let polled = backend.sign_in_poll(attempt).await;
+                next = view.update(cx, |view, cx| {
+                    if !view.signing(job) {
+                        return None;
+                    }
+                    match polled {
+                        Ok(status) => view.accept_status(job, status, cx),
+                        Err(error) => {
+                            view.fail_sign_in(job, copy::ACCOUNT_SIGN_IN_POLL_FAILED, error, cx);
+                            None
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn accept_status(
+        &mut self,
+        job: u64,
+        status: ProviderSignInStatus,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        self.accounts.sign_in.as_mut().filter(|progress| progress.job == job)?.status = status;
+        self.advance_sign_in(job, cx)
+    }
+
+    fn advance_sign_in(&mut self, job: u64, cx: &mut Context<Self>) -> Option<String> {
+        let status = &self.accounts.sign_in.as_ref()?.status;
+        if !sign_in_finished(status.state) {
+            cx.notify();
+            return Some(status.attempt_id.clone());
+        }
+        self.settle_sign_in(job, cx);
+        None
+    }
+
+    fn fail_sign_in(
+        &mut self,
+        job: u64,
+        summary: &'static str,
+        error: Error,
+        cx: &mut Context<Self>,
+    ) {
+        self.accounts.sign_in = None;
+        self.finish_job(job, JobOutcome::Failed, cx);
+        self.report_account(copy::ACCOUNT_SIGN_IN_GROUP, None, summary, error.to_string(), cx);
+        cx.notify();
+    }
+
+    fn settle_sign_in(&mut self, job: u64, cx: &mut Context<Self>) {
+        let Some(progress) = self.accounts.sign_in.take() else {
+            return;
+        };
+        let state = progress.status.state;
+        let outcome = match state {
+            ProviderSignInState::Connected => JobOutcome::Finished,
+            ProviderSignInState::Cancelled => JobOutcome::Cancelled,
+            _ => JobOutcome::Failed,
+        };
+        self.finish_job(job, outcome, cx);
+        match state {
+            ProviderSignInState::Connected => self.account_connected(cx),
+            ProviderSignInState::Cancelled => {}
+            _ => self.report_account(
+                copy::ACCOUNT_SIGN_IN_GROUP,
+                None,
+                copy::sign_in_failure(state),
+                sign_in_failure_detail(&progress.status),
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    fn account_connected(&mut self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(copy::ACCOUNT_SIGN_IN_GROUP, cx);
+            messages.dismiss_group(copy::ACCOUNT_CONNECT_GROUP, cx);
+            messages.dismiss_group(copy::ACCOUNT_FORM_GROUP, cx);
+        });
+        self.accounts.form.toggle(true);
+        if self.managed_page() == Some(ManagedPage::GitAccounts) {
+            self.load_managed(ManagedPage::GitAccounts, cx);
+        }
+    }
+
+    fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(progress) = &self.accounts.sign_in else {
+            return;
+        };
+        let job = progress.job;
+        let cancelling = backend.sign_in_cancel(progress.status.attempt_id.clone());
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_CANCELLING_SIGN_IN, cancelling, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(status) => {
+                    view.accept_status(job, status, cx);
+                }
+                Err(error) => view.report_account(
+                    copy::ACCOUNT_SIGN_IN_GROUP,
+                    None,
+                    copy::ACCOUNT_SIGN_IN_CANCEL_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    fn open_verification(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let Some(progress) = &self.accounts.sign_in else {
+            return;
+        };
+        let opening = backend.sign_in_open(progress.status.attempt_id.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = opening.await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                if let Err(error) = outcome {
+                    view.report_account(
+                        copy::ACCOUNT_SIGN_IN_GROUP,
+                        None,
+                        copy::ACCOUNT_SIGN_IN_OPEN_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn submit_account(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let request = match self.accounts.form.request() {
+            Ok(request) => request,
+            Err(field) => {
+                self.report_account(
+                    copy::ACCOUNT_FORM_GROUP,
+                    Some(field.label().to_owned()),
+                    copy::ACCOUNT_FORM_INCOMPLETE,
+                    copy::account_field_required(field.label()),
+                    cx,
+                );
+                return;
+            }
+        };
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        let connecting = backend.connect(request);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_CONNECTING_ACCOUNT, connecting, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| {
+                view.accounts.form.clear_token();
+                match outcome {
+                    Ok(()) => view.account_connected(cx),
+                    Err(error) => view.report_account(
+                        copy::ACCOUNT_CONNECT_GROUP,
+                        None,
+                        copy::ACCOUNT_CONNECT_FAILED,
+                        error.to_string(),
+                        cx,
+                    ),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

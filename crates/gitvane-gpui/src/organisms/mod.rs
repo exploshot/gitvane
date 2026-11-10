@@ -1,3 +1,4 @@
+mod account_connect;
 mod attention_panel;
 mod background_jobs;
 mod commit_composer;
@@ -24,6 +25,7 @@ mod summary_tabs;
 mod tab_strip;
 mod working_tree;
 
+pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
 pub use commit_composer::{CommitComposer, commit_composer};

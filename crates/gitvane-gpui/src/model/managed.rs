@@ -2,7 +2,7 @@ use std::path::Path;
 
 use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
 use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
-use gitvane_core::provider_accounts::SavedAccounts;
+use gitvane_core::provider_accounts::{SavedAccountUnavailable, SavedAccounts};
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderTokenKind;
 use shared_types::user_guest_layer::UserLayerStatus;
@@ -156,6 +156,13 @@ fn on_off(on: bool) -> &'static str {
     if on { copy::VALUE_ON } else { copy::VALUE_OFF }
 }
 
+fn unavailable_detail(entry: &SavedAccountUnavailable) -> String {
+    match entry.credential_store_reason {
+        Some(reason) => copy::credential_note(reason).to_owned(),
+        None => entry.detail.clone(),
+    }
+}
+
 pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
     let saved = accounts.accounts.iter().map(|saved| {
         let account = &saved.account;
@@ -163,10 +170,14 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
             ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
             ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
         };
+        let verdict = saved
+            .compatibility
+            .as_ref()
+            .map(|found| copy::compatibility_verdict(found.verdict, &found.minimum_version));
         row(
             &account.connection_id,
             &account.login,
-            format!("{} - {token}", account.web_origin),
+            copy::account_detail(&account.web_origin, token, verdict),
             vec![action(
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(account.connection_id.clone()),
@@ -177,7 +188,7 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
         row(
             &entry.connection_id,
             format!("{} ({})", entry.connection_id, copy::UNAVAILABLE_ACCOUNT),
-            &entry.detail,
+            unavailable_detail(entry),
             vec![action(
                 copy::ACTION_DISCONNECT,
                 ManagedCommand::Disconnect(entry.connection_id.clone()),

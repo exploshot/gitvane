@@ -146,6 +146,16 @@ pub fn checked_out_at(path: &str) -> String {
     format!("{BLOCK_CHECKED_OUT}: {path}")
 }
 
+pub const UNDO_MOVED_SINGULAR: &str = "commit";
+pub const UNDO_MOVED_PLURAL: &str = "commits";
+pub const UNDO_MOVES_SINGULAR: &str = "moves";
+pub const UNDO_MOVES_PLURAL: &str = "move";
+
 pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
-    format!("{branch}: {moved} commits ({commits}) move back, undo ref {undo_ref}")
+    let (noun, verb) = if moved == 1 {
+        (UNDO_MOVED_SINGULAR, UNDO_MOVES_SINGULAR)
+    } else {
+        (UNDO_MOVED_PLURAL, UNDO_MOVES_PLURAL)
+    };
+    format!("{branch}: {moved} {noun} ({commits}) {verb} back, undo ref {undo_ref}")
 }

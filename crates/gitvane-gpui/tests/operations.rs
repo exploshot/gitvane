@@ -798,16 +798,20 @@ fn applied_outcome() -> BranchIntegrationOutcome {
 
 #[test]
 fn undo_shows_the_moved_commits_and_does_not_dispatch_until_confirmed() {
-    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    let outcome = applied_outcome();
+    let BranchIntegrationOutcome::Applied { moved_commits, moved_commit_ids, .. } = &outcome else {
+        panic!("applied outcome expected");
+    };
+    assert!(!moved_commit_ids.is_empty());
+    assert_eq!(moved_commit_ids.len(), *moved_commits as usize);
+    let mut offer = undo_offer(&outcome).expect("undo offer");
     assert!(!offer.confirming());
     assert!(offer.confirm().is_none());
     offer.request_confirmation();
     assert!(offer.confirming());
     let summary = offer.summary();
-    let expected_ids = [HEAD_OID, FEATURE_OID].map(|id| &id[..7]);
-    assert_eq!(expected_ids.len(), 2);
-    for id in expected_ids {
-        assert!(summary.contains(id), "{summary}");
+    for id in moved_commit_ids {
+        assert!(summary.contains(&id[..7]), "{summary}");
     }
     assert!(summary.contains("refs/heads/main@{1}"), "{summary}");
     assert!(summary.contains("2 commits"), "{summary}");

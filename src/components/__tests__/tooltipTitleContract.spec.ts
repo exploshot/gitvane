@@ -10,7 +10,6 @@ import type { Component } from 'vue'
 import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
-import GcCommitHash from '@/components/molecules/GcCommitHash.vue'
 import { available, entry, inspection } from '@/composables/__tests__/submoduleFixtures'
 import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
@@ -112,9 +111,6 @@ const fixtures: Record<string, Fixture> = {
     { declaration: 1, trigger: '[data-ui="oid-token.value"]', props: { mode: 'token' } },
     { declaration: 2, trigger: '[data-ui="oid-token.copy"]', props: { mode: 'token' } },
   ] },
-  GcCommitDetailPanel: { props: { now: FIXTURE_NOW_MS }, trigger: 'dt .cursor-help', prepare: pinia => {
-    useRepositoryStore(pinia).$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha })
-  } },
   GcDependencyDiffInsights: { props: { context: { repoPath: null, reviewTabId: null, headRevision: null,
     baseRevision: null, path: 'package.json', hunks: [mixedHunk], surface: 'history' } },
     prepare: pinia => {
@@ -136,10 +132,6 @@ const fixtures: Record<string, Fixture> = {
   GcVirtualDiff: { props: { hunks: [mixedHunk], gaps: [gap] }, cases: [
     { declaration: 0, trigger: '[data-context-up]' },
     { declaration: 1, trigger: '[data-context-down]' },
-  ] },
-  GcCommitHash: { props: { sha: childCommit.sha }, cases: [
-    { declaration: 0, trigger: '[data-ui="commit-hash.reveal"]' },
-    { declaration: 1, trigger: '[data-ui="commit-hash.copy"]' },
   ] },
 }
 
@@ -205,15 +197,6 @@ describe('tooltip title contract', () => {
     expect(inspected).toBe(declarations)
   })
 
-  it('shows one tooltip when hovering the commit hash OID', async () => {
-    const wrapper = mount(GcCommitHash, { props: { sha: oid } })
-    const oidTooltips = wrapper.findAllComponents(GcTooltip)
-      .filter(tooltip => tooltip.find('[data-ui="oid-token.value"]').exists())
-    expect(oidTooltips.length).toBeGreaterThan(0)
-    for (const tooltip of oidTooltips) await tooltip.get('span').trigger('mouseenter')
-    await flushPromises()
-    expect(document.querySelectorAll('[role="tooltip"]')).toHaveLength(1)
-  })
 
   it.each(['short', 'compact', 'token'] as const)('shows the full OID on %s mode hover', async mode => {
     const wrapper = mount(GcOidToken, { props: { oid, mode } })

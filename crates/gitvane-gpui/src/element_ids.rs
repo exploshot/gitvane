@@ -249,7 +249,6 @@ pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
 pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
-pub const SLOT_DETAIL_SELECTOR: &str = "slot-detail";
 pub const SLOT_STATUS_SELECTOR: &str = "slot-status";
 const REF_ROW_PREFIX: &str = "ref-row-";
 
@@ -288,3 +287,16 @@ pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
 pub const DIFF_LAYOUT_TOGGLE_ID: &str = "diff-layout-toggle";
 pub const DIFF_HEADER_SELECTOR: &str = "diff-header";
+pub const DETAIL_LIST_ID: &str = "detail-list";
+pub const DETAIL_LIST_SELECTOR: &str = "detail-list";
+pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";
+pub const DETAIL_HEADER_SELECTOR: &str = "detail-header";
+const DETAIL_FILE_PREFIX: &str = "detail-file-";
+
+pub fn detail_file_selector(index: usize) -> String {
+    format!("{DETAIL_FILE_PREFIX}{index}")
+}
+
+pub fn detail_file_id(index: usize) -> SharedString {
+    SharedString::from(detail_file_selector(index))
+}

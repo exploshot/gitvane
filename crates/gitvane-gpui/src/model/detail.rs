@@ -1,0 +1,200 @@
+use std::ops::Range;
+
+use gpui::SharedString;
+use shared_errors::Result;
+use shared_types::{CommitNode, DiffFileSummary, RepositoryUnavailableReason};
+
+use super::diff::{path_title, status_label};
+use super::repository::{LoadGate, unavailable_reason};
+use crate::copy;
+use crate::theme;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitHeader {
+    pub short: String,
+    pub summary: SharedString,
+    pub body: Option<SharedString>,
+    pub signature: SharedString,
+    pub parents: Vec<String>,
+}
+
+impl CommitHeader {
+    pub fn new(node: &CommitNode, date: &str) -> Self {
+        Self {
+            short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
+            summary: SharedString::from(node.summary.clone()),
+            body: node
+                .body
+                .as_deref()
+                .map(str::trim)
+                .filter(|body| !body.is_empty())
+                .map(|body| SharedString::from(body.to_owned())),
+            signature: SharedString::from(copy::detail_signature(&node.author.name, date)),
+            parents: node
+                .parents
+                .iter()
+                .map(|parent| parent.chars().take(theme::SHORT_SHA_LEN).collect())
+                .collect(),
+        }
+    }
+
+    pub fn lineage(&self) -> SharedString {
+        match self.parents.len() {
+            0 => SharedString::from(copy::DETAIL_ROOT_COMMIT),
+            1 => SharedString::from(copy::detail_parents(&self.parents)),
+            _ => SharedString::from(format!(
+                "{}{}{}",
+                copy::DETAIL_MERGE_COMMIT,
+                copy::SEPARATOR,
+                copy::detail_parents(&self.parents)
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub title: SharedString,
+    pub status: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unavailable {
+    Commit,
+    Repository(RepositoryUnavailableReason),
+}
+
+impl Unavailable {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::Commit => copy::DETAIL_COMMIT_MISSING,
+            Self::Repository(_) => copy::DETAIL_REPOSITORY_UNAVAILABLE,
+        }
+    }
+
+    pub fn detail(self) -> &'static str {
+        match self {
+            Self::Commit => copy::DETAIL_COMMIT_MISSING_LINE,
+            Self::Repository(reason) => super::repository::unavailable_line(reason),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DetailStatus {
+    #[default]
+    Idle,
+    Loading,
+    Ready,
+    Unavailable(Unavailable),
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DetailEffect {
+    Stale,
+    Applied,
+    Unavailable,
+    Failed(String),
+}
+
+#[derive(Debug, Default)]
+pub struct DetailModel {
+    gate: LoadGate,
+    status: DetailStatus,
+    header: Option<CommitHeader>,
+    files: Vec<FileEntry>,
+    selected: Option<usize>,
+}
+
+fn entry(file: &DiffFileSummary) -> FileEntry {
+    FileEntry {
+        title: SharedString::from(path_title(&file.old_path, &file.new_path)),
+        status: status_label(file.status),
+    }
+}
+
+impl DetailModel {
+    pub fn begin(&mut self, header: CommitHeader) -> u64 {
+        self.status = DetailStatus::Loading;
+        self.header = Some(header);
+        self.files.clear();
+        self.selected = None;
+        self.gate.begin()
+    }
+
+    pub fn mark_commit_missing(&mut self) {
+        self.clear(DetailStatus::Unavailable(Unavailable::Commit));
+    }
+
+    pub fn reset(&mut self) {
+        self.clear(DetailStatus::Idle);
+    }
+
+    fn clear(&mut self, status: DetailStatus) {
+        self.gate.begin();
+        self.status = status;
+        self.header = None;
+        self.files.clear();
+        self.selected = None;
+    }
+
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<DiffFileSummary>>,
+    ) -> DetailEffect {
+        if !self.gate.admits(generation) {
+            return DetailEffect::Stale;
+        }
+        match outcome {
+            Ok(files) => {
+                self.files = files.iter().map(entry).collect();
+                self.status = DetailStatus::Ready;
+                DetailEffect::Applied
+            }
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) => {
+                    self.status = DetailStatus::Unavailable(Unavailable::Repository(reason));
+                    DetailEffect::Unavailable
+                }
+                None => {
+                    self.status = DetailStatus::Failed;
+                    DetailEffect::Failed(error.to_string())
+                }
+            },
+        }
+    }
+
+    pub fn status(&self) -> DetailStatus {
+        self.status
+    }
+
+    pub fn header(&self) -> Option<&CommitHeader> {
+        self.header.as_ref()
+    }
+
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    pub fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    pub fn select(&mut self, index: usize) -> Option<&FileEntry> {
+        let file = self.files.get(index)?;
+        self.selected = Some(index);
+        Some(file)
+    }
+
+    pub fn visible(&self, window: Range<usize>) -> &[FileEntry] {
+        let end = window.end.min(self.files.len());
+        let start = window.start.min(end);
+        &self.files[start..end]
+    }
+}

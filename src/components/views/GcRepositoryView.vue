@@ -6,7 +6,6 @@ import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
-import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
@@ -203,7 +202,6 @@ const stashTabs = computed(() => [
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><GcButton size="text" variant="accent" data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></GcButton><small>{{ copy.inspecting }}</small></template></div>
             </template>
-            <GcCommitDetailPanel v-else-if="selectedSha !== null" class="inspector-child" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="acceptSelection(); diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">
               <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
                 :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"

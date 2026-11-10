@@ -1,6 +1,8 @@
 mod ahead_behind;
 mod attention_row;
 mod branch_chip;
+mod changed_file_row;
+mod commit_header;
 mod commit_row;
 mod empty_state;
 mod hunk_header;
@@ -17,6 +19,8 @@ mod summary_tab;
 pub use ahead_behind::ahead_behind;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
+pub use changed_file_row::changed_file_row;
+pub use commit_header::commit_header;
 pub use commit_row::{CommitRowHandlers, commit_row};
 pub use empty_state::empty_state;
 pub use hunk_header::hunk_header;

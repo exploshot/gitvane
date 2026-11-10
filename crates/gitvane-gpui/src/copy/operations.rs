@@ -90,6 +90,16 @@ pub const CONFLICT_ABSENT: &str = "Absent on this side";
 pub const CONFLICT_SUBMIT: &str = "Apply resolutions";
 pub const CONFLICT_TAKE_OURS: &str = "Take ours";
 pub const CONFLICT_TAKE_THEIRS: &str = "Take theirs";
+pub const CONFLICT_ANCESTOR: &str = "Base";
+pub const CONFLICT_SHOW_ANCESTOR: &str = "Show base";
+pub const CONFLICT_HIDE_ANCESTOR: &str = "Hide base";
+pub const CONFLICT_RESULT_PLACEHOLDER: &str = "Result is empty";
+pub const CONFLICT_HUNK_OURS: &str = "Ours";
+pub const CONFLICT_HUNK_THEIRS: &str = "Theirs";
+pub const CONFLICT_STATE_UNRESOLVED: &str = "unresolved";
+pub const CONFLICT_STATE_OURS: &str = "ours";
+pub const CONFLICT_STATE_THEIRS: &str = "theirs";
+pub const CONFLICT_STATE_EDITED: &str = "edited";
 
 pub const MARK_DONE: &str = "\u{2713}";
 pub const MARK_CURRENT: &str = ">";
@@ -117,6 +127,10 @@ pub fn conflict_truncated(omitted: usize) -> String {
 
 pub fn marked(mark: &str, label: &str) -> String {
     format!("{mark} {label}")
+}
+
+pub fn conflict_hunk_label(index: usize, state: &str) -> String {
+    format!("Hunk {}: {state}", index + 1)
 }
 
 pub fn conflict_progress(resolved: usize, total: usize) -> String {

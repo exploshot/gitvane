@@ -102,6 +102,7 @@ pub struct RepositoryView {
     summary_focus: FocusHandle,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
+    conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     sidebar_width: f32,
     drag: Option<(f32, f32)>,
@@ -173,6 +174,7 @@ impl RepositoryView {
             summary_focus: cx.focus_handle(),
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
+            conflict_focus: cx.focus_handle(),
             identity: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             drag: None,
@@ -1292,7 +1294,7 @@ impl Render for RepositoryView {
             )
             .child(self.toolbar(cx))
             .children(self.command_panel(cx))
-            .children(self.operation_panels(cx))
+            .children(self.operation_panels(window, cx))
             .children(self.management_panel(window, cx))
             .child(body)
     }

@@ -33,7 +33,8 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
-    ConflictFile, ConflictScope, ConflictSide, ConflictsModel, PaneLine, PaneText,
+    ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine, PaneText,
+    ResultEditor,
 };
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,

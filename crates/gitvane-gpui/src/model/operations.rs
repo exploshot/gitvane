@@ -70,6 +70,8 @@ pub enum OperationAction {
     UndoIntegration,
     SelectConflict(usize),
     ChooseSide(ConflictSide),
+    ChooseHunk(usize, ConflictSide),
+    ToggleAncestor,
     SubmitConflicts,
     CloseConflicts,
     CycleStep(usize),

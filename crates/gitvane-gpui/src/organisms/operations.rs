@@ -1,30 +1,32 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, action_button, action_click, muted_text, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
-    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR,
-    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
+    CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_OURS_ID, CONFLICT_PANE_ANCESTOR_SLUG,
+    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG,
+    CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
     INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CHERRY_PICK_SLUG,
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
     OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
     REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
     SESSIONS_PANEL_SELECTOR, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_pane_id, integration_choice_id, operation_button_id, recovery_abort_id,
-    recovery_continue_id, session_resume_id,
+    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
-    ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, RecoveryRow,
-    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug,
+    ConflictSide, ConflictsModel, HunkState, IntegrationDialog, OperationAction, RebaseDraft,
+    RecoveryRow, ResultEditor, SessionRow, StepMove, integration_commits_line, integration_label,
+    integration_slug,
 };
 use crate::molecules::{
-    RebaseStepHandlers, conflict_pane, empty_state, muted_row, panel_header, rebase_step_row,
+    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, muted_row, panel_header,
+    rebase_step_row,
 };
 use crate::theme;
 
@@ -146,6 +148,49 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
     )
 }
 
+fn hunk_state_label(state: HunkState) -> &'static str {
+    match state {
+        HunkState::Unresolved => copy::CONFLICT_STATE_UNRESOLVED,
+        HunkState::Ours => copy::CONFLICT_STATE_OURS,
+        HunkState::Theirs => copy::CONFLICT_STATE_THEIRS,
+        HunkState::Edited => copy::CONFLICT_STATE_EDITED,
+    }
+}
+
+fn hunk_rows(
+    editor: &ResultEditor,
+    on_action: &ActionHandler<OperationAction>,
+) -> impl Iterator<Item = Div> {
+    (0..editor.hunks()).filter_map(move |index| {
+        let state = editor.hunk_state(index)?;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(muted_text(SharedString::from(copy::conflict_hunk_label(
+                    index,
+                    hunk_state_label(state),
+                ))))
+                .child(text_action(
+                    conflict_hunk_id(index, CONFLICT_PANE_OURS_SLUG),
+                    copy::CONFLICT_HUNK_OURS,
+                    true,
+                    action_click(on_action, OperationAction::ChooseHunk(index, ConflictSide::Ours)),
+                ))
+                .child(text_action(
+                    conflict_hunk_id(index, CONFLICT_PANE_THEIRS_SLUG),
+                    copy::CONFLICT_HUNK_THEIRS,
+                    true,
+                    action_click(
+                        on_action,
+                        OperationAction::ChooseHunk(index, ConflictSide::Theirs),
+                    ),
+                )),
+        )
+    })
+}
+
 pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationAction>) -> Div {
     panel_frame(RECOVERIES_PANEL_SELECTOR).child(section_title(copy::RECOVERIES_TITLE)).children(
         rows.iter().map(|row| {
@@ -169,7 +214,6 @@ pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationA
         }),
     )
 }
-
 pub fn integration_undo(on_action: &ActionHandler<OperationAction>) -> Div {
     panel_frame(UNDO_PANEL_SELECTOR).child(
         div().flex().items_center().gap_3().child(muted_text(copy::INTEGRATION_APPLIED)).child(
@@ -183,7 +227,11 @@ pub fn integration_undo(on_action: &ActionHandler<OperationAction>) -> Div {
     )
 }
 
-pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn conflicts_panel(
+    model: &ConflictsModel,
+    on_action: &ActionHandler<OperationAction>,
+    result_field: Option<Stateful<Div>>,
+) -> Div {
     let header =
         div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
             muted_text(SharedString::from(copy::conflict_progress(
@@ -214,7 +262,7 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<Operati
     };
     let files = div().flex().flex_col().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
         model.files().iter().enumerate().map(|(index, file)| {
-            let resolved = if file.choice.is_some() {
+            let resolved = if file.is_resolved() {
                 copy::marked(copy::MARK_DONE, &file.path)
             } else {
                 file.path.clone()
@@ -232,21 +280,42 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<Operati
             ))
         }),
     );
+    let result_pane = match result_field {
+        Some(field) => conflict_editor_pane(
+            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
+            copy::CONFLICT_RESULT,
+            field,
+        ),
+        None => conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
+            copy::CONFLICT_RESULT,
+            selected.result(),
+        ),
+    };
+    let ancestor = model.ancestor_shown().then(|| {
+        conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_ANCESTOR_SLUG),
+            copy::CONFLICT_ANCESTOR,
+            Some(&selected.ancestor),
+        )
+    });
+    let ancestor_label = if model.ancestor_shown() {
+        copy::CONFLICT_HIDE_ANCESTOR
+    } else {
+        copy::CONFLICT_SHOW_ANCESTOR
+    };
     let panes = div()
         .flex()
         .flex_1()
         .min_w_0()
         .gap_2()
+        .children(ancestor)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
             copy::CONFLICT_OURS,
             Some(&selected.ours),
         ))
-        .child(conflict_pane(
-            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
-            copy::CONFLICT_RESULT,
-            selected.result(),
-        ))
+        .child(result_pane)
         .child(conflict_pane(
             conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
             copy::CONFLICT_THEIRS,
@@ -255,6 +324,12 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<Operati
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(div().flex().gap_2().child(files).child(panes))
+        .children(
+            selected
+                .editor
+                .as_ref()
+                .map(|editor| div().flex().flex_col().children(hunk_rows(editor, on_action))),
+        )
         .child(
             div()
                 .flex()
@@ -270,6 +345,12 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<Operati
                     copy::CONFLICT_TAKE_THEIRS,
                     true,
                     action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
+                ))
+                .child(text_action(
+                    CONFLICT_ANCESTOR_TOGGLE_ID,
+                    ancestor_label,
+                    true,
+                    action_click(on_action, OperationAction::ToggleAncestor),
                 )),
         )
         .child(footer)

@@ -204,6 +204,8 @@ mod result_accessors;
 mod review_inventory;
 #[path = "../review_precompute.rs"]
 mod review_precompute;
+#[path = "../settings_document.rs"]
+mod settings_document;
 #[path = "../settings_watch.rs"]
 mod settings_watch;
 #[path = "../source_registry.rs"]

@@ -1,4 +1,4 @@
-use shared_types::settings_schema::SettingCategory;
+use shared_types::settings_schema::{SettingCategory, SettingScope};
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -20,13 +20,21 @@ pub const SETTINGS_INVALID: &str = "A settings file is invalid";
 pub const SETTINGS_WRITE_FAILED: &str = "The setting could not be saved";
 pub const SETTINGS_OPEN_FAILED: &str = "The settings file could not be located";
 pub const SETTINGS_WATCH_FAILED: &str = "Settings changes are not being watched";
-pub const SETTINGS_RELOAD_FAILED: &str = "The settings could not be reloaded";
 pub const STEPPER_DECREASE: &str = "-";
 pub const STEPPER_INCREASE: &str = "+";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
+pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
 pub const SETTINGS_GROUP: &str = "settings";
-pub const RAIL_WORKSPACE_LABEL: &str = "Workspace";
-pub const RAIL_SETTINGS_LABEL: &str = "Settings";
+pub const SETTINGS_GLOBAL_INVALID_GROUP: &str = "settings-invalid-global";
+pub const SETTINGS_REPOSITORY_INVALID_GROUP: &str = "settings-invalid-repository";
+pub const JOB_SAVING_SETTING: &str = "Saving setting";
+
+pub fn invalid_group(scope: SettingScope) -> &'static str {
+    match scope {
+        SettingScope::Global => SETTINGS_GLOBAL_INVALID_GROUP,
+        SettingScope::Repository => SETTINGS_REPOSITORY_INVALID_GROUP,
+    }
+}
 
 pub fn category_label(category: SettingCategory) -> &'static str {
     match category {

@@ -1,0 +1,21 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SettingsEditRejection {
+    #[error("no setting is described by this key")]
+    UnknownKey,
+    #[error("this setting is edited in the settings file")]
+    ReadOnly,
+    #[error("this setting does not belong to the selected scope")]
+    WrongScope,
+    #[error("no repository is selected for repository settings")]
+    NoRepository,
+    #[error("the setting has no slot in the stored document")]
+    MissingSlot,
+    #[error("the stored value does not match the kind of the setting")]
+    StoredValueMismatch,
+    #[error("the stored value is not a non-negative integer")]
+    StoredNumberInvalid,
+    #[error("the setting has no stored value")]
+    StoredValueMissing,
+    #[error("the value does not match the kind of the setting")]
+    ValueKindMismatch,
+}

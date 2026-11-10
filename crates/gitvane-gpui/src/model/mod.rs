@@ -69,8 +69,7 @@ pub use repository_commands::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
-    CategoryEntry, Origin, RepositoryTarget, SettingChange, SettingEdit, SettingRow, SettingValue,
-    SettingsDocument, SettingsModel, SettingsState, SettingsWrite, stepped,
+    CategoryEntry, RepositoryTarget, SettingsModel, SettingsPage, SettingsState, ShellPage,
 };
 pub use summary::SummaryTabView;
 pub use working_tree::{

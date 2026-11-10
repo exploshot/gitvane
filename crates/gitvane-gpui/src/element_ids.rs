@@ -1,6 +1,7 @@
 use crate::messages::MessageSeverity;
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
+use shared_types::settings_schema::SettingScope;
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_view::ViewFilter;
 
@@ -30,6 +31,7 @@ pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
 pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
+pub const KEY_ENTER: &str = "enter";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
 pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
 pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
@@ -467,7 +469,6 @@ pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
 pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
 pub const SETTINGS_PAGE_SELECTOR: &str = "settings-page";
 pub const SETTINGS_SEARCH_ID: &str = "settings-search";
-pub const SETTINGS_SEARCH_SELECTOR: &str = "settings-search";
 pub const SETTINGS_PAGE_ID: &str = "settings-page-scroll";
 pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";
 pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
@@ -475,6 +476,8 @@ pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
 pub const RAIL_SETTINGS_ID: &str = "rail-settings";
 const SETTINGS_CATEGORY_PREFIX: &str = "settings-category-";
 const SETTINGS_SCOPE_PREFIX: &str = "settings-scope-";
+const SETTINGS_SCOPE_GLOBAL_SLUG: &str = "global";
+const SETTINGS_SCOPE_REPOSITORY_SLUG: &str = "repository";
 const SETTING_ROW_PREFIX: &str = "setting-row-";
 const SETTING_CONTROL_PREFIX: &str = "setting-control-";
 const SETTING_RESET_PREFIX: &str = "setting-reset-";
@@ -483,7 +486,11 @@ pub fn settings_category_id(slug: &str) -> SharedString {
     SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
 }
 
-pub fn settings_scope_id(slug: &str) -> SharedString {
+pub fn settings_scope_id(scope: SettingScope) -> SharedString {
+    let slug = match scope {
+        SettingScope::Global => SETTINGS_SCOPE_GLOBAL_SLUG,
+        SettingScope::Repository => SETTINGS_SCOPE_REPOSITORY_SLUG,
+    };
     SharedString::from(format!("{SETTINGS_SCOPE_PREFIX}{slug}"))
 }
 

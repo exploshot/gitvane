@@ -2,14 +2,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
-use shared_types::settings_schema::{SettingKind, SettingScope};
+use shared_types::settings_schema::SettingScope;
+use workspace_runtime::settings_document::{
+    NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
+};
 
 use crate::atoms::{
     BadgeTone, badge, muted_text, section_title, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::model::{Origin, SettingChange, SettingEdit, SettingRow, SettingValue, stepped};
 use crate::theme;
 
 pub type EditHandler = Rc<dyn Fn(SettingEdit, &mut App)>;
@@ -39,17 +41,15 @@ fn set_click(
 }
 
 fn choice_control(
-    row: &SettingRow,
+    key: &'static str,
     options: &'static [&'static str],
     current: &str,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let key = row.descriptor.key;
     div().flex().flex_wrap().gap_2().children(options.iter().map(|option| {
-        let selected = *option == current;
         tab_pill(
             div().id(setting_control_id(key, option)).cursor_pointer().text_sm().child(*option),
-            selected,
+            *option == current,
         )
         .on_click(set_click(
             &handlers.edit,
@@ -60,12 +60,11 @@ fn choice_control(
 }
 
 fn text_control(
-    row: &SettingRow,
+    key: &'static str,
     current: &str,
     editing: Option<&str>,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let key = row.descriptor.key;
     let begin = Rc::clone(&handlers.begin_text);
     let field = text_input(
         setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
@@ -80,54 +79,47 @@ fn text_control(
 }
 
 fn number_control(
-    row: &SettingRow,
+    key: &'static str,
     value: u64,
-    kind: SettingKind,
+    bounds: NumberBounds,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let key = row.descriptor.key;
-    let SettingKind::Number { min, max, unit, .. } = kind else {
-        return unset_control(row, handlers);
-    };
-    let shown = format!("{value} {unit}");
     stepper(
         key,
-        SharedString::from(shown.trim().to_owned()),
-        value > min,
-        value < max,
-        set_click(&handlers.edit, key, SettingValue::Number(stepped(value, kind, false))),
-        set_click(&handlers.edit, key, SettingValue::Number(stepped(value, kind, true))),
+        SharedString::from(format!("{value} {}", bounds.unit).trim().to_owned()),
+        value > bounds.min,
+        value < bounds.max,
+        set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
+        set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, true))),
     )
 }
 
-fn unset_control(row: &SettingRow, handlers: &SettingRowHandlers) -> Div {
-    let key = row.descriptor.key;
-    let enable = matches!(row.descriptor.kind, SettingKind::Toggle).then(|| {
+fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div {
+    div().flex().items_center().gap_2().child(muted_text(copy::SETTINGS_NOT_SET)).child(
         text_action(
             setting_control_id(key, copy::SETTINGS_ENABLE),
             copy::SETTINGS_ENABLE,
             true,
             set_click(&handlers.edit, key, SettingValue::Toggle(true)),
-        )
-    });
-    div().flex().items_center().gap_2().child(muted_text(copy::SETTINGS_NOT_SET)).children(enable)
+        ),
+    )
 }
 
 fn control(row: &SettingRow, editing: Option<&str>, handlers: &SettingRowHandlers) -> Div {
     let key = row.descriptor.key;
-    match (&row.value, row.descriptor.kind) {
-        (SettingValue::Toggle(on), _) => div().child(toggle(
+    match &row.display {
+        SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
             *on,
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
-        (SettingValue::Choice(current), SettingKind::Choice { options }) => {
-            choice_control(row, options, current, handlers)
+        SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),
+        SettingDisplay::Choice { options, current } => {
+            choice_control(key, options, current, handlers)
         }
-        (SettingValue::Number(value), kind) => number_control(row, *value, kind, handlers),
-        (SettingValue::Text(current), _) => text_control(row, current, editing, handlers),
-        (SettingValue::Map(_), _) => muted_text(copy::SETTINGS_MAP_NOTE),
-        (SettingValue::Choice(_) | SettingValue::Unset, _) => unset_control(row, handlers),
+        SettingDisplay::Number { value, bounds } => number_control(key, *value, *bounds, handlers),
+        SettingDisplay::Text(current) => text_control(key, current, editing, handlers),
+        SettingDisplay::FileOnly => muted_text(copy::SETTINGS_MAP_NOTE),
     }
 }
 

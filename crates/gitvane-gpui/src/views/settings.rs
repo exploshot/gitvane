@@ -7,11 +7,15 @@ use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
 };
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use tokio::sync::mpsc::unbounded_channel;
 use workspace_runtime::repository_settings;
+use workspace_runtime::settings_document::{
+    SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
+    save_edit,
+};
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
 use crate::atoms::{
@@ -20,22 +24,15 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID,
-    SETTINGS_SEARCH_SELECTOR, SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR,
-    settings_scope_id,
+    KEY_ENTER, KEY_ESCAPE, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR,
+    SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
+use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
-use crate::model::{
-    RepositoryTarget, SettingChange, SettingEdit, SettingValue, SettingsDocument, SettingsModel,
-    SettingsState,
-};
+use crate::model::{RepositoryTarget, SettingsModel, SettingsState};
 use crate::molecules::{BeginTextHandler, EditHandler, SettingRowHandlers, setting_row};
 use crate::organisms::settings_tree;
 use crate::theme;
-
-const ENTER_KEY: &str = "enter";
-const ESCAPE_KEY: &str = "escape";
-const NO_REPOSITORY: &str = "no repository is selected for repository settings";
 
 fn load_state(store: &SqlStore, common: Option<&Path>) -> SettingsState {
     match SettingsDocument::load(store, common) {
@@ -47,6 +44,7 @@ fn load_state(store: &SqlStore, common: Option<&Path>) -> SettingsState {
 pub struct SettingsView {
     store: Arc<SqlStore>,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
     model: SettingsModel,
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
@@ -57,17 +55,15 @@ impl SettingsView {
     pub fn new(
         store: Arc<SqlStore>,
         messages: Entity<MessageCentre>,
+        jobs: Entity<BackgroundJobs>,
         target: RepositoryTarget,
         cx: &mut Context<Self>,
     ) -> Self {
-        let common = match &target {
-            RepositoryTarget::Resolved(common) => Some(common.clone()),
-            RepositoryTarget::None | RepositoryTarget::Unresolved(_) => None,
-        };
-        let state = load_state(&store, common.as_deref());
+        let state = load_state(&store, target.common());
         let mut view = Self {
             store,
             messages,
+            jobs,
             model: SettingsModel::new(state, target),
             focus: cx.focus_handle(),
             editing: None,
@@ -86,11 +82,7 @@ impl SettingsView {
     }
 
     pub fn set_target(&mut self, target: RepositoryTarget, cx: &mut Context<Self>) {
-        let common = match &target {
-            RepositoryTarget::Resolved(common) => Some(common.clone()),
-            RepositoryTarget::None | RepositoryTarget::Unresolved(_) => None,
-        };
-        let state = load_state(&self.store, common.as_deref());
+        let state = load_state(&self.store, target.common());
         self.model.replace(state, target);
         self.editing = None;
         self.start_watch(cx);
@@ -152,23 +144,38 @@ impl SettingsView {
         .detach();
     }
 
-    fn apply_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {
+    pub fn apply_event(&mut self, event: SettingsEvent, cx: &mut Context<Self>) {
         match event {
-            SettingsEvent::Changed(_) => self.reload(cx),
+            SettingsEvent::Changed(scope) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.dismiss_group(copy::invalid_group(scope), cx)
+                });
+                self.reload(cx);
+            }
             SettingsEvent::Invalid { path, line, reason } => {
                 let location = match line {
                     Some(line) => format!(":{line}"),
                     None => String::new(),
                 };
                 let detail = format!("{}{location}: {reason}", path.display());
-                self.report(
-                    MessageKind::SettingsInvalid,
-                    Some(path.display().to_string()),
-                    copy::SETTINGS_INVALID,
-                    detail,
-                    cx,
-                );
+                let scope = self.scope_of(&path);
+                let key = MessageKey {
+                    group: copy::invalid_group(scope).to_owned(),
+                    kind: MessageKind::SettingsInvalid,
+                    code: Some(path.display().to_string()),
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(key, copy::SETTINGS_INVALID, Some(detail), cx)
+                });
             }
+        }
+    }
+
+    fn scope_of(&self, path: &Path) -> SettingScope {
+        if matches!(self.settings_file(SettingScope::Repository), Ok(file) if file == path) {
+            SettingScope::Repository
+        } else {
+            SettingScope::Global
         }
     }
 
@@ -180,23 +187,33 @@ impl SettingsView {
 
     fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
         let key = edit.key;
-        let result =
-            self.model.change(edit).and_then(|write| write.apply(&self.store, self.model.common()));
-        match result {
-            Ok(()) => self.reload(cx),
-            Err(error) => self.report(
-                MessageKind::SettingsFailed,
-                Some(key.to_owned()),
-                copy::SETTINGS_WRITE_FAILED,
-                error.to_string(),
-                cx,
-            ),
-        }
+        let store = Arc::clone(&self.store);
+        let common = self.model.common().map(Path::to_path_buf);
+        let scope = self.model.scope();
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx
+                .background_spawn(async move { save_edit(&store, common.as_deref(), scope, edit) });
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
+            if let (Err(error), Some(view)) = (outcome, this.upgrade()) {
+                view.update(cx, |view, cx| {
+                    view.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::SETTINGS_WRITE_FAILED,
+                        error.to_string(),
+                        cx,
+                    )
+                });
+            }
+        })
+        .detach();
     }
 
     fn begin_text(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let current = self.model.rows().into_iter().find_map(|row| match row.value {
-            SettingValue::Text(text) if row.descriptor.key == key => Some(text),
+        let current = self.model.row(key).and_then(|row| match &row.display {
+            SettingDisplay::Text(text) => Some(text.clone()),
             _ => None,
         });
         if let Some(text) = current {
@@ -218,7 +235,7 @@ impl SettingsView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some((key, buffer)) = self.editing.take() else {
+        let Some((_, buffer)) = self.editing.as_mut() else {
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
                 self.model.set_query(query);
                 cx.notify();
@@ -226,37 +243,37 @@ impl SettingsView {
             return;
         };
         match event.keystroke.key.as_str() {
-            ENTER_KEY => self.apply_edit(
-                SettingEdit { key, change: SettingChange::Set(SettingValue::Text(buffer)) },
-                cx,
-            ),
-            ESCAPE_KEY => {}
+            KEY_ENTER => {
+                if let Some((key, text)) = self.editing.take() {
+                    let change = SettingChange::Set(SettingValue::Text(text));
+                    self.apply_edit(SettingEdit { key, change }, cx);
+                }
+            }
+            KEY_ESCAPE => self.editing = None,
             _ => {
-                let next = match edited_text(&buffer, &event.keystroke, false) {
-                    Some(edited) => edited,
-                    None => buffer,
-                };
-                self.editing = Some((key, next));
+                if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
+                    *buffer = edited;
+                }
             }
         }
         cx.notify();
     }
 
-    fn settings_file(&self) -> Result<PathBuf> {
-        match self.model.scope() {
+    fn settings_file(&self, scope: SettingScope) -> Result<PathBuf> {
+        match scope {
             SettingScope::Global => store::global_settings_path(&self.store),
             SettingScope::Repository => {
-                let common = self
-                    .model
-                    .common()
-                    .ok_or_else(|| Error::Validation { reason: NO_REPOSITORY.to_owned() })?;
+                let common = self.model.common().ok_or(Error::SettingsEdit {
+                    key: copy::SETTINGS_FILE_SUBJECT,
+                    reason: SettingsEditRejection::NoRepository,
+                })?;
                 store::repository_settings_path(&self.store, repository_settings::identity(common)?)
             }
         }
     }
 
     fn open_as_file(&self, cx: &mut Context<Self>) {
-        let outcome = self.settings_file().and_then(|path| {
+        let outcome = self.settings_file(self.model.scope()).and_then(|path| {
             path.try_exists()
                 .map_err(|error| Error::Validation { reason: error.to_string() })
                 .map(|exists| (path, exists))
@@ -282,13 +299,13 @@ impl SettingsView {
 
     fn scope_switch(&self, cx: &Context<Self>) -> Div {
         let pills = [
-            (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL, "global"),
-            (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY, "repository"),
+            (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
+            (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
         ]
-        .map(|(scope, label, slug)| {
+        .map(|(scope, label)| {
             pressable(
                 tab_pill(div().text_sm().child(label), self.model.scope() == scope),
-                settings_scope_id(slug),
+                settings_scope_id(scope),
                 true,
                 cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
             )
@@ -304,6 +321,41 @@ impl SettingsView {
         let begin_text: BeginTextHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin_text(key, cx)));
         SettingRowHandlers { edit, begin_text }
+    }
+
+    fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
+        let scope = self.model.scope();
+        let body = match (scope, self.model.target(), self.model.state()) {
+            (_, _, SettingsState::Unavailable(reason)) => {
+                unavailable(copy::SETTINGS_UNAVAILABLE, Some(reason.as_str()))
+            }
+            (SettingScope::Repository, RepositoryTarget::None, _) => {
+                unavailable(copy::SETTINGS_NO_REPOSITORY, None)
+            }
+            (SettingScope::Repository, RepositoryTarget::Unresolved(reason), _) => {
+                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE, Some(reason.as_str()))
+            }
+            _ => {
+                let handlers = Self::handlers(cx);
+                div().flex().flex_col().children(rows.iter().map(|row| {
+                    let buffer = self
+                        .editing
+                        .as_ref()
+                        .filter(|(key, _)| *key == row.descriptor.key)
+                        .map(|(_, buffer)| buffer.as_str());
+                    setting_row(row, scope, buffer, &handlers)
+                }))
+            }
+        };
+        div()
+            .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
+            .id(SETTINGS_PAGE_ID)
+            .flex_1()
+            .min_w_0()
+            .p_4()
+            .overflow_y_scroll()
+            .child(body)
+            .into_any_element()
     }
 }
 
@@ -321,11 +373,11 @@ fn unavailable(line: &'static str, reason: Option<&str>) -> Div {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
-        let selected = self.model.visible_category();
+        let page = self.model.page();
         let entity = cx.entity();
         let on_select: ActionHandler<SettingCategory> =
             Rc::new(move |category, cx| entity.update(cx, |view, cx| view.select(category, cx)));
-        let search = div().debug_selector(|| SETTINGS_SEARCH_SELECTOR.to_owned()).child(
+        let search = div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(
             search_field(
                 SETTINGS_SEARCH_ID,
                 self.model.query(),
@@ -340,8 +392,8 @@ impl Render for SettingsView {
                 }),
             ),
         );
-        let tree = settings_tree(search, &self.model.categories(), selected, &on_select);
-        let page = self.render_page(cx);
+        let tree = settings_tree(search, &page.categories, page.selected, &on_select);
+        let page = self.render_page(&page.rows, cx);
         div()
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
@@ -371,42 +423,5 @@ impl Render for SettingsView {
                     )),
             )
             .child(div().flex().flex_1().min_h_0().child(tree).child(page))
-    }
-}
-
-impl SettingsView {
-    fn render_page(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let scope = self.model.scope();
-        let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable(reason)) => {
-                unavailable(copy::SETTINGS_UNAVAILABLE, Some(reason.as_str()))
-            }
-            (SettingScope::Repository, RepositoryTarget::None, _) => {
-                unavailable(copy::SETTINGS_NO_REPOSITORY, None)
-            }
-            (SettingScope::Repository, RepositoryTarget::Unresolved(reason), _) => {
-                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE, Some(reason.as_str()))
-            }
-            _ => {
-                let handlers = Self::handlers(cx);
-                let editing = self.editing.clone();
-                div().flex().flex_col().children(self.model.rows().iter().map(|row| {
-                    let buffer = editing
-                        .as_ref()
-                        .filter(|(key, _)| *key == row.descriptor.key)
-                        .map(|(_, buffer)| buffer.as_str());
-                    setting_row(row, scope, buffer, &handlers)
-                }))
-            }
-        };
-        div()
-            .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
-            .id(SETTINGS_PAGE_ID)
-            .flex_1()
-            .min_w_0()
-            .p_4()
-            .overflow_y_scroll()
-            .child(body)
-            .into_any_element()
     }
 }

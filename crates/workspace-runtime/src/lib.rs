@@ -81,6 +81,7 @@ pub mod repository_scope;
 pub mod repository_settings;
 pub mod repository_watch;
 mod result_accessors;
+pub mod settings_document;
 pub mod settings_watch;
 pub mod stack_mutation;
 pub mod structural_helper;

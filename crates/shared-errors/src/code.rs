@@ -1,6 +1,7 @@
 use crate::{
     AgentBusRejection, AgentHistoryRejection, AgentRunError, AgentToolingRejection, Error,
-    FlowRejection, HistoryIndexRetry, MultiplanRejection, RemoteCloneRefusal, TransportCause,
+    FlowRejection, HistoryIndexRetry, MultiplanRejection, RemoteCloneRefusal,
+    SettingsEditRejection, TransportCause,
 };
 
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
@@ -365,6 +366,15 @@ define_error_codes! {
     Error::FeedbackSnapshotFailed { .. } => "feedback_snapshot_failed", Unavailable,
     Error::Validation { .. } => "validation", InvalidInput,
     Error::SettingsFile { .. } => "settings_file", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::UnknownKey, .. } => "settings_edit_unknown_key", NotFound,
+    Error::SettingsEdit { reason: SettingsEditRejection::ReadOnly, .. } => "settings_edit_read_only", Refused,
+    Error::SettingsEdit { reason: SettingsEditRejection::WrongScope, .. } => "settings_edit_wrong_scope", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::NoRepository, .. } => "settings_edit_no_repository", Unavailable,
+    Error::SettingsEdit { reason: SettingsEditRejection::MissingSlot, .. } => "settings_edit_missing_slot", Internal,
+    Error::SettingsEdit { reason: SettingsEditRejection::StoredValueMismatch, .. } => "settings_edit_stored_value_mismatch", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::StoredNumberInvalid, .. } => "settings_edit_stored_number_invalid", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::StoredValueMissing, .. } => "settings_edit_stored_value_missing", InvalidInput,
+    Error::SettingsEdit { reason: SettingsEditRejection::ValueKindMismatch, .. } => "settings_edit_value_kind_mismatch", InvalidInput,
     Error::PreviewDraftStale => "preview_draft_stale", Conflict,
     Error::PreviewProposalStale => "preview_proposal_stale", Conflict,
     Error::MultiplanRevisionStale { .. } => "multiplan_revision_stale", Conflict,

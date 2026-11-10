@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
     FlowRejection, HistoryIndexRetry, JobCancellationCause, MultiplanRejection,
-    PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection, TransportCause,
+    PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection,
+    SettingsEditRejection, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -623,4 +624,49 @@ fn multiplan_revision_stale_has_registered_conflict_code() {
     assert_eq!(error.code(), "multiplan_revision_stale");
     assert_eq!(error.class(), ErrorClass::Conflict);
     assert!(ERROR_CODES.contains(&error.code()));
+}
+
+const SETTINGS_EDIT_KEY: &str = "appearance.theme";
+
+#[test]
+fn settings_edit_rejections_have_distinct_registered_codes() {
+    let cases = [
+        (SettingsEditRejection::UnknownKey, "settings_edit_unknown_key", ErrorClass::NotFound),
+        (SettingsEditRejection::ReadOnly, "settings_edit_read_only", ErrorClass::Refused),
+        (SettingsEditRejection::WrongScope, "settings_edit_wrong_scope", ErrorClass::InvalidInput),
+        (
+            SettingsEditRejection::NoRepository,
+            "settings_edit_no_repository",
+            ErrorClass::Unavailable,
+        ),
+        (SettingsEditRejection::MissingSlot, "settings_edit_missing_slot", ErrorClass::Internal),
+        (
+            SettingsEditRejection::StoredValueMismatch,
+            "settings_edit_stored_value_mismatch",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::StoredNumberInvalid,
+            "settings_edit_stored_number_invalid",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::StoredValueMissing,
+            "settings_edit_stored_value_missing",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::ValueKindMismatch,
+            "settings_edit_value_kind_mismatch",
+            ErrorClass::InvalidInput,
+        ),
+    ];
+    let population = ERROR_CODES.iter().filter(|code| code.starts_with("settings_edit_")).count();
+    assert!(population >= cases.len());
+    for (reason, code, class) in cases {
+        let error = Error::SettingsEdit { key: SETTINGS_EDIT_KEY, reason };
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+        assert!(error.to_string().contains(SETTINGS_EDIT_KEY));
+    }
 }

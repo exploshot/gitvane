@@ -85,8 +85,9 @@ impl AppShell {
 
     pub fn with_settings(mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) -> Self {
         let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
         self.settings =
-            Some(cx.new(|cx| SettingsView::new(store, messages, RepositoryTarget::None, cx)));
+            Some(cx.new(|cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)));
         self
     }
 

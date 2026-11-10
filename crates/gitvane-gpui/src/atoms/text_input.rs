@@ -2,13 +2,13 @@ use gpui::prelude::*;
 use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::edited_query;
+use crate::element_ids::KEY_ENTER;
 use crate::theme;
 
-const ENTER_KEY: &str = "enter";
 const LINE_BREAK: char = '\n';
 
 pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option<String> {
-    if multiline && keystroke.key == ENTER_KEY {
+    if multiline && keystroke.key == KEY_ENTER {
         let mut edited = text.to_owned();
         edited.push(LINE_BREAK);
         return Some(edited);

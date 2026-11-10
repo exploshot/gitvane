@@ -6,12 +6,14 @@ mod conflict_agent;
 mod flow;
 mod insight_unavailability;
 mod multiplan;
+mod settings_edit;
 pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub use conflict_agent::ConflictAgentRefusal;
 pub use flow::FlowRejection;
 pub use insight_unavailability::InsightUnavailability;
 pub use multiplan::MultiplanRejection;
+pub use settings_edit::SettingsEditRejection;
 pub mod account_registry;
 mod agent_bus;
 pub use agent_bus::AgentBusRejection;
@@ -698,6 +700,9 @@ pub enum Error {
 
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
+
+    #[error("setting '{key}' refused: {reason}")]
+    SettingsEdit { key: &'static str, reason: SettingsEditRejection },
 
     #[error("settings file '{}' is invalid: {reason}", path.display())]
     SettingsFile { path: PathBuf, line: Option<u32>, reason: String },

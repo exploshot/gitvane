@@ -1,0 +1,287 @@
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde_json::Value;
+use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::settings_schema::{
+    SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
+};
+use shared_types::{AppSettings, RepositorySettings};
+use store::SqlStore;
+
+use crate::settings_watch::{EffectiveSettings, effective};
+use crate::{operational_settings, repository_settings};
+
+const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
+const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
+const KEY_SEPARATOR: char = '.';
+const POINTER_SEPARATOR: &str = "/";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingValue {
+    Toggle(bool),
+    Choice(String),
+    Number(u64),
+    Text(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingChange {
+    Set(SettingValue),
+    Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingEdit {
+    pub key: &'static str,
+    pub change: SettingChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NumberBounds {
+    pub min: u64,
+    pub max: u64,
+    pub step: u64,
+    pub unit: &'static str,
+}
+
+impl NumberBounds {
+    pub fn stepped(&self, value: u64, up: bool) -> u64 {
+        if up {
+            value.saturating_add(self.step).min(self.max)
+        } else {
+            value.saturating_sub(self.step).max(self.min)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SettingDisplay {
+    Toggle(bool),
+    UnsetToggle,
+    Choice { options: &'static [&'static str], current: String },
+    Number { value: u64, bounds: NumberBounds },
+    Text(String),
+    FileOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Global,
+    Inherited,
+    Overridden,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingRow {
+    pub descriptor: &'static SettingDescriptor,
+    pub display: SettingDisplay,
+    pub origin: Origin,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingsWrite {
+    App(Box<AppSettings>),
+    Repository { common: PathBuf, settings: RepositorySettings },
+}
+
+impl SettingsWrite {
+    pub fn apply(self, store: &SqlStore) -> Result<()> {
+        match self {
+            Self::App(settings) => operational_settings::save_app_settings(store, &settings),
+            Self::Repository { common, settings } => {
+                repository_settings::write(store, &common, settings).map(drop)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettingsDocument {
+    app: Value,
+    repository: Value,
+    common: Option<PathBuf>,
+    rows: Vec<SettingRow>,
+}
+
+fn json(value: &impl Serialize) -> Result<Value> {
+    serde_json::to_value(value).map_err(|error| Error::Validation { reason: error.to_string() })
+}
+
+fn invalid(error: serde_json::Error) -> Error {
+    Error::Validation { reason: error.to_string() }
+}
+
+fn refusal(key: &'static str, reason: SettingsEditRejection) -> Error {
+    Error::SettingsEdit { key, reason }
+}
+
+fn lookup<'a>(root: &'a Value, key: &str) -> Option<&'a Value> {
+    key.split(KEY_SEPARATOR).try_fold(root, |node, part| node.get(part))
+}
+
+fn pointer(key: &str) -> String {
+    format!("{POINTER_SEPARATOR}{}", key.replace(KEY_SEPARATOR, POINTER_SEPARATOR))
+}
+
+fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<SettingDisplay> {
+    let key = descriptor.key;
+    match (descriptor.kind, value) {
+        (SettingKind::Toggle, Some(Value::Bool(on))) => Ok(SettingDisplay::Toggle(*on)),
+        (SettingKind::Toggle, None) => Ok(SettingDisplay::UnsetToggle),
+        (SettingKind::Choice { options }, Some(Value::String(current))) => {
+            Ok(SettingDisplay::Choice { options, current: current.clone() })
+        }
+        (SettingKind::Number { min, max, step, unit }, Some(Value::Number(number))) => number
+            .as_u64()
+            .map(|value| SettingDisplay::Number {
+                value,
+                bounds: NumberBounds { min, max, step, unit },
+            })
+            .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid)),
+        (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
+        (SettingKind::Text, Some(Value::Null)) => Ok(SettingDisplay::Text(String::new())),
+        (SettingKind::Map, Some(_)) => Ok(SettingDisplay::FileOnly),
+        (_, None) => Err(refusal(key, SettingsEditRejection::StoredValueMissing)),
+        _ => Err(refusal(key, SettingsEditRejection::StoredValueMismatch)),
+    }
+}
+
+fn written_value(
+    descriptor: &SettingDescriptor,
+    existing: &Value,
+    value: SettingValue,
+) -> Result<Value> {
+    let key = descriptor.key;
+    match (descriptor.kind, value) {
+        (SettingKind::Map, _) => Err(refusal(key, SettingsEditRejection::ReadOnly)),
+        (SettingKind::Toggle, SettingValue::Toggle(on)) => Ok(Value::Bool(on)),
+        (SettingKind::Choice { .. }, SettingValue::Choice(choice)) => Ok(Value::String(choice)),
+        (SettingKind::Number { .. }, SettingValue::Number(number)) => Ok(Value::from(number)),
+        (SettingKind::Text, SettingValue::Text(text)) if text.is_empty() && existing.is_null() => {
+            Ok(Value::Null)
+        }
+        (SettingKind::Text, SettingValue::Text(text)) => Ok(Value::String(text)),
+        _ => Err(refusal(key, SettingsEditRejection::ValueKindMismatch)),
+    }
+}
+
+fn inherited_toggle(effective: &EffectiveSettings, key: &str) -> Option<bool> {
+    match key {
+        STRUCTURAL_MERGE_KEY => Some(effective.structural_merge.value),
+        OS_SANDBOX_KEY => Some(effective.os_sandbox_agents.value),
+        _ => None,
+    }
+}
+
+fn build_row(
+    descriptor: &'static SettingDescriptor,
+    app: &Value,
+    repository: &Value,
+    effective: &EffectiveSettings,
+) -> Result<SettingRow> {
+    match descriptor.scope {
+        SettingScope::Global => Ok(SettingRow {
+            descriptor,
+            display: display(descriptor, lookup(app, descriptor.key))?,
+            origin: Origin::Global,
+        }),
+        SettingScope::Repository => {
+            let overridden = lookup(repository, descriptor.key).filter(|value| !value.is_null());
+            match overridden {
+                Some(value) => Ok(SettingRow {
+                    descriptor,
+                    display: display(descriptor, Some(value))?,
+                    origin: Origin::Overridden,
+                }),
+                None => {
+                    let inherited = inherited_toggle(effective, descriptor.key).map(Value::Bool);
+                    Ok(SettingRow {
+                        descriptor,
+                        display: display(descriptor, inherited.as_ref())?,
+                        origin: Origin::Inherited,
+                    })
+                }
+            }
+        }
+    }
+}
+
+impl SettingsDocument {
+    pub fn new(
+        effective: &EffectiveSettings,
+        repository: Option<(&Path, &RepositorySettings)>,
+    ) -> Result<Self> {
+        let app = json(&effective.app)?;
+        let (common, overrides) = match repository {
+            Some((common, settings)) => (Some(common.to_path_buf()), json(settings)?),
+            None => (None, json(&RepositorySettings::default())?),
+        };
+        let rows = SETTING_DESCRIPTORS
+            .iter()
+            .map(|descriptor| build_row(descriptor, &app, &overrides, effective))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Self { app, repository: overrides, common, rows })
+    }
+
+    pub fn load(store: &SqlStore, common: Option<&Path>) -> Result<Self> {
+        let effective = effective(store, common)?;
+        let repository = match common {
+            Some(common) => Some((common, repository_settings::read(store, common)?)),
+            None => None,
+        };
+        Self::new(&effective, repository.as_ref().map(|(common, settings)| (*common, settings)))
+    }
+
+    pub fn rows(&self, scope: SettingScope) -> impl Iterator<Item = &SettingRow> {
+        self.rows.iter().filter(move |row| row.descriptor.scope == scope)
+    }
+
+    pub fn change(&self, scope: SettingScope, edit: SettingEdit) -> Result<SettingsWrite> {
+        let key = edit.key;
+        let descriptor = SETTING_DESCRIPTORS
+            .iter()
+            .find(|descriptor| descriptor.key == key)
+            .ok_or_else(|| refusal(key, SettingsEditRejection::UnknownKey))?;
+        if descriptor.scope != scope {
+            return Err(refusal(key, SettingsEditRejection::WrongScope));
+        }
+        let mut document = match scope {
+            SettingScope::Global => self.app.clone(),
+            SettingScope::Repository => self.repository.clone(),
+        };
+        let slot = document
+            .pointer_mut(&pointer(key))
+            .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?;
+        *slot = match (edit.change, scope) {
+            (SettingChange::Set(value), _) => written_value(descriptor, slot, value)?,
+            (SettingChange::Reset, SettingScope::Repository) => Value::Null,
+            (SettingChange::Reset, SettingScope::Global) => {
+                return Err(refusal(key, SettingsEditRejection::WrongScope));
+            }
+        };
+        match scope {
+            SettingScope::Global => {
+                serde_json::from_value(document).map(|app| SettingsWrite::App(Box::new(app)))
+            }
+            SettingScope::Repository => {
+                let common = self
+                    .common
+                    .clone()
+                    .ok_or_else(|| refusal(key, SettingsEditRejection::NoRepository))?;
+                serde_json::from_value(document)
+                    .map(|settings| SettingsWrite::Repository { common, settings })
+            }
+        }
+        .map_err(invalid)
+    }
+}
+
+pub fn save_edit(
+    store: &SqlStore,
+    common: Option<&Path>,
+    scope: SettingScope,
+    edit: SettingEdit,
+) -> Result<()> {
+    SettingsDocument::load(store, common)?.change(scope, edit)?.apply(store)
+}

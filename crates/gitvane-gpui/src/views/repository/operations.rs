@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    WeakEntity,
+};
 use shared_errors::Error;
 use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
 

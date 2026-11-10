@@ -6,7 +6,7 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel};
-use super::rebase::{RebaseDraft, StepMove};
+use super::rebase::{RebaseDraft, StepMove, short_oid};
 use super::repository::{OperationKind, RepositoryData};
 use crate::copy;
 
@@ -68,6 +68,8 @@ pub enum OperationAction {
     RecoverContinue(usize),
     RecoverAbort(usize),
     UndoIntegration,
+    ConfirmUndo,
+    CancelUndo,
     SelectConflict(usize),
     ChooseSide(ConflictSide),
     SubmitConflicts,
@@ -349,11 +351,36 @@ pub struct UndoOffer {
     branch_ref: String,
     expected_current_oid: String,
     previous_oid: String,
+    moved_commits: u32,
+    moved_commit_ids: Vec<String>,
+    undo_ref: String,
+    confirming: bool,
 }
 
 impl UndoOffer {
-    pub fn plan(&self) -> OperationPlan {
-        OperationPlan {
+    pub fn confirming(&self) -> bool {
+        self.confirming
+    }
+
+    pub fn request_confirmation(&mut self) {
+        self.confirming = true;
+    }
+
+    pub fn cancel(&mut self) {
+        self.confirming = false;
+    }
+
+    pub fn summary(&self) -> String {
+        let ids = self.moved_commit_ids.iter().map(|id| short_oid(id)).collect::<Vec<_>>();
+        copy::undo_summary(&self.branch_ref, self.moved_commits, &ids.join(", "), &self.undo_ref)
+    }
+
+    pub fn confirm(&mut self) -> Option<OperationPlan> {
+        if !self.confirming {
+            return None;
+        }
+        self.confirming = false;
+        Some(OperationPlan {
             operations: vec![MutationOperation::UndoBranchIntegration {
                 branch_ref: self.branch_ref.clone(),
                 expected_current_oid: self.expected_current_oid.clone(),
@@ -361,19 +388,29 @@ impl UndoOffer {
             }],
             job: copy::JOB_UNDOING_INTEGRATION,
             failure: copy::INTEGRATION_UNDO_FAILED,
-        }
+        })
     }
 }
 
 pub fn undo_offer(outcome: &BranchIntegrationOutcome) -> Option<UndoOffer> {
     match outcome {
-        BranchIntegrationOutcome::Applied { branch_ref, previous_oid, result_oid, .. } => {
-            Some(UndoOffer {
-                branch_ref: branch_ref.clone(),
-                expected_current_oid: result_oid.clone(),
-                previous_oid: previous_oid.clone(),
-            })
-        }
+        BranchIntegrationOutcome::Applied {
+            branch_ref,
+            previous_oid,
+            result_oid,
+            moved_commits,
+            moved_commit_ids,
+            undo_ref,
+            ..
+        } => Some(UndoOffer {
+            branch_ref: branch_ref.clone(),
+            expected_current_oid: result_oid.clone(),
+            previous_oid: previous_oid.clone(),
+            moved_commits: *moved_commits,
+            moved_commit_ids: moved_commit_ids.clone(),
+            undo_ref: undo_ref.clone(),
+            confirming: false,
+        }),
         _ => None,
     }
 }

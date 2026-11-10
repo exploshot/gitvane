@@ -10,6 +10,8 @@ pub const OPS_CLOSE: &str = "Close";
 pub const OPS_CANCEL: &str = "Cancel";
 pub const OPS_CONFIRM: &str = "Confirm";
 pub const OPS_UNDO: &str = "Undo";
+pub const UNDO_PREVIEW_TITLE: &str = "Undo integration";
+pub const UNDO_PREVIEW_WARNING: &str = "The branch returns to its state before the integration";
 
 pub const REFUSAL_NO_BRANCH: &str = "Select a local branch in the sidebar first";
 pub const REFUSAL_NO_CURRENT_BRANCH: &str = "Check out a branch first";
@@ -142,4 +144,8 @@ pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {
 
 pub fn checked_out_at(path: &str) -> String {
     format!("{BLOCK_CHECKED_OUT}: {path}")
+}
+
+pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> String {
+    format!("{branch}: {moved} commits ({commits}) move back, undo ref {undo_ref}")
 }

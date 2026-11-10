@@ -93,7 +93,17 @@ impl RepositoryView {
                 self.run_plan(Some(plan), cx);
             }
             OperationAction::UndoIntegration => {
-                let plan = self.operations.undo.as_ref().map(UndoOffer::plan);
+                if let Some(offer) = self.operations.undo.as_mut() {
+                    offer.request_confirmation();
+                }
+            }
+            OperationAction::CancelUndo => {
+                if let Some(offer) = self.operations.undo.as_mut() {
+                    offer.cancel();
+                }
+            }
+            OperationAction::ConfirmUndo => {
+                let plan = self.operations.undo.as_mut().and_then(UndoOffer::confirm);
                 self.run_plan(plan.map(Ok), cx);
             }
             OperationAction::ChooseIntegration(operation) => {
@@ -471,8 +481,8 @@ impl RepositoryView {
                 }));
             panels.push(panel);
         }
-        if self.operations.undo.is_some() {
-            panels.push(integration_undo(&handler));
+        if let Some(offer) = &self.operations.undo {
+            panels.push(integration_undo(offer, &handler));
         }
         if !self.operations.recoveries.is_empty() {
             panels.push(paused_rebases(&recovery_rows(&self.operations.recoveries), &handler));

@@ -783,18 +783,49 @@ fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
     assert!(recovery_plan(&entries, 0, OperationAction::Abort).is_ok());
 }
 
-#[test]
-fn applied_integration_offers_an_undo_that_dispatches_the_recorded_oids() {
-    let applied = BranchIntegrationOutcome::Applied {
+fn applied_outcome() -> BranchIntegrationOutcome {
+    BranchIntegrationOutcome::Applied {
         operation: BranchIntegrationOperation::Merge,
         branch_ref: "refs/heads/main".to_owned(),
         previous_oid: HEAD_OID.to_owned(),
         result_oid: FEATURE_OID.to_owned(),
         moved_commits: 2,
-        moved_commit_ids: Vec::new(),
+        moved_commit_ids: vec![HEAD_OID.to_owned(), FEATURE_OID.to_owned()],
         undo_ref: "refs/heads/main@{1}".to_owned(),
-    };
-    let plan = undo_offer(&applied).expect("undo offer").plan();
+    }
+}
+
+#[test]
+fn undo_shows_the_moved_commits_and_does_not_dispatch_until_confirmed() {
+    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    assert!(!offer.confirming());
+    assert!(offer.confirm().is_none());
+    offer.request_confirmation();
+    assert!(offer.confirming());
+    let summary = offer.summary();
+    let expected_ids = [HEAD_OID, FEATURE_OID].map(|id| &id[..7]);
+    assert_eq!(expected_ids.len(), 2);
+    for id in expected_ids {
+        assert!(summary.contains(id), "{summary}");
+    }
+    assert!(summary.contains("refs/heads/main@{1}"), "{summary}");
+    assert!(summary.contains("2 commits"), "{summary}");
+}
+
+#[test]
+fn cancelling_the_undo_preview_dispatches_nothing() {
+    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    offer.request_confirmation();
+    offer.cancel();
+    assert!(!offer.confirming());
+    assert!(offer.confirm().is_none());
+}
+
+#[test]
+fn confirming_the_undo_dispatches_the_recorded_oids_once() {
+    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    offer.request_confirmation();
+    let plan = offer.confirm().expect("confirmed plan");
     assert_eq!(plan.operations.len(), 1);
     assert!(matches!(
         &plan.operations[0],
@@ -804,6 +835,7 @@ fn applied_integration_offers_an_undo_that_dispatches_the_recorded_oids() {
                 && previous_oid == HEAD_OID
     ));
     assert_eq!(plan.job, copy::JOB_UNDOING_INTEGRATION);
+    assert!(offer.confirm().is_none());
 }
 
 #[test]

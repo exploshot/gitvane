@@ -92,3 +92,33 @@ fn a_global_only_key_under_repo_is_refused_and_writes_nothing() {
         json(&run(data.path(), repository.path(), false, &["settings", "get", GLOBAL_ONLY_KEY]));
     assert_ne!(global["result"], GLOBAL_ONLY_VALUE);
 }
+
+#[test]
+fn unset_repository_toggles_show_their_descriptor_default_and_explicit_false_survives() {
+    use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind};
+    let toggles: Vec<(&str, bool)> = SETTING_DESCRIPTORS
+        .iter()
+        .filter_map(|descriptor| match descriptor.kind {
+            SettingKind::RepositoryToggle { default } => Some((descriptor.key, default)),
+            _ => None,
+        })
+        .collect();
+    assert!(toggles.len() >= SCOPED_ROUNDS.len(), "toggle population: {}", toggles.len());
+    assert!(toggles.iter().any(|(_, default)| *default));
+    let data = tempfile::tempdir().expect("data");
+    let repository = tempfile::tempdir().expect("repository");
+    git2::Repository::init(repository.path()).expect("init");
+    let pointer = |key: &str| format!("/result/repository/{}", key.replace('.', "/"));
+    let unset = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
+    for (key, default) in &toggles {
+        assert_eq!(unset.pointer(&pointer(key)), Some(&serde_json::Value::Bool(*default)), "{key}");
+    }
+    for (key, _) in &toggles {
+        let name = format!("repository.{key}");
+        json(&run(data.path(), repository.path(), true, &["settings", "set", &name, "false"]));
+    }
+    let explicit = json(&run(data.path(), repository.path(), true, &["settings", "show"]));
+    for (key, _) in &toggles {
+        assert_eq!(explicit.pointer(&pointer(key)), Some(&serde_json::Value::Bool(false)), "{key}");
+    }
+}

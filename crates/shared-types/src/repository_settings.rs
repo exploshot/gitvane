@@ -34,11 +34,11 @@ pub struct RepositorySettings {
 
 impl RepositorySettings {
     pub fn structural_merge(&self) -> bool {
-        self.structural_merge_enabled.is_none_or(|enabled| enabled)
+        self.structural_merge_enabled.map_or(STRUCTURAL_MERGE_DEFAULT, |enabled| enabled)
     }
 
     pub fn os_sandbox_agents(&self) -> bool {
-        self.os_sandbox_agents_enabled == Some(true)
+        self.os_sandbox_agents_enabled.map_or(OS_SANDBOX_AGENTS_DEFAULT, |enabled| enabled)
     }
 
     pub fn toggle(&self, key: &str) -> Option<bool> {
@@ -50,10 +50,7 @@ impl RepositorySettings {
             FETCH_TAGS_KEY => self.git.fetch.tags,
             _ => return None,
         };
-        match stored {
-            Some(enabled) => Some(enabled),
-            None => SettingDescriptor::repository_toggle_default(key),
-        }
+        stored.or_else(|| SettingDescriptor::repository_toggle_default(key))
     }
 
     pub fn apply(&mut self, operation: RepositorySettingsOperation) {

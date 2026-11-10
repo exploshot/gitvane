@@ -13,8 +13,8 @@ use workspace_runtime::settings_document::{SettingDisplay, SettingRow, SettingsD
 use workspace_runtime::signing_rows::SigningRow;
 
 pub const ACCENT_KEY: &str = "appearance.accent";
-const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
-const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
+pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
+pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,15 +220,25 @@ impl SettingsModel {
         }
     }
 
-    pub fn appearance_draft(&self, key: &str, text: &str) -> Option<AppearanceDraft> {
+    pub fn appearance_draft(
+        &self,
+        key: &'static str,
+        text: &str,
+    ) -> Result<Option<AppearanceDraft>> {
         let Some(SettingDisplay::Number { bounds, .. }) = self.display(key) else {
-            return None;
+            return Ok(None);
         };
-        let value = bounds.parse(text).ok()?;
+        let reject = |reason| Error::SettingsEdit { key, reason };
+        let value = bounds.parse(text).map_err(reject)?;
+        let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
         match key {
-            FONT_SIZE_KEY => u8::try_from(value).ok().map(AppearanceDraft::FontSize),
-            SCALE_PERCENT_KEY => u16::try_from(value).ok().map(AppearanceDraft::ScalePercent),
-            _ => None,
+            FONT_SIZE_KEY => u8::try_from(value)
+                .map(|px| Some(AppearanceDraft::FontSize(px)))
+                .map_err(out_of_range),
+            SCALE_PERCENT_KEY => u16::try_from(value)
+                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
+                .map_err(out_of_range),
+            _ => Ok(None),
         }
     }
 

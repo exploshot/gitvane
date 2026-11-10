@@ -10,14 +10,14 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTINGS_CLOSE_ID,
-    SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
+    SETTINGS_UNAVAILABLE_SELECTOR, setting_control_id, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ManagedPage, RepositoryTarget, SettingsDestination, SettingsModel, SettingsState,
-    ShellNavigation, ShellPage,
+    ACCENT_KEY, FONT_SIZE_KEY, ManagedPage, RepositoryTarget, SCALE_PERCENT_KEY,
+    SettingsDestination, SettingsModel, SettingsState, ShellNavigation, ShellPage,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
@@ -43,13 +43,10 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
-const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
-const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
 const PREVIEWED_FONT_SIZE: u8 = 17;
 const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";
 const TYPE_PREVIEWED_FONT_SIZE: &str = "1 7";
 const TYPE_OUT_OF_RANGE: &str = "9";
-const ACCENT_KEY: &str = "appearance.accent";
 const UNKNOWN_ACCENT: &str = "magenta";
 const DESCRIPTOR_FLOOR: usize = 30;
 const DISPLAY_KIND_COUNT: usize = 8;
@@ -758,25 +755,37 @@ fn attached_settings(
 fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext) {
     theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
     view.update(cx, |view, cx| {
-        view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx);
-        view.begin(FONT_SIZE_KEY, cx);
+        view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
     });
+    support::redraw(cx);
+    support::click(
+        cx,
+        setting_control_id(FONT_SIZE_KEY, copy::SETTINGS_TEXT_PLACEHOLDER).to_string(),
+    );
     cx.update(|window, cx| view.read(cx).focus(window, cx));
     support::redraw(cx);
 }
 
-#[gpui::test]
-fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut TestAppContext) {
-    let (view, _, _directory, window_cx) = attached_settings(cx);
-    let applied = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+fn applied_counter(
+    view: &gpui::Entity<SettingsView>,
+    cx: &mut VisualTestContext,
+) -> Rc<std::cell::Cell<usize>> {
+    let applied = Rc::new(std::cell::Cell::new(0_usize));
     let counter = applied.clone();
-    window_cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, _: &SettingsApplied, cx| {
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, _: &SettingsApplied, cx| {
             counter.set(counter.get() + 1);
             theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
         })
         .detach()
     });
+    applied
+}
+
+#[gpui::test]
+fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    let applied = applied_counter(&view, window_cx);
     font_edit_session(&view, window_cx);
     assert!(support::bounds(window_cx, APPEARANCE_PREVIEW_SELECTOR.to_owned()).is_some());
     let stored = theme::palette().font_size_px;
@@ -784,10 +793,10 @@ fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut
     window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
     assert_eq!(theme::palette().font_size_px, f32::from(PREVIEWED_FONT_SIZE));
     assert_ne!(theme::palette().font_size_px, stored);
-    assert_eq!(applied.get(), 1);
+    let before_escape = applied.get();
     window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(theme::palette().font_size_px, stored);
-    assert_eq!(applied.get(), 2);
+    assert_eq!(applied.get(), before_escape + 1);
     view.update(window_cx, |view, cx| {
         view.open_at(SettingsDestination::Category(SettingCategory::Git), cx)
     });
@@ -798,12 +807,7 @@ fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut
 #[gpui::test]
 fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut TestAppContext) {
     let (view, messages, _directory, window_cx) = attached_settings(cx);
-    window_cx.update(|_, cx| {
-        cx.subscribe(&view, |_, _: &SettingsApplied, cx| {
-            theme::apply(&shared_types::durable::AppearanceSettings::default(), cx)
-        })
-        .detach()
-    });
+    applied_counter(&view, window_cx);
     font_edit_session(&view, window_cx);
     let stored = theme::palette().font_size_px;
     window_cx.simulate_keystrokes(CLEAR_FIELD);
@@ -814,6 +818,19 @@ fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut Te
     window_cx.simulate_keystrokes(KEY_ENTER);
     let reported = summaries(&messages, window_cx);
     assert_eq!(count(&reported, copy::SETTINGS_NUMBER_REJECTED), 1);
+    assert_eq!(theme::palette().font_size_px, stored);
+}
+
+#[gpui::test]
+fn replacing_the_target_mid_edit_reverts_the_live_preview(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    applied_counter(&view, window_cx);
+    font_edit_session(&view, window_cx);
+    let stored = theme::palette().font_size_px;
+    window_cx.simulate_keystrokes(CLEAR_FIELD);
+    window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
+    assert_eq!(theme::palette().font_size_px, f32::from(PREVIEWED_FONT_SIZE));
+    view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
     assert_eq!(theme::palette().font_size_px, stored);
 }
 
@@ -842,33 +859,35 @@ fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
     for bounds in [font, scale] {
         assert!(bounds.max > bounds.min);
     }
-    let draft = |key: &str, bounds: NumberBounds, value: u64| {
+    let draft = |key: &'static str, bounds: NumberBounds, value: u64| {
         model.appearance_draft(key, &bounds.unit.format(value))
     };
     assert_eq!(
-        draft(FONT_SIZE_KEY, font, PREVIEWED_FONT_SIZE.into()),
+        draft(FONT_SIZE_KEY, font, PREVIEWED_FONT_SIZE.into()).expect("font draft"),
         Some(AppearanceDraft::FontSize(PREVIEWED_FONT_SIZE))
     );
-    assert_eq!(draft(FONT_SIZE_KEY, font, font.max + 1), None);
-    assert_eq!(draft(FONT_SIZE_KEY, font, font.min - 1), None);
+    assert!(draft(FONT_SIZE_KEY, font, font.max + 1).is_err());
+    assert!(draft(FONT_SIZE_KEY, font, font.min - 1).is_err());
     assert_eq!(
-        draft(SCALE_PERCENT_KEY, scale, scale.max),
+        draft(SCALE_PERCENT_KEY, scale, scale.max).expect("scale draft"),
         u16::try_from(scale.max).ok().map(AppearanceDraft::ScalePercent)
     );
-    assert_eq!(draft(SCALE_PERCENT_KEY, scale, scale.max + 1), None);
-    assert_eq!(model.appearance_draft(DENSITY_KEY, "compact"), None);
+    assert!(draft(SCALE_PERCENT_KEY, scale, scale.max + 1).is_err());
+    assert_eq!(model.appearance_draft(DENSITY_KEY, "compact").expect("choice row"), None);
 }
 
 #[test]
 fn every_accent_option_has_a_distinct_swatch() {
     let options = accent_options();
     assert!(options.len() > 1);
-    let swatches: Vec<u32> =
-        options.iter().filter_map(|option| theme::accent_swatch(option)).collect();
+    let swatches: Vec<u32> = options
+        .iter()
+        .map(|option| theme::accent_swatch(ACCENT_KEY, option).expect("swatch"))
+        .collect();
     assert_eq!(swatches.len(), options.len());
     let mut distinct = swatches.clone();
     distinct.sort_unstable();
     distinct.dedup();
     assert_eq!(distinct.len(), swatches.len());
-    assert_eq!(theme::accent_swatch(UNKNOWN_ACCENT), None);
+    assert!(theme::accent_swatch(ACCENT_KEY, UNKNOWN_ACCENT).is_err());
 }

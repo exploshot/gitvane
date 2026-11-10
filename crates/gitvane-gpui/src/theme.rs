@@ -1,6 +1,7 @@
 use std::cell::Cell;
 
 use gpui::{App, WindowAppearance};
+use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -70,7 +71,7 @@ const LIGHT: Palette = Palette {
     ..DARK
 };
 
-pub fn accent_color(accent: AppearanceAccent) -> u32 {
+fn accent_color(accent: AppearanceAccent) -> u32 {
     match accent {
         AppearanceAccent::Violet => VIOLET,
         AppearanceAccent::Blue => BLUE,
@@ -80,8 +81,20 @@ pub fn accent_color(accent: AppearanceAccent) -> u32 {
     }
 }
 
-pub fn accent_swatch(option: &str) -> Option<u32> {
-    serde_json::from_value(serde_json::Value::String(option.to_owned())).ok().map(accent_color)
+const ACCENT_OPTIONS: [(&str, AppearanceAccent); 5] = [
+    ("violet", AppearanceAccent::Violet),
+    ("blue", AppearanceAccent::Blue),
+    ("teal", AppearanceAccent::Teal),
+    ("rose", AppearanceAccent::Rose),
+    ("amber", AppearanceAccent::Amber),
+];
+
+pub fn accent_swatch(key: &'static str, option: &str) -> Result<u32> {
+    ACCENT_OPTIONS
+        .iter()
+        .find(|(name, _)| *name == option)
+        .map(|(_, accent)| accent_color(*accent))
+        .ok_or(Error::SettingsEdit { key, reason: SettingsEditRejection::ValueKindMismatch })
 }
 
 fn row_padding(density: SurfaceDensity) -> f32 {
@@ -191,7 +204,6 @@ pub const STATUS_BAR_PADDING_X_PX: f32 = 14.0;
 pub const STATUS_BAR_TEXT_PX: f32 = 11.5;
 pub const STATUS_BAR_SYNC_GAP_PX: f32 = 6.0;
 pub const STATUS_BAR_SYNC_TEXT_PX: f32 = 11.0;
-pub const ACCENT_SWATCH_PX: f32 = 12.0;
 pub const PREVIEW_CARD_GAP_PX: f32 = 8.0;
 pub const TEAL: u32 = 0x2dd4bf;
 pub const BLUE: u32 = 0x4c8dff;

@@ -96,8 +96,8 @@ pub use repository_commands::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
-    ACCENT_KEY, CategoryEntry, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage,
-    SettingsState, ShellNavigation, ShellPage,
+    ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
 pub use summary::SummaryTabView;
 pub use working_tree::{

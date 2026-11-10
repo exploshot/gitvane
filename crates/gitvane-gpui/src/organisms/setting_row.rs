@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Window, div, px};
+use gpui::{AnyElement, App, ClickEvent, Div, Window, div, px};
 use shared_types::AgentSettingsStatus;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
@@ -47,8 +47,11 @@ fn set_click(
     action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
-fn accent_swatch(key: &str, option: &str) -> Option<u32> {
-    (key == ACCENT_KEY).then(|| theme::accent_swatch(option)).flatten()
+fn accent_swatch(key: &'static str, option: &str) -> Option<AnyElement> {
+    (key == ACCENT_KEY).then(|| match theme::accent_swatch(key, option) {
+        Ok(color) => status_dot(color).into_any_element(),
+        Err(error) => muted_text(error.to_string()).into_any_element(),
+    })
 }
 
 fn choice_control(
@@ -66,7 +69,7 @@ fn choice_control(
                     .flex()
                     .items_center()
                     .gap_2()
-                    .children(accent_swatch(key, option).map(status_dot))
+                    .children(accent_swatch(key, option))
                     .child(div().text_sm().child(copy::agent_cli_option(option, gate.status))),
                 *option == current,
             ),
@@ -97,7 +100,12 @@ fn editable_field(
     )
     .cursor_text()
     .on_click(move |_, _, cx| begin(key, cx));
-    div().w(px(theme::SETTINGS_CONTROL_WIDTH_PX)).child(field)
+    div()
+        .debug_selector(move || {
+            setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER).to_string()
+        })
+        .w(px(theme::SETTINGS_CONTROL_WIDTH_PX))
+        .child(field)
 }
 
 fn number_control(

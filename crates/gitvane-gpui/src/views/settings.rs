@@ -283,7 +283,7 @@ impl SettingsView {
         self.outcome.clear();
         self.accounts.unfocus();
         self.managed = Some((page, ManagedState::Loading));
-        self.editing = None;
+        self.clear_editing(cx);
         self.load_managed(page, cx);
         cx.notify();
     }
@@ -400,7 +400,7 @@ impl SettingsView {
         }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
-        self.editing = None;
+        self.clear_editing(cx);
         self.refresh_shortcuts(cx);
         self.start_watch(cx);
         cx.notify();
@@ -708,17 +708,22 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn clear_editing(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.revert_preview(cx);
+    }
+
     fn preview_editing(&mut self, cx: &mut Context<Self>) {
-        let draft = self
-            .editing
-            .as_ref()
-            .and_then(|(key, buffer)| self.model.appearance_draft(key, buffer));
+        let draft = match &self.editing {
+            Some((key, buffer)) => self.model.appearance_draft(key, buffer),
+            None => Ok(None),
+        };
         match draft {
-            Some(draft) => {
+            Ok(Some(draft)) => {
                 theme::preview(draft, cx);
                 self.previewing = true;
             }
-            None => self.revert_preview(cx),
+            Ok(None) | Err(_) => self.revert_preview(cx),
         }
     }
 
@@ -728,7 +733,7 @@ impl SettingsView {
         }
     }
 
-    pub fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
+    fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
             Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
@@ -857,10 +862,7 @@ impl SettingsView {
         };
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB => self.commit_editing(cx),
-            KEY_ESCAPE => {
-                self.editing = None;
-                self.revert_preview(cx);
-            }
+            KEY_ESCAPE => self.clear_editing(cx),
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
                     *buffer = edited;

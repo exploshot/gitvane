@@ -90,7 +90,11 @@ impl SettingsWrite {
         match self {
             Self::App(settings) => operational_settings::save_app_settings(store, &settings),
             Self::Repository { common, settings } => {
-                repository_settings::write(store, &common, settings).map(drop)
+                repository_settings::update(store, &common, |current| {
+                    *current = settings;
+                    Ok(())
+                })
+                .map(drop)
             }
         }
     }

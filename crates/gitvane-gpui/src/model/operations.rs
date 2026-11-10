@@ -413,6 +413,12 @@ fn result_outcome(
             MergeStatus::Paused => OperationOutcome::Paused,
             _ => OperationOutcome::Completed,
         },
+        MutationResult::CherryPickCommits(outcome)
+        | MutationResult::ContinueCherryPick(outcome)
+        | MutationResult::SkipCherryPick(outcome) => match outcome.conflict {
+            Some(_) => OperationOutcome::Conflicted(None),
+            None => OperationOutcome::Completed,
+        },
         MutationResult::IntegrateBranches(outcome)
         | MutationResult::ContinueBranchIntegrationMerge(outcome)
         | MutationResult::ContinueBranchIntegrationRebase(outcome)

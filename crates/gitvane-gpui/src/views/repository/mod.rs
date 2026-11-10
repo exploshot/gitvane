@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -9,10 +10,9 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileSummary, GraphPage, HunkSelection, ImageBlobRead,
-    RepositoryStatus, RepositoryUnavailableReason,
+    CommitIdentity, DiffFile, DiffFileSummary, GraphPage, ImageBlobRead, RepositoryStatus,
+    RepositoryUnavailableReason,
 };
-use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -24,32 +24,29 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR,
     REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
     REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_PANEL_SELECTOR, hunk_discard_id,
-    hunk_stage_id, hunk_unstage_id,
+    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    CommitHeader, CommitMoment, ComposerField, ComposerModel, ComposerRefusal, DetailEffect,
-    DetailModel, DiffEffect, DiffLayout, DiffModel, FileLocation, GraphModel, LoadGate, PageEffect,
-    RepositoryData, WorkingEffect, WorkingGroup, WorkingTreeModel, sidebar_sections,
-    unavailable_line, unavailable_reason,
+    CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget, FileLocation,
+    GraphModel, HunkAction as HunkKind, LoadGate, PageEffect, RepositoryData, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, sidebar_sections, unavailable_line,
+    unavailable_reason,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitGraph, DiffViewer, FileAction, HunkAction,
-    LayoutAction, SelectRef, WorkingRowAction, WorkingTree, commit_composer, commit_detail,
-    commit_graph, diff_viewer, discard_confirmation, repository_sidebar, working_tree,
+    LayoutAction, SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, working_tree,
 };
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
-
-struct DiscardTarget {
-    subject: String,
-    selection: HunkSelection,
-}
 
 enum RepositoryState {
     Loading,
@@ -88,6 +85,8 @@ pub struct RepositoryView {
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
+    drafts: Rc<RefCell<CommitDrafts>>,
+    working_focus: FocusHandle,
     summary_focus: FocusHandle,
     description_focus: FocusHandle,
     identity: Option<CommitIdentity>,
@@ -100,6 +99,7 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 
 impl Drop for RepositoryView {
     fn drop(&mut self) {
+        self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
         self.stop.stop();
     }
 }
@@ -110,6 +110,7 @@ impl RepositoryView {
         path: PathBuf,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
+        drafts: Rc<RefCell<CommitDrafts>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let (stop, watching) = runtime.watch(path.clone());
@@ -118,6 +119,10 @@ impl RepositoryView {
             follow(&this, &followed, watching, cx).await;
         })
         .detach();
+        let mut composer = ComposerModel::default();
+        if let Some(draft) = drafts.borrow_mut().take(&path) {
+            composer = draft;
+        }
         let mut view = Self {
             runtime,
             path,
@@ -143,7 +148,9 @@ impl RepositoryView {
             working_side: None,
             pending_file: None,
             pending_discard: None,
-            composer: ComposerModel::default(),
+            composer,
+            drafts,
+            working_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
             identity: None,
@@ -497,46 +504,46 @@ impl RepositoryView {
     }
 
     fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(row) = self.working.row(index) else {
-            return;
-        };
-        let path = row.path.clone();
-        match row.group {
-            WorkingGroup::Staged => self.run_mutation(
-                copy::JOB_UNSTAGING,
-                copy::UNSTAGE_FAILED,
-                MutationOperation::UnstageFile { path },
-                false,
-                cx,
-            ),
-            WorkingGroup::Unstaged => self.run_mutation(
-                copy::JOB_STAGING,
-                copy::STAGE_FAILED,
-                MutationOperation::StageFile { path },
-                false,
-                cx,
-            ),
-            WorkingGroup::Conflicted => {}
+        if let Some(plan) = self.working.toggle(index) {
+            self.run_mutation(plan, false, cx);
         }
     }
 
-    fn run_mutation(
-        &mut self,
-        job: &'static str,
-        failure: &'static str,
-        operation: MutationOperation,
-        commit: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let running = self.runtime.mutate(self.path.clone(), operation);
+    fn bulk_working(&mut self, group: WorkingGroup, cx: &mut Context<Self>) {
+        if let Some(plan) = self.working.bulk(group) {
+            self.run_mutation(plan, false, cx);
+        }
+    }
+
+    fn ignore_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(plan) = self.working.ignore(index) {
+            self.run_mutation(plan, false, cx);
+        }
+    }
+
+    fn run_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
+        if !self.working.begin_mutation() {
+            return;
+        }
+        let WorkingMutation { job, failure, operations, follow } = plan;
+        if let Some((group, _)) = &follow
+            && self.working_side.is_some()
+        {
+            self.working_side = Some(*group);
+        }
+        self.working.follow(follow);
+        let running = self.runtime.mutate_all(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, running, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(_) => view.finish_mutation(commit, cx),
-                    Err(error) => view.fail_mutation(failure, commit, error, cx),
+                view.update(cx, |view, cx| {
+                    view.working.end_mutation();
+                    match outcome {
+                        Ok(()) => view.finish_mutation(commit, cx),
+                        Err(error) => view.fail_mutation(failure, commit, error, cx),
+                    }
                 });
             }
         })
@@ -549,12 +556,16 @@ impl RepositoryView {
             self.composer.set_committing(false);
             self.reload(cx);
         } else {
-            self.load_working(cx);
-            if let Some(side) = self.working_side {
-                self.load_working_diff(side, cx);
-            }
+            self.refresh_working(cx);
         }
         cx.notify();
+    }
+
+    fn refresh_working(&mut self, cx: &mut Context<Self>) {
+        self.load_working(cx);
+        if let Some(side) = self.working_side {
+            self.load_working_diff(side, cx);
+        }
     }
 
     fn fail_mutation(
@@ -566,68 +577,44 @@ impl RepositoryView {
     ) {
         if commit {
             self.composer.set_committing(false);
+        } else {
+            self.refresh_working(cx);
         }
         self.messages
             .update(cx, |messages, cx| messages.push(failure, Some(error.to_string()), cx));
         cx.notify();
     }
 
-    fn hunk_operation(
+    fn hunk_mutation(
         &mut self,
+        action: HunkKind,
         file: usize,
         hunk: usize,
         cx: &mut Context<Self>,
-    ) -> Option<HunkSelection> {
-        let selection = self.diff.hunk_selection(file, hunk);
-        if selection.is_none() {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::HUNK_NOT_ACTIONABLE, None, cx));
-        }
-        selection
-    }
-
-    fn stage_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
-        if let Some(selection) = self.hunk_operation(file, hunk, cx) {
-            self.run_mutation(
-                copy::JOB_STAGING,
-                copy::STAGE_FAILED,
-                MutationOperation::StageHunk { selection },
-                false,
-                cx,
-            );
+    ) {
+        match self.diff.hunk_selection(file, hunk) {
+            Some(selection) => {
+                self.run_mutation(WorkingMutation::for_hunk(action, selection), false, cx)
+            }
+            None => self.report_hunk_not_actionable(cx),
         }
     }
 
-    fn unstage_hunk(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
-        if let Some(selection) = self.hunk_operation(file, hunk, cx) {
-            self.run_mutation(
-                copy::JOB_UNSTAGING,
-                copy::UNSTAGE_FAILED,
-                MutationOperation::UnstageHunk { selection },
-                false,
-                cx,
-            );
-        }
+    fn report_hunk_not_actionable(&self, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| messages.push(copy::HUNK_NOT_ACTIONABLE, None, cx));
     }
 
     fn request_discard(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
-        let Some(selection) = self.hunk_operation(file, hunk, cx) else {
-            return;
-        };
-        let subject = self.diff.file_title(file).unwrap_or_default();
-        self.pending_discard = Some(DiscardTarget { subject, selection });
+        match self.diff.discard_target(file, hunk) {
+            Some(target) => self.pending_discard = Some(target),
+            None => self.report_hunk_not_actionable(cx),
+        }
         cx.notify();
     }
 
     fn confirm_discard(&mut self, cx: &mut Context<Self>) {
-        if let Some(target) = self.pending_discard.take() {
-            self.run_mutation(
-                copy::JOB_DISCARDING,
-                copy::DISCARD_FAILED,
-                MutationOperation::DiscardHunk { selection: target.selection },
-                false,
-                cx,
-            );
+        if let Some(DiscardTarget { selection, .. }) = self.pending_discard.take() {
+            self.run_mutation(WorkingMutation::for_hunk(HunkKind::Discard, selection), false, cx);
         }
         cx.notify();
     }
@@ -637,22 +624,35 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn toggle_amend(&mut self, cx: &mut Context<Self>) {
+        self.composer.toggle_amend(self.working.head_sha());
+        cx.notify();
+    }
+
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
         let now = chrono::Local::now();
         let moment = CommitMoment {
             timestamp: now.timestamp(),
             offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
         };
-        match self.composer.submit(self.working.staged_count(), self.identity.as_ref(), moment) {
+        let submitted = self.composer.submit(
+            self.working.staged_count(),
+            self.identity.as_ref(),
+            self.working.head_sha(),
+            moment,
+        );
+        match submitted {
             Ok(operation) => {
                 self.composer.set_committing(true);
-                self.run_mutation(copy::JOB_COMMITTING, copy::COMMIT_FAILED, operation, true, cx);
+                self.run_mutation(WorkingMutation::commit(operation), true, cx);
             }
             Err(refusal) => {
                 let line = match refusal {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
                     ComposerRefusal::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
                     ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
+                    ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
+                    ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
                 };
                 self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
             }
@@ -673,7 +673,9 @@ impl RepositoryView {
                         hunk_unstage_id(file, hunk),
                         copy::ACTION_UNSTAGE,
                         move |_, _, cx| {
-                            primary_entity.update(cx, |view, cx| view.unstage_hunk(file, hunk, cx))
+                            primary_entity.update(cx, |view, cx| {
+                                view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
+                            })
                         },
                         None,
                     )
@@ -688,8 +690,9 @@ impl RepositoryView {
                             hunk_stage_id(file, hunk),
                             copy::ACTION_STAGE,
                             move |_, _, cx| {
-                                primary_entity
-                                    .update(cx, |view, cx| view.stage_hunk(file, hunk, cx))
+                                primary_entity.update(cx, |view, cx| {
+                                    view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
+                                })
                             },
                             Some((hunk_discard_id(file, hunk).into(), on_discard)),
                         )
@@ -760,10 +763,46 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_working(index, cx));
             })
         };
+        let on_ignore: WorkingRowAction = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, cx: &mut App| {
+                entity.update(cx, |view, cx| view.ignore_working(index, cx));
+            })
+        };
+        let on_bulk: WorkingGroupAction = {
+            let entity = entity.clone();
+            Rc::new(move |group: WorkingGroup, cx: &mut App| {
+                entity.update(cx, |view, cx| view.bulk_working(group, cx));
+            })
+        };
+        let filter = search_field(
+            WORKING_FILTER_ID,
+            self.working.filter(),
+            copy::WORKING_FILTER_PLACEHOLDER,
+            self.working_focus.is_focused(window),
+        )
+        .track_focus(&self.working_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.working_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if let Some(filter) = edited_query(this.working.filter(), &event.keystroke) {
+                this.working.set_filter(filter);
+                cx.notify();
+            }
+        }));
         let tree = working_tree(
             &WorkingTree { model: &self.working, scroll: &self.working_scroll },
-            &on_select,
-            &on_toggle,
+            filter,
+            &WorkingActions {
+                select: on_select,
+                toggle: on_toggle,
+                ignore: on_ignore,
+                bulk: on_bulk,
+            },
         );
         let confirmation = self.pending_discard.as_ref().map(|target| {
             let confirm = entity.clone();
@@ -785,12 +824,7 @@ impl RepositoryView {
                 amend: self.composer.amend(),
                 committing: self.composer.committing(),
             },
-            Box::new(move |_, _, cx| {
-                amend.update(cx, |view, cx| {
-                    view.composer.toggle_amend();
-                    cx.notify();
-                })
-            }),
+            Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
             Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
         );
         div()

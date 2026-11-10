@@ -17,7 +17,7 @@ use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 
@@ -301,13 +301,18 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn mutate(
+    pub fn mutate_all(
         &self,
         path: PathBuf,
-        operation: MutationOperation,
-    ) -> RuntimeFuture<MutationResult> {
+        operations: Vec<MutationOperation>,
+    ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move { session.mutate(path, operation).await })
+        run_on(&self.handle, async move {
+            for operation in operations {
+                session.mutate(path.clone(), operation).await?;
+            }
+            Ok(())
+        })
     }
 
     pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {

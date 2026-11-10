@@ -1,3 +1,6 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
 use shared_types::{CommitIdentity, CommitRequest, Signature};
 use workspace_runtime::mutations::MutationOperation;
 
@@ -15,6 +18,8 @@ pub enum ComposerRefusal {
     EmptyMessage,
     NothingStaged,
     IdentityMissing,
+    AmendHeadUnknown,
+    AmendHeadChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,11 +28,12 @@ pub struct CommitMoment {
     pub offset_minutes: i32,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ComposerModel {
     summary: String,
     description: String,
     amend: bool,
+    amend_head: Option<String>,
     field: ComposerField,
     committing: bool,
 }
@@ -67,8 +73,9 @@ impl ComposerModel {
         self.amend
     }
 
-    pub fn toggle_amend(&mut self) {
+    pub fn toggle_amend(&mut self, head: Option<&str>) {
         self.amend = !self.amend;
+        self.amend_head = head.filter(|_| self.amend).map(str::to_owned);
     }
 
     pub fn committing(&self) -> bool {
@@ -93,6 +100,7 @@ impl ComposerModel {
         &self,
         staged: usize,
         identity: Option<&CommitIdentity>,
+        head: Option<&str>,
         moment: CommitMoment,
     ) -> Result<MutationOperation, ComposerRefusal> {
         if self.summary.trim().is_empty() {
@@ -102,6 +110,12 @@ impl ComposerModel {
             return Err(ComposerRefusal::NothingStaged);
         }
         let identity = identity.ok_or(ComposerRefusal::IdentityMissing)?;
+        if self.amend {
+            let head = head.ok_or(ComposerRefusal::AmendHeadUnknown)?;
+            if self.amend_head.as_deref() != Some(head) {
+                return Err(ComposerRefusal::AmendHeadChanged);
+            }
+        }
         let request = CommitRequest {
             message: self.message(),
             author: Signature {
@@ -125,6 +139,34 @@ impl ComposerModel {
         self.summary.clear();
         self.description.clear();
         self.amend = false;
+        self.amend_head = None;
         self.field = ComposerField::Summary;
+    }
+
+    fn is_blank(&self) -> bool {
+        self.summary.is_empty() && self.description.is_empty() && !self.amend
+    }
+
+    fn draft(&self) -> Self {
+        Self { committing: false, field: ComposerField::Summary, ..self.clone() }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct CommitDrafts {
+    drafts: HashMap<PathBuf, ComposerModel>,
+}
+
+impl CommitDrafts {
+    pub fn take(&mut self, path: &Path) -> Option<ComposerModel> {
+        self.drafts.remove(path)
+    }
+
+    pub fn keep(&mut self, path: PathBuf, composer: &ComposerModel) {
+        if composer.is_blank() {
+            self.drafts.remove(&path);
+        } else {
+            self.drafts.insert(path, composer.draft());
+        }
     }
 }

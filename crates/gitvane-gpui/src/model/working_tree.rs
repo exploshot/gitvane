@@ -1,10 +1,13 @@
 use gpui::SharedString;
 use shared_errors::Result;
-use shared_types::{DiffTarget, RepositoryStatus, RepositoryUnavailableReason, WorkingTreeStatus};
+use shared_types::{
+    DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason, WorkingTreeStatus,
+};
+use workspace_runtime::mutations::MutationOperation;
 
 use super::detail::FileEntry;
 use super::diff::path_title;
-use super::repository::{LoadGate, unavailable_reason};
+use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +33,24 @@ impl WorkingGroup {
         }
     }
 
+    fn counterpart(self) -> Option<Self> {
+        match self {
+            Self::Conflicted => None,
+            Self::Staged => Some(Self::Unstaged),
+            Self::Unstaged => Some(Self::Staged),
+        }
+    }
+
+    pub fn bulk_label(self, filtered: bool) -> Option<&'static str> {
+        match (self, filtered) {
+            (Self::Conflicted, _) => None,
+            (Self::Staged, false) => Some(copy::ACTION_UNSTAGE_ALL),
+            (Self::Staged, true) => Some(copy::ACTION_UNSTAGE_FILTERED),
+            (Self::Unstaged, false) => Some(copy::ACTION_STAGE_ALL),
+            (Self::Unstaged, true) => Some(copy::ACTION_STAGE_FILTERED),
+        }
+    }
+
     pub fn action_label(self) -> Option<&'static str> {
         match self {
             Self::Conflicted => None,
@@ -48,7 +69,7 @@ pub struct WorkingRow {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkingItem {
-    Header { group: WorkingGroup, count: usize },
+    Header { group: WorkingGroup, count: usize, filtered: bool },
     File(usize),
 }
 
@@ -69,13 +90,74 @@ pub enum WorkingEffect {
     Failed(String),
 }
 
+type PathOperation = fn(String) -> MutationOperation;
+
+fn stage_operation(path: String) -> MutationOperation {
+    MutationOperation::StageFile { path }
+}
+
+fn unstage_operation(path: String) -> MutationOperation {
+    MutationOperation::UnstageFile { path }
+}
+
+pub type WorkingSelection = (WorkingGroup, String);
+
+#[derive(Debug)]
+pub struct WorkingMutation {
+    pub job: &'static str,
+    pub failure: &'static str,
+    pub operations: Vec<MutationOperation>,
+    pub follow: Option<WorkingSelection>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkAction {
+    Stage,
+    Unstage,
+    Discard,
+}
+
+impl WorkingMutation {
+    pub fn for_hunk(action: HunkAction, selection: HunkSelection) -> Self {
+        let (job, failure, operation) = match action {
+            HunkAction::Stage => {
+                (copy::JOB_STAGING, copy::STAGE_FAILED, MutationOperation::StageHunk { selection })
+            }
+            HunkAction::Unstage => (
+                copy::JOB_UNSTAGING,
+                copy::UNSTAGE_FAILED,
+                MutationOperation::UnstageHunk { selection },
+            ),
+            HunkAction::Discard => (
+                copy::JOB_DISCARDING,
+                copy::DISCARD_FAILED,
+                MutationOperation::DiscardHunk { selection },
+            ),
+        };
+        Self { job, failure, operations: vec![operation], follow: None }
+    }
+
+    pub fn commit(operation: MutationOperation) -> Self {
+        Self {
+            job: copy::JOB_COMMITTING,
+            failure: copy::COMMIT_FAILED,
+            operations: vec![operation],
+            follow: None,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct WorkingTreeModel {
     gate: LoadGate,
     status: WorkingStatus,
+    source: Vec<WorkingRow>,
     rows: Vec<WorkingRow>,
     items: Vec<WorkingItem>,
-    selected: Option<(WorkingGroup, String)>,
+    filter: String,
+    head_sha: Option<String>,
+    selected: Option<WorkingSelection>,
+    mutating: bool,
 }
 
 fn status_label(status: WorkingTreeStatus) -> Option<&'static str> {
@@ -136,14 +218,14 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     rows
 }
 
-fn items_of(rows: &[WorkingRow]) -> Vec<WorkingItem> {
+fn items_of(rows: &[WorkingRow], filtered: bool) -> Vec<WorkingItem> {
     let mut items = Vec::new();
     let mut current = None;
     for (index, row) in rows.iter().enumerate() {
         if current != Some(row.group) {
             current = Some(row.group);
             let count = rows.iter().filter(|other| other.group == row.group).count();
-            items.push(WorkingItem::Header { group: row.group, count });
+            items.push(WorkingItem::Header { group: row.group, count, filtered });
         }
         items.push(WorkingItem::File(index));
     }
@@ -161,8 +243,9 @@ impl WorkingTreeModel {
         }
         match outcome {
             Ok(status) => {
-                self.rows = rows_of(&status);
-                self.items = items_of(&self.rows);
+                self.source = rows_of(&status);
+                self.head_sha = status.head_sha;
+                self.rebuild();
                 self.status = WorkingStatus::Ready;
                 WorkingEffect::Applied
             }
@@ -188,9 +271,109 @@ impl WorkingTreeModel {
     }
 
     fn clear(&mut self) {
+        self.source.clear();
         self.rows.clear();
         self.items.clear();
+        self.head_sha = None;
         self.selected = None;
+    }
+
+    fn rebuild(&mut self) {
+        let filtered = !self.filter.trim().is_empty();
+        self.rows = self
+            .source
+            .iter()
+            .filter(|row| matches_query(&row.path, self.filter.trim()))
+            .cloned()
+            .collect();
+        self.items = items_of(&self.rows, filtered);
+    }
+
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    pub fn set_filter(&mut self, filter: String) {
+        self.filter = filter;
+        self.rebuild();
+    }
+
+    pub fn head_sha(&self) -> Option<&str> {
+        self.head_sha.as_deref()
+    }
+
+    pub fn filtered_out(&self) -> bool {
+        self.rows.is_empty() && !self.source.is_empty()
+    }
+
+    pub fn begin_mutation(&mut self) -> bool {
+        !std::mem::replace(&mut self.mutating, true)
+    }
+
+    pub fn end_mutation(&mut self) {
+        self.mutating = false;
+    }
+
+    pub fn follow(&mut self, selection: Option<WorkingSelection>) {
+        if let Some(selection) = selection {
+            self.selected = Some(selection);
+        }
+    }
+
+    fn move_plan(
+        group: WorkingGroup,
+        paths: Vec<String>,
+        follow: Option<WorkingSelection>,
+    ) -> Option<WorkingMutation> {
+        if paths.is_empty() {
+            return None;
+        }
+        let (job, failure, operation) = match group {
+            WorkingGroup::Conflicted => return None,
+            WorkingGroup::Staged => {
+                (copy::JOB_UNSTAGING, copy::UNSTAGE_FAILED, unstage_operation as PathOperation)
+            }
+            WorkingGroup::Unstaged => {
+                (copy::JOB_STAGING, copy::STAGE_FAILED, stage_operation as PathOperation)
+            }
+        };
+        Some(WorkingMutation {
+            job,
+            failure,
+            operations: paths.into_iter().map(operation).collect(),
+            follow,
+        })
+    }
+
+    fn destination(&self, group: WorkingGroup, path: &str) -> Option<WorkingSelection> {
+        let selected = self.selected.as_ref()?;
+        (selected.0 == group && selected.1 == path)
+            .then(|| group.counterpart().map(|counterpart| (counterpart, path.to_owned())))?
+    }
+
+    pub fn toggle(&self, index: usize) -> Option<WorkingMutation> {
+        let row = self.rows.get(index)?;
+        let follow = self.destination(row.group, &row.path);
+        Self::move_plan(row.group, vec![row.path.clone()], follow)
+    }
+
+    pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
+        let paths: Vec<String> =
+            self.rows.iter().filter(|row| row.group == group).map(|row| row.path.clone()).collect();
+        let follow = self.selected.as_ref().and_then(|(selected, path)| {
+            paths.contains(path).then(|| self.destination(*selected, path)).flatten()
+        });
+        Self::move_plan(group, paths, follow)
+    }
+
+    pub fn ignore(&self, index: usize) -> Option<WorkingMutation> {
+        let row = self.rows.get(index)?;
+        (row.group == WorkingGroup::Unstaged).then(|| WorkingMutation {
+            job: copy::JOB_IGNORING,
+            failure: copy::IGNORE_FAILED,
+            operations: vec![MutationOperation::IgnoreFile { file: row.path.clone() }],
+            follow: None,
+        })
     }
 
     pub fn status(&self) -> WorkingStatus {
@@ -210,7 +393,7 @@ impl WorkingTreeModel {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.source.is_empty()
     }
 
     pub fn select(&mut self, index: usize) -> Option<&WorkingRow> {

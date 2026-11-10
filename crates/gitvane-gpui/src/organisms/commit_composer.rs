@@ -18,11 +18,9 @@ pub fn commit_composer(
     on_amend: ClickHandler,
     on_commit: ClickHandler,
 ) -> Div {
-    let amend_label = if props.amend {
-        format!("[x] {}", copy::COMPOSER_AMEND)
-    } else {
-        format!("[ ] {}", copy::COMPOSER_AMEND)
-    };
+    let mark =
+        if props.amend { copy::COMPOSER_AMEND_CHECKED } else { copy::COMPOSER_AMEND_UNCHECKED };
+    let amend_label = copy::amend_label(mark);
     let commit_label =
         if props.committing { copy::COMPOSER_COMMITTING } else { copy::COMPOSER_COMMIT };
     panel()

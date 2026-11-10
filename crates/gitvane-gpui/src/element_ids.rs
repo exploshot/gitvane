@@ -306,6 +306,9 @@ pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";
 const WORKING_ACTION_PREFIX: &str = "working-action-";
+const WORKING_IGNORE_PREFIX: &str = "working-ignore-";
+const WORKING_BULK_PREFIX: &str = "working-bulk-";
+pub const WORKING_FILTER_ID: &str = "working-filter";
 const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
@@ -324,6 +327,14 @@ pub fn working_action_selector(index: usize) -> String {
 
 pub fn working_action_id(index: usize) -> SharedString {
     SharedString::from(working_action_selector(index))
+}
+
+pub fn working_ignore_id(index: usize) -> SharedString {
+    SharedString::from(format!("{WORKING_IGNORE_PREFIX}{index}"))
+}
+
+pub fn working_bulk_id(label: &str) -> SharedString {
+    SharedString::from(format!("{WORKING_BULK_PREFIX}{label}"))
 }
 
 pub fn hunk_stage_id(file: usize, hunk: usize) -> SharedString {

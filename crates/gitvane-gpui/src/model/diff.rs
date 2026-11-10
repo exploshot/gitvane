@@ -152,6 +152,12 @@ pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct DiscardTarget {
+    pub subject: String,
+    pub selection: HunkSelection,
+}
+
 fn file_title(file: &DiffFile) -> String {
     path_title(&file.old_path, &file.new_path)
 }
@@ -282,8 +288,10 @@ impl DiffModel {
         self.files.get(file)?.hunks.get(hunk)?.selection.clone()
     }
 
-    pub fn file_title(&self, file: usize) -> Option<String> {
-        self.files.get(file).map(file_title)
+    pub fn discard_target(&self, file: usize, hunk: usize) -> Option<DiscardTarget> {
+        let selection = self.hunk_selection(file, hunk)?;
+        let subject = file_title(self.files.get(file)?);
+        Some(DiscardTarget { subject, selection })
     }
 
     pub fn begin(&mut self, subject: &str) -> u64 {

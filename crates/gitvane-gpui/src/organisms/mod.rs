@@ -34,4 +34,6 @@ pub use shortcuts_modal::shortcuts_modal;
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::tab_strip;
-pub use working_tree::{WorkingRowAction, WorkingTree, working_tree};
+pub use working_tree::{
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, working_tree,
+};

@@ -8,6 +8,7 @@ use workspace_runtime::dashboard::{DashboardSnapshot, RowPhase, UnavailableReaso
 use workspace_runtime::dashboard_session::{
     DashboardSession, GRANT_RESTORE_TIMEOUT, GrantRestorer, UnsupportedRemoteReopener,
 };
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::operational_repository::restore_repository_grant_with_store;
 
 const SETTLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -16,6 +17,7 @@ const HUNG_RESTORE_TIMEOUT: Duration = Duration::from_millis(50);
 const RESTORE_REPOSITORIES: usize = 2;
 const FAILING_REPOSITORY: &str = "repository-0";
 const INJECTED_RESTORE_FAILURE: &str = "injected restore failure";
+const TRACKED_FILE: &str = "tracked.txt";
 const FUTURE_OPENED_AT_MILLIS: i64 = 4_102_444_800_000;
 
 async fn settled(session: &DashboardSession) -> DashboardSnapshot {
@@ -462,4 +464,51 @@ async fn hung_restoration_times_out_without_blocking_the_other_entries() {
         snapshot.rows.iter().filter(|row| row.state.phase() == RowPhase::Ready).count(),
         granted - 1
     );
+}
+
+fn index_holds(repository: &std::path::Path, file: &str) -> bool {
+    git2::Repository::open(repository)
+        .expect("repository")
+        .index()
+        .expect("index")
+        .get_path(std::path::Path::new(file), 0)
+        .is_some()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mutate_dispatches_stage_and_unstage_through_the_admitted_gate() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "content").expect("file");
+    let session = session_over(root.path());
+    let canonical = session.open_repository(repository).await.expect("open");
+
+    session
+        .mutate(canonical.clone(), MutationOperation::StageFile { path: TRACKED_FILE.to_owned() })
+        .await
+        .expect("stage");
+    assert!(index_holds(&canonical, TRACKED_FILE));
+
+    session
+        .mutate(canonical.clone(), MutationOperation::UnstageFile { path: TRACKED_FILE.to_owned() })
+        .await
+        .expect("unstage");
+    assert!(!index_holds(&canonical, TRACKED_FILE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mutate_refuses_a_repository_that_was_never_opened() {
+    let root = tempfile::tempdir().expect("root");
+    let repository = root.path().join("repository");
+    git2::Repository::init(&repository).expect("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "content").expect("file");
+    let session = session_over(root.path());
+
+    let refused = session
+        .mutate(repository.clone(), MutationOperation::StageFile { path: TRACKED_FILE.to_owned() })
+        .await;
+
+    assert!(refused.is_err());
+    assert!(!index_holds(&repository, TRACKED_FILE));
 }

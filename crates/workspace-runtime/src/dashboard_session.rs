@@ -16,7 +16,9 @@ use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::jobs::GitScheduler;
 use crate::lease_gate::LeaseMutationAdmission;
-use crate::mutations::{MutationOperation, MutationResult, execute_guarded_mutation};
+use crate::mutations::{
+    MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,
+};
 use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, open_repository_tracked,
     restore_repository_grant_with_store, roll_back_open,
@@ -58,7 +60,7 @@ pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
-    gate: Arc<LeaseMutationAdmission>,
+    gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
@@ -115,7 +117,8 @@ impl DashboardSession {
         let scheduler = Arc::new(GitScheduler::new(Default::default())?);
         let leases = LeaseService::new(MUTATION_LEASE_CAPACITY, Arc::new(SystemLeaseClock))
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
-        let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let gate: Arc<dyn MutationAdmission> =
+            Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),

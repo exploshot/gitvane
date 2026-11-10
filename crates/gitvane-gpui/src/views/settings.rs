@@ -102,6 +102,7 @@ pub struct SettingsView {
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
     repository: Option<PathBuf>,
+    signing_generation: u64,
     outcome: Vec<ManagedRow>,
 }
 
@@ -128,6 +129,7 @@ impl SettingsView {
             backend: None,
             managed: None,
             repository: None,
+            signing_generation: 0,
             outcome: Vec::new(),
         };
         view.refresh_shortcuts(cx);
@@ -142,6 +144,8 @@ impl SettingsView {
 
     fn load_signing(&mut self, cx: &mut Context<Self>) {
         let repository = self.repository.clone();
+        self.signing_generation += 1;
+        let generation = self.signing_generation;
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let loading =
@@ -151,6 +155,7 @@ impl SettingsView {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
+                _ if view.signing_generation != generation => {}
                 Ok(rows) => {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::SIGNING_LOAD_GROUP, cx)
@@ -613,7 +618,7 @@ impl SettingsView {
         let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
             Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
-            Some(SettingDisplay::Derivations(_)) => Ok(String::new()),
+            Some(SettingDisplay::Derivations(_) | SettingDisplay::UnsetText) => Ok(String::new()),
             Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
             None => Err(SettingsEditRejection::StoredValueMissing),
         };
@@ -677,6 +682,7 @@ impl SettingsView {
                 ),
             },
             SettingDisplay::Text(current) if current == text => {}
+            SettingDisplay::UnsetText if text.is_empty() => {}
             _ => self.apply_edit(
                 SettingEdit { key, change: SettingChange::Set(SettingValue::Text(text)) },
                 cx,

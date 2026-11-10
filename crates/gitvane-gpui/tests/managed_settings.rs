@@ -626,7 +626,7 @@ fn signing_edits_child(cx: &mut TestAppContext) {
     assert_eq!(summaries(&fixture, window_cx), vec![copy::SETTINGS_WRITE_FAILED.to_owned()]);
     assert_eq!(
         signing_display(&fixture, SigningKey::GpgProgram, window_cx),
-        Some(SettingDisplay::Text(String::new()))
+        Some(SettingDisplay::UnsetText)
     );
     let work = fixture.directory.path().join("repository");
     std::fs::create_dir_all(&work).expect("repository");

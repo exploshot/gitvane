@@ -66,7 +66,7 @@ fn format_name(format: SigningFormat) -> &'static str {
 fn text(value: &Option<String>) -> SettingDisplay {
     match value {
         Some(value) => SettingDisplay::Text(value.clone()),
-        None => SettingDisplay::Text(String::new()),
+        None => SettingDisplay::UnsetText,
     }
 }
 

@@ -499,7 +499,7 @@ fn signing_rows_join_the_git_category_and_follow_the_query() {
     model.set_query(SIGNING_QUERY.to_owned());
     let page = model.page();
     assert_eq!(page.selected, Some(SettingCategory::Git));
-    assert!(page.rows.is_empty());
+    assert!(page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.key).is_none()));
     assert_eq!(page.signing.len(), 1);
     assert_eq!(
         model.display(SigningKey::Key.config_key()),

@@ -135,6 +135,9 @@ fn control(
             number_control(key, *value, *bounds, editing, handlers)
         }
         SettingDisplay::Text(current) => editable_field(key, current, editing, handlers),
+        SettingDisplay::UnsetText => {
+            editable_field(key, "", editing, handlers).child(muted_text(copy::SETTINGS_NOT_SET))
+        }
         SettingDisplay::Bindings(_) => {
             shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
         }

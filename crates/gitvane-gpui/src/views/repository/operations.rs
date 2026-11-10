@@ -229,7 +229,7 @@ impl RepositoryView {
             OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
             OperationOutcome::Conflicted(session) => {
                 let scope = match (session, self.operations.conflicts.as_ref()) {
-                    (Some(session), _) => ConflictScope::Session(Box::new(session)),
+                    (Some(session), _) => ConflictScope::Session(session),
                     (None, Some(conflicts)) => conflicts.scope().clone(),
                     (None, None) => ConflictScope::Repository,
                 };

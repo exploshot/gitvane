@@ -391,7 +391,7 @@ pub fn session_from_outcome(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OperationOutcome {
     Completed,
-    Conflicted(Option<BranchIntegrationSession>),
+    Conflicted(Option<Box<BranchIntegrationSession>>),
     Paused,
 }
 
@@ -412,7 +412,7 @@ fn result_outcome(
         | MutationResult::ContinueBranchIntegrationRebase(outcome)
         | MutationResult::UndoBranchIntegration(outcome) => match outcome {
             BranchIntegrationOutcome::Conflicted { .. } => OperationOutcome::Conflicted(
-                request.and_then(|request| session_from_outcome(outcome, request)),
+                request.and_then(|request| session_from_outcome(outcome, request)).map(Box::new),
             ),
             _ => OperationOutcome::Completed,
         },

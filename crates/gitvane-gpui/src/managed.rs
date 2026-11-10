@@ -47,7 +47,10 @@ fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
     match result {
         TransportResult::Fetch(outcome) => Ok(fetch_outcome_rows(outcome)),
         TransportResult::Push(outcome) => Ok(push_outcome_rows(outcome)),
-        TransportResult::Pull(_) => {
+        TransportResult::Pull(_)
+        | TransportResult::UpdateSubmodule(_)
+        | TransportResult::PushRefspec(_)
+        | TransportResult::DeleteRemoteBranch(_) => {
             Err(Error::Validation { reason: copy::COMMAND_OUTCOME_INVALID.to_owned() })
         }
     }

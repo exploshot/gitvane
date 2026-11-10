@@ -5,7 +5,7 @@ use shared_types::remote_consent::RemoteDeploymentConsentList;
 use shared_types::{FetchOutcome, PushOutcome};
 
 use super::managed::{action, row};
-use super::{ManagedCommand, ManagedDetail, ManagedRow, RepositoryData};
+use super::{ManagedCommand, ManagedRow, RepositoryData};
 use crate::copy;
 
 const CONSENT_ROW_PREFIX: &str = "engine-consent-";

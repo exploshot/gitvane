@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
+use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, consented_release_transport, load_packaged_daemon_catalog,
 };
@@ -247,9 +248,10 @@ impl RemoteRuntime {
                         .into_iter()
                         .find(|grant| grant.consent_key() == key)
                         .ok_or(Error::RemoteGrantRevoked)?;
-                    let target = RemoteDeploymentTarget::new(grant.host, grant.user, grant.port)?
-                        .with_proxy_command(grant.proxy_command)?
-                        .with_proxy_jump(grant.proxy_jump)?;
+                    let target = RemoteDeploymentTarget::new(grant.host, grant.user, grant.port)
+                        .and_then(|target| target.with_proxy_command(grant.proxy_command))
+                        .and_then(|target| target.with_proxy_jump(grant.proxy_jump))
+                        .map_err(connection_failure)?;
                     service.revoke(&target).map(drop)
                 })
                 .await

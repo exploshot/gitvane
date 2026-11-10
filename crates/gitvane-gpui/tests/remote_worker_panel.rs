@@ -13,7 +13,9 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RemoteWorkersModel, SessionKey, WorkerRun};
 use gitvane_gpui::organisms::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 use gitvane_gpui::worker_reports::report_profiles_failure;
-use gpui::{AppContext, Context, Render, TestAppContext, VisualTestContext, Window, div};
+use gpui::{
+    AppContext, Context, ParentElement, Render, TestAppContext, VisualTestContext, Window, div,
+};
 use gpui::{Entity, IntoElement};
 use shared_types::remote_consent::ResourceBundleStatus;
 

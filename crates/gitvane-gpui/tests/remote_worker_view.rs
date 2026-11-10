@@ -107,7 +107,7 @@ fn launched(profile_id: WorkerProfileId, task_id: WorkerTaskId) -> RepositoryRes
 
 fn no_leases() -> RepositoryResult {
     RepositoryResult::LeaseControl(LeaseControlResult::Listed {
-        leases: RemoteLeaseList::try_from(Vec::new()).unwrap(),
+        leases: RemoteLeaseList::try_from(Vec::<shared_types::AgentWorktreeLease>::new()).unwrap(),
     })
 }
 

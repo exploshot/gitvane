@@ -5,6 +5,7 @@ mod detail;
 mod diff;
 mod footer;
 mod graph;
+mod inspection;
 mod message_rows;
 mod operations;
 mod pull_requests;
@@ -30,13 +31,20 @@ pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, Com
 pub use conflicts::{
     ConflictFile, ConflictScope, ConflictSide, ConflictsModel, PaneLine, PaneText,
 };
-pub use detail::{CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, Unavailable};
+pub use detail::{
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,
+    Unavailable,
+};
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
     FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use inspection::{
+    Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
+    InspectionRow, InspectionStatus,
+};
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,

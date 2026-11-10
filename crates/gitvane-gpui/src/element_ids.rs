@@ -300,6 +300,27 @@ pub fn detail_file_id(index: usize) -> SharedString {
     SharedString::from(detail_file_selector(index))
 }
 
+pub const DETAIL_HISTORY_ID: &str = "detail-history";
+pub const DETAIL_BLAME_ID: &str = "detail-blame";
+pub const DETAIL_BACK_ID: &str = "detail-back";
+pub const INSPECTION_LIST_ID: &str = "inspection-list";
+pub const INSPECTION_LIST_SELECTOR: &str = "inspection-list";
+const INSPECTION_ROW_PREFIX: &str = "inspection-row-";
+const INSPECTION_SHA_PREFIX: &str = "inspection-sha-";
+const INSPECTION_BEFORE_PREFIX: &str = "inspection-before-";
+
+pub fn inspection_row_selector(index: usize) -> String {
+    format!("{INSPECTION_ROW_PREFIX}{index}")
+}
+
+pub fn inspection_sha_id(index: usize) -> SharedString {
+    SharedString::from(format!("{INSPECTION_SHA_PREFIX}{index}"))
+}
+
+pub fn inspection_before_id(index: usize) -> SharedString {
+    SharedString::from(format!("{INSPECTION_BEFORE_PREFIX}{index}"))
+}
+
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";

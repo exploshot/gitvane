@@ -13,6 +13,7 @@ use crate::molecules::{CommitRowHandlers, commit_row, empty_state};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
+pub type CommitSelect = Rc<dyn Fn(&str, &[String], &mut App)>;
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
@@ -41,7 +42,7 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
         .into_any_element()
 }
 
-fn list(props: &CommitGraph, on_select: &CommitAction, on_menu: &CommitAction) -> Stateful<Div> {
+fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -> Stateful<Div> {
     let total = props.model.len();
     let window = scrolled_rows(props.scroll, total);
     let rows = props
@@ -53,13 +54,14 @@ fn list(props: &CommitGraph, on_select: &CommitAction, on_menu: &CommitAction) -
             let select = Rc::clone(on_select);
             let overflow = Rc::clone(on_menu);
             let (select_sha, overflow_sha) = (view.sha.clone(), view.sha.clone());
+            let select_parents = view.parents.clone();
             commit_row(
                 &view,
                 rail,
                 props.selected == Some(view.sha.as_str()),
                 menu,
                 CommitRowHandlers {
-                    select: Box::new(move |_, _, cx| select(&select_sha, cx)),
+                    select: Box::new(move |_, _, cx| select(&select_sha, &select_parents, cx)),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
                 },
             )
@@ -73,7 +75,7 @@ fn list(props: &CommitGraph, on_select: &CommitAction, on_menu: &CommitAction) -
 pub fn commit_graph(
     search: Div,
     props: &CommitGraph,
-    on_select: &CommitAction,
+    on_select: &CommitSelect,
     on_menu: &CommitAction,
 ) -> Div {
     let body = if props.model.is_empty() {

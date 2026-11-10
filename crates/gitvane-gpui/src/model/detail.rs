@@ -1,10 +1,12 @@
+use std::collections::HashMap;
 use std::ops::Range;
 
 use gpui::SharedString;
 use shared_errors::Result;
-use shared_types::{CommitNode, DiffFileSummary, RepositoryUnavailableReason};
+use shared_types::{CommitNode, DiffFileStats, DiffFileSummary, RepositoryUnavailableReason};
 
 use super::diff::{path_title, status_label};
+use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
 use crate::theme;
@@ -52,10 +54,38 @@ impl CommitHeader {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineCounts {
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatCells {
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+impl LineCounts {
+    pub fn cells(self) -> StatCells {
+        let total = u64::from(self.additions) + u64::from(self.deletions);
+        if total == 0 {
+            return StatCells { additions: 0, deletions: 0 };
+        }
+        let cells = theme::STAT_BAR_CELLS as u64;
+        let proportional = (u64::from(self.additions) * cells + total / 2) / total;
+        let additions = proportional
+            .max(u64::from(self.additions > 0))
+            .min(cells - u64::from(self.deletions > 0)) as usize;
+        StatCells { additions, deletions: theme::STAT_BAR_CELLS - additions }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub title: SharedString,
     pub status: &'static str,
+    pub counts: Option<LineCounts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,22 +134,28 @@ pub struct DetailModel {
     status: DetailStatus,
     header: Option<CommitHeader>,
     files: Vec<FileEntry>,
+    paths: Vec<Option<String>>,
     selected: Option<usize>,
+    inspection: InspectionModel,
 }
 
 fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
         status: status_label(file.status),
+        counts: None,
     }
+}
+
+fn file_path(file: &DiffFileSummary) -> Option<String> {
+    file.new_path.clone().or_else(|| file.old_path.clone())
 }
 
 impl DetailModel {
     pub fn begin(&mut self, header: CommitHeader) -> u64 {
         self.status = DetailStatus::Loading;
         self.header = Some(header);
-        self.files.clear();
-        self.selected = None;
+        self.clear_files();
         self.gate.begin()
     }
 
@@ -135,8 +171,14 @@ impl DetailModel {
         self.gate.begin();
         self.status = status;
         self.header = None;
+        self.clear_files();
+    }
+
+    fn clear_files(&mut self) {
         self.files.clear();
+        self.paths.clear();
         self.selected = None;
+        self.inspection.close();
     }
 
     pub fn apply(
@@ -150,6 +192,7 @@ impl DetailModel {
         match outcome {
             Ok(files) => {
                 self.files = files.iter().map(entry).collect();
+                self.paths = files.iter().map(file_path).collect();
                 self.status = DetailStatus::Ready;
                 DetailEffect::Applied
             }
@@ -164,6 +207,51 @@ impl DetailModel {
                 }
             },
         }
+    }
+
+    pub fn apply_stats(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<DiffFileStats>>,
+    ) -> DetailEffect {
+        if !self.gate.admits(generation) || self.status != DetailStatus::Ready {
+            return DetailEffect::Stale;
+        }
+        match outcome {
+            Ok(stats) => {
+                let counts: HashMap<&str, LineCounts> = stats
+                    .iter()
+                    .filter_map(|stat| match stat {
+                        DiffFileStats::Ready { path, additions, deletions, .. } => Some((
+                            path.as_str(),
+                            LineCounts { additions: *additions, deletions: *deletions },
+                        )),
+                        _ => None,
+                    })
+                    .collect();
+                for (file, path) in self.files.iter_mut().zip(&self.paths) {
+                    file.counts = path.as_deref().and_then(|path| counts.get(path).copied());
+                }
+                DetailEffect::Applied
+            }
+            Err(error) => DetailEffect::Failed(error.to_string()),
+        }
+    }
+
+    pub fn is_ready_for(&self, generation: u64) -> bool {
+        self.gate.admits(generation) && self.status == DetailStatus::Ready
+    }
+
+    pub fn selected_path(&self) -> Option<&str> {
+        self.paths.get(self.selected?)?.as_deref()
+    }
+
+    pub fn inspection(&self) -> &InspectionModel {
+        &self.inspection
+    }
+
+    pub fn inspection_mut(&mut self) -> &mut InspectionModel {
+        &mut self.inspection
     }
 
     pub fn status(&self) -> DetailStatus {

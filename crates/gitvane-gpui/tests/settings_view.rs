@@ -1,3 +1,5 @@
+mod support;
+
 use std::ffi::OsString;
 use std::mem::discriminant;
 use std::os::unix::ffi::OsStringExt;
@@ -7,7 +9,7 @@ use std::rc::Rc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SETTINGS_CLOSE_ID, SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
+    KEY_ESCAPE, SETTINGS_CLOSE_ID, SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
@@ -194,11 +196,6 @@ impl Render for RowHost {
     }
 }
 
-fn redraw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-}
-
 fn one_row_per_display_kind(document: &SettingsDocument) -> Vec<SettingRow> {
     let mut chosen: Vec<SettingRow> = Vec::new();
     for scope in [SettingScope::Global, SettingScope::Repository] {
@@ -220,7 +217,7 @@ fn every_display_kind_renders_its_row(cx: &mut TestAppContext) {
         rows.iter().map(|row| setting_row_selector(row.descriptor.key)).collect();
     let (_, window_cx) =
         cx.add_window_view(move |_, _| RowHost { rows, scope: SettingScope::Global });
-    redraw(window_cx);
+    support::redraw(window_cx);
     for selector in selectors {
         let leaked: &'static str = Box::leak(selector.clone().into_boxed_str());
         assert!(window_cx.debug_bounds(leaked).is_some(), "no row for {selector}");
@@ -318,7 +315,7 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
             )
         }
     });
-    redraw(window_cx);
+    support::redraw(window_cx);
     let reported = summaries(&messages, window_cx);
     assert_eq!(count(&reported, copy::SETTINGS_LOAD_FAILED), 1);
     assert_eq!(
@@ -353,7 +350,7 @@ fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut 
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
     view.update(window_cx, |view, cx| view.target_unresolved("not a repository".to_owned(), cx));
-    redraw(window_cx);
+    support::redraw(window_cx);
     let reported = summaries(&messages, window_cx);
     assert_eq!(count(&reported, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 1);
     assert_eq!(
@@ -470,15 +467,15 @@ fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContex
             )
         }
     });
-    redraw(window_cx);
+    support::redraw(window_cx);
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 0);
     view.update(window_cx, |view, cx| view.reset_all_shortcuts(cx));
-    redraw(window_cx);
+    support::redraw(window_cx);
     assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 1);
 }
+
 const OPENED_CATEGORY: SettingCategory = SettingCategory::Keyboard;
 const OPENED_MANAGED: ManagedPage = ManagedPage::About;
-const ESCAPE_KEYSTROKE: &str = "escape";
 
 #[gpui::test]
 fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppContext) {
@@ -506,7 +503,7 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     let opened = view.read_with(window_cx, |view, _| view.model().page().selected);
     assert_eq!(opened, Some(OPENED_CATEGORY));
     assert!(view.read_with(window_cx, |view, _| view.managed_page().is_none()));
-    redraw(window_cx);
+    support::redraw(window_cx);
     assert_eq!(closed.get(), 0);
     support::click(window_cx, SETTINGS_CLOSE_ID.to_owned());
     window_cx.run_until_parked();
@@ -564,8 +561,8 @@ fn escape_closes_settings_when_no_edit_or_recording_is_active(cx: &mut TestAppCo
         cx.subscribe(&view, move |_, _: &SettingsClosed, _| counter.set(counter.get() + 1)).detach()
     });
     window_cx.update(|window, cx| view.read(cx).focus(window, cx));
-    redraw(window_cx);
-    window_cx.simulate_keystrokes(ESCAPE_KEYSTROKE);
+    support::redraw(window_cx);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
     assert_eq!(closed.get(), 1);
 }
 
@@ -605,6 +602,7 @@ fn scope_switch_keeps_the_selected_category_when_the_scope_has_it() {
     model.set_scope(SettingScope::Global);
     assert_eq!(model.page().selected, Some(chosen));
 }
+
 #[test]
 fn search_matches_category_names() {
     let mut model = model(None);
@@ -622,6 +620,7 @@ fn search_matches_category_names() {
         page.categories.iter().find(|entry| entry.category == category).expect("category listed");
     assert_eq!(entry.count, in_category);
 }
+
 #[test]
 fn search_filters_managed_pages_and_no_match_needs_both_empty() {
     let mut model = model(None);

@@ -165,7 +165,8 @@ impl AppShell {
 
     pub fn open_settings(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
         let Some(settings) = &self.settings else {
-            return;
+            let error = Error::Validation { reason: copy::SETTINGS_NOT_ATTACHED.to_owned() };
+            return self.report(copy::SETTINGS_UNAVAILABLE, error, cx);
         };
         settings.update(cx, |settings, cx| settings.open_at(destination, cx));
         self.select_page(ShellPage::Settings, cx);

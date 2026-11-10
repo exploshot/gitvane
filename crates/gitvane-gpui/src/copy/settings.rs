@@ -40,6 +40,7 @@ pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
 pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
+pub const SETTINGS_NOT_ATTACHED: &str = "The settings view is not attached to the shell";
 pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
 pub const SETTINGS_INVALID: &str = "A settings file is invalid";
 pub const SETTINGS_WRITE_FAILED: &str = "The setting could not be saved";

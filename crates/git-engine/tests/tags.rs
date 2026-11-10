@@ -34,8 +34,8 @@ const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
 const EXCESS_TAG_COUNT: usize = 100_001;
-const LONG_TAG_NAME_BYTES: usize = 1024;
-const LONG_TAG_COUNT: usize = 4_200;
+const LONG_TAG_NAME_BYTES: usize = 255;
+const LONG_TAG_COUNT: usize = 16_500;
 const PACKED_REFS: &str = "packed-refs";
 const PACKED_REFS_HEADER: &str = "# pack-refs with: peeled fully-peeled sorted\n";
 

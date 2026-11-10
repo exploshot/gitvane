@@ -30,18 +30,18 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
+    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
-    FileLocation, GraphModel, HunkAction as HunkKind, LoadGate, PageEffect, RepositoryData,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, sidebar_sections,
-    unavailable_line, unavailable_reason,
+    FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
+    InspectionMode, LoadGate, PageEffect, RepositoryData, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, sidebar_sections, unavailable_line, unavailable_reason,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
-    CommitAction, CommitComposer, CommitDetail, CommitGraph, DiffViewer, FileAction, HunkAction,
-    LayoutAction, SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
-    repository_sidebar, working_tree,
+    CommitAction, CommitComposer, CommitDetail, CommitGraph, DetailActions, DetailIntent,
+    DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer, commit_detail,
+    commit_graph, diff_viewer, discard_confirmation, repository_sidebar, working_tree,
 };
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::theme;
@@ -81,6 +81,7 @@ pub struct RepositoryView {
     diff_scroll: ScrollHandle,
     detail: DetailModel,
     detail_scroll: ScrollHandle,
+    inspection_scroll: ScrollHandle,
     working: WorkingTreeModel,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
@@ -146,6 +147,7 @@ impl RepositoryView {
             diff_scroll: ScrollHandle::new(),
             detail: DetailModel::default(),
             detail_scroll: ScrollHandle::new(),
+            inspection_scroll: ScrollHandle::new(),
             working: WorkingTreeModel::default(),
             working_scroll: ScrollHandle::new(),
             working_side: None,
@@ -302,16 +304,108 @@ impl RepositoryView {
         let parents = node.parents.clone();
         let generation = self.detail.begin(CommitHeader::new(node, date));
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents);
+        let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
+        let sha = sha.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_DETAIL, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| view.apply_detail(generation, outcome, cx));
             }
+            let mut stats = None;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, _| {
+                    stats = view
+                        .detail
+                        .is_ready_for(generation)
+                        .then(|| view.runtime.commit_stats(view.path.clone(), sha, parents));
+                });
+            }
+            if let Some(loading) = stats {
+                let outcome = track(&jobs, &messages, copy::JOB_LOADING_STATS, loading, cx).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.apply_stats(generation, outcome, cx));
+                }
+            }
         })
         .detach();
+    }
+
+    fn apply_stats(
+        &mut self,
+        generation: u64,
+        outcome: Result<Vec<shared_types::DiffFileStats>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let DetailEffect::Failed(detail) = self.detail.apply_stats(generation, outcome) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DETAIL_STATS_FAILED, Some(detail), cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn open_inspection(&mut self, mode: InspectionMode, cx: &mut Context<Self>) {
+        let (Some(path), Some(revision)) =
+            (self.detail.selected_path().map(str::to_owned), self.graph_selected.clone())
+        else {
+            return;
+        };
+        self.begin_inspection(mode, path, revision, cx);
+    }
+
+    fn begin_inspection(
+        &mut self,
+        mode: InspectionMode,
+        path: String,
+        revision: String,
+        cx: &mut Context<Self>,
+    ) {
+        let request = self.detail.inspection_mut().begin(mode, path, revision);
+        self.inspection_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
+        let generation = request.generation;
+        let loading = self.runtime.file_inspection(self.path.clone(), request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, mode.job_label(), loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_inspection(generation, outcome, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_inspection(
+        &mut self,
+        generation: u64,
+        outcome: Result<FileInspection>,
+        cx: &mut Context<Self>,
+    ) {
+        if let InspectionEffect::Failed(detail) =
+            self.detail.inspection_mut().apply(generation, outcome)
+        {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::INSPECTION_FAILED, Some(detail), cx)
+            });
+        }
+        cx.notify();
+    }
+
+    fn detail_intent(&mut self, intent: DetailIntent, cx: &mut Context<Self>) {
+        match intent {
+            DetailIntent::Inspect(mode) => self.open_inspection(mode, cx),
+            DetailIntent::Close => {
+                self.detail.inspection_mut().close();
+                cx.notify();
+            }
+            DetailIntent::Navigate(sha) => self.select_commit(&sha, cx),
+            DetailIntent::Before(Before { revision, path }) => {
+                self.begin_inspection(InspectionMode::Blame, path, revision, cx)
+            }
+        }
     }
 
     fn apply_detail(
@@ -989,9 +1083,19 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.select_file(index, cx));
             })
         };
+        let on_intent: IntentAction = {
+            let entity = entity.clone();
+            Rc::new(move |intent: DetailIntent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.detail_intent(intent, cx));
+            })
+        };
         let detail = commit_detail(
-            &CommitDetail { model: &self.detail, scroll: &self.detail_scroll },
-            &on_file,
+            &CommitDetail {
+                model: &self.detail,
+                scroll: &self.detail_scroll,
+                inspection_scroll: &self.inspection_scroll,
+            },
+            &DetailActions { on_file, on_intent },
         );
         let status = self.status_column(window, cx);
         let sections = sidebar_sections(data, &self.filter);

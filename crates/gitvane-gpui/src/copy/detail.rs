@@ -23,3 +23,27 @@ pub fn detail_signature(author: &str, date: &str) -> String {
 pub fn detail_files(count: usize) -> String {
     format!("Changed files ({count})")
 }
+pub const DETAIL_HISTORY: &str = "History";
+pub const DETAIL_BLAME: &str = "Blame";
+pub const DETAIL_BACK: &str = "Back to files";
+pub const DETAIL_STATS_FAILED: &str = "Could not load the line counts";
+pub const INSPECTION_LOADING: &str = "Loading…";
+pub const INSPECTION_FAILED: &str = "Could not load the file inspection";
+pub const INSPECTION_NO_HISTORY: &str = "This file has no history";
+pub const INSPECTION_NO_LINES: &str = "This file has no lines";
+pub const INSPECTION_BEFORE: &str = "Before";
+pub const JOB_LOADING_HISTORY: &str = "Loading file history";
+pub const JOB_LOADING_BLAME: &str = "Loading file blame";
+pub const JOB_LOADING_STATS: &str = "Loading line counts";
+
+pub fn inspection_title(mode: &str, path: &str) -> String {
+    format!("{mode}{}{path}", super::SEPARATOR)
+}
+
+pub fn stat_additions(count: u32) -> String {
+    format!("+{count}")
+}
+
+pub fn stat_deletions(count: u32) -> String {
+    format!("−{count}")
+}

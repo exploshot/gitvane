@@ -57,6 +57,10 @@ name = "commit_detail"
 path = "tests/commit_detail.rs"
 
 [[test]]
+name = "file_inspection"
+path = "tests/file_inspection.rs"
+
+[[test]]
 name = "diff_viewer"
 path = "tests/diff_viewer.rs"
 

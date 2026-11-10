@@ -93,12 +93,16 @@ fn ref_row_view(branch: &BranchRef) -> RefRowView {
     }
 }
 
-fn commit_date(signature: &Signature) -> Result<String> {
+pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
     let invalid = || Error::Validation { reason: INVALID_COMMIT_DATE.to_owned() };
-    let seconds = signature.offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
+    let seconds = offset_minutes.checked_mul(SECONDS_PER_MINUTE).ok_or_else(invalid)?;
     let offset = FixedOffset::east_opt(seconds).ok_or_else(invalid)?;
-    let time = DateTime::from_timestamp(signature.timestamp, 0).ok_or_else(invalid)?;
+    let time = DateTime::from_timestamp(timestamp, 0).ok_or_else(invalid)?;
     Ok(time.with_timezone(&offset).format(copy::COMMIT_DATE_FORMAT).to_string())
+}
+
+fn commit_date(signature: &Signature) -> Result<String> {
+    timestamp_label(signature.timestamp, signature.offset_minutes)
 }
 
 fn matches_query(node: &CommitNode, query: &str) -> bool {

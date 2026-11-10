@@ -157,6 +157,12 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
     let selected = model.selected().is_some();
     header
         .child(muted_text(SharedString::from(copy::detail_files(model.len()))))
+        .children(model.truncation().map(|truncation| {
+            muted_text(SharedString::from(copy::stats_truncated(
+                truncation.shown,
+                truncation.total,
+            )))
+        }))
         .child(text_action(
             DETAIL_HISTORY_ID,
             copy::DETAIL_HISTORY,

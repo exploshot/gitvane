@@ -392,8 +392,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             parent_sha: Some("b".repeat(40)),
             summary: "rename".into(),
             timestamp: 1,
+            offset_minutes: 60,
         },
-        ["parentSha", "path", "previousPath", "sha", "summary", "timestamp"]
+        ["offsetMinutes", "parentSha", "path", "previousPath", "sha", "summary", "timestamp"]
     );
     let blame_line = FileBlameLine {
         number: 1,
@@ -402,6 +403,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         original_path: "old.txt".into(),
         original_line: 2,
         timestamp: 1,
+        offset_minutes: 60,
         summary: "rename".into(),
         parent_sha: Some("b".repeat(40)),
         parent_path: Some("old.txt".into()),
@@ -412,6 +414,7 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         [
             "content",
             "number",
+            "offsetMinutes",
             "originalLine",
             "originalPath",
             "parentPath",
@@ -457,6 +460,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         CommitOutcome,
         CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
         ["commitOid"]
+    );
+    check!(
+        CherryPickOutcome,
+        CherryPickOutcome {
+            commit: CommitOutcome { commit_oid: "oid".into(), stdout: None, stderr: None },
+            conflict: Some("a.txt".into())
+        },
+        ["commit", "conflict"]
     );
     let cleanup_recovery = MergeCleanupRecoveryOutcome {
         path: "/tmp/attention".into(),

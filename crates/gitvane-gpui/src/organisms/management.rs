@@ -6,9 +6,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_LIST_ID, MANAGEMENT_NOTICE_SELECTOR,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, management_action_id, management_row_id,
-    management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_LIST_ID,
+    MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    management_action_id, management_row_id, management_tab_id,
 };
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementRow,
@@ -122,6 +122,7 @@ pub fn management_panel(
         }))
         .children(confirmation.map(|text| {
             discard_confirmation(
+                DISCARD_CONFIRMATION,
                 text.title,
                 &text.subject,
                 text.warning,

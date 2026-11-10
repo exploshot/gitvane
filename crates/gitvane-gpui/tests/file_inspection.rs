@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    CommitHeader, DetailEffect, DetailModel, FileInspection, InspectionEffect, InspectionMode,
-    InspectionStatus, LineCounts, Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileInspection, FileStats,
+    InspectionEffect, InspectionMode, InspectionStatus, LineCounts, StatsTruncation, Unavailable,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
@@ -16,6 +17,7 @@ const REVISION: &str = "abc123";
 const HISTORY_ENTRIES: usize = 3;
 const BLAME_LINES: usize = 4;
 const TIMESTAMP: i64 = 1_700_000_000;
+const OFFSET_MINUTES: i32 = 330;
 
 fn history(count: usize) -> Vec<FileHistoryEntry> {
     (0..count)
@@ -26,6 +28,7 @@ fn history(count: usize) -> Vec<FileHistoryEntry> {
             parent_sha: None,
             summary: format!("change {index}"),
             timestamp: TIMESTAMP,
+            offset_minutes: if index == 0 { 0 } else { OFFSET_MINUTES },
         })
         .collect()
 }
@@ -42,6 +45,7 @@ fn blame(count: usize) -> FileBlame {
                 original_path: PATH.to_owned(),
                 original_line: index + 1,
                 timestamp: TIMESTAMP,
+                offset_minutes: OFFSET_MINUTES,
                 summary: format!("change {index}"),
                 parent_sha: (index % 2 == 0).then(|| format!("{:x}{:039}", index + 9, 0)),
                 parent_path: (index % 2 == 0).then(|| PATH.to_owned()),
@@ -50,23 +54,26 @@ fn blame(count: usize) -> FileBlame {
     }
 }
 
-fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
+fn node() -> CommitNode {
     let signature = Signature {
         name: "Ada".to_owned(),
         email: "ada@example.com".to_owned(),
         timestamp: TIMESTAMP,
         offset_minutes: 0,
     };
-    let node = CommitNode {
+    CommitNode {
         sha: REVISION.to_owned(),
         parents: Vec::new(),
         author: signature.clone(),
         committer: signature,
         summary: "commit".to_owned(),
         body: None,
-    };
+    }
+}
+
+fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
     let mut detail = DetailModel::default();
-    let generation = detail.begin(CommitHeader::new(&node, "date"));
+    let generation = detail.begin(CommitHeader::new(&node(), "date"));
     let files = paths
         .iter()
         .map(|path| DiffFileSummary {
@@ -195,7 +202,9 @@ fn stat_cells_follow_the_addition_share_and_always_fill_the_bar() {
         (1, 1000, 1, theme::STAT_BAR_CELLS - 1),
         (1000, 1, theme::STAT_BAR_CELLS - 1, 1),
     ];
-    assert_eq!(cases.len(), 6);
+    let shapes: HashSet<(bool, bool)> =
+        cases.iter().map(|(additions, deletions, ..)| (*additions > 0, *deletions > 0)).collect();
+    assert_eq!(shapes.len(), 4);
     for (additions, deletions, expected_additions, expected_deletions) in cases {
         let cells = LineCounts { additions, deletions }.cells();
         assert_eq!(
@@ -207,7 +216,7 @@ fn stat_cells_follow_the_addition_share_and_always_fill_the_bar() {
 }
 
 #[test]
-fn diff_stats_join_files_by_path_and_ignore_unavailable_entries() {
+fn diff_stats_join_files_by_path_and_type_unavailable_and_truncated_entries() {
     let paths = ["a.rs", "b.rs", "c.rs"];
     let (mut detail, generation) = ready_detail(&paths);
     assert_eq!(detail.len(), paths.len());
@@ -217,15 +226,81 @@ fn diff_stats_join_files_by_path_and_ignore_unavailable_entries() {
         DiffFileStats::Truncated { shown: 2, total: 3 },
     ];
     assert_eq!(detail.apply_stats(generation, Ok(stats)), DetailEffect::Applied);
-    let counts: Vec<Option<LineCounts>> =
-        detail.visible(0..paths.len()).iter().map(|file| file.counts).collect();
-    assert_eq!(counts.len(), paths.len());
-    assert_eq!(counts, [Some(LineCounts { additions: 7, deletions: 3 }), None, None]);
+    let rows: Vec<FileStats> =
+        detail.visible(0..paths.len()).iter().map(|file| file.stats).collect();
+    assert_eq!(rows.len(), detail.len());
+    assert_eq!(
+        rows,
+        [
+            FileStats::Ready(LineCounts { additions: 7, deletions: 3 }),
+            FileStats::Unavailable,
+            FileStats::Pending
+        ]
+    );
+    assert_eq!(detail.truncation(), Some(StatsTruncation { shown: 2, total: 3 }));
     assert_eq!(detail.apply_stats(generation + 1, Ok(Vec::new())), DetailEffect::Stale);
     assert!(matches!(
         detail.apply_stats(generation, Err(Error::Validation { reason: "broken".to_owned() })),
         DetailEffect::Failed(_)
     ));
+}
+
+#[test]
+fn stats_of_a_superseded_commit_are_stale_after_a_second_begin() {
+    let (mut detail, first) = ready_detail(&["a.rs"]);
+    let second = detail.begin(CommitHeader::new(&node(), "date"));
+    assert_ne!(first, second);
+    let outcome = Ok(vec![ready_stat("a.rs", 1, 1)]);
+    assert_eq!(detail.apply_stats(first, outcome), DetailEffect::Stale);
+    assert_eq!(detail.apply_stats(second, Ok(Vec::new())), DetailEffect::Stale);
+    assert_eq!(detail.len(), 0);
+    assert!(detail.truncation().is_none());
+}
+
+#[test]
+fn a_new_commit_closes_an_open_inspection() {
+    let (mut detail, _) = ready_detail(&[PATH]);
+    detail.inspection_mut().begin(InspectionMode::History, PATH.to_owned(), REVISION.to_owned());
+    assert_eq!(detail.inspection().status(), InspectionStatus::Loading);
+    detail.begin(CommitHeader::new(&node(), "date"));
+    assert_eq!(detail.inspection().status(), InspectionStatus::Closed);
+    assert!(detail.inspection().mode().is_none());
+}
+
+#[test]
+fn history_dates_follow_each_commit_offset() {
+    let mut detail = ready_detail(&[PATH]).0;
+    let request = detail.inspection_mut().begin(
+        InspectionMode::History,
+        PATH.to_owned(),
+        REVISION.to_owned(),
+    );
+    let outcome = Ok(FileInspection::History(history(2)));
+    detail.inspection_mut().apply(request.generation, outcome);
+    let rows = detail.inspection().visible(0..2);
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].date, rows[1].date);
+}
+
+#[test]
+fn navigating_outside_the_loaded_window_keeps_the_inspection_open() {
+    let mut detail = ready_detail(&[PATH]).0;
+    let request = detail.inspection_mut().begin(
+        InspectionMode::History,
+        PATH.to_owned(),
+        REVISION.to_owned(),
+    );
+    detail.inspection_mut().mark_outside_window();
+    assert_eq!(
+        detail.inspection().status(),
+        InspectionStatus::Unavailable(Unavailable::OutsideWindow)
+    );
+    assert_eq!(detail.inspection().mode(), Some(InspectionMode::History));
+    assert_eq!(detail.status(), DetailStatus::Ready);
+    let outcome = Ok(FileInspection::History(history(HISTORY_ENTRIES)));
+    assert_eq!(detail.inspection_mut().apply(request.generation, outcome), InspectionEffect::Stale);
+    assert!(!Unavailable::OutsideWindow.line().is_empty());
+    assert!(!Unavailable::OutsideWindow.detail().is_empty());
 }
 
 #[test]

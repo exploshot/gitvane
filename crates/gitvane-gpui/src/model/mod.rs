@@ -37,8 +37,8 @@ pub use conflicts::{
     ResultEditor,
 };
 pub use detail::{
-    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,
-    Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
+    StatCells, StatsTruncation, Unavailable,
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,

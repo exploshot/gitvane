@@ -381,6 +381,27 @@ pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";
+pub const UNDO_CONFIRM_SELECTOR: &str = "undo-confirmation";
+pub const UNDO_CONFIRM_ID: &str = "undo-confirm";
+pub const UNDO_CANCEL_ID: &str = "undo-cancel";
+
+#[derive(Clone, Copy)]
+pub struct ConfirmationIds {
+    pub confirm_id: &'static str,
+    pub cancel_id: &'static str,
+    pub selector: &'static str,
+}
+
+pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: DISCARD_CONFIRM_ID,
+    cancel_id: DISCARD_CANCEL_ID,
+    selector: DISCARD_CONFIRM_SELECTOR,
+};
+pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: UNDO_CONFIRM_ID,
+    cancel_id: UNDO_CANCEL_ID,
+    selector: UNDO_CONFIRM_SELECTOR,
+};
 
 pub const COMMAND_PANEL_SELECTOR: &str = "command-panel";
 pub const COMMAND_REMOTE_ID: &str = "command-remote";

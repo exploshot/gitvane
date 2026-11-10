@@ -1,3 +1,4 @@
+use super::discard_confirmation;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use std::rc::Rc;
@@ -15,18 +16,18 @@ use crate::element_ids::{
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
     OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
     REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
-    SESSIONS_PANEL_SELECTOR, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_continue_id, session_resume_id,
+    SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR,
+    conflict_file_id, conflict_hunk_id, conflict_pane_id, integration_choice_id,
+    operation_button_id, recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     ConflictSide, ConflictsModel, HunkState, IntegrationDialog, OperationAction, RebaseDraft,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, integration_commits_line, integration_label,
-    integration_slug,
+    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
+    integration_label, integration_slug,
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, muted_row, panel_header,
-    rebase_step_row,
+    rebase_step_row, recovery_row,
 };
 use crate::theme;
 
@@ -125,15 +126,16 @@ pub fn integration_dialog(
         )
 }
 
+fn recovery_panel(selector: &'static str, title: &'static str, rows: Vec<Div>) -> Div {
+    panel_frame(selector).child(section_title(title)).children(rows)
+}
 pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<OperationAction>) -> Div {
-    panel_frame(SESSIONS_PANEL_SELECTOR).child(section_title(copy::SESSIONS_TITLE)).children(
-        rows.iter().map(|row| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(muted_text(SharedString::from(row.label.clone())))
-                .child(if row.resumable {
+    recovery_panel(
+        SESSIONS_PANEL_SELECTOR,
+        copy::SESSIONS_TITLE,
+        rows.iter()
+            .map(|row| {
+                let control = if row.resumable {
                     text_action(
                         session_resume_id(row.index),
                         copy::SESSION_RESUME,
@@ -143,8 +145,10 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
                     .into_any_element()
                 } else {
                     muted_text(copy::SESSION_UNAVAILABLE).into_any_element()
-                })
-        }),
+                };
+                recovery_row(SharedString::from(row.label.clone()), vec![control])
+            })
+            .collect(),
     )
 }
 
@@ -192,29 +196,46 @@ fn hunk_rows(
 }
 
 pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationAction>) -> Div {
-    panel_frame(RECOVERIES_PANEL_SELECTOR).child(section_title(copy::RECOVERIES_TITLE)).children(
-        rows.iter().map(|row| {
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(muted_text(SharedString::from(row.label.clone())))
-                .child(text_action(
-                    recovery_continue_id(row.index),
-                    copy::OPS_CONTINUE,
-                    row.can_continue,
-                    action_click(on_action, OperationAction::RecoverContinue(row.index)),
-                ))
-                .child(text_action(
-                    recovery_abort_id(row.index),
-                    copy::OPS_ABORT,
-                    row.can_abort,
-                    action_click(on_action, OperationAction::RecoverAbort(row.index)),
-                ))
-        }),
+    recovery_panel(
+        RECOVERIES_PANEL_SELECTOR,
+        copy::RECOVERIES_TITLE,
+        rows.iter()
+            .map(|row| {
+                recovery_row(
+                    SharedString::from(row.label.clone()),
+                    vec![
+                        text_action(
+                            recovery_continue_id(row.index),
+                            copy::OPS_CONTINUE,
+                            row.can_continue,
+                            action_click(on_action, OperationAction::RecoverContinue(row.index)),
+                        )
+                        .into_any_element(),
+                        text_action(
+                            recovery_abort_id(row.index),
+                            copy::OPS_ABORT,
+                            row.can_abort,
+                            action_click(on_action, OperationAction::RecoverAbort(row.index)),
+                        )
+                        .into_any_element(),
+                    ],
+                )
+            })
+            .collect(),
     )
 }
-pub fn integration_undo(on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAction>) -> Div {
+    if offer.confirming() {
+        return panel_frame(UNDO_PANEL_SELECTOR).child(discard_confirmation(
+            UNDO_CONFIRMATION,
+            copy::UNDO_PREVIEW_TITLE,
+            &offer.summary(),
+            copy::UNDO_PREVIEW_WARNING,
+            copy::OPS_UNDO,
+            Box::new(action_click(on_action, OperationAction::ConfirmUndo)),
+            Box::new(action_click(on_action, OperationAction::CancelUndo)),
+        ));
+    }
     panel_frame(UNDO_PANEL_SELECTOR).child(
         div().flex().items_center().gap_3().child(muted_text(copy::INTEGRATION_APPLIED)).child(
             text_action(

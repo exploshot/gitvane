@@ -249,7 +249,6 @@ pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
 pub const REPOSITORY_FAILED_SELECTOR: &str = "repository-failed";
-pub const SLOT_STATUS_SELECTOR: &str = "slot-status";
 const REF_ROW_PREFIX: &str = "ref-row-";
 
 pub fn ref_row_selector(id: &str) -> String {
@@ -300,3 +299,50 @@ pub fn detail_file_selector(index: usize) -> String {
 pub fn detail_file_id(index: usize) -> SharedString {
     SharedString::from(detail_file_selector(index))
 }
+
+pub const WORKING_LIST_ID: &str = "working-list";
+pub const WORKING_LIST_SELECTOR: &str = "working-list";
+pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
+pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
+const WORKING_ROW_PREFIX: &str = "working-row-";
+const WORKING_ACTION_PREFIX: &str = "working-action-";
+const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
+const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
+const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
+
+pub fn working_row_selector(index: usize) -> String {
+    format!("{WORKING_ROW_PREFIX}{index}")
+}
+
+pub fn working_row_id(index: usize) -> SharedString {
+    SharedString::from(working_row_selector(index))
+}
+
+pub fn working_action_selector(index: usize) -> String {
+    format!("{WORKING_ACTION_PREFIX}{index}")
+}
+
+pub fn working_action_id(index: usize) -> SharedString {
+    SharedString::from(working_action_selector(index))
+}
+
+pub fn hunk_stage_id(file: usize, hunk: usize) -> SharedString {
+    SharedString::from(format!("{HUNK_STAGE_PREFIX}{file}-{hunk}"))
+}
+
+pub fn hunk_unstage_id(file: usize, hunk: usize) -> SharedString {
+    SharedString::from(format!("{HUNK_UNSTAGE_PREFIX}{file}-{hunk}"))
+}
+
+pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {
+    SharedString::from(format!("{HUNK_DISCARD_PREFIX}{file}-{hunk}"))
+}
+
+pub const COMPOSER_SELECTOR: &str = "commit-composer";
+pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
+pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
+pub const COMPOSER_AMEND_ID: &str = "composer-amend";
+pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
+pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
+pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
+pub const DISCARD_CANCEL_ID: &str = "discard-cancel";

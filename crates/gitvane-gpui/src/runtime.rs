@@ -5,7 +5,10 @@ use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::{DiffFile, DiffFileSummary, GraphPage, GraphPageRequest, ImageBlobRead};
+use shared_types::{
+    CommitIdentity, DiffFile, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest,
+    ImageBlobRead, RepositoryStatus,
+};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -14,6 +17,7 @@ use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 
@@ -274,6 +278,36 @@ impl RepositoryRuntime {
                 .await?
                 .into_diff_files()
         })
+    }
+
+    pub fn status(&self, path: PathBuf) -> RuntimeFuture<RepositoryStatus> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Status {}).await?.into_status()
+        })
+    }
+
+    pub fn working_diff(&self, path: PathBuf, target: DiffTarget) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::CommitIdentity {}).await?.into_get_commit_identity()
+        })
+    }
+
+    pub fn mutate(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+    ) -> RuntimeFuture<MutationResult> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.mutate(path, operation).await })
     }
 
     pub fn image_blob(&self, path: PathBuf, oid: String) -> RuntimeFuture<ImageBlobRead> {

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
 use git_engine::GitEnvironmentPolicy;
 use shared_errors::{Error, RemoteConnectError, Result};
@@ -14,6 +15,8 @@ use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::jobs::GitScheduler;
+use crate::lease_gate::LeaseMutationAdmission;
+use crate::mutations::{MutationOperation, MutationResult, execute_guarded_mutation};
 use crate::operational_repository::{
     GrantRollback, GrantRollbackOutcome, open_repository_tracked,
     restore_repository_grant_with_store, roll_back_open,
@@ -25,6 +28,7 @@ use crate::repository_scope::RestoredGrant;
 use crate::unix_millis;
 
 pub const GRANT_RESTORE_TIMEOUT: Duration = Duration::from_secs(30);
+const MUTATION_LEASE_CAPACITY: usize = 16;
 const SESSION_OPERATION: &str = "dashboard_session";
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const UNIX_CLOCK_UNAVAILABLE: &str = "wall clock is before the unix epoch";
@@ -54,6 +58,7 @@ pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
+    gate: Arc<LeaseMutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
@@ -108,6 +113,9 @@ impl DashboardSession {
         let (restoration, watcher) = watch::channel(GrantRestoration::awaiting_listing());
         let scope = Arc::new(RepositoryScope::default());
         let scheduler = Arc::new(GitScheduler::new(Default::default())?);
+        let leases = LeaseService::new(MUTATION_LEASE_CAPACITY, Arc::new(SystemLeaseClock))
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
@@ -125,6 +133,7 @@ impl DashboardSession {
             store,
             scope,
             scheduler,
+            gate,
             profile,
             service,
             reopen,
@@ -133,6 +142,23 @@ impl DashboardSession {
             restoration,
             restore_timeout,
         })
+    }
+
+    pub async fn mutate(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+    ) -> Result<MutationResult> {
+        execute_guarded_mutation(
+            Arc::clone(&self.scope),
+            &self.scheduler,
+            path,
+            operation,
+            None,
+            Arc::clone(&self.gate),
+            GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
     }
 
     pub async fn read(&self, path: PathBuf, operation: ReadOperation) -> Result<ReadResult> {

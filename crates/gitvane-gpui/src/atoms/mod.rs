@@ -13,6 +13,7 @@ mod search_field;
 mod split_handle;
 mod status_dot;
 mod tab_pill;
+mod text_input;
 mod tooltip;
 mod virtual_list;
 
@@ -31,5 +32,6 @@ pub use search_field::{edited_query, search_field};
 pub use split_handle::split_handle;
 pub use status_dot::status_dot;
 pub use tab_pill::tab_pill;
+pub use text_input::{edited_text, text_input};
 pub use tooltip::text_tooltip;
 pub use virtual_list::{scrolled_rows, virtual_list, visible_rows};

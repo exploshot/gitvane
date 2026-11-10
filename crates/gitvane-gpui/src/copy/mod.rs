@@ -11,6 +11,7 @@ mod repository;
 mod rows;
 mod shortcuts;
 mod summary;
+mod working_tree;
 
 pub use attention::*;
 pub use consent::*;
@@ -25,6 +26,7 @@ pub use repository::*;
 pub use rows::*;
 pub use shortcuts::*;
 pub use summary::*;
+pub use working_tree::*;
 
 pub const WINDOW_TITLE: &str = "GitVane";
 pub const WINDOW_BOUNDS_SAVE_FAILED: &str = "Could not save the window position";

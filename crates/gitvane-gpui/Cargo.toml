@@ -72,6 +72,10 @@ path = "tests/status_footer.rs"
 name = "window_placement"
 path = "tests/window_placement.rs"
 
+[[test]]
+name = "working_tree"
+path = "tests/working_tree.rs"
+
 [dependencies]
 chrono = { workspace = true }
 gitvane-core = { workspace = true }

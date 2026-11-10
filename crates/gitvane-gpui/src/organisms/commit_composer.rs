@@ -1,0 +1,52 @@
+use gpui::prelude::*;
+use gpui::{Div, Stateful, div};
+
+use crate::atoms::{ClickHandler, action_button, panel, text_action};
+use crate::copy;
+use crate::element_ids::{COMPOSER_AMEND_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR};
+use crate::molecules::panel_header;
+
+pub struct CommitComposer {
+    pub amend: bool,
+    pub committing: bool,
+}
+
+pub fn commit_composer(
+    summary: Stateful<Div>,
+    description: Stateful<Div>,
+    props: &CommitComposer,
+    on_amend: ClickHandler,
+    on_commit: ClickHandler,
+) -> Div {
+    let amend_label = if props.amend {
+        format!("[x] {}", copy::COMPOSER_AMEND)
+    } else {
+        format!("[ ] {}", copy::COMPOSER_AMEND)
+    };
+    let commit_label =
+        if props.committing { copy::COMPOSER_COMMITTING } else { copy::COMPOSER_COMMIT };
+    panel()
+        .debug_selector(|| COMPOSER_SELECTOR.to_owned())
+        .flex_none()
+        .child(panel_header(copy::COMPOSER_TITLE))
+        .child(
+            div().flex().flex_col().gap_2().px_3().pb_3().child(summary).child(description).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(text_action(
+                        COMPOSER_AMEND_ID,
+                        amend_label,
+                        !props.committing,
+                        move |event, window, cx| on_amend(event, window, cx),
+                    ))
+                    .child(action_button(
+                        COMPOSER_COMMIT_ID,
+                        commit_label,
+                        !props.committing,
+                        move |event, window, cx| on_commit(event, window, cx),
+                    )),
+            ),
+        )
+}

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, ImageBlobRead,
+    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkSelection,
+    ImageBlobRead,
 };
 
 use crate::copy;
@@ -277,6 +278,14 @@ impl Default for DiffModel {
 }
 
 impl DiffModel {
+    pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
+        self.files.get(file)?.hunks.get(hunk)?.selection.clone()
+    }
+
+    pub fn file_title(&self, file: usize) -> Option<String> {
+        self.files.get(file).map(file_title)
+    }
+
     pub fn begin(&mut self, subject: &str) -> u64 {
         self.status = DiffStatus::Loading;
         self.subject = Some(subject.to_owned());

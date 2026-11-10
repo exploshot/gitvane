@@ -100,7 +100,7 @@ fn selection_follows_the_row_group() {
             WorkingItem::File { index, .. } => Some(*index),
             WorkingItem::Header { .. } => None,
         })
-        .last();
+        .next_back();
     let index = index.expect("two file rows");
     let row = model.select(index).expect("row");
     assert_eq!(row.group, WorkingGroup::Unstaged);

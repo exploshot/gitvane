@@ -44,7 +44,7 @@ fn covering_key(leaf: &str, scope: SettingScope) -> String {
         .into_iter()
         .filter(|descriptor| {
             descriptor.key == leaf
-                || (descriptor.kind == SettingKind::Map
+                || (matches!(descriptor.kind, SettingKind::Bindings | SettingKind::ReviewOrder)
                     && leaf.starts_with(&format!("{}{PATH_SEPARATOR}", descriptor.key)))
         })
         .map(|descriptor| descriptor.key)

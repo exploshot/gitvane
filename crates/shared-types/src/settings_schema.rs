@@ -4,7 +4,7 @@ use crate::dependency_insights::{
 };
 use crate::durable::*;
 use SettingCategory::*;
-use SettingKind::{Map, Text, Toggle};
+use SettingKind::{Bindings, Ecosystems, ReviewOrder, Text, Toggle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingScope {
@@ -34,7 +34,9 @@ pub enum SettingKind {
     Choice { options: &'static [&'static str] },
     Number { min: u64, max: u64, step: u64, unit: NumberUnit },
     Text,
-    Map,
+    Bindings,
+    Ecosystems,
+    ReviewOrder,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,9 +210,9 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("appearance.scalePercent", Appearance, "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))),
     SettingDescriptor::global("appearance.contentWidth", Appearance, "Content width", "Fluid or readable page width.", choice(&["fluid", "readable"])),
     SettingDescriptor::global("diffLayout", Review, "Diff layout", "Unified or split diff.", choice(&["unified", "split"])),
-    SettingDescriptor::global("reviewOrder", Review, "Review order", "Rules that order files in a review.", Map),
+    SettingDescriptor::global("reviewOrder", Review, "Review order", "Rules that order files in a review.", ReviewOrder),
     SettingDescriptor::global("dependencyInsights.offlineOnly", Dependencies, "Offline only", "Never contact advisory sources.", Toggle),
-    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Ecosystems", "Package ecosystems to scan.", Map),
+    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Ecosystems", "Package ecosystems to scan.", Ecosystems),
     SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Online scan", "Query advisory sources online.", Toggle),
     SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
     SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
@@ -220,7 +222,7 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
     SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
     SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
-    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Map),
+    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Bindings),
     SettingDescriptor::global("agents.reviewerCli", Agents, "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.featureCli", Agents, "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.conflictCli", Agents, "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),

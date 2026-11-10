@@ -1,0 +1,138 @@
+use gitvane_gpui::shortcuts::{
+    Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, Rebinding, ShortcutRegistry,
+};
+use gpui::Keystroke;
+use shared_errors::{Error, SettingsEditRejection};
+use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
+use shared_types::settings_schema::SettingScope;
+use shared_types::{AppSettings, DEPENDENCY_ECOSYSTEMS, RepositorySettings, ReviewRelationKind};
+use workspace_runtime::settings_document::{
+    SettingChange, SettingEdit, SettingValue, SettingsDocument, SettingsWrite, parse_derivation,
+};
+use workspace_runtime::settings_watch::{EffectiveSettings, Sourced};
+
+const ECOSYSTEMS_KEY: &str = "dependencyInsights.enabledEcosystems";
+const RECORDED_KEYSTROKES: [(&str, &str); 4] = [
+    ("cmd-shift-f", "Mod+Shift+KeyF"),
+    ("cmd-alt-3", "Mod+Alt+Digit3"),
+    ("cmd-f5", "Mod+F5"),
+    ("cmd-up", "Mod+ArrowUp"),
+];
+const GLOB_RULE: &str = "generatedFrom src/** => gen/**";
+const NOT_A_RULE: &str = "src/** gen/**";
+const UNKNOWN_KIND_RULE: &str = "nothing src/** => gen/**";
+
+fn document() -> SettingsDocument {
+    let effective = EffectiveSettings {
+        app: AppSettings::default(),
+        structural_merge: Sourced { value: true, source: SettingScope::Global },
+        os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
+    };
+    let common = std::path::Path::new("repository.git");
+    let repository = RepositorySettings::default();
+    SettingsDocument::new(&effective, Some((common, &repository))).expect("document")
+}
+
+fn chord(text: &str) -> Chord {
+    Chord::parse(text).expect("chord")
+}
+
+#[test]
+fn recorded_keystrokes_round_trip_through_the_setting_text() {
+    assert!(!RECORDED_KEYSTROKES.is_empty());
+    for (keystroke, text) in RECORDED_KEYSTROKES {
+        let parsed = Keystroke::parse(keystroke).expect("keystroke");
+        let recorded = Chord::from_keystroke(&parsed, Platform::Mac).expect("recorded");
+        assert_eq!(recorded.setting_text().expect("text"), text);
+        assert_eq!(recorded, chord(text));
+    }
+}
+
+#[test]
+fn a_key_without_a_setting_code_is_not_recordable() {
+    let parsed = Keystroke::parse("cmd-home").expect("keystroke");
+    assert!(Chord::from_keystroke(&parsed, Platform::Mac).is_err());
+}
+
+#[test]
+fn rebinding_to_a_taken_chord_is_a_typed_conflict() {
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let taken = registry
+        .entries()
+        .iter()
+        .find(|entry| entry.id == OPEN_SHORTCUTS_ID)
+        .and_then(|entry| entry.chord.clone())
+        .expect("default chord");
+    let error = registry
+        .rebind(&Default::default(), REFRESH_REPOSITORY_ID, Rebinding::Record(taken))
+        .expect_err("conflict");
+    assert!(matches!(
+        error,
+        Error::SettingsEdit { reason: SettingsEditRejection::ChordConflict, .. }
+    ));
+}
+
+#[test]
+fn record_clear_and_reset_change_the_live_registry() {
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let recorded = registry
+        .rebind(&Default::default(), REFRESH_REPOSITORY_ID, Rebinding::Record(chord("Mod+KeyG")))
+        .expect("record");
+    let applied = ShortcutRegistry::with_overrides(
+        Platform::Mac,
+        &KeyboardSettings { bindings: recorded.clone() },
+    )
+    .expect("registry");
+    let refresh = |registry: &ShortcutRegistry| {
+        registry
+            .entries()
+            .iter()
+            .find(|entry| entry.id == REFRESH_REPOSITORY_ID)
+            .and_then(|entry| entry.chord.clone())
+    };
+    assert_eq!(refresh(&applied), Some(chord("Mod+KeyG")));
+    let cleared =
+        applied.rebind(&recorded, REFRESH_REPOSITORY_ID, Rebinding::Clear).expect("clear");
+    assert_eq!(cleared.get(REFRESH_REPOSITORY_ID).map(String::as_str), Some(KEYBOARD_UNBOUND));
+    let unbound = ShortcutRegistry::with_overrides(
+        Platform::Mac,
+        &KeyboardSettings { bindings: cleared.clone() },
+    )
+    .expect("registry");
+    assert_eq!(refresh(&unbound), None);
+    let reset = unbound.rebind(&cleared, REFRESH_REPOSITORY_ID, Rebinding::Reset).expect("reset");
+    assert!(!reset.contains_key(REFRESH_REPOSITORY_ID));
+    let restored =
+        ShortcutRegistry::with_overrides(Platform::Mac, &KeyboardSettings { bindings: reset })
+            .expect("registry");
+    assert_eq!(refresh(&restored), refresh(&ShortcutRegistry::defaults(Platform::Mac)));
+}
+
+#[test]
+fn every_ecosystem_toggle_reaches_the_saved_settings() {
+    assert!(!DEPENDENCY_ECOSYSTEMS.is_empty());
+    let document = document();
+    for ecosystem in DEPENDENCY_ECOSYSTEMS {
+        let written = document
+            .change(
+                SettingScope::Global,
+                SettingEdit {
+                    key: ECOSYSTEMS_KEY,
+                    change: SettingChange::Set(SettingValue::Ecosystems(vec![ecosystem])),
+                },
+            )
+            .expect("toggle");
+        let SettingsWrite::App(app) = written else { panic!("global write") };
+        assert_eq!(app.dependency_insights.enabled_ecosystems, [ecosystem]);
+    }
+}
+
+#[test]
+fn a_typed_rule_parses_and_a_malformed_one_is_a_typed_rejection() {
+    let rule = parse_derivation(GLOB_RULE).expect("rule");
+    assert_eq!(rule.kind, ReviewRelationKind::GeneratedFrom);
+    assert_eq!((rule.source_glob.as_str(), rule.derived_glob.as_str()), ("src/**", "gen/**"));
+    for text in [NOT_A_RULE, UNKNOWN_KIND_RULE] {
+        assert_eq!(parse_derivation(text), Err(SettingsEditRejection::DerivationNotParsable));
+    }
+}

@@ -653,7 +653,6 @@ const SETTINGS_EDIT_KEY: &str = "appearance.theme";
 fn settings_edit_rejections_have_distinct_registered_codes() {
     let cases = [
         (SettingsEditRejection::UnknownKey, "settings_edit_unknown_key", ErrorClass::NotFound),
-        (SettingsEditRejection::ReadOnly, "settings_edit_read_only", ErrorClass::Refused),
         (SettingsEditRejection::WrongScope, "settings_edit_wrong_scope", ErrorClass::InvalidInput),
         (
             SettingsEditRejection::NoRepository,
@@ -695,6 +694,11 @@ fn settings_edit_rejections_have_distinct_registered_codes() {
             SettingsEditRejection::ChordConflict,
             "settings_edit_chord_conflict",
             ErrorClass::Conflict,
+        ),
+        (
+            SettingsEditRejection::DerivationNotParsable,
+            "settings_edit_derivation_not_parsable",
+            ErrorClass::InvalidInput,
         ),
     ];
     let population = ERROR_CODES.iter().filter(|code| code.starts_with("settings_edit_")).count();

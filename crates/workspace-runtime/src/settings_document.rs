@@ -1,12 +1,17 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::durable::KEYBOARD_UNBOUND;
 use shared_types::settings_schema::{
     NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
-use shared_types::{AppSettings, RepositorySettings};
+use shared_types::{
+    AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
+    ReviewOrderRules,
+};
 use store::SqlStore;
 
 use crate::settings_watch::{EffectiveSettings, effective};
@@ -16,6 +21,8 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const KEY_SEPARATOR: char = '.';
 const POINTER_SEPARATOR: &str = "/";
+const DERIVATION_ARROW: &str = "=>";
+const DERIVATIONS_POINTER: &str = "/global/derivations";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingValue {
@@ -23,6 +30,9 @@ pub enum SettingValue {
     Choice(String),
     Number(u64),
     Text(String),
+    Bindings(BTreeMap<String, String>),
+    Ecosystems(Vec<Ecosystem>),
+    Derivations(Vec<ReviewDerivationRule>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,7 +84,9 @@ pub enum SettingDisplay {
     Choice { options: &'static [&'static str], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
-    FileOnly,
+    Bindings(BTreeMap<String, String>),
+    Ecosystems(Vec<Ecosystem>),
+    Derivations(Vec<ReviewDerivationRule>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +144,28 @@ fn refusal(key: &'static str, reason: SettingsEditRejection) -> Error {
     Error::SettingsEdit { key, reason }
 }
 
+pub fn parse_derivation(
+    text: &str,
+) -> std::result::Result<ReviewDerivationRule, SettingsEditRejection> {
+    let rejected = SettingsEditRejection::DerivationNotParsable;
+    let (head, derived) = text.split_once(DERIVATION_ARROW).ok_or(rejected)?;
+    let (kind, source) = head.trim().split_once(char::is_whitespace).ok_or(rejected)?;
+    let kind = REVIEW_RELATION_KINDS
+        .into_iter()
+        .find(|candidate| candidate.name() == kind)
+        .ok_or(rejected)?;
+    Ok(ReviewDerivationRule {
+        kind,
+        source_glob: source.trim().to_owned(),
+        derived_glob: derived.trim().to_owned(),
+    })
+}
+
+fn stored<T: serde::de::DeserializeOwned>(key: &'static str, value: &Value) -> Result<T> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| refusal(key, SettingsEditRejection::StoredValueMismatch))
+}
+
 fn lookup<'a>(root: &'a Value, key: &str) -> Option<&'a Value> {
     key.split(KEY_SEPARATOR).try_fold(root, |node, part| node.get(part))
 }
@@ -161,7 +195,12 @@ fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<Sett
             .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid)),
         (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
         (SettingKind::Text, Some(Value::Null)) => Ok(SettingDisplay::Text(String::new())),
-        (SettingKind::Map, Some(_)) => Ok(SettingDisplay::FileOnly),
+        (SettingKind::Bindings, Some(value)) => stored(key, value).map(SettingDisplay::Bindings),
+        (SettingKind::Ecosystems, Some(value)) => {
+            stored(key, value).map(SettingDisplay::Ecosystems)
+        }
+        (SettingKind::ReviewOrder, Some(value)) => stored::<ReviewOrderRules>(key, value)
+            .map(|rules| SettingDisplay::Derivations(rules.global.derivations)),
         (_, None) => Err(refusal(key, SettingsEditRejection::StoredValueMissing)),
         _ => Err(refusal(key, SettingsEditRejection::StoredValueMismatch)),
     }
@@ -174,7 +213,25 @@ fn written_value(
 ) -> Result<Value> {
     let key = descriptor.key;
     match (descriptor.kind, value) {
-        (SettingKind::Map, _) => Err(refusal(key, SettingsEditRejection::ReadOnly)),
+        (SettingKind::Bindings, SettingValue::Bindings(bindings)) => {
+            let mut bound = bindings.values().filter(|chord| *chord != KEYBOARD_UNBOUND);
+            let mut seen = BTreeSet::new();
+            if !bound.all(|chord| seen.insert(chord)) {
+                return Err(refusal(key, SettingsEditRejection::ChordConflict));
+            }
+            json(&bindings)
+        }
+        (SettingKind::Ecosystems, SettingValue::Ecosystems(ecosystems)) => {
+            json(&ecosystems.into_iter().collect::<BTreeSet<_>>())
+        }
+        (SettingKind::ReviewOrder, SettingValue::Derivations(derivations)) => {
+            let mut rules = existing.clone();
+            let slot = rules
+                .pointer_mut(DERIVATIONS_POINTER)
+                .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?;
+            *slot = json(&derivations)?;
+            Ok(rules)
+        }
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, SettingValue::Toggle(on)) => {
             Ok(Value::Bool(on))
         }

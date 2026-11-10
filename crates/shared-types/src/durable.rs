@@ -234,10 +234,13 @@ impl KeyboardSettings {
     pub fn validate(&self) -> shared_errors::Result<()> {
         let mut seen = std::collections::BTreeSet::new();
         if self.bindings.iter().any(|(id, chord)| {
-            !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str())
-                || !valid_keyboard_chord(chord)
-                || !seen.insert(chord)
-                || reserved_keyboard_chord(chord)
+            if !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str()) {
+                return true;
+            }
+            chord != KEYBOARD_UNBOUND
+                && (!valid_keyboard_chord(chord)
+                    || !seen.insert(chord)
+                    || reserved_keyboard_chord(chord))
         }) {
             return Err(shared_errors::Error::Validation {
                 reason: INVALID_KEYBOARD_BINDING.to_owned(),
@@ -255,6 +258,7 @@ fn reserved_keyboard_chord(chord: &str) -> bool {
     }
 }
 
+pub const KEYBOARD_UNBOUND: &str = "";
 pub const KEYBOARD_CHORD_SEPARATOR: char = '+';
 pub const KEYBOARD_MODIFIER_PRIMARY: &str = "Mod";
 pub const KEYBOARD_MODIFIER_ALT: &str = "Alt";
@@ -306,6 +310,20 @@ pub fn keyboard_key_name(code: &str) -> Option<String> {
             .parse::<u8>()
             .is_ok_and(|value| (MIN_FUNCTION_KEY..=MAX_FUNCTION_KEY).contains(&value));
     in_range.then(|| code.to_ascii_lowercase())
+}
+
+pub fn keyboard_key_code(name: &str) -> Option<String> {
+    if let Some((code, _)) = NAMED_KEYBOARD_KEYS.iter().find(|(_, named)| *named == name) {
+        return Some((*code).to_owned());
+    }
+    let code = match single_ascii(name, |_| true) {
+        Some(letter) if letter.is_ascii_lowercase() => {
+            format!("{KEYBOARD_LETTER_PREFIX}{}", letter.to_ascii_uppercase())
+        }
+        Some(digit) if digit.is_ascii_digit() => format!("{KEYBOARD_DIGIT_PREFIX}{digit}"),
+        _ => name.to_ascii_uppercase(),
+    };
+    keyboard_key_name(&code).filter(|resolved| resolved == name).map(|_| code)
 }
 
 pub fn valid_keyboard_chord(chord: &str) -> bool {

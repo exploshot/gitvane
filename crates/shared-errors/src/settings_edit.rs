@@ -2,8 +2,6 @@
 pub enum SettingsEditRejection {
     #[error("no setting is described by this key")]
     UnknownKey,
-    #[error("this setting is edited in the settings file")]
-    ReadOnly,
     #[error("this setting does not belong to the selected scope")]
     WrongScope,
     #[error("no repository is selected for repository settings")]
@@ -24,4 +22,6 @@ pub enum SettingsEditRejection {
     NumberOutOfRange,
     #[error("the chord is already bound to another shortcut")]
     ChordConflict,
+    #[error("the rule is not a relation kind, a source glob and a derived glob")]
+    DerivationNotParsable,
 }

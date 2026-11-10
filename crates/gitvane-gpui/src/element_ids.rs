@@ -431,6 +431,8 @@ const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
 const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
 const REBASE_STEP_PREFIX: &str = "rebase-step-";
+const REBASE_ROW_PREFIX: &str = "rebase-row-";
+const REBASE_MESSAGE_PREFIX: &str = "rebase-message-";
 const REBASE_UP_PREFIX: &str = "rebase-up-";
 const REBASE_DOWN_PREFIX: &str = "rebase-down-";
 
@@ -456,6 +458,14 @@ pub fn conflict_pane_id(slug: &str) -> SharedString {
 
 pub fn rebase_step_id(index: usize) -> SharedString {
     SharedString::from(format!("{REBASE_STEP_PREFIX}{index}"))
+}
+
+pub fn rebase_row_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REBASE_ROW_PREFIX}{index}"))
+}
+
+pub fn rebase_message_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REBASE_MESSAGE_PREFIX}{index}"))
 }
 
 pub fn rebase_up_id(index: usize) -> SharedString {

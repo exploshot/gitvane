@@ -1,4 +1,5 @@
 mod ahead_behind;
+mod appearance_preview;
 mod attention_row;
 mod branch_chip;
 mod changed_file_row;
@@ -28,6 +29,7 @@ mod stat_bar;
 mod summary_tab;
 
 pub use ahead_behind::ahead_behind;
+pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
 pub use changed_file_row::changed_file_row;

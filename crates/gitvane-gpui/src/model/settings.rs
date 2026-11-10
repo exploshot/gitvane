@@ -4,6 +4,7 @@ use std::sync::OnceLock;
 
 use crate::copy;
 use crate::model::ManagedPage;
+use crate::theme::AppearanceDraft;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
@@ -11,6 +12,9 @@ use shared_types::settings_schema::{
 use workspace_runtime::settings_document::{SettingDisplay, SettingRow, SettingsDocument};
 use workspace_runtime::signing_rows::SigningRow;
 
+pub const ACCENT_KEY: &str = "appearance.accent";
+pub const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
+pub const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,6 +217,28 @@ impl SettingsModel {
         match signing {
             Some(row) => Some(&row.display),
             None => self.row(key).map(|row| &row.display),
+        }
+    }
+
+    pub fn appearance_draft(
+        &self,
+        key: &'static str,
+        text: &str,
+    ) -> Result<Option<AppearanceDraft>> {
+        let Some(SettingDisplay::Number { bounds, .. }) = self.display(key) else {
+            return Ok(None);
+        };
+        let reject = |reason| Error::SettingsEdit { key, reason };
+        let value = bounds.parse(text).map_err(reject)?;
+        let out_of_range = |_| reject(SettingsEditRejection::StoredNumberInvalid);
+        match key {
+            FONT_SIZE_KEY => u8::try_from(value)
+                .map(|px| Some(AppearanceDraft::FontSize(px)))
+                .map_err(out_of_range),
+            SCALE_PERCENT_KEY => u16::try_from(value)
+                .map(|percent| Some(AppearanceDraft::ScalePercent(percent)))
+                .map_err(out_of_range),
+            _ => Ok(None),
         }
     }
 

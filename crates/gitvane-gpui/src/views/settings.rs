@@ -43,7 +43,9 @@ use crate::model::{
     ModelBusy, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
     agent_status_rows, live_effect,
 };
-use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
+use crate::molecules::{
+    ShortcutCommand, ShortcutHandler, appearance_preview, empty_state, managed_row, muted_row,
+};
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_live_effect,
     settings_page, settings_shell, settings_tree, signing_row,
@@ -107,6 +109,7 @@ pub struct SettingsView {
     model: SettingsModel,
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
+    previewing: bool,
     recording: Option<&'static str>,
     focus_out: Option<Subscription>,
     shortcuts: ShortcutRegistry,
@@ -139,6 +142,7 @@ impl SettingsView {
             model: SettingsModel::new(state, target),
             focus: cx.focus_handle(),
             editing: None,
+            previewing: false,
             recording: None,
             focus_out: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
@@ -288,7 +292,7 @@ impl SettingsView {
         self.layers.unfocus();
         self.models.unfocus();
         self.managed = Some((page, ManagedState::Loading));
-        self.editing = None;
+        self.clear_editing(cx);
         self.load_managed(page, cx);
         self.restart_model_refresh(cx);
         cx.notify();
@@ -417,7 +421,7 @@ impl SettingsView {
         }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
-        self.editing = None;
+        self.clear_editing(cx);
         self.refresh_shortcuts(cx);
         self.start_watch(cx);
         cx.notify();
@@ -632,13 +636,16 @@ impl SettingsView {
             };
             view.update(cx, |view, cx| match outcome {
                 Ok(()) => view.clear_report(key, cx),
-                Err(error) => view.report(
-                    MessageKind::SettingsFailed,
-                    Some(key.to_owned()),
-                    copy::SETTINGS_WRITE_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    view.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::SETTINGS_WRITE_FAILED,
+                        error.to_string(),
+                        cx,
+                    );
+                    cx.emit(SettingsApplied);
+                }
             });
         })
         .detach();
@@ -739,6 +746,31 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn clear_editing(&mut self, cx: &mut Context<Self>) {
+        self.editing = None;
+        self.revert_preview(cx);
+    }
+
+    fn preview_editing(&mut self, cx: &mut Context<Self>) {
+        let draft = match &self.editing {
+            Some((key, buffer)) => self.model.appearance_draft(key, buffer),
+            None => Ok(None),
+        };
+        match draft {
+            Ok(Some(draft)) => {
+                theme::preview(draft, cx);
+                self.previewing = true;
+            }
+            Ok(None) | Err(_) => self.revert_preview(cx),
+        }
+    }
+
+    fn revert_preview(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.previewing) {
+            cx.emit(SettingsApplied);
+        }
+    }
+
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
@@ -775,22 +807,31 @@ impl SettingsView {
         };
         match display {
             SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
-                Ok(parsed) if parsed == value => {}
-                Ok(parsed) => self.apply_edit(
-                    SettingEdit { key, change: SettingChange::Set(SettingValue::Number(parsed)) },
-                    cx,
-                ),
-                Err(reason) => self.report(
-                    MessageKind::SettingsFailed,
-                    Some(key.to_owned()),
-                    copy::SETTINGS_NUMBER_REJECTED,
-                    copy::number_rejection(
-                        &Error::SettingsEdit { key, reason }.to_string(),
-                        &text,
-                        &bounds.range_label(),
-                    ),
-                    cx,
-                ),
+                Ok(parsed) if parsed == value => self.revert_preview(cx),
+                Ok(parsed) => {
+                    self.previewing = false;
+                    self.apply_edit(
+                        SettingEdit {
+                            key,
+                            change: SettingChange::Set(SettingValue::Number(parsed)),
+                        },
+                        cx,
+                    )
+                }
+                Err(reason) => {
+                    self.revert_preview(cx);
+                    self.report(
+                        MessageKind::SettingsFailed,
+                        Some(key.to_owned()),
+                        copy::SETTINGS_NUMBER_REJECTED,
+                        copy::number_rejection(
+                            &Error::SettingsEdit { key, reason }.to_string(),
+                            &text,
+                            &bounds.range_label(),
+                        ),
+                        cx,
+                    )
+                }
             },
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
             SettingDisplay::Derivations(_) => match parse_derivation(&text) {
@@ -862,10 +903,11 @@ impl SettingsView {
         };
         match event.keystroke.key.as_str() {
             KEY_ENTER | KEY_TAB => self.commit_editing(cx),
-            KEY_ESCAPE => self.editing = None,
+            KEY_ESCAPE => self.clear_editing(cx),
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
                     *buffer = edited;
+                    self.preview_editing(cx);
                 }
             }
         }
@@ -1068,6 +1110,10 @@ impl SettingsView {
                             }),
                         )
                         .children(self.agent_status_group(cx))
+                        .children(
+                            (self.model.page().selected == Some(SettingCategory::Appearance))
+                                .then(appearance_preview),
+                        )
                 }
             };
         settings_page(body)

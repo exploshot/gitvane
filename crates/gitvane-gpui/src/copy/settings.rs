@@ -142,3 +142,7 @@ const EFFECT_LINE_SEPARATOR: &str = ": ";
 pub fn effect_line(label: &str, value: &str) -> String {
     format!("{label}{EFFECT_LINE_SEPARATOR}{value}")
 }
+pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
+pub const APPEARANCE_PREVIEW_TEXT: &str =
+    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
+pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";

@@ -78,6 +78,7 @@ EXPECTED_IGNORED_TESTS = {
         'commit_timezone::author_time_child',
         'review_diff_scale::measures_review_diff_lookup_scale_budget',
         'review_diff_scale::measures_small_card_diff_budget_without_traversing_unrelated_large_subtrees',
+        'signing::absent_global_configuration_child',
         'signing::global_signing_configuration_child',
         'signing::missing_global_variable_child',
         'stack_restack::representative::measure_project_histories',

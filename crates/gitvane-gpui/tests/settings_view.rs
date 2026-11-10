@@ -15,14 +15,16 @@ use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{
-    ManagedPage, RepositoryTarget, SettingsDestination, SettingsModel, SettingsState,
-    ShellNavigation, ShellPage,
+    EffectInputs, ManagedPage, ManagedState, RepositoryTarget, SettingsDestination, SettingsModel,
+    SettingsState, ShellNavigation, ShellPage, live_effect,
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::{SettingsClosed, SettingsView};
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
+use shared_types::AgentSettingsStatus;
+use shared_types::agent_runtime::IsolationClass;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
 use shared_types::{
     AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
@@ -48,6 +50,16 @@ const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
 
 const SIGNING_QUERY: &str = "signing key";
+
+const EFFECT_CATEGORIES: [SettingCategory; 6] = [
+    SettingCategory::General,
+    SettingCategory::Appearance,
+    SettingCategory::Performance,
+    SettingCategory::Agents,
+    SettingCategory::Sandboxing,
+    SettingCategory::Worktrees,
+];
+const SHORTCUT_COUNT: usize = 7;
 
 const LOCAL_LEVEL: &str = "local";
 
@@ -720,4 +732,116 @@ fn signing_rows_join_the_git_category_and_follow_the_query() {
     );
     model.set_scope(SettingScope::Repository);
     assert!(model.page().signing.is_empty());
+}
+
+fn effect_inputs<'a>(
+    model: &'a SettingsModel,
+    selected: Option<SettingCategory>,
+    managed: Option<(ManagedPage, &'a ManagedState)>,
+    agent_status: Option<&'a AgentSettingsStatus>,
+) -> EffectInputs<'a> {
+    EffectInputs {
+        model,
+        selected,
+        managed,
+        agent_status,
+        repository: None,
+        shortcuts: SHORTCUT_COUNT,
+    }
+}
+
+#[test]
+fn live_effect_has_one_line_per_global_row_of_each_category() {
+    let model = model(None);
+    let mut populated = 0;
+    for category in EFFECT_CATEGORIES {
+        let cards = live_effect(&effect_inputs(&model, Some(category), None, None)).expect("cards");
+        let expected = model.global_rows(category).count();
+        assert!(expected > 0, "{category:?}");
+        assert_eq!(cards.len(), 1, "{category:?}");
+        assert_eq!(cards[0].heading, copy::category_label(category));
+        assert_eq!(cards[0].lines.len(), expected, "{category:?}");
+        populated += cards[0].lines.len();
+    }
+    assert!(populated >= EFFECT_CATEGORIES.len());
+}
+
+#[test]
+fn live_effect_names_the_current_density() {
+    let model = model(None);
+    let cards = live_effect(&effect_inputs(&model, Some(SettingCategory::Appearance), None, None))
+        .expect("cards");
+    let density = model.row(DENSITY_KEY).expect("density row");
+    let SettingDisplay::Choice { current, .. } = &density.display else {
+        panic!("density is a choice")
+    };
+    assert!(cards[0].lines.contains(&copy::effect_line(density.descriptor.label, current)));
+}
+
+#[test]
+fn live_effect_is_empty_while_settings_are_unavailable_and_for_uncarded_pages() {
+    let unavailable = SettingsModel::new(SettingsState::Unavailable, RepositoryTarget::None);
+    let cards =
+        live_effect(&effect_inputs(&unavailable, Some(SettingCategory::General), None, None))
+            .expect("cards");
+    assert!(cards.is_empty());
+    let loaded = model(None);
+    let review = live_effect(&effect_inputs(&loaded, Some(SettingCategory::Review), None, None))
+        .expect("cards");
+    assert!(review.is_empty());
+    let loading = ManagedState::Loading;
+    let accounts = live_effect(&effect_inputs(
+        &loaded,
+        None,
+        Some((ManagedPage::GitAccounts, &loading)),
+        None,
+    ))
+    .expect("cards");
+    assert!(accounts.is_empty());
+}
+
+#[test]
+fn live_effect_counts_accounts_and_shortcuts() {
+    let loaded = model(None);
+    let accounts = ManagedState::Loaded(Vec::new());
+    let cards = live_effect(&effect_inputs(
+        &loaded,
+        None,
+        Some((ManagedPage::GitAccounts, &accounts)),
+        None,
+    ))
+    .expect("cards");
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].lines, vec!["0".to_owned()]);
+    let keyboard =
+        live_effect(&effect_inputs(&loaded, Some(SettingCategory::Keyboard), None, None))
+            .expect("cards");
+    assert_eq!(keyboard[0].lines[0], SHORTCUT_COUNT.to_string());
+}
+
+#[test]
+fn live_effect_sandboxing_reports_the_backend_and_forced_network_off() {
+    let loaded = model(None);
+    let status = AgentSettingsStatus {
+        codex_installed: None,
+        claude_code_installed: None,
+        effective_backend: Some(IsolationClass::OsSandbox),
+        fallback_reason: None,
+        mcp_endpoint_enabled: false,
+        mcp_endpoint_address: None,
+    };
+    let with = live_effect(&effect_inputs(
+        &loaded,
+        Some(SettingCategory::Sandboxing),
+        None,
+        Some(&status),
+    ))
+    .expect("cards");
+    let without =
+        live_effect(&effect_inputs(&loaded, Some(SettingCategory::Sandboxing), None, None))
+            .expect("cards");
+    assert_eq!(with[0].lines.len(), without[0].lines.len() + 2);
+    assert!(
+        with[0].lines.contains(&copy::effect_line(copy::EFFECT_NETWORK, copy::EFFECT_NETWORK_OFF))
+    );
 }

@@ -23,6 +23,7 @@ pub fn settings_shell(
     close: impl IntoElement,
     tree: impl IntoElement,
     page: impl IntoElement,
+    aside: impl IntoElement,
 ) -> Div {
     let header = div()
         .flex()
@@ -45,5 +46,5 @@ pub fn settings_shell(
         .flex_col()
         .size_full()
         .child(header)
-        .child(div().flex().flex_1().min_h_0().child(tree).child(page))
+        .child(div().flex().flex_1().min_h_0().child(tree).child(page).child(aside))
 }

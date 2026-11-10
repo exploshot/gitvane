@@ -51,7 +51,9 @@ pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
-pub use settings_row_frame::{label_actions_row, settings_row_frame};
+pub use settings_row_frame::{
+    FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
+};
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;

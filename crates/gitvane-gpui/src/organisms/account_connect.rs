@@ -2,9 +2,7 @@ use gpui::prelude::*;
 use gpui::{AnyElement, Div, div};
 use shared_types::provider::ProviderSignInStatus;
 
-use crate::atoms::{
-    ActionHandler, action_click, muted_text, section_title, text_action, text_input,
-};
+use crate::atoms::{ActionHandler, action_click, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     ACCOUNT_CONNECT_SELECTOR, ACCOUNT_DEPLOYMENT_ID, ACCOUNT_KIND_ID, ACCOUNT_SIGN_IN_CANCEL_ID,
@@ -13,9 +11,8 @@ use crate::element_ids::{
     ACCOUNT_SUBMIT_ID, ACCOUNT_TOGGLE_ID, ACCOUNT_TOKEN_KIND_ID, account_field_id,
 };
 use crate::model::{AccountAction, AccountField, AccountForm, SignInAvailability, sign_in_line};
-use crate::molecules::{label_actions_row, settings_row_frame};
+use crate::molecules::{FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input};
 
-const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
 const TRUSTED_ROOT_MIN_HEIGHT_PX: f32 = 72.0;
 
 fn shown(form: &AccountForm, field: AccountField) -> String {
@@ -27,35 +24,21 @@ fn shown(form: &AccountForm, field: AccountField) -> String {
     }
 }
 
-fn cycle(
-    selector: &'static str,
-    label: &'static str,
-    value: &'static str,
-    on_action: &ActionHandler<AccountAction>,
-    action: AccountAction,
-) -> Div {
-    settings_row_frame(
-        selector.to_owned(),
-        [section_title(label).into_any_element()],
-        [text_action(selector, value, true, action_click(on_action, action)).into_any_element()],
-    )
-}
-
 fn field_row(
     form: &AccountForm,
     field: AccountField,
     on_action: &ActionHandler<AccountAction>,
 ) -> Div {
     let height = if field.multiline() { TRUSTED_ROOT_MIN_HEIGHT_PX } else { FIELD_MIN_HEIGHT_PX };
-    let input = text_input(
+    labeled_input(
         account_field_id(field.label()),
+        field.label(),
         &shown(form, field),
         field.placeholder(),
         form.focused() == Some(field),
         height,
+        action_click(on_action, AccountAction::Focus(field)),
     )
-    .on_click(action_click(on_action, AccountAction::Focus(field)));
-    div().flex().flex_col().gap_1().child(section_title(field.label())).child(input)
 }
 
 fn sign_in_panel(
@@ -75,12 +58,11 @@ fn sign_in_panel(
         let note = (availability == SignInAvailability::NotConfigured)
             .then(|| muted_text(copy::ACCOUNT_SIGN_IN_NOT_CONFIGURED));
         return panel
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_SCOPE_ID,
                 copy::ACCOUNT_SCOPE,
                 form.scope_label(),
-                on_action,
-                AccountAction::CycleScope,
+                action_click(on_action, AccountAction::CycleScope),
             ))
             .children(note)
             .child(text_action(
@@ -154,26 +136,23 @@ pub fn account_connect(
             .flex()
             .flex_col()
             .gap_3()
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_KIND_ID,
                 copy::ACCOUNT_PROVIDER,
                 form.kind_label(),
-                on_action,
-                AccountAction::CycleKind,
+                action_click(on_action, AccountAction::CycleKind),
             ))
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_DEPLOYMENT_ID,
                 copy::ACCOUNT_HOSTING,
                 form.deployment_label(),
-                on_action,
-                AccountAction::CycleDeployment,
+                action_click(on_action, AccountAction::CycleDeployment),
             ))
-            .child(cycle(
+            .child(cycle_row(
                 ACCOUNT_TOKEN_KIND_ID,
                 copy::ACCOUNT_TOKEN_KIND,
                 form.token_kind_label(),
-                on_action,
-                AccountAction::CycleTokenKind,
+                action_click(on_action, AccountAction::CycleTokenKind),
             ))
             .children(AccountField::ALL.map(|field| field_row(form, field, on_action)))
             .child(muted_text(copy::ACCOUNT_TOKEN_HELP))

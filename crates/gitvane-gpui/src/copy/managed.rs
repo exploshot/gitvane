@@ -31,6 +31,31 @@ pub const LAYER_ACTIVE: &str = "active";
 pub const LAYER_INACTIVE: &str = "inactive";
 pub const LAYER_CORRUPT: &str = "corrupt";
 pub const LAYER_INCOMPATIBLE: &str = "incompatible";
+pub const LAYER_UNVERIFIED: &str = "Unverified";
+pub const LAYER_VERIFIED: &str = "Verified";
+pub const LAYER_FIELD_UNAVAILABLE: &str = "unavailable";
+pub const LAYER_DISCLAIMER: &str = "Self-built or modified images are unsupported and unverified.";
+pub const LAYER_NAME: &str = "Layer name";
+pub const LAYER_NAME_PLACEHOLDER: &str = "my-tools";
+pub const LAYER_SOURCE: &str = "Package source";
+pub const LAYER_SOURCE_PACKAGES: &str = "Packages";
+pub const LAYER_SOURCE_FLAKE: &str = "Flake";
+pub const LAYER_PACKAGES: &str = "Nixpkgs attributes";
+pub const LAYER_PACKAGES_PLACEHOLDER: &str = "ripgrep fd";
+pub const LAYER_PACKAGES_HINT: &str = "Separate attribute names with spaces.";
+pub const LAYER_FLAKE: &str = "Flake reference";
+pub const LAYER_FLAKE_PLACEHOLDER: &str = "nixpkgs#ripgrep";
+pub const LAYER_FLAKE_HINT: &str =
+    "Use a nixpkgs flake attribute. The base revision is pinned automatically.";
+pub const LAYER_BUILD: &str = "Build layer";
+pub const LAYER_REFRESH: &str = "Refresh layers";
+pub const LAYER_BUILD_FAILED: &str = "The guest layer could not be built";
+pub const LAYER_RESOURCES_UNAVAILABLE: &str = "The packaged build resources are unavailable";
+pub const JOB_BUILDING_LAYER: &str = "Building guest layer";
+pub const JOB_REFRESHING_LAYERS: &str = "Reading user layers";
+pub const LAYER_DIGEST_LABEL: &str = "Local digest";
+pub const LAYER_BYTES_LABEL: &str = "Bytes";
+pub const LAYER_REVISION_LABEL: &str = "Built against nixpkgs";
 pub const ABOUT_VERSION: &str = "Version";
 pub const ABOUT_DATA_DIRECTORY: &str = "Data directory";
 pub const ABOUT_SETTINGS_FILE: &str = "Settings file";
@@ -141,6 +166,29 @@ pub fn guest_layer_detail(
         .chain(std::iter::once(digest.to_owned()))
         .collect::<Vec<_>>()
         .join(GUEST_LAYER_DETAIL_SEPARATOR)
+}
+
+pub fn layer_detail(
+    state: &str,
+    unverified: bool,
+    digest: Option<&str>,
+    bytes: Option<u64>,
+    revision: Option<&str>,
+) -> String {
+    let verdict = if unverified { LAYER_UNVERIFIED } else { LAYER_VERIFIED };
+    let bytes = bytes.map(|bytes| bytes.to_string());
+    [
+        state.to_owned(),
+        verdict.to_owned(),
+        layer_field(LAYER_DIGEST_LABEL, digest),
+        layer_field(LAYER_BYTES_LABEL, bytes.as_deref()),
+        layer_field(LAYER_REVISION_LABEL, revision),
+    ]
+    .join(GUEST_LAYER_DETAIL_SEPARATOR)
+}
+
+fn layer_field(label: &str, value: Option<&str>) -> String {
+    format!("{label}: {}", value.unwrap_or(LAYER_FIELD_UNAVAILABLE))
 }
 
 pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {

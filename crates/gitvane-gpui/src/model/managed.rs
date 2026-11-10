@@ -41,6 +41,8 @@ pub enum ManagedCommand {
     RemoveModel { account: String, revision: String },
     ActivateLayer(String),
     RemoveLayer(String),
+    BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
+    RefreshLayers,
     FetchGuestLayer(String),
     RemoveGuestLayer(String),
     RemoveAllGuestLayers,
@@ -61,6 +63,8 @@ impl ManagedCommand {
             Self::RemoveAllGuestLayers => copy::JOB_REMOVING_ALL_GUEST_LAYERS,
             Self::PruneGuestLayers => copy::JOB_PRUNING_GUEST_LAYERS,
             Self::RefreshGuestLayers => copy::JOB_REFRESHING_GUEST_LAYERS,
+            Self::BuildLayer { .. } => copy::JOB_BUILDING_LAYER,
+            Self::RefreshLayers => copy::JOB_REFRESHING_LAYERS,
             _ => copy::JOB_CHANGING_MANAGED,
         }
     }
@@ -69,8 +73,15 @@ impl ManagedCommand {
         match self {
             Self::Fetch(_) => CommandKind::Fetch.failure(error),
             Self::Push(_) => CommandKind::Push.failure(error),
+            Self::BuildLayer { .. } => copy::LAYER_BUILD_FAILED,
             _ => copy::MANAGED_MUTATION_FAILED,
         }
+    }
+}
+
+impl ManagedCommand {
+    pub fn builds_layer(&self) -> bool {
+        matches!(self, Self::BuildLayer { .. })
     }
 }
 
@@ -260,7 +271,14 @@ pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
             } else {
                 vec![activate, remove]
             };
-            row(&layer.name, &layer.name, state, actions)
+            let detail = copy::layer_detail(
+                state,
+                layer.unverified,
+                layer.sha256.as_deref(),
+                layer.bytes,
+                layer.nixpkgs_revision.as_deref(),
+            );
+            row(&layer.name, &layer.name, detail, actions)
         })
         .collect()
 }

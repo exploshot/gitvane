@@ -8,6 +8,7 @@ mod engine;
 mod footer;
 mod graph;
 mod inspection;
+mod layer_form;
 mod managed;
 mod management;
 mod message_rows;
@@ -57,9 +58,11 @@ pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
+pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows,
+    layer_rows, model_provider_rows,
 };
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,

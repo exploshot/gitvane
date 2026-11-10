@@ -538,12 +538,17 @@ pub const ACCOUNT_SIGN_IN_ID: &str = "account-sign-in-github";
 pub const ACCOUNT_SIGN_IN_CANCEL_ID: &str = "account-sign-in-cancel";
 pub const ACCOUNT_SIGN_IN_OPEN_ID: &str = "account-sign-in-open";
 pub const ACCOUNT_SIGN_IN_COPY_ID: &str = "account-sign-in-copy";
+pub const LAYER_BUILD_SELECTOR: &str = "layer-build";
+pub const LAYER_SOURCE_ID: &str = "layer-source";
+pub const LAYER_BUILD_ID: &str = "layer-build-submit";
+pub const LAYER_REFRESH_ID: &str = "layer-refresh";
 pub const ACCOUNT_SCOPE_ID: &str = "account-scope";
 pub const ACCOUNT_KIND_ID: &str = "account-kind";
 pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
 const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
+const LAYER_FIELD_PREFIX: &str = "layer-field-";
 const MANAGED_PAGE_PREFIX: &str = "managed-page-";
 const MANAGED_ROW_PREFIX: &str = "managed-row-";
 const MANAGED_ACTION_PREFIX: &str = "managed-action-";
@@ -615,6 +620,10 @@ pub fn managed_row_selector(row: &str) -> String {
 
 pub fn account_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
+}
+
+pub fn layer_field_id(label: &str) -> SharedString {
+    SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
 }
 
 pub fn managed_action_id(row: &str, label: &str) -> SharedString {

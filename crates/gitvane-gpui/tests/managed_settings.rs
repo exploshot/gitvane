@@ -14,10 +14,10 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage,
-    ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability, TagState,
-    about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows,
+    AccountAction, AccountField, AccountForm, LayerField, LayerForm, ManagedCommand, ManagedDetail,
+    ManagedPage, ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability,
+    TagState, about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows,
+    guest_layer_rows, layer_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -35,6 +35,7 @@ use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymen
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
 };
+use shared_types::user_guest_layer::UserLayerStatus;
 use shared_types::{AgentSettingsStatus, RemoteEntry};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -60,6 +61,11 @@ const INVALID_PROGRAM: &str = "../escape";
 const SEEDED_LOGIN: &str = "seeded-login";
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
+const LAYER_NAME: &str = "tools";
+const LAYER_FLAKE: &str = "nixpkgs#ripgrep";
+const LAYER_DIGEST: &str = "abc123digest";
+const LAYER_REVISION: &str = "rev456";
+const LAYER_BYTES: u64 = 8192;
 const MISSING_LAYER: &str = "layer-that-does-not-exist";
 const PINNED_DIGEST: &str = "sha256:pinned";
 const SHIPPED_BYTES: u64 = 4096;
@@ -258,6 +264,69 @@ fn about_and_layer_rows_carry_no_actions() {
     assert_eq!(rows.len(), ABOUT_ROW_COUNT);
     assert!(rows.iter().all(|row| row.actions.is_empty()));
     assert!(layer_rows(&[]).is_empty());
+}
+
+fn user_layer(name: &str, unverified: bool) -> UserLayerStatus {
+    UserLayerStatus {
+        name: name.to_owned(),
+        active: false,
+        installed: true,
+        corrupt: false,
+        incompatible: false,
+        nixpkgs_revision: Some(LAYER_REVISION.to_owned()),
+        sha256: Some(LAYER_DIGEST.to_owned()),
+        bytes: Some(LAYER_BYTES),
+        unverified,
+    }
+}
+
+#[test]
+fn layer_rows_show_digest_bytes_revision_and_the_unverified_state() {
+    let layers = [user_layer("tools", true), user_layer("verified", false)];
+    let rows = layer_rows(&layers);
+    assert_eq!(rows.len(), layers.len());
+    let text = exposed_text(&rows[0]);
+    for field in
+        [LAYER_DIGEST, LAYER_BYTES.to_string().as_str(), LAYER_REVISION, copy::LAYER_UNVERIFIED]
+    {
+        assert!(text.contains(&field.to_lowercase()), "{field}");
+    }
+    assert!(exposed_text(&rows[1]).contains(&copy::LAYER_VERIFIED.to_lowercase()));
+}
+
+#[test]
+fn layer_form_builds_a_package_or_flake_request_from_its_fields() {
+    let mut form = LayerForm::default();
+    form.set_text(LayerField::Name, format!(" {LAYER_NAME} "));
+    form.set_text(LayerField::Packages, "ripgrep   fd".to_owned());
+    form.set_text(LayerField::Flake, LAYER_FLAKE.to_owned());
+    assert_eq!(
+        form.command(),
+        ManagedCommand::BuildLayer {
+            name: LAYER_NAME.to_owned(),
+            packages: vec!["ripgrep".to_owned(), "fd".to_owned()],
+            flake_ref: None,
+        }
+    );
+    form.cycle_source();
+    assert_eq!(form.fields(), [LayerField::Name, LayerField::Flake]);
+    assert_eq!(
+        form.command(),
+        ManagedCommand::BuildLayer {
+            name: LAYER_NAME.to_owned(),
+            packages: Vec::new(),
+            flake_ref: Some(LAYER_FLAKE.to_owned()),
+        }
+    );
+}
+
+#[gpui::test]
+fn failing_layer_build_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    let command = LayerForm::default().command();
+    fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::LAYER_BUILD_FAILED.to_owned()]);
 }
 
 fn provider_account(id: &str) -> ProviderAccount {

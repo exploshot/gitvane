@@ -96,7 +96,7 @@ pub use repository_commands::{
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
-    CategoryEntry, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage,
+    ACCENT_KEY, CategoryEntry, RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage,
     SettingsState, ShellNavigation, ShellPage,
 };
 pub use summary::SummaryTabView;

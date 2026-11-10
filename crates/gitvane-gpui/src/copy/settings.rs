@@ -124,3 +124,8 @@ pub fn signing_effective(effective: &SourcedSigningValue) -> String {
     };
     format!("{SIGNING_EFFECTIVE}: {value} ({source})")
 }
+
+pub const APPEARANCE_PREVIEW_TITLE: &str = "Preview";
+pub const APPEARANCE_PREVIEW_TEXT: &str =
+    "The quick brown fox jumps over the lazy dog. Changes show here before they are saved.";
+pub const APPEARANCE_PREVIEW_ACTION: &str = "Primary action";

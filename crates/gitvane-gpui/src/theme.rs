@@ -70,7 +70,7 @@ const LIGHT: Palette = Palette {
     ..DARK
 };
 
-fn accent_color(accent: AppearanceAccent) -> u32 {
+pub fn accent_color(accent: AppearanceAccent) -> u32 {
     match accent {
         AppearanceAccent::Violet => VIOLET,
         AppearanceAccent::Blue => BLUE,
@@ -78,6 +78,10 @@ fn accent_color(accent: AppearanceAccent) -> u32 {
         AppearanceAccent::Rose => 0xfb7185,
         AppearanceAccent::Amber => 0xfbbf24,
     }
+}
+
+pub fn accent_swatch(option: &str) -> Option<u32> {
+    serde_json::from_value(serde_json::Value::String(option.to_owned())).ok().map(accent_color)
 }
 
 fn row_padding(density: SurfaceDensity) -> f32 {
@@ -116,6 +120,25 @@ pub fn apply(appearance: &AppearanceSettings, cx: &mut App) {
     let system_dark =
         matches!(cx.window_appearance(), WindowAppearance::Dark | WindowAppearance::VibrantDark);
     CURRENT.with(|current| current.set(resolve(appearance, system_dark)));
+    cx.refresh_windows();
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppearanceDraft {
+    FontSize(u8),
+    ScalePercent(u16),
+}
+
+pub fn preview(draft: AppearanceDraft, cx: &mut App) {
+    CURRENT.with(|current| {
+        let shown = current.get();
+        current.set(match draft {
+            AppearanceDraft::FontSize(px) => Palette { font_size_px: f32::from(px), ..shown },
+            AppearanceDraft::ScalePercent(percent) => {
+                Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT, ..shown }
+            }
+        })
+    });
     cx.refresh_windows();
 }
 
@@ -168,6 +191,8 @@ pub const STATUS_BAR_PADDING_X_PX: f32 = 14.0;
 pub const STATUS_BAR_TEXT_PX: f32 = 11.5;
 pub const STATUS_BAR_SYNC_GAP_PX: f32 = 6.0;
 pub const STATUS_BAR_SYNC_TEXT_PX: f32 = 11.0;
+pub const ACCENT_SWATCH_PX: f32 = 12.0;
+pub const PREVIEW_CARD_GAP_PX: f32 = 8.0;
 pub const TEAL: u32 = 0x2dd4bf;
 pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;

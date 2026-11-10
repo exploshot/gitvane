@@ -10,12 +10,12 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::signing_rows::SigningRow;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_click, badge, muted_text, pressable, section_title, stepper,
-    tab_pill, text_action, text_input, toggle,
+    ActionHandler, BadgeTone, action_click, badge, muted_text, pressable, section_title,
+    status_dot, stepper, tab_pill, text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
-use crate::model::cli_gate;
+use crate::model::{ACCENT_KEY, cli_gate};
 use crate::molecules::{
     ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
 };
@@ -47,6 +47,10 @@ fn set_click(
     action_click(handler, SettingEdit { key, change: SettingChange::Set(value) })
 }
 
+fn accent_swatch(key: &str, option: &str) -> Option<u32> {
+    (key == ACCENT_KEY).then(|| theme::accent_swatch(option)).flatten()
+}
+
 fn choice_control(
     key: &'static str,
     options: &'static [&'static str],
@@ -58,7 +62,12 @@ fn choice_control(
         let gate = cli_gate(key, option, status);
         pressable(
             tab_pill(
-                div().text_sm().child(copy::agent_cli_option(option, gate.status)),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(accent_swatch(key, option).map(status_dot))
+                    .child(div().text_sm().child(copy::agent_cli_option(option, gate.status))),
                 *option == current,
             ),
             setting_control_id(key, option),

@@ -9,7 +9,8 @@ use std::rc::Rc;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    KEY_ESCAPE, SETTINGS_CLOSE_ID, SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
+    APPEARANCE_PREVIEW_SELECTOR, KEY_ENTER, KEY_ESCAPE, SETTINGS_CLOSE_ID,
+    SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selector,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
@@ -20,16 +21,19 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
-use gitvane_gpui::views::{SettingsClosed, SettingsView};
+use gitvane_gpui::theme::{self, AppearanceDraft};
+use gitvane_gpui::views::{SettingsApplied, SettingsClosed, SettingsView};
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
-use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
+use shared_types::settings_schema::{
+    SETTING_DESCRIPTORS, SettingCategory, SettingKind, SettingScope,
+};
 use shared_types::{
     AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
     SigningValues, SourcedSigningValue,
 };
 use workspace_runtime::settings_document::{
-    Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument,
+    NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
 
@@ -39,6 +43,14 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
+const FONT_SIZE_KEY: &str = "appearance.fontSizePx";
+const SCALE_PERCENT_KEY: &str = "appearance.scalePercent";
+const PREVIEWED_FONT_SIZE: u8 = 17;
+const CLEAR_FIELD: &str = "backspace backspace backspace backspace backspace backspace";
+const TYPE_PREVIEWED_FONT_SIZE: &str = "1 7";
+const TYPE_OUT_OF_RANGE: &str = "9";
+const ACCENT_KEY: &str = "appearance.accent";
+const UNKNOWN_ACCENT: &str = "magenta";
 const DESCRIPTOR_FLOOR: usize = 30;
 const DISPLAY_KIND_COUNT: usize = 8;
 const SANDBOX_QUERY: &str = "SANDBOX";
@@ -720,4 +732,143 @@ fn signing_rows_join_the_git_category_and_follow_the_query() {
     );
     model.set_scope(SettingScope::Repository);
     assert!(model.page().signing.is_empty());
+}
+
+fn attached_settings(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<SettingsView>,
+    gpui::Entity<MessageCentre>,
+    tempfile::TempDir,
+    &mut VisualTestContext,
+) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let reported = messages.clone();
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    (view, reported, directory, window_cx)
+}
+
+fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestContext) {
+    theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
+    view.update(cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx);
+        view.begin(FONT_SIZE_KEY, cx);
+    });
+    cx.update(|window, cx| view.read(cx).focus(window, cx));
+    support::redraw(cx);
+}
+
+#[gpui::test]
+fn font_size_draft_previews_live_and_escape_restores_the_stored_palette(cx: &mut TestAppContext) {
+    let (view, _, _directory, window_cx) = attached_settings(cx);
+    let applied = std::rc::Rc::new(std::cell::Cell::new(0_usize));
+    let counter = applied.clone();
+    window_cx.update(|_, cx| {
+        cx.subscribe(&view, move |_, _: &SettingsApplied, cx| {
+            counter.set(counter.get() + 1);
+            theme::apply(&shared_types::durable::AppearanceSettings::default(), cx);
+        })
+        .detach()
+    });
+    font_edit_session(&view, window_cx);
+    assert!(support::bounds(window_cx, APPEARANCE_PREVIEW_SELECTOR.to_owned()).is_some());
+    let stored = theme::palette().font_size_px;
+    window_cx.simulate_keystrokes(CLEAR_FIELD);
+    window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
+    assert_eq!(theme::palette().font_size_px, f32::from(PREVIEWED_FONT_SIZE));
+    assert_ne!(theme::palette().font_size_px, stored);
+    assert_eq!(applied.get(), 1);
+    window_cx.simulate_keystrokes(KEY_ESCAPE);
+    assert_eq!(theme::palette().font_size_px, stored);
+    assert_eq!(applied.get(), 2);
+    view.update(window_cx, |view, cx| {
+        view.open_at(SettingsDestination::Category(SettingCategory::Git), cx)
+    });
+    support::redraw(window_cx);
+    assert!(support::bounds(window_cx, APPEARANCE_PREVIEW_SELECTOR.to_owned()).is_none());
+}
+
+#[gpui::test]
+fn an_out_of_range_draft_drops_the_preview_and_is_reported_on_commit(cx: &mut TestAppContext) {
+    let (view, messages, _directory, window_cx) = attached_settings(cx);
+    window_cx.update(|_, cx| {
+        cx.subscribe(&view, |_, _: &SettingsApplied, cx| {
+            theme::apply(&shared_types::durable::AppearanceSettings::default(), cx)
+        })
+        .detach()
+    });
+    font_edit_session(&view, window_cx);
+    let stored = theme::palette().font_size_px;
+    window_cx.simulate_keystrokes(CLEAR_FIELD);
+    window_cx.simulate_keystrokes(TYPE_PREVIEWED_FONT_SIZE);
+    assert_ne!(theme::palette().font_size_px, stored);
+    window_cx.simulate_keystrokes(TYPE_OUT_OF_RANGE);
+    assert_eq!(theme::palette().font_size_px, stored);
+    window_cx.simulate_keystrokes(KEY_ENTER);
+    let reported = summaries(&messages, window_cx);
+    assert_eq!(count(&reported, copy::SETTINGS_NUMBER_REJECTED), 1);
+    assert_eq!(theme::palette().font_size_px, stored);
+}
+
+fn number_bounds(model: &SettingsModel, key: &str) -> NumberBounds {
+    match model.display(key) {
+        Some(SettingDisplay::Number { bounds, .. }) => *bounds,
+        other => panic!("{key} is not a number row: {other:?}"),
+    }
+}
+
+fn accent_options() -> &'static [&'static str] {
+    SETTING_DESCRIPTORS
+        .iter()
+        .find_map(|descriptor| match (descriptor.key == ACCENT_KEY, &descriptor.kind) {
+            (true, SettingKind::Choice { options }) => Some(*options),
+            _ => None,
+        })
+        .expect("accent descriptor")
+}
+
+#[test]
+fn appearance_drafts_cover_font_and_scale_only_and_only_in_range() {
+    let model = model(None);
+    let font = number_bounds(&model, FONT_SIZE_KEY);
+    let scale = number_bounds(&model, SCALE_PERCENT_KEY);
+    for bounds in [font, scale] {
+        assert!(bounds.max > bounds.min);
+    }
+    let draft = |key: &str, bounds: NumberBounds, value: u64| {
+        model.appearance_draft(key, &bounds.unit.format(value))
+    };
+    assert_eq!(
+        draft(FONT_SIZE_KEY, font, PREVIEWED_FONT_SIZE.into()),
+        Some(AppearanceDraft::FontSize(PREVIEWED_FONT_SIZE))
+    );
+    assert_eq!(draft(FONT_SIZE_KEY, font, font.max + 1), None);
+    assert_eq!(draft(FONT_SIZE_KEY, font, font.min - 1), None);
+    assert_eq!(
+        draft(SCALE_PERCENT_KEY, scale, scale.max),
+        u16::try_from(scale.max).ok().map(AppearanceDraft::ScalePercent)
+    );
+    assert_eq!(draft(SCALE_PERCENT_KEY, scale, scale.max + 1), None);
+    assert_eq!(model.appearance_draft(DENSITY_KEY, "compact"), None);
+}
+
+#[test]
+fn every_accent_option_has_a_distinct_swatch() {
+    let options = accent_options();
+    assert!(options.len() > 1);
+    let swatches: Vec<u32> =
+        options.iter().filter_map(|option| theme::accent_swatch(option)).collect();
+    assert_eq!(swatches.len(), options.len());
+    let mut distinct = swatches.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert_eq!(distinct.len(), swatches.len());
+    assert_eq!(theme::accent_swatch(UNKNOWN_ACCENT), None);
 }

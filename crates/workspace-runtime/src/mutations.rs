@@ -1195,10 +1195,10 @@ fn dispatch_mutation(
             git_engine::delete_tag(path, &name, environment).map(MutationResult::DeleteTag)
         }
         MutationOperation::SetRef { request } => {
-            git_engine::set_ref(path, &request, environment).map(MutationResult::SetRef)
+            git_engine::set_ref(path, &request).map(MutationResult::SetRef)
         }
         MutationOperation::DeleteRef { request } => {
-            git_engine::delete_ref(path, &request, environment).map(MutationResult::DeleteRef)
+            git_engine::delete_ref(path, &request).map(MutationResult::DeleteRef)
         }
         MutationOperation::ResetBranch { request } => {
             git_engine::reset_branch(path, &request, environment).map(MutationResult::ResetBranch)

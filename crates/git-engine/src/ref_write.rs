@@ -1,46 +1,42 @@
-use std::process::Output;
-
 use git2::{ErrorCode, Oid, Reference, Repository};
 use shared_errors::Error;
 use shared_types::{RefDeleteRequest, RefSetRequest, RefWriteOutcome};
 
-use crate::git_environment::GitEnvironmentPolicy;
 use crate::repository::{git_err, open_repository};
-use crate::tags::git_command;
 use crate::validation::validated_oid;
+use crate::worktrees::list_worktrees;
 
 const SET_REF: &str = "set_ref";
 const DELETE_REF: &str = "delete_ref";
 const READ_REF: &str = "read_ref";
 const HEAD_REF: &str = "HEAD";
 const REF_PREFIX: &str = "refs/";
-const PROTECTED_PREFIXES: [&str; 2] = ["refs/heads/", "refs/tags/"];
+const HEADS_PREFIX: &str = "refs/heads/";
+const PROTECTED_PREFIXES: [&str; 2] = [HEADS_PREFIX, "refs/tags/"];
 const INVALID_REF_NAME: &str = "reference name is not valid";
 const MISSING_REF: &str = "reference does not exist";
-const UPDATE_REF: &str = "update-ref";
-const NO_DEREF: &str = "--no-deref";
-const DELETE_FLAG: &str = "-d";
-const GIT_END_OPTIONS: &str = "--";
-const EXIT_UNAVAILABLE: &str = "git update-ref terminated without an exit code";
+const ZERO_NEW_OID: &str = "new object id must not be all zeros; delete the reference instead";
+const SET_REFLOG: &str = "gv ref set";
 
-pub fn set_ref(
-    repo_path: &str,
-    request: &RefSetRequest,
-    environment: GitEnvironmentPolicy,
-) -> Result<RefWriteOutcome, Error> {
+pub fn set_ref(repo_path: &str, request: &RefSetRequest) -> Result<RefWriteOutcome, Error> {
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let new_oid = validated_oid(&request.new_oid)?;
+    if new_oid.is_zero() {
+        return Err(Error::Validation { reason: ZERO_NEW_OID.to_owned() });
+    }
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
+    refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
-    let mut command = git_command(repo_path, &repo, environment)?;
-    command.args([UPDATE_REF, NO_DEREF, GIT_END_OPTIONS, &request.ref_name]);
-    command.arg(new_oid.to_string());
-    if let Some(expected) = expected {
-        command.arg(expected.to_string());
+    match expected {
+        Some(expected) if !expected.is_zero() => repo
+            .reference_matching(&request.ref_name, new_oid, true, expected, SET_REFLOG)
+            .map(drop),
+        Some(_) => repo.reference(&request.ref_name, new_oid, false, SET_REFLOG).map(drop),
+        None => repo.reference(&request.ref_name, new_oid, true, SET_REFLOG).map(drop),
     }
-    finished(command.output(), SET_REF)?;
+    .map_err(|err| git_err(SET_REF, err))?;
     Ok(RefWriteOutcome {
         ref_name: request.ref_name.clone(),
         old_oid: current.map(|oid| oid.to_string()),
@@ -48,21 +44,20 @@ pub fn set_ref(
     })
 }
 
-pub fn delete_ref(
-    repo_path: &str,
-    request: &RefDeleteRequest,
-    environment: GitEnvironmentPolicy,
-) -> Result<RefWriteOutcome, Error> {
+pub fn delete_ref(repo_path: &str, request: &RefDeleteRequest) -> Result<RefWriteOutcome, Error> {
+    if request.ref_name == HEAD_REF {
+        return Err(Error::RefWriteProtected { ref_name: request.ref_name.clone() });
+    }
     validated_ref_name(&request.ref_name, request.allow_protected)?;
     let expected = request.expected_old_oid.as_deref().map(validated_oid).transpose()?;
+    refuse_checked_out_branch(repo_path, &request.ref_name)?;
     let repo = open_repository(repo_path)?;
     let current = current_target(&repo, &request.ref_name)?;
     check_expected(&request.ref_name, expected, current)?;
     let current = current.ok_or_else(|| Error::Validation { reason: MISSING_REF.to_owned() })?;
-    let mut command = git_command(repo_path, &repo, environment)?;
-    command.args([UPDATE_REF, NO_DEREF, DELETE_FLAG, GIT_END_OPTIONS, &request.ref_name]);
-    command.arg(current.to_string());
-    finished(command.output(), DELETE_REF)?;
+    repo.find_reference(&request.ref_name)
+        .and_then(|mut reference| reference.delete())
+        .map_err(|err| git_err(DELETE_REF, err))?;
     Ok(RefWriteOutcome {
         ref_name: request.ref_name.clone(),
         old_oid: Some(current.to_string()),
@@ -75,9 +70,32 @@ fn validated_ref_name(ref_name: &str, allow_protected: bool) -> Result<(), Error
     if !is_head && !(ref_name.starts_with(REF_PREFIX) && Reference::is_valid_name(ref_name)) {
         return Err(Error::Validation { reason: INVALID_REF_NAME.to_owned() });
     }
-    let protected = is_head || PROTECTED_PREFIXES.iter().any(|prefix| ref_name.starts_with(prefix));
+    let protected = is_head
+        || PROTECTED_PREFIXES
+            .iter()
+            .any(|prefix| strip_prefix_ignore_case(ref_name, prefix).is_some());
     if protected && !allow_protected {
         return Err(Error::RefWriteProtected { ref_name: ref_name.to_owned() });
+    }
+    Ok(())
+}
+
+fn strip_prefix_ignore_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &value[prefix.len()..])
+}
+
+fn refuse_checked_out_branch(repo_path: &str, ref_name: &str) -> Result<(), Error> {
+    let Some(branch_name) = strip_prefix_ignore_case(ref_name, HEADS_PREFIX) else {
+        return Ok(());
+    };
+    for worktree in list_worktrees(repo_path)? {
+        if worktree.branch_name.as_deref() == Some(branch_name) {
+            return Err(Error::WorktreeBranchCheckedOut {
+                branch_name: branch_name.to_owned(),
+                worktree_path: worktree.path,
+            });
+        }
     }
     Ok(())
 }
@@ -109,24 +127,5 @@ fn check_expected(
         ref_name: ref_name.to_owned(),
         expected: expected.to_string(),
         actual: current.map(|oid| oid.to_string()),
-    })
-}
-
-fn finished(output: std::io::Result<Output>, operation: &'static str) -> Result<(), Error> {
-    let output = output.map_err(|err| Error::Git { operation, detail: err.to_string() })?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let status = output
-        .status
-        .code()
-        .ok_or_else(|| Error::Git { operation, detail: EXIT_UNAVAILABLE.to_owned() })?;
-    let exit_code =
-        u8::try_from(status).map_err(|err| Error::Git { operation, detail: err.to_string() })?;
-    Err(Error::GitExit {
-        operation,
-        exit_code,
-        stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
     })
 }

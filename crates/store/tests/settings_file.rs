@@ -284,3 +284,22 @@ fn a_newer_settings_file_is_not_overwritten() {
     ));
     assert_eq!(std::fs::read_to_string(&path).expect("reread"), newer);
 }
+
+#[test]
+fn an_edited_file_wins_over_a_diverging_legacy_record_and_the_record_is_dropped() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    seed_legacy_app_settings(&store, &restoring_settings());
+    close(&store);
+    let edited = "version = 1\n[general]\nrestoreSessionOnLaunch = false\n";
+    std::fs::write(root.path().join(SETTINGS_FILE_NAME), edited).expect("edited file");
+
+    let reopened = open_app_sql_store(root.path()).expect("migrating open");
+    assert!(reopened.settings_migration_report().failures.is_empty());
+    assert!(!legacy_record_present(&reopened));
+    assert_eq!(get_app_settings(&reopened).expect("read"), Some(AppSettings::default()));
+    assert_eq!(
+        std::fs::read_to_string(root.path().join(SETTINGS_FILE_NAME)).expect("reread"),
+        edited
+    );
+}

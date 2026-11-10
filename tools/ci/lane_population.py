@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 955),
+    'store': ('store_integration', 959),
     'ngg': ('ngg_integration', 719),
     'providers': ('providers_integration', 1029),
     'shared-errors': ('shared_errors_integration', 58),
@@ -335,7 +335,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 954),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 958),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -401,6 +401,10 @@ ADDED_TEST_NAMES = {
         'settings_file::non_canonical_and_non_repository_identities_are_refused_and_write_nothing',
         'settings_file::a_failing_staging_cleanup_is_reported_with_the_original_failure',
         'settings_file::a_newer_settings_file_is_not_overwritten',
+        'settings_file::an_edited_file_wins_over_a_diverging_legacy_record_and_the_record_is_dropped',
+        'settings_file_processes::a_held_lock_blocks_a_writing_process',
+        'settings_file_processes::two_processes_writing_concurrently_leave_a_valid_file',
+        'settings_file_processes::concurrent_openers_migrate_exactly_once',
         'durable_workspace::corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable',
         'write_set_staging::an_empty_set_stages_nothing',
         'write_set_staging::a_put_is_staged_as_a_put_only',

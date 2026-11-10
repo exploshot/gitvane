@@ -92,6 +92,8 @@ mod repository_settings_migration;
 mod review_marks;
 #[path = "../settings_file.rs"]
 mod settings_file;
+#[path = "../settings_file_processes.rs"]
+mod settings_file_processes;
 #[path = "../sql_agent_bus.rs"]
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]

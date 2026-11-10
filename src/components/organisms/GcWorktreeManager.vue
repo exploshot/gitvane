@@ -13,7 +13,6 @@ import GcRepositoryUnavailableState from '@/components/molecules/GcRepositoryUna
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
 import GcWorktreeConfirmation from '@/components/molecules/GcWorktreeConfirmation.vue'
-import GcWorktreeStatus from '@/components/organisms/GcWorktreeStatus.vue'
 import GcRemoteWorkerPanel from '@/components/organisms/GcRemoteWorkerPanel.vue'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { AGENT_LEASE_COPY, formatLeaseRemaining, isStoppableAgentLease, leaseStatusTone } from '@/constants/agentWorktreeLease'
@@ -276,7 +275,6 @@ function requestBreakLease(leaseId: string): void {
                 </GcButton>
 
               </div>
-              <GcWorktreeStatus v-if="entry.row.state !== null && entry.row.worktree.unavailableReason == null" :status="entry.row.state.status" />
               </div>
             </GcContextMenu>
           </ul>

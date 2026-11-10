@@ -3,14 +3,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 
-use crate::atoms::{muted_text, panel, scrolled_rows, virtual_list};
+use crate::atoms::{muted_text, panel, scrolled_rows, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, working_action_id,
     working_action_selector, working_row_id, working_row_selector,
 };
 use crate::model::{WorkingItem, WorkingStatus, WorkingTreeModel, unavailable_line};
-use crate::molecules::{empty_state, panel_header, working_tree_row};
+use crate::molecules::{changed_file_row, empty_state, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
@@ -59,14 +59,31 @@ fn list(
                             div()
                                 .debug_selector(move || working_action_selector(index))
                                 .size_full()
-                                .child(working_tree_row(
-                                    working_row_id(index),
-                                    working_action_id(index),
-                                    row,
-                                    model.is_selected(index),
-                                    move |_, _, cx| select(index, cx),
-                                    move |_, _, cx| toggle(index, cx),
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .size_full()
+                                        .items_center()
+                                        .child(div().flex_1().min_w_0().h_full().child(
+                                            changed_file_row(
+                                                working_row_id(index),
+                                                &row.entry,
+                                                model.is_selected(index),
+                                                move |_, _, cx| select(index, cx),
+                                            ),
+                                        ))
+                                        .children(row.group.action_label().map(|label| {
+                                            div()
+                                                .flex_none()
+                                                .px(px(theme::PANEL_PADDING_X_PX))
+                                                .child(text_action(
+                                                    working_action_id(index),
+                                                    label,
+                                                    true,
+                                                    move |_, _, cx| toggle(index, cx),
+                                                ))
+                                        })),
+                                ),
                         )
                         .into_any_element(),
                     None => div().into_any_element(),

@@ -16,7 +16,6 @@ mod pull_request_row;
 mod ref_row;
 mod row_columns;
 mod summary_tab;
-mod working_tree_row;
 
 pub use ahead_behind::ahead_behind;
 pub use attention_row::attention_row;
@@ -36,4 +35,3 @@ pub use pull_request_row::pull_request_row;
 pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
 pub use summary_tab::summary_tab;
-pub use working_tree_row::working_tree_row;

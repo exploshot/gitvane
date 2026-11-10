@@ -16,7 +16,6 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffLayoutSetting from '@/components/organisms/GcDiffLayoutSetting.vue'
 import GcDependencyDiffInsights from '@/components/organisms/GcDependencyDiffInsights.vue'
-import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcVirtualDiff from '@/components/organisms/GcVirtualDiff.vue'
 import GcImageComparison from '@/components/organisms/GcImageComparisonLoader.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
@@ -140,7 +139,6 @@ function selectedRefName(field: 'oldSha' | 'newSha'): string {
         </template>
       </GcToolbar>
       </form>
-      <GcDiscardConfirmation v-if="discardConfirmation" :confirmation="discardConfirmation" @cancel="store.cancelDiscard()" @confirm="store.confirmDiscard()" />
       <div ref="diffScrollContainer" data-diff-scroll class="min-h-0 min-w-0 flex-1 overflow-y-auto p-gc-12">
         <GcEmptyState v-if="repoPath === null" role="status" data-ui="diff.unavailable" icon="repository" :line="DIFF_COPY.noRepository" />
         <GcEmptyState v-else-if="diffLoadState === 'idle'" icon="fileDiff" :line="DIFF_COPY.idle" />

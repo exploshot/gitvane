@@ -348,7 +348,7 @@ describe('GcDiffViewer', () => {
     setActivePinia(pinia)
     useRepositoryStore(pinia).$patch({ repoPath: '/repo', loadState: 'ready' })
     const wrapper = mount(GcRepositoryView, {
-      global: { plugins: [pinia], stubs: { GcCommitGraphList: true, GcRepositoryStatusPanel: true } },
+      global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
     })
     expect(wrapper.findComponent(GcDiffViewer).exists()).toBe(false)
     await wrapper.get('[data-ui="repo.changes"]').trigger('click')

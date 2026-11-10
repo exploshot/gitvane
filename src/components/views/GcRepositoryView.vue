@@ -5,10 +5,8 @@ import { computed } from 'vue'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
-import GcDiscardConfirmation from '@/components/molecules/GcDiscardConfirmation.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcFilePath from '@/components/molecules/GcFilePath.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -25,12 +23,10 @@ import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
-import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcResizeHandle from '@/components/atoms/GcResizeHandle.vue'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcSearchInput from '@/components/atoms/GcSearchInput.vue'
-import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.vue'
 import GcToolbar from '@/components/molecules/GcToolbar.vue'
 import { REPOSITORY_COPY, REPOSITORY_UNAVAILABLE_COPY } from '@/constants/copy'
 import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
@@ -60,12 +56,12 @@ const persisted = useRepositoryViewState(base, value => { controls = value })
 const {
   repository, historyPurge, workspace, picker, sessionGrantRequired, remoteRepository, recentUnavailableReason, repositoryFailure,
   repositoryUnavailable, removeUnavailableRepository, reopenRepository, inspection, submodules, submoduleActionPending,
-  isSubtreePullPending, isAddSubtreePending, inspectorContent, commitComposer, repositoryCommands, now, rightWidth, diffHeight,
+  isSubtreePullPending, isAddSubtreePending, inspectorContent, repositoryCommands, now, rightWidth, diffHeight,
   rightCollapsed, settingsOpen, tab, historySearchOpen, search, workspaceElement, compactHeader, graphReveal, focused, diffClosed,
   columnsElement, availableDiffHeight, displayedDiffHeight, workingRowKey, workingCounts, file, filePath, paneLoading, paneError,
   hydrationStatus, showDiff, expandedDiff, canStage, canEditSource, saveWorkingFile, diffContextKey, comparisonLabel, comparisonTarget,
   inspectorHeading, inspectorEntries, fileQuery, workingComparison, onWorkspaceKeydown, changeCount, acceptSelection, focusCommit,
-  showChanges, showHistory, inspectWorktree, selectStatusFile, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles,
+  showChanges, showHistory, inspectWorktree, selectChangesFile, ignoreWorkingFile, mutateWorkingFile, mutateWorkingFiles,
   selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule, openSubmodule, openInspectedWorktree, initSubmodule,
   syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree, parentTab, backToParent, closeDiff, refresh, repoPath,
   selectedSha, selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending, discardConfirmation, surface,
@@ -168,10 +164,6 @@ const stashTabs = computed(() => [
             <GcSearchInput v-if="tab === 'history'" v-model="search" class="history-search" :maxlength="WORKTREE_VIEW_SEARCH_MAX_LENGTH" :label="copy.search" :placeholder="copy.search" :title="copy.searchScope" />
             </template>
           </GcToolbar>
-          <div v-show="tab === 'changes' && !(focused && showDiff)" class="working-changes">
-            <GcRepositoryStatusPanel v-model:query="fileQuery" :selected-key="workingRowKey" @select="selectStatusFile" />
-          </div>
-          <GcDiscardConfirmation v-if="discardConfirmation && canStage" :confirmation="discardConfirmation" @cancel="repository.cancelDiscard()" @confirm="repository.confirmDiscard()" />
           <GcResizeHandle v-if="showDiff && !focused" :model-value="displayedDiffHeight" axis="y" @update:model-value="diffHeight = $event" :direction="-1" :min="REPO_LAYOUT.minDiff" :max="availableDiffHeight" :label="copy.resizeDiff" />
           <div v-if="showDiff" class="repo-diff-slot" :class="{ focused }" :style="focused ? {} : { height: `${displayedDiffHeight}px` }">
             <GcRepositoryDiffPanel :repo-path="inspectionPath !== null ? inspectionOperationPath : repoPath" :file="file" :path="filePath ?? DIFF_COPY.heading" :loading="paneLoading" :hydration-status="hydrationStatus" :error="paneError" :comparison="comparisonLabel" :context-key="diffContextKey" :target="comparisonTarget" :focused="focused" :selectable="canStage" :editable="canEditSource" :edit-pending="diffLoadState !== 'ready'" :save="saveWorkingFile" :selection-disabled="diffLoadState !== 'ready' || Object.values(stagingPending).some(Boolean)" @close="closeDiff" @focus="focused = !focused">
@@ -202,25 +194,6 @@ const stashTabs = computed(() => [
             <template v-if="inspectionPath !== null">
               <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ visibleRepositoryText(inspectionPath) }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><GcButton size="text" variant="accent" data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></GcButton><small>{{ copy.inspecting }}</small></template></div>
             </template>
-            <template v-if="inspectionPath !== null || selectedSha === null">
-              <GcWorkingChangesLists v-if="(tab !== 'changes' || inspectionPath !== null) && (inspectionPath !== null ? inspectionOperationPath : repoPath) !== null" v-model:query="fileQuery"
-                :repo-path="(inspectionPath !== null ? inspectionOperationPath : repoPath)!" :active-comparison="workingComparison" :entries="inspectorEntries"
-                :stats="inspectionPath !== null ? inspection.counts.stats.value : workingStats"
-                :active-updating="inspectionPath !== null ? inspection.counts.updating.value : workingCounts.updating.value"
-                :selected-path="inspectionPath !== null ? inspectionSelectedPath : workingDiffPath"
-                :staging-enabled="inspectionPath === null && repoPath !== null"
-                :loaded-for="inspectionPath !== null ? inspection.loadedFor.value : repository.diffLoadedFor"
-                :target="inspectionPath !== null ? { kind: workingComparison } : diffTarget"
-                :revision="repository.refreshRevision" :collection-revision="inspectionPath === null ? repository.diffGeneration : repository.worktreeGeneration" @select="selectChangesFile"
-                @prioritize="paths => inspectionPath !== null ? inspection.counts.prioritize(paths) : workingCounts.prioritize(paths)"
-                @mutate-file="(path, verb) => repository.mutateFile(path, verb)"
-                :mutate-file="mutateWorkingFile"
-                :mutate-files="mutateWorkingFiles" :staging-batch="inspectionPath === null ? repository.stagingBatch : undefined"
-                @ignore-file="ignoreWorkingFile" />
-            </template>
-          </div>
-          <div v-if="!rightCollapsed && inspectionPath === null && selectedSha === null && repoPath !== null" class="inspector-composer">
-            <GcCommitComposer ref="commitComposer" @committed="repository.loadDiff(true)" />
           </div>
         </GcSurface>
       </div>
@@ -272,7 +245,6 @@ const stashTabs = computed(() => [
 <style scoped>
 .inspector-content.changes-content { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .changes-content > .inspection-summary, .changes-content > .inspection-note { flex: none; }
-.inspector-composer { flex: none; max-height: 45%; overflow-y: auto; border-top: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-8); }
 .repo-workspace { height: 100%; min-height: 0; display: flex; flex-direction: column; gap: var(--gc-island-gap); font-size: var(--gc-size-12); }
 .repo-workspace > .repo-toolbar { white-space: nowrap; }
 .header-divider { flex: none; width: var(--gc-size-1); height: var(--gc-size-18); background: var(--gc-bd); }
@@ -289,7 +261,6 @@ button[aria-pressed]:disabled { opacity: .4; cursor: default; }
 .explorer-column, .repo-inspector { flex: none; min-height: 0; overflow: hidden; }
 .repo-center { display: flex; flex-direction: column; min-width: var(--gc-size-280); min-height: 0; flex: 1; overflow: hidden; }
 .repo-viewbar .history-search { width: var(--gc-size-180); max-width: 100%; }
-.working-changes { min-height: 0; flex: 1; overflow: hidden; display: flex; }
 .repo-diff-slot { flex: none; min-height: var(--gc-size-140); max-height: calc(100% - var(--gc-size-75)); }
 .repo-diff-slot.focused { flex: 1; max-height: none; }
 .repo-inspector { display: flex; flex-direction: column; }

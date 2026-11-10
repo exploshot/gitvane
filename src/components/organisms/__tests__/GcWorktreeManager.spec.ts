@@ -6,7 +6,6 @@ import { nextTick } from 'vue'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
 import GcDestructiveConfirmation from '@/components/organisms/GcDestructiveConfirmation.vue'
-import GcWorkingTreeRow from '@/components/molecules/GcWorkingTreeRow.vue'
 import { AGENT_LEASE_COPY } from '@/constants/agentWorktreeLease'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { DESTRUCTIVE_CONFIRMATION_COPY } from '@/constants/destructiveConfirmation'
@@ -15,7 +14,6 @@ import { REPOSITORY_STATUS_COPY, REPOSITORY_STATUS_GROUPS } from '@/constants/re
 import { REPOSITORY_UNAVAILABLE_COPY } from '@/constants/repositoryUnavailable'
 import { TRANSIENT_READ_RETRY } from '@/constants/repositoryRefresh'
 import { transientRetryDelayMs } from '@/utils/ipcError'
-import { WORKING_TREE_COPY } from '@/constants/workingTree'
 import { useRepositoryStore } from '@/stores/repository'
 import { useMessagesStore } from '@/stores/messages'
 import { useBackgroundTasksStore } from '@/stores/backgroundTasks'
@@ -499,28 +497,6 @@ describe('GcWorktreeManager', () => {
     expect(row.get('[data-worktree-state="current"]').text()).toBe(WORKTREE_COPY.current)
     expect(wrapper.findAll('[data-worktree-remove]').length).toBeGreaterThan(0)
     expect(row.find('[data-worktree-remove]').exists()).toBe(false)
-  })
-
-  it('renders per-worktree status through the shared working-tree rows', async () => {
-    const { wrapper } = await mountManager()
-    const rows = wrapper.findAll('[data-worktree-path]')
-    expect(rows.length).toBeGreaterThan(0)
-    expect(REPOSITORY_STATUS_GROUPS.length).toBeGreaterThan(0)
-    for (const row of rows) {
-      const entries = row.findAllComponents(GcWorkingTreeRow)
-      expect(entries.length).toBeGreaterThan(0)
-      expect(entries).toHaveLength(row.findAll('[data-working-tree-row]').length)
-      const groups = entries.map((entry: VueWrapper<InstanceType<typeof GcWorkingTreeRow>>) => entry.props('group'))
-      expect(new Set(groups)).toEqual(new Set(REPOSITORY_STATUS_GROUPS))
-      expect(row.findAll('[data-working-tree-header] [role="columnheader"]').length).toBeGreaterThan(0)
-      const region = row.get('section[aria-label]')
-      expect(region.attributes('aria-label')).toBe(REPOSITORY_STATUS_COPY.heading)
-      expect(entries.every((entry: VueWrapper<InstanceType<typeof GcWorkingTreeRow>>) => entry.props('interactive') === false)).toBe(true)
-      for (const entry of row.findAll('[data-working-tree-row]')) {
-        expect(entry.findAll('button')).toHaveLength(0)
-        expect(entry.html()).not.toContain(WORKING_TREE_COPY.inspect(''))
-      }
-    }
   })
 
   it('submits all three form fields through IPC', async () => {

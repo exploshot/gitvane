@@ -713,7 +713,7 @@ where
         Command::Pr { command: pr::PrCommand::Link { command: pr::LinkCommand::Resolve } } => {
             return pr::run_resolve(global).await;
         }
-        Command::RemoteHost { command } => return remote_host::run(command, global).await,
+        Command::RemoteHost { command } => return remote_host::run(command).await,
         Command::Remote { command: remote::RemoteCommand::Worker { command } } => {
             return remote_worker::run(command, global).await;
         }
@@ -1031,7 +1031,7 @@ async fn dispatch(
             .await
         }
         Command::Remote { command } => remote::run(command, target).await,
-        Command::RemoteHost { command } => remote_host::run(command, global).await,
+        Command::RemoteHost { command } => remote_host::run(command).await,
         Command::Clone { command } => clone::run(command, global).await,
         Command::Branch { command } => branch::run(command, target).await,
         Command::Checkout { args } => checkout::run(target, args).await,

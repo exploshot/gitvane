@@ -1,5 +1,5 @@
+use crate::data_dir;
 use crate::reply::{Failure, Output};
-use crate::{GlobalArgs, data_dir};
 use clap::{Args, Subcommand};
 use gitvane_core::remote_connections::{self, SshConfigListingFailure, SshProbeFailure};
 use gitvane_core::remote_connections::{
@@ -186,7 +186,7 @@ pub enum ConsentCommand {
     List,
 }
 
-pub async fn run(command: RemoteHostCommand, global: &GlobalArgs) -> Result<Output, Failure> {
+pub async fn run(command: RemoteHostCommand) -> Result<Output, Failure> {
     match command {
         RemoteHostCommand::Connect { connection } => {
             let connected = connect(connection).await?;

@@ -522,16 +522,18 @@ impl RepositoryView {
     }
 
     fn run_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
-        if !self.working.begin_mutation() {
-            return;
+        if let Some(plan) = self.working.start(plan, commit) {
+            self.spawn_mutation(plan, commit, cx);
         }
+    }
+
+    fn spawn_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
         let WorkingMutation { job, failure, operations, follow } = plan;
         if let Some((group, _)) = &follow
             && self.working_side.is_some()
         {
             self.working_side = Some(*group);
         }
-        self.working.follow(follow);
         let running = self.runtime.mutate_all(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -539,7 +541,7 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, job, running, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.working.end_mutation();
+                    view.working.finish();
                     match outcome {
                         Ok(()) => view.finish_mutation(commit, cx),
                         Err(error) => view.fail_mutation(failure, commit, error, cx),
@@ -553,7 +555,6 @@ impl RepositoryView {
     fn finish_mutation(&mut self, commit: bool, cx: &mut Context<Self>) {
         if commit {
             self.composer.reset();
-            self.composer.set_committing(false);
             self.reload(cx);
         } else {
             self.refresh_working(cx);
@@ -575,9 +576,7 @@ impl RepositoryView {
         error: Error,
         cx: &mut Context<Self>,
     ) {
-        if commit {
-            self.composer.set_committing(false);
-        } else {
+        if !commit {
             self.refresh_working(cx);
         }
         self.messages
@@ -635,17 +634,8 @@ impl RepositoryView {
             timestamp: now.timestamp(),
             offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
         };
-        let submitted = self.composer.submit(
-            self.working.staged_count(),
-            self.identity.as_ref(),
-            self.working.head_sha(),
-            moment,
-        );
-        match submitted {
-            Ok(operation) => {
-                self.composer.set_committing(true);
-                self.run_mutation(WorkingMutation::commit(operation), true, cx);
-            }
+        match self.working.submit_commit(&self.composer, self.identity.as_ref(), moment) {
+            Ok(plan) => self.spawn_mutation(plan, true, cx),
             Err(refusal) => {
                 let line = match refusal {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
@@ -653,6 +643,7 @@ impl RepositoryView {
                     ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
                     ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
                     ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
+                    ComposerRefusal::Busy => copy::COMPOSER_BUSY,
                 };
                 self.messages.update(cx, |messages, cx| messages.push(line, None, cx));
             }
@@ -820,10 +811,7 @@ impl RepositoryView {
         let composer = commit_composer(
             summary,
             description,
-            &CommitComposer {
-                amend: self.composer.amend(),
-                committing: self.composer.committing(),
-            },
+            &CommitComposer { amend: self.composer.amend(), committing: self.working.committing() },
             Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
             Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
         );

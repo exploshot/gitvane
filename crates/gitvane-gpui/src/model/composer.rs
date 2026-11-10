@@ -20,6 +20,7 @@ pub enum ComposerRefusal {
     IdentityMissing,
     AmendHeadUnknown,
     AmendHeadChanged,
+    Busy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +36,6 @@ pub struct ComposerModel {
     amend: bool,
     amend_head: Option<String>,
     field: ComposerField,
-    committing: bool,
 }
 
 impl ComposerModel {
@@ -76,14 +76,6 @@ impl ComposerModel {
     pub fn toggle_amend(&mut self, head: Option<&str>) {
         self.amend = !self.amend;
         self.amend_head = head.filter(|_| self.amend).map(str::to_owned);
-    }
-
-    pub fn committing(&self) -> bool {
-        self.committing
-    }
-
-    pub fn set_committing(&mut self, committing: bool) {
-        self.committing = committing;
     }
 
     pub fn message(&self) -> String {
@@ -148,7 +140,7 @@ impl ComposerModel {
     }
 
     fn draft(&self) -> Self {
-        Self { committing: false, field: ComposerField::Summary, ..self.clone() }
+        Self { field: ComposerField::Summary, ..self.clone() }
     }
 }
 

@@ -110,13 +110,11 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let window = scrolled_rows(props.scroll, items.len());
     let rows = items[window.clone()]
         .iter()
-        .map(|item| match *item {
+        .filter_map(|item| match *item {
             WorkingItem::Header { group, count, filtered } => {
-                header_row(group, count, filtered, &actions.bulk)
+                Some(header_row(group, count, filtered, &actions.bulk))
             }
-            WorkingItem::File(index) => {
-                file_row(model, index, actions).unwrap_or_else(|| div().into_any_element())
-            }
+            WorkingItem::File(index) => file_row(model, index, actions),
         })
         .collect();
     virtual_list(WORKING_LIST_ID, props.scroll, items.len(), window, rows)

@@ -21,6 +21,7 @@ pub const WORKING_FILTER_PLACEHOLDER: &str = "Filter files";
 pub const WORKING_NO_MATCH: &str = "No files match the filter";
 pub const JOB_IGNORING: &str = "Ignoring file";
 pub const IGNORE_FAILED: &str = "Could not ignore the file";
+pub const COMPOSER_BUSY: &str = "Another change is still running";
 pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
 pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
     "HEAD moved since amend was enabled; toggle amend again to target the current commit";

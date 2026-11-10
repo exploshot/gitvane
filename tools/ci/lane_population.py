@@ -254,7 +254,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'commit_graph', 13),
     ('gitvane-gpui', 'diff_viewer', 14),
     ('gitvane-gpui', 'commit_detail', 11),
-    ('gitvane-gpui', 'working_tree', 23),
+    ('gitvane-gpui', 'working_tree', 26),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'ae6c232674a0f2ba530e6cf055db528178a305fdf7a589f9898314c94b5c8fed'
@@ -316,7 +316,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/diff_viewer': '8340432be12a5bf13b8e82a00086f1774c4efcae7fa5768af49a723a08cc959c',
     'gitvane-gpui/commit_detail': 'd2f088f2ffd0c08665d01163e498965d44dfe8ce0b7cbde64a82c1a0e6cf2792',
     'gitvane-gpui/commit_graph': '36ee3709cd0667f46a73f7ce58a1ccc27ba0ddc5470e0ba460a42c7fdffc8353',
-    'gitvane-gpui/working_tree': 'a51d529f69789ae058ce7b887de19933c5a2896ca1cf5bc9b36b79d9edb4cf6e',
+    'gitvane-gpui/working_tree': '8d0de4ed6d86c338ef0ce091af890f0d3e344599b7feb9973b7a962b721eaabe',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '39a2ecf0cda1632763d77d5cf0a1b7d2965a86a46b9df09fcc2f9b4c3456f992',

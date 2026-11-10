@@ -1,10 +1,12 @@
 use gpui::SharedString;
 use shared_errors::Result;
 use shared_types::{
-    DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason, WorkingTreeStatus,
+    CommitIdentity, DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason,
+    WorkingTreeStatus,
 };
 use workspace_runtime::mutations::MutationOperation;
 
+use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
 use super::detail::FileEntry;
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
@@ -158,6 +160,7 @@ pub struct WorkingTreeModel {
     head_sha: Option<String>,
     selected: Option<WorkingSelection>,
     mutating: bool,
+    committing: bool,
 }
 
 fn status_label(status: WorkingTreeStatus) -> Option<&'static str> {
@@ -306,12 +309,35 @@ impl WorkingTreeModel {
         self.rows.is_empty() && !self.source.is_empty()
     }
 
-    pub fn begin_mutation(&mut self) -> bool {
-        !std::mem::replace(&mut self.mutating, true)
+    pub fn start(&mut self, plan: WorkingMutation, commit: bool) -> Option<WorkingMutation> {
+        if std::mem::replace(&mut self.mutating, true) {
+            return None;
+        }
+        self.committing = commit;
+        self.follow(plan.follow.clone());
+        Some(plan)
     }
 
-    pub fn end_mutation(&mut self) {
+    pub fn finish(&mut self) {
         self.mutating = false;
+        self.committing = false;
+    }
+
+    pub fn committing(&self) -> bool {
+        self.committing
+    }
+
+    pub fn submit_commit(
+        &mut self,
+        composer: &ComposerModel,
+        identity: Option<&CommitIdentity>,
+        moment: CommitMoment,
+    ) -> Result<WorkingMutation, ComposerRefusal> {
+        if self.mutating {
+            return Err(ComposerRefusal::Busy);
+        }
+        let operation = composer.submit(self.staged_count(), identity, self.head_sha(), moment)?;
+        self.start(WorkingMutation::commit(operation), true).ok_or(ComposerRefusal::Busy)
     }
 
     pub fn follow(&mut self, selection: Option<WorkingSelection>) {

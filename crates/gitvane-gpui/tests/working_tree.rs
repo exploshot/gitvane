@@ -322,10 +322,62 @@ fn selection_follows_a_row_across_groups() {
 #[test]
 fn mutations_do_not_overlap() {
     let mut model = mixed();
-    assert!(model.begin_mutation());
-    assert!(!model.begin_mutation());
-    model.end_mutation();
-    assert!(model.begin_mutation());
+    assert!(model.start(model_plan(), false).is_some());
+    assert!(model.start(model_plan(), false).is_none());
+    model.finish();
+    assert!(model.start(model_plan(), false).is_some());
+}
+
+fn model_plan() -> WorkingMutation {
+    WorkingMutation::for_hunk(
+        HunkAction::Stage,
+        HunkSelection { id: HUNK_ID.to_owned(), lines: HunkLineSelection::WholeHunk },
+    )
+}
+
+fn composer_with_summary() -> ComposerModel {
+    let mut composer = ComposerModel::default();
+    composer.set_active_text("subject".to_owned());
+    composer
+}
+
+#[test]
+fn submitted_commit_dispatches_and_reenables_after_success_and_failure() {
+    let mut model = mixed();
+    let composer = composer_with_summary();
+    for _ in 0..2 {
+        let plan = model.submit_commit(&composer, Some(&identity()), MOMENT).expect("plan");
+        assert!(matches!(plan.operations.as_slice(), [MutationOperation::CreateCommit { .. }]));
+        assert!(model.committing());
+        model.finish();
+        assert!(!model.committing());
+    }
+}
+
+#[test]
+fn commit_while_another_mutation_runs_is_refused_and_does_not_disable_the_button() {
+    let mut model = mixed();
+    let composer = composer_with_summary();
+    assert!(model.start(model_plan(), false).is_some());
+    assert_eq!(
+        model.submit_commit(&composer, Some(&identity()), MOMENT).err(),
+        Some(ComposerRefusal::Busy)
+    );
+    assert!(!model.committing());
+    model.finish();
+    assert!(model.submit_commit(&composer, Some(&identity()), MOMENT).is_ok());
+}
+
+#[test]
+fn refused_commit_does_not_take_the_guard() {
+    let mut model = mixed();
+    let composer = ComposerModel::default();
+    assert_eq!(
+        model.submit_commit(&composer, Some(&identity()), MOMENT).err(),
+        Some(ComposerRefusal::EmptyMessage)
+    );
+    assert!(!model.committing());
+    assert!(model.start(model_plan(), false).is_some());
 }
 
 #[test]

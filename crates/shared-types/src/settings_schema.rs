@@ -4,7 +4,8 @@ use crate::dependency_insights::{
 };
 use crate::durable::*;
 use SettingCategory::*;
-use SettingKind::{Map, Text, Toggle};
+use SettingKind::{Bindings, Ecosystems, ReviewOrder, Text, Toggle};
+use shared_errors::SettingsEditRejection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingScope {
@@ -32,9 +33,126 @@ pub enum SettingKind {
     Toggle,
     RepositoryToggle { default: bool },
     Choice { options: &'static [&'static str] },
-    Number { min: u64, max: u64, step: u64, unit: &'static str },
+    Number { min: u64, max: u64, step: u64, unit: NumberUnit },
     Text,
-    Map,
+    Bindings,
+    Ecosystems,
+    ReviewOrder,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DurationUnit {
+    Milliseconds,
+    Seconds,
+    Hours,
+}
+
+impl DurationUnit {
+    const fn millis(self) -> u64 {
+        match self {
+            Self::Milliseconds => 1,
+            Self::Seconds => 1_000,
+            Self::Hours => 3_600_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NumberUnit {
+    Count(&'static str),
+    Duration(DurationUnit),
+}
+
+const GROUP_SIZE: usize = 3;
+const GROUP_SEPARATOR: char = ',';
+const MILLISECOND_SUFFIX: (&str, u64) = ("ms", 1);
+const DURATION_SUFFIXES: [(&str, u64); 3] = [("h", 3_600_000), ("min", 60_000), ("s", 1_000)];
+
+fn is_number_character(character: char) -> bool {
+    character.is_ascii_digit() || character == GROUP_SEPARATOR
+}
+
+pub fn group_digits(value: u64) -> String {
+    let digits = value.to_string();
+    let mut grouped = String::with_capacity(digits.len() + digits.len() / GROUP_SIZE);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(GROUP_SIZE) {
+            grouped.push(GROUP_SEPARATOR);
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+impl NumberUnit {
+    pub fn format(self, value: u64) -> String {
+        match self {
+            Self::Count(label) => format!("{} {label}", group_digits(value)).trim_end().to_owned(),
+            Self::Duration(unit) => {
+                let millis = value.saturating_mul(unit.millis());
+                match DURATION_SUFFIXES.iter().find(|(_, size)| millis % size == 0) {
+                    Some((label, size)) => format!("{} {label}", millis / size),
+                    None => format!("{millis} {}", MILLISECOND_SUFFIX.0),
+                }
+            }
+        }
+    }
+
+    pub fn parse(self, text: &str) -> Result<u64, SettingsEditRejection> {
+        let text = text.trim();
+        let suffix = text.trim_start_matches(is_number_character);
+        let number = canonical_number(&text[..text.len() - suffix.len()])?;
+        let suffix = suffix.trim();
+        match self {
+            Self::Count(label) => {
+                if suffix.is_empty() || suffix.eq_ignore_ascii_case(label) {
+                    Ok(number)
+                } else {
+                    Err(SettingsEditRejection::NumberUnitMismatch)
+                }
+            }
+            Self::Duration(unit) => {
+                let size = if suffix.is_empty() {
+                    unit.millis()
+                } else {
+                    DURATION_SUFFIXES
+                        .iter()
+                        .chain([&MILLISECOND_SUFFIX])
+                        .find(|(label, _)| label.eq_ignore_ascii_case(suffix))
+                        .ok_or(SettingsEditRejection::NumberUnitMismatch)?
+                        .1
+                };
+                let millis =
+                    number.checked_mul(size).ok_or(SettingsEditRejection::NumberOutOfRange)?;
+                if millis.is_multiple_of(unit.millis()) {
+                    Ok(millis / unit.millis())
+                } else {
+                    Err(SettingsEditRejection::NumberNotWhole)
+                }
+            }
+        }
+    }
+}
+
+fn canonical_number(text: &str) -> Result<u64, SettingsEditRejection> {
+    let (first, rest) = match text.split_once(GROUP_SEPARATOR) {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (text, None),
+    };
+    let digits = |group: &str| !group.is_empty() && group.bytes().all(|byte| byte.is_ascii_digit());
+    let canonical = digits(first)
+        && rest.is_none_or(|rest| {
+            first.len() <= GROUP_SIZE
+                && rest
+                    .split(GROUP_SEPARATOR)
+                    .all(|group| group.len() == GROUP_SIZE && digits(group))
+        });
+    if !canonical {
+        return Err(SettingsEditRejection::NumberNotParsable);
+    }
+    text.replace(GROUP_SEPARATOR, "")
+        .parse::<u64>()
+        .map_err(|_| SettingsEditRejection::NumberOutOfRange)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,8 +196,24 @@ const fn choice(options: &'static [&'static str]) -> SettingKind {
     SettingKind::Choice { options }
 }
 
-const fn number(min: u64, max: u64, step: u64, unit: &'static str) -> SettingKind {
+const fn number(min: u64, max: u64, step: u64, unit: NumberUnit) -> SettingKind {
     SettingKind::Number { min, max, step, unit }
+}
+
+const GRAPH_PAGE_SIZE_STEP: u64 = 100;
+const GRAPH_NODE_LIMIT_STEP: u64 = 1_000;
+const REFRESH_INTERVAL_STEP_MS: u64 = 1_000;
+const RECONCILIATION_INTERVAL_STEP_MS: u64 = 5_000;
+const CORPUS_BUDGET_STEP_BYTES: u64 = 64 * 1024 * 1024;
+const AGENT_MEMORY_STEP_BYTES: u64 = 256 * 1024 * 1024;
+const AGENT_RUNTIME_STEP_SECONDS: u64 = 60;
+const AGENT_OUTPUT_STEP_BYTES: u64 = 1024 * 1024;
+const MILLISECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Milliseconds);
+const SECONDS: NumberUnit = NumberUnit::Duration(DurationUnit::Seconds);
+const HOURS: NumberUnit = NumberUnit::Duration(DurationUnit::Hours);
+
+const fn count(label: &'static str) -> NumberUnit {
+    NumberUnit::Count(label)
 }
 
 pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
@@ -100,35 +234,35 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("appearance.density", Appearance, "Density", "Spacing of list rows and panels.", choice(&["comfortable", "compact", "spacious"])),
     SettingDescriptor::global("appearance.theme", Appearance, "Theme", "Light, dark or follow the system.", choice(&["system", "light", "dark"])),
     SettingDescriptor::global("appearance.accent", Appearance, "Accent", "Accent colour of the interface.", choice(&["violet", "blue", "teal", "rose", "amber"])),
-    SettingDescriptor::global("appearance.fontSizePx", Appearance, "Font size", "Base interface font size.", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, "px")),
-    SettingDescriptor::global("appearance.scalePercent", Appearance, "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, "%")),
+    SettingDescriptor::global("appearance.fontSizePx", Appearance, "Font size", "Base interface font size.", number(MIN_UI_FONT_SIZE_PX as u64, MAX_UI_FONT_SIZE_PX as u64, 1, count("px"))),
+    SettingDescriptor::global("appearance.scalePercent", Appearance, "Interface scale", "Zoom of the whole interface.", number(MIN_INTERFACE_SCALE_PERCENT as u64, MAX_INTERFACE_SCALE_PERCENT as u64, INTERFACE_SCALE_STEP_PERCENT as u64, count("%"))),
     SettingDescriptor::global("appearance.contentWidth", Appearance, "Content width", "Fluid or readable page width.", choice(&["fluid", "readable"])),
     SettingDescriptor::global("diffLayout", Review, "Diff layout", "Unified or split diff.", choice(&["unified", "split"])),
-    SettingDescriptor::global("reviewOrder", Review, "Review order", "Rules that order files in a review.", Map),
+    SettingDescriptor::global("reviewOrder", Review, "Review order", "Rules that order files in a review.", ReviewOrder),
     SettingDescriptor::global("dependencyInsights.offlineOnly", Dependencies, "Offline only", "Never contact advisory sources.", Toggle),
-    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Ecosystems", "Package ecosystems to scan.", Map),
+    SettingDescriptor::global("dependencyInsights.enabledEcosystems", Dependencies, "Ecosystems", "Package ecosystems to scan.", Ecosystems),
     SettingDescriptor::global("dependencyInsights.onlineScanEnabled", Dependencies, "Online scan", "Query advisory sources online.", Toggle),
-    SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, "hours")),
-    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, 1, "bytes")),
+    SettingDescriptor::global("dependencyInsights.syncCadenceHours", Dependencies, "Sync cadence", "Hours between advisory syncs.", number(MIN_ADVISORY_SYNC_CADENCE_HOURS as u64, MAX_ADVISORY_SYNC_CADENCE_HOURS as u64, 1, HOURS)),
+    SettingDescriptor::global("dependencyInsights.corpusBudgetBytes", Dependencies, "Corpus budget", "Disk budget of the advisory corpus.", number(MIN_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_CORPUS_BYTES, CORPUS_BUDGET_STEP_BYTES, count("bytes"))),
     SettingDescriptor::global("branchIntegration.defaultOperation", Git, "Default integration", "Operation used to integrate a branch.", choice(&["fastForwardOrMerge", "merge", "rebase"])),
     SettingDescriptor::global("branchIntegration.showChoiceMenu", Git, "Show choice menu", "Offer the other integration operations.", Toggle),
-    SettingDescriptor::global("performance.graphPageSize", Performance, "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, 1, "commits")),
-    SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, 1, "commits")),
-    SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, 1, "ms")),
-    SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, 1, "ms")),
-    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Map),
+    SettingDescriptor::global("performance.graphPageSize", Performance, "Graph page size", "Commits loaded per graph page.", number(MIN_GRAPH_PAGE_SIZE as u64, MAX_GRAPH_PAGE_SIZE as u64, GRAPH_PAGE_SIZE_STEP, count("commits"))),
+    SettingDescriptor::global("performance.graphNodeLimit", Performance, "Graph node limit", "Commits kept in a graph snapshot.", number(MIN_GRAPH_NODE_LIMIT as u64, MAX_GRAPH_NODE_LIMIT as u64, GRAPH_NODE_LIMIT_STEP, count("commits"))),
+    SettingDescriptor::global("performance.refreshIntervalMs", Performance, "Refresh interval", "Delay between status refreshes.", number(MIN_REFRESH_INTERVAL_MS as u64, MAX_REFRESH_INTERVAL_MS as u64, REFRESH_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global("performance.reconciliationIntervalMs", Performance, "Reconciliation interval", "Delay between full reconciliations.", number(MIN_RECONCILIATION_INTERVAL_MS as u64, MAX_RECONCILIATION_INTERVAL_MS as u64, RECONCILIATION_INTERVAL_STEP_MS, MILLISECONDS)),
+    SettingDescriptor::global("keyboard.bindings", Keyboard, "Shortcuts", "Chord bound to each shortcut id.", Bindings),
     SettingDescriptor::global("agents.reviewerCli", Agents, "Reviewer CLI", "Agent CLI for review runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.featureCli", Agents, "Feature CLI", "Agent CLI for feature runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.conflictCli", Agents, "Conflict CLI", "Agent CLI for conflict runs.", choice(CLI_OPTIONS)),
     SettingDescriptor::global("agents.codexModel", Agents, "Codex model", "Model used by the Codex CLI.", Text),
     SettingDescriptor::global("agents.claudeCodeModel", Agents, "Claude Code model", "Model used by the Claude Code CLI.", Text),
-    SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, "agents")),
+    SettingDescriptor::global("agents.maxConcurrentAgents", Agents, "Concurrent agents", "Agent runs executing at once.", number(MIN_CONCURRENT_AGENTS as u64, MAX_CONCURRENT_AGENTS as u64, 1, count("agents"))),
     SettingDescriptor::global("sandboxing.isolationBackend", Sandboxing, "Isolation backend", "Sandbox that isolates agent runs.", choice(&["microVm"])),
     SettingDescriptor::global("sandboxing.networkPolicy", Sandboxing, "Network policy", "Network access of agent runs.", choice(&["off", "allowlist"])),
-    SettingDescriptor::global("sandboxing.cpuCount", Sandboxing, "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, "vCPUs")),
-    SettingDescriptor::global("sandboxing.memoryBytes", Sandboxing, "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, 1, "bytes")),
-    SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, 1, "seconds")),
-    SettingDescriptor::global("sandboxing.outputBytes", Sandboxing, "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, 1, "bytes")),
+    SettingDescriptor::global("sandboxing.cpuCount", Sandboxing, "vCPUs", "Virtual CPUs per agent run.", number(MIN_AGENT_VCPUS as u64, MAX_AGENT_VCPUS as u64, 1, count("vCPUs"))),
+    SettingDescriptor::global("sandboxing.memoryBytes", Sandboxing, "Memory", "Memory per agent run.", number(MIN_AGENT_MEMORY_BYTES, MAX_AGENT_MEMORY_BYTES, AGENT_MEMORY_STEP_BYTES, count("bytes"))),
+    SettingDescriptor::global("sandboxing.runtimeSeconds", Sandboxing, "Runtime limit", "Wall-clock limit per agent run.", number(MIN_AGENT_RUNTIME_SECONDS, MAX_AGENT_RUNTIME_SECONDS, AGENT_RUNTIME_STEP_SECONDS, SECONDS)),
+    SettingDescriptor::global("sandboxing.outputBytes", Sandboxing, "Output limit", "Output kept per agent run.", number(MIN_AGENT_OUTPUT_BYTES, MAX_AGENT_OUTPUT_BYTES, AGENT_OUTPUT_STEP_BYTES, count("bytes"))),
     SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Parent directory", "Where new worktrees are created.", Text),
     SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Branch prefix", "Prefix of new worktree branches.", Text),
     SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Prune on open", "Prune stale worktrees on open.", Toggle),

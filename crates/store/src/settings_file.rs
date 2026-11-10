@@ -24,7 +24,8 @@ pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 const REPOSITORY_SETTINGS_DIRECTORY: &str = "gitvane";
 const SETTINGS_SUBJECT: &str = "settings_file";
 const VERSION_KEY: &str = "version";
-const SETTINGS_FILE_VERSION: i64 = 1;
+const SETTINGS_FILE_VERSION: i64 = 2;
+const OLDEST_READABLE_VERSION: i64 = 1;
 const LOCK_OPERATION: &str = "settings_lock";
 const LOCK_SUFFIX: &str = "toml.lock";
 const REPOSITORY_HEAD_FILE: &str = "HEAD";
@@ -187,7 +188,8 @@ pub(crate) fn read<T: DeserializeOwned>(path: &Path, scope: SettingScope) -> Res
         .as_table()
         .get_key_value(VERSION_KEY)
         .ok_or_else(|| rejection(path, &text, None, MISSING_VERSION.to_owned()))?;
-    if version.as_integer() != Some(SETTINGS_FILE_VERSION) {
+    let readable = OLDEST_READABLE_VERSION..=SETTINGS_FILE_VERSION;
+    if !version.as_integer().is_some_and(|found| readable.contains(&found)) {
         return Err(rejection(path, &text, version.span(), UNSUPPORTED_VERSION.to_owned()));
     }
     check_ranges(path, &text, &document, scope)?;

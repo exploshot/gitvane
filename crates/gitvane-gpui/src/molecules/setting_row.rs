@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
@@ -12,15 +12,27 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
+use crate::molecules::derivation_editor::derivation_editor;
+use crate::molecules::ecosystem_editor::ecosystem_editor;
+use crate::molecules::shortcut_editor::{ShortcutHandler, shortcut_editor};
+use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
 pub type EditHandler = Rc<dyn Fn(SettingEdit, &mut App)>;
-pub type BeginTextHandler = Rc<dyn Fn(&'static str, &mut App)>;
+pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
     pub edit: EditHandler,
-    pub begin_text: BeginTextHandler,
+    pub begin: BeginEditHandler,
+    pub shortcut: ShortcutHandler,
+}
+
+#[derive(Clone, Copy)]
+pub struct SettingRowState<'a> {
+    pub editing: Option<&'a str>,
+    pub recording: Option<&'a str>,
+    pub shortcuts: &'a ShortcutRegistry,
 }
 
 fn edit_click(
@@ -59,16 +71,20 @@ fn choice_control(
     }))
 }
 
-fn text_control(
+fn editable_field(
     key: &'static str,
     current: &str,
     editing: Option<&str>,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let begin = Rc::clone(&handlers.begin_text);
+    let begin = Rc::clone(&handlers.begin);
+    let shown = match editing {
+        Some(buffer) => buffer,
+        None => current,
+    };
     let field = text_input(
         setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
-        editing.unwrap_or(current),
+        shown,
         copy::SETTINGS_TEXT_PLACEHOLDER,
         editing.is_some(),
         theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
@@ -82,11 +98,12 @@ fn number_control(
     key: &'static str,
     value: u64,
     bounds: NumberBounds,
+    editing: Option<&str>,
     handlers: &SettingRowHandlers,
 ) -> Div {
     stepper(
         key,
-        SharedString::from(format!("{value} {}", bounds.unit).trim().to_owned()),
+        editable_field(key, &bounds.unit.format(value), editing, handlers),
         value > bounds.min,
         value < bounds.max,
         set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
@@ -105,8 +122,9 @@ fn unset_toggle_control(key: &'static str, handlers: &SettingRowHandlers) -> Div
     )
 }
 
-fn control(row: &SettingRow, editing: Option<&str>, handlers: &SettingRowHandlers) -> Div {
+fn control(row: &SettingRow, state: SettingRowState, handlers: &SettingRowHandlers) -> Div {
     let key = row.descriptor.key;
+    let editing = state.editing;
     match &row.display {
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
@@ -117,9 +135,21 @@ fn control(row: &SettingRow, editing: Option<&str>, handlers: &SettingRowHandler
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, handlers)
         }
-        SettingDisplay::Number { value, bounds } => number_control(key, *value, *bounds, handlers),
-        SettingDisplay::Text(current) => text_control(key, current, editing, handlers),
-        SettingDisplay::FileOnly => muted_text(copy::SETTINGS_MAP_NOTE),
+        SettingDisplay::Number { value, bounds } => {
+            number_control(key, *value, *bounds, editing, handlers)
+        }
+        SettingDisplay::Text(current) => editable_field(key, current, editing, handlers),
+        SettingDisplay::Bindings(_) => {
+            shortcut_editor(state.shortcuts, state.recording, &handlers.shortcut)
+        }
+        SettingDisplay::Ecosystems(enabled) => ecosystem_editor(key, enabled, &handlers.edit),
+        SettingDisplay::Derivations(rules) => derivation_editor(
+            key,
+            rules,
+            editable_field(key, "", editing, handlers)
+                .child(muted_text(copy::SETTINGS_RULE_PLACEHOLDER)),
+            &handlers.edit,
+        ),
     }
 }
 
@@ -138,7 +168,7 @@ fn origin_badge(row: &SettingRow, scope: SettingScope) -> Option<Div> {
 pub fn setting_row(
     row: &SettingRow,
     scope: SettingScope,
-    editing: Option<&str>,
+    state: SettingRowState,
     handlers: &SettingRowHandlers,
 ) -> Div {
     let key = row.descriptor.key;
@@ -183,7 +213,7 @@ pub fn setting_row(
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(control(row, editing, handlers))
+                .child(control(row, state, handlers))
                 .children(reset),
         )
 }

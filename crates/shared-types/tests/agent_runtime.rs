@@ -840,6 +840,7 @@ fn pool_refusals_match_their_error_codes() {
             IpcAgentRunRefusal::AccountCredentialUnavailable,
         ),
     ];
+    let expected = cases.len();
     let matched = cases
         .into_iter()
         .filter(|(reason, expected)| {
@@ -849,7 +850,7 @@ fn pool_refusals_match_their_error_codes() {
                 && value.matches_code(error.code())
         })
         .count();
-    assert_eq!(matched, 3);
+    assert_eq!(matched, expected);
 }
 
 #[test]

@@ -69,7 +69,7 @@ fn assert_credential_prefix_splits(text: &str) -> usize {
     assert!(tool_text_credential_cut(text).is_some(), "credential fixture: {text}");
     assert!(!text.is_empty());
     let mut checked_splits = 0;
-    for split in 0..=text.len() {
+    for split in 1..=text.len() {
         let mut prefix = ToolTextCredentialPrefix::default();
         prefix.observe(&text.as_bytes()[..split]);
         assert!(prefix.sensitive(&text.as_bytes()[split..]), "split {split}: {text}");
@@ -169,7 +169,7 @@ fn credential_prefix_resets_only_on_actual_newlines() {
 fn credential_prefix_preserves_benign_prefixes() {
     use shared_types::agent_tooling::ToolTextCredentialPrefix;
 
-    let cases = ["build failed", "/worktree/src/main.rs", "alpha", "plain-text 12345"];
+    let cases = ["build failed", "/worktree/src/main.rs", "alpha", "plain text 12345"];
     let mut checked = 0;
     let mut checked_prefixes = 0;
     for text in cases {

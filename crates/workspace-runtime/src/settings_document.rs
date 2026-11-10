@@ -1,12 +1,17 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
+    NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
-use shared_types::{AppSettings, RepositorySettings};
+use shared_types::{
+    AppSettings, Ecosystem, REVIEW_RELATION_KINDS, RepositorySettings, ReviewDerivationRule,
+    ReviewOrderRules,
+};
 use store::SqlStore;
 
 use crate::settings_watch::{EffectiveSettings, effective};
@@ -16,6 +21,8 @@ const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const KEY_SEPARATOR: char = '.';
 const POINTER_SEPARATOR: &str = "/";
+const DERIVATION_ARROW: &str = "=>";
+const DERIVATIONS_POINTER: &str = "/global/derivations";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingValue {
@@ -23,12 +30,53 @@ pub enum SettingValue {
     Choice(String),
     Number(u64),
     Text(String),
+    Bindings(BTreeMap<String, String>),
+    Ecosystems(Vec<Ecosystem>),
+    Derivations(Vec<ReviewDerivationRule>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingChange {
     Set(SettingValue),
+    Ecosystems(ListEdit<Ecosystem>),
+    Derivations(ListEdit<ReviewDerivationRule>),
+    Binding(BindingEdit),
     Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingEdit {
+    pub id: &'static str,
+    pub chord: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListEdit<T> {
+    Toggle(T),
+    Append(T),
+    Remove(usize),
+    Swap(usize, usize),
+}
+
+impl<T: Clone + PartialEq> ListEdit<T> {
+    fn apply(&self, key: &'static str, items: Vec<T>) -> Result<Vec<T>> {
+        let mut next = items;
+        match self {
+            Self::Toggle(item) => match next.iter().position(|other| other == item) {
+                Some(index) => drop(next.remove(index)),
+                None => next.push(item.clone()),
+            },
+            Self::Append(item) => next.push(item.clone()),
+            Self::Remove(index) if *index < next.len() => drop(next.remove(*index)),
+            Self::Swap(first, second) if *first < next.len() && *second < next.len() => {
+                next.swap(*first, *second)
+            }
+            Self::Remove(_) | Self::Swap(..) => {
+                return Err(refusal(key, SettingsEditRejection::MissingSlot));
+            }
+        }
+        Ok(next)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,7 +90,7 @@ pub struct NumberBounds {
     pub min: u64,
     pub max: u64,
     pub step: u64,
-    pub unit: &'static str,
+    pub unit: NumberUnit,
 }
 
 impl NumberBounds {
@@ -53,6 +101,18 @@ impl NumberBounds {
             value.saturating_sub(self.step).max(self.min)
         }
     }
+
+    pub fn parse(&self, text: &str) -> std::result::Result<u64, SettingsEditRejection> {
+        let value = self.unit.parse(text)?;
+        (self.min..=self.max)
+            .contains(&value)
+            .then_some(value)
+            .ok_or(SettingsEditRejection::NumberOutOfRange)
+    }
+
+    pub fn range_label(&self) -> String {
+        format!("{} - {}", self.unit.format(self.min), self.unit.format(self.max))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +122,9 @@ pub enum SettingDisplay {
     Choice { options: &'static [&'static str], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
-    FileOnly,
+    Bindings(BTreeMap<String, String>),
+    Ecosystems(Vec<Ecosystem>),
+    Derivations(Vec<ReviewDerivationRule>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,6 +182,32 @@ fn refusal(key: &'static str, reason: SettingsEditRejection) -> Error {
     Error::SettingsEdit { key, reason }
 }
 
+pub fn parse_derivation(
+    text: &str,
+) -> std::result::Result<ReviewDerivationRule, SettingsEditRejection> {
+    let rejected = SettingsEditRejection::DerivationNotParsable;
+    let (head, derived) = text.split_once(DERIVATION_ARROW).ok_or(rejected)?;
+    let (kind, source) = head.trim().split_once(char::is_whitespace).ok_or(rejected)?;
+    let (source, derived) = (source.trim(), derived.trim());
+    if derived.is_empty() || derived.contains(DERIVATION_ARROW) {
+        return Err(rejected);
+    }
+    let kind = REVIEW_RELATION_KINDS
+        .into_iter()
+        .find(|candidate| candidate.name() == kind)
+        .ok_or(rejected)?;
+    Ok(ReviewDerivationRule {
+        kind,
+        source_glob: source.to_owned(),
+        derived_glob: derived.to_owned(),
+    })
+}
+
+fn stored<T: serde::de::DeserializeOwned>(key: &'static str, value: &Value) -> Result<T> {
+    serde_json::from_value(value.clone())
+        .map_err(|_| refusal(key, SettingsEditRejection::StoredValueMismatch))
+}
+
 fn lookup<'a>(root: &'a Value, key: &str) -> Option<&'a Value> {
     key.split(KEY_SEPARATOR).try_fold(root, |node, part| node.get(part))
 }
@@ -149,7 +237,12 @@ fn display(descriptor: &SettingDescriptor, value: Option<&Value>) -> Result<Sett
             .ok_or_else(|| refusal(key, SettingsEditRejection::StoredNumberInvalid)),
         (SettingKind::Text, Some(Value::String(text))) => Ok(SettingDisplay::Text(text.clone())),
         (SettingKind::Text, Some(Value::Null)) => Ok(SettingDisplay::Text(String::new())),
-        (SettingKind::Map, Some(_)) => Ok(SettingDisplay::FileOnly),
+        (SettingKind::Bindings, Some(value)) => stored(key, value).map(SettingDisplay::Bindings),
+        (SettingKind::Ecosystems, Some(value)) => {
+            stored(key, value).map(SettingDisplay::Ecosystems)
+        }
+        (SettingKind::ReviewOrder, Some(value)) => stored::<ReviewOrderRules>(key, value)
+            .map(|rules| SettingDisplay::Derivations(rules.global.derivations)),
         (_, None) => Err(refusal(key, SettingsEditRejection::StoredValueMissing)),
         _ => Err(refusal(key, SettingsEditRejection::StoredValueMismatch)),
     }
@@ -162,7 +255,21 @@ fn written_value(
 ) -> Result<Value> {
     let key = descriptor.key;
     match (descriptor.kind, value) {
-        (SettingKind::Map, _) => Err(refusal(key, SettingsEditRejection::ReadOnly)),
+        (SettingKind::Bindings, SettingValue::Bindings(bindings)) => {
+            check_keyboard_bindings(&bindings).map_err(|reason| refusal(key, reason))?;
+            json(&bindings)
+        }
+        (SettingKind::Ecosystems, SettingValue::Ecosystems(ecosystems)) => {
+            json(&ecosystems.into_iter().collect::<BTreeSet<_>>())
+        }
+        (SettingKind::ReviewOrder, SettingValue::Derivations(derivations)) => {
+            let mut rules = existing.clone();
+            let slot = rules
+                .pointer_mut(DERIVATIONS_POINTER)
+                .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?;
+            *slot = json(&derivations)?;
+            Ok(rules)
+        }
         (SettingKind::Toggle | SettingKind::RepositoryToggle { .. }, SettingValue::Toggle(on)) => {
             Ok(Value::Bool(on))
         }
@@ -265,6 +372,23 @@ impl SettingsDocument {
             .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?;
         *slot = match (edit.change, scope) {
             (SettingChange::Set(value), _) => written_value(descriptor, slot, value)?,
+            (SettingChange::Ecosystems(list), _) => {
+                let current = list.apply(key, stored(key, slot)?)?;
+                written_value(descriptor, slot, SettingValue::Ecosystems(current))?
+            }
+            (SettingChange::Derivations(list), _) => {
+                let current =
+                    list.apply(key, stored::<ReviewOrderRules>(key, slot)?.global.derivations)?;
+                written_value(descriptor, slot, SettingValue::Derivations(current))?
+            }
+            (SettingChange::Binding(edit), _) => {
+                let mut bindings = stored::<BTreeMap<String, String>>(key, slot)?;
+                match edit.chord {
+                    Some(chord) => drop(bindings.insert(edit.id.to_owned(), chord)),
+                    None => drop(bindings.remove(edit.id)),
+                }
+                written_value(descriptor, slot, SettingValue::Bindings(bindings))?
+            }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {
                 return Err(refusal(key, SettingsEditRejection::WrongScope));

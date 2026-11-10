@@ -6,15 +6,15 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div, rgb,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
-    SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
-    save_edit,
+    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
+    SettingsDocument, parse_derivation, save_edit,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
@@ -24,7 +24,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
     SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
@@ -35,10 +35,13 @@ use crate::model::{
     ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
 use crate::molecules::{
-    BeginTextHandler, EditHandler, SettingRowHandlers, managed_row, muted_row, setting_row,
+    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, ShortcutHandler,
+    managed_row, muted_row, setting_row,
 };
 use crate::organisms::settings_tree;
+use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
+use shared_types::durable::KeyboardSettings;
 
 fn report_to(
     messages: &Entity<MessageCentre>,
@@ -91,6 +94,9 @@ pub struct SettingsView {
     model: SettingsModel,
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
+    recording: Option<&'static str>,
+    focus_out: Option<Subscription>,
+    shortcuts: ShortcutRegistry,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
@@ -112,10 +118,14 @@ impl SettingsView {
             model: SettingsModel::new(state, target),
             focus: cx.focus_handle(),
             editing: None,
+            recording: None,
+            focus_out: None,
+            shortcuts: ShortcutRegistry::defaults(Platform::current()),
             watch: None,
             backend: None,
             managed: None,
         };
+        view.refresh_shortcuts(cx);
         view.start_watch(cx);
         view
     }
@@ -233,6 +243,7 @@ impl SettingsView {
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
         self.editing = None;
+        self.refresh_shortcuts(cx);
         self.start_watch(cx);
         cx.notify();
     }
@@ -377,6 +388,7 @@ impl SettingsView {
     fn reload(&mut self, cx: &mut Context<Self>) {
         let state = load_state(&self.store, &self.messages, self.model.common(), cx);
         self.model.reload(state);
+        self.refresh_shortcuts(cx);
         cx.notify();
     }
 
@@ -406,31 +418,179 @@ impl SettingsView {
         .detach();
     }
 
-    fn begin_text(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let current = self.model.row(key).and_then(|row| match &row.display {
-            SettingDisplay::Text(text) => Some(text.clone()),
-            _ => None,
+    fn reject(&self, key: &'static str, reason: SettingsEditRejection, cx: &mut Context<Self>) {
+        self.report(
+            MessageKind::SettingsFailed,
+            Some(key.to_owned()),
+            copy::SETTINGS_WRITE_FAILED,
+            Error::SettingsEdit { key, reason }.to_string(),
+            cx,
+        );
+    }
+
+    fn refresh_shortcuts(&mut self, cx: &mut Context<Self>) {
+        if matches!(self.model.state(), SettingsState::Unavailable) {
+            return;
+        }
+        let outcome = self.model.bindings().and_then(|(_, bindings)| {
+            ShortcutRegistry::with_overrides(Platform::current(), &KeyboardSettings { bindings })
         });
-        if let Some(text) = current {
-            self.editing = Some((key, text));
-            cx.notify();
+        match outcome {
+            Ok(registry) => self.shortcuts = registry,
+            Err(error) => self.report(
+                MessageKind::SettingsFailed,
+                None,
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                error.to_string(),
+                cx,
+            ),
         }
     }
 
+    fn rebind(&mut self, id: &'static str, rebinding: Rebinding, cx: &mut Context<Self>) {
+        let outcome = self.model.bindings().and_then(|(key, _)| {
+            self.shortcuts.rebind(id, rebinding).map(|binding| (key, binding))
+        });
+        match outcome {
+            Ok((key, binding)) => {
+                self.apply_edit(SettingEdit { key, change: SettingChange::Binding(binding) }, cx)
+            }
+            Err(error) => self.report(
+                MessageKind::SettingsFailed,
+                Some(id.to_owned()),
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
+    }
+
+    fn shortcut_action(
+        &mut self,
+        id: &'static str,
+        rebinding: Option<Rebinding>,
+        cx: &mut Context<Self>,
+    ) {
+        match rebinding {
+            None => self.recording = Some(id),
+            Some(rebinding) => self.rebind(id, rebinding, cx),
+        }
+        cx.notify();
+    }
+
+    fn record(&mut self, id: &'static str, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        self.recording = None;
+        if event.keystroke.key == KEY_ESCAPE {
+            cx.notify();
+            return;
+        }
+        match Chord::from_keystroke(&event.keystroke, Platform::current()) {
+            Ok(chord) => self.rebind(id, Rebinding::Record(chord), cx),
+            Err(error) => self.report(
+                MessageKind::SettingsFailed,
+                Some(id.to_owned()),
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
+    fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let current = match self.model.row(key).map(|row| &row.display) {
+            Some(SettingDisplay::Text(text)) => Ok(text.clone()),
+            Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
+            Some(SettingDisplay::Derivations(_)) => Ok(String::new()),
+            Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
+            None => Err(SettingsEditRejection::StoredValueMissing),
+        };
+        match current {
+            Ok(text) => {
+                self.editing = Some((key, text));
+                cx.notify();
+            }
+            Err(reason) => self.reject(key, reason, cx),
+        }
+    }
+
+    fn commit_editing(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.recording.take() {
+            self.report(
+                MessageKind::SettingsFailed,
+                Some(id.to_owned()),
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                copy::SETTINGS_SHORTCUT_RECORDING_CANCELLED.to_owned(),
+                cx,
+            );
+        }
+        let Some((key, text)) = self.editing.take() else {
+            return;
+        };
+        let Some(row) = self.model.row(key) else {
+            self.reject(key, SettingsEditRejection::StoredValueMissing, cx);
+            return;
+        };
+        match row.display.clone() {
+            SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
+                Ok(parsed) if parsed == value => {}
+                Ok(parsed) => self.apply_edit(
+                    SettingEdit { key, change: SettingChange::Set(SettingValue::Number(parsed)) },
+                    cx,
+                ),
+                Err(reason) => self.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.to_owned()),
+                    copy::SETTINGS_NUMBER_REJECTED,
+                    copy::number_rejection(
+                        &Error::SettingsEdit { key, reason }.to_string(),
+                        &text,
+                        &bounds.range_label(),
+                    ),
+                    cx,
+                ),
+            },
+            SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
+            SettingDisplay::Derivations(_) => match parse_derivation(&text) {
+                Ok(rule) => self.apply_edit(
+                    SettingEdit { key, change: SettingChange::Derivations(ListEdit::Append(rule)) },
+                    cx,
+                ),
+                Err(reason) => self.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.to_owned()),
+                    copy::SETTINGS_RULE_REJECTED,
+                    format!("{}: {text}", Error::SettingsEdit { key, reason }),
+                    cx,
+                ),
+            },
+            SettingDisplay::Text(current) if current == text => {}
+            _ => self.apply_edit(
+                SettingEdit { key, change: SettingChange::Set(SettingValue::Text(text)) },
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
         self.model.select(category);
         self.managed = None;
-        self.editing = None;
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
         self.model.set_scope(scope);
-        self.editing = None;
         cx.notify();
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        if let Some(id) = self.recording {
+            self.record(id, event, cx);
+            return;
+        }
         let Some((_, buffer)) = self.editing.as_mut() else {
             if let Some(query) = edited_query(self.model.query(), &event.keystroke) {
                 self.model.set_query(query);
@@ -439,12 +599,7 @@ impl SettingsView {
             return;
         };
         match event.keystroke.key.as_str() {
-            KEY_ENTER => {
-                if let Some((key, text)) = self.editing.take() {
-                    let change = SettingChange::Set(SettingValue::Text(text));
-                    self.apply_edit(SettingEdit { key, change }, cx);
-                }
-            }
+            KEY_ENTER | KEY_TAB => self.commit_editing(cx),
             KEY_ESCAPE => self.editing = None,
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
@@ -514,9 +669,13 @@ impl SettingsView {
         let edit: EditHandler =
             Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
         let beginner = cx.entity();
-        let begin_text: BeginTextHandler =
-            Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin_text(key, cx)));
-        SettingRowHandlers { edit, begin_text }
+        let begin: BeginEditHandler =
+            Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
+        let shortcutter = cx.entity();
+        let shortcut: ShortcutHandler = Rc::new(move |id, rebinding, cx| {
+            shortcutter.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
+        });
+        SettingRowHandlers { edit, begin, shortcut }
     }
 
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
@@ -556,7 +715,12 @@ impl SettingsView {
                         .as_ref()
                         .filter(|(key, _)| *key == row.descriptor.key)
                         .map(|(_, buffer)| buffer.as_str());
-                    setting_row(row, scope, buffer, &handlers)
+                    let state = SettingRowState {
+                        editing: buffer,
+                        recording: self.recording,
+                        shortcuts: &self.shortcuts,
+                    };
+                    setting_row(row, scope, state, &handlers)
                 }))
             }
         };
@@ -588,6 +752,11 @@ fn unavailable(line: &'static str) -> Div {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_out.is_none() {
+            self.focus_out = Some(
+                cx.on_focus_out(&self.focus, window, |this, _, _, cx| this.commit_editing(cx)),
+            );
+        }
         let focused = self.focus.is_focused(window);
         let page = self.model.page();
         let entity = cx.entity();
@@ -602,10 +771,7 @@ impl Render for SettingsView {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.editing = None;
-                    cx.notify();
-                }),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
             ),
         );
         let managed_entity = cx.entity();
@@ -626,7 +792,10 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.commit_editing(cx);
+                    window.focus(&this.focus, cx)
+                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
             .flex()

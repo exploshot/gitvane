@@ -230,20 +230,36 @@ const KEYBOARD_SHORTCUT_IDS: &[&str] = &[
     "issues-open-in-provider",
 ];
 
+pub fn check_keyboard_bindings(
+    bindings: &std::collections::BTreeMap<String, String>,
+) -> std::result::Result<(), shared_errors::SettingsEditRejection> {
+    use shared_errors::SettingsEditRejection as Rejection;
+    let mut seen = std::collections::BTreeSet::new();
+    for (id, chord) in bindings {
+        if !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str()) {
+            return Err(Rejection::UnknownShortcut);
+        }
+        if chord == KEYBOARD_UNBOUND {
+            continue;
+        }
+        if KeyboardChord::parse(chord).is_none() {
+            return Err(Rejection::ChordInvalid);
+        }
+        if reserved_keyboard_chord(chord) {
+            return Err(Rejection::ChordReserved);
+        }
+        if !seen.insert(chord) {
+            return Err(Rejection::ChordConflict);
+        }
+    }
+    Ok(())
+}
+
 impl KeyboardSettings {
     pub fn validate(&self) -> shared_errors::Result<()> {
-        let mut seen = std::collections::BTreeSet::new();
-        if self.bindings.iter().any(|(id, chord)| {
-            !KEYBOARD_SHORTCUT_IDS.contains(&id.as_str())
-                || !valid_keyboard_chord(chord)
-                || !seen.insert(chord)
-                || reserved_keyboard_chord(chord)
-        }) {
-            return Err(shared_errors::Error::Validation {
-                reason: INVALID_KEYBOARD_BINDING.to_owned(),
-            });
-        }
-        Ok(())
+        check_keyboard_bindings(&self.bindings).map_err(|_| shared_errors::Error::Validation {
+            reason: INVALID_KEYBOARD_BINDING.to_owned(),
+        })
     }
 }
 
@@ -255,10 +271,11 @@ fn reserved_keyboard_chord(chord: &str) -> bool {
     }
 }
 
-pub const KEYBOARD_CHORD_SEPARATOR: char = '+';
-pub const KEYBOARD_MODIFIER_PRIMARY: &str = "Mod";
-pub const KEYBOARD_MODIFIER_ALT: &str = "Alt";
-pub const KEYBOARD_MODIFIER_SHIFT: &str = "Shift";
+pub const KEYBOARD_UNBOUND: &str = "";
+const KEYBOARD_CHORD_SEPARATOR: char = '+';
+const KEYBOARD_MODIFIER_PRIMARY: &str = "Mod";
+const KEYBOARD_MODIFIER_ALT: &str = "Alt";
+const KEYBOARD_MODIFIER_SHIFT: &str = "Shift";
 const KEYBOARD_LETTER_PREFIX: &str = "Key";
 const KEYBOARD_DIGIT_PREFIX: &str = "Digit";
 const KEYBOARD_FUNCTION_PREFIX: char = 'F';
@@ -289,7 +306,7 @@ fn single_ascii(text: &str, accepts: fn(&char) -> bool) -> Option<char> {
     (characters.next().is_none() && accepts(&first)).then_some(first)
 }
 
-pub fn keyboard_key_name(code: &str) -> Option<String> {
+fn keyboard_key_name(code: &str) -> Option<String> {
     if let Some((_, name)) = NAMED_KEYBOARD_KEYS.iter().find(|(named, _)| *named == code) {
         return Some((*name).to_owned());
     }
@@ -308,26 +325,64 @@ pub fn keyboard_key_name(code: &str) -> Option<String> {
     in_range.then(|| code.to_ascii_lowercase())
 }
 
-pub fn valid_keyboard_chord(chord: &str) -> bool {
-    let mut parts = chord.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
-    let Some(key) = parts.pop() else { return false };
-    if keyboard_key_name(key).is_none() {
-        return false;
+fn keyboard_key_code(name: &str) -> Option<String> {
+    if let Some((code, _)) = NAMED_KEYBOARD_KEYS.iter().find(|(_, named)| *named == name) {
+        return Some((*code).to_owned());
     }
-    let mut previous = 0;
-    for part in parts {
-        let rank = match part {
-            KEYBOARD_MODIFIER_PRIMARY => 1,
-            KEYBOARD_MODIFIER_ALT => 2,
-            KEYBOARD_MODIFIER_SHIFT => 3,
-            _ => return false,
-        };
-        if rank <= previous {
-            return false;
+    let code = match single_ascii(name, |_| true) {
+        Some(letter) if letter.is_ascii_lowercase() => {
+            format!("{KEYBOARD_LETTER_PREFIX}{}", letter.to_ascii_uppercase())
         }
-        previous = rank;
+        Some(digit) if digit.is_ascii_digit() => format!("{KEYBOARD_DIGIT_PREFIX}{digit}"),
+        _ => name.to_ascii_uppercase(),
+    };
+    keyboard_key_name(&code).filter(|resolved| resolved == name).map(|_| code)
+}
+
+const KEYBOARD_MODIFIERS: [&str; 3] =
+    [KEYBOARD_MODIFIER_PRIMARY, KEYBOARD_MODIFIER_ALT, KEYBOARD_MODIFIER_SHIFT];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyboardChord {
+    pub primary: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: String,
+}
+
+impl KeyboardChord {
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut parts = text.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
+        let key = keyboard_key_name(parts.pop()?)?;
+        let mut previous = None;
+        for part in &parts {
+            let rank = KEYBOARD_MODIFIERS.iter().position(|modifier| modifier == part)?;
+            if previous >= Some(rank) {
+                return None;
+            }
+            previous = Some(rank);
+        }
+        Some(Self {
+            primary: parts.contains(&KEYBOARD_MODIFIER_PRIMARY),
+            alt: parts.contains(&KEYBOARD_MODIFIER_ALT),
+            shift: parts.contains(&KEYBOARD_MODIFIER_SHIFT),
+            key,
+        })
     }
-    true
+
+    pub fn text(&self) -> Option<String> {
+        let code = keyboard_key_code(&self.key)?;
+        let modifiers = [self.primary, self.alt, self.shift]
+            .into_iter()
+            .zip(KEYBOARD_MODIFIERS)
+            .filter_map(|(held, modifier)| held.then_some(modifier));
+        Some(
+            modifiers
+                .chain([code.as_str()])
+                .collect::<Vec<_>>()
+                .join(&KEYBOARD_CHORD_SEPARATOR.to_string()),
+        )
+    }
 }
 
 pub const MIN_CONCURRENT_AGENTS: u32 = 1;

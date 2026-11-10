@@ -1,9 +1,7 @@
-use gpui::{Action, App, KeyBinding, SharedString, actions};
-use shared_errors::{Error, Result};
-use shared_types::durable::{
-    KEYBOARD_CHORD_SEPARATOR, KEYBOARD_MODIFIER_ALT, KEYBOARD_MODIFIER_PRIMARY,
-    KEYBOARD_MODIFIER_SHIFT, KeyboardSettings, keyboard_key_name, valid_keyboard_chord,
-};
+use gpui::{Action, App, KeyBinding, Keystroke, SharedString, actions};
+use shared_errors::{Error, Result, SettingsEditRejection};
+use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
+use workspace_runtime::settings_document::BindingEdit;
 
 use crate::copy;
 
@@ -67,18 +65,39 @@ impl Chord {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        if !valid_keyboard_chord(text) {
-            return Err(invalid_chord());
-        }
-        let mut parts = text.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
-        let code = parts.pop().ok_or_else(invalid_chord)?;
-        let key = keyboard_key_name(code).ok_or_else(invalid_chord)?;
+        let parsed = KeyboardChord::parse(text).ok_or_else(invalid_chord)?;
         Ok(Self {
-            primary: parts.contains(&KEYBOARD_MODIFIER_PRIMARY),
-            alt: parts.contains(&KEYBOARD_MODIFIER_ALT),
-            shift: parts.contains(&KEYBOARD_MODIFIER_SHIFT),
-            key: key.into(),
+            primary: parsed.primary,
+            alt: parsed.alt,
+            shift: parsed.shift,
+            key: parsed.key.into(),
         })
+    }
+
+    pub fn from_keystroke(keystroke: &Keystroke, platform: Platform) -> Result<Self> {
+        let modifiers = &keystroke.modifiers;
+        let primary = match platform {
+            Platform::Mac => modifiers.platform,
+            Platform::Other => modifiers.control,
+        };
+        let chord = Self {
+            primary,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+            key: keystroke.key.clone().into(),
+        };
+        chord.setting_text().map(|_| chord)
+    }
+
+    pub fn setting_text(&self) -> Result<String> {
+        KeyboardChord {
+            primary: self.primary,
+            alt: self.alt,
+            shift: self.shift,
+            key: self.key.to_string(),
+        }
+        .text()
+        .ok_or_else(invalid_chord)
     }
 
     pub fn keystroke(&self, platform: Platform) -> String {
@@ -151,6 +170,13 @@ static SPECS: [ShortcutSpec; 2] = [
     },
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rebinding {
+    Record(Chord),
+    Reset,
+    Clear,
+}
+
 #[derive(Debug, Clone)]
 pub struct ShortcutEntry {
     pub id: &'static str,
@@ -196,15 +222,18 @@ impl ShortcutRegistry {
         let saved = settings
             .bindings
             .iter()
-            .map(|(id, text)| Chord::parse(text).map(|chord| (id.as_str(), chord)))
+            .map(|(id, text)| {
+                let chord = (text != KEYBOARD_UNBOUND).then(|| Chord::parse(text)).transpose()?;
+                Ok((id.as_str(), chord))
+            })
             .collect::<Result<Vec<_>>>()?;
         let entries = SPECS
             .iter()
             .map(|spec| {
                 let own = saved.iter().find(|(id, _)| *id == spec.id).map(|(_, chord)| chord);
-                let collides = saved.iter().any(|(_, chord)| *chord == spec.default);
+                let collides = saved.iter().any(|(_, chord)| chord.as_ref() == Some(&spec.default));
                 let chord = match own {
-                    Some(chord) => Some(chord.clone()),
+                    Some(chord) => chord.clone(),
                     None if collides => None,
                     None => Some(spec.default.clone()),
                 };
@@ -212,6 +241,33 @@ impl ShortcutRegistry {
             })
             .collect();
         Ok(Self { platform, entries })
+    }
+
+    pub fn rebind(&self, id: &'static str, rebinding: Rebinding) -> Result<BindingEdit> {
+        let spec = SPECS
+            .iter()
+            .find(|spec| spec.id == id)
+            .ok_or(Error::SettingsEdit { key: id, reason: SettingsEditRejection::UnknownKey })?;
+        let chord = match &rebinding {
+            Rebinding::Record(chord) => Some(chord.clone()),
+            Rebinding::Reset => Some(spec.default.clone()),
+            Rebinding::Clear => None,
+        };
+        let taken = chord.as_ref().is_some_and(|chord| {
+            self.entries.iter().any(|entry| entry.id != id && entry.chord.as_ref() == Some(chord))
+        });
+        if taken {
+            return Err(Error::SettingsEdit {
+                key: id,
+                reason: SettingsEditRejection::ChordConflict,
+            });
+        }
+        let chord = match rebinding {
+            Rebinding::Record(chord) => Some(chord.setting_text()?),
+            Rebinding::Reset => None,
+            Rebinding::Clear => Some(KEYBOARD_UNBOUND.to_owned()),
+        };
+        Ok(BindingEdit { id, chord })
     }
 
     pub fn platform(&self) -> Platform {

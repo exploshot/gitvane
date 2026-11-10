@@ -141,7 +141,7 @@ fn settings_default_to_offline_both_ecosystems_and_a_one_gibibyte_budget() {
 }
 
 #[test]
-fn settings_travel_in_camel_case_and_ignore_an_unrecognised_key() {
+fn settings_travel_in_camel_case_and_reject_an_unrecognised_key() {
     let settings = DependencyInsightSettings::default();
     let encoded = serde_json::to_value(&settings).expect("serialize dependency insight settings");
     assert_eq!(
@@ -158,24 +158,35 @@ fn settings_travel_in_camel_case_and_ignore_an_unrecognised_key() {
         .expect("decode dependency insight settings");
     assert_eq!(decoded, settings);
 
-    let tolerated = [
+    let rejected = [
         json!({ "online_scan_enabled": true }),
         json!({ "enabled_ecosystems": ["npm"] }),
         json!({ "transmitPrivateNames": true }),
+        json!({ "onlineScanEnabled": true, "advisoryFeedTier": "premium" }),
     ];
-    assert_eq!(tolerated.len(), 3);
-    for value in tolerated {
-        serde_json::from_value::<DependencyInsightSettings>(value)
-            .expect("a key from a newer build must not fail the whole decode");
+    assert_eq!(rejected.len(), 4);
+    for value in rejected {
+        let key = value
+            .as_object()
+            .expect("rejected fixtures are objects")
+            .keys()
+            .find(|key| !encoded_keys().contains(&key.as_str()))
+            .expect("every rejected fixture carries an unknown key")
+            .clone();
+        let error = serde_json::from_value::<DependencyInsightSettings>(value)
+            .expect_err("an unknown settings key is rejected");
+        assert!(error.to_string().contains(&key), "{error}");
     }
+}
 
-    let decoded = serde_json::from_value::<DependencyInsightSettings>(json!({
-        "onlineScanEnabled": true,
-        "online_scan_enabled": false,
-        "advisoryFeedTier": "premium",
-    }))
-    .expect("an unrecognised key must not fail the whole decode");
-    assert!(decoded.online_scan_enabled, "the declared camelCase key must still take effect");
+fn encoded_keys() -> [&'static str; 5] {
+    [
+        "offlineOnly",
+        "enabledEcosystems",
+        "onlineScanEnabled",
+        "syncCadenceHours",
+        "corpusBudgetBytes",
+    ]
 }
 
 #[test]
@@ -196,7 +207,7 @@ fn stored_settings_without_dependency_insights_decode_to_the_default() {
 }
 
 #[test]
-fn a_future_dependency_insights_field_does_not_fail_the_whole_settings_read() {
+fn a_future_dependency_insights_field_fails_the_settings_read_with_its_name() {
     let mut dependency_insights = serde_json::to_value(DependencyInsightSettings::default())
         .expect("serialize dependency insight settings");
     dependency_insights
@@ -207,10 +218,9 @@ fn a_future_dependency_insights_field_does_not_fail_the_whole_settings_read() {
         "general": { "restoreSessionOnLaunch": true },
         "dependencyInsights": dependency_insights,
     });
-    let decoded = serde_json::from_value::<AppSettings>(stored)
-        .expect("a field from a newer build must not fail the whole settings read");
-    assert!(decoded.general.restore_session_on_launch);
-    assert_eq!(decoded.dependency_insights, DependencyInsightSettings::default());
+    let error = serde_json::from_value::<AppSettings>(stored)
+        .expect_err("an unknown settings key is rejected");
+    assert!(error.to_string().contains("advisoryFeedTier"), "{error}");
 }
 
 #[test]

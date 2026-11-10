@@ -1,6 +1,8 @@
 use shared_errors::{Error, SettingsEditRejection};
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
-use shared_types::{AppSettings, RepositorySettings};
+use shared_types::{
+    AppSettings, Ecosystem, RepositorySettings, ReviewDerivationRule, ReviewRelationKind,
+};
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     NumberBounds, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
@@ -12,6 +14,13 @@ const DESCRIPTOR_FLOOR: usize = 30;
 const UNSET_TOGGLE_COUNT: usize = 3;
 const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const DENSITY_KEY: &str = "appearance.density";
+const BINDINGS_KEY: &str = "keyboard.bindings";
+const ECOSYSTEMS_KEY: &str = "dependencyInsights.enabledEcosystems";
+const REVIEW_ORDER_KEY: &str = "reviewOrder";
+const FETCH_CHORD: &str = "Mod+KeyF";
+const RESERVED_CHORD: &str = if cfg!(target_os = "macos") { "Mod+KeyQ" } else { "Alt+F4" };
+const INVALID_CHORD: &str = "Shift+Mod+KeyF";
+const UNKNOWN_SHORTCUT: &str = "no-such-shortcut";
 const COMPACT: &str = "compact";
 const UNKNOWN_KEY: &str = "no.such.setting";
 
@@ -59,23 +68,56 @@ fn only_inherit_less_repository_toggles_are_unset() {
 }
 
 #[test]
-fn file_only_rows_refuse_edits_as_read_only() {
+fn map_rows_write_typed_values_and_refuse_conflicting_chords() {
     let document = document(None);
-    let keys: Vec<&'static str> = document
-        .rows(SettingScope::Global)
-        .filter(|row| row.display == SettingDisplay::FileOnly)
-        .map(|row| row.descriptor.key)
-        .collect();
-    assert!(!keys.is_empty());
-    for key in keys {
-        let error = document
-            .change(
-                SettingScope::Global,
-                SettingEdit { key, change: SettingChange::Set(SettingValue::Text(String::new())) },
-            )
-            .expect_err("read only");
-        assert_eq!(rejection(error), SettingsEditRejection::ReadOnly);
-    }
+    let map_keys = [BINDINGS_KEY, ECOSYSTEMS_KEY, REVIEW_ORDER_KEY];
+    let population =
+        SETTING_DESCRIPTORS.iter().filter(|descriptor| map_keys.contains(&descriptor.key)).count();
+    assert_eq!(population, map_keys.len());
+    let conflict = document
+        .change(
+            SettingScope::Global,
+            SettingEdit {
+                key: BINDINGS_KEY,
+                change: SettingChange::Set(SettingValue::Bindings(
+                    [("repo-fetch", FETCH_CHORD), ("repo-pull", FETCH_CHORD)]
+                        .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                        .into(),
+                )),
+            },
+        )
+        .expect_err("duplicate chord");
+    assert_eq!(rejection(conflict), SettingsEditRejection::ChordConflict);
+    let rule = ReviewDerivationRule {
+        kind: ReviewRelationKind::GeneratedFrom,
+        source_glob: "src/**".to_owned(),
+        derived_glob: "gen/**".to_owned(),
+    };
+    let written = document
+        .change(
+            SettingScope::Global,
+            SettingEdit {
+                key: REVIEW_ORDER_KEY,
+                change: SettingChange::Set(SettingValue::Derivations(vec![rule.clone()])),
+            },
+        )
+        .expect("derivations");
+    let SettingsWrite::App(app) = written else { panic!("global write") };
+    assert_eq!(app.review_order.global.derivations, vec![rule]);
+    let written = document
+        .change(
+            SettingScope::Global,
+            SettingEdit {
+                key: ECOSYSTEMS_KEY,
+                change: SettingChange::Set(SettingValue::Ecosystems(vec![
+                    Ecosystem::CratesIo,
+                    Ecosystem::Npm,
+                ])),
+            },
+        )
+        .expect("ecosystems");
+    let SettingsWrite::App(app) = written else { panic!("global write") };
+    assert_eq!(app.dependency_insights.enabled_ecosystems, [Ecosystem::Npm, Ecosystem::CratesIo]);
 }
 
 #[test]
@@ -196,4 +238,29 @@ fn repository_reset_clears_the_override_in_the_store() {
         ..RepositorySettings::default()
     };
     assert_eq!(repository_settings::read(&store, &common).expect("read"), expected);
+}
+
+#[test]
+fn an_invalid_binding_is_refused_and_nothing_is_written() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let before = store::get_app_settings(&store).expect("read");
+    let cases = [
+        ("repo-fetch", RESERVED_CHORD, SettingsEditRejection::ChordReserved),
+        ("repo-fetch", INVALID_CHORD, SettingsEditRejection::ChordInvalid),
+        (UNKNOWN_SHORTCUT, FETCH_CHORD, SettingsEditRejection::UnknownShortcut),
+    ];
+    assert!(!cases.is_empty());
+    for (id, chord, expected) in cases {
+        let edit = SettingEdit {
+            key: BINDINGS_KEY,
+            change: SettingChange::Set(SettingValue::Bindings(
+                [(id.to_owned(), chord.to_owned())].into(),
+            )),
+        };
+        let error =
+            save_edit(&store, None, SettingScope::Global, edit).expect_err("refused binding");
+        assert_eq!(rejection(error), expected, "{id} {chord}");
+        assert_eq!(store::get_app_settings(&store).expect("reread"), before);
+    }
 }

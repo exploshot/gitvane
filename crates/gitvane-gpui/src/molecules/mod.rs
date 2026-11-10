@@ -5,6 +5,8 @@ mod changed_file_row;
 mod commit_header;
 mod commit_row;
 mod conflict_pane;
+mod derivation_editor;
+mod ecosystem_editor;
 mod empty_state;
 mod hunk_actions;
 mod hunk_header;
@@ -21,6 +23,7 @@ mod rebase_step_row;
 mod ref_row;
 mod row_columns;
 mod setting_row;
+mod shortcut_editor;
 mod stat_bar;
 mod summary_tab;
 
@@ -46,6 +49,9 @@ pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
-pub use setting_row::{BeginTextHandler, EditHandler, SettingRowHandlers, setting_row};
+pub use setting_row::{
+    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, setting_row,
+};
+pub use shortcut_editor::ShortcutHandler;
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;

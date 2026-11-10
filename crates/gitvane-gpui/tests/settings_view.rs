@@ -9,7 +9,8 @@ use gitvane_gpui::element_ids::{SETTINGS_UNAVAILABLE_SELECTOR, setting_row_selec
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
 use gitvane_gpui::model::{RepositoryTarget, SettingsModel, SettingsState};
-use gitvane_gpui::molecules::{SettingRowHandlers, setting_row};
+use gitvane_gpui::molecules::{SettingRowHandlers, SettingRowState, setting_row};
+use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::SettingsView;
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
@@ -25,7 +26,7 @@ const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
 const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
 const DENSITY_KEY: &str = "appearance.density";
 const DESCRIPTOR_FLOOR: usize = 30;
-const DISPLAY_KIND_COUNT: usize = 6;
+const DISPLAY_KIND_COUNT: usize = 8;
 const SANDBOX_QUERY: &str = "SANDBOX";
 const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
 const NON_UTF8_BYTE: u8 = 0xff;
@@ -163,12 +164,20 @@ struct RowHost {
 
 impl Render for RowHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let handlers =
-            SettingRowHandlers { edit: Rc::new(|_, _| {}), begin_text: Rc::new(|_, _| {}) };
-        gpui::div()
-            .flex()
-            .flex_col()
-            .children(self.rows.iter().map(|row| setting_row(row, self.scope, None, &handlers)))
+        let handlers = SettingRowHandlers {
+            edit: Rc::new(|_, _| {}),
+            begin: Rc::new(|_, _| {}),
+            shortcut: Rc::new(|_, _, _| {}),
+        };
+        let shortcuts = ShortcutRegistry::defaults(Platform::Other);
+        gpui::div().flex().flex_col().children(self.rows.iter().map(|row| {
+            setting_row(
+                row,
+                self.scope,
+                SettingRowState { editing: None, recording: None, shortcuts: &shortcuts },
+                &handlers,
+            )
+        }))
     }
 }
 

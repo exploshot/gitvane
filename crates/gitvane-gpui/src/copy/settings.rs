@@ -10,7 +10,27 @@ pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
 pub const SETTINGS_INHERITED: &str = "Inherited";
 pub const SETTINGS_NOT_SET: &str = "Not set";
 pub const SETTINGS_ENABLE: &str = "Enable";
-pub const SETTINGS_MAP_NOTE: &str = "Edited in the settings file";
+pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
+pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
+pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
+pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
+pub const SETTINGS_SHORTCUT_UNBOUND: &str = "Unbound";
+pub const SETTINGS_SHORTCUT_REJECTED: &str = "The shortcut was not changed";
+pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =
+    "Recording stopped because the settings lost focus";
+pub const SETTINGS_RULE_UP: &str = "Up";
+pub const SETTINGS_RULE_DOWN: &str = "Down";
+pub const SETTINGS_RULE_REMOVE: &str = "Remove";
+pub const SETTINGS_RULE_PLACEHOLDER: &str = "Add: kind source => derived";
+pub const SETTINGS_RULE_REJECTED: &str = "The rule was not added";
+pub const SETTINGS_RULE_ARROW: &str = "=>";
+pub const SETTINGS_RULE_NONE: &str = "No rules";
+pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
+
+pub fn number_rejection(reason: &str, text: &str, range: &str) -> String {
+    format!("{reason}: {text} ({range})")
+}
+
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
@@ -26,6 +46,7 @@ pub const STEPPER_DECREASE: &str = "-";
 pub const STEPPER_INCREASE: &str = "+";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
 pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
+pub const SETTINGS_BINDINGS_SUBJECT: &str = "keyboard bindings";
 pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
 pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";

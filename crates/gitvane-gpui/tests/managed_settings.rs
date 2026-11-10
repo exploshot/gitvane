@@ -35,7 +35,7 @@ use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymen
 use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
 };
-use shared_types::{AgentSettingsStatus, RemoteEntry};
+use shared_types::{AgentSettingsStatus, RemoteEntry, StoreIdentity};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
@@ -48,8 +48,14 @@ mod support;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
-const SCHEMA: u32 = 14;
-const ABOUT_ROW_COUNT: usize = 4;
+const ABOUT_ROW_COUNT: usize = 11;
+const STORAGE_TITLES: [&str; 5] = [
+    copy::STORAGE_FILE,
+    copy::STORAGE_GRAPH_ROWS,
+    copy::STORAGE_VIEW_ROWS,
+    copy::STORAGE_SETTINGS_ROWS,
+    copy::STORAGE_SESSION_ROWS,
+];
 const HOME_VARIABLE: &str = "HOME";
 const CHILD_TEST: &str = "every_managed_page_loads_child";
 const SIGNING_CHILD_TEST: &str = "signing_edits_child";
@@ -90,6 +96,8 @@ impl RemoteSessionConnector for NoConnector {
 
 struct Fixture {
     directory: tempfile::TempDir,
+    store: Arc<store::SqlStore>,
+    cache: Arc<store::StoreHandle>,
     tokio: Runtime,
     session: Arc<DashboardSession>,
     view: Entity<SettingsView>,
@@ -101,6 +109,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let directory = tempfile::tempdir().expect("directory");
     let data_dir = directory.path().join("state");
     let store = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
+    let cache = Arc::new(store::open_gui_cache_store(&data_dir).expect("cache"));
     let tokio = Runtime::new().expect("tokio runtime");
     let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
     let consent = Arc::new(DeploymentConsentService::new(
@@ -132,6 +141,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
         data_dir,
     )
     .with_engine(engine)
+    .with_cache(Arc::clone(&cache))
     .with_agent_status_loader(Arc::new(|_, _| {
         Box::pin(async { Ok(agent_status(Some(true), Some(false), true)) })
     }));
@@ -140,13 +150,14 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
     let (view, window_cx) = cx.add_window_view({
         let messages = messages.clone();
         let jobs = jobs.clone();
+        let store = Arc::clone(&store);
         move |_, cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
             view
         }
     });
-    (Fixture { directory, tokio, session, view, messages, jobs }, window_cx)
+    (Fixture { directory, store, cache, tokio, session, view, messages, jobs }, window_cx)
 }
 
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
@@ -230,6 +241,50 @@ fn about_page_reports_identity_rows(cx: &mut TestAppContext) {
     assert_eq!(loaded_rows(&fixture, window_cx), Some(ABOUT_ROW_COUNT));
 }
 
+fn identity(fixture: &Fixture) -> StoreIdentity {
+    store::store_identity(&fixture.cache, &fixture.store).expect("identity")
+}
+
+fn detail(rows: &[ManagedRow], title: &str) -> Option<String> {
+    rows.iter().find(|row| row.title == title).map(|row| match &row.detail {
+        ManagedDetail::Text(text) => text.clone(),
+        ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
+    })
+}
+
+#[gpui::test]
+fn about_page_counts_equal_the_store_identity_and_refresh_reloads(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    fixture.view.update(window_cx, |view, cx| view.select_managed(ManagedPage::About, cx));
+    assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()));
+    let expected = identity(&fixture);
+    let rows = loaded(&fixture, window_cx);
+    let found: Vec<&str> =
+        STORAGE_TITLES.into_iter().filter(|title| detail(&rows, title).is_some()).collect();
+    assert_eq!(found.len(), STORAGE_TITLES.len());
+    assert!(expected.schema_version > 0 && !expected.file_name.is_empty());
+    let counts = [
+        (copy::STORAGE_FILE, expected.file_name.clone()),
+        (copy::ABOUT_SCHEMA, expected.schema_version.to_string()),
+        (copy::STORAGE_GRAPH_ROWS, expected.commit_graph_cache_rows.to_string()),
+        (copy::STORAGE_VIEW_ROWS, expected.worktree_view_state_rows.to_string()),
+        (copy::STORAGE_SETTINGS_ROWS, expected.app_settings_rows.to_string()),
+        (copy::STORAGE_SESSION_ROWS, expected.workspace_session_rows.to_string()),
+    ];
+    for (title, value) in counts {
+        assert_eq!(detail(&rows, title), Some(value), "{title}");
+    }
+    assert_eq!(detail(&rows, copy::ABOUT_NAME), Some(copy::APPLICATION_NAME.to_owned()));
+    fixture.view.update(window_cx, |view, cx| view.run_managed(ManagedCommand::RefreshStorage, cx));
+    assert!(settle(window_cx, |cx| {
+        fixture.jobs.read_with(cx, |jobs, _| {
+            jobs.finished().iter().any(|job| job.label.as_ref() == copy::JOB_REFRESHING_STORAGE)
+        })
+    }));
+    assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx) == Some(ABOUT_ROW_COUNT)));
+    assert!(summaries(&fixture, window_cx).is_empty());
+}
+
 #[gpui::test]
 fn rejected_account_mutation_reaches_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
@@ -252,11 +307,34 @@ fn failing_layer_removal_reaches_the_message_centre(cx: &mut TestAppContext) {
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
 }
 
+fn about_identity_rows() -> Vec<ManagedRow> {
+    let identity = StoreIdentity {
+        file_name: "cache.redb".to_owned(),
+        schema_version: 14,
+        commit_graph_cache_rows: 1,
+        worktree_view_state_rows: 2,
+        app_settings_rows: 3,
+        workspace_session_rows: 4,
+    };
+    about_rows(
+        copy::APPLICATION_NAME,
+        "1.0.0",
+        Path::new("data"),
+        Path::new("settings.toml"),
+        &identity,
+    )
+}
+
 #[test]
 fn about_and_layer_rows_carry_no_actions() {
-    let rows = about_rows("1.0.0", Path::new("data"), Path::new("settings.toml"), SCHEMA);
+    let rows = about_identity_rows();
     assert_eq!(rows.len(), ABOUT_ROW_COUNT);
-    assert!(rows.iter().all(|row| row.actions.is_empty()));
+    let (refresh, passive): (Vec<_>, Vec<_>) =
+        rows.iter().partition(|row| row.id == copy::STORAGE_REFRESH_ID);
+    assert_eq!(refresh.len(), 1);
+    assert_eq!(refresh[0].actions.len(), 1);
+    assert_eq!(passive.len(), ABOUT_ROW_COUNT - 1);
+    assert!(passive.iter().all(|row| row.actions.is_empty()));
     assert!(layer_rows(&[]).is_empty());
 }
 
@@ -326,10 +404,7 @@ fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
     let seeded_count = seeded.accounts.len() + seeded.unavailable.len();
     let account_rows = git_account_rows(&seeded);
     assert_eq!(account_rows.len(), seeded_count);
-    let rows: Vec<ManagedRow> = account_rows
-        .into_iter()
-        .chain(about_rows("1.0.0", Path::new("data"), Path::new("settings.toml"), SCHEMA))
-        .collect();
+    let rows: Vec<ManagedRow> = account_rows.into_iter().chain(about_identity_rows()).collect();
     let allowed = [copy::TOKEN_PERSONAL, copy::UNAVAILABLE_ACCOUNT];
     let row_offenders: Vec<&str> = rows
         .iter()

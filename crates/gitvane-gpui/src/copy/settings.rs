@@ -11,6 +11,7 @@ pub const SETTINGS_INHERITED: &str = "Inherited";
 pub const SETTINGS_NOT_SET: &str = "Not set";
 pub const SETTINGS_ENABLE: &str = "Enable";
 pub const SETTINGS_MAP_NOTE: &str = "Edited in the settings file";
+pub const SETTINGS_NUMBER_REJECTED: &str = "The value was not applied";
 pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
 pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
 pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";

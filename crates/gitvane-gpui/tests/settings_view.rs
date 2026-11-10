@@ -163,8 +163,7 @@ struct RowHost {
 
 impl Render for RowHost {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let handlers =
-            SettingRowHandlers { edit: Rc::new(|_, _| {}), begin_text: Rc::new(|_, _| {}) };
+        let handlers = SettingRowHandlers { edit: Rc::new(|_, _| {}), begin: Rc::new(|_, _| {}) };
         gpui::div()
             .flex()
             .flex_col()

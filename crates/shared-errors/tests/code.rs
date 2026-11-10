@@ -681,6 +681,21 @@ fn settings_edit_rejections_have_distinct_registered_codes() {
             "settings_edit_value_kind_mismatch",
             ErrorClass::InvalidInput,
         ),
+        (
+            SettingsEditRejection::NumberNotParsable,
+            "settings_edit_number_not_parsable",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::NumberOutOfRange,
+            "settings_edit_number_out_of_range",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::ChordConflict,
+            "settings_edit_chord_conflict",
+            ErrorClass::Conflict,
+        ),
     ];
     let population = ERROR_CODES.iter().filter(|code| code.starts_with("settings_edit_")).count();
     assert!(population >= cases.len());

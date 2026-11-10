@@ -18,4 +18,10 @@ pub enum SettingsEditRejection {
     StoredValueMissing,
     #[error("the value does not match the kind of the setting")]
     ValueKindMismatch,
+    #[error("the value is not a number in the unit of the setting")]
+    NumberNotParsable,
+    #[error("the value is outside the range of the setting")]
+    NumberOutOfRange,
+    #[error("the chord is already bound to another shortcut")]
+    ChordConflict,
 }

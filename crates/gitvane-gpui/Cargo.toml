@@ -127,3 +127,7 @@ path = "tests/management.rs"
 [[test]]
 name = "managed_settings"
 path = "tests/managed_settings.rs"
+
+[[test]]
+name = "settings_numbers"
+path = "tests/settings_numbers.rs"

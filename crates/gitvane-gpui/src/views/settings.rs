@@ -35,7 +35,7 @@ use crate::model::{
     ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
 use crate::molecules::{
-    BeginTextHandler, EditHandler, SettingRowHandlers, managed_row, muted_row, setting_row,
+    BeginEditHandler, EditHandler, SettingRowHandlers, managed_row, muted_row, setting_row,
 };
 use crate::organisms::settings_tree;
 use crate::theme;
@@ -406,9 +406,10 @@ impl SettingsView {
         .detach();
     }
 
-    fn begin_text(&mut self, key: &'static str, cx: &mut Context<Self>) {
+    fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
         let current = self.model.row(key).and_then(|row| match &row.display {
             SettingDisplay::Text(text) => Some(text.clone()),
+            SettingDisplay::Number { value, bounds } => Some(bounds.unit.format(*value)),
             _ => None,
         });
         if let Some(text) = current {
@@ -417,16 +418,51 @@ impl SettingsView {
         }
     }
 
+    fn commit_editing(&mut self, cx: &mut Context<Self>) {
+        let Some((key, text)) = self.editing.take() else {
+            return;
+        };
+        let Some(row) = self.model.row(key) else {
+            return;
+        };
+        match row.display.clone() {
+            SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
+                Ok(parsed) if parsed == value => {}
+                Ok(parsed) => self.apply_edit(
+                    SettingEdit { key, change: SettingChange::Set(SettingValue::Number(parsed)) },
+                    cx,
+                ),
+                Err(reason) => self.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.to_owned()),
+                    copy::SETTINGS_NUMBER_REJECTED,
+                    format!(
+                        "{}: {text} ({})",
+                        Error::SettingsEdit { key, reason },
+                        bounds.range_label()
+                    ),
+                    cx,
+                ),
+            },
+            SettingDisplay::Text(current) if current == text => {}
+            _ => self.apply_edit(
+                SettingEdit { key, change: SettingChange::Set(SettingValue::Text(text)) },
+                cx,
+            ),
+        }
+        cx.notify();
+    }
+
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
         self.model.select(category);
         self.managed = None;
-        self.editing = None;
         cx.notify();
     }
 
     fn set_scope(&mut self, scope: SettingScope, cx: &mut Context<Self>) {
+        self.commit_editing(cx);
         self.model.set_scope(scope);
-        self.editing = None;
         cx.notify();
     }
 
@@ -439,12 +475,7 @@ impl SettingsView {
             return;
         };
         match event.keystroke.key.as_str() {
-            KEY_ENTER => {
-                if let Some((key, text)) = self.editing.take() {
-                    let change = SettingChange::Set(SettingValue::Text(text));
-                    self.apply_edit(SettingEdit { key, change }, cx);
-                }
-            }
+            KEY_ENTER => self.commit_editing(cx),
             KEY_ESCAPE => self.editing = None,
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
@@ -514,9 +545,9 @@ impl SettingsView {
         let edit: EditHandler =
             Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
         let beginner = cx.entity();
-        let begin_text: BeginTextHandler =
-            Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin_text(key, cx)));
-        SettingRowHandlers { edit, begin_text }
+        let begin: BeginEditHandler =
+            Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
+        SettingRowHandlers { edit, begin }
     }
 
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
@@ -602,10 +633,7 @@ impl Render for SettingsView {
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                    this.editing = None;
-                    cx.notify();
-                }),
+                cx.listener(|this, _: &MouseDownEvent, _, cx| this.commit_editing(cx)),
             ),
         );
         let managed_entity = cx.entity();
@@ -626,7 +654,10 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.commit_editing(cx);
+                    window.focus(&this.focus, cx)
+                }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
             .flex()

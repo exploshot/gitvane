@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Window, div, px, rgb};
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::settings_document::{
     NumberBounds, Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
@@ -15,12 +15,12 @@ use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selec
 use crate::theme;
 
 pub type EditHandler = Rc<dyn Fn(SettingEdit, &mut App)>;
-pub type BeginTextHandler = Rc<dyn Fn(&'static str, &mut App)>;
+pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
     pub edit: EditHandler,
-    pub begin_text: BeginTextHandler,
+    pub begin: BeginEditHandler,
 }
 
 fn edit_click(
@@ -59,13 +59,13 @@ fn choice_control(
     }))
 }
 
-fn text_control(
+fn editable_field(
     key: &'static str,
     current: &str,
     editing: Option<&str>,
     handlers: &SettingRowHandlers,
 ) -> Div {
-    let begin = Rc::clone(&handlers.begin_text);
+    let begin = Rc::clone(&handlers.begin);
     let field = text_input(
         setting_control_id(key, copy::SETTINGS_TEXT_PLACEHOLDER),
         editing.unwrap_or(current),
@@ -82,11 +82,12 @@ fn number_control(
     key: &'static str,
     value: u64,
     bounds: NumberBounds,
+    editing: Option<&str>,
     handlers: &SettingRowHandlers,
 ) -> Div {
     stepper(
         key,
-        SharedString::from(format!("{value} {}", bounds.unit).trim().to_owned()),
+        editable_field(key, &bounds.unit.format(value), editing, handlers),
         value > bounds.min,
         value < bounds.max,
         set_click(&handlers.edit, key, SettingValue::Number(bounds.stepped(value, false))),
@@ -117,8 +118,10 @@ fn control(row: &SettingRow, editing: Option<&str>, handlers: &SettingRowHandler
         SettingDisplay::Choice { options, current } => {
             choice_control(key, options, current, handlers)
         }
-        SettingDisplay::Number { value, bounds } => number_control(key, *value, *bounds, handlers),
-        SettingDisplay::Text(current) => text_control(key, current, editing, handlers),
+        SettingDisplay::Number { value, bounds } => {
+            number_control(key, *value, *bounds, editing, handlers)
+        }
+        SettingDisplay::Text(current) => editable_field(key, current, editing, handlers),
         SettingDisplay::FileOnly => muted_text(copy::SETTINGS_MAP_NOTE),
     }
 }

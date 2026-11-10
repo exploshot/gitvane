@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
-    SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
+    NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
 use shared_types::{AppSettings, RepositorySettings};
 use store::SqlStore;
@@ -42,7 +42,7 @@ pub struct NumberBounds {
     pub min: u64,
     pub max: u64,
     pub step: u64,
-    pub unit: &'static str,
+    pub unit: NumberUnit,
 }
 
 impl NumberBounds {
@@ -52,6 +52,18 @@ impl NumberBounds {
         } else {
             value.saturating_sub(self.step).max(self.min)
         }
+    }
+
+    pub fn parse(&self, text: &str) -> std::result::Result<u64, SettingsEditRejection> {
+        let value = self.unit.parse(text).ok_or(SettingsEditRejection::NumberNotParsable)?;
+        (self.min..=self.max)
+            .contains(&value)
+            .then_some(value)
+            .ok_or(SettingsEditRejection::NumberOutOfRange)
+    }
+
+    pub fn range_label(&self) -> String {
+        format!("{} - {}", self.unit.format(self.min), self.unit.format(self.max))
     }
 }
 

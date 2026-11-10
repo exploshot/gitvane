@@ -46,6 +46,6 @@ pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::rebase_step_row;
 pub use ref_row::ref_row;
 pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
-pub use setting_row::{BeginTextHandler, EditHandler, SettingRowHandlers, setting_row};
+pub use setting_row::{BeginEditHandler, EditHandler, SettingRowHandlers, setting_row};
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;

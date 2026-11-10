@@ -1,13 +1,13 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Window, div};
+use gpui::{App, ClickEvent, Div, Window, div};
 
-use crate::atoms::{action_button, muted_text};
+use crate::atoms::action_button;
 use crate::copy;
 use crate::element_ids::setting_control_id;
 
 pub fn stepper(
     key: &str,
-    shown: impl Into<SharedString>,
+    field: impl IntoElement,
     can_decrease: bool,
     can_increase: bool,
     on_decrease: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -23,7 +23,7 @@ pub fn stepper(
             can_decrease,
             on_decrease,
         ))
-        .child(muted_text(shown))
+        .child(field)
         .child(action_button(
             setting_control_id(key, copy::STEPPER_INCREASE),
             copy::STEPPER_INCREASE,

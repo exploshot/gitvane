@@ -76,7 +76,7 @@ pub fn management_panel(
             div().child(empty_state(copy::MANAGEMENT_LOADING, None, MANAGEMENT_NOTICE_SELECTOR))
         }
         ManagementBody::Notice(line) => {
-            div().child(empty_state(*line, None, MANAGEMENT_NOTICE_SELECTOR))
+            div().child(empty_state(line, None, MANAGEMENT_NOTICE_SELECTOR))
         }
         ManagementBody::Rows(rows) => div().child(
             div()

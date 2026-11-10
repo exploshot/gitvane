@@ -358,8 +358,8 @@ async fn provider_connect_restore_map_stateful_read_and_disconnect_use_injected_
         [
             "/api/v3/repos/team/repo".to_owned(),
             "/api/v3/repos/team/repo/issues/7".to_owned(),
-            "/api/v3/repos/team/repo/issues/7/comments".to_owned(),
-            "/api/v3/repos/team/repo/issues/7/timeline".to_owned(),
+            "/api/v3/repos/team/repo/issues/7/comments?per_page=100".to_owned(),
+            "/api/v3/repos/team/repo/issues/7/timeline?per_page=100".to_owned(),
         ]
     );
     assert!(matches!(

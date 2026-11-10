@@ -86,7 +86,10 @@ mod provider_profiles;
 mod repository_command_options;
 mod repository_settings;
 mod settings_file;
-pub use settings_file::{SETTINGS_FILE_NAME, SettingsMigrationFailure, SettingsMigrationReport};
+pub use settings_file::{
+    SETTINGS_FILE_NAME, SettingsMigrationFailure, SettingsMigrationReport,
+    global_path as global_settings_path, repository_path as repository_settings_path,
+};
 mod review_marks;
 mod stack_resolution;
 pub use durable_engine::DURABLE_ENGINE_FILE_NAME;

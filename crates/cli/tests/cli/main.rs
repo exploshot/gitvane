@@ -188,3 +188,5 @@ mod user_layers;
 mod views;
 #[path = "../worktree.rs"]
 mod worktree;
+#[path = "../settings_scopes.rs"]
+mod settings_scopes;

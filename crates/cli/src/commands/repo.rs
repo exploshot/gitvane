@@ -42,6 +42,8 @@ const GRANT_REGRANT_COMMAND: &str = "repo.grant.regrant";
 const SETTINGS_SHOW_COMMAND: &str = "repo.settings.show";
 const SETTINGS_SET_COMMAND: &str = "repo.settings.set";
 const SETTINGS_GET_COMMAND: &str = "repo.settings.get";
+const SETTINGS_PATH_COMMAND: &str = "repo.settings.path";
+const SETTINGS_PATH_ABOUT: &str = "Print the settings file path of the selected scope";
 const SETTINGS_APP_REMOTE_UNSUPPORTED: &str = "application settings are local-only";
 const SETTINGS_SIGNING_REMOTE_UNSUPPORTED: &str = "signing settings are local-only";
 const SETTINGS_UNKNOWN_KEY: &str = "unknown settings key";
@@ -242,6 +244,8 @@ pub enum SettingsCommand {
         #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
         key: String,
     },
+    #[command(about = SETTINGS_PATH_ABOUT)]
+    Path,
     #[command(about = SETTINGS_SET_ABOUT)]
     Set {
         #[arg(value_name = "KEY", value_parser = crate::parse_text, help = SETTINGS_KEY_HELP)]
@@ -283,16 +287,26 @@ fn setting_value_output(value: serde_json::Value) -> Result<Output, Failure> {
     Output::new(SETTINGS_GET_COMMAND, &value, format!("{text}\n"))
 }
 
+fn path_output(path: &std::path::Path) -> Result<Output, Failure> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+    Output::new(SETTINGS_PATH_COMMAND, &text, format!("{text}\n"))
+}
+
 pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
     let directory = data_dir::app_data_dir()?;
     let store = store::open_peer_sql_store(&directory)?;
+    if matches!(command, SettingsCommand::Path) {
+        return path_output(&store::global_settings_path(&store)?);
+    }
     let mut settings = SettingsScopes {
         app: operational_settings::app_settings(&store)?,
         signing: git_engine::get_signing_settings(None)?,
         repository: RepositorySettings::default(),
     };
     let command_name = match command {
-        SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+        SettingsCommand::Show | SettingsCommand::Path => SETTINGS_SHOW_COMMAND,
         SettingsCommand::Get { key } => {
             return setting_output(SettingsKey::parse_app(&key)?, &settings);
         }
@@ -1022,6 +1036,12 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 })?)?;
             let directory = data_dir::app_data_dir()?;
             let store = store::open_peer_sql_store(&directory)?;
+            if matches!(command, SettingsCommand::Path) {
+                let common = metadata.common().to_str().ok_or_else(|| Error::Validation {
+                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?;
+                return path_output(&store::repository_settings_path(&store, common)?);
+            }
             let mut settings = SettingsScopes {
                 app: operational_settings::app_settings(&store)?,
                 signing: git_engine::get_signing_settings(Some(
@@ -1035,7 +1055,7 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 )?,
             };
             let command_name = match command {
-                SettingsCommand::Show => SETTINGS_SHOW_COMMAND,
+                SettingsCommand::Show | SettingsCommand::Path => SETTINGS_SHOW_COMMAND,
                 SettingsCommand::Get { key } => {
                     return setting_output(SettingsKey::parse(&key)?, &settings);
                 }
@@ -1043,20 +1063,12 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                     let key = SettingsKey::parse(&key)?;
                     key.apply(&mut settings, &value)?;
                     match key {
-                        SettingsKey::StructuralMergeEnabled => {
-                            settings.repository = workspace_runtime::repository_settings::set(
+                        repository if repository.is_repository() => {
+                            settings.repository = workspace_runtime::repository_settings::write(
                                 &store,
                                 metadata.common(),
-                                settings.repository.structural_merge(),
+                                settings.repository,
                             )?;
-                        }
-                        SettingsKey::OsSandboxAgentsEnabled => {
-                            settings.repository =
-                                workspace_runtime::repository_settings::set_os_sandbox_agents(
-                                    &store,
-                                    metadata.common(),
-                                    settings.repository.os_sandbox_agents(),
-                                )?;
                         }
                         signing if signing.signing_config_key().is_some() => {
                             signing.store_signing_value(&value)?;
@@ -1142,6 +1154,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
 
 async fn run_remote_settings(command: SettingsCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        SettingsCommand::Path => {
+            Err(Error::Validation { reason: SETTINGS_APP_REMOTE_UNSUPPORTED.to_owned() }.into())
+        }
         SettingsCommand::Show => {
             let repository = target.repository_settings(RepositorySettingsOperation::Show).await?;
             let text = repository_settings_text(&repository);

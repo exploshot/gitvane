@@ -74,7 +74,7 @@ pub(crate) fn require_available(store: &SqlStore, path: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn global_path(store: &SqlStore) -> Result<PathBuf> {
+pub fn global_path(store: &SqlStore) -> Result<PathBuf> {
     store.durable().handle()?;
     let directory = store
         .database_path()
@@ -104,7 +104,7 @@ pub(crate) fn admitted_repository(identity: &str) -> Result<&Path> {
     }
 }
 
-pub(crate) fn repository_path(store: &SqlStore, common_directory: &str) -> Result<PathBuf> {
+pub fn repository_path(store: &SqlStore, common_directory: &str) -> Result<PathBuf> {
     store.durable().handle()?;
     admitted_repository(common_directory).map(repository_settings_location)
 }

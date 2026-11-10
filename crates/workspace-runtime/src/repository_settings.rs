@@ -12,7 +12,7 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 const REPOSITORY_IDENTITY_NOT_UTF8: &str = "repository identity is not UTF-8";
 const SETTINGS_SET_RESULT_MISSING: &str = "repository settings set returned no result";
 
-fn identity(common_directory: &Path) -> Result<&str> {
+pub(crate) fn identity(common_directory: &Path) -> Result<&str> {
     common_directory
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_IDENTITY_NOT_UTF8.to_owned() })
@@ -22,6 +22,14 @@ pub fn read(store: &store::SqlStore, common_directory: &Path) -> Result<Reposito
     store::get_repository_settings(store, identity(common_directory)?)
 }
 
+pub fn write(
+    store: &store::SqlStore,
+    common_directory: &Path,
+    settings: RepositorySettings,
+) -> Result<RepositorySettings> {
+    store::put_repository_settings(store, identity(common_directory)?, settings)
+}
+
 pub fn set(
     store: &store::SqlStore,
     common_directory: &Path,
@@ -29,7 +37,7 @@ pub fn set(
 ) -> Result<RepositorySettings> {
     let mut settings = read(store, common_directory)?;
     settings.structural_merge_enabled = Some(structural_merge_enabled);
-    store::put_repository_settings(store, identity(common_directory)?, settings)
+    write(store, common_directory, settings)
 }
 
 pub fn set_os_sandbox_agents(

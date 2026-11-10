@@ -1,0 +1,43 @@
+use std::path::Path;
+use std::process::Command as ProcessCommand;
+
+const SCOPED_ROUNDS: [(&str, &str, &[&str]); 2] =
+    [("app.diffLayout", "split", &[]), ("repository.structuralMergeEnabled", "false", &["--repo"])];
+const REQUIRED_ROUNDS: usize = 2;
+
+fn run(data: &Path, repository: &Path, scoped: bool, args: &[&str]) -> std::process::Output {
+    let mut command = ProcessCommand::new(env!("CARGO_BIN_EXE_gv"));
+    command.args(args).arg("--json").env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data);
+    if scoped {
+        command.arg("--repo").arg(repository);
+    }
+    command.output().expect("run gv")
+}
+
+fn json(output: &std::process::Output) -> serde_json::Value {
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    serde_json::from_slice(&output.stdout).expect("JSON output")
+}
+
+#[test]
+fn settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file() {
+    let data = tempfile::tempdir().expect("data");
+    let repository = tempfile::tempdir().expect("repository");
+    git2::Repository::init(repository.path()).expect("init");
+    assert_eq!(SCOPED_ROUNDS.len(), REQUIRED_ROUNDS);
+    for (key, value, flags) in SCOPED_ROUNDS {
+        let scoped = !flags.is_empty();
+        json(&run(data.path(), repository.path(), scoped, &["settings", "set", key, value]));
+        let got = json(&run(data.path(), repository.path(), scoped, &["settings", "get", key]));
+        assert_eq!(got["result"].to_string().trim_matches('"'), value);
+        let shown = json(&run(data.path(), repository.path(), scoped, &["settings", "show"]));
+        assert!(shown["result"].to_string().contains(value));
+    }
+    let global = json(&run(data.path(), repository.path(), false, &["settings", "path"]));
+    let repo = json(&run(data.path(), repository.path(), true, &["settings", "path"]));
+    let global_path = global["result"].as_str().expect("global path");
+    let repo_path = repo["result"].as_str().expect("repository path");
+    assert!(Path::new(global_path).is_file());
+    assert!(Path::new(repo_path).is_file());
+    assert_ne!(global_path, repo_path);
+}

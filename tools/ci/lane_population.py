@@ -221,11 +221,11 @@ CONSOLIDATED_TESTS = {
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
     'shared-types': ('shared_types_integration', 513),
-    'workspace-runtime': ('workspace_runtime_integration', 1784),
-    'gitvane-cli': ('gitvane_cli_integration', 1511),
+    'workspace-runtime': ('workspace_runtime_integration', 1788),
+    'gitvane-cli': ('gitvane_cli_integration', 1512),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 703, 'shared-types': 514, 'workspace-runtime': 1791, 'gitvane-cli': 1511}
-MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1814}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 703, 'shared-types': 514, 'workspace-runtime': 1795, 'gitvane-cli': 1512}
+MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1818}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
     ('gitvane-core', 'stack_land', 27),
@@ -274,7 +274,7 @@ RESTORED_COMMIT_ROW_TESTS = (
     'preexisting_worktree_admin_directory_is_preserved',
     'preexisting_worktree_target_is_preserved',
 )
-FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1807)
+FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1811)
 EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/summary_model': 'a6cf97be0056e80a44c384c96ff8b360b86698753fbf8ac261e7f4c227bf8d88',
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
@@ -416,7 +416,10 @@ ADDED_TEST_NAMES = {
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
         'agent_run_io::cli_stderr_tail_masks_evicted_json_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_fully_escaped_credential_key',
-        'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',
+        'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',        'settings_watch::an_external_valid_write_gives_one_changed_within_the_coalesce_window',
+        'settings_watch::an_invalid_write_reports_the_line_and_keeps_the_last_good_value',
+        'settings_watch::a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_empty',
+        'settings_watch::a_repository_override_shadows_global_only_for_repository_scope_keys',
     ),
     'shared-types': (
         'agent_tooling::credential_prefix_decodes_every_production_marker_at_every_escape_split',
@@ -432,7 +435,7 @@ ADDED_TEST_NAMES = {
         'log::remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_limit',
         'jira_commands::jira_list_renders_fixture_success_and_next_page',
         'jira_commands::jira_show_renders_fixture_success',
-        'jira_commands::jira_search_renders_fixture_success',
+        'jira_commands::jira_search_renders_fixture_success',        'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
     ),
 }
 

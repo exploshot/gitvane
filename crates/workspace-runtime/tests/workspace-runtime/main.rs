@@ -220,3 +220,5 @@ mod worktree_placement;
 mod worktree_registry;
 #[path = "../worktree_settings.rs"]
 mod worktree_settings;
+#[path = "../settings_watch.rs"]
+mod settings_watch;

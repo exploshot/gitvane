@@ -54,13 +54,13 @@ impl WatchProfile {
 
 // see NGG-242
 #[derive(Clone, Copy)]
-struct CoalescePolicy {
-    settle: Duration,
-    max_window: Duration,
+pub(crate) struct CoalescePolicy {
+    pub(crate) settle: Duration,
+    pub(crate) max_window: Duration,
 }
 
 impl CoalescePolicy {
-    const LOCAL: Self =
+    pub(crate) const LOCAL: Self =
         Self { settle: LOCAL_SETTLE_INTERVAL, max_window: LOCAL_MAX_COALESCE_WINDOW };
     const REMOTE: Self =
         Self { settle: REMOTE_SETTLE_INTERVAL, max_window: REMOTE_MAX_COALESCE_WINDOW };
@@ -1189,11 +1189,11 @@ fn lock_ref_changes(mutex: &RefChanges) -> Result<MutexGuard<'_, Option<BTreeSet
 fn invalid(detail: &str) -> Error {
     Error::Ipc { detail: detail.to_string() }
 }
-fn watch_error(error: notify::Error) -> Error {
+pub(crate) fn watch_error(error: notify::Error) -> Error {
     invalid(&format!(
         "native repository watcher unavailable: {error}; token polling remains available"
     ))
 }
-fn io_error(error: std::io::Error) -> Error {
+pub(crate) fn io_error(error: std::io::Error) -> Error {
     invalid(&format!("{ERR_IO_FAILURE_PREFIX}: {error}"))
 }

@@ -1,12 +1,17 @@
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{GraphModel, GraphStatus, PageEffect, PageRequest};
+use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
 };
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
 
 const HUGE_HISTORY: usize = 100_000;
@@ -320,4 +325,50 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
+}
+
+#[test]
+fn session_graph_page_read_returns_the_fixture_commits() {
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    let commits = 3;
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet", "repository"])
+            .current_dir(root.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    for index in 0..commits {
+        let message = format!("commit {index}");
+        assert!(
+            Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(["commit", "--quiet", "--allow-empty", "-m", &message])
+                .current_dir(&repository)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let dashboard = Arc::new(
+        DashboardSession::open(
+            database,
+            RecentRepositoryProfile::Development,
+            Arc::new(UnsupportedRemoteReopener),
+        )
+        .unwrap(),
+    );
+    let runtime = RepositoryRuntime::from_session(tokio.handle().clone(), Arc::clone(&dashboard));
+    let page = tokio.block_on(async {
+        let canonical = dashboard.open_repository(repository).await.unwrap();
+        runtime
+            .graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 10 })
+            .await
+            .unwrap()
+    });
+    assert_eq!(page.nodes.len(), commits);
 }

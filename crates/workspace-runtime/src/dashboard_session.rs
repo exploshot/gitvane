@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -66,6 +66,7 @@ pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
+    services: ReadServices,
     gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
@@ -125,11 +126,17 @@ impl DashboardSession {
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let gate: Arc<dyn MutationAdmission> =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let services = ReadServices {
+            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
+                git_engine::GraphPageLimits::default(),
+            )?))),
+            ..ReadServices::default()
+        };
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
             scheduler: Arc::clone(&scheduler),
-            services: Default::default(),
+            services: services.clone(),
             environment: GitEnvironmentPolicy::ScrubInherited,
             profile,
             grantee: store::DurableGrantee::Gui,
@@ -142,6 +149,7 @@ impl DashboardSession {
             store,
             scope,
             scheduler,
+            services,
             gate,
             profile,
             service,
@@ -223,7 +231,7 @@ impl DashboardSession {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
-            ReadServices::default(),
+            self.services.clone(),
             path,
             operation,
             None,

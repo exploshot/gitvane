@@ -226,6 +226,19 @@ impl RecordKey {
         self
     }
 
+    pub fn single_text(&self) -> Option<String> {
+        let body = self.0.strip_suffix(&TEXT_TERMINATOR)?;
+        let mut bytes = Vec::with_capacity(body.len());
+        let mut remaining = body.iter().copied();
+        while let Some(byte) = remaining.next() {
+            if byte == TEXT_ESCAPE && remaining.next()? != TEXT_ESCAPED_ZERO {
+                return None;
+            }
+            bytes.push(byte);
+        }
+        String::from_utf8(bytes).ok()
+    }
+
     pub fn from_encoded(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
     }

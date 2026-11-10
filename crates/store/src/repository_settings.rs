@@ -1,17 +1,18 @@
 use shared_errors::Result;
 use shared_types::RepositorySettings;
+use shared_types::settings_schema::SettingScope;
 
 use crate::SqlStore;
-use crate::engine::{REPOSITORY_SETTINGS, RecordKey};
+use crate::settings_file::{read, repository_path, require_available, write};
 
 pub fn get_repository_settings(
     store: &SqlStore,
     repository_identity: &str,
 ) -> Result<RepositorySettings> {
-    let key = RecordKey::new().text(repository_identity);
-    match store.durable().get(&REPOSITORY_SETTINGS, &key)? {
-        Some(record) => Ok(record.value),
-        None => Ok(RepositorySettings::default()),
+    let path = repository_path(store, repository_identity)?;
+    match read(&path, SettingScope::Repository)? {
+        Some(settings) => Ok(settings),
+        None => require_available(store, &path).map(|()| RepositorySettings::default()),
     }
 }
 
@@ -20,7 +21,7 @@ pub fn put_repository_settings(
     repository_identity: &str,
     settings_value: RepositorySettings,
 ) -> Result<RepositorySettings> {
-    let key = RecordKey::new().text(repository_identity);
-    store.durable().put(&REPOSITORY_SETTINGS, &key, &settings_value)?;
+    let path = repository_path(store, repository_identity)?;
+    write(&path, &settings_value)?;
     Ok(settings_value)
 }

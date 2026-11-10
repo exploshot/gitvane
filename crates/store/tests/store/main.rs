@@ -90,6 +90,8 @@ mod remote_deployment_consent;
 mod repository_settings_migration;
 #[path = "../review_marks.rs"]
 mod review_marks;
+#[path = "../settings_file.rs"]
+mod settings_file;
 #[path = "../sql_agent_bus.rs"]
 mod sql_agent_bus;
 #[path = "../sql_agent_egress_host_approvals.rs"]

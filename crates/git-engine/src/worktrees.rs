@@ -1625,36 +1625,6 @@ fn worktree_removal_path(bytes: &[u8]) -> Result<&Path, Error> {
     ))
 }
 
-#[cfg(unix)]
-fn checkout_reaches_staged_depth_cap(checkout: &Path) -> Result<bool, Error> {
-    let mut directories = vec![(checkout.to_path_buf(), 0_usize)];
-    while let Some((directory, depth)) = directories.pop() {
-        let entries = std::fs::read_dir(&directory)
-            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
-            let is_directory = entry
-                .file_type()
-                .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?
-                .is_dir();
-            if !is_directory {
-                continue;
-            }
-            if depth + 1 >= crate::staged_directory_removal::MAX_STAGED_TREE_DEPTH {
-                return Ok(true);
-            }
-            directories.push((entry.path(), depth + 1));
-        }
-    }
-    Ok(false)
-}
-
-#[cfg(not(unix))]
-fn checkout_reaches_staged_depth_cap(_checkout: &Path) -> Result<bool, Error> {
-    Ok(false)
-}
-
 fn worktree_removal_status(
     repo: &Repository,
     checkout: &Path,
@@ -1810,18 +1780,15 @@ fn remove_worktree_internal(
             return Err(invalid_worktree(REMOVE_OPERATION, INVALID_WORKTREE_GITLINK));
         }
     }
-    let depth_capped = checkout_exists && checkout_reaches_staged_depth_cap(checkout)?;
+    let depth_capped = checkout_exists
+        && crate::staged_directory_removal::checkout_reaches_staged_depth_cap(checkout)
+            .map_err(|error| worktree_err(REMOVE_OPERATION, &error.to_string()))?;
     let state = if depth_capped {
         let is_current = match repo.workdir() {
             Some(current_path) => paths_match(checkout, current_path)?,
             None => false,
         };
-        WorktreeState {
-            cleanup_recovery: Vec::new(),
-            worktree: record.clone(),
-            is_current,
-            status: unavailable_status(),
-        }
+        unavailable_state(record.clone(), is_current)
     } else {
         worktree_state(&repo, &worktree)?
     };
@@ -4915,18 +4882,22 @@ pub(crate) fn worktree_state(
         || record.unavailable_reason.is_some()
         || directory_missing(worktree_path, STATE_OPERATION)?
     {
-        return Ok(WorktreeState {
-            cleanup_recovery: Vec::new(),
-            worktree: record,
-            is_current,
-            status: unavailable_status(),
-        });
+        return Ok(unavailable_state(record, is_current));
     }
     let path = record.path.clone();
     let status =
         with_admitted_worktree(Path::new(&path), STATE_OPERATION, || get_repository_status(&path))?;
 
     Ok(WorktreeState { cleanup_recovery: Vec::new(), worktree: record, is_current, status })
+}
+
+fn unavailable_state(worktree: Worktree, is_current: bool) -> WorktreeState {
+    WorktreeState {
+        cleanup_recovery: Vec::new(),
+        worktree,
+        is_current,
+        status: unavailable_status(),
+    }
 }
 
 fn unavailable_status() -> shared_types::RepositoryStatus {

@@ -231,6 +231,8 @@ const STAGED_TREE_DEPTH_CAP: usize = 128;
 #[cfg(unix)]
 const STAGED_TREE_DEPTH_COMPONENT: &str = "d";
 #[cfg(unix)]
+const STAGED_TREE_DEPTH_FILE: &str = "f";
+#[cfg(unix)]
 const STAGED_TREE_DEPTH_DETAIL_TEXT: &str = "staged tree reaches the maximum depth";
 #[cfg(unix)]
 const MERGE_CLEANUP_WORDING: &str = "merge cleanup";
@@ -6362,6 +6364,65 @@ fn remove_worktree_refuses_a_staged_tree_at_the_depth_cap_naming_the_depth() {
     assert!(staging_path.starts_with(checkout.parent().expect("checkout parent")), "{error:?}");
     let relative = deepest.strip_prefix(&checkout).expect("tree below checkout");
     assert!(staging_path.join(relative).is_dir());
+}
+
+#[cfg(unix)]
+fn assert_depth_cap_refused_before_dirty_counts(fixture: &Fixture, checkout: &Path) {
+    let Err(error) = git_engine::remove_worktree(
+        repo_path(fixture),
+        checkout.to_str().expect("checkout path must be utf8"),
+        0,
+    ) else {
+        panic!("a tree at the depth cap must be refused");
+    };
+    let Error::WorktreeStagedDeletionFailed { cause, .. } = &error else {
+        panic!("expected a staged deletion refusal, got {error:?}");
+    };
+    assert_eq!(*cause, shared_errors::StagedDeletionCause::StagedTreeDepth);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_refuses_a_modified_checkout_at_the_depth_cap_before_counting_dirt() {
+    let fixture = build_fixture("remove-depth-cap-modified");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(&added.worktree.path);
+    std::fs::write(checkout.join("README.md"), "modified").expect("tracked file must be modified");
+    create_depth_capped_tree(&checkout);
+
+    assert_depth_cap_refused_before_dirty_counts(&fixture, &checkout);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_worktree_refuses_a_file_at_the_depth_cap_inside_a_shallower_directory() {
+    let fixture = build_fixture("remove-depth-cap-file");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    let checkout = PathBuf::from(&added.worktree.path);
+    std::fs::write(checkout.join("README.md"), "modified").expect("tracked file must be modified");
+    let shallow = (0..STAGED_TREE_DEPTH_CAP - 1)
+        .fold(checkout.clone(), |path, _| path.join(STAGED_TREE_DEPTH_COMPONENT));
+    std::fs::create_dir_all(&shallow).expect("shallow tree must be created");
+    let file = shallow.join(STAGED_TREE_DEPTH_FILE);
+    std::fs::write(&file, "deep").expect("deep file must be written");
+    let depth = file.strip_prefix(&checkout).expect("file below checkout").components().count();
+    assert_eq!(depth, STAGED_TREE_DEPTH_CAP);
+
+    assert_depth_cap_refused_before_dirty_counts(&fixture, &checkout);
 }
 
 #[cfg(unix)]

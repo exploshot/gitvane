@@ -1,9 +1,10 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog, OperationAction,
-    OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
-    RebaseDraft, RepositoryData, StepMove, TagState, classify_results, finish_plan,
-    integration_slug, mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
+    CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog,
+    ManagementModel, ManagementTab, OperationAction, OperationContext, OperationKind,
+    OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft, RepositoryData,
+    StepMove, TagState, classify_results, close_surfaces, finish_plan, integration_slug,
+    mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
     unavailable_reason,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -12,8 +13,8 @@ use shared_types::{
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
     BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictHunk, MergeCleanup,
     MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
-    RebasePause, RebasePlan, RebaseStep, RefKind, RepositoryUnavailableReason,
-    WorktreeUnavailableReason,
+    RebasePause, RebasePlan, RebaseStep, RefKind, RepositoryCommandOptions,
+    RepositoryUnavailableReason, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -519,6 +520,24 @@ fn operations_model_tracks_open_panels() {
     assert!(model.panel_open());
     model.close_all();
     assert!(!model.panel_open());
+}
+
+#[test]
+fn closing_surfaces_closes_commands_operations_and_management() {
+    let mut commands = CommandsModel::default();
+    commands.set_options(RepositoryCommandOptions::default());
+    commands.toggle(CommandKind::Fetch).expect("open fetch");
+    let mut operations = OperationsModel::default();
+    operations.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
+    let mut management = ManagementModel::default();
+    management.open(ManagementTab::Stashes);
+    let open_surfaces =
+        [commands.open().is_some(), operations.panel_open(), management.tab().is_some()];
+    assert_eq!(open_surfaces.iter().filter(|open| **open).count(), open_surfaces.len());
+    close_surfaces(&mut commands, &mut operations, &mut management);
+    assert!(commands.open().is_none());
+    assert!(!operations.panel_open());
+    assert!(management.tab().is_none());
 }
 
 #[test]

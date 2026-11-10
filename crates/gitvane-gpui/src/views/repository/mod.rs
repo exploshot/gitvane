@@ -35,7 +35,7 @@ use crate::model::{
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
     InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
     RepositoryData, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, sidebar_sections, unavailable_line, watch_start_effect,
+    WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -213,7 +213,7 @@ impl RepositoryView {
                         let key = MessageKey {
                             group: TAGS_MESSAGE_GROUP.to_owned(),
                             kind: MessageKind::RepositoryTagsFailed,
-                            code: Some(error.code().to_owned()),
+                            code: None,
                         };
                         messages.push_keyed(
                             key,
@@ -234,10 +234,7 @@ impl RepositoryView {
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
-                self.commands.close();
-                self.operations.close_all();
-                self.management.close();
-                self.working.mark_unavailable(reason);
+                self.mark_unavailable(reason);
                 RepositoryState::Unavailable(reason)
             }
             LoadEffect::Failed(detail) => {
@@ -292,6 +289,11 @@ impl RepositoryView {
             .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
+    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+        close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
+        self.working.mark_unavailable(reason);
+    }
+
     fn apply_watch_start_failure(
         &mut self,
         generation: u64,
@@ -299,10 +301,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
-            self.commands.close();
-            self.operations.close_all();
-            self.management.close();
-            self.working.mark_unavailable(reason);
+            self.mark_unavailable(reason);
             self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         }
@@ -310,7 +309,7 @@ impl RepositoryView {
 
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
         if let Some(reason) = event.unavailable_reason {
-            self.working.mark_unavailable(reason);
+            self.mark_unavailable(reason);
             self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         } else if let Some(detail) = event.error {

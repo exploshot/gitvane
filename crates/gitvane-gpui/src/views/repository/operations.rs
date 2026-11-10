@@ -5,6 +5,7 @@ use shared_errors::Error;
 use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
 
 use super::{RepositoryState, RepositoryView};
+use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
@@ -15,8 +16,7 @@ use crate::model::{
     submit_plan,
 };
 use crate::organisms::{
-    OperationHandler, conflicts_panel, integration_dialog, operations_toolbar, rebase_panel,
-    recovered_sessions,
+    conflicts_panel, integration_dialog, operations_toolbar, rebase_panel, recovered_sessions,
 };
 
 impl RepositoryView {
@@ -402,7 +402,7 @@ impl RepositoryView {
         panels
     }
 
-    fn operation_handler(&self, cx: &mut Context<Self>) -> OperationHandler {
+    fn operation_handler(&self, cx: &mut Context<Self>) -> ActionHandler<OperationAction> {
         let entity = cx.entity();
         Rc::new(move |action: OperationAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.operation_action(action, cx))

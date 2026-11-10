@@ -2,6 +2,7 @@ use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
 
 use crate::copy;
+use crate::model::{CommandsModel, ManagementModel, OperationsModel};
 
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
@@ -295,6 +296,16 @@ pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> 
         Error::Validation { .. } => Some(RepositoryUnavailableReason::InvalidRepository),
         _ => None,
     }
+}
+
+pub fn close_surfaces(
+    commands: &mut CommandsModel,
+    operations: &mut OperationsModel,
+    management: &mut ManagementModel,
+) {
+    commands.close();
+    operations.close_all();
+    management.close();
 }
 
 #[derive(Debug, Default)]

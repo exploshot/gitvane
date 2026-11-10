@@ -61,9 +61,10 @@ pub use management::{
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
-    OperationPlan, OperationRefusal, OperationsModel, SessionRow, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_slug,
-    session_from_outcome, session_rows, submit_plan,
+    OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,
+    block_line, classify_results, finish_plan, integration_commits_line, integration_label,
+    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, undo_offer,
 };
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,

@@ -190,7 +190,7 @@ impl RepositoryView {
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
-        view.load_sessions(cx);
+        view.load_recoverable(cx);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;

@@ -36,7 +36,8 @@ pub use icon_rail::icon_rail;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
 pub use operations::{
-    conflicts_panel, integration_dialog, operations_toolbar, rebase_panel, recovered_sessions,
+    conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
+    rebase_panel, recovered_sessions,
 };
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};

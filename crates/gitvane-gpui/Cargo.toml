@@ -112,3 +112,7 @@ path = "tests/settings_view.rs"
 [[test]]
 name = "operations"
 path = "tests/operations.rs"
+
+[[test]]
+name = "management"
+path = "tests/management.rs"

@@ -7,10 +7,11 @@ use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{
-    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats, DiffFileSummary, DiffTarget,
-    GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
-    RepositoryCommandOptions, RepositoryStatus,
+    BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
+    BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
+    DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
+    MergeRecoveryToken, RebasePlan, RepositoryCommandOptions, RepositoryStatus,
+    SubmoduleInspection, SubmoduleListing, Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -482,6 +483,49 @@ impl RepositoryRuntime {
             let state =
                 session.read(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
             Ok(state.session().cloned())
+        })
+    }
+
+    pub fn worktrees(&self, path: PathBuf) -> RuntimeFuture<Vec<Worktree>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Worktrees {}).await?.into_list_worktrees()
+        })
+    }
+
+    pub fn submodules(&self, path: PathBuf) -> RuntimeFuture<SubmoduleListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Submodules {}).await?.into_list_submodules()
+        })
+    }
+
+    pub fn inspect_submodule(
+        &self,
+        path: PathBuf,
+        submodule_path: String,
+    ) -> RuntimeFuture<SubmoduleInspection> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::SubmoduleInspection { submodule_path })
+                .await?
+                .into_inspect_submodule()
+        })
+    }
+
+    pub fn branch_hygiene(
+        &self,
+        path: PathBuf,
+        base_ref: String,
+        stale_after_days: u32,
+    ) -> RuntimeFuture<BranchHygieneReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
+                .await?
+                .into_branch_hygiene()
         })
     }
 

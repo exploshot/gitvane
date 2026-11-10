@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use shared_errors::Error;
+
+use crate::sql_support::put_repository_settings;
 use shared_types::{AppSettings, GeneralSettings, RepositorySettings};
 use store::engine::{
     APP_SETTINGS, DEFAULT_COMMIT_LIMITS, Engine, REPOSITORY_SETTINGS, RecordKey, WriteSet,
@@ -8,7 +10,7 @@ use store::engine::{
 use store::{
     APP_SETTINGS_CURRENT_KEY, DURABLE_RECORD_ENCODING_VERSION, SETTINGS_FILE_NAME, SqlStore,
     durable_engine_path, get_app_settings, get_raw_durable_blob_for_test, get_repository_settings,
-    open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test, put_repository_settings,
+    open_app_sql_store, put_app_settings, put_raw_durable_blob_for_test,
 };
 
 const REPOSITORY_SETTINGS_FILE: &str = "gitvane/settings.toml";
@@ -283,4 +285,23 @@ fn a_newer_settings_file_is_not_overwritten() {
         Err(Error::SettingsFile { .. })
     ));
     assert_eq!(std::fs::read_to_string(&path).expect("reread"), newer);
+}
+
+#[test]
+fn an_edited_file_wins_over_a_diverging_legacy_record_and_the_record_is_dropped() {
+    let root = tempfile::tempdir().expect("root");
+    let store = open_app_sql_store(root.path()).expect("open");
+    seed_legacy_app_settings(&store, &restoring_settings());
+    close(&store);
+    let edited = "version = 1\n[general]\nrestoreSessionOnLaunch = false\n";
+    std::fs::write(root.path().join(SETTINGS_FILE_NAME), edited).expect("edited file");
+
+    let reopened = open_app_sql_store(root.path()).expect("migrating open");
+    assert!(reopened.settings_migration_report().failures.is_empty());
+    assert!(!legacy_record_present(&reopened));
+    assert_eq!(get_app_settings(&reopened).expect("read"), Some(AppSettings::default()));
+    assert_eq!(
+        std::fs::read_to_string(root.path().join(SETTINGS_FILE_NAME)).expect("reread"),
+        edited
+    );
 }

@@ -1,7 +1,7 @@
 use shared_types::RepositorySettings;
-use store::{get_repository_settings, put_repository_settings};
+use store::get_repository_settings;
 
-use crate::sql_support::scratch;
+use crate::sql_support::{put_repository_settings, scratch};
 
 fn repository(root: &tempfile::TempDir, name: &str) -> String {
     let common = root.path().join(name).join(".git");

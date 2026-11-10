@@ -216,15 +216,15 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 955),
+    'store': ('store_integration', 960),
     'ngg': ('ngg_integration', 719),
     'providers': ('providers_integration', 1029),
     'shared-errors': ('shared_errors_integration', 59),
     'shared-types': ('shared_types_integration', 513),
     'workspace-runtime': ('workspace_runtime_integration', 1799),
-    'gitvane-cli': ('gitvane_cli_integration', 1512),
+    'gitvane-cli': ('gitvane_cli_integration', 1515),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1806, 'gitvane-cli': 1512}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1806, 'gitvane-cli': 1515}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1829}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
@@ -259,6 +259,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_commands', 14),
     ('gitvane-gpui', 'file_inspection', 7),
     ('gitvane-gpui', 'operations', 24),
+    ('gitvane-gpui', 'management', 10),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'ae6c232674a0f2ba530e6cf055db528178a305fdf7a589f9898314c94b5c8fed'
@@ -325,6 +326,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/repository_commands': '2ccf3d86e286cd228e7d8c52865210a8bbc8f092176ae262deff579d1fef1e5a',
     'gitvane-gpui/file_inspection': '6d5ab2ea473a5581debedf11fbb5fd5d34051df2c750840d84c5bcb299226464',
     'gitvane-gpui/operations': 'd839bd9b90e84cce89850ef7ba283fc6ab94e8fe8cdbfd2065b6cfa01be7996c',
+    'gitvane-gpui/management': '3e23a8111a8a80e0a98d831f3e2abfa8ee0eed8a740260c89468f59b6e1c6298',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '39a2ecf0cda1632763d77d5cf0a1b7d2965a86a46b9df09fcc2f9b4c3456f992',
@@ -337,7 +339,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 954),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 959),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -403,6 +405,11 @@ ADDED_TEST_NAMES = {
         'settings_file::non_canonical_and_non_repository_identities_are_refused_and_write_nothing',
         'settings_file::a_failing_staging_cleanup_is_reported_with_the_original_failure',
         'settings_file::a_newer_settings_file_is_not_overwritten',
+        'settings_file::an_edited_file_wins_over_a_diverging_legacy_record_and_the_record_is_dropped',
+        'settings_file_processes::a_held_lock_blocks_a_writing_process',
+        'settings_file_processes::two_processes_writing_concurrently_leave_a_valid_file',
+        'settings_file_processes::concurrent_openers_migrate_exactly_once',
+        'settings_file_processes::two_processes_setting_different_keys_both_persist',
         'durable_workspace::corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable',
         'write_set_staging::an_empty_set_stages_nothing',
         'write_set_staging::a_put_is_staged_as_a_put_only',
@@ -449,6 +456,9 @@ ADDED_TEST_NAMES = {
         'jira_commands::jira_show_renders_fixture_success',
         'jira_commands::jira_search_renders_fixture_success',
         'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
+        'settings_scopes::every_repository_scope_descriptor_is_listed_as_a_repository_key',
+        'settings_scopes::unset_repository_toggles_show_their_descriptor_default_and_explicit_false_survives',
+        'settings_scopes::a_global_only_key_under_repo_is_refused_and_writes_nothing',
     ),
 }
 

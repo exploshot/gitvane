@@ -22,12 +22,19 @@ pub fn read(store: &store::SqlStore, common_directory: &Path) -> Result<Reposito
     store::get_repository_settings(store, identity(common_directory)?)
 }
 
-pub fn write(
+pub fn update(
     store: &store::SqlStore,
     common_directory: &Path,
-    settings: RepositorySettings,
+    change: impl FnOnce(&mut RepositorySettings) -> Result<()>,
 ) -> Result<RepositorySettings> {
-    store::put_repository_settings(store, identity(common_directory)?, settings)
+    store::update_repository_settings(store, identity(common_directory)?, |saved| {
+        let mut settings = match saved {
+            store::SavedSettings::Present(settings) => settings,
+            store::SavedSettings::Absent => RepositorySettings::default(),
+        };
+        change(&mut settings)?;
+        Ok(settings)
+    })
 }
 
 pub fn execute(
@@ -35,17 +42,13 @@ pub fn execute(
     common_directory: &Path,
     operation: RepositorySettingsOperation,
 ) -> Result<RepositorySettings> {
-    let mut settings = read(store, common_directory)?;
-    match operation {
-        RepositorySettingsOperation::Show => return Ok(settings),
-        RepositorySettingsOperation::SetStructuralMergeEnabled(enabled) => {
-            settings.structural_merge_enabled = Some(enabled);
-        }
-        RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled) => {
-            settings.os_sandbox_agents_enabled = Some(enabled);
-        }
+    if operation == RepositorySettingsOperation::Show {
+        return read(store, common_directory);
     }
-    write(store, common_directory, settings)
+    update(store, common_directory, |settings| {
+        settings.apply(operation);
+        Ok(())
+    })
 }
 
 pub struct AdmittedRepositorySettingsSet {

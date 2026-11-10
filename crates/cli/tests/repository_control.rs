@@ -522,34 +522,25 @@ fn top_level_settings_set_performance_and_keyboard() {
     let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
     let path = fixture.path.to_str().expect("repository path");
-    let performance = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "performance.graphPageSize", "1000"],
-    );
+    let performance =
+        json(data.path(), &["--json", "settings", "set", "performance.graphPageSize", "1000"]);
     assert_eq!(performance["status"], "success", "{performance}");
     assert_eq!(performance["result"]["app"]["performance"]["graphPageSize"], 1000);
-    let keyboard = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "keyboard.repo-fetch", "Mod+Alt+KeyF"],
-    );
+    let keyboard =
+        json(data.path(), &["--json", "settings", "set", "keyboard.repo-fetch", "Mod+Alt+KeyF"]);
     assert_eq!(keyboard["status"], "success", "{keyboard}");
     assert_eq!(keyboard["result"]["app"]["keyboard"]["bindings"]["repo-fetch"], "Mod+Alt+KeyF");
     let shown = json(data.path(), &["--repo", path, "--json", "settings", "show"]);
     assert_eq!(shown["result"]["app"], keyboard["result"]["app"]);
     let without_repository = json(data.path(), &["--json", "settings", "show"]);
     assert_eq!(without_repository["result"]["app"], keyboard["result"]["app"]);
-    let reset = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "keyboard.resetAll", "true"],
-    );
+    let reset = json(data.path(), &["--json", "settings", "set", "keyboard.resetAll", "true"]);
     assert_eq!(reset["status"], "success", "{reset}");
     assert!(
         reset["result"]["app"]["keyboard"]["bindings"].as_object().expect("bindings").is_empty()
     );
-    let reset_page = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "performance.graphPageSize", "default"],
-    );
+    let reset_page =
+        json(data.path(), &["--json", "settings", "set", "performance.graphPageSize", "default"]);
     assert_eq!(reset_page["result"]["app"]["performance"]["graphPageSize"], 5000);
 }
 
@@ -682,9 +673,8 @@ fn top_level_settings_get_refuses_repository_keys_after_repository_set() {
         assert_eq!(retrieved["status"], "success", "{key}: {retrieved}");
         assert_eq!(retrieved["result"], expected, "{key}: {retrieved}");
 
-        let refused_get = json(data.path(), &["--repo", path, "--json", "settings", "get", key]);
-        let refused_set =
-            json(data.path(), &["--repo", path, "--json", "settings", "set", key, value]);
+        let refused_get = json(data.path(), &["--json", "settings", "get", key]);
+        let refused_set = json(data.path(), &["--json", "settings", "set", key, value]);
         assert_eq!(refused_get["status"], "failure", "{key}: {refused_get}");
         assert_eq!(refused_get["code"], "validation", "{key}: {refused_get}");
         assert_eq!(refused_get["class"], "invalid_input", "{key}: {refused_get}");
@@ -702,6 +692,9 @@ fn setting_sample<'a>(key: &str, review_order: &'a str) -> (&'a str, Value) {
     match key {
         "repository.structuralMergeEnabled" => ("false", json!(false)),
         "repository.osSandboxAgentsEnabled" => ("true", json!(true)),
+        "repository.pullRequests.automaticSync" => ("false", json!(false)),
+        "repository.git.fetch.prune" => ("true", json!(true)),
+        "repository.git.fetch.tags" => ("false", json!(false)),
         "app.general.restoreSessionOnLaunch" => ("false", json!(false)),
         "app.appearance.density" => ("compact", json!("compact")),
         "app.appearance.theme" => ("dark", json!("dark")),
@@ -761,23 +754,23 @@ fn every_settings_key_round_trips_through_get() {
     let path = fixture.path.to_str().expect("repository path");
     let review_order =
         serde_json::to_string(&AppSettings::default().review_order).expect("review order JSON");
-    let keys: Vec<_> = settings_key_names().collect();
+    let keys: Vec<String> = settings_key_names().collect();
     let mut exercised = HashSet::new();
-    for &key in &keys {
+    for key in keys.iter().map(String::as_str) {
         assert!(exercised.insert(key), "duplicate production setting key: {key}");
         let (value, expected) = setting_sample(key, &review_order);
         let repository_scoped = key.starts_with("repository.");
         let set_args = if repository_scoped {
             vec!["--repo", path, "--json", "repo", "settings", "set", key, value]
         } else {
-            vec!["--repo", path, "--json", "settings", "set", key, value]
+            vec!["--json", "settings", "set", key, value]
         };
         let set = gv_with_home(data.path(), home.path(), &set_args);
         assert!(set.status.success(), "{key}: {}", String::from_utf8_lossy(&set.stdout));
         let get_args = if repository_scoped {
             vec!["--repo", path, "--json", "repo", "settings", "get", key]
         } else {
-            vec!["--repo", path, "--json", "settings", "get", key]
+            vec!["--json", "settings", "get", key]
         };
         let get = gv_with_home(data.path(), home.path(), &get_args);
         assert!(get.status.success(), "{key}: {}", String::from_utf8_lossy(&get.stdout));
@@ -787,7 +780,7 @@ fn every_settings_key_round_trips_through_get() {
         let text_args = if repository_scoped {
             vec!["--repo", path, "repo", "settings", "get", key]
         } else {
-            vec!["--repo", path, "settings", "get", key]
+            vec!["settings", "get", key]
         };
         let text = gv_with_home(data.path(), home.path(), &text_args);
         let expected_text = match &expected {
@@ -803,15 +796,15 @@ fn every_settings_key_round_trips_through_get() {
     assert!(exercised.contains("app.agents.claudeCodeModel"));
 }
 
-fn assert_agent_model_setting(data: &Path, path: &str, key: &str, value: &str) {
-    let set = json(data, &["--repo", path, "--json", "settings", "set", key, value]);
+fn assert_agent_model_setting(data: &Path, key: &str, value: &str) {
+    let set = json(data, &["--json", "settings", "set", key, value]);
     assert_eq!(set["status"], "success", "{key}: {set}");
 
-    let get = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    let get = json(data, &["--json", "settings", "get", key]);
     assert_eq!(get["status"], "success", "{key}: {get}");
     assert_eq!(get["result"], value, "{key}: {get}");
 
-    let invalid = json(data, &["--repo", path, "--json", "settings", "set", key, " "]);
+    let invalid = json(data, &["--json", "settings", "set", key, " "]);
     assert_eq!(invalid["status"], "failure", "{key}: {invalid}");
     assert_eq!(invalid["code"], "validation", "{key}: {invalid}");
     assert_eq!(invalid["class"], "invalid_input", "{key}: {invalid}");
@@ -820,30 +813,23 @@ fn assert_agent_model_setting(data: &Path, path: &str, key: &str, value: &str) {
         "{key}: {invalid}"
     );
 
-    let unchanged = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    let unchanged = json(data, &["--json", "settings", "get", key]);
     assert_eq!(unchanged["result"], value, "{key}: {unchanged}");
 
-    let reset = json(data, &["--repo", path, "--json", "settings", "set", key, "default"]);
+    let reset = json(data, &["--json", "settings", "set", key, "default"]);
     assert_eq!(reset["status"], "success", "{key}: {reset}");
 
-    let cleared = json(data, &["--repo", path, "--json", "settings", "get", key]);
+    let cleared = json(data, &["--json", "settings", "get", key]);
     assert_eq!(cleared["status"], "success", "{key}: {cleared}");
     assert!(cleared["result"].is_null(), "{key}: {cleared}");
 }
 
 #[test]
 fn agent_model_settings_validate_and_clear_both_cli_models() {
-    let fixture = common::repository();
     let data = tempfile::tempdir().expect("data");
-    let path = fixture.path.to_str().expect("repository path");
 
-    assert_agent_model_setting(data.path(), path, "app.agents.codexModel", "gpt-test-model");
-    assert_agent_model_setting(
-        data.path(),
-        path,
-        "app.agents.claudeCodeModel",
-        "claude-test-model",
-    );
+    assert_agent_model_setting(data.path(), "app.agents.codexModel", "gpt-test-model");
+    assert_agent_model_setting(data.path(), "app.agents.claudeCodeModel", "claude-test-model");
 }
 
 #[test]
@@ -853,30 +839,18 @@ fn top_level_settings_sets_worktree_defaults_for_the_gui_store() {
     let path = fixture.path.to_str().expect("path");
     let result = json(
         data.path(),
-        &[
-            "--repo",
-            path,
-            "--json",
-            "settings",
-            "set",
-            "worktrees.defaultParentTemplate",
-            "/tmp/{repo}/{branch}",
-        ],
+        &["--json", "settings", "set", "worktrees.defaultParentTemplate", "/tmp/{repo}/{branch}"],
     );
     assert_eq!(result["status"], "success", "{result}");
     assert_eq!(
         result["result"]["app"]["worktrees"]["defaultParentTemplate"],
         "/tmp/{repo}/{branch}"
     );
-    let result = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "worktrees.branchPrefix", "task/"],
-    );
+    let result =
+        json(data.path(), &["--json", "settings", "set", "worktrees.branchPrefix", "task/"]);
     assert_eq!(result["result"]["app"]["worktrees"]["branchPrefix"], "task/");
-    let result = json(
-        data.path(),
-        &["--repo", path, "--json", "settings", "set", "worktrees.pruneStaleOnOpen", "true"],
-    );
+    let result =
+        json(data.path(), &["--json", "settings", "set", "worktrees.pruneStaleOnOpen", "true"]);
     assert_eq!(result["result"]["app"]["worktrees"]["pruneStaleOnOpen"], true);
     let shown = json(data.path(), &["--repo", path, "--json", "settings", "show"]);
     assert_eq!(shown["result"]["app"]["worktrees"], result["result"]["app"]["worktrees"]);

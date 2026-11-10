@@ -30,6 +30,7 @@ pub enum SettingCategory {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     Toggle,
+    RepositoryToggle { default: bool },
     Choice { options: &'static [&'static str] },
     Number { min: u64, max: u64, step: u64, unit: &'static str },
     Text,
@@ -57,8 +58,19 @@ impl SettingDescriptor {
         Self { key, category, label, description, kind, scope: SettingScope::Global }
     }
 
-    const fn repository(self) -> Self {
-        Self { scope: SettingScope::Repository, ..self }
+    const fn repository_toggle(self, default: bool) -> Self {
+        Self {
+            scope: SettingScope::Repository,
+            kind: SettingKind::RepositoryToggle { default },
+            ..self
+        }
+    }
+
+    pub fn repository_toggle_default(key: &str) -> Option<bool> {
+        SETTING_DESCRIPTORS.iter().find_map(|descriptor| match descriptor.kind {
+            SettingKind::RepositoryToggle { default } if descriptor.key == key => Some(default),
+            _ => None,
+        })
     }
 }
 
@@ -70,6 +82,16 @@ const fn number(min: u64, max: u64, step: u64, unit: &'static str) -> SettingKin
     SettingKind::Number { min, max, step, unit }
 }
 
+pub const STRUCTURAL_MERGE_DEFAULT: bool = true;
+pub const OS_SANDBOX_AGENTS_DEFAULT: bool = false;
+pub const PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT: bool = true;
+pub const FETCH_PRUNE_DEFAULT: bool = false;
+pub const FETCH_TAGS_DEFAULT: bool = true;
+pub const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
+pub const OS_SANDBOX_AGENTS_KEY: &str = "osSandboxAgentsEnabled";
+pub const PULL_REQUESTS_AUTOMATIC_SYNC_KEY: &str = "pullRequests.automaticSync";
+pub const FETCH_PRUNE_KEY: &str = "git.fetch.prune";
+pub const FETCH_TAGS_KEY: &str = "git.fetch.tags";
 const CLI_OPTIONS: &[&str] = &["codex", "claudeCode"];
 
 #[rustfmt::skip]
@@ -110,9 +132,9 @@ pub const SETTING_DESCRIPTORS: &[SettingDescriptor] = &[
     SettingDescriptor::global("worktrees.defaultParentTemplate", Worktrees, "Parent directory", "Where new worktrees are created.", Text),
     SettingDescriptor::global("worktrees.branchPrefix", Worktrees, "Branch prefix", "Prefix of new worktree branches.", Text),
     SettingDescriptor::global("worktrees.pruneStaleOnOpen", Worktrees, "Prune on open", "Prune stale worktrees on open.", Toggle),
-    SettingDescriptor::global("structuralMergeEnabled", Git, "Structural merge", "Resolve merges structurally.", Toggle) .repository(),
-    SettingDescriptor::global("osSandboxAgentsEnabled", Sandboxing, "OS sandbox", "Run agents in an OS sandbox.", Toggle) .repository(),
-    SettingDescriptor::global("pullRequests.automaticSync", PullRequests, "Automatic sync", "Sync pull requests in the background.", Toggle) .repository(),
-    SettingDescriptor::global("git.fetch.prune", Git, "Prune on fetch", "Prune deleted remote branches.", Toggle) .repository(),
-    SettingDescriptor::global("git.fetch.tags", Git, "Fetch tags", "Fetch tags with every fetch.", Toggle) .repository(),
+    SettingDescriptor::global(STRUCTURAL_MERGE_KEY, Git, "Structural merge", "Resolve merges structurally.", Toggle).repository_toggle(STRUCTURAL_MERGE_DEFAULT),
+    SettingDescriptor::global(OS_SANDBOX_AGENTS_KEY, Sandboxing, "OS sandbox", "Run agents in an OS sandbox.", Toggle).repository_toggle(OS_SANDBOX_AGENTS_DEFAULT),
+    SettingDescriptor::global(PULL_REQUESTS_AUTOMATIC_SYNC_KEY, PullRequests, "Automatic sync", "Sync pull requests in the background.", Toggle).repository_toggle(PULL_REQUESTS_AUTOMATIC_SYNC_DEFAULT),
+    SettingDescriptor::global(FETCH_PRUNE_KEY, Git, "Prune on fetch", "Prune deleted remote branches.", Toggle).repository_toggle(FETCH_PRUNE_DEFAULT),
+    SettingDescriptor::global(FETCH_TAGS_KEY, Git, "Fetch tags", "Fetch tags with every fetch.", Toggle).repository_toggle(FETCH_TAGS_DEFAULT),
 ];

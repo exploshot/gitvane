@@ -505,3 +505,25 @@ pub fn setting_control_id(key: &str, option: &str) -> SharedString {
 pub fn setting_reset_id(key: &str) -> SharedString {
     SharedString::from(format!("{SETTING_RESET_PREFIX}{key}"))
 }
+pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
+pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
+pub const MANAGEMENT_LIST_ID: &str = "management-list";
+pub const MANAGEMENT_INPUT_ID: &str = "management-input";
+pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
+pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
+pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
+pub const SLUG_WORKTREES: &str = "worktrees";
+pub const SLUG_STASHES: &str = "stashes";
+pub const SLUG_SUBMODULES: &str = "submodules";
+pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
+const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
+const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
+pub fn management_tab_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
+}
+pub fn management_row_id(index: usize) -> String {
+    format!("{MANAGEMENT_ROW_PREFIX}{index}")
+}
+pub fn management_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))
+}

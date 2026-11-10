@@ -136,12 +136,15 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
         None,
     ));
     let session = Arc::new(
-        DashboardSession::open(
-            Arc::clone(&store),
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .expect("session"),
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    Arc::clone(&store),
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .expect("session"),
     );
     let engine =
         RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session)).with_remote(remote);

@@ -1,30 +1,4 @@
-use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
-use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::runtime::DashboardRuntime;
-use gitvane_gpui::views::{AppShell, DashboardView, StatusFooter};
-use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
-
-pub struct ShellParts<'a> {
-    pub shell: Entity<AppShell>,
-    pub dashboard: Entity<DashboardView>,
-    pub messages: Entity<MessageCentre>,
-    pub cx: &'a mut VisualTestContext,
-}
-
-pub fn mount_shell<'a>(
-    cx: &'a mut TestAppContext,
-    runtime: DashboardRuntime,
-    sink: StartupSink,
-) -> ShellParts<'a> {
-    let messages = cx.new(|_| MessageCentre::new());
-    let probe = FirstFrameProbe::new(StartupClock::start(), sink);
-    let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
-    let shell_dashboard = dashboard.clone();
-    let shell_messages = messages.clone();
-    let (shell, window_cx) =
-        cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
-    ShellParts { shell, dashboard, messages, cx: window_cx }
-}
+use gpui::{Bounds, Pixels, VisualTestContext};
 
 pub fn redraw(cx: &mut VisualTestContext) {
     cx.run_until_parked();
@@ -42,8 +16,4 @@ pub fn click(cx: &mut VisualTestContext, selector: String) {
     if let Some(found) = found {
         cx.simulate_click(found.center(), gpui::Modifiers::none());
     }
-}
-
-pub fn footer(cx: &VisualTestContext, shell: &Entity<AppShell>) -> Entity<StatusFooter> {
-    shell.read_with(cx, |shell, _| shell.footer().clone())
 }

@@ -170,7 +170,7 @@ fn unavailable_notice_follows_bundle_status_and_failed_verification_hides_the_fo
         let failed = bundle == ResourceBundleStatus::FailedVerification;
         assert_eq!(present(window, WORKER_UNAVAILABLE_SELECTOR), !available);
         assert_eq!(present(window, WORKER_LAUNCH_SELECTOR), !failed);
-        assert_eq!(present(window, WORKER_EMPTY_SELECTOR), false);
+        assert!(!present(window, WORKER_EMPTY_SELECTOR));
     }
     assert_eq!(STATUSES.len(), 4);
 }

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod shell_support;
 mod support;
 
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
@@ -313,7 +314,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     let startup_events = Rc::new(RefCell::new(Vec::new()));
     let sink_events = Rc::clone(&startup_events);
     let sink: StartupSink = Rc::new(move |elapsed| sink_events.borrow_mut().push(elapsed));
-    let parts = support::mount_shell(cx, runtime, sink);
+    let parts = shell_support::mount_shell(cx, runtime, sink);
     Mounted {
         shell: parts.shell,
         dashboard: parts.dashboard,
@@ -384,13 +385,13 @@ impl Mounted<'_> {
     }
 
     fn footer_trigger_focused(&mut self) -> bool {
-        let footer = support::footer(self.cx, &self.shell);
+        let footer = shell_support::footer(self.cx, &self.shell);
         let focus = footer.read_with(&*self.cx, |footer, _| footer.trigger_focus().clone());
         self.cx.update(|window, _| focus.is_focused(window))
     }
 
     fn footer_shortcuts_focused(&mut self) -> bool {
-        let footer = support::footer(self.cx, &self.shell);
+        let footer = shell_support::footer(self.cx, &self.shell);
         let focus = footer.read_with(&*self.cx, |footer, _| footer.shortcuts_focus().clone());
         self.cx.update(|window, _| focus.is_focused(window))
     }

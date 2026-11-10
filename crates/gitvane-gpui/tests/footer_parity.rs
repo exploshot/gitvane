@@ -16,6 +16,7 @@ use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITO
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
+mod shell_support;
 mod support;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use shared_errors::Error;
@@ -100,7 +101,7 @@ fn runtime(tokio: &Runtime) -> DashboardRuntime {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
-    let parts = support::mount_shell(cx, runtime, Rc::new(|_| {}));
+    let parts = shell_support::mount_shell(cx, runtime, Rc::new(|_| {}));
     Mounted {
         dashboard: parts.dashboard,
         messages: parts.messages,
@@ -443,7 +444,7 @@ fn escape_closes_the_jobs_popover_and_restores_trigger_focus() {
     mounted.cx.simulate_keystrokes("escape");
     mounted.redraw();
     assert!(!mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
-    let footer = support::footer(mounted.cx, &mounted.shell);
+    let footer = shell_support::footer(mounted.cx, &mounted.shell);
     let focus = footer.read_with(&*mounted.cx, |footer, _| footer.jobs_trigger_focus().clone());
     assert!(mounted.cx.update(|window, _| focus.is_focused(window)));
 }

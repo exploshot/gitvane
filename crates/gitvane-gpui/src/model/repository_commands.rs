@@ -10,6 +10,8 @@ use crate::copy;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 
+type Planned<T> = std::result::Result<T, CommandRefusal>;
+
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
@@ -312,7 +314,7 @@ impl CommandsModel {
         self.open = None;
     }
 
-    pub fn toggle(&mut self, kind: CommandKind) -> Result<(), CommandRefusal> {
+    pub fn toggle(&mut self, kind: CommandKind) -> Planned<()> {
         if self.open == Some(kind) {
             self.open = None;
             return Ok(());
@@ -355,7 +357,7 @@ impl CommandsModel {
         &mut self,
         remotes: &[RemoteEntry],
         branch: Option<&str>,
-    ) -> Option<Result<(RepositoryCommandOptions, CommandPlan), CommandRefusal>> {
+    ) -> Option<Planned<(RepositoryCommandOptions, CommandPlan)>> {
         let kind = self.open?;
         let draft = self.draft.clone();
         Some(self.plan_with(kind, &draft, remotes, branch).map(|plan| {
@@ -370,7 +372,7 @@ impl CommandsModel {
         kind: CommandKind,
         remotes: &[RemoteEntry],
         branch: Option<&str>,
-    ) -> Result<CommandPlan, CommandRefusal> {
+    ) -> Planned<CommandPlan> {
         let options = self.options.clone().ok_or(CommandRefusal::OptionsUnavailable)?;
         self.plan_with(kind, &options, remotes, branch)
     }
@@ -381,7 +383,7 @@ impl CommandsModel {
         options: &RepositoryCommandOptions,
         remotes: &[RemoteEntry],
         branch: Option<&str>,
-    ) -> Result<CommandPlan, CommandRefusal> {
+    ) -> Planned<CommandPlan> {
         if self.busy {
             return Err(CommandRefusal::Busy);
         }
@@ -396,7 +398,7 @@ fn build_plan(
     options: &RepositoryCommandOptions,
     remotes: &[RemoteEntry],
     branch: Option<&str>,
-) -> Result<CommandPlan, CommandRefusal> {
+) -> Planned<CommandPlan> {
     let remote = |remembered: &Option<String>| {
         default_remote_name(remotes, remembered.as_deref())
             .map(str::to_owned)

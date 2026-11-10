@@ -23,3 +23,10 @@ pub const WORKER_BUNDLE_FAILED_VERIFICATION: &str =
 pub const WORKER_BUNDLE_AVAILABLE: &str =
     "Verified guest resources are ready to stage when a contained task is requested.";
 pub const WORKER_BUNDLE_UNKNOWN: &str = "Contained task availability has not been checked.";
+pub const WORKER_CONNECT_FAILED: &str = "The remote worker connection could not be started.";
+pub const WORKER_LAUNCH_FAILED: &str = "The worker could not be launched.";
+pub const WORKER_LEASES_FAILED: &str = "The worktree lease state could not be confirmed.";
+pub const WORKER_ACKNOWLEDGE_FAILED: &str = "Worker output could not be acknowledged.";
+pub const JOB_LOADING_WORKER_PROFILES: &str = "Loading worker profiles";
+pub const JOB_LAUNCHING_WORKER: &str = "Launching worker";
+pub const JOB_CHECKING_WORKER_LEASES: &str = "Checking worktree leases";

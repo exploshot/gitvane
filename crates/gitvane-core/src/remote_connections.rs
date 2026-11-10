@@ -43,7 +43,8 @@ const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
 pub const SSH_CANDIDATE_INSPECTION_OPERATION: &str = "inspect ssh candidate";
-const REMOTE_ENDPOINT_NOT_GRANTED: &str = "remote endpoint not granted by connected host";
+pub(crate) const REMOTE_ENDPOINT_NOT_GRANTED: &str =
+    "remote endpoint not granted by connected host";
 const REMOTE_WORKER_RESULT_MISMATCH: &str = "remote worker result mismatch";
 const REMOTE_RESULT_MISMATCH: &str = "remote result mismatch";
 
@@ -341,13 +342,7 @@ impl HeadlessRemoteConnection {
     }
 
     pub fn worker_origin(&self, endpoint: &str) -> shared_errors::Result<RemoteWorkerOrigin> {
-        let repository = self
-            .catalog()
-            .repositories()
-            .iter()
-            .find(|repository| repository.endpoint() == endpoint)
-            .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?;
-        Ok(RemoteWorkerOrigin::bound(self.catalog(), endpoint, repository.grant_id()))
+        RemoteWorkerOrigin::for_endpoint(self.catalog(), endpoint)
     }
 
     pub async fn list_worker_profiles(

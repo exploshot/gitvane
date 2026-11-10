@@ -56,6 +56,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod management;
 mod operations;
+mod workers;
 
 enum RepositoryState {
     Loading,
@@ -106,6 +107,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     management_focus: FocusHandle,
+    workers: workers::WorkersState,
     stop: WatchStop,
 }
 
@@ -173,10 +175,12 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             management_focus: cx.focus_handle(),
+            workers: workers::WorkersState::new(cx.focus_handle()),
             stop,
         };
         view.reload(cx);
         view.load_sessions(cx);
+        view.load_workers(cx);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;
@@ -1175,6 +1179,7 @@ impl RepositoryView {
                     .text_color(rgb(theme::WARNING))
                     .child(operation.banner())
             }))
+            .children(self.workers_panel(window, cx))
             .child(
                 div()
                     .flex()

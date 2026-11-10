@@ -1,6 +1,8 @@
-use std::sync::Arc;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
+use providers_remote::ClientWorkerOutput;
 use serde::Serialize;
 use shared_errors::{Error, RemoteConnectError as ConnectError};
 use shared_types::remote_connect::RemoteConnectionCatalog;
@@ -9,6 +11,8 @@ use shared_types::remote_workers::{
     WorkerOutcome, WorkerOutputFrame, WorkerOutputUpdate, WorkerProfile, WorkerStream,
 };
 use specta::Type;
+
+use crate::remote_connections::REMOTE_ENDPOINT_NOT_GRANTED;
 
 pub const MAX_UNACKNOWLEDGED_WORKER_OUTPUTS: u64 = 64;
 const REGISTRY_CLOSED: &str = "remote registry closed";
@@ -116,6 +120,18 @@ pub struct RemoteWorkerOrigin {
     pub grant_id: String,
 }
 impl RemoteWorkerOrigin {
+    pub fn for_endpoint(
+        catalog: &RemoteConnectionCatalog,
+        endpoint: &str,
+    ) -> shared_errors::Result<Self> {
+        let repository = catalog
+            .repositories()
+            .iter()
+            .find(|repository| repository.endpoint() == endpoint)
+            .ok_or(Error::RemoteTransport { reason: REMOTE_ENDPOINT_NOT_GRANTED })?;
+        Ok(Self::bound(catalog, endpoint, repository.grant_id()))
+    }
+
     pub fn bound(catalog: &RemoteConnectionCatalog, endpoint: &str, grant: &RemoteGrantId) -> Self {
         Self {
             endpoint: endpoint.to_owned(),
@@ -244,6 +260,37 @@ pub fn project(
         sequence: frame.sequence().value(),
         update: frame.update().into(),
     })
+}
+
+pub trait WorkerFrames: Send {
+    fn next(&mut self) -> impl Future<Output = shared_errors::Result<WorkerOutputFrame>> + Send;
+}
+impl WorkerFrames for ClientWorkerOutput {
+    fn next(&mut self) -> impl Future<Output = shared_errors::Result<WorkerOutputFrame>> + Send {
+        ClientWorkerOutput::next(self)
+    }
+}
+
+pub async fn forward_worker_output(
+    catalog: &RemoteConnectionCatalog,
+    outputs: &Mutex<OutputOwner>,
+    mut frames: impl WorkerFrames,
+) -> ConnectError {
+    let ended = loop {
+        let delivered = match frames.next().await {
+            Ok(frame) => project(catalog, &frame).and_then(|event| {
+                outputs.lock().map_err(|_| ConnectError::SupervisorStopped)?.deliver(event)
+            }),
+            Err(error) => Err(ConnectError::Protocol(error)),
+        };
+        if let Err(error) = delivered {
+            break error;
+        }
+    };
+    if let Ok(mut owner) = outputs.lock() {
+        owner.close();
+    }
+    ended
 }
 
 fn transport(reason: &'static str) -> Error {

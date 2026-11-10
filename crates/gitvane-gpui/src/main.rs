@@ -110,7 +110,8 @@ fn main() {
     );
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
-    let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session));
+    let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
+        .with_remote(Arc::clone(&remote));
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
     handle.spawn(async move { restoring.restore_grants().await });

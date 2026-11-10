@@ -23,7 +23,7 @@ use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
-use shared_errors::{CredentialStoreUnavailableReason, Error};
+use shared_errors::{CredentialStoreUnavailableReason, RemoteConnectError};
 use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::{
     ProviderAccount, ProviderCompatibility, ProviderCompatibilityVerdict, ProviderDeployment,
@@ -84,7 +84,7 @@ struct NoConnector;
 
 impl RemoteSessionConnector for NoConnector {
     fn connect(&self, _intent: RemoteConnectIntent) -> SessionFuture<'_, Arc<dyn RemoteSession>> {
-        Box::pin(async { Err(Error::RemoteSessionUnavailable) })
+        Box::pin(async { Err(RemoteConnectError::Cancelled) })
     }
 }
 

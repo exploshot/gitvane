@@ -639,7 +639,7 @@ fn search_matches_category_names() {
 fn search_filters_managed_pages_and_no_match_needs_both_empty() {
     let mut model = model(None);
     assert_eq!(model.page().pages, ManagedPage::ALL.to_vec());
-    let target = ManagedPage::CommitSigning;
+    let target = ManagedPage::GitAccounts;
     model.set_query(copy::page_label(target).to_uppercase());
     let page = model.page();
     assert!(page.pages.contains(&target));

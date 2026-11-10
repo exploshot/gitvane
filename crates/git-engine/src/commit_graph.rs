@@ -765,9 +765,10 @@ fn collect_reference_seed(
         detail: "resolved reference has no object target".to_string(),
     })?;
     let database = repo.odb().map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
-    let (_, kind) = database
-        .read_header(target)
-        .map_err(|err| git_err(RESOLVE_REFERENCE_TIP_OPERATION, err))?;
+    let (_, kind) = database.read_header(target).map_err(|err| match err.code() {
+        git2::ErrorCode::NotFound => Error::RevisionNotFound { revision: name.to_string() },
+        _ => git_err(RESOLVE_REFERENCE_TIP_OPERATION, err),
+    })?;
     // NGG-21: snapshot headers; materialization validates commit payloads.
     let oid = match kind {
         ObjectType::Commit => target,

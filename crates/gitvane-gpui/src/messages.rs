@@ -14,6 +14,7 @@ use crate::element_ids::{
 use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
+pub const MESSAGES_TARGET: &str = "gitvane::messages";
 
 pub fn deliver_from_task(
     messages: &Entity<MessageCentre>,
@@ -316,6 +317,13 @@ impl MessageCentre {
         key: Option<MessageKey>,
         action: Option<ToastAction>,
     ) -> u64 {
+        tracing::event!(
+            target: MESSAGES_TARGET,
+            tracing::Level::WARN,
+            severity = severity.slug(),
+            summary = %summary,
+            detail = detail.as_deref()
+        );
         let id = self.next_toast_id();
         self.entries.push(Message {
             id,

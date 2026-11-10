@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
@@ -329,58 +329,82 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
 }
 
+struct Fixture {
+    tokio: tokio::runtime::Runtime,
+    root: tempfile::TempDir,
+    repository: PathBuf,
+}
+
+fn git(directory: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+fn commit(directory: &Path, index: usize) {
+    git(directory, &["commit", "--quiet", "--allow-empty", "-m", &format!("commit {index}")]);
+}
+
+impl Fixture {
+    fn new(commits: usize) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        git(root.path(), &["init", "--quiet", "repository"]);
+        let repository = root.path().join("repository");
+        (0..commits).for_each(|index| commit(&repository, index));
+        Self { tokio: tokio::runtime::Runtime::new().unwrap(), root, repository }
+    }
+
+    fn open(&self, data_directory: &Path) -> (Arc<DashboardSession>, RepositoryRuntime, PathBuf) {
+        let database = Arc::new(store::open_app_sql_store(data_directory).unwrap());
+        let dashboard = Arc::new(
+            self.tokio
+                .block_on(async {
+                    DashboardSession::open(
+                        database,
+                        RecentRepositoryProfile::Development,
+                        Arc::new(UnsupportedRemoteReopener),
+                    )
+                })
+                .unwrap(),
+        );
+        let runtime = RepositoryRuntime::new(self.tokio.handle().clone(), Arc::clone(&dashboard));
+        let canonical =
+            self.tokio.block_on(dashboard.open_repository(self.repository.clone())).unwrap();
+        (dashboard, runtime, canonical)
+    }
+
+    fn first_page(&self) -> shared_errors::Result<GraphPage> {
+        let (_dashboard, runtime, canonical) = self.open(self.root.path());
+        self.tokio.block_on(
+            runtime.graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 500 }),
+        )
+    }
+}
+
 #[test]
 fn session_graph_page_read_returns_the_fixture_commits() {
-    let tokio = tokio::runtime::Runtime::new().unwrap();
-    let root = tempfile::tempdir().unwrap();
-    let repository = root.path().join("repository");
     let commits = 3;
-    assert!(
-        Command::new("git")
-            .args(["init", "--quiet", "repository"])
-            .current_dir(root.path())
-            .status()
-            .unwrap()
-            .success()
-    );
-    for index in 0..commits {
-        let message = format!("commit {index}");
-        assert!(
-            Command::new("git")
-                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-                .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-                .args(["commit", "--quiet", "--allow-empty", "-m", &message])
-                .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-                .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-                .current_dir(&repository)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
-    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
-    let dashboard = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    database,
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .unwrap(),
-    );
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&dashboard));
-    let canonical = tokio.block_on(dashboard.open_repository(repository)).unwrap();
+    let fixture = Fixture::new(commits);
+    let (dashboard, runtime, canonical) = fixture.open(fixture.root.path());
     let page =
-        tokio
+        fixture
+            .tokio
             .block_on(runtime.graph_page(
                 canonical.clone(),
                 PageRequest { generation: 0, cursor: None, limit: 10 },
             ))
             .unwrap();
     assert_eq!(page.nodes.len(), commits);
-    let ReadResult::CommitGraph(cached) = tokio
+    let ReadResult::CommitGraph(cached) = fixture
+        .tokio
         .block_on(
             dashboard.read(canonical.clone(), ReadOperation::CommitGraph { seed_filter: None }),
         )
@@ -389,11 +413,94 @@ fn session_graph_page_read_returns_the_fixture_commits() {
         panic!("graph cache read returned another result");
     };
     assert_eq!(cached.len(), commits);
-    let ReadResult::MessageInsightsSample(sample) =
-        tokio.block_on(dashboard.read(canonical, ReadOperation::MessageInsightsSample {})).unwrap()
+    let ReadResult::MessageInsightsSample(sample) = fixture
+        .tokio
+        .block_on(dashboard.read(canonical, ReadOperation::MessageInsightsSample {}))
+        .unwrap()
     else {
         panic!("history-index read returned another result");
     };
     assert!(sample.bound > 0);
     assert!(sample.subjects.len() <= commits);
+}
+
+#[test]
+fn a_first_open_creates_a_missing_data_directory() {
+    let commits = 2;
+    let fixture = Fixture::new(commits);
+    let data = fixture.root.path().join("absent").join("profile");
+    assert!(!data.exists());
+    let (_dashboard, runtime, canonical) = fixture.open(&data);
+    assert!(data.is_dir());
+    let page = fixture
+        .tokio
+        .block_on(
+            runtime.graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 10 }),
+        )
+        .unwrap();
+    assert_eq!(page.nodes.len(), commits);
+}
+
+#[test]
+fn a_linked_worktree_branch_adds_its_commits_to_the_page() {
+    let fixture = Fixture::new(3);
+    let linked = fixture.root.path().join("linked");
+    git(&fixture.repository, &["worktree", "add", "--quiet", "-b", "side", "../linked"]);
+    commit(&linked, 3);
+    git(&fixture.repository, &["worktree", "add", "--quiet", "--detach", "../detached", "HEAD~1"]);
+    let page = fixture.first_page().unwrap();
+    assert_eq!(page.nodes.len(), 4);
+}
+
+#[test]
+fn a_linked_worktree_whose_directory_vanished_does_not_break_history() {
+    let fixture = Fixture::new(3);
+    let linked = fixture.root.path().join("linked");
+    git(&fixture.repository, &["worktree", "add", "--quiet", "-b", "side", "../linked"]);
+    std::fs::remove_dir_all(&linked).unwrap();
+    assert!(!linked.exists());
+    assert_eq!(fixture.first_page().unwrap().nodes.len(), 3);
+}
+
+#[test]
+fn tags_on_non_commits_are_not_history_tips() {
+    let fixture = Fixture::new(3);
+    let tree = git(&fixture.repository, &["rev-parse", "HEAD^{tree}"]);
+    git(&fixture.repository, &["tag", "tree-tag", &tree]);
+    git(&fixture.repository, &["tag", "-a", "-m", "annotated", "annotated", "HEAD~1"]);
+    assert_eq!(fixture.first_page().unwrap().nodes.len(), 3);
+}
+
+#[test]
+fn a_ref_to_a_missing_object_fails_typed_and_names_the_ref() {
+    let fixture = Fixture::new(3);
+    let ghost = fixture.repository.join(".git/refs/heads/ghost");
+    std::fs::write(&ghost, format!("{}\n", "a".repeat(40))).unwrap();
+    let error = fixture.first_page().unwrap_err();
+    assert!(
+        matches!(&error, Error::RevisionNotFound { revision } if revision == "refs/heads/ghost"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn many_branches_stay_within_the_reference_budget() {
+    let fixture = Fixture::new(3);
+    let branches = 600;
+    let head = git(&fixture.repository, &["rev-parse", "HEAD"]);
+    let updates: String =
+        (0..branches).map(|index| format!("create refs/heads/topic-{index} {head}\n")).collect();
+    let mut child = Command::new("git")
+        .args(["update-ref", "--stdin"])
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(&fixture.repository)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), updates.as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
+    let listed = git(&fixture.repository, &["for-each-ref", "refs/heads/topic-*"]);
+    assert_eq!(listed.lines().count(), branches);
+    assert_eq!(fixture.first_page().unwrap().nodes.len(), 3);
 }

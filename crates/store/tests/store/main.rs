@@ -194,3 +194,5 @@ mod store_busy_retry;
 mod window_bounds;
 #[path = "../worktree_view_state.rs"]
 mod worktree_view_state;
+#[path = "../write_set_staging.rs"]
+mod write_set_staging;

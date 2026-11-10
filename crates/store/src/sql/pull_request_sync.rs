@@ -471,6 +471,23 @@ pub(crate) fn fail(
     })
 }
 
+pub(crate) fn stage_revision_advance(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    provider_repository_id: &RecordId,
+) -> Result<()> {
+    if let Some(current) = find_stored_state(snapshot, provider_repository_id)? {
+        let revision = current
+            .record
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| Error::Validation { reason: REVISION_OVERFLOW.to_owned() })?;
+        let state = PullRequestSyncState { revision, ..current.record };
+        stage_state(writes, &state, current.fact_refresh_pending)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn find_state(
     snapshot: &Snapshot,
     scope: &PullRequestSyncScope,

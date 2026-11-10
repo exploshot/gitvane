@@ -32,7 +32,7 @@ TARGET_ROOT = Path('/src/target').resolve()
 SOURCE_ROOT = Path('/src').resolve()
 COPY_CONFIG = Path(__file__).resolve().parents[2] / 'ci/src/sharded_cargo_paths.json'
 COPY_ROOT = Path(json.loads(COPY_CONFIG.read_text())['copyRoot']).resolve()
-MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40, 'package': 1000}
+MIN_SELECTED_TESTS = {'workspace': 10000, 'lease': 40}
 MIN_TEST_BINARIES = {'workspace': 150, 'lease': 1, 'package': 1}
 OUTPUT_TAIL_LINES = 8
 RUNTIME_DIRECTORY_MODE = 0o700
@@ -112,6 +112,13 @@ def selected_identities(binaries, mode, skips):
                    for name in selected_names(binary, mode, skips))
 
 
+def selected_floor(discovered_ids, mode, skips):
+    if mode != 'package':
+        return MIN_SELECTED_TESTS[mode]
+    (package, target, _), = discovered_ids
+    return lane_population.pinned_population(package, target) - len(skips)
+
+
 def check_discovery(built, discovered, mode, skips, root_tests=None):
     built_ids = Counter(binary_identity(binary) for binary in built)
     discovered_ids = Counter(binary_identity(binary) for binary in discovered)
@@ -123,9 +130,10 @@ def check_discovery(built, discovered, mode, skips, root_tests=None):
         raise ValueError(f'{mode}: discovered {len(discovered_ids)} test binaries; '
                          f'minimum {MIN_TEST_BINARIES[mode]}')
     selected = selected_identities(discovered, mode, skips)
-    if sum(selected.values()) < MIN_SELECTED_TESTS[mode]:
+    floor = selected_floor(discovered_ids, mode, skips)
+    if sum(selected.values()) < floor:
         raise ValueError(f'{mode}: discovered {sum(selected.values())} selected tests; '
-                         f'minimum {MIN_SELECTED_TESTS[mode]}')
+                         f'minimum {floor}')
     required = {(package, name)
                 for inventory in (lane_population.REQUIRED_TEST_NAMES,
                                   lane_population.ADDED_TEST_NAMES)

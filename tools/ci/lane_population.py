@@ -262,8 +262,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'management', 10),
     ('gitvane-gpui', 'appearance_palette', 4),
 )
-TOOLS_CI_TEST_COUNT = 903
-TOOLS_CI_TEST_DIGEST = 'ae6c232674a0f2ba530e6cf055db528178a305fdf7a589f9898314c94b5c8fed'
+TOOLS_CI_TEST_COUNT = 905
+TOOLS_CI_TEST_DIGEST = 'edee46477540a2aa245ca4be676fe5dc43721924c891bd2fbd4e7187c0730c90'
 RESTORED_COMMIT_ROW_TESTS = (
     'arbitrary_commit_worktree_is_detached_and_creates_no_branch',
     'checkout_arbitrary_commit_detaches_head_without_moving_branch',
@@ -464,6 +464,17 @@ ADDED_TEST_NAMES = {
         'settings_scopes::a_global_only_key_under_repo_is_refused_and_writes_nothing',
     ),
 }
+
+
+def pinned_population(package, target):
+    pinned = [count for owner, name, count in ADDITIONAL_TESTS
+              if (owner, name) == (package, target)]
+    consolidated = CONSOLIDATED_TESTS.get(package)
+    if consolidated is not None and consolidated[0] == target:
+        pinned.append(consolidated[1])
+    if len(pinned) != 1:
+        raise ValueError(f'{package}/{target}: no single pinned test population')
+    return pinned[0]
 
 
 def selected_unit_names(arguments):

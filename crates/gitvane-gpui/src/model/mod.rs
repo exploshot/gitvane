@@ -9,6 +9,7 @@ mod footer;
 mod graph;
 mod inspection;
 mod live_effect;
+mod layer_form;
 mod managed;
 mod management;
 mod message_rows;
@@ -59,6 +60,7 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
+pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, about_rows, agent_status_rows, cli_gate, git_account_rows, guest_layer_rows,

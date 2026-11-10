@@ -1,4 +1,5 @@
 mod accounts;
+mod layers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -117,6 +118,7 @@ pub struct SettingsView {
     agent_status: Option<AgentSettingsStatus>,
     agent_status_loading: bool,
     accounts: accounts::AccountsState,
+    layers: layers::LayersState,
 }
 
 impl SettingsView {
@@ -147,6 +149,7 @@ impl SettingsView {
             agent_status: None,
             agent_status_loading: false,
             accounts: accounts::AccountsState::default(),
+            layers: layers::LayersState::default(),
         };
         view.refresh_shortcuts(cx);
         view.start_watch(cx);
@@ -279,6 +282,7 @@ impl SettingsView {
         }
         self.outcome.clear();
         self.accounts.unfocus();
+        self.layers.unfocus();
         self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
@@ -345,6 +349,9 @@ impl SettingsView {
                     });
                     if let Some(engine) = engine {
                         view.show_engine_outcome(engine, cx);
+                    }
+                    if command.builds_layer() {
+                        view.layers.form.clear();
                     }
                     if let Some(page) = view.managed_page() {
                         view.load_managed(page, cx);
@@ -808,6 +815,7 @@ impl SettingsView {
         self.commit_editing(cx);
         self.change_model(|model| model.select(category), cx);
         self.accounts.unfocus();
+        self.layers.unfocus();
         self.managed = None;
         cx.notify();
     }
@@ -823,7 +831,7 @@ impl SettingsView {
             self.record(id, event, cx);
             return;
         }
-        if self.account_key(event, cx) {
+        if self.account_key(event, cx) || self.layer_key(event, cx) {
             return;
         }
         let Some((_, buffer)) = self.editing.as_mut() else {
@@ -939,8 +947,11 @@ impl SettingsView {
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
             ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
         };
-        let section = (self.managed_page() == Some(ManagedPage::GitAccounts))
-            .then(|| self.accounts_section(cx));
+        let section = match self.managed_page() {
+            Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),
+            Some(ManagedPage::UserLayers) => Some(self.layers_section(cx)),
+            _ => None,
+        };
         div()
             .flex()
             .flex_col()

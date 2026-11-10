@@ -11,6 +11,7 @@ use shared_types::account_registry::AccountId;
 use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
+use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -294,6 +295,18 @@ impl ManagedBackend {
                 ManagedCommand::RemoveLayer(name) => {
                     user_layers::remove(&data_dir, &name).await.map(|()| None)
                 }
+                ManagedCommand::BuildLayer { name, packages, flake_ref } => {
+                    let resource_dir =
+                        gitvane_core::agent_run_setup::discover_packaged_resource_directory()?
+                            .ok_or_else(|| Error::Validation {
+                                reason: copy::LAYER_RESOURCES_UNAVAILABLE.to_owned(),
+                            })?;
+                    let request = UserLayerBuildRequest { name, packages, flake_ref };
+                    gitvane_core::user_layers::build(&resource_dir, &data_dir, request)
+                        .await
+                        .map(|_| None)
+                }
+                ManagedCommand::RefreshLayers => Ok(None),
                 ManagedCommand::RevokeConsent(key) => {
                     let remote = engine_remote(&engine_runtime(engine)?)?;
                     remote.revoke_consent(key).await.map(|()| None)

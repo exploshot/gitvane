@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity};
 use shared_errors::Error;
 use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::ActionHandler;
+use crate::atoms::{ActionHandler, edited_text};
 use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
@@ -90,6 +90,16 @@ impl RepositoryView {
                     draft.cycle_action(index);
                 }
             }
+            OperationAction::EditStep(index) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.begin_edit(index);
+                }
+            }
+            OperationAction::DropStep(from, to) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.reorder(from, to);
+                }
+            }
             OperationAction::MoveStep(index, direction) => {
                 if let Some(draft) = self.operations.rebase.as_mut() {
                     draft.move_step(index, direction);
@@ -102,6 +112,19 @@ impl RepositoryView {
             OperationAction::CancelRebase => self.operations.rebase = None,
         }
         cx.notify();
+    }
+
+    fn type_rebase_message(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(draft) = self.operations.rebase.as_mut() else {
+            return;
+        };
+        let Some(text) = draft.editing_text() else {
+            return;
+        };
+        if let Some(edited) = edited_text(text, &event.keystroke, true) {
+            draft.set_editing_text(edited);
+            cx.notify();
+        }
     }
 
     fn run_plan(
@@ -394,7 +417,18 @@ impl RepositoryView {
             panels.push(conflicts_panel(conflicts, &handler));
         }
         if let Some(draft) = &self.operations.rebase {
-            panels.push(rebase_panel(draft, &handler));
+            let panel = rebase_panel(draft, &handler)
+                .track_focus(&self.rebase_focus)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                        window.focus(&this.rebase_focus, cx)
+                    }),
+                )
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    this.type_rebase_message(event, cx)
+                }));
+            panels.push(panel);
         }
         if !self.operations.sessions.is_empty() {
             panels.push(recovered_sessions(&session_rows(&self.operations.sessions), &handler));

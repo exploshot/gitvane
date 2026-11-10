@@ -312,7 +312,6 @@ const DANGLING_TARGET: &str = "dangling-target";
 const UNRESOLVABLE_ANCESTOR_FRAGMENT: &str = "ancestor cannot be canonicalized";
 const EXPECTED_DIRTY_STATUS_ENTRY_COUNT: usize = 2;
 const MINIMUM_LINKED_WORKTREE_POPULATION: usize = 1;
-const EXPECTED_WORKTREE_COUNT_AFTER_TWO_ADDS: usize = 3;
 const ORDER_FIRST_WORKTREE_NAME: &str = "aaa-created-first";
 const ORDER_FIRST_WORKTREE_PATH: &str = "aaa-created-first";
 const ORDER_FIRST_BRANCH: &str = "zzz-branch";

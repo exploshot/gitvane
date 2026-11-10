@@ -148,7 +148,6 @@ fn a_typed_rule_parses_and_a_malformed_one_is_a_typed_rejection() {
         TWO_ARROWS_RULE,
         NO_SOURCE_RULE,
     ];
-    assert!(!shapes.is_empty());
     for text in shapes {
         assert_eq!(
             parse_derivation(text),

@@ -167,7 +167,7 @@ impl Render for RowHost {
         let handlers = SettingRowHandlers {
             edit: Rc::new(|_, _| {}),
             begin: Rc::new(|_, _| {}),
-            shortcut: Rc::new(|_, _| {}),
+            shortcut: Rc::new(|_, _, _| {}),
         };
         let shortcuts = ShortcutRegistry::defaults(Platform::Other);
         gpui::div().flex().flex_col().children(self.rows.iter().map(|row| {

@@ -245,39 +245,34 @@ fn in_progress_actions_map_to_the_matching_operation() {
     let mut matched_count = 0;
     for (kind, action) in cases {
         let plan = finish_plan(kind, action, None).expect("finish plan");
-        let matched = match (kind, action, &plan.operations[0]) {
+        let matched = matches!(
+            (kind, action, &plan.operations[0]),
             (
                 OperationKind::Rebase,
                 OperationAction::Continue,
                 MutationOperation::ContinueNativeRebase {},
-            )
-            | (
+            ) | (
                 OperationKind::Rebase,
                 OperationAction::Skip,
                 MutationOperation::SkipNativeRebase {},
-            )
-            | (
+            ) | (
                 OperationKind::Rebase,
                 OperationAction::Abort,
                 MutationOperation::AbortNativeRebase {},
-            )
-            | (
+            ) | (
                 OperationKind::CherryPick,
                 OperationAction::Continue,
                 MutationOperation::ContinueCherryPick {},
-            )
-            | (
+            ) | (
                 OperationKind::CherryPick,
                 OperationAction::Skip,
                 MutationOperation::SkipCherryPick {},
-            )
-            | (
+            ) | (
                 OperationKind::CherryPick,
                 OperationAction::Abort,
                 MutationOperation::AbortCherryPick {},
-            ) => true,
-            _ => false,
-        };
+            )
+        );
         assert!(matched, "{kind:?} {action:?}");
         matched_count += 1;
     }

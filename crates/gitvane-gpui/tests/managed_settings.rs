@@ -13,7 +13,7 @@ use gitvane_gpui::model::{
     about_rows, git_account_rows, layer_rows, signing_rows,
 };
 use gitvane_gpui::views::SettingsView;
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };

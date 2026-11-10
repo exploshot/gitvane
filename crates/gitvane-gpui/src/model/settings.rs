@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::copy;
+use crate::model::ManagedPage;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
@@ -48,6 +49,7 @@ pub struct CategoryEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsPage<'a> {
     pub categories: Vec<CategoryEntry>,
+    pub pages: Vec<ManagedPage>,
     pub selected: Option<SettingCategory>,
     pub rows: Vec<&'a SettingRow>,
 }
@@ -69,9 +71,14 @@ fn search_text() -> &'static [String] {
         SETTING_DESCRIPTORS
             .iter()
             .map(|descriptor| {
-                [descriptor.label, descriptor.key, descriptor.description]
-                    .join(SEARCH_FIELD_SEPARATOR)
-                    .to_lowercase()
+                [
+                    descriptor.label,
+                    descriptor.key,
+                    descriptor.description,
+                    copy::category_label(descriptor.category),
+                ]
+                .join(SEARCH_FIELD_SEPARATOR)
+                .to_lowercase()
             })
             .collect()
     })
@@ -130,7 +137,6 @@ impl SettingsModel {
 
     pub fn set_scope(&mut self, scope: SettingScope) {
         self.scope = scope;
-        self.category = None;
         self.matching = matching_descriptors(scope, &self.query);
     }
 
@@ -195,6 +201,11 @@ impl SettingsModel {
                 .collect(),
             SettingsState::Unavailable => Vec::new(),
         };
-        SettingsPage { categories, selected, rows }
+        let needle = self.query.to_lowercase();
+        let pages = ManagedPage::ALL
+            .into_iter()
+            .filter(|page| copy::page_label(*page).to_lowercase().contains(&needle))
+            .collect();
+        SettingsPage { categories, pages, selected, rows }
     }
 }

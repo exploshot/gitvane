@@ -527,8 +527,10 @@ fn closing_surfaces_closes_commands_operations_and_management() {
     let mut commands = CommandsModel::default();
     commands.set_options(RepositoryCommandOptions::default());
     commands.toggle(CommandKind::Fetch).expect("open fetch");
-    let mut operations = OperationsModel::default();
-    operations.rebase = Some(RebaseDraft::new(plan()).expect("draft"));
+    let mut operations = OperationsModel {
+        rebase: Some(RebaseDraft::new(plan()).expect("draft")),
+        ..OperationsModel::default()
+    };
     let mut management = ManagementModel::default();
     management.open(ManagementTab::Stashes);
     let open_surfaces =

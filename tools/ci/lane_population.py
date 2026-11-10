@@ -213,7 +213,7 @@ DISCOVERED_TEST = re.compile(r'^([^\s].*): test$', re.MULTILINE)
 DISCOVERED_SUMMARY = re.compile(r'^(\d+) tests?, (\d+) benchmarks?$', re.MULTILINE)
 CONSOLIDATED_TESTS = {
     'agent-mcp': ('agent_mcp_integration', 88),
-    'git-engine': ('git_engine_integration', 2452),
+    'git-engine': ('git_engine_integration', 2454),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
     'store': ('store_integration', 960),
@@ -224,7 +224,7 @@ CONSOLIDATED_TESTS = {
     'workspace-runtime': ('workspace_runtime_integration', 1799),
     'gitvane-cli': ('gitvane_cli_integration', 1515),
 }
-MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2448, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1806, 'gitvane-cli': 1515}
+MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2450, 'ngg': 704, 'shared-types': 514, 'workspace-runtime': 1806, 'gitvane-cli': 1515}
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1829}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
@@ -254,7 +254,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'commit_graph', 14),
     ('gitvane-gpui', 'diff_viewer', 13),
     ('gitvane-gpui', 'commit_detail', 11),
-    ('gitvane-gpui', 'managed_settings', 7),
+    ('gitvane-gpui', 'managed_settings', 8),
     ('gitvane-gpui', 'settings_view', 11),
     ('gitvane-gpui', 'working_tree', 26),
     ('gitvane-gpui', 'repository_commands', 14),
@@ -285,7 +285,7 @@ FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-te
 EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/summary_model': 'a6cf97be0056e80a44c384c96ff8b360b86698753fbf8ac261e7f4c227bf8d88',
     'agent-mcp': '13a99fe23e691bd6d3804be542e5afe9bf3182cd90d034cfffd4184bf3b5db94',
-    'git-engine': 'a6f566dc348cf081176aa4f18136b6e72c5ee092871227c3fffec25e1c5ba00c',
+    'git-engine': '26abc84d8061086403b4c7580e03d11363115cc6af16e7bc6b909771c444f14b',
     'agents': 'f410942694163154b43009433ef032487bafe172042b554e58a2a21dab168b2e',
     'ngg': '0debd89b3c443b800915358add284406c798c068b19e51e76c3c708ac13e3cf8',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
@@ -320,7 +320,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/pull_request_card': 'd3fea61b364939c9fef974132b834cb12c4291a3f86793152c17f424e1209a46',
     'gitvane-gpui/repository_model': 'c3e793340e59cf57bf44359332ccc3112af0cdb8469cc0c625d4b865fa3c7ce2',
     'gitvane-gpui/diff_viewer': '20118e227e7fe5791e940884eb8fb1e3cd68856299563cd06e8a5eda66b1ffc2',
-    'gitvane-gpui/managed_settings': 'c1fb4fe60397d11b0ba719a71603a4d1762bb6ff35f014ddd12c258d1d786eef',
+    'gitvane-gpui/managed_settings': '11a7737b5e0e5f1b040cbe0526d81b6c72e5365ade0106c0ae7c666ede695488',
     'gitvane-gpui/settings_view': '8854ec5aa4034f07221a50f9d0e04c7404c2cc745ae98cfca95d5ad1ecbb3a61',
     'gitvane-gpui/commit_detail': 'd2f088f2ffd0c08665d01163e498965d44dfe8ce0b7cbde64a82c1a0e6cf2792',
     'gitvane-gpui/commit_graph': '356ca22280396b2b7553b4691932c887f8caeed02958dd93289248c0d4e274ee',
@@ -331,7 +331,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/management': '3e23a8111a8a80e0a98d831f3e2abfa8ee0eed8a740260c89468f59b6e1c6298',
 }
 MACOS_NAME_DIGESTS = {
-    'git-engine': '39a2ecf0cda1632763d77d5cf0a1b7d2965a86a46b9df09fcc2f9b4c3456f992',
+    'git-engine': 'd8ad1fd59bd361b152e4867fd18961dd2886480fd032c5501eaa60d180abf4d3',
     'agents': '4d77318ad6a5fc8088269efbc5e16cc37eaa6d38f6dfd6264cadbbe023dce245',
     'ngg': '3602886a59cac42218e2e94ebf274b3c436d0a89b5481423e29d069b68d8da86',
     'shared-types': '0dbe28e82c99b058df4d56467b11467eb740435f65e73e577a91df1ccee8c864',
@@ -340,7 +340,7 @@ MACOS_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': 'aaf88a31aa4a1b917b54b758beaa6252649c3bfa46782ba0a6552b77984abf8b',
 }
 FILTERED_TESTS = {
-    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
+    'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2453),
     'store': ('an_app_data_directory_owned_by_another_user_is_refused', 959),
 }
 REQUIRED_TEST_NAMES = {

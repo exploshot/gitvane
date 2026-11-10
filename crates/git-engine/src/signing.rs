@@ -7,12 +7,14 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "signing_configuration";
+const HOME_VARIABLE: &str = "HOME";
+const GLOBAL_CONFIG_FILE: &str = ".gitconfig";
 pub const FORMAT_KEY: &str = "gpg.format";
-pub const KEY_KEY: &str = "user.signingkey";
+const KEY_KEY: &str = "user.signingkey";
 pub const COMMIT_KEY: &str = "commit.gpgsign";
 pub const TAG_KEY: &str = "tag.gpgsign";
-pub const PROGRAM_KEY: &str = "gpg.program";
-pub const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
+const PROGRAM_KEY: &str = "gpg.program";
+const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
 pub const OPENPGP: &str = "openpgp";
 pub const SSH: &str = "ssh";
 pub const X509: &str = "x509";
@@ -102,10 +104,30 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
     Ok(value)
 }
 
+fn global_level(config: &Config) -> Result<Option<Config>, Error> {
+    match config.open_level(ConfigLevel::Global) {
+        Ok(global) => Ok(Some(global)),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
+}
+
+fn created_global() -> Result<Config, Error> {
+    let home =
+        std::env::var_os(HOME_VARIABLE).ok_or_else(|| invalid("the home directory is not set"))?;
+    let mut created = Config::new().map_err(|error| git_err(OPERATION, error))?;
+    created
+        .add_file(&std::path::Path::new(&home).join(GLOBAL_CONFIG_FILE), ConfigLevel::Global, false)
+        .map_err(|error| git_err(OPERATION, error))?;
+    Ok(created)
+}
+
 pub fn get_signing_settings(repo_path: Option<&str>) -> Result<SigningSettings, Error> {
     let config = Config::open_default().map_err(|error| git_err(OPERATION, error))?;
-    let global =
-        config.open_level(ConfigLevel::Global).map_err(|error| git_err(OPERATION, error))?;
+    let global = match global_level(&config)? {
+        Some(global) => values(&global)?,
+        None => values(&Config::new().map_err(|error| git_err(OPERATION, error))?)?,
+    };
     let effective = match repo_path {
         Some(path) => {
             let repo = open_repository(path)?;
@@ -121,7 +143,7 @@ pub fn get_signing_settings(repo_path: Option<&str>) -> Result<SigningSettings, 
         }
         None => None,
     };
-    Ok(SigningSettings { global: values(&global)?, effective })
+    Ok(SigningSettings { global, effective })
 }
 
 fn valid_program(value: &str) -> bool {
@@ -134,8 +156,10 @@ fn valid_program(value: &str) -> bool {
 
 pub fn set_global_signing_value(key: &str, value: &str) -> Result<(), Error> {
     let config = Config::open_default().map_err(|error| git_err(OPERATION, error))?;
-    let mut global =
-        config.open_level(ConfigLevel::Global).map_err(|error| git_err(OPERATION, error))?;
+    let mut global = match global_level(&config)? {
+        Some(global) => global,
+        None => created_global()?,
+    };
     match key {
         FORMAT_KEY if matches!(value, OPENPGP | SSH | X509) => global.set_str(key, value),
         COMMIT_KEY | TAG_KEY if matches!(value, TRUE | FALSE) => global.set_str(key, value),

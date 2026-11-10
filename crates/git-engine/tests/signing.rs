@@ -268,3 +268,33 @@ fn global_signing_configuration_child() {
     assert_eq!(effective.key.level.as_deref(), Some("local"));
     assert_eq!(effective.format.level.as_deref(), Some("global"));
 }
+
+#[test]
+fn absent_global_configuration_loads_as_unset_and_is_created_on_write() {
+    let home = tempfile::tempdir().expect("home");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--ignored", "--exact", "signing::absent_global_configuration_child", "--nocapture"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join("xdg"))
+        .output()
+        .expect("child");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(home.path().join(".gitconfig").is_file());
+}
+
+#[test]
+#[ignore = "isolated global Git configuration"]
+fn absent_global_configuration_child() {
+    let settings = get_signing_settings(None).expect("settings");
+    assert!(settings.global.key.is_none());
+    assert!(!settings.global.commit_sign);
+    assert!(settings.global.gpg_program.is_none());
+    set_global_signing_value("gpg.format", "ssh").expect("write");
+    let written = get_signing_settings(None).expect("written");
+    assert_eq!(written.global.format, shared_types::SigningFormat::Ssh);
+}

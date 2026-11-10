@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
-use gitvane_core::model_providers::ModelProviderSnapshot;
+use gitvane_core::model_providers::{ModelProviderAvailability, ModelProviderSnapshot};
 use gitvane_core::provider_accounts::SavedAccounts;
 use shared_types::provider::ProviderTokenKind;
 use shared_types::user_guest_layer::UserLayerStatus;
@@ -47,10 +47,50 @@ pub struct ManagedAction {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedState {
+    Loading,
+    Loaded(Vec<ManagedRow>),
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedDetail {
+    Text(String),
+    Unset,
+}
+
+impl From<String> for ManagedDetail {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<&str> for ManagedDetail {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<&String> for ManagedDetail {
+    fn from(text: &String) -> Self {
+        Self::Text(text.clone())
+    }
+}
+
+impl From<&Option<String>> for ManagedDetail {
+    fn from(value: &Option<String>) -> Self {
+        match value {
+            Some(text) => Self::Text(text.clone()),
+            None => Self::Unset,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagedRow {
     pub id: String,
     pub title: String,
-    pub detail: String,
+    pub detail: ManagedDetail,
     pub actions: Vec<ManagedAction>,
 }
 
@@ -61,7 +101,7 @@ fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
 fn row(
     id: impl Into<String>,
     title: impl Into<String>,
-    detail: impl Into<String>,
+    detail: impl Into<ManagedDetail>,
     actions: Vec<ManagedAction>,
 ) -> ManagedRow {
     ManagedRow { id: id.into(), title: title.into(), detail: detail.into(), actions }
@@ -119,8 +159,8 @@ pub fn model_provider_rows(snapshot: &ModelProviderSnapshot) -> Vec<ManagedRow> 
                 &account.id,
                 &account.label,
                 format!(
-                    "{:?} - {} - {}",
-                    account.availability,
+                    "{} - {} - {}",
+                    availability_label(account.availability),
                     on_off(account.enabled),
                     account.concurrency_cap
                 ),
@@ -137,6 +177,16 @@ pub fn model_provider_rows(snapshot: &ModelProviderSnapshot) -> Vec<ManagedRow> 
             )
         })
         .collect()
+}
+
+fn availability_label(availability: ModelProviderAvailability) -> &'static str {
+    match availability {
+        ModelProviderAvailability::Ready => copy::MODEL_READY,
+        ModelProviderAvailability::SignedIn => copy::MODEL_SIGNED_IN,
+        ModelProviderAvailability::SignedOut => copy::MODEL_SIGNED_OUT,
+        ModelProviderAvailability::Unreachable => copy::MODEL_UNREACHABLE,
+        ModelProviderAvailability::Unavailable => copy::MODEL_UNAVAILABLE,
+    }
 }
 
 fn format_name(format: SigningFormat) -> &'static str {
@@ -170,10 +220,6 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<ManagedRow> {
             )
         })
         .collect();
-    let optional = |value: &Option<String>| match value {
-        Some(text) => text.clone(),
-        None => copy::VALUE_UNSET.to_owned(),
-    };
     vec![
         row(FORMAT_KEY, copy::SIGNING_FORMAT_TITLE, current, formats),
         row(
@@ -198,17 +244,17 @@ pub fn signing_rows(settings: &SigningSettings) -> Vec<ManagedRow> {
                 copy::ACTION_STOP_SIGNING_TAGS,
             )],
         ),
-        row(copy::SIGNING_KEY_TITLE, copy::SIGNING_KEY_TITLE, optional(&global.key), Vec::new()),
+        row(copy::SIGNING_KEY_TITLE, copy::SIGNING_KEY_TITLE, &global.key, Vec::new()),
         row(
             copy::SIGNING_GPG_PROGRAM_TITLE,
             copy::SIGNING_GPG_PROGRAM_TITLE,
-            optional(&global.gpg_program),
+            &global.gpg_program,
             Vec::new(),
         ),
         row(
             copy::SIGNING_SSH_PROGRAM_TITLE,
             copy::SIGNING_SSH_PROGRAM_TITLE,
-            optional(&global.ssh_program),
+            &global.ssh_program,
             Vec::new(),
         ),
     ]

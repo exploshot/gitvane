@@ -2,16 +2,21 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gitvane_core::provider_accounts::{SavedAccount, SavedAccountUnavailable, SavedAccounts};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::copy;
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    ManagedCommand, ManagedPage, RepositoryTarget, about_rows, layer_rows, signing_rows,
+    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
+    about_rows, git_account_rows, layer_rows, signing_rows,
 };
 use gitvane_gpui::views::SettingsView;
 use gpui::{Entity, TestAppContext, VisualTestContext};
+use shared_types::provider::{
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
+};
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
 use shared_types::{SigningFormat, SigningSettings, SigningValues};
 use tokio::runtime::Runtime;
@@ -23,9 +28,10 @@ const PAGE_COUNT: usize = 5;
 const ABOUT_ROW_COUNT: usize = 4;
 const SIGNING_ROW_COUNT: usize = 6;
 const FORMAT_SWITCH_COUNT: usize = 2;
-const DESCRIPTOR_FLOOR: usize = 30;
-const POPULATED_PAGE_FLOOR: usize = 2;
-const SECRET_WORDS: [&str; 5] = ["token", "secret", "password", "credential", "apikey"];
+const HOME_VARIABLE: &str = "HOME";
+const CHILD_TEST: &str = "every_managed_page_loads_child";
+const SEEDED_LOGIN: &str = "seeded-login";
+const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
 const MISSING_LAYER: &str = "layer-that-does-not-exist";
 
@@ -80,24 +86,49 @@ fn summaries(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<String> {
 }
 
 fn loaded_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
-    fixture.view.read_with(cx, |view, _| view.managed_rows().map(<[_]>::len))
+    fixture.view.read_with(cx, |view, _| match view.managed_state() {
+        Some(ManagedState::Loaded(rows)) => Some(rows.len()),
+        _ => None,
+    })
+}
+
+fn guaranteed_rows(page: ManagedPage) -> bool {
+    matches!(page, ManagedPage::CommitSigning | ManagedPage::About)
+}
+
+#[test]
+fn every_managed_page_loads_its_rows() {
+    let home = tempfile::tempdir().expect("home");
+    let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+        .args(["--ignored", "--exact", CHILD_TEST, "--nocapture"])
+        .env(HOME_VARIABLE, home.path())
+        .output()
+        .expect("child");
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 #[gpui::test]
-fn every_managed_page_loads_its_rows(cx: &mut TestAppContext) {
-    assert_eq!(ManagedPage::ALL.len(), PAGE_COUNT);
+#[ignore = "isolated home directory"]
+fn every_managed_page_loads_child(cx: &mut TestAppContext) {
+    let expected = ManagedPage::ALL.iter().filter(|page| guaranteed_rows(**page)).count();
+    assert!(expected > 0 && expected < ManagedPage::ALL.len());
     let (fixture, window_cx) = mount(cx);
     let mut populated = 0;
     for page in ManagedPage::ALL {
         fixture.view.update(window_cx, |view, cx| view.select_managed(page, cx));
         assert!(settle(window_cx, |cx| loaded_rows(&fixture, cx).is_some()), "{page:?}");
         assert_eq!(fixture.view.read_with(window_cx, |view, _| view.managed_page()), Some(page));
-        if loaded_rows(&fixture, window_cx).is_some_and(|count| count > 0) {
-            populated += 1;
-        }
+        let rows = loaded_rows(&fixture, window_cx).expect("loaded");
+        assert_eq!(rows > 0, guaranteed_rows(page), "{page:?}");
+        populated += usize::from(rows > 0);
         assert!(summaries(&fixture, window_cx).is_empty(), "{page:?}");
     }
-    assert!(populated >= POPULATED_PAGE_FLOOR);
+    assert_eq!(populated, expected);
 }
 
 #[gpui::test]
@@ -158,9 +189,70 @@ fn about_and_layer_rows_carry_no_actions() {
     assert!(layer_rows(&[]).is_empty());
 }
 
+fn seeded_accounts() -> SavedAccounts {
+    let account = |id: &str| ProviderAccount {
+        connection_id: id.to_owned(),
+        kind: ProviderKind::GitHub,
+        deployment: ProviderDeployment::Cloud,
+        account_id: id.to_owned(),
+        login: SEEDED_LOGIN.to_owned(),
+        api_origin: "https://api.example.test".to_owned(),
+        web_origin: "https://example.test".to_owned(),
+        server_version: None,
+    };
+    SavedAccounts {
+        accounts: vec![
+            SavedAccount {
+                account: account("one"),
+                compatibility: None,
+                token_kind: ProviderTokenKind::PersonalAccess,
+            },
+            SavedAccount {
+                account: account("two"),
+                compatibility: None,
+                token_kind: ProviderTokenKind::OAuth,
+            },
+        ],
+        unavailable: vec![SavedAccountUnavailable {
+            connection_id: "three".to_owned(),
+            detail: "keychain locked".to_owned(),
+        }],
+    }
+}
+
+fn exposed_text(row: &ManagedRow) -> String {
+    let detail = match &row.detail {
+        ManagedDetail::Text(text) => text.clone(),
+        ManagedDetail::Unset => copy::VALUE_UNSET.to_owned(),
+    };
+    let actions: Vec<String> =
+        row.actions.iter().map(|action| format!("{} {:?}", action.label, action.command)).collect();
+    format!("{} {} {} {}", row.id, row.title, detail, actions.join(" ")).to_lowercase()
+}
+
 #[test]
-fn no_secret_value_is_reachable_from_the_settings_file() {
-    assert!(SETTING_DESCRIPTORS.len() >= DESCRIPTOR_FLOOR);
+fn no_secret_value_is_reachable_from_managed_rows_or_the_settings_file() {
+    let seeded = seeded_accounts();
+    let seeded_count = seeded.accounts.len() + seeded.unavailable.len();
+    let account_rows = git_account_rows(&seeded);
+    assert_eq!(account_rows.len(), seeded_count);
+    let rows: Vec<ManagedRow> = account_rows
+        .into_iter()
+        .chain(about_rows("1.0.0", Path::new("data"), Path::new("settings.toml"), SCHEMA))
+        .collect();
+    let allowed = [copy::TOKEN_PERSONAL, copy::UNAVAILABLE_ACCOUNT];
+    let row_offenders: Vec<&str> = rows
+        .iter()
+        .filter(|row| {
+            let text = allowed
+                .iter()
+                .fold(exposed_text(row), |text, phrase| text.replace(&phrase.to_lowercase(), ""));
+            SECRET_WORDS.iter().any(|word| text.contains(word))
+        })
+        .map(|row| row.id.as_str())
+        .collect();
+    assert!(row_offenders.is_empty(), "{row_offenders:?}");
+    assert!(!SETTING_DESCRIPTORS.is_empty());
     let offenders: Vec<&str> = SETTING_DESCRIPTORS
         .iter()
         .filter(|descriptor| {

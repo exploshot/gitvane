@@ -32,7 +32,7 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
-    ManagedCommand, ManagedPage, ManagedRow, RepositoryTarget, SettingsModel, SettingsState,
+    ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
 use crate::molecules::{
     BeginTextHandler, EditHandler, SettingRowHandlers, managed_row, muted_row, setting_row,
@@ -89,7 +89,7 @@ pub struct SettingsView {
     editing: Option<(&'static str, String)>,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
-    managed: Option<(ManagedPage, Option<Vec<ManagedRow>>)>,
+    managed: Option<(ManagedPage, ManagedState)>,
 }
 
 impl SettingsView {
@@ -124,15 +124,15 @@ impl SettingsView {
         self.managed.as_ref().map(|(page, _)| *page)
     }
 
-    pub fn managed_rows(&self) -> Option<&[ManagedRow]> {
-        self.managed.as_ref().and_then(|(_, rows)| rows.as_deref())
+    pub fn managed_state(&self) -> Option<&ManagedState> {
+        self.managed.as_ref().map(|(_, state)| state)
     }
 
     pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
         if self.backend.is_none() {
             return;
         }
-        self.managed = Some((page, None));
+        self.managed = Some((page, ManagedState::Loading));
         self.editing = None;
         self.load_managed(page, cx);
         cx.notify();
@@ -155,19 +155,25 @@ impl SettingsView {
                         messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
                     });
                     if view.managed_page() == Some(page) {
-                        view.managed = Some((page, Some(rows)));
+                        view.managed = Some((page, ManagedState::Loaded(rows)));
                     }
                     cx.notify();
                 }
-                Err(error) => report_to(
-                    &view.messages,
-                    copy::MANAGED_LOAD_GROUP,
-                    MessageKind::SettingsFailed,
-                    Some(copy::page_label(page).to_owned()),
-                    copy::MANAGED_LOAD_FAILED,
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    if view.managed_page() == Some(page) {
+                        view.managed = Some((page, ManagedState::Failed));
+                    }
+                    cx.notify();
+                    report_to(
+                        &view.messages,
+                        copy::MANAGED_LOAD_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(copy::page_label(page).to_owned()),
+                        copy::MANAGED_LOAD_FAILED,
+                        error.to_string(),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
@@ -500,14 +506,15 @@ impl SettingsView {
         SettingRowHandlers { edit, begin_text }
     }
 
-    fn managed_body(&self, rows: Option<&[ManagedRow]>, cx: &mut Context<Self>) -> Div {
+    fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
-        let body = match rows {
-            None => muted_row(copy::MANAGED_LOADING),
-            Some([]) => muted_row(copy::MANAGED_EMPTY),
-            Some(rows) => div()
+        let body = match state {
+            ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
+            ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
+            ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
+            ManagedState::Loaded(rows) => div()
                 .flex()
                 .flex_col()
                 .children(rows.iter().map(|row| managed_row(row, &on_command))),
@@ -516,9 +523,11 @@ impl SettingsView {
     }
 
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
+        if let Some(state) = self.managed_state() {
+            return self.page_frame(self.managed_body(state, cx));
+        }
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
-            _ if self.managed.is_some() => self.managed_body(self.managed_rows(), cx),
             (_, _, SettingsState::Unavailable) => unavailable(copy::SETTINGS_UNAVAILABLE),
             (SettingScope::Repository, RepositoryTarget::None, _) => {
                 unavailable(copy::SETTINGS_NO_REPOSITORY)
@@ -538,6 +547,10 @@ impl SettingsView {
                 }))
             }
         };
+        self.page_frame(body)
+    }
+
+    fn page_frame(&self, body: Div) -> AnyElement {
         div()
             .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
             .id(SETTINGS_PAGE_ID)
@@ -615,13 +628,14 @@ impl Render for SettingsView {
                     .border_b_1()
                     .border_color(rgb(theme::BORDER))
                     .child(heading(copy::SETTINGS_TITLE))
-                    .child(self.scope_switch(cx))
-                    .child(text_action(
-                        SETTINGS_OPEN_FILE_ID,
-                        copy::SETTINGS_OPEN_AS_FILE,
-                        true,
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
-                    )),
+                    .when(self.managed.is_none(), |header| {
+                        header.child(self.scope_switch(cx)).child(text_action(
+                            SETTINGS_OPEN_FILE_ID,
+                            copy::SETTINGS_OPEN_AS_FILE,
+                            true,
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.open_as_file(cx)),
+                        ))
+                    }),
             )
             .child(div().flex().flex_1().min_h_0().child(tree).child(page))
     }

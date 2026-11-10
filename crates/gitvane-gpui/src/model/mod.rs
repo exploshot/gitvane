@@ -6,6 +6,7 @@ mod diff;
 mod footer;
 mod graph;
 mod inspection;
+mod managed;
 mod management;
 mod message_rows;
 mod operations;
@@ -14,7 +15,6 @@ mod rebase;
 mod repository;
 mod repository_commands;
 mod rows;
-mod managed;
 mod settings;
 mod summary;
 pub mod times;
@@ -48,6 +48,10 @@ pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
+pub use managed::{
+    ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState,
+    about_rows, git_account_rows, layer_rows, model_provider_rows, signing_rows,
+};
 pub use management::{
     DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementBody, ManagementConfirmation,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementRow,
@@ -75,10 +79,6 @@ pub use repository_commands::{
     command_unavailable, default_remote_name, policy_label,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
-pub use managed::{
-    ManagedAction, ManagedCommand, ManagedPage, ManagedRow, about_rows,
-    git_account_rows, layer_rows, model_provider_rows, signing_rows,
-};
 pub use settings::{
     CategoryEntry, RepositoryTarget, SettingsModel, SettingsPage, SettingsState, ShellPage,
 };

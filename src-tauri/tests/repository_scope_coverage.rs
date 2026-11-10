@@ -473,9 +473,6 @@ const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 6] = [
     "read_local_pull_request_diff",
     "list_local_review_threads",
     "get_latest_local_check_run",
-    "put_local_check_definition",
-    "list_local_check_definitions",
-    "remove_local_check_definition",
     "list_local_check_definitions",
 ];
 const ADMITTED_IDENTITY_CORE_COMMANDS: [(&str, &str, IdentityArgument); 7] = [
@@ -550,6 +547,9 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 40] = [
     "get_branch_integration_conflicts",
     "continue_branch_integration_rebase",
     "abort_branch_integration_rebase",
+    "put_local_check_definition",
+    "list_local_check_definitions",
+    "remove_local_check_definition",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 24] = [
     "save_workspace_session",

@@ -33,7 +33,6 @@ pub const LAYER_CORRUPT: &str = "corrupt";
 pub const LAYER_INCOMPATIBLE: &str = "incompatible";
 pub const LAYER_UNVERIFIED: &str = "Unverified";
 pub const LAYER_VERIFIED: &str = "Verified";
-pub const LAYER_FIELD_UNAVAILABLE: &str = "unavailable";
 pub const LAYER_DISCLAIMER: &str = "Self-built or modified images are unsupported and unverified.";
 pub const LAYER_NAME: &str = "Layer name";
 pub const LAYER_NAME_PLACEHOLDER: &str = "my-tools";
@@ -177,18 +176,18 @@ pub fn layer_detail(
 ) -> String {
     let verdict = if unverified { LAYER_UNVERIFIED } else { LAYER_VERIFIED };
     let bytes = bytes.map(|bytes| bytes.to_string());
-    [
-        state.to_owned(),
-        verdict.to_owned(),
-        layer_field(LAYER_DIGEST_LABEL, digest),
-        layer_field(LAYER_BYTES_LABEL, bytes.as_deref()),
-        layer_field(LAYER_REVISION_LABEL, revision),
+    let fields = [
+        (LAYER_DIGEST_LABEL, digest),
+        (LAYER_BYTES_LABEL, bytes.as_deref()),
+        (LAYER_REVISION_LABEL, revision),
     ]
-    .join(GUEST_LAYER_DETAIL_SEPARATOR)
-}
-
-fn layer_field(label: &str, value: Option<&str>) -> String {
-    format!("{label}: {}", value.unwrap_or(LAYER_FIELD_UNAVAILABLE))
+    .into_iter()
+    .filter_map(|(label, value)| value.map(|value| format!("{label}: {value}")));
+    [state.to_owned(), verdict.to_owned()]
+        .into_iter()
+        .chain(fields)
+        .collect::<Vec<_>>()
+        .join(GUEST_LAYER_DETAIL_SEPARATOR)
 }
 
 pub fn agent_cli_option(option: &str, status: Option<&str>) -> String {

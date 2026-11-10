@@ -77,9 +77,7 @@ impl ManagedCommand {
             _ => copy::MANAGED_MUTATION_FAILED,
         }
     }
-}
 
-impl ManagedCommand {
     pub fn builds_layer(&self) -> bool {
         matches!(self, Self::BuildLayer { .. })
     }

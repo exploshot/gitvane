@@ -286,7 +286,7 @@ impl ManagedBackend {
                         .await
                         .map(|_| None)
                 }
-                ManagedCommand::RefreshLayers => user_layers::status(&data_dir).await.map(|_| None),
+                ManagedCommand::RefreshLayers => Ok(None),
                 ManagedCommand::RevokeConsent(key) => {
                     let remote = engine_remote(&engine_runtime(engine)?)?;
                     remote.revoke_consent(key).await.map(|()| None)

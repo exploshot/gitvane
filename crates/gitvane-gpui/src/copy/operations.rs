@@ -22,7 +22,7 @@ pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
-pub const REFUSAL_BUSY: &str = "An operation is already in progress";
+pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the current operation";
 
 pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
 pub const JOB_PREVIEWING_INTEGRATION: &str = "Previewing integration";
@@ -52,7 +52,6 @@ pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
 pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
 pub const INTEGRATION_APPLIED: &str = "Branches integrated";
-pub const CONFLICTS_RESOLVED: &str = "Conflicts resolved";
 pub const OPERATION_DONE: &str = "Operation finished";
 
 pub const INTEGRATION_TITLE: &str = "Integrate branches";
@@ -98,6 +97,14 @@ pub const REBASE_DROP: &str = "drop";
 pub const REBASE_REWORD: &str = "reword";
 pub const REBASE_MOVE_UP: &str = "Up";
 pub const REBASE_MOVE_DOWN: &str = "Down";
+
+pub fn session_label(source: &str, target: &str, operation: &str) -> String {
+    format!("{source} -> {target} ({operation})")
+}
+
+pub fn conflict_truncated(omitted: usize) -> String {
+    format!("{omitted} more lines not shown")
+}
 
 pub fn marked(mark: &str, label: &str) -> String {
     format!("{mark} {label}")

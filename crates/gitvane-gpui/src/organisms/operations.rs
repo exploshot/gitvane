@@ -6,11 +6,15 @@ use gpui::{App, Div, SharedString, div, px, rgb};
 use crate::atoms::{action_button, action_click, muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    CONFLICT_OURS_ID, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR,
+    CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR,
     CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
-    INTEGRATION_DIALOG_SELECTOR, OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID, REBASE_CANCEL_ID,
-    REBASE_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR, conflict_file_id, integration_choice_id,
-    operation_button_id, session_resume_id,
+    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CHERRY_PICK_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
+    OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
+    REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
+    conflict_file_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    session_resume_id,
 };
 use crate::model::{
     ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, SessionRow,
@@ -22,17 +26,17 @@ use crate::theme;
 pub type OperationHandler = Rc<dyn Fn(OperationAction, &mut App)>;
 
 const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
-    ("integrate", copy::OPS_INTEGRATE, OperationAction::Integrate),
-    ("merge", copy::OPS_MERGE, OperationAction::Merge),
-    ("cherry-pick", copy::OPS_CHERRY_PICK, OperationAction::CherryPick),
-    ("rebase", copy::OPS_REBASE, OperationAction::Rebase),
+    (OPERATION_INTEGRATE_SLUG, copy::OPS_INTEGRATE, OperationAction::Integrate),
+    (OPERATION_MERGE_SLUG, copy::OPS_MERGE, OperationAction::Merge),
+    (OPERATION_CHERRY_PICK_SLUG, copy::OPS_CHERRY_PICK, OperationAction::CherryPick),
+    (OPERATION_REBASE_SLUG, copy::OPS_REBASE, OperationAction::Rebase),
 ];
 
 const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
-    ("conflicts", copy::OPS_CONFLICTS, OperationAction::Conflicts),
-    ("continue", copy::OPS_CONTINUE, OperationAction::Continue),
-    ("skip", copy::OPS_SKIP, OperationAction::Skip),
-    ("abort", copy::OPS_ABORT, OperationAction::Abort),
+    (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
+    (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
+    (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
+    (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
 ];
 
 fn panel_frame(selector: &'static str) -> Div {
@@ -186,9 +190,21 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &OperationHandler) -> 
         .flex_1()
         .min_w_0()
         .gap_2()
-        .child(conflict_pane("conflict-ours", copy::CONFLICT_OURS, Some(&selected.ours)))
-        .child(conflict_pane("conflict-result", copy::CONFLICT_RESULT, selected.result()))
-        .child(conflict_pane("conflict-theirs", copy::CONFLICT_THEIRS, Some(&selected.theirs)));
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
+            copy::CONFLICT_OURS,
+            Some(&selected.ours),
+        ))
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
+            copy::CONFLICT_RESULT,
+            selected.result(),
+        ))
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
+            copy::CONFLICT_THEIRS,
+            Some(&selected.theirs),
+        ));
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
         .child(div().flex().gap_2().child(files).child(panes))

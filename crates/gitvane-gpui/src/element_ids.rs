@@ -385,6 +385,17 @@ pub const CONFLICTS_PANEL_SELECTOR: &str = "conflicts-panel";
 pub const CONFLICTS_SUBMIT_ID: &str = "conflicts-submit";
 pub const CONFLICTS_CLOSE_ID: &str = "conflicts-close";
 pub const CONFLICTS_EMPTY_SELECTOR: &str = "conflicts-empty";
+pub const OPERATION_INTEGRATE_SLUG: &str = "integrate";
+pub const OPERATION_MERGE_SLUG: &str = "merge";
+pub const OPERATION_CHERRY_PICK_SLUG: &str = "cherry-pick";
+pub const OPERATION_REBASE_SLUG: &str = "rebase";
+pub const OPERATION_CONFLICTS_SLUG: &str = "conflicts";
+pub const OPERATION_CONTINUE_SLUG: &str = "continue";
+pub const OPERATION_SKIP_SLUG: &str = "skip";
+pub const OPERATION_ABORT_SLUG: &str = "abort";
+pub const CONFLICT_PANE_OURS_SLUG: &str = "ours";
+pub const CONFLICT_PANE_RESULT_SLUG: &str = "result";
+pub const CONFLICT_PANE_THEIRS_SLUG: &str = "theirs";
 pub const CONFLICT_OURS_ID: &str = "conflict-ours";
 pub const CONFLICT_THEIRS_ID: &str = "conflict-theirs";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
@@ -394,6 +405,7 @@ const OPERATION_BUTTON_PREFIX: &str = "operation-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
+const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
 const REBASE_STEP_PREFIX: &str = "rebase-step-";
 const REBASE_UP_PREFIX: &str = "rebase-up-";
 const REBASE_DOWN_PREFIX: &str = "rebase-down-";
@@ -412,6 +424,10 @@ pub fn session_resume_id(index: usize) -> SharedString {
 
 pub fn conflict_file_id(index: usize) -> SharedString {
     SharedString::from(format!("{CONFLICT_FILE_PREFIX}{index}"))
+}
+
+pub fn conflict_pane_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{CONFLICT_PANE_PREFIX}{slug}"))
 }
 
 pub fn rebase_step_id(index: usize) -> SharedString {

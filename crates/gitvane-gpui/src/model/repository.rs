@@ -245,6 +245,11 @@ fn is_open_remote(section: &RefSection) -> bool {
     matches!(section.kind, RefSectionKind::Remotes) && !section.groups.is_empty()
 }
 
+pub fn mutation_unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
+    unavailable_reason(error)
+        .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
+}
+
 pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
     match error {
         Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. } => {

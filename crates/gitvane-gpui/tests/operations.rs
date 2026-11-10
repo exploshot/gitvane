@@ -1,19 +1,21 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     ConflictScope, ConflictSide, ConflictsModel, IntegrationDialog, OperationAction,
-    OperationContext, OperationKind, OperationRefusal, OperationsModel, PaneText, RebaseDraft,
-    RepositoryData, StepMove, finish_plan, integration_slug, session_from_outcome, session_rows,
-    submit_plan, unavailable_reason,
+    OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
+    RebaseDraft, RepositoryData, StepMove, classify_results, finish_plan, integration_slug,
+    mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
+    unavailable_reason,
 };
-use shared_errors::Error;
+use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, ConflictBlob, ConflictHunk, MergeConflict,
-    MergeRecoveryToken, RebaseAction, RebasePause, RebasePlan, RebaseStep, RefKind,
-    RepositoryUnavailableReason, WorktreeUnavailableReason,
+    BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictHunk, MergeCleanup,
+    MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
+    RebasePause, RebasePlan, RebaseStep, RefKind, RepositoryUnavailableReason,
+    WorktreeUnavailableReason,
 };
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
@@ -240,7 +242,7 @@ fn in_progress_actions_map_to_the_matching_operation() {
         (OperationKind::CherryPick, OperationAction::Skip),
         (OperationKind::CherryPick, OperationAction::Abort),
     ];
-    assert_eq!(cases.len(), 6);
+    let mut matched_count = 0;
     for (kind, action) in cases {
         let plan = finish_plan(kind, action, None).expect("finish plan");
         let matched = match (kind, action, &plan.operations[0]) {
@@ -277,7 +279,11 @@ fn in_progress_actions_map_to_the_matching_operation() {
             _ => false,
         };
         assert!(matched, "{kind:?} {action:?}");
+        matched_count += 1;
     }
+    let kinds = [OperationKind::Rebase, OperationKind::CherryPick];
+    let actions = [OperationAction::Continue, OperationAction::Skip, OperationAction::Abort];
+    assert_eq!(matched_count, kinds.len() * actions.len());
 }
 
 #[test]
@@ -295,7 +301,7 @@ fn merge_finish_needs_a_token_and_refuses_skip() {
     assert!(matches!(&plan.operations[0], MutationOperation::AbortMerge { discard: false, .. }));
     assert_eq!(
         finish_plan(OperationKind::Merge, OperationAction::Integrate, Some(token())).unwrap_err(),
-        OperationRefusal::Busy
+        OperationRefusal::ActionUnsupported
     );
 }
 
@@ -441,7 +447,9 @@ fn integration_dialog_disables_blocked_choices_and_builds_the_request() {
         None,
     )]))
     .expect("dialog");
-    assert!(blocked.options().iter().all(|option| !option.enabled));
+    let blocked_options = blocked.options();
+    assert_eq!(blocked_options.len(), 3);
+    assert!(blocked_options.iter().all(|option| !option.enabled));
     let mut dialog = IntegrationDialog::new(preview(vec![candidate(
         false,
         None,
@@ -526,5 +534,100 @@ fn vanished_and_invalid_repositories_are_typed_unavailable_states() {
     assert_eq!(unavailable_reason(&invalid), Some(RepositoryUnavailableReason::InvalidRepository));
     let git = Error::Git { operation: "merge", detail: "boom".to_owned() };
     assert_eq!(unavailable_reason(&git), None);
-    assert!(!OperationRefusal::Busy.line().is_empty());
+    assert!(!OperationRefusal::ActionUnsupported.line().is_empty());
+}
+
+#[test]
+fn refused_mutations_keep_the_repository_available() {
+    let refused = Error::Validation { reason: "dirty tree".to_owned() };
+    assert_eq!(mutation_unavailable_reason(&refused), None);
+    let git = Error::Git { operation: "merge", detail: "boom".to_owned() };
+    assert_eq!(mutation_unavailable_reason(&git), None);
+}
+
+#[test]
+fn vanished_or_denied_repositories_still_mark_mutations_unavailable() {
+    let missing = Error::RepositoryNotFound { path: "/gone".into() };
+    assert_eq!(mutation_unavailable_reason(&missing), Some(RepositoryUnavailableReason::Missing));
+    let denied = Error::PreviewSourceUnavailable {
+        reason: PreviewSourceUnavailableReason::PermissionDenied,
+        path: "/locked".into(),
+    };
+    assert_eq!(
+        mutation_unavailable_reason(&denied),
+        Some(RepositoryUnavailableReason::PermissionDenied)
+    );
+}
+
+fn merge_result(status: MergeStatus) -> MutationResult {
+    MutationResult::StartMerge(MergeOutcome {
+        status,
+        head_oid: HEAD_OID.to_owned(),
+        structurally_resolved_paths: Vec::new(),
+        cleanup: MergeCleanup::default(),
+        discard_backup: None,
+    })
+}
+
+fn rebase_result(paused: bool) -> MutationResult {
+    MutationResult::ExecuteRebase(RebaseExecution {
+        sequencer_head_oid: HEAD_OID.to_owned(),
+        applied_step_count: 1,
+        pause: paused.then(pause),
+    })
+}
+
+#[test]
+fn conflicted_merge_outcome_is_not_a_completed_operation() {
+    assert_eq!(
+        classify_results(&[merge_result(MergeStatus::Conflicted)], None),
+        OperationOutcome::Conflicted(None)
+    );
+    assert_eq!(
+        classify_results(&[merge_result(MergeStatus::Merged)], None),
+        OperationOutcome::Completed
+    );
+}
+
+#[test]
+fn paused_rebase_outcome_is_not_a_completed_operation() {
+    assert_eq!(classify_results(&[rebase_result(true)], None), OperationOutcome::Paused);
+    assert_eq!(classify_results(&[rebase_result(false)], None), OperationOutcome::Completed);
+    assert_eq!(
+        classify_results(&[merge_result(MergeStatus::Paused)], None),
+        OperationOutcome::Paused
+    );
+}
+
+#[test]
+fn conflicted_integration_outcome_carries_the_resumable_session() {
+    let request = request(BranchIntegrationOperation::Rebase);
+    let conflicted =
+        MutationResult::ContinueBranchIntegrationRebase(BranchIntegrationOutcome::Conflicted {
+            operation: BranchIntegrationOperation::Rebase,
+            worktree_path: WORKTREE.to_owned(),
+            source_worktree_path: None,
+            pause: Some(pause()),
+            paths: vec!["a.rs".to_owned()],
+        });
+    let classified = classify_results(&[conflicted], Some(&request));
+    let OperationOutcome::Conflicted(Some(session)) = classified else {
+        panic!("conflicted session expected");
+    };
+    assert_eq!(session.request, request);
+    assert_eq!(session.worktree_path, WORKTREE);
+}
+
+#[test]
+fn a_conflict_anywhere_in_the_plan_outranks_a_pause_and_success() {
+    let commit = MutationResult::CherryPickCommits(CommitOutcome {
+        commit_oid: HEAD_OID.to_owned(),
+        stdout: None,
+        stderr: None,
+    });
+    let results = [commit, rebase_result(true), merge_result(MergeStatus::Conflicted)];
+    assert_eq!(classify_results(&results, None), OperationOutcome::Conflicted(None));
+    assert_eq!(classify_results(&results[..2], None), OperationOutcome::Paused);
+    assert_eq!(classify_results(&results[..1], None), OperationOutcome::Completed);
+    assert_eq!(classify_results(&[], None), OperationOutcome::Completed);
 }

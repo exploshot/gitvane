@@ -21,7 +21,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -430,13 +430,14 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         operations: Vec<MutationOperation>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Vec<MutationResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let mut results = Vec::with_capacity(operations.len());
             for operation in operations {
-                session.mutate(path.clone(), operation).await?;
+                results.push(session.mutate(path.clone(), operation).await?);
             }
-            Ok(())
+            Ok(results)
         })
     }
 

@@ -1,9 +1,9 @@
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, MergeRecoveryToken,
+    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus,
 };
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 use super::conflicts::{ConflictScope, ConflictSide, ConflictsModel};
 use super::rebase::{RebaseDraft, StepMove};
@@ -24,7 +24,7 @@ pub enum OperationRefusal {
     Unresolved,
     EmptyRebase,
     FirstStepFolds,
-    Busy,
+    ActionUnsupported,
 }
 
 impl OperationRefusal {
@@ -42,7 +42,7 @@ impl OperationRefusal {
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
-            Self::Busy => copy::REFUSAL_BUSY,
+            Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
         }
     }
 }
@@ -93,6 +93,11 @@ pub struct IntegrationRefs<'a> {
 
 impl<'a> OperationContext<'a> {
     pub fn integration_refs(&self) -> Result<IntegrationRefs<'a>, OperationRefusal> {
+        let (source, target) = self.source_and_target()?;
+        Ok(IntegrationRefs { source: &source.full_name, target: &target.full_name })
+    }
+
+    fn source_and_target(&self) -> Result<(&'a BranchRef, &'a BranchRef), OperationRefusal> {
         let source = self
             .selected_ref
             .and_then(|id| self.data.local_branch(id))
@@ -101,18 +106,11 @@ impl<'a> OperationContext<'a> {
         if source.full_name == target.full_name {
             return Err(OperationRefusal::SameBranch);
         }
-        Ok(IntegrationRefs { source: &source.full_name, target: &target.full_name })
+        Ok((source, target))
     }
 
     pub fn merge(&self) -> Result<OperationPlan, OperationRefusal> {
-        let source = self
-            .selected_ref
-            .and_then(|id| self.data.local_branch(id))
-            .ok_or(OperationRefusal::NoBranch)?;
-        let target = self.data.head_branch().ok_or(OperationRefusal::NoCurrentBranch)?;
-        if source.name == target.name {
-            return Err(OperationRefusal::SameBranch);
-        }
+        let (source, _) = self.source_and_target()?;
         Ok(OperationPlan {
             operations: vec![MutationOperation::StartMerge {
                 revision: source.name.clone(),
@@ -275,11 +273,10 @@ pub fn session_rows(sessions: &[BranchIntegrationSession]) -> Vec<SessionRow> {
         .enumerate()
         .map(|(index, session)| SessionRow {
             index,
-            label: format!(
-                "{} -> {} ({})",
-                session.request.source_ref,
-                session.request.target_ref,
-                integration_label(session.request.operation)
+            label: copy::session_label(
+                &session.request.source_ref,
+                &session.request.target_ref,
+                integration_label(session.request.operation),
             ),
             resumable: session.unavailable_reason.is_none(),
         })
@@ -331,7 +328,7 @@ pub fn finish_plan(
         (OperationKind::CherryPick, OperationAction::Abort) => {
             (MutationOperation::AbortCherryPick {}, copy::JOB_ABORTING, copy::ABORT_FAILED)
         }
-        _ => return Err(OperationRefusal::Busy),
+        _ => return Err(OperationRefusal::ActionUnsupported),
     };
     Ok(OperationPlan { operations: vec![operation], job, failure })
 }
@@ -389,6 +386,62 @@ pub fn session_from_outcome(
         }),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OperationOutcome {
+    Completed,
+    Conflicted(Option<BranchIntegrationSession>),
+    Paused,
+}
+
+fn result_outcome(
+    result: &MutationResult,
+    request: Option<&BranchIntegrationRequest>,
+) -> OperationOutcome {
+    match result {
+        MutationResult::StartMerge(merge)
+        | MutationResult::ContinueMerge(merge)
+        | MutationResult::AbortMerge(merge) => match merge.status {
+            MergeStatus::Conflicted => OperationOutcome::Conflicted(None),
+            MergeStatus::Paused => OperationOutcome::Paused,
+            _ => OperationOutcome::Completed,
+        },
+        MutationResult::IntegrateBranches(outcome)
+        | MutationResult::ContinueBranchIntegrationMerge(outcome)
+        | MutationResult::ContinueBranchIntegrationRebase(outcome)
+        | MutationResult::UndoBranchIntegration(outcome) => match outcome {
+            BranchIntegrationOutcome::Conflicted { .. } => OperationOutcome::Conflicted(
+                request.and_then(|request| session_from_outcome(outcome, request)),
+            ),
+            _ => OperationOutcome::Completed,
+        },
+        MutationResult::ExecuteRebase(execution)
+        | MutationResult::RunNativeRebase(execution)
+        | MutationResult::ContinueRebase(execution)
+        | MutationResult::HistoryEdit(execution) => match execution.pause {
+            Some(_) => OperationOutcome::Paused,
+            None => OperationOutcome::Completed,
+        },
+        _ => OperationOutcome::Completed,
+    }
+}
+
+pub fn classify_results(
+    results: &[MutationResult],
+    request: Option<&BranchIntegrationRequest>,
+) -> OperationOutcome {
+    let outcomes: Vec<OperationOutcome> =
+        results.iter().map(|result| result_outcome(result, request)).collect();
+    if let Some(conflicted) =
+        outcomes.iter().find(|outcome| matches!(outcome, OperationOutcome::Conflicted(_)))
+    {
+        return conflicted.clone();
+    }
+    if outcomes.contains(&OperationOutcome::Paused) {
+        return OperationOutcome::Paused;
+    }
+    OperationOutcome::Completed
 }
 
 #[derive(Debug, Default)]

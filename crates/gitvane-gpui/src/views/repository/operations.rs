@@ -10,8 +10,9 @@ use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     ConflictScope, ConflictsModel, IntegrationDialog, OperationAction, OperationContext,
-    OperationKind, OperationPlan, OperationRefusal, RebaseDraft, finish_plan, session_from_outcome,
-    session_rows, submit_plan, unavailable_reason,
+    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft,
+    classify_results, finish_plan, mutation_unavailable_reason, session_from_outcome, session_rows,
+    submit_plan,
 };
 use crate::organisms::{
     OperationHandler, conflicts_panel, integration_dialog, operations_toolbar, rebase_panel,
@@ -169,7 +170,7 @@ impl RepositoryView {
         error: &Error,
         cx: &mut Context<Self>,
     ) {
-        if let Some(reason) = unavailable_reason(error) {
+        if let Some(reason) = mutation_unavailable_reason(error) {
             self.operations.close_all();
             self.state = RepositoryState::Unavailable(reason);
         }
@@ -184,24 +185,58 @@ impl RepositoryView {
         });
     }
 
+    fn session_request(&self) -> Option<BranchIntegrationRequest> {
+        let conflicts = self.operations.conflicts.as_ref()?;
+        match conflicts.scope() {
+            ConflictScope::Session(session) => Some(session.request.clone()),
+            ConflictScope::Repository => None,
+        }
+    }
+
     fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
-        let working = self.runtime.mutate_all(self.path.clone(), plan.operations.clone());
+        let OperationPlan { operations, job, failure } = plan;
+        let request = self.session_request();
+        let working = self.runtime.mutate_all(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, plan.job, working, cx).await;
+            let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
-                    Ok(()) => {
-                        view.operations.close_all();
-                        view.announce(copy::OPERATION_DONE, cx);
-                        view.reload(cx);
+                    Ok(results) => {
+                        view.finish_plan_outcome(classify_results(&results, request.as_ref()), cx)
                     }
-                    Err(error) => view.report_operation_error(plan.failure, &error, cx),
+                    Err(error) => {
+                        view.report_operation_error(failure, &error, cx);
+                        if !matches!(view.state, RepositoryState::Unavailable(_)) {
+                            view.reload(cx);
+                        }
+                    }
                 });
             }
         })
         .detach();
+    }
+
+    fn finish_plan_outcome(&mut self, outcome: OperationOutcome, cx: &mut Context<Self>) {
+        self.load_sessions(cx);
+        self.reload(cx);
+        match outcome {
+            OperationOutcome::Completed => {
+                self.operations.close_all();
+                self.announce(copy::OPERATION_DONE, cx);
+            }
+            OperationOutcome::Paused => self.announce(copy::REBASE_PAUSED, cx),
+            OperationOutcome::Conflicted(session) => {
+                let scope = match (session, self.operations.conflicts.as_ref()) {
+                    (Some(session), _) => ConflictScope::Session(Box::new(session)),
+                    (None, Some(conflicts)) => conflicts.scope().clone(),
+                    (None, None) => ConflictScope::Repository,
+                };
+                self.announce(copy::INTEGRATION_CONFLICTED, cx);
+                self.open_conflicts(scope, cx);
+            }
+        }
     }
 
     fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
@@ -265,11 +300,13 @@ impl RepositoryView {
                     Ok(outcome) => match session_from_outcome(&outcome, &request) {
                         Some(session) => {
                             view.announce(copy::INTEGRATION_CONFLICTED, cx);
+                            view.load_sessions(cx);
                             view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
                         }
                         None => {
                             view.operations.close_all();
                             view.announce(copy::INTEGRATION_APPLIED, cx);
+                            view.load_sessions(cx);
                             view.reload(cx);
                         }
                     },

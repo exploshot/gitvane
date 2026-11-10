@@ -166,6 +166,7 @@ impl RepositoryView {
             stop,
         };
         view.reload(cx);
+        view.load_sessions(cx);
         view
     }
 
@@ -197,7 +198,6 @@ impl RepositoryView {
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
-                self.load_sessions(cx);
                 self.graph.set_refs(&data.branches);
                 self.clear_selection();
                 self.graph.begin_reload();

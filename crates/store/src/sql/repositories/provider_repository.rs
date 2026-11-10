@@ -53,9 +53,10 @@ pub(crate) fn stage_upsert(
 ) -> Result<()> {
     record.validated()?;
     let account_key = RecordKey::new().text(record.provider_account_id.as_str());
-    if snapshot.get(&PROVIDER_ACCOUNTS, &account_key)?.is_none()
-        && !writes.stages_put(&PROVIDER_ACCOUNTS, &account_key)
-    {
+    let committed = snapshot.get(&PROVIDER_ACCOUNTS, &account_key)?.is_some();
+    let account_recorded = writes.stages_put(&PROVIDER_ACCOUNTS, &account_key)
+        || (committed && !writes.stages_delete(&PROVIDER_ACCOUNTS, &account_key));
+    if !account_recorded {
         return Err(Error::RecordNotFound {
             table: PROVIDER_ACCOUNT_TABLE,
             detail: ACCOUNT_NOT_RECORDED.to_owned(),
@@ -270,4 +271,13 @@ pub(crate) fn stage_register(
     };
     stage_upsert(snapshot, writes, &repository, released)?;
     Ok(repository)
+}
+
+#[cfg(feature = "test-fixtures")]
+pub fn stage_upsert_for_test(
+    snapshot: &Snapshot,
+    writes: &mut WriteSet,
+    record: &ProviderRepositoryRecord,
+) -> Result<()> {
+    stage_upsert(snapshot, writes, record, None)
 }

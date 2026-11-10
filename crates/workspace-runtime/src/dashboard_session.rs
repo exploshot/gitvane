@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use agents::{LeaseService, SystemLeaseClock};
@@ -16,6 +16,8 @@ use crate::dashboard::{DashboardFailure, DashboardFuture, DashboardPolicy, Dashb
 use crate::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
 use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
+use crate::graph_cache::GraphCacheService;
+use crate::history_index::HistoryIndexService;
 use crate::jobs::GitScheduler;
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
@@ -66,6 +68,7 @@ pub struct DashboardSession {
     store: Arc<store::SqlStore>,
     scope: Arc<RepositoryScope>,
     scheduler: Arc<GitScheduler>,
+    services: ReadServices,
     gate: Arc<dyn MutationAdmission>,
     profile: RecentRepositoryProfile,
     service: DashboardService,
@@ -125,11 +128,27 @@ impl DashboardSession {
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let gate: Arc<dyn MutationAdmission> =
             Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let runtime = tokio::runtime::Handle::try_current()
+            .map_err(|error| Error::Ipc { detail: error.to_string() })?;
+        let cache = Arc::new(store::open_in_memory()?);
+        let services = ReadServices {
+            graph_cache: Some(Arc::new(GraphCacheService::new(Arc::clone(&cache))?)),
+            graph_pages: Some(Arc::new(Mutex::new(git_engine::GraphPageStore::new(
+                git_engine::GraphPageLimits::default(),
+            )?))),
+            history_index: Some(Arc::new(HistoryIndexService::new(
+                cache,
+                Arc::clone(&scope),
+                scheduler.as_ref().clone(),
+                runtime,
+                Arc::new(|_| Ok(())),
+            ))),
+        };
         let source = RuntimeDashboardSource {
             store: Arc::clone(&store),
             scope: Arc::clone(&scope),
             scheduler: Arc::clone(&scheduler),
-            services: Default::default(),
+            services: services.clone(),
             environment: GitEnvironmentPolicy::ScrubInherited,
             profile,
             grantee: store::DurableGrantee::Gui,
@@ -142,6 +161,7 @@ impl DashboardSession {
             store,
             scope,
             scheduler,
+            services,
             gate,
             profile,
             service,
@@ -223,7 +243,7 @@ impl DashboardSession {
         execute_read(
             Arc::clone(&self.scope),
             &self.scheduler,
-            ReadServices::default(),
+            self.services.clone(),
             path,
             operation,
             None,

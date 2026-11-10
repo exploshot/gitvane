@@ -1,19 +1,26 @@
 use std::path::PathBuf;
+use std::process::Command;
+use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{GraphModel, GraphStatus, PageEffect, PageRequest};
+use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
+use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
 };
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";
 const PAGE_ROWS: usize = 50;
 const VIEWPORT_PX: f32 = 900.0;
 const RESTART_LIMIT: usize = 4;
+const NULL_DEVICE: &str = "/dev/null";
 
 fn sha(index: usize) -> String {
     format!("{index:040x}")
@@ -320,4 +327,73 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
+}
+
+#[test]
+fn session_graph_page_read_returns_the_fixture_commits() {
+    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let repository = root.path().join("repository");
+    let commits = 3;
+    assert!(
+        Command::new("git")
+            .args(["init", "--quiet", "repository"])
+            .current_dir(root.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    for index in 0..commits {
+        let message = format!("commit {index}");
+        assert!(
+            Command::new("git")
+                .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+                .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+                .args(["commit", "--quiet", "--allow-empty", "-m", &message])
+                .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+                .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+                .current_dir(&repository)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let dashboard = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .unwrap(),
+    );
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&dashboard));
+    let canonical = tokio.block_on(dashboard.open_repository(repository)).unwrap();
+    let page =
+        tokio
+            .block_on(runtime.graph_page(
+                canonical.clone(),
+                PageRequest { generation: 0, cursor: None, limit: 10 },
+            ))
+            .unwrap();
+    assert_eq!(page.nodes.len(), commits);
+    let ReadResult::CommitGraph(cached) = tokio
+        .block_on(
+            dashboard.read(canonical.clone(), ReadOperation::CommitGraph { seed_filter: None }),
+        )
+        .unwrap()
+    else {
+        panic!("graph cache read returned another result");
+    };
+    assert_eq!(cached.len(), commits);
+    let ReadResult::MessageInsightsSample(sample) =
+        tokio.block_on(dashboard.read(canonical, ReadOperation::MessageInsightsSample {})).unwrap()
+    else {
+        panic!("history-index read returned another result");
+    };
+    assert!(sample.bound > 0);
+    assert!(sample.subjects.len() <= commits);
 }

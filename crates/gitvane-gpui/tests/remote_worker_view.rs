@@ -213,12 +213,15 @@ fn fixture() -> Fixture {
     let remote =
         Arc::new(RemoteRuntime::with_reopener(tokio.handle().clone(), consent, reopener, None));
     let dashboard = Arc::new(
-        DashboardSession::open(
-            database,
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .unwrap(),
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .unwrap(),
     );
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote);
     Fixture { _tokio: tokio, _root: root, session, runtime }

@@ -24,13 +24,19 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR,
-    SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR, SETTINGS_VIEW_SELECTOR, settings_scope_id,
+    KEY_ENTER, KEY_ESCAPE, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
+    SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
+    SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
 use crate::jobs::{BackgroundJobs, track};
+use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind};
-use crate::model::{RepositoryTarget, SettingsModel, SettingsState};
-use crate::molecules::{BeginTextHandler, EditHandler, SettingRowHandlers, setting_row};
+use crate::model::{
+    ManagedCommand, ManagedPage, ManagedRow, RepositoryTarget, SettingsModel, SettingsState,
+};
+use crate::molecules::{
+    BeginTextHandler, EditHandler, SettingRowHandlers, managed_row, muted_row, setting_row,
+};
 use crate::organisms::settings_tree;
 use crate::theme;
 
@@ -82,6 +88,8 @@ pub struct SettingsView {
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
     watch: Option<SettingsWatch>,
+    backend: Option<ManagedBackend>,
+    managed: Option<(ManagedPage, Option<Vec<ManagedRow>>)>,
 }
 
 impl SettingsView {
@@ -101,9 +109,102 @@ impl SettingsView {
             focus: cx.focus_handle(),
             editing: None,
             watch: None,
+            backend: None,
+            managed: None,
         };
         view.start_watch(cx);
         view
+    }
+
+    pub fn attach_managed(&mut self, backend: ManagedBackend) {
+        self.backend = Some(backend);
+    }
+
+    pub fn managed_page(&self) -> Option<ManagedPage> {
+        self.managed.as_ref().map(|(page, _)| *page)
+    }
+
+    pub fn managed_rows(&self) -> Option<&[ManagedRow]> {
+        self.managed.as_ref().and_then(|(_, rows)| rows.as_deref())
+    }
+
+    pub fn select_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
+        if self.backend.is_none() {
+            return;
+        }
+        self.managed = Some((page, None));
+        self.editing = None;
+        self.load_managed(page, cx);
+        cx.notify();
+    }
+
+    fn load_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_MANAGED, backend.load(page), cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(rows) => {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
+                    });
+                    if view.managed_page() == Some(page) {
+                        view.managed = Some((page, Some(rows)));
+                    }
+                    cx.notify();
+                }
+                Err(error) => report_to(
+                    &view.messages,
+                    copy::MANAGED_LOAD_GROUP,
+                    MessageKind::SettingsFailed,
+                    Some(copy::page_label(page).to_owned()),
+                    copy::MANAGED_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_CHANGING_MANAGED, backend.run(command), cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(()) => {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
+                    });
+                    if let Some(page) = view.managed_page() {
+                        view.load_managed(page, cx);
+                    }
+                }
+                Err(error) => report_to(
+                    &view.messages,
+                    copy::MANAGED_MUTATION_GROUP,
+                    MessageKind::SettingsFailed,
+                    None,
+                    copy::MANAGED_MUTATION_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     pub fn model(&self) -> &SettingsModel {
@@ -299,6 +400,7 @@ impl SettingsView {
 
     fn select(&mut self, category: SettingCategory, cx: &mut Context<Self>) {
         self.model.select(category);
+        self.managed = None;
         self.editing = None;
         cx.notify();
     }
@@ -398,9 +500,25 @@ impl SettingsView {
         SettingRowHandlers { edit, begin_text }
     }
 
+    fn managed_body(&self, rows: Option<&[ManagedRow]>, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let on_command: ActionHandler<ManagedCommand> =
+            Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
+        let body = match rows {
+            None => muted_row(copy::MANAGED_LOADING),
+            Some([]) => muted_row(copy::MANAGED_EMPTY),
+            Some(rows) => div()
+                .flex()
+                .flex_col()
+                .children(rows.iter().map(|row| managed_row(row, &on_command))),
+        };
+        body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
+    }
+
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
+            _ if self.managed.is_some() => self.managed_body(self.managed_rows(), cx),
             (_, _, SettingsState::Unavailable) => unavailable(copy::SETTINGS_UNAVAILABLE),
             (SettingScope::Repository, RepositoryTarget::None, _) => {
                 unavailable(copy::SETTINGS_NO_REPOSITORY)
@@ -464,7 +582,18 @@ impl Render for SettingsView {
                 }),
             ),
         );
-        let tree = settings_tree(search, &page.categories, page.selected, &on_select);
+        let managed_entity = cx.entity();
+        let on_managed: ActionHandler<ManagedPage> = Rc::new(move |page, cx| {
+            managed_entity.update(cx, |view, cx| view.select_managed(page, cx))
+        });
+        let tree = settings_tree(
+            search,
+            &page.categories,
+            page.selected,
+            &on_select,
+            self.managed_page(),
+            &on_managed,
+        );
         let page = self.render_page(&page.rows, cx);
         div()
             .debug_selector(|| SETTINGS_VIEW_SELECTOR.to_owned())

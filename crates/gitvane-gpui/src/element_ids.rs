@@ -474,6 +474,10 @@ pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";
 pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
 pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
 pub const RAIL_SETTINGS_ID: &str = "rail-settings";
+pub const MANAGED_PAGE_SELECTOR: &str = "managed-page";
+const MANAGED_PAGE_PREFIX: &str = "managed-page-";
+const MANAGED_ROW_PREFIX: &str = "managed-row-";
+const MANAGED_ACTION_PREFIX: &str = "managed-action-";
 const SETTINGS_CATEGORY_PREFIX: &str = "settings-category-";
 const SETTINGS_SCOPE_PREFIX: &str = "settings-scope-";
 const SETTINGS_SCOPE_GLOBAL_SLUG: &str = "global";
@@ -526,4 +530,16 @@ pub fn management_row_id(index: usize) -> String {
 }
 pub fn management_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))
+}
+
+pub fn managed_page_id(label: &str) -> SharedString {
+    SharedString::from(format!("{MANAGED_PAGE_PREFIX}{label}"))
+}
+
+pub fn managed_row_selector(row: &str) -> String {
+    format!("{MANAGED_ROW_PREFIX}{row}")
+}
+
+pub fn managed_action_id(row: &str, label: &str) -> SharedString {
+    SharedString::from(format!("{MANAGED_ACTION_PREFIX}{row}-{label}"))
 }

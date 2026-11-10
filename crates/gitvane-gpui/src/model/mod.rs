@@ -14,6 +14,7 @@ mod rebase;
 mod repository;
 mod repository_commands;
 mod rows;
+mod managed;
 mod settings;
 mod summary;
 pub mod times;
@@ -74,6 +75,10 @@ pub use repository_commands::{
     command_unavailable, default_remote_name, policy_label,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use managed::{
+    ManagedAction, ManagedCommand, ManagedPage, ManagedRow, about_rows,
+    git_account_rows, layer_rows, model_provider_rows, signing_rows,
+};
 pub use settings::{
     CategoryEntry, RepositoryTarget, SettingsModel, SettingsPage, SettingsState, ShellPage,
 };

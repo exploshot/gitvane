@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::atoms::ActionHandler;
+use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
@@ -83,11 +84,19 @@ impl AppShell {
         self
     }
 
-    pub fn with_settings(mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) -> Self {
+    pub fn with_settings(
+        mut self,
+        store: Arc<SqlStore>,
+        backend: ManagedBackend,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
-        self.settings =
-            Some(cx.new(|cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)));
+        self.settings = Some(cx.new(|cx| {
+            let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
+            view.attach_managed(backend);
+            view
+        }));
         self
     }
 

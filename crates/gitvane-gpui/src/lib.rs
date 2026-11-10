@@ -3,6 +3,7 @@ pub mod copy;
 pub mod element_ids;
 pub mod instrumentation;
 pub mod jobs;
+pub mod managed;
 pub mod messages;
 pub mod model;
 pub mod molecules;

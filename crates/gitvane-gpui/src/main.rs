@@ -9,6 +9,7 @@ use gitvane_gpui::copy::{
 };
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
+use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::quit::{self, QuitGate};
@@ -101,6 +102,12 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let settings_store = Arc::clone(&store);
+    let managed_backend = ManagedBackend::new(
+        handle.clone(),
+        Arc::clone(&store),
+        Arc::clone(environment.provider()),
+        data_dir.clone(),
+    );
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session));
@@ -205,7 +212,7 @@ fn main() {
             cx.new(|cx| {
                 let shell = AppShell::with_registry(dashboard, messages, registry, cx)
                     .with_repository(repository_runtime, cx)
-                    .with_settings(settings_store, cx);
+                    .with_settings(settings_store, managed_backend.clone(), cx);
                 shell.watch_profile_writer(cx);
                 shell
             })

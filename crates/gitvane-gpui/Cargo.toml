@@ -86,6 +86,7 @@ path = "tests/repository_commands.rs"
 
 [dependencies]
 chrono = { workspace = true }
+git-engine = { workspace = true }
 gitvane-core = { workspace = true }
 gpui = { workspace = true }
 gpui-component = { workspace = true }
@@ -116,3 +117,7 @@ path = "tests/operations.rs"
 [[test]]
 name = "management"
 path = "tests/management.rs"
+
+[[test]]
+name = "managed_settings"
+path = "tests/managed_settings.rs"

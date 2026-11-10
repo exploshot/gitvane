@@ -1,0 +1,42 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{Div, div, rgb};
+
+use crate::atoms::{ActionHandler, muted_text, section_title, text_action};
+use crate::element_ids::{managed_action_id, managed_row_selector};
+use crate::model::{ManagedCommand, ManagedRow};
+use crate::theme;
+
+pub fn managed_row(row: &ManagedRow, on_command: &ActionHandler<ManagedCommand>) -> Div {
+    let selector = managed_row_selector(&row.id);
+    let actions = row.actions.iter().map(|action| {
+        let handler = Rc::clone(on_command);
+        let command = action.command.clone();
+        text_action(
+            managed_action_id(&row.id, &action.label),
+            action.label.clone(),
+            true,
+            move |_, _, cx| handler(command.clone(), cx),
+        )
+    });
+    div()
+        .debug_selector(move || selector.clone())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_4()
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .min_w_0()
+                .child(section_title(row.title.clone()))
+                .child(muted_text(row.detail.clone())),
+        )
+        .child(div().flex().items_center().gap_3().children(actions))
+}

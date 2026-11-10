@@ -2,37 +2,54 @@ use gpui::prelude::*;
 use gpui::{Div, IntoElement, div, px, rgb};
 use shared_types::settings_schema::SettingCategory;
 
-use crate::atoms::{ActionHandler, action_click, muted_text, pressable};
+use crate::atoms::{ActionHandler, action_click, muted_text, pressable, section_title};
 use crate::copy;
-use crate::element_ids::{SETTINGS_EMPTY_SELECTOR, SETTINGS_TREE_SELECTOR, settings_category_id};
-use crate::model::CategoryEntry;
+use crate::element_ids::{
+    SETTINGS_EMPTY_SELECTOR, SETTINGS_TREE_SELECTOR, managed_page_id, settings_category_id,
+};
+use crate::model::{CategoryEntry, ManagedPage};
 use crate::molecules::empty_state;
 use crate::theme;
+
+fn tree_row(label: &'static str, active: bool, count: Option<usize>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .text_sm()
+        .bg(rgb(if active { theme::SURFACE_RAISED } else { theme::SURFACE }))
+        .child(label)
+        .children(count.map(|count| muted_text(count.to_string())))
+}
 
 pub fn settings_tree(
     search: impl IntoElement,
     entries: &[CategoryEntry],
     selected: Option<SettingCategory>,
     on_select: &ActionHandler<SettingCategory>,
+    managed: Option<ManagedPage>,
+    on_managed: &ActionHandler<ManagedPage>,
 ) -> Div {
     let rows = entries.iter().map(|entry| {
         let label = copy::category_label(entry.category);
-        let active = Some(entry.category) == selected;
+        let active = managed.is_none() && Some(entry.category) == selected;
         pressable(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .text_sm()
-                .bg(rgb(if active { theme::SURFACE_RAISED } else { theme::SURFACE }))
-                .child(label)
-                .child(muted_text(entry.count.to_string())),
+            tree_row(label, active, Some(entry.count)),
             settings_category_id(label),
             true,
             action_click(on_select, entry.category),
+        )
+    });
+    let managed_rows = ManagedPage::ALL.into_iter().map(|page| {
+        let label = copy::page_label(page);
+        pressable(
+            tree_row(label, managed == Some(page), None),
+            managed_page_id(label),
+            true,
+            action_click(on_managed, page),
         )
     });
     div()
@@ -47,6 +64,8 @@ pub fn settings_tree(
         .border_color(rgb(theme::BORDER))
         .child(search)
         .children(rows)
+        .child(section_title(copy::MANAGED_SECTION))
+        .children(managed_rows)
         .children(
             entries
                 .is_empty()

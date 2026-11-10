@@ -7,17 +7,17 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "signing_configuration";
-const FORMAT_KEY: &str = "gpg.format";
-const KEY_KEY: &str = "user.signingkey";
-const COMMIT_KEY: &str = "commit.gpgsign";
-const TAG_KEY: &str = "tag.gpgsign";
-const PROGRAM_KEY: &str = "gpg.program";
-const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
-const OPENPGP: &str = "openpgp";
-const SSH: &str = "ssh";
-const X509: &str = "x509";
-const TRUE: &str = "true";
-const FALSE: &str = "false";
+pub const FORMAT_KEY: &str = "gpg.format";
+pub const KEY_KEY: &str = "user.signingkey";
+pub const COMMIT_KEY: &str = "commit.gpgsign";
+pub const TAG_KEY: &str = "tag.gpgsign";
+pub const PROGRAM_KEY: &str = "gpg.program";
+pub const SSH_PROGRAM_KEY: &str = "gpg.ssh.program";
+pub const OPENPGP: &str = "openpgp";
+pub const SSH: &str = "ssh";
+pub const X509: &str = "x509";
+pub const TRUE: &str = "true";
+pub const FALSE: &str = "false";
 
 fn invalid(detail: &str) -> Error {
     Error::Signing { detail: detail.to_owned() }

@@ -1,0 +1,256 @@
+use std::path::Path;
+
+use git_engine::signing::{COMMIT_KEY, FALSE, FORMAT_KEY, OPENPGP, SSH, TAG_KEY, TRUE, X509};
+use gitvane_core::model_providers::ModelProviderSnapshot;
+use gitvane_core::provider_accounts::SavedAccounts;
+use shared_types::provider::ProviderTokenKind;
+use shared_types::user_guest_layer::UserLayerStatus;
+use shared_types::{SigningFormat, SigningSettings};
+
+use crate::copy;
+
+const SIGNING_FORMATS: [&str; 3] = [OPENPGP, SSH, X509];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManagedPage {
+    GitAccounts,
+    ModelProviders,
+    CommitSigning,
+    UserLayers,
+    About,
+}
+
+impl ManagedPage {
+    pub const ALL: [Self; 5] = [
+        Self::GitAccounts,
+        Self::ModelProviders,
+        Self::CommitSigning,
+        Self::UserLayers,
+        Self::About,
+    ];
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ManagedCommand {
+    Disconnect(String),
+    SetModelEnabled { account: String, enabled: bool, revision: String },
+    RemoveModel { account: String, revision: String },
+    SetSigning { key: &'static str, value: &'static str },
+    ActivateLayer(String),
+    RemoveLayer(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedAction {
+    pub label: String,
+    pub command: ManagedCommand,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedRow {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub actions: Vec<ManagedAction>,
+}
+
+fn action(label: impl Into<String>, command: ManagedCommand) -> ManagedAction {
+    ManagedAction { label: label.into(), command }
+}
+
+fn row(
+    id: impl Into<String>,
+    title: impl Into<String>,
+    detail: impl Into<String>,
+    actions: Vec<ManagedAction>,
+) -> ManagedRow {
+    ManagedRow { id: id.into(), title: title.into(), detail: detail.into(), actions }
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on { copy::VALUE_ON } else { copy::VALUE_OFF }
+}
+
+pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
+    let saved = accounts.accounts.iter().map(|saved| {
+        let account = &saved.account;
+        let token = match saved.token_kind {
+            ProviderTokenKind::PersonalAccess => copy::TOKEN_PERSONAL,
+            ProviderTokenKind::OAuth => copy::TOKEN_OAUTH,
+        };
+        row(
+            &account.connection_id,
+            &account.login,
+            format!("{} - {token}", account.web_origin),
+            vec![action(
+                copy::ACTION_DISCONNECT,
+                ManagedCommand::Disconnect(account.connection_id.clone()),
+            )],
+        )
+    });
+    let unavailable = accounts.unavailable.iter().map(|entry| {
+        row(
+            &entry.connection_id,
+            format!("{} ({})", entry.connection_id, copy::UNAVAILABLE_ACCOUNT),
+            &entry.detail,
+            vec![action(
+                copy::ACTION_DISCONNECT,
+                ManagedCommand::Disconnect(entry.connection_id.clone()),
+            )],
+        )
+    });
+    saved.chain(unavailable).collect()
+}
+
+pub fn model_provider_rows(snapshot: &ModelProviderSnapshot) -> Vec<ManagedRow> {
+    snapshot
+        .accounts
+        .iter()
+        .map(|account| {
+            let toggle = action(
+                if account.enabled { copy::ACTION_DISABLE } else { copy::ACTION_ENABLE },
+                ManagedCommand::SetModelEnabled {
+                    account: account.id.clone(),
+                    enabled: !account.enabled,
+                    revision: snapshot.revision.clone(),
+                },
+            );
+            row(
+                &account.id,
+                &account.label,
+                format!(
+                    "{:?} - {} - {}",
+                    account.availability,
+                    on_off(account.enabled),
+                    account.concurrency_cap
+                ),
+                vec![
+                    toggle,
+                    action(
+                        copy::ACTION_REMOVE,
+                        ManagedCommand::RemoveModel {
+                            account: account.id.clone(),
+                            revision: snapshot.revision.clone(),
+                        },
+                    ),
+                ],
+            )
+        })
+        .collect()
+}
+
+fn format_name(format: SigningFormat) -> &'static str {
+    match format {
+        SigningFormat::Openpgp => OPENPGP,
+        SigningFormat::Ssh => SSH,
+        SigningFormat::X509 => X509,
+    }
+}
+
+fn toggle_action(
+    on: bool,
+    key: &'static str,
+    enable: &'static str,
+    disable: &'static str,
+) -> ManagedAction {
+    let (label, value) = if on { (disable, FALSE) } else { (enable, TRUE) };
+    action(label, ManagedCommand::SetSigning { key, value })
+}
+
+pub fn signing_rows(settings: &SigningSettings) -> Vec<ManagedRow> {
+    let global = &settings.global;
+    let current = format_name(global.format);
+    let formats = SIGNING_FORMATS
+        .iter()
+        .filter(|name| **name != current)
+        .map(|name| {
+            action(
+                format!("{} {name}", copy::ACTION_FORMAT_PREFIX),
+                ManagedCommand::SetSigning { key: FORMAT_KEY, value: name },
+            )
+        })
+        .collect();
+    let optional = |value: &Option<String>| match value {
+        Some(text) => text.clone(),
+        None => copy::VALUE_UNSET.to_owned(),
+    };
+    vec![
+        row(FORMAT_KEY, copy::SIGNING_FORMAT_TITLE, current, formats),
+        row(
+            COMMIT_KEY,
+            copy::SIGNING_COMMITS_TITLE,
+            on_off(global.commit_sign),
+            vec![toggle_action(
+                global.commit_sign,
+                COMMIT_KEY,
+                copy::ACTION_SIGN_COMMITS,
+                copy::ACTION_STOP_SIGNING_COMMITS,
+            )],
+        ),
+        row(
+            TAG_KEY,
+            copy::SIGNING_TAGS_TITLE,
+            on_off(global.tag_sign),
+            vec![toggle_action(
+                global.tag_sign,
+                TAG_KEY,
+                copy::ACTION_SIGN_TAGS,
+                copy::ACTION_STOP_SIGNING_TAGS,
+            )],
+        ),
+        row(copy::SIGNING_KEY_TITLE, copy::SIGNING_KEY_TITLE, optional(&global.key), Vec::new()),
+        row(
+            copy::SIGNING_GPG_PROGRAM_TITLE,
+            copy::SIGNING_GPG_PROGRAM_TITLE,
+            optional(&global.gpg_program),
+            Vec::new(),
+        ),
+        row(
+            copy::SIGNING_SSH_PROGRAM_TITLE,
+            copy::SIGNING_SSH_PROGRAM_TITLE,
+            optional(&global.ssh_program),
+            Vec::new(),
+        ),
+    ]
+}
+
+pub fn layer_rows(layers: &[UserLayerStatus]) -> Vec<ManagedRow> {
+    layers
+        .iter()
+        .map(|layer| {
+            let state = match (layer.corrupt, layer.incompatible, layer.active) {
+                (true, _, _) => copy::LAYER_CORRUPT,
+                (_, true, _) => copy::LAYER_INCOMPATIBLE,
+                (_, _, true) => copy::LAYER_ACTIVE,
+                _ => copy::LAYER_INACTIVE,
+            };
+            let activate =
+                action(copy::ACTION_ACTIVATE, ManagedCommand::ActivateLayer(layer.name.clone()));
+            let remove =
+                action(copy::ACTION_REMOVE, ManagedCommand::RemoveLayer(layer.name.clone()));
+            let actions = if layer.active || layer.corrupt || layer.incompatible {
+                vec![remove]
+            } else {
+                vec![activate, remove]
+            };
+            row(&layer.name, &layer.name, state, actions)
+        })
+        .collect()
+}
+
+pub fn about_rows(
+    version: &str,
+    data_dir: &Path,
+    settings_file: &Path,
+    schema: u32,
+) -> Vec<ManagedRow> {
+    [
+        (copy::ABOUT_VERSION, version.to_owned()),
+        (copy::ABOUT_DATA_DIRECTORY, data_dir.display().to_string()),
+        (copy::ABOUT_SETTINGS_FILE, settings_file.display().to_string()),
+        (copy::ABOUT_SCHEMA, schema.to_string()),
+    ]
+    .into_iter()
+    .map(|(title, detail)| row(title, title, detail, Vec::new()))
+    .collect()
+}

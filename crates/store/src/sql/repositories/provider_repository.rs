@@ -52,9 +52,9 @@ pub(crate) fn stage_upsert(
     released: Option<&RecordId>,
 ) -> Result<()> {
     record.validated()?;
-    if snapshot
-        .get(&PROVIDER_ACCOUNTS, &RecordKey::new().text(record.provider_account_id.as_str()))?
-        .is_none()
+    let account_key = RecordKey::new().text(record.provider_account_id.as_str());
+    if snapshot.get(&PROVIDER_ACCOUNTS, &account_key)?.is_none()
+        && !writes.stages_put(&PROVIDER_ACCOUNTS, &account_key)
     {
         return Err(Error::RecordNotFound {
             table: PROVIDER_ACCOUNT_TABLE,

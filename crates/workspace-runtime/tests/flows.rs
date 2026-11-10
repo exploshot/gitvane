@@ -555,7 +555,7 @@ async fn execution_rejects_untrusted_plan_that_exceeds_task_and_text_caps() {
             flow_execution::drive(&runner, &mut execution, 11).await,
             FlowRejection::Package,
         );
-        assert!(execution.plan.is_empty());
+        assert_eq!(Some(&execution.plan), execution.package.plan.as_ref());
     }
 }
 
@@ -1046,6 +1046,196 @@ async fn saved_execution_with_stub_provider_retries_then_approved_delivery_and_c
     for (index, event) in completed.events.iter().enumerate() {
         assert_eq!(usize::try_from(event.sequence).expect("sequence fits usize"), index + 1);
     }
+}
+
+struct StoreClosingRunner {
+    inner: Arc<StubFlowRunner>,
+    store: Arc<store::SqlStore>,
+    close_on_execute: AtomicBool,
+    close_on_settle: AtomicBool,
+}
+
+impl StoreClosingRunner {
+    fn new(inner: Arc<StubFlowRunner>, store: Arc<store::SqlStore>) -> Self {
+        Self {
+            inner,
+            store,
+            close_on_execute: AtomicBool::new(false),
+            close_on_settle: AtomicBool::new(false),
+        }
+    }
+}
+
+impl FlowNodeRunner for StoreClosingRunner {
+    fn execute<'a>(
+        &'a self,
+        node: &'a FlowNode,
+        execution: &'a mut FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<FlowNodeResult>> + Send + 'a>> {
+        Box::pin(async move {
+            let result = self.inner.execute(node, execution, progress).await;
+            if self.close_on_execute.load(Ordering::SeqCst) {
+                self.store.close().await?;
+            }
+            result
+        })
+    }
+
+    fn integrate<'a>(
+        &'a self,
+        execution: &'a FlowExecution,
+        progress: &'a dyn FlowProgress,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        self.inner.integrate(execution, progress)
+    }
+
+    fn settle_local_tasks<'a>(
+        &'a self,
+        _execution: &'a FlowExecution,
+    ) -> Pin<Box<dyn Future<Output = shared_errors::Result<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if self.close_on_settle.load(Ordering::SeqCst) {
+                self.store.close().await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+async fn review_decision_survives_failed_followup_update(approved: bool) {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let outcomes = if approved {
+        &[
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_ACCEPTED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_PASSED,
+            STUB_OUTCOME_CLEANUP,
+        ][..]
+    } else {
+        &[
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_ACCEPTED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_COMPLETED,
+            STUB_OUTCOME_ACCEPTED,
+        ][..]
+    };
+    let stub = Arc::new(StubFlowRunner::new(outcomes));
+    let closing = Arc::new(StoreClosingRunner::new(Arc::clone(&stub), Arc::clone(&store)));
+    let service =
+        FlowService::new(Arc::clone(&store), Arc::clone(&closing) as Arc<dyn FlowNodeRunner>);
+    let waiting =
+        service.start(built_in_definition().id, 1, package()).await.expect("start saved flow");
+    assert_eq!(waiting.state, FlowExecutionState::WaitingReview);
+    closing.close_on_execute.store(true, Ordering::SeqCst);
+    let result = if approved {
+        service.approve(waiting.id.clone(), waiting.revision).await
+    } else {
+        service.reject(waiting.id.clone(), waiting.revision).await
+    };
+    assert!(result.is_err());
+    drop(service);
+    let reopened =
+        Arc::new(store::open_peer_sql_store(directory.path()).expect("reopen flow store"));
+    let claimed = reopened.get_flow_execution(waiting.id.clone()).await.expect("durable decision");
+    assert_eq!(claimed.state, FlowExecutionState::Running);
+    assert!(claimed.revision > waiting.revision);
+    assert_eq!(claimed.current_node_id, if approved { "harvest" } else { "implement" });
+    let decision = claimed
+        .events
+        .iter()
+        .rfind(|event| event.node_id == "review" && event.outcome.is_some())
+        .expect("durable review event");
+    assert_eq!(decision.node_id, "review");
+    assert_eq!(
+        decision.outcome.as_deref(),
+        Some(if approved { STUB_OUTCOME_ACCEPTED } else { "changes_needed" })
+    );
+    workspace_runtime::flow_service::reconcile_running(reopened.as_ref())
+        .await
+        .expect("reconcile claimed execution");
+    let resumed_service = FlowService::new(Arc::clone(&reopened), stub);
+    let interrupted = resumed_service.get(waiting.id.clone()).await.expect("interrupted decision");
+    assert_eq!(interrupted.state, FlowExecutionState::Interrupted);
+    assert_eq!(interrupted.current_node_id, claimed.current_node_id);
+    let resumed = resumed_service
+        .resume(waiting.id, interrupted.revision)
+        .await
+        .expect("resume recorded decision");
+    assert_eq!(
+        resumed.state,
+        if approved {
+            FlowExecutionState::WaitingDelivery
+        } else {
+            FlowExecutionState::WaitingReview
+        }
+    );
+}
+
+#[tokio::test]
+async fn approved_review_survives_crash_after_claim() {
+    review_decision_survives_failed_followup_update(true).await;
+}
+
+#[tokio::test]
+async fn rejected_review_survives_crash_after_claim() {
+    review_decision_survives_failed_followup_update(false).await;
+}
+
+async fn terminal_rejection_survives_failed_followup_update(gate_passed: bool) {
+    let directory = tempfile::tempdir().expect("flow data directory");
+    let store = Arc::new(store::open_peer_sql_store(directory.path()).expect("open flow store"));
+    let gate_outcome = if gate_passed { STUB_OUTCOME_PASSED } else { STUB_OUTCOME_FAILED };
+    let stub = Arc::new(StubFlowRunner::new(&[
+        STUB_OUTCOME_COMPLETED,
+        STUB_OUTCOME_COMPLETED,
+        STUB_OUTCOME_ACCEPTED,
+        STUB_OUTCOME_COMPLETED,
+        gate_outcome,
+    ]));
+    let closing = Arc::new(StoreClosingRunner::new(Arc::clone(&stub), Arc::clone(&store)));
+    let service =
+        FlowService::new(Arc::clone(&store), Arc::clone(&closing) as Arc<dyn FlowNodeRunner>);
+    let waiting =
+        service.start(built_in_definition().id, 1, package()).await.expect("start saved flow");
+    let gate = service.approve(waiting.id.clone(), waiting.revision).await.expect("approve review");
+    assert_eq!(
+        gate.state,
+        if gate_passed {
+            FlowExecutionState::WaitingDelivery
+        } else {
+            FlowExecutionState::WaitingGateRetry
+        }
+    );
+    let claim_revision = gate.revision + 1;
+    closing.close_on_settle.store(true, Ordering::SeqCst);
+    let rejected = service.reject(gate.id.clone(), gate.revision).await.expect("durable rejection");
+    assert_eq!(rejected.state, FlowExecutionState::Rejected);
+    assert_eq!(rejected.revision, claim_revision);
+    assert_eq!(rejected.current_node_id, "integrate");
+    drop(service);
+    let reopened =
+        Arc::new(store::open_peer_sql_store(directory.path()).expect("reopen flow store"));
+    workspace_runtime::flow_service::reconcile_running(reopened.as_ref())
+        .await
+        .expect("reconcile terminal execution");
+    assert_eq!(reopened.get_flow_execution(gate.id).await.expect("stored rejection"), rejected);
+}
+
+#[tokio::test]
+async fn delivery_rejection_survives_crash_after_claim() {
+    terminal_rejection_survives_failed_followup_update(true).await;
+}
+
+#[tokio::test]
+async fn gate_retry_rejection_survives_crash_after_claim() {
+    terminal_rejection_survives_failed_followup_update(false).await;
 }
 
 fn checkpoint_decision_cases()

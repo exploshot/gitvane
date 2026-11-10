@@ -254,6 +254,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'commit_graph', 14),
     ('gitvane-gpui', 'diff_viewer', 13),
     ('gitvane-gpui', 'commit_detail', 11),
+    ('gitvane-gpui', 'settings_view', 7),
     ('gitvane-gpui', 'working_tree', 26),
     ('gitvane-gpui', 'repository_commands', 14),
     ('gitvane-gpui', 'file_inspection', 7),

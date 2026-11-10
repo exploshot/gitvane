@@ -1,5 +1,7 @@
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
@@ -7,13 +9,17 @@ use gpui::{
     Window, deferred, div, rgb,
 };
 
+use crate::atoms::ActionHandler;
 use crate::messages::MessageCentre;
-use crate::model::CommitDrafts;
+use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
-use crate::views::{DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, StatusFooter};
+use crate::views::{
+    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsView, StatusFooter,
+};
+use store::SqlStore;
 
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
@@ -23,6 +29,10 @@ pub struct AppShell {
     repository_runtime: Option<RepositoryRuntime>,
     repository: Option<Entity<RepositoryView>>,
     drafts: Rc<RefCell<CommitDrafts>>,
+    page: ShellPage,
+    settings: Option<Entity<SettingsView>>,
+    open_path: Option<PathBuf>,
+    focus_settings: bool,
 }
 
 impl AppShell {
@@ -57,6 +67,10 @@ impl AppShell {
             repository_runtime: None,
             repository: None,
             drafts: Rc::default(),
+            page: ShellPage::Workspace,
+            settings: None,
+            open_path: None,
+            focus_settings: false,
         }
     }
 
@@ -69,22 +83,56 @@ impl AppShell {
         self
     }
 
-    fn open_repository(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
+    pub fn with_settings(mut self, store: Arc<SqlStore>, cx: &mut Context<Self>) -> Self {
+        let messages = self.messages.clone();
+        self.settings =
+            Some(cx.new(|cx| SettingsView::new(store, messages, RepositoryTarget::None, cx)));
+        self
+    }
+
+    fn settings_target(&self) -> RepositoryTarget {
+        let (Some(runtime), Some(path)) = (&self.repository_runtime, &self.open_path) else {
+            return RepositoryTarget::None;
+        };
+        match runtime.common_directory(path) {
+            Ok(common) => RepositoryTarget::Resolved(common),
+            Err(error) => RepositoryTarget::Unresolved(error.to_string()),
+        }
+    }
+
+    fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
+        let target = self.settings_target();
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.set_target(target, cx));
+        }
+    }
+
+    fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
+        self.page = page;
+        self.focus_settings = page == ShellPage::Settings;
+        cx.notify();
+    }
+
+    fn open_repository(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
+        self.open_path = Some(path.clone());
         let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, drafts, cx));
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => {
                 this.repository = None;
+                this.open_path = None;
+                this.refresh_settings_target(cx);
                 cx.notify();
             }
         })
         .detach();
         self.repository = Some(view);
+        self.refresh_settings_target(cx);
         cx.notify();
     }
 
@@ -102,11 +150,21 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let footer = self.footer.read(cx);
-        let content: AnyElement = match &self.repository {
-            Some(repository) => repository.clone().into_any_element(),
-            None => self.dashboard.clone().into_any_element(),
+        let content: AnyElement = match (&self.page, &self.settings, &self.repository) {
+            (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
+            (_, _, Some(repository)) => repository.clone().into_any_element(),
+            _ => self.dashboard.clone().into_any_element(),
         };
+        if self.focus_settings
+            && let Some(settings) = &self.settings
+        {
+            settings.read(cx).focus(window, cx);
+            self.focus_settings = false;
+        }
+        let shell = cx.entity();
+        let on_page: ActionHandler<ShellPage> =
+            Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
+        let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
             deferred(
@@ -166,7 +224,7 @@ impl Render for AppShell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail())
+                    .child(icon_rail(self.page, &on_page))
                     .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())

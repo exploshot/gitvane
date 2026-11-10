@@ -13,6 +13,7 @@ mod rebase;
 mod repository;
 mod repository_commands;
 mod rows;
+mod settings;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -67,6 +68,10 @@ pub use repository_commands::{
     command_unavailable, default_remote_name, policy_label,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use settings::{
+    CategoryEntry, Origin, RepositoryTarget, SettingChange, SettingEdit, SettingRow, SettingValue,
+    SettingsDocument, SettingsModel, SettingsState, SettingsWrite, stepped,
+};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

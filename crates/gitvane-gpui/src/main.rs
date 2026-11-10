@@ -96,10 +96,11 @@ fn main() {
         Ok(session) => Arc::new(session),
         Err(error) => fail(STAGE_SESSION, error),
     };
-    let environment = match ProviderEnvironment::from_store(store) {
+    let environment = match ProviderEnvironment::from_store(Arc::clone(&store)) {
         Ok(environment) => Arc::new(environment),
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
+    let settings_store = Arc::clone(&store);
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session));
@@ -203,7 +204,8 @@ fn main() {
             }
             cx.new(|cx| {
                 let shell = AppShell::with_registry(dashboard, messages, registry, cx)
-                    .with_repository(repository_runtime, cx);
+                    .with_repository(repository_runtime, cx)
+                    .with_settings(settings_store, cx);
                 shell.watch_profile_writer(cx);
                 shell
             })

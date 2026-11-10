@@ -1,0 +1,45 @@
+use shared_types::settings_schema::SettingCategory;
+
+pub const SETTINGS_TITLE: &str = "Settings";
+pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
+pub const SETTINGS_SCOPE_GLOBAL: &str = "Global";
+pub const SETTINGS_SCOPE_REPOSITORY: &str = "Repository";
+pub const SETTINGS_OPEN_AS_FILE: &str = "Open as file";
+pub const SETTINGS_RESET: &str = "Reset to inherited";
+pub const SETTINGS_OVERRIDDEN: &str = "Overridden";
+pub const SETTINGS_INHERITED: &str = "Inherited";
+pub const SETTINGS_NOT_SET: &str = "Not set";
+pub const SETTINGS_ENABLE: &str = "Enable";
+pub const SETTINGS_MAP_NOTE: &str = "Edited in the settings file";
+pub const SETTINGS_TEXT_PLACEHOLDER: &str = "Empty";
+pub const SETTINGS_NO_MATCHES: &str = "No settings match your search.";
+pub const SETTINGS_NO_REPOSITORY: &str = "Open a repository to edit its settings.";
+pub const SETTINGS_UNAVAILABLE: &str = "Settings are unavailable";
+pub const SETTINGS_REPOSITORY_UNAVAILABLE: &str = "Repository settings are unavailable";
+pub const SETTINGS_INVALID: &str = "A settings file is invalid";
+pub const SETTINGS_WRITE_FAILED: &str = "The setting could not be saved";
+pub const SETTINGS_OPEN_FAILED: &str = "The settings file could not be located";
+pub const SETTINGS_WATCH_FAILED: &str = "Settings changes are not being watched";
+pub const SETTINGS_RELOAD_FAILED: &str = "The settings could not be reloaded";
+pub const STEPPER_DECREASE: &str = "-";
+pub const STEPPER_INCREASE: &str = "+";
+pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
+pub const SETTINGS_GROUP: &str = "settings";
+pub const RAIL_WORKSPACE_LABEL: &str = "Workspace";
+pub const RAIL_SETTINGS_LABEL: &str = "Settings";
+
+pub fn category_label(category: SettingCategory) -> &'static str {
+    match category {
+        SettingCategory::General => "General",
+        SettingCategory::Appearance => "Appearance",
+        SettingCategory::Git => "Git",
+        SettingCategory::PullRequests => "Pull requests",
+        SettingCategory::Review => "Review",
+        SettingCategory::Dependencies => "Dependencies",
+        SettingCategory::Performance => "Performance",
+        SettingCategory::Keyboard => "Keyboard",
+        SettingCategory::Agents => "Agents",
+        SettingCategory::Sandboxing => "Sandboxing",
+        SettingCategory::Worktrees => "Worktrees",
+    }
+}

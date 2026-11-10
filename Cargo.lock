@@ -3371,6 +3371,7 @@ dependencies = [
  "gpui-pre-platform",
  "providers",
  "providers-remote",
+ "serde_json",
  "shared-errors",
  "shared-types",
  "store",

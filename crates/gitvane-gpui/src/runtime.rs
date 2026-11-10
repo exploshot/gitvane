@@ -1,5 +1,5 @@
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -221,6 +221,10 @@ impl RepositoryWatch {
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
         Self { handle, session }
+    }
+
+    pub fn common_directory(&self, path: &Path) -> Result<PathBuf> {
+        self.session.granted_common(path)
     }
 
     pub fn load(&self, path: PathBuf) -> RuntimeFuture<RepositoryData> {

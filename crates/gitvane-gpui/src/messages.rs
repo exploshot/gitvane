@@ -32,6 +32,8 @@ pub enum MessageKind {
     ProfileWriterTransition,
     CopyUnavailable,
     WindowBoundsSaveFailed,
+    SettingsInvalid,
+    SettingsFailed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

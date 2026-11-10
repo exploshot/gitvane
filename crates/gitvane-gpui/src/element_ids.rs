@@ -462,3 +462,39 @@ pub fn rebase_up_id(index: usize) -> SharedString {
 pub fn rebase_down_id(index: usize) -> SharedString {
     SharedString::from(format!("{REBASE_DOWN_PREFIX}{index}"))
 }
+
+pub const SETTINGS_VIEW_SELECTOR: &str = "settings-view";
+pub const SETTINGS_TREE_SELECTOR: &str = "settings-tree";
+pub const SETTINGS_PAGE_SELECTOR: &str = "settings-page";
+pub const SETTINGS_SEARCH_ID: &str = "settings-search";
+pub const SETTINGS_SEARCH_SELECTOR: &str = "settings-search";
+pub const SETTINGS_PAGE_ID: &str = "settings-page-scroll";
+pub const SETTINGS_OPEN_FILE_ID: &str = "settings-open-file";
+pub const SETTINGS_EMPTY_SELECTOR: &str = "settings-empty";
+pub const SETTINGS_UNAVAILABLE_SELECTOR: &str = "settings-unavailable";
+pub const RAIL_SETTINGS_ID: &str = "rail-settings";
+const SETTINGS_CATEGORY_PREFIX: &str = "settings-category-";
+const SETTINGS_SCOPE_PREFIX: &str = "settings-scope-";
+const SETTING_ROW_PREFIX: &str = "setting-row-";
+const SETTING_CONTROL_PREFIX: &str = "setting-control-";
+const SETTING_RESET_PREFIX: &str = "setting-reset-";
+
+pub fn settings_category_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SETTINGS_CATEGORY_PREFIX}{slug}"))
+}
+
+pub fn settings_scope_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SETTINGS_SCOPE_PREFIX}{slug}"))
+}
+
+pub fn setting_row_selector(key: &str) -> String {
+    format!("{SETTING_ROW_PREFIX}{key}")
+}
+
+pub fn setting_control_id(key: &str, option: &str) -> SharedString {
+    SharedString::from(format!("{SETTING_CONTROL_PREFIX}{key}-{option}"))
+}
+
+pub fn setting_reset_id(key: &str) -> SharedString {
+    SharedString::from(format!("{SETTING_RESET_PREFIX}{key}"))
+}

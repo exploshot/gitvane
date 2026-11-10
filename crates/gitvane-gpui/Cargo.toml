@@ -93,6 +93,7 @@ gpui-kit-assets = { workspace = true }
 gpui_platform = { workspace = true }
 providers = { workspace = true }
 providers-remote = { workspace = true }
+serde_json = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
@@ -104,6 +105,10 @@ workspace-runtime = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "settings_view"
+path = "tests/settings_view.rs"
 
 [[test]]
 name = "operations"

@@ -213,7 +213,7 @@ impl DashboardSession {
         .await
     }
 
-    fn granted_common(&self, path: &Path) -> Result<PathBuf> {
+    pub fn granted_common(&self, path: &Path) -> Result<PathBuf> {
         self.scope
             .granted_common_for_path(path)?
             .ok_or_else(|| Error::RepositoryNotInSession { path: Some(path.to_path_buf()) })

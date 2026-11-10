@@ -1,0 +1,23 @@
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window, div, px, rgb};
+
+use crate::atoms::pressable;
+use crate::theme;
+
+pub fn toggle(
+    id: impl Into<ElementId>,
+    on: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let track = if on { theme::ACCENT } else { theme::BORDER };
+    let knob = div().size(px(theme::TOGGLE_KNOB_PX)).rounded_full().bg(rgb(theme::TEXT));
+    let track_row = div()
+        .flex()
+        .items_center()
+        .w(px(theme::TOGGLE_WIDTH_PX))
+        .h(px(theme::TOGGLE_HEIGHT_PX))
+        .px_0p5()
+        .rounded_full()
+        .bg(rgb(track));
+    pressable(if on { track_row.justify_end() } else { track_row }.child(knob), id, true, on_click)
+}

@@ -12,7 +12,7 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 const REPOSITORY_IDENTITY_NOT_UTF8: &str = "repository identity is not UTF-8";
 const SETTINGS_SET_RESULT_MISSING: &str = "repository settings set returned no result";
 
-pub(crate) fn identity(common_directory: &Path) -> Result<&str> {
+pub fn identity(common_directory: &Path) -> Result<&str> {
     common_directory
         .to_str()
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_IDENTITY_NOT_UTF8.to_owned() })

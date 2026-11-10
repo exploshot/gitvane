@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
@@ -12,15 +14,18 @@ use crate::element_ids::{
     INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CHERRY_PICK_SLUG,
     OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
     OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
-    REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
-    conflict_file_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    session_resume_id,
+    REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
+    SESSIONS_PANEL_SELECTOR, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
+    conflict_pane_id, integration_choice_id, operation_button_id, recovery_abort_id,
+    recovery_continue_id, session_resume_id,
 };
 use crate::model::{
-    ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, SessionRow,
-    StepMove, integration_commits_line, integration_label, integration_slug,
+    ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, RecoveryRow,
+    SessionRow, StepMove, integration_commits_line, integration_label, integration_slug,
 };
-use crate::molecules::{conflict_pane, empty_state, muted_row, panel_header, rebase_step_row};
+use crate::molecules::{
+    RebaseStepHandlers, conflict_pane, empty_state, muted_row, panel_header, rebase_step_row,
+};
 use crate::theme;
 
 const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
@@ -141,6 +146,43 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
     )
 }
 
+pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationAction>) -> Div {
+    panel_frame(RECOVERIES_PANEL_SELECTOR).child(section_title(copy::RECOVERIES_TITLE)).children(
+        rows.iter().map(|row| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(muted_text(SharedString::from(row.label.clone())))
+                .child(text_action(
+                    recovery_continue_id(row.index),
+                    copy::OPS_CONTINUE,
+                    row.can_continue,
+                    action_click(on_action, OperationAction::RecoverContinue(row.index)),
+                ))
+                .child(text_action(
+                    recovery_abort_id(row.index),
+                    copy::OPS_ABORT,
+                    row.can_abort,
+                    action_click(on_action, OperationAction::RecoverAbort(row.index)),
+                ))
+        }),
+    )
+}
+
+pub fn integration_undo(on_action: &ActionHandler<OperationAction>) -> Div {
+    panel_frame(UNDO_PANEL_SELECTOR).child(
+        div().flex().items_center().gap_3().child(muted_text(copy::INTEGRATION_APPLIED)).child(
+            text_action(
+                UNDO_INTEGRATION_ID,
+                copy::OPS_UNDO,
+                true,
+                action_click(on_action, OperationAction::UndoIntegration),
+            ),
+        ),
+    )
+}
+
 pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<OperationAction>) -> Div {
     let header =
         div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
@@ -239,11 +281,24 @@ pub fn rebase_panel(draft: &RebaseDraft, on_action: &ActionHandler<OperationActi
         .child(muted_row(SharedString::from(draft.summary())))
         .children(draft.rows().iter().map(|row| {
             let index = row.index;
+            let handler = Rc::clone(on_action);
             rebase_step_row(
                 row,
-                Box::new(action_click(on_action, OperationAction::CycleStep(index))),
-                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Up))),
-                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Down))),
+                RebaseStepHandlers {
+                    on_cycle: Box::new(action_click(on_action, OperationAction::CycleStep(index))),
+                    on_up: Box::new(action_click(
+                        on_action,
+                        OperationAction::MoveStep(index, StepMove::Up),
+                    )),
+                    on_down: Box::new(action_click(
+                        on_action,
+                        OperationAction::MoveStep(index, StepMove::Down),
+                    )),
+                    on_edit: Box::new(action_click(on_action, OperationAction::EditStep(index))),
+                    on_drop: Box::new(move |drag, _, cx| {
+                        handler(OperationAction::DropStep(drag.index, index), cx)
+                    }),
+                },
             )
         }))
         .child(

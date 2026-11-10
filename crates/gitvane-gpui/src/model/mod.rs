@@ -60,15 +60,16 @@ pub use management::{
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use operations::{
     IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
-    OperationPlan, OperationRefusal, OperationsModel, SessionRow, block_line, classify_results,
-    finish_plan, integration_commits_line, integration_label, integration_slug,
-    session_from_outcome, session_rows, submit_plan,
+    OperationPlan, OperationRefusal, OperationsModel, RecoveryRow, SessionRow, UndoOffer,
+    block_line, classify_results, finish_plan, integration_commits_line, integration_label,
+    integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, undo_offer,
 };
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseRow, StepMove, action_label};
+pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
 pub use repository::{
     LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
     RefSectionKind, RepositoryData, TagState, WatchStartEffect, close_surfaces,

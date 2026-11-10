@@ -8,6 +8,7 @@ use crate::repository::{git_err, open_repository};
 
 const OPERATION: &str = "signing_configuration";
 const HOME_VARIABLE: &str = "HOME";
+const GLOBAL_CONFIG_VARIABLE: &str = "GIT_CONFIG_GLOBAL";
 const GLOBAL_CONFIG_FILE: &str = ".gitconfig";
 pub const FORMAT_KEY: &str = "gpg.format";
 const KEY_KEY: &str = "user.signingkey";
@@ -105,6 +106,9 @@ fn sourced_bool(config: &Config, key: &str) -> Result<SourcedSigningValue, Error
 }
 
 fn global_level(config: &Config) -> Result<Option<Config>, Error> {
+    if std::env::var_os(GLOBAL_CONFIG_VARIABLE).is_some() {
+        return created_global().map(Some);
+    }
     match config.open_level(ConfigLevel::Global) {
         Ok(global) => Ok(Some(global)),
         Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
@@ -112,12 +116,19 @@ fn global_level(config: &Config) -> Result<Option<Config>, Error> {
     }
 }
 
-fn created_global() -> Result<Config, Error> {
+fn global_config_path() -> Result<std::path::PathBuf, Error> {
+    if let Some(path) = std::env::var_os(GLOBAL_CONFIG_VARIABLE) {
+        return Ok(path.into());
+    }
     let home =
         std::env::var_os(HOME_VARIABLE).ok_or_else(|| invalid("the home directory is not set"))?;
+    Ok(std::path::Path::new(&home).join(GLOBAL_CONFIG_FILE))
+}
+
+fn created_global() -> Result<Config, Error> {
     let mut created = Config::new().map_err(|error| git_err(OPERATION, error))?;
     created
-        .add_file(&std::path::Path::new(&home).join(GLOBAL_CONFIG_FILE), ConfigLevel::Global, false)
+        .add_file(&global_config_path()?, ConfigLevel::Global, false)
         .map_err(|error| git_err(OPERATION, error))?;
     Ok(created)
 }

@@ -4,17 +4,18 @@ use gitvane_gpui::model::{
     ManagementModel, ManagementTab, OperationAction, OperationContext, OperationKind,
     OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft, RepositoryData,
     StepMove, TagState, classify_results, close_surfaces, finish_plan, integration_slug,
-    mutation_unavailable_reason, session_from_outcome, session_rows, submit_plan,
-    unavailable_reason,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, CommitOutcome, ConflictBlob, ConflictHunk, MergeCleanup,
-    MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
-    RebasePause, RebasePlan, RebaseStep, RefKind, RepositoryCommandOptions,
-    RepositoryUnavailableReason, WorktreeUnavailableReason,
+    BranchIntegrationSession, BranchRef, CherryPickOutcome, CommitOutcome, ConflictBlob,
+    ConflictHunk, MergeCleanup, MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus,
+    RebaseAction, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry,
+    RebaseRecoveryPhase, RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep,
+    RefKind, RepositoryCommandOptions, RepositoryUnavailableReason, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -405,6 +406,8 @@ fn rebase_draft_cycles_actions_and_reorders_steps() {
     assert!(rows[2].can_up && !rows[2].can_down);
     assert_eq!(rows[0].short, "aaaaaaa");
     assert!(draft.cycle_action(1));
+    assert_eq!(draft.rows()[1].label, copy::REBASE_REWORD);
+    assert!(draft.cycle_action(1));
     assert_eq!(draft.rows()[1].label, copy::REBASE_EDIT);
     assert!(draft.cycle_action(1));
     assert!(draft.rows()[1].folds);
@@ -428,11 +431,80 @@ fn rebase_draft_builds_the_execute_operation_and_refuses_folding_first() {
         &built.operations[0],
         MutationOperation::ExecuteRebase { plan } if plan.steps.len() == EXPECTED_STEPS
     ));
-    draft.cycle_action(0);
-    draft.cycle_action(0);
+    for _ in 0..3 {
+        draft.cycle_action(0);
+    }
     assert_eq!(draft.execute().unwrap_err(), OperationRefusal::FirstStepFolds);
     let empty = RebasePlan { steps: Vec::new(), ..plan() };
     assert_eq!(RebaseDraft::new(empty).unwrap_err(), OperationRefusal::EmptyRebase);
+}
+
+#[test]
+fn reword_steps_edit_their_message_and_restore_it_when_cycled_away() {
+    let mut subjects = plan();
+    subjects.steps[1].message = Some("original".to_owned());
+    let mut draft = RebaseDraft::new(subjects).expect("draft");
+    assert!(!draft.begin_edit(1));
+    assert!(draft.editing_text().is_none());
+    assert!(draft.rows().iter().all(|row| row.message.is_none() && !row.editing));
+    assert!(draft.cycle_action(1));
+    assert!(draft.begin_edit(1));
+    assert_eq!(draft.editing_text(), Some("original"));
+    assert!(draft.set_editing_text("reworded".to_owned()));
+    let rows = draft.rows();
+    assert_eq!(rows.iter().filter(|row| row.message.is_some()).count(), 1);
+    assert_eq!(rows[1].message.as_deref(), Some("reworded"));
+    assert!(rows[1].editing);
+    let built = draft.execute().expect("execute plan");
+    assert!(matches!(
+        &built.operations[0],
+        MutationOperation::ExecuteRebase { plan }
+            if plan.steps[1].action == RebaseAction::Reword
+                && plan.steps[1].message.as_deref() == Some("reworded")
+    ));
+    assert!(draft.cycle_action(1));
+    assert!(draft.editing_text().is_none());
+    assert!(!draft.set_editing_text("ignored".to_owned()));
+    let restored = draft.execute().expect("execute plan");
+    assert!(matches!(
+        &restored.operations[0],
+        MutationOperation::ExecuteRebase { plan }
+            if plan.steps[1].message.as_deref() == Some("original")
+    ));
+}
+
+#[test]
+fn reword_without_a_message_is_refused() {
+    let mut draft = RebaseDraft::new(plan()).expect("draft");
+    assert!(draft.cycle_action(2));
+    assert!(draft.begin_edit(2));
+    assert_eq!(draft.editing_text(), Some(""));
+    assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
+    assert!(draft.set_editing_text("  \n".to_owned()));
+    assert_eq!(draft.execute().unwrap_err(), OperationRefusal::BlankRewordMessage);
+    assert!(draft.set_editing_text("subject".to_owned()));
+    assert!(draft.execute().is_ok());
+    assert!(!OperationRefusal::BlankRewordMessage.line().is_empty());
+}
+
+#[test]
+fn dragging_a_step_reorders_it_and_ends_message_editing() {
+    let mut draft = RebaseDraft::new(plan()).expect("draft");
+    let before: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(before.len(), EXPECTED_STEPS);
+    assert!(draft.cycle_action(0));
+    assert!(draft.begin_edit(0));
+    assert!(draft.reorder(0, EXPECTED_STEPS - 1));
+    let after: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(after, [before[1].clone(), before[2].clone(), before[0].clone()]);
+    assert!(draft.rows().iter().all(|row| !row.editing));
+    assert!(draft.editing_text().is_none());
+    assert!(!draft.reorder(1, 1));
+    assert!(!draft.reorder(EXPECTED_STEPS, 0));
+    assert!(!draft.reorder(0, EXPECTED_STEPS));
+    assert!(draft.reorder(EXPECTED_STEPS - 1, 0));
+    let restored: Vec<_> = draft.rows().iter().map(|row| row.short.clone()).collect();
+    assert_eq!(restored, before);
 }
 
 #[test]
@@ -636,14 +708,138 @@ fn conflicted_integration_outcome_carries_the_resumable_session() {
 
 #[test]
 fn a_conflict_anywhere_in_the_plan_outranks_a_pause_and_success() {
-    let commit = MutationResult::CherryPickCommits(CommitOutcome {
-        commit_oid: HEAD_OID.to_owned(),
-        stdout: None,
-        stderr: None,
-    });
+    let commit = pick_result(None);
     let results = [commit, rebase_result(true), merge_result(MergeStatus::Conflicted)];
     assert_eq!(classify_results(&results, None), OperationOutcome::Conflicted(None));
     assert_eq!(classify_results(&results[..2], None), OperationOutcome::Paused);
     assert_eq!(classify_results(&results[..1], None), OperationOutcome::Completed);
     assert_eq!(classify_results(&[], None), OperationOutcome::Completed);
+}
+
+fn recovery(can_continue: bool, can_abort: bool) -> RebaseRecoveryEntry {
+    RebaseRecoveryEntry::Available(RebaseRecovery {
+        plan: plan(),
+        execution: RebaseExecution {
+            sequencer_head_oid: HEAD_OID.to_owned(),
+            applied_step_count: 1,
+            pause: Some(pause()),
+        },
+        phase: RebaseRecoveryPhase::Edit,
+        can_continue,
+        can_abort,
+        detail: "paused at an edit".to_owned(),
+    })
+}
+
+fn unavailable_recovery() -> RebaseRecoveryEntry {
+    RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+        registration_path: WORKTREE.to_owned(),
+        sequencer_path: "/seq".to_owned(),
+        reason: RebaseRecoveryUnavailableReason::SequencerDamaged,
+        detail: "sequencer damaged".to_owned(),
+    })
+}
+
+#[test]
+fn paused_rebase_continue_and_abort_dispatch_the_recorded_pause() {
+    let entries = vec![recovery(true, true), unavailable_recovery()];
+    let rows = recovery_rows(&entries);
+    assert_eq!(rows.len(), entries.len());
+    assert!(rows[0].can_continue && rows[0].can_abort);
+    assert!(!rows[1].can_continue && !rows[1].can_abort);
+    let populated = rows.iter().filter(|row| row.can_continue).count();
+    assert_eq!(populated, 1);
+    let proceed = recovery_plan(&entries, 0, OperationAction::Continue).expect("continue plan");
+    assert_eq!(proceed.operations.len(), 1);
+    assert!(matches!(
+        &proceed.operations[0],
+        MutationOperation::ContinueRebase { pause: recorded } if *recorded == pause()
+    ));
+    assert_eq!(proceed.job, copy::JOB_CONTINUING);
+    let abandon = recovery_plan(&entries, 0, OperationAction::Abort).expect("abort plan");
+    assert_eq!(abandon.operations.len(), 1);
+    assert!(matches!(
+        &abandon.operations[0],
+        MutationOperation::AbortRebase { pause: recorded } if *recorded == pause()
+    ));
+    assert_eq!(abandon.job, copy::JOB_ABORTING);
+}
+
+#[test]
+fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
+    let entries = vec![recovery(false, true), unavailable_recovery()];
+    assert_eq!(
+        recovery_plan(&entries, 0, OperationAction::Continue).unwrap_err(),
+        OperationRefusal::ActionUnsupported
+    );
+    assert_eq!(
+        recovery_plan(&entries, 1, OperationAction::Abort).unwrap_err(),
+        OperationRefusal::RecoveryUnavailable
+    );
+    assert_eq!(
+        recovery_plan(&entries, 2, OperationAction::Abort).unwrap_err(),
+        OperationRefusal::RecoveryUnavailable
+    );
+    assert!(recovery_plan(&entries, 0, OperationAction::Abort).is_ok());
+}
+
+#[test]
+fn applied_integration_offers_an_undo_that_dispatches_the_recorded_oids() {
+    let applied = BranchIntegrationOutcome::Applied {
+        operation: BranchIntegrationOperation::Merge,
+        branch_ref: "refs/heads/main".to_owned(),
+        previous_oid: HEAD_OID.to_owned(),
+        result_oid: FEATURE_OID.to_owned(),
+        moved_commits: 2,
+        moved_commit_ids: Vec::new(),
+        undo_ref: "refs/heads/main@{1}".to_owned(),
+    };
+    let plan = undo_offer(&applied).expect("undo offer").plan();
+    assert_eq!(plan.operations.len(), 1);
+    assert!(matches!(
+        &plan.operations[0],
+        MutationOperation::UndoBranchIntegration { branch_ref, expected_current_oid, previous_oid }
+            if branch_ref == "refs/heads/main"
+                && expected_current_oid == FEATURE_OID
+                && previous_oid == HEAD_OID
+    ));
+    assert_eq!(plan.job, copy::JOB_UNDOING_INTEGRATION);
+}
+
+#[test]
+fn only_an_applied_integration_offers_an_undo_and_an_undone_one_completes() {
+    let undone = BranchIntegrationOutcome::Undone {
+        branch_ref: "refs/heads/main".to_owned(),
+        previous_oid: FEATURE_OID.to_owned(),
+        result_oid: HEAD_OID.to_owned(),
+    };
+    let conflicted = BranchIntegrationOutcome::Conflicted {
+        operation: BranchIntegrationOperation::Merge,
+        worktree_path: WORKTREE.to_owned(),
+        source_worktree_path: None,
+        pause: None,
+        paths: Vec::new(),
+    };
+    assert!(undo_offer(&undone).is_none());
+    assert!(undo_offer(&conflicted).is_none());
+    assert_eq!(
+        classify_results(&[MutationResult::UndoBranchIntegration(undone)], None),
+        OperationOutcome::Completed
+    );
+}
+fn pick_result(conflict: Option<&str>) -> MutationResult {
+    MutationResult::CherryPickCommits(CherryPickOutcome {
+        commit: CommitOutcome { commit_oid: HEAD_OID.to_owned(), stdout: None, stderr: None },
+        conflict: conflict.map(str::to_owned),
+    })
+}
+#[test]
+fn a_conflicted_cherry_pick_classifies_as_conflicted() {
+    let cases = [
+        (None, OperationOutcome::Completed),
+        (Some("conflict"), OperationOutcome::Conflicted(None)),
+    ];
+    for (conflict, expected) in cases {
+        assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
+    }
 }

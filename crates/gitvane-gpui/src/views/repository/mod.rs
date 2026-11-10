@@ -98,6 +98,7 @@ pub struct RepositoryView {
     drafts: Rc<RefCell<CommitDrafts>>,
     working_focus: FocusHandle,
     summary_focus: FocusHandle,
+    rebase_focus: FocusHandle,
     description_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     sidebar_width: f32,
@@ -165,6 +166,7 @@ impl RepositoryView {
             drafts,
             working_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
+            rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
             identity: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
@@ -176,7 +178,7 @@ impl RepositoryView {
             stop,
         };
         view.reload(cx);
-        view.load_sessions(cx);
+        view.load_recoverable(cx);
         let generation = view.loads.current();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             follow(&this, &followed, watching, generation, cx).await;

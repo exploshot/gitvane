@@ -9,6 +9,7 @@ pub const OPS_CONFLICTS: &str = "Conflicts";
 pub const OPS_CLOSE: &str = "Close";
 pub const OPS_CANCEL: &str = "Cancel";
 pub const OPS_CONFIRM: &str = "Confirm";
+pub const OPS_UNDO: &str = "Undo";
 
 pub const REFUSAL_NO_BRANCH: &str = "Select a local branch in the sidebar first";
 pub const REFUSAL_NO_CURRENT_BRANCH: &str = "Check out a branch first";
@@ -22,6 +23,8 @@ pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
+pub const REFUSAL_BLANK_REWORD_MESSAGE: &str = "A reworded commit needs a message";
+pub const REFUSAL_RECOVERY_UNAVAILABLE: &str = "That rebase can no longer be recovered";
 pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the current operation";
 
 pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
@@ -34,6 +37,8 @@ pub const JOB_REBASING: &str = "Rebasing";
 pub const JOB_CONTINUING: &str = "Continuing operation";
 pub const JOB_SKIPPING: &str = "Skipping step";
 pub const JOB_ABORTING: &str = "Aborting operation";
+pub const JOB_LOADING_RECOVERIES: &str = "Loading paused rebases";
+pub const JOB_UNDOING_INTEGRATION: &str = "Undoing integration";
 pub const JOB_LOADING_CONFLICTS: &str = "Loading conflicts";
 pub const JOB_RESOLVING_CONFLICTS: &str = "Resolving conflicts";
 
@@ -47,6 +52,8 @@ pub const REBASE_FAILED: &str = "Could not rebase";
 pub const CONTINUE_FAILED: &str = "Could not continue the operation";
 pub const SKIP_FAILED: &str = "Could not skip the step";
 pub const ABORT_FAILED: &str = "Could not abort the operation";
+pub const RECOVERIES_LOAD_FAILED: &str = "Could not load paused rebases";
+pub const INTEGRATION_UNDO_FAILED: &str = "Could not undo the integration";
 pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
 pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
 pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
@@ -69,6 +76,7 @@ pub const BLOCK_REBASE_LIMIT: &str = "Too many commits to rebase";
 
 pub const SESSIONS_TITLE: &str = "Recovered integrations";
 pub const SESSION_RESUME: &str = "Resume";
+pub const RECOVERIES_TITLE: &str = "Paused rebases";
 pub const SESSION_UNAVAILABLE: &str = "Worktree unavailable";
 
 pub const CONFLICTS_TITLE: &str = "Resolve conflicts";
@@ -97,6 +105,7 @@ pub const REBASE_DROP: &str = "drop";
 pub const REBASE_REWORD: &str = "reword";
 pub const REBASE_MOVE_UP: &str = "Up";
 pub const REBASE_MOVE_DOWN: &str = "Down";
+pub const REBASE_MESSAGE_PLACEHOLDER: &str = "Commit message";
 
 pub fn session_label(source: &str, target: &str, operation: &str) -> String {
     format!("{source} -> {target} ({operation})")

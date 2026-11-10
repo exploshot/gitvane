@@ -281,6 +281,25 @@ class ShardedCargoTests(unittest.TestCase):
                                             '0 tests accounted, expected 1'):
                     shards.run(path, 0, 1)
 
+    def test_package_floor_is_the_pinned_population_less_the_skips(self):
+        pinned = shards.lane_population.pinned_population('store', 'store_integration')
+        self.assertGreater(pinned, 0)
+        self.assertLess(pinned, 1000)
+        names = [f'module::test_{index}' for index in range(pinned)]
+        item = binary('store', 'store_integration', names)
+        self.assertEqual(shards.check_discovery([item], [item], 'package', []), pinned)
+        shrunk = binary('store', 'store_integration', names[:-1])
+        with self.assertRaisesRegex(ValueError, f'minimum {pinned}'):
+            shards.check_discovery([shrunk], [shrunk], 'package', [])
+        empty = binary('store', 'store_integration', [])
+        with self.assertRaisesRegex(ValueError, f'minimum {pinned}'):
+            shards.check_discovery([empty], [empty], 'package', [])
+
+    def test_package_floor_refuses_an_unpinned_target(self):
+        item = binary('store', 'unpinned_target', ['one'])
+        with self.assertRaisesRegex(ValueError, 'no single pinned test population'):
+            shards.check_discovery([item], [item], 'package', [])
+
     def test_root_only_exclusion_requires_discovered_lane_identity(self):
         item = binary('store', 'store_integration',
                       ['sql_permissions::requires_root', 'sql_permissions::ordinary'])
@@ -310,7 +329,8 @@ class ShardedCargoTests(unittest.TestCase):
             with mock.patch.object(shards, 'validate_manifest_executables'), \
                     mock.patch.object(shards, 'run_binary', return_value=(True, 1, 0, 1)) as runner, \
                     mock.patch.object(shards, 'MIN_TEST_BINARIES', {'package': 1}), \
-                    mock.patch.object(shards, 'MIN_SELECTED_TESTS', {'package': 1}), \
+                    mock.patch.object(shards.lane_population, 'pinned_population',
+                                      return_value=2), \
                     redirect_stdout(io.StringIO()):
                 shards.run_root(path)
                 runner.assert_called_once_with(item, [root_test['name']], False)

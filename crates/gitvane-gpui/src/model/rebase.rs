@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use shared_types::{RebaseAction, RebasePlan};
 use workspace_runtime::mutations::MutationOperation;
 
@@ -11,6 +13,11 @@ pub enum StepMove {
     Down,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RebaseDrag {
+    pub index: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RebaseRow {
     pub index: usize,
@@ -18,6 +25,8 @@ pub struct RebaseRow {
     pub label: &'static str,
     pub folds: bool,
     pub dropped: bool,
+    pub message: Option<String>,
+    pub editing: bool,
     pub can_up: bool,
     pub can_down: bool,
 }
@@ -25,6 +34,8 @@ pub struct RebaseRow {
 #[derive(Debug, Clone)]
 pub struct RebaseDraft {
     plan: RebasePlan,
+    subjects: HashMap<String, Option<String>>,
+    editing: Option<usize>,
 }
 
 pub fn action_label(action: RebaseAction) -> &'static str {
@@ -40,7 +51,8 @@ pub fn action_label(action: RebaseAction) -> &'static str {
 
 fn next_action(action: RebaseAction) -> RebaseAction {
     match action {
-        RebaseAction::Pick | RebaseAction::Reword => RebaseAction::Edit,
+        RebaseAction::Pick => RebaseAction::Reword,
+        RebaseAction::Reword => RebaseAction::Edit,
         RebaseAction::Edit => RebaseAction::Squash,
         RebaseAction::Squash => RebaseAction::Fixup,
         RebaseAction::Fixup => RebaseAction::Drop,
@@ -57,7 +69,9 @@ impl RebaseDraft {
         if plan.steps.is_empty() {
             return Err(OperationRefusal::EmptyRebase);
         }
-        Ok(Self { plan })
+        let subjects =
+            plan.steps.iter().map(|step| (step.commit_oid.clone(), step.message.clone())).collect();
+        Ok(Self { plan, subjects, editing: None })
     }
 
     pub fn rows(&self) -> Vec<RebaseRow> {
@@ -72,6 +86,8 @@ impl RebaseDraft {
                 label: action_label(step.action),
                 folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                 dropped: matches!(step.action, RebaseAction::Drop),
+                message: step.message.clone().filter(|_| step.action == RebaseAction::Reword),
+                editing: self.editing == Some(index),
                 can_up: index > 0,
                 can_down: index < last,
             })
@@ -79,26 +95,65 @@ impl RebaseDraft {
     }
 
     pub fn cycle_action(&mut self, index: usize) -> bool {
-        match self.plan.steps.get_mut(index) {
-            Some(step) => {
-                step.action = next_action(step.action);
-                true
+        let Some(step) = self.plan.steps.get_mut(index) else {
+            return false;
+        };
+        step.action = next_action(step.action);
+        if step.action == RebaseAction::Reword {
+            step.message.get_or_insert_with(String::new);
+        } else {
+            step.message = self.subjects.get(&step.commit_oid).cloned().flatten();
+            if self.editing == Some(index) {
+                self.editing = None;
             }
-            None => false,
         }
+        true
     }
 
     pub fn move_step(&mut self, index: usize, direction: StepMove) -> bool {
-        let target = match direction {
+        match direction {
             StepMove::Up => index.checked_sub(1),
             StepMove::Down => index.checked_add(1),
-        };
-        match target {
-            Some(target) if index < self.plan.steps.len() && target < self.plan.steps.len() => {
-                self.plan.steps.swap(index, target);
+        }
+        .is_some_and(|target| self.reorder(index, target))
+    }
+
+    pub fn reorder(&mut self, from: usize, to: usize) -> bool {
+        let len = self.plan.steps.len();
+        if from >= len || to >= len || from == to {
+            return false;
+        }
+        let step = self.plan.steps.remove(from);
+        self.plan.steps.insert(to, step);
+        self.editing = None;
+        true
+    }
+
+    pub fn begin_edit(&mut self, index: usize) -> bool {
+        let rewords = self
+            .plan
+            .steps
+            .get(index)
+            .is_some_and(|step| matches!(step.action, RebaseAction::Reword));
+        if rewords {
+            self.editing = Some(index);
+        }
+        rewords
+    }
+
+    pub fn editing_text(&self) -> Option<&str> {
+        let step = self.plan.steps.get(self.editing?)?;
+        step.message.as_deref()
+    }
+
+    pub fn set_editing_text(&mut self, text: String) -> bool {
+        let step = self.editing.and_then(|index| self.plan.steps.get_mut(index));
+        match step {
+            Some(step) => {
+                step.message = Some(text);
                 true
             }
-            _ => false,
+            None => false,
         }
     }
 
@@ -113,6 +168,13 @@ impl RebaseDraft {
             });
         if folds_first {
             return Err(OperationRefusal::FirstStepFolds);
+        }
+        let blank_reword = self.plan.steps.iter().any(|step| {
+            step.action == RebaseAction::Reword
+                && step.message.as_deref().is_none_or(|message| message.trim().is_empty())
+        });
+        if blank_reword {
+            return Err(OperationRefusal::BlankRewordMessage);
         }
         Ok(OperationPlan {
             operations: vec![MutationOperation::ExecuteRebase { plan: self.plan.clone() }],

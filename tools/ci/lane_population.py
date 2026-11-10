@@ -340,7 +340,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/remote_workers': '226c0ca3545ee2859c5cc4ab04e04272524f3f720d10d37cfe1739b6832c98f1',
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
-    'gitvane-gpui/operations': '6d82cb1bf89fa8df30f47f41f2031e21bc7932e60851c84af952287e6b809177',
+    'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
     'gitvane-gpui/management': '3e23a8111a8a80e0a98d831f3e2abfa8ee0eed8a740260c89468f59b6e1c6298',
 }
 MACOS_NAME_DIGESTS = {

@@ -10,7 +10,7 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::{MessageCentre, MessageKind};
-use gitvane_gpui::model::{RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
+use gitvane_gpui::model::{ManagedPage, RepositoryTarget, SettingsDestination, SettingsModel, SettingsState};
 use gitvane_gpui::organisms::{SettingRowHandlers, SettingRowState, setting_row};
 use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::views::{SettingsClosed, SettingsView};
@@ -103,14 +103,20 @@ fn search_narrows_categories_and_rows_over_label_key_and_description() {
     for row in &narrowed_rows {
         let descriptor = row.descriptor;
         assert!(
-            [descriptor.label, descriptor.key, descriptor.description]
-                .iter()
-                .any(|field| field.to_lowercase().contains(&needle))
+            [
+                descriptor.label,
+                descriptor.key,
+                descriptor.description,
+                copy::category_label(descriptor.category),
+            ]
+            .iter()
+            .any(|field| field.to_lowercase().contains(&needle))
         );
     }
     model.set_query(NO_MATCH_QUERY.to_owned());
     let page = model.page();
     assert!(page.categories.is_empty());
+    assert!(page.pages.is_empty());
     assert!(page.rows.is_empty());
     assert!(page.selected.is_none());
 }
@@ -405,9 +411,14 @@ fn cached_matches_follow_scope_and_query_changes() {
             .iter()
             .filter(|descriptor| {
                 descriptor.scope == scope
-                    && [descriptor.label, descriptor.key, descriptor.description]
-                        .iter()
-                        .any(|field| field.to_lowercase().contains(needle))
+                    && [
+                        descriptor.label,
+                        descriptor.key,
+                        descriptor.description,
+                        copy::category_label(descriptor.category),
+                    ]
+                    .iter()
+                    .any(|field| field.to_lowercase().contains(needle))
             })
             .count()
     };
@@ -492,4 +503,57 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     support::click(window_cx, SETTINGS_CLOSE_ID.to_owned());
     window_cx.run_until_parked();
     assert_eq!(closed.get(), 1);
+}
+#[test]
+fn scope_switch_keeps_the_selected_category_when_the_scope_has_it() {
+    let mut model = model(None);
+    let shared: Vec<SettingCategory> = SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| descriptor.scope == SettingScope::Global)
+        .map(|descriptor| descriptor.category)
+        .filter(|category| {
+            SETTING_DESCRIPTORS.iter().any(|descriptor| {
+                descriptor.scope == SettingScope::Repository && descriptor.category == *category
+            })
+        })
+        .collect();
+    assert!(!shared.is_empty());
+    let first = model.page().selected.expect("first category");
+    let chosen = shared.iter().copied().find(|category| *category != first);
+    let chosen = chosen.unwrap_or(first);
+    model.select(chosen);
+    model.set_scope(SettingScope::Repository);
+    assert_eq!(model.page().selected, Some(chosen));
+    model.set_scope(SettingScope::Global);
+    assert_eq!(model.page().selected, Some(chosen));
+}
+#[test]
+fn search_matches_category_names() {
+    let mut model = model(None);
+    let category = SettingCategory::Sandboxing;
+    let label = copy::category_label(category);
+    let in_category = SETTING_DESCRIPTORS
+        .iter()
+        .filter(|descriptor| descriptor.scope == SettingScope::Global)
+        .filter(|descriptor| descriptor.category == category)
+        .count();
+    assert!(in_category > 0);
+    model.set_query(label.to_uppercase());
+    let page = model.page();
+    let entry =
+        page.categories.iter().find(|entry| entry.category == category).expect("category listed");
+    assert_eq!(entry.count, in_category);
+}
+#[test]
+fn search_filters_managed_pages_and_no_match_needs_both_empty() {
+    let mut model = model(None);
+    assert_eq!(model.page().pages, ManagedPage::ALL.to_vec());
+    let target = ManagedPage::CommitSigning;
+    model.set_query(copy::page_label(target).to_uppercase());
+    let page = model.page();
+    assert!(page.pages.contains(&target));
+    assert!(page.pages.len() < ManagedPage::ALL.len());
+    model.set_query(NO_MATCH_QUERY.to_owned());
+    let page = model.page();
+    assert!(page.pages.is_empty() && page.categories.is_empty());
 }

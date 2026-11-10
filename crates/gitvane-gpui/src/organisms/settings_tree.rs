@@ -31,6 +31,7 @@ pub fn settings_tree(
     entries: &[CategoryEntry],
     selected: Option<SettingCategory>,
     on_select: &ActionHandler<SettingCategory>,
+    pages: &[ManagedPage],
     managed: Option<ManagedPage>,
     on_managed: &ActionHandler<ManagedPage>,
 ) -> Div {
@@ -44,7 +45,7 @@ pub fn settings_tree(
             action_click(on_select, entry.category),
         )
     });
-    let managed_rows = ManagedPage::ALL.into_iter().map(|page| {
+    let managed_rows = pages.iter().copied().map(|page| {
         let label = copy::page_label(page);
         pressable(
             tree_row(label, managed == Some(page), None),
@@ -65,11 +66,10 @@ pub fn settings_tree(
         .border_color(rgb(theme::palette().border))
         .child(div().debug_selector(|| SETTINGS_SEARCH_ID.to_owned()).child(search))
         .children(rows)
-        .child(section_title(copy::MANAGED_SECTION))
+        .children((!pages.is_empty()).then(|| section_title(copy::MANAGED_SECTION)))
         .children(managed_rows)
         .children(
-            entries
-                .is_empty()
+            (entries.is_empty() && pages.is_empty())
                 .then(|| empty_state(copy::SETTINGS_NO_MATCHES, None, SETTINGS_EMPTY_SELECTOR)),
         )
 }

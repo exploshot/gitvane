@@ -840,6 +840,7 @@ impl Render for SettingsView {
             &page.categories,
             page.selected,
             &on_select,
+            &page.pages,
             self.managed_page(),
             &on_managed,
         );

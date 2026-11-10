@@ -1055,14 +1055,17 @@ impl SettingsView {
         let cards = match self.live_effect() {
             Ok(cards) => cards,
             Err(error) => {
-                cx.defer(move |this, cx| {
-                    this.report(
-                        MessageKind::SettingsFailed,
-                        None,
-                        copy::SETTINGS_LIVE_EFFECT_FAILED,
-                        error.to_string(),
-                        cx,
-                    )
+                let view = cx.entity();
+                cx.defer(move |cx| {
+                    view.update(cx, |this, cx| {
+                        this.report(
+                            MessageKind::SettingsFailed,
+                            None,
+                            copy::SETTINGS_LIVE_EFFECT_FAILED,
+                            error.to_string(),
+                            cx,
+                        )
+                    })
                 });
                 Vec::new()
             }

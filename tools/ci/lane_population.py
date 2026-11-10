@@ -250,13 +250,14 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'summary_model', 5),
     ('gitvane-gpui', 'pull_request_card', 11),
     ('gitvane-gpui', 'window_placement', 5),
-    ('gitvane-gpui', 'repository_model', 13),
+    ('gitvane-gpui', 'repository_model', 21),
     ('gitvane-gpui', 'commit_graph', 14),
     ('gitvane-gpui', 'diff_viewer', 13),
     ('gitvane-gpui', 'commit_detail', 11),
     ('gitvane-gpui', 'working_tree', 26),
     ('gitvane-gpui', 'repository_commands', 14),
     ('gitvane-gpui', 'file_inspection', 7),
+    ('gitvane-gpui', 'operations', 24),
 )
 TOOLS_CI_TEST_COUNT = 903
 TOOLS_CI_TEST_DIGEST = 'ae6c232674a0f2ba530e6cf055db528178a305fdf7a589f9898314c94b5c8fed'
@@ -314,13 +315,14 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
     'gitvane-gpui/window_placement': '99588abcff378bc99282b5a7a3eaffa97ee8f1549730fcccf0d6953524cd1b91',
     'gitvane-gpui/pull_request_card': 'd3fea61b364939c9fef974132b834cb12c4291a3f86793152c17f424e1209a46',
-    'gitvane-gpui/repository_model': '19fccc9a1e6f1e2cbcd55ab2ed53901f6321b0e61946e62d38a80bfa692536b8',
+    'gitvane-gpui/repository_model': 'c3e793340e59cf57bf44359332ccc3112af0cdb8469cc0c625d4b865fa3c7ce2',
     'gitvane-gpui/diff_viewer': '20118e227e7fe5791e940884eb8fb1e3cd68856299563cd06e8a5eda66b1ffc2',
     'gitvane-gpui/commit_detail': 'd2f088f2ffd0c08665d01163e498965d44dfe8ce0b7cbde64a82c1a0e6cf2792',
     'gitvane-gpui/commit_graph': '356ca22280396b2b7553b4691932c887f8caeed02958dd93289248c0d4e274ee',
     'gitvane-gpui/working_tree': '8d0de4ed6d86c338ef0ce091af890f0d3e344599b7feb9973b7a962b721eaabe',
     'gitvane-gpui/repository_commands': '2ccf3d86e286cd228e7d8c52865210a8bbc8f092176ae262deff579d1fef1e5a',
     'gitvane-gpui/file_inspection': '6d5ab2ea473a5581debedf11fbb5fd5d34051df2c750840d84c5bcb299226464',
+    'gitvane-gpui/operations': 'd839bd9b90e84cce89850ef7ba283fc6ab94e8fe8cdbfd2065b6cfa01be7996c',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '39a2ecf0cda1632763d77d5cf0a1b7d2965a86a46b9df09fcc2f9b4c3456f992',

@@ -7,8 +7,10 @@ use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileStats, DiffFileSummary, DiffTarget, GraphPage,
-    GraphPageRequest, ImageBlobRead, RepositoryCommandOptions, RepositoryStatus,
+    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats, DiffFileSummary, DiffTarget,
+    GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
+    RepositoryCommandOptions, RepositoryStatus,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -19,7 +21,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -178,9 +180,19 @@ pub enum WatchMessage {
 #[derive(Clone)]
 pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
 
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    Requested,
+    AlreadyEnded,
+}
+
 impl WatchStop {
-    pub fn stop(&self) {
-        drop(self.0.send(WatchMessage::Stop));
+    pub fn stop(&self) -> StopOutcome {
+        match self.0.send(WatchMessage::Stop) {
+            Ok(()) => StopOutcome::Requested,
+            Err(_) => StopOutcome::AlreadyEnded,
+        }
     }
 }
 
@@ -374,17 +386,113 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn integration_preview(
+        &self,
+        path: PathBuf,
+        source_ref: String,
+        target_ref: Option<String>,
+    ) -> RuntimeFuture<BranchIntegrationPreview> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::PreviewBranchIntegration { source_ref, target_ref })
+                .await?
+                .into_preview_branch_integration()
+        })
+    }
+
+    pub fn integration_sessions(
+        &self,
+        path: PathBuf,
+    ) -> RuntimeFuture<Vec<BranchIntegrationSession>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::BranchIntegrationSessions {})
+                .await?
+                .into_branch_integration_sessions()
+        })
+    }
+
+    pub fn integrate(
+        &self,
+        path: PathBuf,
+        request: BranchIntegrationRequest,
+    ) -> RuntimeFuture<BranchIntegrationOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::IntegrateBranches { request })
+                .await?
+                .into_integrate_branches()
+        })
+    }
+
+    pub fn rebase_plan(
+        &self,
+        path: PathBuf,
+        upstream_oid: String,
+        head_oid: String,
+    ) -> RuntimeFuture<RebasePlan> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::BuildRebase { upstream_oid, head_oid })
+                .await?
+                .into_build_rebase_plan()
+        })
+    }
+
+    pub fn merge_conflicts(&self, path: PathBuf) -> RuntimeFuture<Vec<MergeConflict>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::MergeConflicts {}).await?.into_get_merge_conflicts()
+        })
+    }
+
+    pub fn session_conflicts(
+        &self,
+        path: PathBuf,
+        integration: BranchIntegrationSession,
+    ) -> RuntimeFuture<Vec<MergeConflict>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(
+                    path,
+                    ReadOperation::BranchIntegrationConflicts {
+                        source_worktree_path: integration.source_worktree_path,
+                        worktree_path: integration.worktree_path,
+                        request: integration.request,
+                        pause: integration.pause,
+                    },
+                )
+                .await?
+                .into_branch_integration_conflicts()
+        })
+    }
+
+    pub fn merge_token(&self, path: PathBuf) -> RuntimeFuture<Option<MergeRecoveryToken>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let state =
+                session.read(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
+            Ok(state.session().cloned())
+        })
+    }
+
     pub fn mutate_all(
         &self,
         path: PathBuf,
         operations: Vec<MutationOperation>,
-    ) -> RuntimeFuture<()> {
+    ) -> RuntimeFuture<Vec<MutationResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let mut results = Vec::with_capacity(operations.len());
             for operation in operations {
-                session.mutate(path.clone(), operation).await?;
+                results.push(session.mutate(path.clone(), operation).await?);
             }
-            Ok(())
+            Ok(results)
         })
     }
 

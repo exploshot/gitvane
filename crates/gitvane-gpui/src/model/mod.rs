@@ -1,12 +1,15 @@
 mod attention;
 mod composer;
+mod conflicts;
 mod detail;
 mod diff;
 mod footer;
 mod graph;
 mod inspection;
 mod message_rows;
+mod operations;
 mod pull_requests;
+mod rebase;
 mod repository;
 mod repository_commands;
 mod rows;
@@ -25,6 +28,9 @@ use workspace_runtime::dashboard_view::{DashboardSummary, ViewFilter};
 
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
+pub use conflicts::{
+    ConflictFile, ConflictScope, ConflictSide, ConflictsModel, PaneLine, PaneText,
+};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, LineCounts, StatCells,
     Unavailable,
@@ -40,13 +46,21 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
+pub use operations::{
+    IntegrationDialog, IntegrationOption, OperationAction, OperationContext, OperationOutcome,
+    OperationPlan, OperationRefusal, OperationsModel, SessionRow, block_line, classify_results,
+    finish_plan, integration_commits_line, integration_label, integration_slug,
+    session_from_outcome, session_rows, submit_plan,
+};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
+pub use rebase::{RebaseDraft, RebaseRow, StepMove, action_label};
 pub use repository::{
-    LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind,
-    RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+    LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, RepositoryData, WatchStartEffect, mutation_unavailable_reason,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

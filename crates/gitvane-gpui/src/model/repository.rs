@@ -1,4 +1,4 @@
-use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
 
 use crate::copy;
@@ -104,11 +104,21 @@ impl RepositoryData {
         }
     }
 
-    pub fn current_branch(&self) -> Option<&str> {
+    pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {
+        let name = id.strip_prefix(BRANCH_ID_PREFIX)?;
+        self.branches
+            .iter()
+            .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
+    }
+
+    pub fn head_branch(&self) -> Option<&BranchRef> {
         self.branches
             .iter()
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.is_head)
-            .map(|branch| branch.name.as_str())
+    }
+
+    pub fn current_branch(&self) -> Option<&str> {
+        self.head_branch().map(|branch| branch.name.as_str())
     }
 }
 
@@ -235,6 +245,11 @@ fn is_open_remote(section: &RefSection) -> bool {
     matches!(section.kind, RefSectionKind::Remotes) && !section.groups.is_empty()
 }
 
+pub fn mutation_unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
+    unavailable_reason(error)
+        .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
+}
+
 pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> {
     match error {
         Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. } => {
@@ -266,6 +281,51 @@ impl LoadGate {
 
     pub fn admits(&self, generation: u64) -> bool {
         generation == self.latest
+    }
+
+    pub fn watch_unavailable(
+        &self,
+        generation: u64,
+        effect: &WatchStartEffect,
+    ) -> Option<RepositoryUnavailableReason> {
+        effect.unavailable.filter(|_| self.admits(generation))
+    }
+
+    pub fn resolve(&self, generation: u64, outcome: Result<RepositoryData>) -> LoadEffect {
+        if !self.admits(generation) {
+            return LoadEffect::Stale;
+        }
+        match outcome {
+            Ok(data) => LoadEffect::Ready(data),
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) => LoadEffect::Unavailable(reason),
+                None => LoadEffect::Failed(error.to_string()),
+            },
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum LoadEffect {
+    Stale,
+    Ready(RepositoryData),
+    Unavailable(RepositoryUnavailableReason),
+    Failed(String),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct WatchStartEffect {
+    pub unavailable: Option<RepositoryUnavailableReason>,
+    pub toast: Option<String>,
+}
+
+pub fn watch_start_effect(error: &Error) -> WatchStartEffect {
+    let unavailable = unavailable_reason(error);
+    let reported_by_load =
+        !matches!(unavailable, None | Some(RepositoryUnavailableReason::InvalidRepository));
+    WatchStartEffect {
+        unavailable,
+        toast: if reported_by_load { None } else { Some(error.to_string()) },
     }
 }
 

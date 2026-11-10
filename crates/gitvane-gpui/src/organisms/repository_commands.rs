@@ -4,7 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
-use crate::atoms::{action_button, muted_text, text_action};
+use crate::atoms::{action_button, action_click, muted_text, text_action};
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
@@ -16,14 +16,6 @@ use crate::theme;
 
 pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
 
-fn dispatch(
-    handler: &CommandHandler,
-    action: CommandAction,
-) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static {
-    let handler = Rc::clone(handler);
-    move |_, _, cx| handler(action, cx)
-}
-
 pub fn command_toolbar(enabled: bool, on_action: &CommandHandler) -> Div {
     div().flex().items_center().gap_1().children(CommandKind::ALL.map(|kind| {
         div()
@@ -34,7 +26,7 @@ pub fn command_toolbar(enabled: bool, on_action: &CommandHandler) -> Div {
                     command_run_id(kind.slug()),
                     kind.label(),
                     enabled,
-                    dispatch(on_action, CommandAction::Run(kind)),
+                    action_click(on_action, CommandAction::Run(kind)),
                 ),
             ))
             .child(div().debug_selector(|| command_options_id(kind.slug()).to_string()).child(
@@ -42,7 +34,7 @@ pub fn command_toolbar(enabled: bool, on_action: &CommandHandler) -> Div {
                     command_options_id(kind.slug()),
                     copy::COMMAND_OPTIONS_CHEVRON,
                     enabled,
-                    dispatch(on_action, CommandAction::Options(kind)),
+                    action_click(on_action, CommandAction::Options(kind)),
                 ),
             ))
     }))
@@ -68,7 +60,7 @@ pub fn command_options_panel(
             COMMAND_REMOTE_ID,
             name.to_owned(),
             true,
-            dispatch(on_action, CommandAction::CycleRemote),
+            action_click(on_action, CommandAction::CycleRemote),
         )
         .into_any_element(),
         None => muted_text(copy::COMMAND_NO_REMOTE).into_any_element(),
@@ -83,7 +75,7 @@ pub fn command_options_panel(
                     COMMAND_PRUNE_ID,
                     yes_no(draft.fetch_prune),
                     true,
-                    dispatch(on_action, CommandAction::TogglePrune),
+                    action_click(on_action, CommandAction::TogglePrune),
                 )),
             ),
             option_row(
@@ -92,7 +84,7 @@ pub fn command_options_panel(
                     COMMAND_TAGS_ID,
                     yes_no(draft.fetch_tags),
                     true,
-                    dispatch(on_action, CommandAction::ToggleTags),
+                    action_click(on_action, CommandAction::ToggleTags),
                 )),
             ),
         ],
@@ -103,7 +95,7 @@ pub fn command_options_panel(
                     COMMAND_POLICY_ID,
                     policy_label(draft.pull_policy),
                     true,
-                    dispatch(on_action, CommandAction::CyclePolicy),
+                    action_click(on_action, CommandAction::CyclePolicy),
                 )),
             ),
             muted_row(copy::PULL_HINT),
@@ -128,13 +120,13 @@ pub fn command_options_panel(
                     COMMAND_SUBMIT_ID,
                     kind.run_label(),
                     true,
-                    dispatch(on_action, CommandAction::Submit),
+                    action_click(on_action, CommandAction::Submit),
                 ))
                 .child(text_action(
                     COMMAND_CLOSE_ID,
                     copy::COMMAND_CLOSE,
                     true,
-                    dispatch(on_action, CommandAction::Close),
+                    action_click(on_action, CommandAction::Close),
                 )),
         )
 }

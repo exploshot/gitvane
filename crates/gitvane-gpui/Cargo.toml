@@ -104,3 +104,7 @@ workspace-runtime = { workspace = true }
 tokio = { workspace = true, features = ["rt"] }
 gpui = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
+
+[[test]]
+name = "operations"
+path = "tests/operations.rs"

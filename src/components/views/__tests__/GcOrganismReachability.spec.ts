@@ -60,7 +60,7 @@ describe('organism reachability', () => {
   it('does not count an unused organism import as a mount', () => {
     const targets = mountedImports('/src/components/views/GcUnusedView.vue', `
       <script setup lang="ts">
-      import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
+      import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
       </script>
       <template><div /></template>
     `)

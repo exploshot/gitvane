@@ -1,0 +1,261 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{App, Div, SharedString, div, px, rgb};
+
+use crate::atoms::{action_button, action_click, muted_text, section_title, text_action};
+use crate::copy;
+use crate::element_ids::{
+    CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR,
+    CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
+    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CHERRY_PICK_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
+    OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
+    REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
+    conflict_file_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    session_resume_id,
+};
+use crate::model::{
+    ConflictSide, ConflictsModel, IntegrationDialog, OperationAction, RebaseDraft, SessionRow,
+    StepMove, integration_commits_line, integration_label, integration_slug,
+};
+use crate::molecules::{conflict_pane, empty_state, muted_row, panel_header, rebase_step_row};
+use crate::theme;
+
+pub type OperationHandler = Rc<dyn Fn(OperationAction, &mut App)>;
+
+const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
+    (OPERATION_INTEGRATE_SLUG, copy::OPS_INTEGRATE, OperationAction::Integrate),
+    (OPERATION_MERGE_SLUG, copy::OPS_MERGE, OperationAction::Merge),
+    (OPERATION_CHERRY_PICK_SLUG, copy::OPS_CHERRY_PICK, OperationAction::CherryPick),
+    (OPERATION_REBASE_SLUG, copy::OPS_REBASE, OperationAction::Rebase),
+];
+
+const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
+    (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
+    (OPERATION_CONTINUE_SLUG, copy::OPS_CONTINUE, OperationAction::Continue),
+    (OPERATION_SKIP_SLUG, copy::OPS_SKIP, OperationAction::Skip),
+    (OPERATION_ABORT_SLUG, copy::OPS_ABORT, OperationAction::Abort),
+];
+
+fn panel_frame(selector: &'static str) -> Div {
+    div()
+        .debug_selector(|| selector.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(theme::BORDER))
+}
+
+pub fn operations_toolbar(active: bool, enabled: bool, on_action: &OperationHandler) -> Div {
+    let buttons = if active { ACTIVE_BUTTONS } else { IDLE_BUTTONS };
+    div()
+        .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(buttons.map(|(slug, label, action)| {
+            div().debug_selector(|| operation_button_id(slug).to_string()).child(action_button(
+                operation_button_id(slug),
+                label,
+                enabled,
+                action_click(on_action, action),
+            ))
+        }))
+}
+
+pub fn integration_dialog(dialog: &IntegrationDialog, on_action: &OperationHandler) -> Div {
+    let counts = dialog.candidate().map(integration_commits_line);
+    panel_frame(INTEGRATION_DIALOG_SELECTOR)
+        .child(panel_header(copy::INTEGRATION_TITLE))
+        .child(muted_text(SharedString::from(dialog.source_ref().to_owned())))
+        .children(counts.map(|line| muted_text(SharedString::from(line))))
+        .children(dialog.options().into_iter().map(|option| {
+            let slug = integration_slug(option.operation);
+            let chosen = dialog.chosen() == Some(option.operation);
+            let reason = dialog.disabled_reason(option.operation);
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(text_action(
+                    integration_choice_id(slug),
+                    if chosen {
+                        copy::marked(copy::MARK_DONE, integration_label(option.operation))
+                    } else {
+                        integration_label(option.operation).to_owned()
+                    },
+                    option.enabled,
+                    action_click(on_action, OperationAction::ChooseIntegration(option.operation)),
+                ))
+                .children(reason.map(|line| muted_text(SharedString::from(line))))
+        }))
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(action_button(
+                    INTEGRATION_CONFIRM_ID,
+                    copy::OPS_CONFIRM,
+                    dialog.chosen().is_some(),
+                    action_click(on_action, OperationAction::ConfirmIntegration),
+                ))
+                .child(text_action(
+                    INTEGRATION_CANCEL_ID,
+                    copy::OPS_CANCEL,
+                    true,
+                    action_click(on_action, OperationAction::CloseIntegration),
+                )),
+        )
+}
+
+pub fn recovered_sessions(rows: &[SessionRow], on_action: &OperationHandler) -> Div {
+    panel_frame(SESSIONS_PANEL_SELECTOR).child(section_title(copy::SESSIONS_TITLE)).children(
+        rows.iter().map(|row| {
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(muted_text(SharedString::from(row.label.clone())))
+                .child(if row.resumable {
+                    text_action(
+                        session_resume_id(row.index),
+                        copy::SESSION_RESUME,
+                        true,
+                        action_click(on_action, OperationAction::Resume(row.index)),
+                    )
+                    .into_any_element()
+                } else {
+                    muted_text(copy::SESSION_UNAVAILABLE).into_any_element()
+                })
+        }),
+    )
+}
+
+pub fn conflicts_panel(model: &ConflictsModel, on_action: &OperationHandler) -> Div {
+    let header =
+        div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
+            muted_text(SharedString::from(copy::conflict_progress(
+                model.resolved(),
+                model.files().len(),
+            ))),
+        );
+    let footer = div()
+        .flex()
+        .gap_3()
+        .child(action_button(
+            CONFLICTS_SUBMIT_ID,
+            copy::CONFLICT_SUBMIT,
+            !model.files().is_empty(),
+            action_click(on_action, OperationAction::SubmitConflicts),
+        ))
+        .child(text_action(
+            CONFLICTS_CLOSE_ID,
+            copy::OPS_CLOSE,
+            true,
+            action_click(on_action, OperationAction::CloseConflicts),
+        ));
+    let Some(selected) = model.selected() else {
+        return panel_frame(CONFLICTS_PANEL_SELECTOR)
+            .child(header)
+            .child(empty_state(copy::CONFLICTS_EMPTY, None, CONFLICTS_EMPTY_SELECTOR))
+            .child(footer);
+    };
+    let files = div().flex().flex_col().w(px(theme::CONFLICT_FILES_WIDTH_PX)).flex_none().children(
+        model.files().iter().enumerate().map(|(index, file)| {
+            let resolved = if file.choice.is_some() {
+                copy::marked(copy::MARK_DONE, &file.path)
+            } else {
+                file.path.clone()
+            };
+            let label = if index == model.selected_index() {
+                copy::marked(copy::MARK_CURRENT, &resolved)
+            } else {
+                resolved
+            };
+            div().child(text_action(
+                conflict_file_id(index),
+                SharedString::from(label),
+                true,
+                action_click(on_action, OperationAction::SelectConflict(index)),
+            ))
+        }),
+    );
+    let panes = div()
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .gap_2()
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_OURS_SLUG),
+            copy::CONFLICT_OURS,
+            Some(&selected.ours),
+        ))
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_RESULT_SLUG),
+            copy::CONFLICT_RESULT,
+            selected.result(),
+        ))
+        .child(conflict_pane(
+            conflict_pane_id(CONFLICT_PANE_THEIRS_SLUG),
+            copy::CONFLICT_THEIRS,
+            Some(&selected.theirs),
+        ));
+    panel_frame(CONFLICTS_PANEL_SELECTOR)
+        .child(header)
+        .child(div().flex().gap_2().child(files).child(panes))
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(action_button(
+                    CONFLICT_OURS_ID,
+                    copy::CONFLICT_TAKE_OURS,
+                    true,
+                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Ours)),
+                ))
+                .child(action_button(
+                    CONFLICT_THEIRS_ID,
+                    copy::CONFLICT_TAKE_THEIRS,
+                    true,
+                    action_click(on_action, OperationAction::ChooseSide(ConflictSide::Theirs)),
+                )),
+        )
+        .child(footer)
+}
+
+pub fn rebase_panel(draft: &RebaseDraft, on_action: &OperationHandler) -> Div {
+    panel_frame(REBASE_PANEL_SELECTOR)
+        .child(section_title(copy::REBASE_TITLE))
+        .child(muted_row(SharedString::from(draft.summary())))
+        .children(draft.rows().iter().map(|row| {
+            let index = row.index;
+            rebase_step_row(
+                row,
+                Box::new(action_click(on_action, OperationAction::CycleStep(index))),
+                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Up))),
+                Box::new(action_click(on_action, OperationAction::MoveStep(index, StepMove::Down))),
+            )
+        }))
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(action_button(
+                    REBASE_APPLY_ID,
+                    copy::REBASE_APPLY,
+                    true,
+                    action_click(on_action, OperationAction::ExecuteRebase),
+                ))
+                .child(text_action(
+                    REBASE_CANCEL_ID,
+                    copy::OPS_CANCEL,
+                    true,
+                    action_click(on_action, OperationAction::CancelRebase),
+                )),
+        )
+}

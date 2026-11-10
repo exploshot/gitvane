@@ -184,7 +184,7 @@ describe('GcNavigationRail', () => {
     const wrapper = mount(App, {
       global: {
         plugins: [pinia],
-        stubs: { GcRebasePanel: true, GcDiffViewer: true, GcWorktreeManager: true },
+        stubs: { GcDiffViewer: true, GcWorktreeManager: true },
       },
     })
     const views = { repository: GcRepositoryView, pullRequests: GcPullRequestsView, agents: GcAgentsView }
@@ -242,7 +242,7 @@ describe('GcNavigationRail', () => {
     const wrapper = mount(App, {
       global: {
         plugins: [pinia],
-        stubs: { GcRebasePanel: true, GcDiffViewer: true, GcWorktreeManager: true },
+        stubs: { GcDiffViewer: true, GcWorktreeManager: true },
       },
     })
     const buttons = wrapper.getComponent(GcTopBar).findAll('button')

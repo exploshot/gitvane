@@ -15,8 +15,6 @@ type Planned<T> = std::result::Result<T, CommandRefusal>;
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
-const POLICIES: [PullPolicy; 3] =
-    [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {

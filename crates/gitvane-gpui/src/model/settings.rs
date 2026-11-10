@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::copy;
+use crate::model::ManagedPage;
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
@@ -15,6 +16,12 @@ const SEARCH_FIELD_SEPARATOR: &str = "\n";
 pub enum ShellPage {
     Workspace,
     Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsDestination {
+    Category(SettingCategory),
+    Managed(ManagedPage),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

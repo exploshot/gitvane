@@ -13,15 +13,15 @@ use crate::atoms::ActionHandler;
 use crate::copy;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
-use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
+use crate::model::{CommitDrafts, RepositoryTarget, SettingsDestination, ShellPage};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied, SettingsView,
-    StatusFooter,
+    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
+    SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use store::SqlStore;
@@ -107,6 +107,10 @@ impl AppShell {
             this.apply_settings(&applied_store, cx)
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
+            this.select_page(ShellPage::Workspace, cx)
+        })
+        .detach();
         self.settings = Some(settings);
         self
     }
@@ -154,6 +158,14 @@ impl AppShell {
             }
             settings.set_repository(repository, cx)
         });
+    }
+
+    pub fn open_settings(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
+        let Some(settings) = &self.settings else {
+            return;
+        };
+        settings.update(cx, |settings, cx| settings.open_at(destination, cx));
+        self.select_page(ShellPage::Settings, cx);
     }
 
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {

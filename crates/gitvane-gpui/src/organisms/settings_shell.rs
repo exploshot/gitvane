@@ -20,6 +20,7 @@ pub fn settings_page(body: impl IntoElement) -> AnyElement {
 pub fn settings_shell(
     title: &'static str,
     controls: Option<impl IntoIterator<Item = AnyElement>>,
+    close: impl IntoElement,
     tree: impl IntoElement,
     page: impl IntoElement,
 ) -> Div {
@@ -31,7 +32,14 @@ pub fn settings_shell(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .child(heading(title))
-        .children(controls.into_iter().flatten());
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(controls.into_iter().flatten())
+                .child(close),
+        );
     div()
         .flex()
         .flex_col()

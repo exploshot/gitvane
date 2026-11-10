@@ -16,6 +16,14 @@ use store::{
 };
 use tempfile::TempDir;
 
+pub fn put_repository_settings(
+    store: &SqlStore,
+    identity: &str,
+    settings: shared_types::RepositorySettings,
+) -> shared_errors::Result<shared_types::RepositorySettings> {
+    store::update_repository_settings(store, identity, |_| Ok(settings))
+}
+
 pub const REPOSITORY_ID_SEED: &str = "a1";
 pub const WORKTREE_ID_SEED: &str = "b2";
 pub const PROVIDER_ACCOUNT_ID_SEED: &str = "c3";

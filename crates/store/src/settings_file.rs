@@ -1,13 +1,13 @@
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Range;
+use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 
+use rustix::fs::{FlockOperation, OFlags, flock};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use shared_errors::{Error, Result};
-use shared_types::RepositorySettings;
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingKind, SettingScope};
 use toml_edit::{DocumentMut, ImDocument, Item, Table, Value};
 
@@ -17,14 +17,16 @@ use crate::durable_blob::plain_key;
 use crate::engine::{APP_SETTINGS, REPOSITORY_SETTINGS, RecordKey};
 use crate::error::{store_err, store_failure};
 use crate::schema::APP_SETTINGS_CURRENT_KEY;
-use crate::secure_fs::create_private_staging_file;
+use crate::secure_fs::{create_private_directory, create_private_staging_file};
+use crate::sidecar_lock::open_private_file;
 
 pub const SETTINGS_FILE_NAME: &str = "settings.toml";
 const REPOSITORY_SETTINGS_DIRECTORY: &str = "gitvane";
 const SETTINGS_SUBJECT: &str = "settings_file";
 const VERSION_KEY: &str = "version";
 const SETTINGS_FILE_VERSION: i64 = 1;
-const LOCK_POISONED_DETAIL: &str = "settings write lock poisoned";
+const LOCK_OPERATION: &str = "settings_lock";
+const LOCK_SUFFIX: &str = "toml.lock";
 const REPOSITORY_HEAD_FILE: &str = "HEAD";
 const REPOSITORY_OBJECTS_DIRECTORY: &str = "objects";
 const NON_CANONICAL_IDENTITY: &str =
@@ -40,8 +42,6 @@ const UNDECODABLE_KEY_DETAIL: &str = "repository settings record key is not a pa
 const MISSING_VERSION: &str = "missing version key";
 const UNSUPPORTED_VERSION: &str = "unsupported settings file version";
 const VERSION_SPAN_UNKNOWN: &str = "version key position is unknown";
-
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SettingsMigrationFailure {
@@ -242,14 +242,53 @@ fn publish(staging: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
         .map_err(store_err(WRITE_OPERATION, SETTINGS_SUBJECT))
 }
 
+fn lock(path: &Path) -> Result<OwnedFd> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| store_failure(LOCK_OPERATION, SETTINGS_SUBJECT, MISSING_PARENT_DETAIL))?;
+    create_private_directory(parent)?;
+    let guard = open_private_file(
+        &path.with_extension(LOCK_SUFFIX),
+        OFlags::empty(),
+        LOCK_OPERATION,
+        SETTINGS_SUBJECT,
+    )?;
+    flock(&guard, FlockOperation::LockExclusive)
+        .map_err(store_err(LOCK_OPERATION, SETTINGS_SUBJECT))?;
+    Ok(guard)
+}
+
 pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<()> {
+    let _guard = lock(path)?;
+    write_locked(path, value)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedSettings<T> {
+    Present(T),
+    Absent,
+}
+
+pub(crate) fn update<T, F>(path: &Path, scope: SettingScope, change: F) -> Result<T>
+where
+    T: Serialize + DeserializeOwned,
+    F: FnOnce(SavedSettings<T>) -> Result<T>,
+{
+    let _guard = lock(path)?;
+    let saved = match read::<T>(path, scope)? {
+        Some(current) => SavedSettings::Present(current),
+        None => SavedSettings::Absent,
+    };
+    let next = change(saved)?;
+    write_locked(path, &next)?;
+    Ok(next)
+}
+
+fn write_locked<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     let body = toml::to_string(value).map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
     let fresh_text = format!("{VERSION_KEY} = {SETTINGS_FILE_VERSION}\n{body}");
     let fresh: DocumentMut =
         fresh_text.parse().map_err(store_err(SERIALIZE_OPERATION, SETTINGS_SUBJECT))?;
-    let _guard = WRITE_LOCK
-        .lock()
-        .map_err(|_| store_failure(WRITE_OPERATION, SETTINGS_SUBJECT, LOCK_POISONED_DETAIL))?;
     let merged = match read_text(path)? {
         Some(text) => {
             let mut existing: DocumentMut =
@@ -286,22 +325,27 @@ fn settle<T: Serialize + DeserializeOwned>(
     if path.try_exists().map_err(store_err(MIGRATE_OPERATION, SETTINGS_SUBJECT))? {
         read::<T>(path, scope).map(drop)
     } else {
-        write(path, legacy)
+        write_locked(path, legacy)
     }
 }
 
 fn migrate_app(store: &SqlStore, global: &Path) -> Result<bool> {
+    let _guard = lock(global)?;
     let Some(legacy) = legacy_app_settings(store)? else { return Ok(false) };
     settle(global, SettingScope::Global, &legacy)?;
     store.durable().delete_if_present(&APP_SETTINGS, &plain_key(APP_SETTINGS_CURRENT_KEY))
 }
 
-fn migrate_repository(
-    store: &SqlStore,
-    key: &RecordKey,
-    settings: &RepositorySettings,
-    report: &mut SettingsMigrationReport,
-) {
+fn settle_repository(store: &SqlStore, key: &RecordKey, target: &Path) -> Result<bool> {
+    let _guard = lock(target)?;
+    let Some(record) = store.durable().get(&REPOSITORY_SETTINGS, key)? else {
+        return Ok(false);
+    };
+    settle(target, SettingScope::Repository, &record.value)?;
+    store.durable().delete_if_present(&REPOSITORY_SETTINGS, key)
+}
+
+fn migrate_repository(store: &SqlStore, key: &RecordKey, report: &mut SettingsMigrationReport) {
     let Some(identity) = key.single_text() else {
         report.fail(store.database_path().to_path_buf(), UNDECODABLE_KEY_DETAIL.to_owned());
         return;
@@ -314,10 +358,9 @@ fn migrate_repository(
         }
     };
     let target = repository_settings_location(&common);
-    let outcome = settle(&target, SettingScope::Repository, settings)
-        .and_then(|()| store.durable().delete_if_present(&REPOSITORY_SETTINGS, key));
-    match outcome {
-        Ok(_) => report.repositories_migrated += 1,
+    match settle_repository(store, key, &target) {
+        Ok(true) => report.repositories_migrated += 1,
+        Ok(false) => {}
         Err(error) => report.fail(target, error.to_string()),
     }
 }
@@ -337,8 +380,8 @@ pub(crate) fn migrate_records(store: &SqlStore) -> SettingsMigrationReport {
     }
     match store.durable().scan(&REPOSITORY_SETTINGS) {
         Ok(records) => {
-            for (key, record) in records {
-                migrate_repository(store, &key, &record.value, &mut report);
+            for (key, _) in records {
+                migrate_repository(store, &key, &mut report);
             }
         }
         Err(error) => report.fail(store.database_path().to_path_buf(), error.to_string()),

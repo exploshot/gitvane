@@ -5156,10 +5156,10 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
         history_call_names(&runtime_functions.get(name).expect("runtime function").block)
     };
     assert!(runtime_calls("read").contains("get_repository_settings"));
-    assert!(runtime_calls("write").contains("put_repository_settings"));
+    assert!(runtime_calls("update").contains("update_repository_settings"));
     let execute = runtime_calls("execute");
     assert!(execute.contains("read"));
-    assert!(execute.contains("write"));
+    assert!(execute.contains("update"));
 }
 
 #[test]

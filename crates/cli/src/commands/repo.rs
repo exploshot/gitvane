@@ -272,6 +272,42 @@ struct SettingsScopes {
     repository: RepositorySettings,
 }
 
+fn swap_in<T>(
+    settings: &mut SettingsScopes,
+    slot: fn(&mut SettingsScopes) -> &mut T,
+    current: &mut T,
+    key: &SettingsKey,
+    value: &str,
+) -> Result<(), Error> {
+    std::mem::swap(slot(settings), current);
+    let applied = key.apply(settings, value);
+    std::mem::swap(slot(settings), current);
+    applied
+}
+
+fn apply_key(
+    store: &store::SqlStore,
+    common: Option<&std::path::Path>,
+    settings: &mut SettingsScopes,
+    key: &SettingsKey,
+    value: &str,
+) -> Result<(), Error> {
+    match common.filter(|_| key.is_repository()) {
+        Some(common) => {
+            settings.repository =
+                workspace_runtime::repository_settings::update(store, common, |current| {
+                    swap_in(settings, |scopes| &mut scopes.repository, current, key, value)
+                })?;
+        }
+        None => {
+            settings.app = operational_settings::update_app_settings(store, |current| {
+                swap_in(settings, |scopes| &mut scopes.app, current, key, value)
+            })?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 struct RepositorySettingsScope {
     #[serde(serialize_with = "serialize_resolved_repository")]
@@ -353,8 +389,7 @@ pub fn run_app_settings(command: SettingsCommand) -> Result<Output, Failure> {
             if key.signing_config_key().is_some() {
                 key.store_signing_value(&value)?;
             } else {
-                key.apply(&mut settings, &value)?;
-                operational_settings::save_app_settings(&store, &settings.app)?;
+                apply_key(&store, None, &mut settings, &key, &value)?;
             }
             SETTINGS_SET_COMMAND
         }
@@ -1104,13 +1139,14 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                 }
                 SettingsCommand::Set { key, value } => {
                     let key = SettingsKey::parse(&key)?;
-                    key.apply(&mut settings, &value)?;
                     match key {
                         repository if repository.is_repository() => {
-                            settings.repository = workspace_runtime::repository_settings::write(
+                            apply_key(
                                 &store,
-                                metadata.common(),
-                                settings.repository,
+                                Some(metadata.common()),
+                                &mut settings,
+                                &repository,
+                                &value,
                             )?;
                         }
                         signing if signing.signing_config_key().is_some() => {
@@ -1121,7 +1157,9 @@ pub async fn run(command: RepoCommand, target: &Target) -> Result<Output, Failur
                                 })?,
                             ))?;
                         }
-                        _ => operational_settings::save_app_settings(&store, &settings.app)?,
+                        app => {
+                            apply_key(&store, Some(metadata.common()), &mut settings, &app, &value)?
+                        }
                     }
                     SETTINGS_SET_COMMAND
                 }

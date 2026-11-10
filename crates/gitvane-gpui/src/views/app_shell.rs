@@ -158,7 +158,7 @@ impl Render for AppShell {
         if self.focus_settings
             && let Some(settings) = &self.settings
         {
-            settings.read(cx).focus(window, cx);
+            settings.update(cx, |view, cx| view.focus(window, cx));
             self.focus_settings = false;
         }
         let shell = cx.entity();

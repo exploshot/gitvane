@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use gpui::SharedString;
-use shared_errors::Result;
 use shared_types::{
     CommitIdentity, DiffTarget, HunkSelection, RepositoryStatus, RepositoryUnavailableReason,
     WorkingTreeStatus,
@@ -197,8 +196,8 @@ fn row(
 fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
     let mut rows = Vec::new();
     for entry in &status.entries {
-        let conflicted = entry.index_status == WorkingTreeStatus::Conflicted
-            || entry.worktree_status == WorkingTreeStatus::Conflicted;
+        let conflicted = matches!(entry.index_status, WorkingTreeStatus::Conflicted)
+            || matches!(entry.worktree_status, WorkingTreeStatus::Conflicted);
         if conflicted {
             rows.push(row(
                 WorkingGroup::Conflicted,
@@ -242,7 +241,11 @@ impl WorkingTreeModel {
         self.gate.begin()
     }
 
-    pub fn apply(&mut self, generation: u64, outcome: Result<RepositoryStatus>) -> WorkingEffect {
+    pub fn apply(
+        &mut self,
+        generation: u64,
+        outcome: shared_errors::Result<RepositoryStatus>,
+    ) -> WorkingEffect {
         if !self.gate.admits(generation) {
             return WorkingEffect::Stale;
         }

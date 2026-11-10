@@ -1035,9 +1035,9 @@ impl SettingsView {
         if self.model.page().selected != Some(SettingCategory::Agents) {
             return None;
         }
-        self.agent_status
-            .as_ref()
-            .map(|status| Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), cx))
+        self.agent_status.as_ref().map(|status| {
+            Self::managed_list(&agent_status_rows(status), &[], &ModelBusy::default(), cx)
+        })
     }
 
     pub fn live_effect(&self) -> Result<Vec<EffectCard>> {

@@ -1117,10 +1117,6 @@ fn model_snapshot(claude: bool, codex: bool) -> ModelProviderSnapshot {
     }
 }
 
-fn labels(row: &ManagedRow) -> Vec<&str> {
-    row.actions.iter().map(|action| action.label.as_str()).collect()
-}
-
 #[test]
 fn model_rows_show_tiles_capacity_and_account_actions_within_bounds() {
     let rows = model_provider_rows(&model_snapshot(false, true), &[]).expect("rows");

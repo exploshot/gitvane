@@ -93,7 +93,11 @@ pub enum ManagedCommand {
     CopyText(String),
     ActivateLayer(String),
     RemoveLayer(String),
-    BuildLayer { name: String, packages: Vec<String>, flake_ref: Option<String> },
+    BuildLayer {
+        name: String,
+        packages: Vec<String>,
+        flake_ref: Option<String>,
+    },
     RefreshLayers,
     FetchGuestLayer(String),
     RemoveGuestLayer(String),

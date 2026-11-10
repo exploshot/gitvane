@@ -32,7 +32,7 @@ pub const INSPECTION_FAILED: &str = "Could not load the file inspection";
 pub const INSPECTION_NO_HISTORY: &str = "This file has no history";
 pub const INSPECTION_NO_LINES: &str = "This file has no lines";
 pub const INSPECTION_BEFORE: &str = "Before";
-pub const JOB_LOADING_HISTORY: &str = "Loading file history";
+pub const JOB_LOADING_FILE_HISTORY: &str = "Loading file history";
 pub const JOB_LOADING_BLAME: &str = "Loading file blame";
 pub const JOB_LOADING_STATS: &str = "Loading line counts";
 

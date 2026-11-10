@@ -28,7 +28,7 @@ impl InspectionMode {
 
     pub fn job_label(self) -> &'static str {
         match self {
-            Self::History => copy::JOB_LOADING_HISTORY,
+            Self::History => copy::JOB_LOADING_FILE_HISTORY,
             Self::Blame => copy::JOB_LOADING_BLAME,
         }
     }

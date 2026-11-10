@@ -21,11 +21,11 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR,
-    REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -958,6 +958,7 @@ impl RepositoryView {
             let confirm = entity.clone();
             let cancel = entity.clone();
             discard_confirmation(
+                DISCARD_CONFIRMATION,
                 copy::DISCARD_TITLE,
                 &target.subject,
                 copy::DISCARD_WARNING,

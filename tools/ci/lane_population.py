@@ -260,7 +260,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'working_tree', 26),
     ('gitvane-gpui', 'repository_commands', 17),
     ('gitvane-gpui', 'file_inspection', 7),
-    ('gitvane-gpui', 'operations', 38),
+    ('gitvane-gpui', 'operations', 41),
     ('gitvane-gpui', 'management', 10),
     ('gitvane-gpui', 'appearance_palette', 4),
     ('gitvane-gpui', 'settings_numbers', 3),

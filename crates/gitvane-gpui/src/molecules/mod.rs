@@ -41,7 +41,7 @@ pub use image_compare::image_compare;
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use managed_row::managed_row;
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
-pub use option_row::{muted_row, option_row};
+pub use option_row::{muted_row, option_row, recovery_row};
 pub use panel_header::panel_header;
 pub use popover::popover_host;
 pub use profile_writer_badge::profile_writer_badge;

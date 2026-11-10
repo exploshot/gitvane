@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HunkState,
     IntegrationDialog, ManagementModel, ManagementTab, OperationAction, OperationContext,
@@ -897,18 +898,50 @@ fn paused_rebase_recovery_refuses_unavailable_and_disallowed_actions() {
     );
     assert!(recovery_plan(&entries, 0, OperationAction::Abort).is_ok());
 }
-#[test]
-fn applied_integration_offers_an_undo_that_dispatches_the_recorded_oids() {
-    let applied = BranchIntegrationOutcome::Applied {
+fn applied_outcome() -> BranchIntegrationOutcome {
+    BranchIntegrationOutcome::Applied {
         operation: BranchIntegrationOperation::Merge,
         branch_ref: "refs/heads/main".to_owned(),
         previous_oid: HEAD_OID.to_owned(),
         result_oid: FEATURE_OID.to_owned(),
         moved_commits: 2,
-        moved_commit_ids: Vec::new(),
+        moved_commit_ids: vec![HEAD_OID.to_owned(), FEATURE_OID.to_owned()],
         undo_ref: "refs/heads/main@{1}".to_owned(),
+    }
+}
+#[test]
+fn undo_shows_the_moved_commits_and_does_not_dispatch_until_confirmed() {
+    let outcome = applied_outcome();
+    let BranchIntegrationOutcome::Applied { moved_commits, moved_commit_ids, .. } = &outcome else {
+        panic!("applied outcome expected");
     };
-    let plan = undo_offer(&applied).expect("undo offer").plan();
+    assert!(!moved_commit_ids.is_empty());
+    assert_eq!(moved_commit_ids.len(), *moved_commits as usize);
+    let mut offer = undo_offer(&outcome).expect("undo offer");
+    assert!(!offer.confirming());
+    assert!(offer.confirm().is_none());
+    offer.request_confirmation();
+    assert!(offer.confirming());
+    let summary = offer.summary();
+    for id in moved_commit_ids {
+        assert!(summary.contains(&id[..7]), "{summary}");
+    }
+    assert!(summary.contains("refs/heads/main@{1}"), "{summary}");
+    assert!(summary.contains("2 commits"), "{summary}");
+}
+#[test]
+fn cancelling_the_undo_preview_dispatches_nothing() {
+    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    offer.request_confirmation();
+    offer.cancel();
+    assert!(!offer.confirming());
+    assert!(offer.confirm().is_none());
+}
+#[test]
+fn confirming_the_undo_dispatches_the_recorded_oids_once() {
+    let mut offer = undo_offer(&applied_outcome()).expect("undo offer");
+    offer.request_confirmation();
+    let plan = offer.confirm().expect("confirmed plan");
     assert_eq!(plan.operations.len(), 1);
     assert!(matches!(
         &plan.operations[0],
@@ -918,6 +951,7 @@ fn applied_integration_offers_an_undo_that_dispatches_the_recorded_oids() {
                 && previous_oid == HEAD_OID
     ));
     assert_eq!(plan.job, copy::JOB_UNDOING_INTEGRATION);
+    assert!(offer.confirm().is_none());
 }
 #[test]
 fn only_an_applied_integration_offers_an_undo_and_an_undone_one_completes() {
@@ -955,4 +989,11 @@ fn a_conflicted_cherry_pick_classifies_as_conflicted() {
     for (conflict, expected) in cases {
         assert_eq!(classify_results(&[pick_result(conflict)], None), expected);
     }
+}
+#[test]
+fn the_undo_confirmation_ids_differ_from_the_discard_ids() {
+    assert_ne!(UNDO_CONFIRMATION.confirm_id, DISCARD_CONFIRMATION.confirm_id);
+    assert_ne!(UNDO_CONFIRMATION.cancel_id, DISCARD_CONFIRMATION.cancel_id);
+    assert_ne!(UNDO_CONFIRMATION.selector, DISCARD_CONFIRMATION.selector);
+    assert_ne!(UNDO_CONFIRMATION.confirm_id, UNDO_CONFIRMATION.cancel_id);
 }

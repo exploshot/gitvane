@@ -3,10 +3,11 @@ use gpui::{Div, SharedString, div, rgb};
 
 use crate::atoms::{ClickHandler, action_button, muted_text, section_title};
 use crate::copy;
-use crate::element_ids::{DISCARD_CANCEL_ID, DISCARD_CONFIRM_ID, DISCARD_CONFIRM_SELECTOR};
+use crate::element_ids::ConfirmationIds;
 use crate::theme;
 
 pub fn discard_confirmation(
+    ids: ConfirmationIds,
     title: &'static str,
     subject: &str,
     warning: &'static str,
@@ -15,7 +16,7 @@ pub fn discard_confirmation(
     on_cancel: ClickHandler,
 ) -> Div {
     div()
-        .debug_selector(|| DISCARD_CONFIRM_SELECTOR.to_owned())
+        .debug_selector(|| ids.selector.to_owned())
         .flex()
         .flex_col()
         .gap_2()
@@ -32,13 +33,13 @@ pub fn discard_confirmation(
                 .flex()
                 .gap_2()
                 .child(action_button(
-                    DISCARD_CONFIRM_ID,
+                    ids.confirm_id,
                     confirm_label,
                     true,
                     move |event, window, cx| on_confirm(event, window, cx),
                 ))
                 .child(action_button(
-                    DISCARD_CANCEL_ID,
+                    ids.cancel_id,
                     copy::ACTION_CANCEL,
                     true,
                     move |event, window, cx| on_cancel(event, window, cx),

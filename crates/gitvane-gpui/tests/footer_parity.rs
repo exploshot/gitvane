@@ -276,7 +276,7 @@ fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_
 fn dismissing_covered_entries_shrinks_then_removes_the_coalesced_toast() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, runtime(&tokio));
     for _ in 0..REPEATED_PUSHES {
         mounted
             .messages

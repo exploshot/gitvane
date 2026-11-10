@@ -24,4 +24,14 @@ pub enum SettingsEditRejection {
     ChordConflict,
     #[error("the rule is not a relation kind, a source glob and a derived glob")]
     DerivationNotParsable,
+    #[error("the value is not a whole number of the unit of the setting")]
+    NumberNotWhole,
+    #[error("the value is given in a unit this setting cannot take")]
+    NumberUnitMismatch,
+    #[error("no shortcut is identified by this id")]
+    UnknownShortcut,
+    #[error("the chord is not a valid key combination")]
+    ChordInvalid,
+    #[error("the chord is reserved by the operating system")]
+    ChordReserved,
 }

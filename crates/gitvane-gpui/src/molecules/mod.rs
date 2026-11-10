@@ -52,6 +52,6 @@ pub use row_columns::{column_labels, fixed_column, main_columns, name_column, ro
 pub use setting_row::{
     BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, setting_row,
 };
-pub use shortcut_editor::{ShortcutAction, ShortcutHandler};
+pub use shortcut_editor::ShortcutHandler;
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;

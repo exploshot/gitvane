@@ -1,3 +1,4 @@
+use shared_errors::SettingsEditRejection;
 use shared_types::settings_schema::{
     DurationUnit, NumberUnit, SETTING_DESCRIPTORS, SettingKind, group_digits,
 };
@@ -53,13 +54,9 @@ fn every_numeric_bound_round_trips_through_its_formatted_text() {
     let descriptors = numeric();
     assert!(!descriptors.is_empty());
     for number in descriptors {
-        for value in [number.min, number.max] {
-            assert_eq!(
-                number.unit.parse(&number.unit.format(value)),
-                Some(value),
-                "{}",
-                number.key
-            );
+        let sampled = [number.min, number.min + number.step, number.max - number.step, number.max];
+        for value in sampled {
+            assert_eq!(number.unit.parse(&number.unit.format(value)), Ok(value), "{}", number.key);
         }
     }
 }
@@ -90,25 +87,38 @@ fn durations_use_the_largest_exact_unit() {
 fn duration_text_converts_to_the_native_unit_or_is_rejected() {
     let refresh = numeric().into_iter().find(|number| number.key == REFRESH_KEY);
     let unit = refresh.expect("refresh descriptor").unit;
-    assert_eq!(unit.parse("15 s"), Some(15 * MILLISECONDS_PER_SECOND));
-    assert_eq!(unit.parse("2min"), Some(120 * MILLISECONDS_PER_SECOND));
-    assert_eq!(unit.parse("15000"), Some(15_000));
-    assert_eq!(unit.parse("15000 ms"), Some(15_000));
+    assert_eq!(unit.parse("15 s"), Ok(15 * MILLISECONDS_PER_SECOND));
+    assert_eq!(unit.parse("2min"), Ok(120 * MILLISECONDS_PER_SECOND));
+    assert_eq!(unit.parse("15000"), Ok(15_000));
+    assert_eq!(unit.parse("15000 ms"), Ok(15_000));
+    assert_eq!(unit.parse("1,500 ms"), Ok(1_500));
     let seconds = NumberUnit::Duration(DurationUnit::Seconds);
-    assert_eq!(seconds.parse("1500 ms"), None);
-    assert_eq!(seconds.parse("2 fortnights"), None);
-    assert_eq!(unit.parse(""), None);
-    assert_eq!(unit.parse("s"), None);
-    assert_eq!(unit.parse("-5 s"), None);
+    assert_eq!(seconds.parse("1500 ms"), Err(SettingsEditRejection::NumberNotWhole));
+    assert_eq!(seconds.parse("2000 ms"), Ok(2));
+    assert_eq!(seconds.parse("2 fortnights"), Err(SettingsEditRejection::NumberUnitMismatch));
+    assert_eq!(unit.parse(""), Err(SettingsEditRejection::NumberNotParsable));
+    assert_eq!(unit.parse("s"), Err(SettingsEditRejection::NumberNotParsable));
+    assert_eq!(unit.parse("-5 s"), Err(SettingsEditRejection::NumberNotParsable));
 }
 
 #[test]
 fn count_text_accepts_grouping_and_its_own_label_only() {
     let unit = NumberUnit::Count("commits");
-    assert_eq!(unit.parse("50,000"), Some(50_000));
-    assert_eq!(unit.parse("50000 commits"), Some(50_000));
-    assert_eq!(unit.parse("50000 COMMITS"), Some(50_000));
-    assert_eq!(unit.parse("50000 bytes"), None);
-    assert_eq!(unit.parse("fifty"), None);
-    assert_eq!(unit.parse("18446744073709551616"), None);
+    assert_eq!(unit.parse("50,000"), Ok(50_000));
+    assert_eq!(unit.parse("50000 commits"), Ok(50_000));
+    assert_eq!(unit.parse("50000 COMMITS"), Ok(50_000));
+    assert_eq!(unit.parse("50000 bytes"), Err(SettingsEditRejection::NumberUnitMismatch));
+    assert_eq!(unit.parse("fifty"), Err(SettingsEditRejection::NumberNotParsable));
+    assert_eq!(unit.parse("18446744073709551616"), Err(SettingsEditRejection::NumberOutOfRange));
+}
+
+#[test]
+fn only_canonical_digit_grouping_is_parsed() {
+    let unit = NumberUnit::Count("commits");
+    for text in ["1,,0", ",5", "1,00", "1,", "1,0000", "1234,567", "1,000,00", ", 5"] {
+        assert_eq!(unit.parse(text), Err(SettingsEditRejection::NumberNotParsable), "{text}");
+    }
+    for (text, value) in [("1,000", 1_000), ("12,345,678", 12_345_678), ("12345678", 12_345_678)] {
+        assert_eq!(unit.parse(text), Ok(value), "{text}");
+    }
 }

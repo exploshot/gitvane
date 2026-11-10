@@ -5,6 +5,7 @@ use crate::dependency_insights::{
 use crate::durable::*;
 use SettingCategory::*;
 use SettingKind::{Bindings, Ecosystems, ReviewOrder, Text, Toggle};
+use shared_errors::SettingsEditRejection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingScope {
@@ -75,7 +76,7 @@ pub fn group_digits(value: u64) -> String {
     let digits = value.to_string();
     let mut grouped = String::with_capacity(digits.len() + digits.len() / GROUP_SIZE);
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % GROUP_SIZE == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(GROUP_SIZE) {
             grouped.push(GROUP_SEPARATOR);
         }
         grouped.push(digit);
@@ -97,18 +98,18 @@ impl NumberUnit {
         }
     }
 
-    pub fn parse(self, text: &str) -> Option<u64> {
+    pub fn parse(self, text: &str) -> Result<u64, SettingsEditRejection> {
         let text = text.trim();
         let suffix = text.trim_start_matches(is_number_character);
-        let digits: String = text[..text.len() - suffix.len()]
-            .chars()
-            .filter(|character| *character != GROUP_SEPARATOR)
-            .collect();
-        let number = digits.parse::<u64>().ok()?;
+        let number = canonical_number(&text[..text.len() - suffix.len()])?;
         let suffix = suffix.trim();
         match self {
             Self::Count(label) => {
-                (suffix.is_empty() || suffix.eq_ignore_ascii_case(label)).then_some(number)
+                if suffix.is_empty() || suffix.eq_ignore_ascii_case(label) {
+                    Ok(number)
+                } else {
+                    Err(SettingsEditRejection::NumberUnitMismatch)
+                }
             }
             Self::Duration(unit) => {
                 let size = if suffix.is_empty() {
@@ -117,14 +118,41 @@ impl NumberUnit {
                     DURATION_SUFFIXES
                         .iter()
                         .chain([&MILLISECOND_SUFFIX])
-                        .find(|(label, _)| label.eq_ignore_ascii_case(suffix))?
+                        .find(|(label, _)| label.eq_ignore_ascii_case(suffix))
+                        .ok_or(SettingsEditRejection::NumberUnitMismatch)?
                         .1
                 };
-                let millis = number.checked_mul(size)?;
-                (millis % unit.millis() == 0).then_some(millis / unit.millis())
+                let millis =
+                    number.checked_mul(size).ok_or(SettingsEditRejection::NumberOutOfRange)?;
+                if millis.is_multiple_of(unit.millis()) {
+                    Ok(millis / unit.millis())
+                } else {
+                    Err(SettingsEditRejection::NumberNotWhole)
+                }
             }
         }
     }
+}
+
+fn canonical_number(text: &str) -> Result<u64, SettingsEditRejection> {
+    let (first, rest) = match text.split_once(GROUP_SEPARATOR) {
+        Some((first, rest)) => (first, Some(rest)),
+        None => (text, None),
+    };
+    let digits = |group: &str| !group.is_empty() && group.bytes().all(|byte| byte.is_ascii_digit());
+    let canonical = digits(first)
+        && rest.is_none_or(|rest| {
+            first.len() <= GROUP_SIZE
+                && rest
+                    .split(GROUP_SEPARATOR)
+                    .all(|group| group.len() == GROUP_SIZE && digits(group))
+        });
+    if !canonical {
+        return Err(SettingsEditRejection::NumberNotParsable);
+    }
+    text.replace(GROUP_SEPARATOR, "")
+        .parse::<u64>()
+        .map_err(|_| SettingsEditRejection::NumberOutOfRange)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

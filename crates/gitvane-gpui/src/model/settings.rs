@@ -1,10 +1,13 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::copy;
+use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
-use workspace_runtime::settings_document::{SettingRow, SettingsDocument};
+use workspace_runtime::settings_document::{SettingDisplay, SettingRow, SettingsDocument};
 
 const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
@@ -146,6 +149,25 @@ impl SettingsModel {
                 document.rows(self.scope).find(|row| row.descriptor.key == key)
             }
             SettingsState::Unavailable => None,
+        }
+    }
+
+    pub fn bindings(&self) -> Result<(&'static str, BTreeMap<String, String>)> {
+        let missing = Error::SettingsEdit {
+            key: copy::SETTINGS_BINDINGS_SUBJECT,
+            reason: SettingsEditRejection::StoredValueMissing,
+        };
+        match &self.state {
+            SettingsState::Loaded(document) => document
+                .rows(SettingScope::Global)
+                .find_map(|row| match &row.display {
+                    SettingDisplay::Bindings(bindings) => {
+                        Some((row.descriptor.key, bindings.clone()))
+                    }
+                    _ => None,
+                })
+                .ok_or(missing),
+            SettingsState::Unavailable => Err(missing),
         }
     }
 

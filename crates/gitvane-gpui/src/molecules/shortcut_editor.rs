@@ -6,26 +6,21 @@ use gpui::{App, Div, div};
 use crate::atoms::{muted_text, section_title, text_action};
 use crate::copy;
 use crate::element_ids::setting_control_id;
-use crate::shortcuts::{Platform, ShortcutEntry, ShortcutRegistry};
+use crate::shortcuts::{Platform, Rebinding, ShortcutEntry, ShortcutRegistry};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShortcutAction {
-    Record(&'static str),
-    Reset(&'static str),
-    Clear(&'static str),
-}
-
-pub type ShortcutHandler = Rc<dyn Fn(ShortcutAction, &mut App)>;
+pub type ShortcutHandler = Rc<dyn Fn(&'static str, Option<Rebinding>, &mut App)>;
 
 fn action(
     entry: &ShortcutEntry,
     label: &'static str,
-    make: fn(&'static str) -> ShortcutAction,
+    rebinding: Option<Rebinding>,
     handler: &ShortcutHandler,
 ) -> impl IntoElement {
     let handler = Rc::clone(handler);
     let id = entry.id;
-    text_action(setting_control_id(id, label), label, true, move |_, _, cx| handler(make(id), cx))
+    text_action(setting_control_id(id, label), label, true, move |_, _, cx| {
+        handler(id, rebinding.clone(), cx)
+    })
 }
 
 fn chord_label(entry: &ShortcutEntry, recording: bool, platform: Platform) -> String {
@@ -48,9 +43,9 @@ fn shortcut_row(
             .items_center()
             .gap_3()
             .child(muted_text(chord_label(entry, recording == Some(entry.id), platform)))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_RECORD, ShortcutAction::Record, handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_DEFAULT, ShortcutAction::Reset, handler))
-            .child(action(entry, copy::SETTINGS_SHORTCUT_CLEAR, ShortcutAction::Clear, handler)),
+            .child(action(entry, copy::SETTINGS_SHORTCUT_RECORD, None, handler))
+            .child(action(entry, copy::SETTINGS_SHORTCUT_DEFAULT, Some(Rebinding::Reset), handler))
+            .child(action(entry, copy::SETTINGS_SHORTCUT_CLEAR, Some(Rebinding::Clear), handler)),
     )
 }
 

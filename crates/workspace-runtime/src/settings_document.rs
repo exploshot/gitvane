@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::Value;
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::durable::KEYBOARD_UNBOUND;
+use shared_types::durable::check_keyboard_bindings;
 use shared_types::settings_schema::{
     NumberUnit, SETTING_DESCRIPTORS, SettingDescriptor, SettingKind, SettingScope,
 };
@@ -38,7 +38,38 @@ pub enum SettingValue {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SettingChange {
     Set(SettingValue),
+    Ecosystems(ListEdit<Ecosystem>),
+    Derivations(ListEdit<ReviewDerivationRule>),
     Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ListEdit<T> {
+    Toggle(T),
+    Append(T),
+    Remove(usize),
+    Swap(usize, usize),
+}
+
+impl<T: Clone + PartialEq> ListEdit<T> {
+    fn apply(&self, key: &'static str, items: Vec<T>) -> Result<Vec<T>> {
+        let mut next = items;
+        match self {
+            Self::Toggle(item) => match next.iter().position(|other| other == item) {
+                Some(index) => drop(next.remove(index)),
+                None => next.push(item.clone()),
+            },
+            Self::Append(item) => next.push(item.clone()),
+            Self::Remove(index) if *index < next.len() => drop(next.remove(*index)),
+            Self::Swap(first, second) if *first < next.len() && *second < next.len() => {
+                next.swap(*first, *second)
+            }
+            Self::Remove(_) | Self::Swap(..) => {
+                return Err(refusal(key, SettingsEditRejection::MissingSlot));
+            }
+        }
+        Ok(next)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +96,7 @@ impl NumberBounds {
     }
 
     pub fn parse(&self, text: &str) -> std::result::Result<u64, SettingsEditRejection> {
-        let value = self.unit.parse(text).ok_or(SettingsEditRejection::NumberNotParsable)?;
+        let value = self.unit.parse(text)?;
         (self.min..=self.max)
             .contains(&value)
             .then_some(value)
@@ -150,14 +181,18 @@ pub fn parse_derivation(
     let rejected = SettingsEditRejection::DerivationNotParsable;
     let (head, derived) = text.split_once(DERIVATION_ARROW).ok_or(rejected)?;
     let (kind, source) = head.trim().split_once(char::is_whitespace).ok_or(rejected)?;
+    let (source, derived) = (source.trim(), derived.trim());
+    if derived.is_empty() || derived.contains(DERIVATION_ARROW) {
+        return Err(rejected);
+    }
     let kind = REVIEW_RELATION_KINDS
         .into_iter()
         .find(|candidate| candidate.name() == kind)
         .ok_or(rejected)?;
     Ok(ReviewDerivationRule {
         kind,
-        source_glob: source.trim().to_owned(),
-        derived_glob: derived.trim().to_owned(),
+        source_glob: source.to_owned(),
+        derived_glob: derived.to_owned(),
     })
 }
 
@@ -214,11 +249,7 @@ fn written_value(
     let key = descriptor.key;
     match (descriptor.kind, value) {
         (SettingKind::Bindings, SettingValue::Bindings(bindings)) => {
-            let mut bound = bindings.values().filter(|chord| *chord != KEYBOARD_UNBOUND);
-            let mut seen = BTreeSet::new();
-            if !bound.all(|chord| seen.insert(chord)) {
-                return Err(refusal(key, SettingsEditRejection::ChordConflict));
-            }
+            check_keyboard_bindings(&bindings).map_err(|reason| refusal(key, reason))?;
             json(&bindings)
         }
         (SettingKind::Ecosystems, SettingValue::Ecosystems(ecosystems)) => {
@@ -334,6 +365,15 @@ impl SettingsDocument {
             .ok_or_else(|| refusal(key, SettingsEditRejection::MissingSlot))?;
         *slot = match (edit.change, scope) {
             (SettingChange::Set(value), _) => written_value(descriptor, slot, value)?,
+            (SettingChange::Ecosystems(list), _) => {
+                let current = list.apply(key, stored(key, slot)?)?;
+                written_value(descriptor, slot, SettingValue::Ecosystems(current))?
+            }
+            (SettingChange::Derivations(list), _) => {
+                let current =
+                    list.apply(key, stored::<ReviewOrderRules>(key, slot)?.global.derivations)?;
+                written_value(descriptor, slot, SettingValue::Derivations(current))?
+            }
             (SettingChange::Reset, SettingScope::Repository) => Value::Null,
             (SettingChange::Reset, SettingScope::Global) => {
                 return Err(refusal(key, SettingsEditRejection::WrongScope));

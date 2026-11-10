@@ -1,24 +1,17 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{ClickEvent, Div, Window, div};
 use shared_types::{DEPENDENCY_ECOSYSTEMS, Ecosystem};
+use workspace_runtime::settings_document::{ListEdit, SettingChange, SettingEdit};
 
 use crate::atoms::{section_title, toggle};
 use crate::element_ids::setting_control_id;
 use crate::molecules::EditHandler;
-use workspace_runtime::settings_document::{SettingChange, SettingEdit, SettingValue};
-
-fn toggled(enabled: &[Ecosystem], ecosystem: Ecosystem) -> Vec<Ecosystem> {
-    if enabled.contains(&ecosystem) {
-        enabled.iter().copied().filter(|other| *other != ecosystem).collect()
-    } else {
-        enabled.iter().copied().chain([ecosystem]).collect()
-    }
-}
 
 pub fn ecosystem_editor(key: &'static str, enabled: &[Ecosystem], edit: &EditHandler) -> Div {
     div().flex().flex_col().gap_2().children(DEPENDENCY_ECOSYSTEMS.map(|ecosystem| {
-        let edit = std::rc::Rc::clone(edit);
-        let next = toggled(enabled, ecosystem);
+        let edit = Rc::clone(edit);
         div()
             .flex()
             .items_center()
@@ -32,7 +25,7 @@ pub fn ecosystem_editor(key: &'static str, enabled: &[Ecosystem], edit: &EditHan
                     edit(
                         SettingEdit {
                             key,
-                            change: SettingChange::Set(SettingValue::Ecosystems(next.clone())),
+                            change: SettingChange::Ecosystems(ListEdit::Toggle(ecosystem)),
                         },
                         cx,
                     )

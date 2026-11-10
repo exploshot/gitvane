@@ -39,6 +39,7 @@ pub const STEPPER_DECREASE: &str = "-";
 pub const STEPPER_INCREASE: &str = "+";
 pub const SETTINGS_FILE_MISSING: &str = "The settings file does not exist yet";
 pub const SETTINGS_FILE_SUBJECT: &str = "settings file";
+pub const SETTINGS_BINDINGS_SUBJECT: &str = "keyboard bindings";
 pub const SETTINGS_LOAD_GROUP: &str = "settings-load";
 pub const SETTINGS_TARGET_GROUP: &str = "settings-target";
 pub const SETTINGS_GROUP: &str = "settings";

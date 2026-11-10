@@ -2,11 +2,7 @@ use std::collections::BTreeMap;
 
 use gpui::{Action, App, KeyBinding, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
-use shared_types::durable::{
-    KEYBOARD_CHORD_SEPARATOR, KEYBOARD_MODIFIER_ALT, KEYBOARD_MODIFIER_PRIMARY,
-    KEYBOARD_MODIFIER_SHIFT, KEYBOARD_UNBOUND, KeyboardSettings, keyboard_key_code,
-    keyboard_key_name, valid_keyboard_chord,
-};
+use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
 
 use crate::copy;
 
@@ -70,17 +66,12 @@ impl Chord {
     }
 
     pub fn parse(text: &str) -> Result<Self> {
-        if !valid_keyboard_chord(text) {
-            return Err(invalid_chord());
-        }
-        let mut parts = text.split(KEYBOARD_CHORD_SEPARATOR).collect::<Vec<_>>();
-        let code = parts.pop().ok_or_else(invalid_chord)?;
-        let key = keyboard_key_name(code).ok_or_else(invalid_chord)?;
+        let parsed = KeyboardChord::parse(text).ok_or_else(invalid_chord)?;
         Ok(Self {
-            primary: parts.contains(&KEYBOARD_MODIFIER_PRIMARY),
-            alt: parts.contains(&KEYBOARD_MODIFIER_ALT),
-            shift: parts.contains(&KEYBOARD_MODIFIER_SHIFT),
-            key: key.into(),
+            primary: parsed.primary,
+            alt: parsed.alt,
+            shift: parsed.shift,
+            key: parsed.key.into(),
         })
     }
 
@@ -100,17 +91,14 @@ impl Chord {
     }
 
     pub fn setting_text(&self) -> Result<String> {
-        let code = keyboard_key_code(&self.key).ok_or_else(invalid_chord)?;
-        Ok([
-            self.primary.then_some(KEYBOARD_MODIFIER_PRIMARY),
-            self.alt.then_some(KEYBOARD_MODIFIER_ALT),
-            self.shift.then_some(KEYBOARD_MODIFIER_SHIFT),
-            Some(code.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(&KEYBOARD_CHORD_SEPARATOR.to_string()))
+        KeyboardChord {
+            primary: self.primary,
+            alt: self.alt,
+            shift: self.shift,
+            key: self.key.to_string(),
+        }
+        .text()
+        .ok_or_else(invalid_chord)
     }
 
     pub fn keystroke(&self, platform: Platform) -> String {

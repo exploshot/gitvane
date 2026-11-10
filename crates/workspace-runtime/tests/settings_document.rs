@@ -18,6 +18,9 @@ const BINDINGS_KEY: &str = "keyboard.bindings";
 const ECOSYSTEMS_KEY: &str = "dependencyInsights.enabledEcosystems";
 const REVIEW_ORDER_KEY: &str = "reviewOrder";
 const FETCH_CHORD: &str = "Mod+KeyF";
+const RESERVED_CHORD: &str = if cfg!(target_os = "macos") { "Mod+KeyQ" } else { "Alt+F4" };
+const INVALID_CHORD: &str = "Shift+Mod+KeyF";
+const UNKNOWN_SHORTCUT: &str = "no-such-shortcut";
 const COMPACT: &str = "compact";
 const UNKNOWN_KEY: &str = "no.such.setting";
 
@@ -235,4 +238,29 @@ fn repository_reset_clears_the_override_in_the_store() {
         ..RepositorySettings::default()
     };
     assert_eq!(repository_settings::read(&store, &common).expect("read"), expected);
+}
+
+#[test]
+fn an_invalid_binding_is_refused_and_nothing_is_written() {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = store::open_app_sql_store(&directory.path().join("state")).expect("store");
+    let before = store::get_app_settings(&store).expect("read");
+    let cases = [
+        ("repo-fetch", RESERVED_CHORD, SettingsEditRejection::ChordReserved),
+        ("repo-fetch", INVALID_CHORD, SettingsEditRejection::ChordInvalid),
+        (UNKNOWN_SHORTCUT, FETCH_CHORD, SettingsEditRejection::UnknownShortcut),
+    ];
+    assert!(!cases.is_empty());
+    for (id, chord, expected) in cases {
+        let edit = SettingEdit {
+            key: BINDINGS_KEY,
+            change: SettingChange::Set(SettingValue::Bindings(
+                [(id.to_owned(), chord.to_owned())].into(),
+            )),
+        };
+        let error =
+            save_edit(&store, None, SettingScope::Global, edit).expect_err("refused binding");
+        assert_eq!(rejection(error), expected, "{id} {chord}");
+        assert_eq!(store::get_app_settings(&store).expect("reread"), before);
+    }
 }

@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -7,15 +6,15 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div, rgb,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div, rgb,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
-    SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue, SettingsDocument,
-    parse_derivation, save_edit,
+    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
+    SettingsDocument, parse_derivation, save_edit,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
@@ -25,7 +24,7 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    KEY_ENTER, KEY_ESCAPE, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
+    KEY_ENTER, KEY_ESCAPE, KEY_TAB, MANAGED_PAGE_SELECTOR, SETTINGS_OPEN_FILE_ID, SETTINGS_PAGE_ID,
     SETTINGS_PAGE_SELECTOR, SETTINGS_SEARCH_ID, SETTINGS_UNAVAILABLE_SELECTOR,
     SETTINGS_VIEW_SELECTOR, settings_scope_id,
 };
@@ -36,16 +35,13 @@ use crate::model::{
     ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
 use crate::molecules::{
-    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, ShortcutAction,
-    ShortcutHandler, managed_row, muted_row, setting_row,
+    BeginEditHandler, EditHandler, SettingRowHandlers, SettingRowState, ShortcutHandler,
+    managed_row, muted_row, setting_row,
 };
-use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
-use shared_types::durable::KeyboardSettings;
-
-const KEYBOARD_BINDINGS_KEY: &str = "keyboard.bindings";
-const REVIEW_ORDER_KEY: &str = "reviewOrder";
 use crate::organisms::settings_tree;
+use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
+use shared_types::durable::KeyboardSettings;
 
 fn report_to(
     messages: &Entity<MessageCentre>,
@@ -99,6 +95,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     editing: Option<(&'static str, String)>,
     recording: Option<&'static str>,
+    focus_out: Option<Subscription>,
     shortcuts: ShortcutRegistry,
     watch: Option<SettingsWatch>,
     backend: Option<ManagedBackend>,
@@ -122,6 +119,7 @@ impl SettingsView {
             focus: cx.focus_handle(),
             editing: None,
             recording: None,
+            focus_out: None,
             shortcuts: ShortcutRegistry::defaults(Platform::current()),
             watch: None,
             backend: None,
@@ -420,23 +418,28 @@ impl SettingsView {
         .detach();
     }
 
-    fn saved_bindings(&self) -> Option<BTreeMap<String, String>> {
-        self.model.row(KEYBOARD_BINDINGS_KEY).and_then(|row| match &row.display {
-            SettingDisplay::Bindings(bindings) => Some(bindings.clone()),
-            _ => None,
-        })
+    fn reject(&self, key: &'static str, reason: SettingsEditRejection, cx: &mut Context<Self>) {
+        self.report(
+            MessageKind::SettingsFailed,
+            Some(key.to_owned()),
+            copy::SETTINGS_WRITE_FAILED,
+            Error::SettingsEdit { key, reason }.to_string(),
+            cx,
+        );
     }
 
     fn refresh_shortcuts(&mut self, cx: &mut Context<Self>) {
-        let Some(bindings) = self.saved_bindings() else {
+        if matches!(self.model.state(), SettingsState::Unavailable) {
             return;
-        };
-        match ShortcutRegistry::with_overrides(Platform::current(), &KeyboardSettings { bindings })
-        {
+        }
+        let outcome = self.model.bindings().and_then(|(_, bindings)| {
+            ShortcutRegistry::with_overrides(Platform::current(), &KeyboardSettings { bindings })
+        });
+        match outcome {
             Ok(registry) => self.shortcuts = registry,
             Err(error) => self.report(
                 MessageKind::SettingsFailed,
-                Some(KEYBOARD_BINDINGS_KEY.to_owned()),
+                None,
                 copy::SETTINGS_SHORTCUT_REJECTED,
                 error.to_string(),
                 cx,
@@ -445,15 +448,12 @@ impl SettingsView {
     }
 
     fn rebind(&mut self, id: &'static str, rebinding: Rebinding, cx: &mut Context<Self>) {
-        let Some(saved) = self.saved_bindings() else {
-            return;
-        };
-        match self.shortcuts.rebind(&saved, id, rebinding) {
-            Ok(bindings) => self.apply_edit(
-                SettingEdit {
-                    key: KEYBOARD_BINDINGS_KEY,
-                    change: SettingChange::Set(SettingValue::Bindings(bindings)),
-                },
+        let outcome = self.model.bindings().and_then(|(key, saved)| {
+            self.shortcuts.rebind(&saved, id, rebinding).map(|bindings| (key, bindings))
+        });
+        match outcome {
+            Ok((key, bindings)) => self.apply_edit(
+                SettingEdit { key, change: SettingChange::Set(SettingValue::Bindings(bindings)) },
                 cx,
             ),
             Err(error) => self.report(
@@ -466,11 +466,15 @@ impl SettingsView {
         }
     }
 
-    fn shortcut_action(&mut self, action: ShortcutAction, cx: &mut Context<Self>) {
-        match action {
-            ShortcutAction::Record(id) => self.recording = Some(id),
-            ShortcutAction::Reset(id) => self.rebind(id, Rebinding::Reset, cx),
-            ShortcutAction::Clear(id) => self.rebind(id, Rebinding::Clear, cx),
+    fn shortcut_action(
+        &mut self,
+        id: &'static str,
+        rebinding: Option<Rebinding>,
+        cx: &mut Context<Self>,
+    ) {
+        match rebinding {
+            None => self.recording = Some(id),
+            Some(rebinding) => self.rebind(id, rebinding, cx),
         }
         cx.notify();
     }
@@ -495,15 +499,19 @@ impl SettingsView {
     }
 
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let current = self.model.row(key).and_then(|row| match &row.display {
-            SettingDisplay::Text(text) => Some(text.clone()),
-            SettingDisplay::Number { value, bounds } => Some(bounds.unit.format(*value)),
-            SettingDisplay::Derivations(_) => Some(String::new()),
-            _ => None,
-        });
-        if let Some(text) = current {
-            self.editing = Some((key, text));
-            cx.notify();
+        let current = match self.model.row(key).map(|row| &row.display) {
+            Some(SettingDisplay::Text(text)) => Ok(text.clone()),
+            Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
+            Some(SettingDisplay::Derivations(_)) => Ok(String::new()),
+            Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
+            None => Err(SettingsEditRejection::StoredValueMissing),
+        };
+        match current {
+            Ok(text) => {
+                self.editing = Some((key, text));
+                cx.notify();
+            }
+            Err(reason) => self.reject(key, reason, cx),
         }
     }
 
@@ -513,6 +521,7 @@ impl SettingsView {
             return;
         };
         let Some(row) = self.model.row(key) else {
+            self.reject(key, SettingsEditRejection::StoredValueMissing, cx);
             return;
         };
         match row.display.clone() {
@@ -535,17 +544,11 @@ impl SettingsView {
                 ),
             },
             SettingDisplay::Derivations(_) if text.trim().is_empty() => {}
-            SettingDisplay::Derivations(mut rules) => match parse_derivation(&text) {
-                Ok(rule) => {
-                    rules.push(rule);
-                    self.apply_edit(
-                        SettingEdit {
-                            key: REVIEW_ORDER_KEY,
-                            change: SettingChange::Set(SettingValue::Derivations(rules)),
-                        },
-                        cx,
-                    )
-                }
+            SettingDisplay::Derivations(_) => match parse_derivation(&text) {
+                Ok(rule) => self.apply_edit(
+                    SettingEdit { key, change: SettingChange::Derivations(ListEdit::Append(rule)) },
+                    cx,
+                ),
                 Err(reason) => self.report(
                     MessageKind::SettingsFailed,
                     Some(key.to_owned()),
@@ -589,7 +592,7 @@ impl SettingsView {
             return;
         };
         match event.keystroke.key.as_str() {
-            KEY_ENTER => self.commit_editing(cx),
+            KEY_ENTER | KEY_TAB => self.commit_editing(cx),
             KEY_ESCAPE => self.editing = None,
             _ => {
                 if let Some(edited) = edited_text(buffer, &event.keystroke, false) {
@@ -662,8 +665,8 @@ impl SettingsView {
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
         let shortcutter = cx.entity();
-        let shortcut: ShortcutHandler = Rc::new(move |action, cx| {
-            shortcutter.update(cx, |view, cx| view.shortcut_action(action, cx))
+        let shortcut: ShortcutHandler = Rc::new(move |id, rebinding, cx| {
+            shortcutter.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
         });
         SettingRowHandlers { edit, begin, shortcut }
     }
@@ -742,6 +745,11 @@ fn unavailable(line: &'static str) -> Div {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.focus_out.is_none() {
+            self.focus_out = Some(
+                cx.on_focus_out(&self.focus, window, |this, _, _, cx| this.commit_editing(cx)),
+            );
+        }
         let focused = self.focus.is_focused(window);
         let page = self.model.page();
         let entity = cx.entity();

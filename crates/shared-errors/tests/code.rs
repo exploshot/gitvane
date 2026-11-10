@@ -700,6 +700,27 @@ fn settings_edit_rejections_have_distinct_registered_codes() {
             "settings_edit_derivation_not_parsable",
             ErrorClass::InvalidInput,
         ),
+        (
+            SettingsEditRejection::NumberNotWhole,
+            "settings_edit_number_not_whole",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::NumberUnitMismatch,
+            "settings_edit_number_unit_mismatch",
+            ErrorClass::InvalidInput,
+        ),
+        (
+            SettingsEditRejection::UnknownShortcut,
+            "settings_edit_unknown_shortcut",
+            ErrorClass::NotFound,
+        ),
+        (
+            SettingsEditRejection::ChordInvalid,
+            "settings_edit_chord_invalid",
+            ErrorClass::InvalidInput,
+        ),
+        (SettingsEditRejection::ChordReserved, "settings_edit_chord_reserved", ErrorClass::Refused),
     ];
     let population = ERROR_CODES.iter().filter(|code| code.starts_with("settings_edit_")).count();
     assert!(population >= cases.len());

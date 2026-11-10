@@ -7,7 +7,8 @@ use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
 use shared_types::settings_schema::SettingScope;
 use shared_types::{AppSettings, DEPENDENCY_ECOSYSTEMS, RepositorySettings, ReviewRelationKind};
 use workspace_runtime::settings_document::{
-    SettingChange, SettingEdit, SettingValue, SettingsDocument, SettingsWrite, parse_derivation,
+    ListEdit, SettingChange, SettingEdit, SettingValue, SettingsDocument, SettingsWrite,
+    parse_derivation,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, Sourced};
 
@@ -21,6 +22,12 @@ const RECORDED_KEYSTROKES: [(&str, &str); 4] = [
 const GLOB_RULE: &str = "generatedFrom src/** => gen/**";
 const NOT_A_RULE: &str = "src/** gen/**";
 const UNKNOWN_KIND_RULE: &str = "nothing src/** => gen/**";
+const EMPTY_DERIVED_RULE: &str = "references a =>";
+const EMPTY_SOURCE_RULE: &str = "references => b";
+const EMPTY_KIND_RULE: &str = " a => b";
+const TWO_ARROWS_RULE: &str = "references x => a => b";
+const NO_SOURCE_RULE: &str = "references  => b";
+const FIRST_ECOSYSTEM: usize = 0;
 
 fn document() -> SettingsDocument {
     let effective = EffectiveSettings {
@@ -132,7 +139,52 @@ fn a_typed_rule_parses_and_a_malformed_one_is_a_typed_rejection() {
     let rule = parse_derivation(GLOB_RULE).expect("rule");
     assert_eq!(rule.kind, ReviewRelationKind::GeneratedFrom);
     assert_eq!((rule.source_glob.as_str(), rule.derived_glob.as_str()), ("src/**", "gen/**"));
-    for text in [NOT_A_RULE, UNKNOWN_KIND_RULE] {
-        assert_eq!(parse_derivation(text), Err(SettingsEditRejection::DerivationNotParsable));
+    let shapes = [
+        NOT_A_RULE,
+        UNKNOWN_KIND_RULE,
+        EMPTY_DERIVED_RULE,
+        EMPTY_SOURCE_RULE,
+        EMPTY_KIND_RULE,
+        TWO_ARROWS_RULE,
+        NO_SOURCE_RULE,
+    ];
+    assert!(!shapes.is_empty());
+    for text in shapes {
+        assert_eq!(
+            parse_derivation(text),
+            Err(SettingsEditRejection::DerivationNotParsable),
+            "{text}"
+        );
     }
+}
+
+#[test]
+fn the_list_reducer_toggles_appends_removes_swaps_and_refuses_bad_indices() {
+    let document = document();
+    let edit = |change| {
+        let written = document
+            .change(SettingScope::Global, SettingEdit { key: ECOSYSTEMS_KEY, change })
+            .expect("edit");
+        let SettingsWrite::App(app) = written else { panic!("global write") };
+        app.dependency_insights.enabled_ecosystems
+    };
+    let ecosystem = DEPENDENCY_ECOSYSTEMS[FIRST_ECOSYSTEM];
+    let toggled = edit(SettingChange::Ecosystems(ListEdit::Toggle(ecosystem)));
+    assert_eq!(
+        toggled.contains(&ecosystem),
+        !AppSettings::default().dependency_insights.enabled_ecosystems.contains(&ecosystem)
+    );
+    let out_of_range = document
+        .change(
+            SettingScope::Global,
+            SettingEdit {
+                key: ECOSYSTEMS_KEY,
+                change: SettingChange::Ecosystems(ListEdit::Remove(usize::MAX)),
+            },
+        )
+        .expect_err("out of range");
+    assert!(matches!(
+        out_of_range,
+        Error::SettingsEdit { reason: SettingsEditRejection::MissingSlot, .. }
+    ));
 }

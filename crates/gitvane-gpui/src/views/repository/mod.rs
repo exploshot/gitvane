@@ -109,7 +109,7 @@ pub struct RepositoryView {
     management: ManagementModel,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
-    stop: WatchStop,
+    stop: Option<WatchStop>,
 }
 
 impl EventEmitter<RepositoryEvent> for RepositoryView {}
@@ -117,8 +117,10 @@ impl EventEmitter<RepositoryEvent> for RepositoryView {}
 impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
-        match self.stop.stop() {
-            StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+        if let Some(stop) = &self.stop {
+            match stop.stop() {
+                StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+            }
         }
     }
 }
@@ -133,7 +135,6 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
-        let (stop, watching) = runtime.watch(path.clone());
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -178,12 +179,14 @@ impl RepositoryView {
             management: ManagementModel::default(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
-            stop,
+            stop: None,
         };
         view.load_workers(cx);
         if remote {
             return view;
         }
+        let (stop, watching) = view.runtime.watch(view.path.clone());
+        view.stop = Some(stop);
         view.reload(cx);
         view.load_sessions(cx);
         let generation = view.loads.current();

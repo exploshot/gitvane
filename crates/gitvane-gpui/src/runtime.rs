@@ -2,6 +2,7 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
@@ -173,6 +174,7 @@ pub struct RepositoryRuntime {
     handle: Handle,
     session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
+    watches: Arc<AtomicUsize>,
 }
 
 pub enum WatchMessage {
@@ -223,7 +225,7 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None }
+        Self { handle, session, remote: None, watches: Arc::default() }
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
@@ -567,7 +569,12 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn watches_started(&self) -> usize {
+        self.watches.load(Ordering::SeqCst)
+    }
+
     pub fn watch(&self, path: PathBuf) -> (WatchStop, RuntimeFuture<RepositoryWatch>) {
+        self.watches.fetch_add(1, Ordering::SeqCst);
         let (sender, messages) = mpsc::unbounded_channel();
         let stop = WatchStop(sender.clone());
         let subscribing = run_on(&self.handle, async move {

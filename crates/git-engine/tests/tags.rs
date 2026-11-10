@@ -34,6 +34,8 @@ const POISON_DATE: &str = "2009-02-13T23:31:30 +0000";
 #[cfg(unix)]
 const SIGNED_CONFIG_ENTRY_COUNT: &str = "2";
 const EXCESS_TAG_COUNT: usize = 100_001;
+const LONG_TAG_NAME_BYTES: usize = 1024;
+const LONG_TAG_COUNT: usize = 4_200;
 const PACKED_REFS: &str = "packed-refs";
 const PACKED_REFS_HEADER: &str = "# pack-refs with: peeled fully-peeled sorted\n";
 
@@ -51,21 +53,37 @@ fn list_tags_refuses_excessive_tag_count() {
 }
 
 #[test]
-fn list_tags_reads_through_git2_without_spawning_git() {
+fn list_tags_refuses_excessive_tag_name_bytes() {
+    let fixture = Fixture::new("tag-list-bytes");
+    let mut packed = String::from(PACKED_REFS_HEADER);
+    for index in 0..LONG_TAG_COUNT {
+        packed.push_str(&format!(
+            "{} refs/tags/{index:a>width$}\n",
+            fixture.head_oid,
+            width = LONG_TAG_NAME_BYTES
+        ));
+    }
+    std::fs::write(fixture.repo.path().join(PACKED_REFS), packed).unwrap();
+    assert_eq!(fixture.repo.tag_names(None).unwrap().len(), LONG_TAG_COUNT);
+    let error = list_tags(fixture.path()).unwrap_err();
+    assert!(matches!(error, Error::OutputLimitExceeded { .. }), "{error:?}");
+}
+
+#[test]
+fn list_tags_returns_annotated_and_lightweight_tags_in_name_order_unsorted() {
     let fixture = Fixture::new("tag-list-git2");
     assert_eq!(list_tags(fixture.path()).unwrap().len(), NO_TAG_POPULATION);
-    for name in [LIGHTWEIGHT_TAG, ANNOTATED_TAG] {
-        fixture
-            .repo
-            .tag_lightweight(
-                name,
-                &fixture.repo.find_object(fixture.head_oid, None).unwrap(),
-                false,
-            )
-            .unwrap();
-    }
-    let mut listed = list_tags(fixture.path()).unwrap();
-    listed.sort();
+    let head = fixture.repo.find_object(fixture.head_oid, None).unwrap();
+    let tagger = git2::Signature::now(TAGGER_NAME, TAGGER_EMAIL).unwrap();
+    let annotated_oid =
+        fixture.repo.tag(ANNOTATED_TAG, &head, &tagger, ANNOTATION_MESSAGE, false).unwrap();
+    assert_eq!(
+        fixture.repo.find_object(annotated_oid, None).unwrap().kind(),
+        Some(ObjectType::Tag)
+    );
+    let lightweight_oid = fixture.repo.tag_lightweight(LIGHTWEIGHT_TAG, &head, false).unwrap();
+    assert_eq!(lightweight_oid, fixture.head_oid);
+    let listed = list_tags(fixture.path()).unwrap();
     assert_eq!(listed.len(), fixture.repo.tag_names(None).unwrap().len());
     assert_eq!(listed, [ANNOTATED_TAG, LIGHTWEIGHT_TAG]);
 }

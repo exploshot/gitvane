@@ -83,21 +83,21 @@ impl OperationKind {
 #[derive(Debug, Clone)]
 pub enum TagState {
     Listed(Vec<String>),
-    Unavailable(String),
+    Unavailable(Error),
 }
 
 impl TagState {
     pub fn from_read(read: Result<Vec<String>>) -> Self {
         match read {
             Ok(tags) => Self::Listed(tags),
-            Err(error) => Self::Unavailable(error.to_string()),
+            Err(error) => Self::Unavailable(error),
         }
     }
 
-    pub fn failure(&self) -> Option<&str> {
+    pub fn failure(&self) -> Option<&Error> {
         match self {
             Self::Listed(_) => None,
-            Self::Unavailable(detail) => Some(detail),
+            Self::Unavailable(error) => Some(error),
         }
     }
 }

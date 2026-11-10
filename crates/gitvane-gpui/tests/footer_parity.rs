@@ -10,7 +10,7 @@ use gitvane_gpui::element_ids::{
     shortcut_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
-use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
+use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
 use gitvane_gpui::theme;
@@ -244,6 +244,8 @@ fn profile_writer_refresh_failure_lands_in_the_message_centre_once() {
 
 const REPEATED_PUSHES: usize = 3;
 const OTHER_TOAST: &str = "another failure";
+const COALESCED_GROUP: &str = "coalesced";
+const COALESCED_CODES: [&str; 2] = ["first", "second"];
 
 #[test]
 fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_bar() {
@@ -268,6 +270,46 @@ fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_
     let window = mounted.cx.update(|window, _| window.viewport_size());
     assert!(toast.right() > window.width / 2.0);
     assert!(toast.bottom() <= status.top());
+}
+
+#[test]
+fn dismissing_covered_entries_shrinks_then_removes_the_coalesced_toast() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    for _ in 0..REPEATED_PUSHES {
+        mounted
+            .messages
+            .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
+    }
+    let ids = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.id).collect::<Vec<_>>()
+    });
+    assert_eq!(ids.len(), REPEATED_PUSHES);
+    let (older, newest) = ids.split_at(REPEATED_PUSHES - 1);
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| messages.dismiss_entries(older, cx));
+    let counts = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_counts());
+    assert_eq!(counts, vec![newest.len()]);
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| messages.dismiss_entries(newest, cx));
+    let toasts = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_counts());
+    assert!(toasts.is_empty());
+    for code in COALESCED_CODES {
+        let key = MessageKey {
+            group: COALESCED_GROUP.to_owned(),
+            kind: MessageKind::SyncFailed,
+            code: Some(code.to_owned()),
+        };
+        mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+            messages.push_keyed(key, copy::OPEN_FAILED, None, cx)
+        });
+    }
+    let counts = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_counts());
+    assert_eq!(counts, vec![COALESCED_CODES.len()]);
+    mounted
+        .messages
+        .update(&mut *mounted.cx, |messages, cx| messages.dismiss_group(COALESCED_GROUP, cx));
+    let toasts = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_counts());
+    assert!(toasts.is_empty());
 }
 
 #[test]

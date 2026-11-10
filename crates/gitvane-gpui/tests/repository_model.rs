@@ -317,7 +317,7 @@ fn late_watch_failures_cannot_override_a_newer_load() {
 fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
     let detail = Error::Git { operation: "list_tags", detail: "tag read failed".to_owned() };
     let tags = TagState::from_read(Err(detail));
-    let failure = tags.failure().map(str::to_owned);
+    let failure = tags.failure().map(Error::to_string);
     assert!(failure.as_deref().is_some_and(|text| text.contains("tag read failed")));
     let fixture = RepositoryData { tags, ..data() };
     let mut gate = LoadGate::default();
@@ -345,5 +345,5 @@ fn a_failed_branch_read_still_fails_the_load() {
 #[test]
 fn a_listed_tag_read_reports_no_failure() {
     let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
-    assert_eq!(tags.failure(), None);
+    assert!(tags.failure().is_none());
 }

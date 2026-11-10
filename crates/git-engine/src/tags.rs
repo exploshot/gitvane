@@ -41,6 +41,7 @@ const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign va
 const MAX_ERROR_CHARS: usize = 4096;
 const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
 const MAX_LIST_TAG_COUNT: usize = 100_000;
+const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
@@ -52,7 +53,15 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
         });
     }
     let mut tags = Vec::with_capacity(names.len());
+    let mut total_bytes = 0usize;
     for name in names.iter_bytes() {
+        total_bytes += name.len();
+        if total_bytes > MAX_LIST_TAG_BYTES {
+            return Err(Error::OutputLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_BYTES,
+            });
+        }
         let name = std::str::from_utf8(name)
             .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
         tags.push(name.to_owned());

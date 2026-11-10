@@ -116,7 +116,9 @@ pub struct HeadlessSession {
 }
 
 impl HeadlessSession {
-    pub fn new(mut connection: HeadlessRemoteConnection) -> Result<Self, RemoteConnectError> {
+    pub fn new(
+        mut connection: HeadlessRemoteConnection,
+    ) -> std::result::Result<Self, RemoteConnectError> {
         let frames = connection.take_worker_output()?;
         let catalog = connection.catalog().clone();
         let outputs = Arc::new(Mutex::new(OutputOwner::default()));

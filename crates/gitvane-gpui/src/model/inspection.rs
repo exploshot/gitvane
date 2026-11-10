@@ -8,7 +8,6 @@ use super::detail::Unavailable;
 use super::graph::timestamp_label;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
-use crate::theme;
 
 const UTC_OFFSET_MINUTES: i32 = 0;
 

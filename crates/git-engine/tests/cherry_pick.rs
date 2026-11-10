@@ -12,7 +12,7 @@ use git_engine::{
 };
 use git2::{Oid, Repository, RepositoryState, build::CheckoutBuilder};
 use shared_errors::Error;
-use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use shared_types::{CherryPickOutcome, ConflictResolution, ConflictResolutionChoice};
 
 const ENVIRONMENT: GitEnvironmentPolicy = GitEnvironmentPolicy::ScrubInherited;
 const SOURCE_BRANCH: &str = "source";
@@ -104,6 +104,11 @@ fn assert_no_operation(fixture: &BareRemoteFixture) {
     assert!(!cherry_pick_in_progress(path(fixture)).unwrap());
 }
 
+fn assert_conflicted(result: Result<CherryPickOutcome, Error>) {
+    let outcome = result.unwrap();
+    assert!(outcome.conflict.is_some_and(|detail| !detail.is_empty()), "{outcome:?}");
+}
+
 fn assert_paused(fixture: &BareRemoteFixture) {
     assert!(cherry_pick_in_progress(path(fixture)).unwrap());
     let conflicts = get_merge_conflicts(path(fixture)).unwrap();
@@ -121,7 +126,8 @@ fn clean_pick_preserves_author_message_and_advances_current_head() {
     let outcome = cherry_pick_commits(path(&fixture), &[first.to_string()], ENVIRONMENT).unwrap();
 
     let commit = fixture.local.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(commit.id().to_string(), outcome.commit_oid);
+    assert!(outcome.conflict.is_none());
+    assert_eq!(commit.id().to_string(), outcome.commit.commit_oid);
     assert_eq!(commit.parent_id(FIRST_PARENT).unwrap(), original);
     assert_eq!(commit.author().name_bytes(), source.author().name_bytes());
     assert_eq!(commit.author().email_bytes(), source.author().email_bytes());
@@ -175,11 +181,12 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
         &[first.to_string(), conflict.to_string(), last.to_string()],
         ENVIRONMENT,
     );
-    assert!(matches!(result, Err(Error::Git { .. })), "{result:?}");
+    assert_conflicted(result);
     assert_paused(&fixture);
     let applied = head(&fixture.local);
     assert_ne!(applied, original);
-    assert!(matches!(continue_cherry_pick(path(&fixture), ENVIRONMENT), Err(Error::Git { .. })));
+    assert_conflicted(continue_cherry_pick(path(&fixture), ENVIRONMENT));
+    assert_eq!(head(&fixture.local), applied);
     assert_paused(&fixture);
     resolve_merge_conflicts(
         path(&fixture),
@@ -199,7 +206,8 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
         resolution.message_bytes(),
         fixture.local.find_commit(conflict).unwrap().message_bytes()
     );
-    assert_eq!(final_commit.id().to_string(), outcome.commit_oid);
+    assert!(outcome.conflict.is_none());
+    assert_eq!(final_commit.id().to_string(), outcome.commit.commit_oid);
     assert_eq!(
         std::fs::read_to_string(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
         THEIRS
@@ -215,7 +223,7 @@ fn conflict_resolves_through_existing_surface_and_continues_remaining_picks() {
 fn abort_single_conflict_restores_head_and_worktree() {
     let fixture = fixture("cherry-pick-abort-single");
     let (original, _, conflict, _) = conflicting_sequence(&fixture);
-    cherry_pick_commits(path(&fixture), &[conflict.to_string()], ENVIRONMENT).unwrap_err();
+    assert_conflicted(cherry_pick_commits(path(&fixture), &[conflict.to_string()], ENVIRONMENT));
     assert_paused(&fixture);
 
     let outcome = abort_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
@@ -233,12 +241,11 @@ fn abort_single_conflict_restores_head_and_worktree() {
 fn abort_sequence_restores_head_before_successful_earlier_picks() {
     let fixture = fixture("cherry-pick-abort-sequence");
     let (original, first, conflict, last) = conflicting_sequence(&fixture);
-    cherry_pick_commits(
+    assert_conflicted(cherry_pick_commits(
         path(&fixture),
         &[first.to_string(), conflict.to_string(), last.to_string()],
         ENVIRONMENT,
-    )
-    .unwrap_err();
+    ));
     assert_paused(&fixture);
     assert_ne!(head(&fixture.local), original);
     assert!(fixture.local.workdir().unwrap().join(FILE_A).exists());
@@ -259,19 +266,19 @@ fn abort_sequence_restores_head_before_successful_earlier_picks() {
 fn skip_conflict_continues_remaining_sequence() {
     let fixture = fixture("cherry-pick-skip");
     let (_, first, conflict, last) = conflicting_sequence(&fixture);
-    cherry_pick_commits(
+    assert_conflicted(cherry_pick_commits(
         path(&fixture),
         &[first.to_string(), conflict.to_string(), last.to_string()],
         ENVIRONMENT,
-    )
-    .unwrap_err();
+    ));
     assert_paused(&fixture);
     let applied = head(&fixture.local);
 
     let outcome = skip_cherry_pick(path(&fixture), ENVIRONMENT).unwrap();
 
     let final_commit = fixture.local.head().unwrap().peel_to_commit().unwrap();
-    assert_eq!(final_commit.id().to_string(), outcome.commit_oid);
+    assert!(outcome.conflict.is_none());
+    assert_eq!(final_commit.id().to_string(), outcome.commit.commit_oid);
     assert_eq!(final_commit.parent_id(FIRST_PARENT).unwrap(), applied);
     assert_eq!(
         final_commit.message_bytes(),

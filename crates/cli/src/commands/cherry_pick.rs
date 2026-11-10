@@ -16,6 +16,7 @@ const PICKED_TEXT: &str = "Cherry-picked to";
 const CONTINUED_TEXT: &str = "Cherry-pick continued at";
 const ABORTED_TEXT: &str = "Cherry-pick aborted at";
 const SKIPPED_TEXT: &str = "Cherry-pick skipped to";
+const CONFLICTED_TEXT: &str = "Cherry-pick stopped on conflicts at";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 #[group(required = true, multiple = false)]
@@ -56,13 +57,14 @@ pub async fn run(args: CherryPickArgs, target: &Target) -> Result<Output, Failur
     if !result.matches(&operation) {
         return Err(result_mismatch(COMMAND));
     }
-    let outcome = match &result {
+    let (commit, conflicted) = match &result {
         MutationResult::CherryPickCommits(outcome)
         | MutationResult::ContinueCherryPick(outcome)
-        | MutationResult::AbortCherryPick(outcome)
-        | MutationResult::SkipCherryPick(outcome) => outcome,
+        | MutationResult::SkipCherryPick(outcome) => (&outcome.commit, outcome.conflict.is_some()),
+        MutationResult::AbortCherryPick(commit) => (commit, false),
         _ => return Err(result_mismatch(COMMAND)),
     };
-    let text = format!("{label} {}\n", sanitize(&outcome.commit_oid));
+    let label = if conflicted { CONFLICTED_TEXT } else { label };
+    let text = format!("{label} {}\n", sanitize(&commit.commit_oid));
     Output::new(COMMAND, &result, text)
 }

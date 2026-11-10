@@ -79,6 +79,23 @@ pub fn run_on<T: Send + 'static>(
     })
 }
 
+async fn with_configured_refspecs(
+    session: &DashboardSession,
+    path: &Path,
+    operation: TransportOperation,
+) -> Result<TransportOperation> {
+    match operation {
+        TransportOperation::Fetch { mut request } if request.refspecs.is_empty() => {
+            let read =
+                ReadOperation::ConfiguredFetchRefspecs { remote_name: request.remote_name.clone() };
+            request.refspecs =
+                session.read(path.to_path_buf(), read).await?.into_configured_fetch_refspecs()?;
+            Ok(TransportOperation::Fetch { request })
+        }
+        operation => Ok(operation),
+    }
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
@@ -297,6 +314,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
+            let operation = with_configured_refspecs(&session, &path, operation).await?;
             Ok(session.transport(path, operation, Arc::new(GitConfigCredentials)).await)
         })
     }

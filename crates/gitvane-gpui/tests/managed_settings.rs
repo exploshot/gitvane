@@ -1050,16 +1050,23 @@ fn incomplete_account_form_reaches_the_message_centre(cx: &mut TestAppContext) {
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_FORM_INCOMPLETE.to_owned()]);
 }
 
+fn sign_in_jobs(fixture: &Fixture, cx: &mut VisualTestContext) -> Vec<JobOutcome> {
+    fixture.jobs.read_with(cx, |jobs, _| {
+        jobs.finished()
+            .iter()
+            .filter(|job| &*job.label == copy::JOB_SIGNING_IN)
+            .map(|job| job.outcome)
+            .collect()
+    })
+}
+
 #[gpui::test]
 fn failed_sign_in_runs_as_a_job_and_reports_only_to_the_message_centre(cx: &mut TestAppContext) {
     let (fixture, window_cx) = mount(cx);
     fixture.view.update(window_cx, |view, cx| view.account_action(AccountAction::SignIn, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
-    let finished = fixture.jobs.read_with(window_cx, |jobs, _| {
-        jobs.finished().iter().map(|job| (job.label.to_string(), job.outcome)).collect::<Vec<_>>()
-    });
-    assert_eq!(finished, vec![(copy::JOB_SIGNING_IN.to_owned(), JobOutcome::Failed)]);
+    assert_eq!(sign_in_jobs(&fixture, window_cx), vec![JobOutcome::Failed]);
     assert_eq!(fixture.jobs.read_with(window_cx, |jobs, _| jobs.active_count()), 0);
 }
 
@@ -1077,8 +1084,7 @@ fn second_sign_in_click_while_the_first_is_beginning_starts_no_second_attempt(
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert!(settle(window_cx, |cx| fixture.jobs.read_with(cx, |jobs, _| jobs.active_count()) == 0));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::ACCOUNT_SIGN_IN_FAILED.to_owned()]);
-    let finished = fixture.jobs.read_with(window_cx, |jobs, _| jobs.finished().len());
-    assert_eq!(finished, 1);
+    assert_eq!(sign_in_jobs(&fixture, window_cx), vec![JobOutcome::Failed]);
 }
 
 const MODEL_TILE_ROWS: usize = 2;

@@ -106,7 +106,7 @@ fn assert_no_operation(fixture: &BareRemoteFixture) {
 
 fn assert_conflicted(result: Result<CherryPickOutcome, Error>) {
     let outcome = result.unwrap();
-    assert!(outcome.conflict.is_some_and(|detail| !detail.is_empty()), "{outcome:?}");
+    assert!(outcome.conflict.as_ref().is_some_and(|detail| !detail.is_empty()), "{outcome:?}");
 }
 
 fn assert_paused(fixture: &BareRemoteFixture) {

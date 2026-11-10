@@ -1498,6 +1498,7 @@ pub struct BranchFastForwardOutcome {
     pub previous_oid: String,
     pub target_oid: String,
     pub up_to_date: bool,
+    pub unreadable_worktrees: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

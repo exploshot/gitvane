@@ -125,6 +125,19 @@ fn human_view_keeps_requested_first_then_sorts_branch_and_path_without_truncatio
 }
 
 #[test]
+fn unavailable_prunable_worktree_shows_its_reason_in_the_row() {
+    let mut gone = row("gone", "/work/gone");
+    gone["prunable"] = true.into();
+    gone["unavailableReason"] = "missing".into();
+    let input = result(vec![row("main", "/work/main"), gone]);
+    assert_eq!(input.len(), 2);
+    let output = views::worktrees(&input);
+    let line = output.lines().find(|line| line.contains("/work/gone")).unwrap();
+    assert!(line.contains("prunable, missing"));
+    assert!(output.lines().find(|line| line.contains("/work/main")).unwrap().contains(" - "));
+}
+
+#[test]
 fn unicode_columns_align_and_untrusted_controls_are_escaped() {
     let mut flagged = row("界e\u{301}", "/safe/path");
     flagged["locked"] = true.into();

@@ -5454,6 +5454,36 @@ fn get_worktree_state_reports_a_deleted_but_unpruned_worktree_as_missing() {
     );
     let missing = worktrees.iter().find(|worktree| worktree.path == added.worktree.path).unwrap();
     assert_eq!(missing.unavailable_reason, Some(shared_types::WorktreeUnavailableReason::Missing));
+    assert!(missing.prunable, "a missing registration must be listed as prunable");
+}
+
+#[test]
+fn prune_removes_a_missing_registration_listed_as_prunable() {
+    let fixture = build_fixture("missing-listed-prunable");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        PRUNABLE_WORKTREE_NAME,
+        PRUNABLE_WORKTREE_PATH,
+        PRUNABLE_BRANCH,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect("worktree must be created");
+    std::fs::remove_dir_all(worktree_path(&fixture, PRUNABLE_WORKTREE_PATH))
+        .expect("worktree directory must be removable");
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    let prunable: Vec<_> = listed.iter().filter(|worktree| worktree.prunable).collect();
+    assert_population_and_count(listed.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, 1);
+    assert_eq!(prunable.len(), 1);
+    assert_eq!(prunable[0].path, added.worktree.path);
+    assert_eq!(
+        prunable[0].unavailable_reason,
+        Some(shared_types::WorktreeUnavailableReason::Missing)
+    );
+    let pruned = git_engine::prune_worktrees(repo_path(&fixture)).expect("worktrees must prune");
+    assert_eq!(pruned.pruned_registrations.len(), prunable.len());
+    let after = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert!(after.iter().all(|worktree| !worktree.prunable));
+    assert_eq!(after.len(), listed.len() - prunable.len());
 }
 
 #[test]

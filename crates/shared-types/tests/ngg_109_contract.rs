@@ -878,8 +878,9 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             previous_oid: "a".repeat(40),
             target_oid: "b".repeat(40),
             up_to_date: false,
+            unreadable_worktrees: vec!["/work/gone".into()],
         },
-        ["branchName", "previousOid", "targetOid", "upToDate"]
+        ["branchName", "previousOid", "targetOid", "unreadableWorktrees", "upToDate"]
     );
     for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
         check!(CommitMoveDirection, direction, []);

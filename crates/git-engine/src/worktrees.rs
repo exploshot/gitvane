@@ -3041,9 +3041,11 @@ fn prune_worktrees_inner(
         if recovery.reserves_checkout(worktree.path()) {
             continue;
         }
-        if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
-            let record = worktree_record(&repo, &worktree)?;
-            worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
+        let record = worktree_record(&repo, &worktree)?;
+        if record.prunable {
+            let mut options = WorktreePruneOptions::new();
+            options.valid(true);
+            worktree.prune(Some(&mut options)).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);
         }
     }
@@ -4956,24 +4958,21 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
     } else {
         canonicalize_path(worktree.path(), STATE_OPERATION)?
     };
+    let prunable = prunable || (missing && !locked);
     let unavailable_reason = if missing {
         Some(WorktreeUnavailableReason::Missing)
     } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {
         Some(worktree_unavailable_reason(worktree.path()))
     } else {
-        let path = path_as_string(&canonical, STATE_OPERATION)?;
         match open_admitted_linked_worktree(&canonical, STATE_OPERATION) {
             Ok(_) => None,
             Err(
-                error @ (Error::Repo { .. }
+                Error::Repo { .. }
                 | Error::RepositoryNotFound { .. }
                 | Error::RepositoryPathUnavailable { .. }
                 | Error::Validation { .. }
-                | Error::Git { .. }),
-            ) => {
-                eprintln!("worktree cannot be opened: {path}: {error}");
-                Some(worktree_unavailable_reason(worktree.path()))
-            }
+                | Error::Git { .. },
+            ) => Some(worktree_unavailable_reason(worktree.path())),
             Err(error) => return Err(error),
         }
     };

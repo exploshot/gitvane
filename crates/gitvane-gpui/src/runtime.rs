@@ -178,9 +178,18 @@ pub enum WatchMessage {
 #[derive(Clone)]
 pub struct WatchStop(mpsc::UnboundedSender<WatchMessage>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopOutcome {
+    Requested,
+    AlreadyEnded,
+}
+
 impl WatchStop {
-    pub fn stop(&self) {
-        drop(self.0.send(WatchMessage::Stop));
+    pub fn stop(&self) -> StopOutcome {
+        match self.0.send(WatchMessage::Stop) {
+            Ok(()) => StopOutcome::Requested,
+            Err(_) => StopOutcome::AlreadyEnded,
+        }
     }
 }
 

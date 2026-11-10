@@ -45,8 +45,9 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use repository::{
-    LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind,
-    RepositoryData, sidebar_sections, unavailable_line, unavailable_reason,
+    LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, RepositoryData, WatchStartEffect, sidebar_sections, unavailable_line,
+    unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData, sidebar_sections,
-    unavailable_line, unavailable_reason,
+    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
@@ -188,7 +188,6 @@ fn unavailable_mapping_follows_the_typed_variant() {
         ),
         (Error::Git { operation: "branches", detail: "boom".to_owned() }, None),
     ];
-    assert!(cases.len() >= 5);
     for (error, expected) in cases {
         assert_eq!(unavailable_reason(&error), expected);
     }
@@ -221,4 +220,75 @@ fn remote_branches_outside_their_remote_are_not_listed() {
     state.branches.push(branch("stray", RefKind::RemoteBranch, Some("origin"), false, 0));
     let origin: Vec<String> = labels(&state, "", RefSectionKind::Remotes);
     assert_eq!(origin, vec!["feature", "main"]);
+}
+
+#[test]
+fn stale_load_results_are_rejected() {
+    let mut gate = LoadGate::default();
+    let first = gate.begin();
+    gate.begin();
+    assert!(matches!(gate.resolve(first, Ok(data())), LoadEffect::Stale));
+    assert!(matches!(
+        gate.resolve(first, Err(Error::Git { operation: "branches", detail: "late".to_owned() })),
+        LoadEffect::Stale
+    ));
+}
+
+#[test]
+fn current_load_success_becomes_ready() {
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(data())) else {
+        panic!("unexpected load effect");
+    };
+    assert_eq!(loaded.current_branch(), Some("main"));
+}
+
+#[test]
+fn load_failure_yields_one_failed_effect_carrying_the_detail() {
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let error = Error::Git { operation: "branches", detail: "boom".to_owned() };
+    let expected = error.to_string();
+    let LoadEffect::Failed(detail) = gate.resolve(generation, Err(error)) else {
+        panic!("unexpected load effect");
+    };
+    assert_eq!(detail, expected);
+}
+
+#[test]
+fn unavailable_load_failures_do_not_become_failed() {
+    let mut gate = LoadGate::default();
+    let generation = gate.begin();
+    let outcome = gate.resolve(generation, Err(Error::RepositoryNotFound { path: "/gone".into() }));
+    assert!(matches!(outcome, LoadEffect::Unavailable(RepositoryUnavailableReason::Missing)));
+}
+
+#[test]
+fn watch_validation_failure_is_a_toast_and_an_unavailable_state() {
+    let error = Error::Validation { reason: "path is not utf-8".to_owned() };
+    let effect = watch_start_effect(&error);
+    assert_eq!(effect.unavailable, Some(RepositoryUnavailableReason::InvalidRepository));
+    assert_eq!(effect.toast, Some(error.to_string()));
+}
+
+#[test]
+fn watch_failures_reported_by_the_load_stay_silent() {
+    let missing = watch_start_effect(&Error::RepositoryNotFound { path: "/gone".into() });
+    assert_eq!(missing.unavailable, Some(RepositoryUnavailableReason::Missing));
+    assert_eq!(missing.toast, None);
+    let denied = watch_start_effect(&Error::PreviewSourceUnavailable {
+        path: "/locked".into(),
+        reason: PreviewSourceUnavailableReason::PermissionDenied,
+    });
+    assert_eq!(denied.unavailable, Some(RepositoryUnavailableReason::PermissionDenied));
+    assert_eq!(denied.toast, None);
+}
+
+#[test]
+fn untyped_watch_failures_toast_without_an_unavailable_state() {
+    let error = Error::Ipc { detail: "owner missing".to_owned() };
+    let effect = watch_start_effect(&error);
+    assert_eq!(effect.unavailable, None);
+    assert_eq!(effect.toast, Some(error.to_string()));
 }

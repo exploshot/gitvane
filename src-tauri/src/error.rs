@@ -575,6 +575,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Multiplan { reason: shared_errors::MultiplanRejection::DependencyCycle } => MultiplanDependencyCycle,
     shared_errors::Error::Validation { .. } => Validation,
     shared_errors::Error::SettingsFile { .. } => Validation,
+    shared_errors::Error::SettingsEdit { .. } => Validation,
     shared_errors::Error::PreviewDraftStale => PreviewDraftStale,
     shared_errors::Error::PreviewProposalStale => PreviewProposalStale,
     shared_errors::Error::MultiplanRevisionStale { .. } => MultiplanRevisionStale,

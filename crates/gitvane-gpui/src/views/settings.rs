@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -34,7 +35,7 @@ use crate::model::{
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
     SettingsModel, SettingsState,
 };
-use crate::molecules::{ShortcutHandler, empty_state, managed_row, muted_row};
+use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_page,
     settings_shell, settings_tree,
@@ -505,17 +506,32 @@ impl SettingsView {
         }
     }
 
-    fn shortcut_action(
-        &mut self,
-        id: &'static str,
-        rebinding: Option<Rebinding>,
-        cx: &mut Context<Self>,
-    ) {
-        match rebinding {
-            None => self.recording = Some(id),
-            Some(rebinding) => self.rebind(id, rebinding, cx),
+    fn shortcut_action(&mut self, command: ShortcutCommand, cx: &mut Context<Self>) {
+        match command {
+            ShortcutCommand::Record(id) => self.recording = Some(id),
+            ShortcutCommand::Rebind(id, rebinding) => self.rebind(id, rebinding, cx),
+            ShortcutCommand::ResetAll => self.reset_all_shortcuts(cx),
         }
         cx.notify();
+    }
+
+    pub fn reset_all_shortcuts(&mut self, cx: &mut Context<Self>) {
+        match self.model.bindings() {
+            Ok((key, _)) => self.apply_edit(
+                SettingEdit {
+                    key,
+                    change: SettingChange::Set(SettingValue::Bindings(BTreeMap::new())),
+                },
+                cx,
+            ),
+            Err(error) => self.report(
+                MessageKind::SettingsFailed,
+                None,
+                copy::SETTINGS_SHORTCUT_REJECTED,
+                error.to_string(),
+                cx,
+            ),
+        }
     }
 
     fn record(&mut self, id: &'static str, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -717,8 +733,8 @@ impl SettingsView {
         let beginner = view.clone();
         let begin: BeginEditHandler =
             Rc::new(move |key, cx| beginner.update(cx, |view, cx| view.begin(key, cx)));
-        let shortcut: ShortcutHandler = Rc::new(move |(id, rebinding), cx| {
-            view.update(cx, |view, cx| view.shortcut_action(id, rebinding, cx))
+        let shortcut: ShortcutHandler = Rc::new(move |command, cx| {
+            view.update(cx, |view, cx| view.shortcut_action(command, cx))
         });
         SettingRowHandlers { edit, begin, shortcut }
     }

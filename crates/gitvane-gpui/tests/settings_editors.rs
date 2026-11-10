@@ -251,3 +251,54 @@ fn the_list_reducer_toggles_appends_removes_swaps_and_refuses_bad_indices() {
         Error::SettingsEdit { reason: SettingsEditRejection::MissingSlot, .. }
     ));
 }
+
+#[test]
+fn only_overridden_entries_are_marked_changed() {
+    let defaults = ShortcutRegistry::defaults(Platform::Mac);
+    assert!(!defaults.entries().is_empty());
+    assert!(defaults.entries().iter().all(|entry| !entry.changed));
+    let overridden = ShortcutRegistry::with_overrides(
+        Platform::Mac,
+        &KeyboardSettings {
+            bindings: [(REFRESH_REPOSITORY_ID.to_owned(), "Mod+KeyG".to_owned())].into(),
+        },
+    )
+    .expect("registry");
+    let changed: Vec<&str> =
+        overridden.entries().iter().filter(|entry| entry.changed).map(|entry| entry.id).collect();
+    assert_eq!(changed, [REFRESH_REPOSITORY_ID]);
+}
+
+#[test]
+fn resetting_all_bindings_empties_the_saved_map() {
+    let seeded = SettingEdit {
+        key: BINDINGS_KEY,
+        change: SettingChange::Set(SettingValue::Bindings(
+            [(OPEN_SHORTCUTS_ID, "Mod+KeyJ"), (REFRESH_REPOSITORY_ID, "Mod+KeyG")]
+                .map(|(id, chord)| (id.to_owned(), chord.to_owned()))
+                .into(),
+        )),
+    };
+    let SettingsWrite::App(app) = document().change(SettingScope::Global, seeded).expect("seed")
+    else {
+        panic!("global write")
+    };
+    assert_eq!(app.keyboard.bindings.len(), 2);
+    let cleared = SettingEdit {
+        key: BINDINGS_KEY,
+        change: SettingChange::Set(SettingValue::Bindings(BTreeMap::new())),
+    };
+    let reset = SettingsDocument::new(
+        &EffectiveSettings {
+            app: *app,
+            structural_merge: Sourced { value: true, source: SettingScope::Global },
+            os_sandbox_agents: Sourced { value: true, source: SettingScope::Global },
+        },
+        None,
+    )
+    .expect("document")
+    .change(SettingScope::Global, cleared)
+    .expect("reset");
+    let SettingsWrite::App(app) = reset else { panic!("global write") };
+    assert!(app.keyboard.bindings.is_empty());
+}

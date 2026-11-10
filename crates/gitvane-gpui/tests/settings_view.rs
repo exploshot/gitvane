@@ -431,3 +431,30 @@ fn cached_matches_follow_scope_and_query_changes() {
     model.set_scope(SettingScope::Global);
     assert_eq!(total(&mut model), global_all);
 }
+
+#[gpui::test]
+fn reset_all_shortcuts_failure_reaches_the_message_centre(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view({
+        let messages = messages.clone();
+        move |_, cx| {
+            SettingsView::new(
+                store,
+                messages,
+                jobs,
+                RepositoryTarget::Resolved(non_utf8_common()),
+                cx,
+            )
+        }
+    });
+    redraw(window_cx);
+    assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 0);
+    view.update(window_cx, |view, cx| view.reset_all_shortcuts(cx));
+    redraw(window_cx);
+    assert_eq!(count(&summaries(&messages, window_cx), copy::SETTINGS_SHORTCUT_REJECTED), 1);
+}

@@ -183,12 +183,20 @@ pub struct ShortcutEntry {
     pub group: &'static str,
     pub label: &'static str,
     pub chord: Option<Chord>,
+    pub changed: bool,
     action: fn() -> Box<dyn Action>,
 }
 
 impl ShortcutEntry {
-    fn from_spec(spec: &ShortcutSpec, chord: Option<Chord>) -> Self {
-        Self { id: spec.id, group: spec.group, label: spec.label, chord, action: spec.action }
+    fn from_spec(spec: &ShortcutSpec, chord: Option<Chord>, changed: bool) -> Self {
+        Self {
+            id: spec.id,
+            group: spec.group,
+            label: spec.label,
+            chord,
+            changed,
+            action: spec.action,
+        }
     }
 
     pub fn tokens(&self, platform: Platform) -> Vec<SharedString> {
@@ -212,7 +220,7 @@ impl ShortcutRegistry {
     pub fn defaults(platform: Platform) -> Self {
         let entries = SPECS
             .iter()
-            .map(|spec| ShortcutEntry::from_spec(spec, Some(spec.default.clone())))
+            .map(|spec| ShortcutEntry::from_spec(spec, Some(spec.default.clone()), false))
             .collect();
         Self { platform, entries }
     }
@@ -237,7 +245,7 @@ impl ShortcutRegistry {
                     None if collides => None,
                     None => Some(spec.default.clone()),
                 };
-                ShortcutEntry::from_spec(spec, chord)
+                ShortcutEntry::from_spec(spec, chord, own.is_some())
             })
             .collect();
         Ok(Self { platform, entries })

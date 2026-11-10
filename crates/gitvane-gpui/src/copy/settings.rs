@@ -14,6 +14,10 @@ pub const SETTINGS_SHORTCUT_RECORD: &str = "Record";
 pub const SETTINGS_SHORTCUT_RECORDING: &str = "Press a chord";
 pub const SETTINGS_SHORTCUT_DEFAULT: &str = "Default";
 pub const SETTINGS_SHORTCUT_CLEAR: &str = "Clear";
+pub const SETTINGS_SHORTCUT_CHANGED: &str = "Changed";
+pub const SETTINGS_SHORTCUT_RESET_ALL: &str = "Reset all shortcuts";
+pub const SETTINGS_SHORTCUT_HINT: &str =
+    "Select a shortcut and press a key combination to change it.";
 pub const SETTINGS_SHORTCUT_UNBOUND: &str = "Unbound";
 pub const SETTINGS_SHORTCUT_REJECTED: &str = "The shortcut was not changed";
 pub const SETTINGS_SHORTCUT_RECORDING_CANCELLED: &str =

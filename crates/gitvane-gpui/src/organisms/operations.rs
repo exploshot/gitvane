@@ -1,9 +1,9 @@
-use std::rc::Rc;
-
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{action_button, action_click, muted_text, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     CONFLICT_OURS_ID, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
@@ -22,8 +22,6 @@ use crate::model::{
 };
 use crate::molecules::{conflict_pane, empty_state, muted_row, panel_header, rebase_step_row};
 use crate::theme;
-
-pub type OperationHandler = Rc<dyn Fn(OperationAction, &mut App)>;
 
 const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
     (OPERATION_INTEGRATE_SLUG, copy::OPS_INTEGRATE, OperationAction::Integrate),
@@ -51,7 +49,11 @@ fn panel_frame(selector: &'static str) -> Div {
         .border_color(rgb(theme::palette().border))
 }
 
-pub fn operations_toolbar(active: bool, enabled: bool, on_action: &OperationHandler) -> Div {
+pub fn operations_toolbar(
+    active: bool,
+    enabled: bool,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     let buttons = if active { ACTIVE_BUTTONS } else { IDLE_BUTTONS };
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
@@ -68,7 +70,10 @@ pub fn operations_toolbar(active: bool, enabled: bool, on_action: &OperationHand
         }))
 }
 
-pub fn integration_dialog(dialog: &IntegrationDialog, on_action: &OperationHandler) -> Div {
+pub fn integration_dialog(
+    dialog: &IntegrationDialog,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     let counts = dialog.candidate().map(integration_commits_line);
     panel_frame(INTEGRATION_DIALOG_SELECTOR)
         .child(panel_header(copy::INTEGRATION_TITLE))
@@ -113,7 +118,7 @@ pub fn integration_dialog(dialog: &IntegrationDialog, on_action: &OperationHandl
         )
 }
 
-pub fn recovered_sessions(rows: &[SessionRow], on_action: &OperationHandler) -> Div {
+pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<OperationAction>) -> Div {
     panel_frame(SESSIONS_PANEL_SELECTOR).child(section_title(copy::SESSIONS_TITLE)).children(
         rows.iter().map(|row| {
             div()
@@ -136,7 +141,7 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &OperationHandler) -> 
     )
 }
 
-pub fn conflicts_panel(model: &ConflictsModel, on_action: &OperationHandler) -> Div {
+pub fn conflicts_panel(model: &ConflictsModel, on_action: &ActionHandler<OperationAction>) -> Div {
     let header =
         div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
             muted_text(SharedString::from(copy::conflict_progress(
@@ -228,7 +233,7 @@ pub fn conflicts_panel(model: &ConflictsModel, on_action: &OperationHandler) -> 
         .child(footer)
 }
 
-pub fn rebase_panel(draft: &RebaseDraft, on_action: &OperationHandler) -> Div {
+pub fn rebase_panel(draft: &RebaseDraft, on_action: &ActionHandler<OperationAction>) -> Div {
     panel_frame(REBASE_PANEL_SELECTOR)
         .child(section_title(copy::REBASE_TITLE))
         .child(muted_row(SharedString::from(draft.summary())))

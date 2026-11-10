@@ -40,21 +40,32 @@ const GIT_CONFIG_FALSE: &[u8] = b"false\n";
 const INVALID_TAG_SIGNING_CONFIG: &str = "Git returned an invalid tag.gpgSign value";
 const MAX_ERROR_CHARS: usize = 4096;
 const DELETE_EXIT_UNAVAILABLE: &str = "git tag -d terminated without an exit code";
+const TAG_REFERENCE_GLOB: &str = "refs/tags/*";
+const TAG_REFERENCE_PREFIX: &str = "refs/tags/";
+const UNEXPECTED_TAG_REFERENCE: &str = "tag listing returned a reference outside refs/tags";
 const MAX_LIST_TAG_COUNT: usize = 100_000;
 const MAX_LIST_TAG_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
     let repo = open_repository(repo_path)?;
-    let names = repo.tag_names(None).map_err(|err| git_err(LIST_TAGS, err))?;
-    if names.len() > MAX_LIST_TAG_COUNT {
-        return Err(Error::TagCountLimitExceeded {
-            operation: LIST_TAGS,
-            limit: MAX_LIST_TAG_COUNT,
-        });
-    }
-    let mut tags = Vec::with_capacity(names.len());
+    let references =
+        repo.references_glob(TAG_REFERENCE_GLOB).map_err(|err| git_err(LIST_TAGS, err))?;
+    let mut tags = Vec::new();
     let mut total_bytes = 0usize;
-    for name in names.iter_bytes() {
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(LIST_TAGS, err))?;
+        let full_name = std::str::from_utf8(reference.name_bytes())
+            .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
+        let name = full_name.strip_prefix(TAG_REFERENCE_PREFIX).ok_or_else(|| Error::Git {
+            operation: LIST_TAGS,
+            detail: UNEXPECTED_TAG_REFERENCE.to_owned(),
+        })?;
+        if tags.len() == MAX_LIST_TAG_COUNT {
+            return Err(Error::TagCountLimitExceeded {
+                operation: LIST_TAGS,
+                limit: MAX_LIST_TAG_COUNT,
+            });
+        }
         total_bytes += name.len();
         if total_bytes > MAX_LIST_TAG_BYTES {
             return Err(Error::OutputLimitExceeded {
@@ -62,8 +73,6 @@ pub fn list_tags(repo_path: &str) -> Result<Vec<String>, Error> {
                 limit: MAX_LIST_TAG_BYTES,
             });
         }
-        let name = std::str::from_utf8(name)
-            .map_err(|err| Error::Git { operation: LIST_TAGS, detail: err.to_string() })?;
         tags.push(name.to_owned());
     }
     Ok(tags)

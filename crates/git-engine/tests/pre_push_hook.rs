@@ -23,6 +23,8 @@ const PUBLISHED_REF: &str = "refs/heads/published";
 const CODE_FILE: &str = "src/change.rs";
 const CONTENT: &str = "changed\n";
 const COMMIT_MESSAGE: &str = "change";
+#[cfg(unix)]
+const UNEXECUTABLE_HOOK_REASON: &str = "configured pre-push hook refused or could not run";
 const HOOK_INPUT: &str = "hook-input";
 const HOOK_ARGS: &str = "hook-args";
 const RECORDING_HOOK: &str = "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\nexit 0\n";
@@ -195,7 +197,14 @@ fn executable_directory_hook_refuses_like_git() {
     fs::remove_file(&hook).unwrap();
     fs::create_dir(&hook).unwrap();
     fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
-    refused(&fixture, TOPIC, false);
+    let error = push_branch(
+        repo_path(&fixture),
+        &request(TOPIC, false),
+        &NoCredentials,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+    )
+    .expect_err("an unexecutable hook must refuse the update");
+    assert!(matches!(error, Error::Validation { reason } if reason == UNEXECUTABLE_HOOK_REASON));
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 

@@ -102,7 +102,7 @@ impl AppShell {
         let applied_store = Arc::clone(&store);
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
-            view.attach_managed(backend);
+            view.attach_managed(backend, cx);
             view
         });
         cx.subscribe(&settings, move |this, _, _: &SettingsApplied, cx| {

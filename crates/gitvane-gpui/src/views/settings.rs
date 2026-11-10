@@ -14,10 +14,11 @@ use shared_types::settings_schema::{SettingCategory, SettingScope};
 use store::SqlStore;
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
-    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingValue,
-    SettingsDocument, parse_derivation, save_edit,
+    ListEdit, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
+    parse_derivation, save_edit,
 };
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
+use workspace_runtime::signing_rows::{self, SigningKey};
 
 use crate::atoms::{
     ActionHandler, edited_query, edited_text, pressable, search_field, section_title, tab_pill,
@@ -34,12 +35,12 @@ use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    SettingsDestination, SettingsModel, SettingsState,
+    SettingsDestination, SettingsModel, SettingsPage, SettingsState,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_page,
-    settings_shell, settings_tree,
+    settings_shell, settings_tree, signing_row,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -107,6 +108,7 @@ pub struct SettingsView {
     backend: Option<ManagedBackend>,
     managed: Option<(ManagedPage, ManagedState)>,
     repository: Option<PathBuf>,
+    signing_generation: u64,
     outcome: Vec<ManagedRow>,
 }
 
@@ -133,6 +135,7 @@ impl SettingsView {
             backend: None,
             managed: None,
             repository: None,
+            signing_generation: 0,
             outcome: Vec::new(),
         };
         view.refresh_shortcuts(cx);
@@ -140,8 +143,44 @@ impl SettingsView {
         view
     }
 
-    pub fn attach_managed(&mut self, backend: ManagedBackend) {
+    pub fn attach_managed(&mut self, backend: ManagedBackend, cx: &mut Context<Self>) {
         self.backend = Some(backend);
+        self.load_signing(cx);
+    }
+
+    fn load_signing(&mut self, cx: &mut Context<Self>) {
+        let repository = self.repository.clone();
+        self.signing_generation += 1;
+        let generation = self.signing_generation;
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let loading =
+                cx.background_spawn(async move { signing_rows::load(repository.as_deref()) });
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_SIGNING, loading, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                _ if view.signing_generation != generation => {}
+                Ok(rows) => {
+                    view.messages.update(cx, |messages, cx| {
+                        messages.dismiss_group(copy::SIGNING_LOAD_GROUP, cx)
+                    });
+                    view.model.set_signing(rows);
+                    cx.notify();
+                }
+                Err(error) => report_to(
+                    &view.messages,
+                    copy::SIGNING_LOAD_GROUP,
+                    MessageKind::SettingsFailed,
+                    None,
+                    copy::SIGNING_LOAD_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
     }
 
     pub fn managed_page(&self) -> Option<ManagedPage> {
@@ -159,6 +198,7 @@ impl SettingsView {
     pub fn set_repository(&mut self, repository: Option<PathBuf>, cx: &mut Context<Self>) {
         self.repository = repository;
         self.outcome.clear();
+        self.load_signing(cx);
         if self.managed_page() == Some(ManagedPage::EngineRemotes) {
             self.load_managed(ManagedPage::EngineRemotes, cx);
         }
@@ -450,7 +490,44 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
+    fn apply_signing(&mut self, key: SigningKey, change: SettingChange, cx: &mut Context<Self>) {
+        let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx.background_spawn(async move {
+                match change {
+                    SettingChange::Set(value) => signing_rows::save(key, value),
+                    SettingChange::Ecosystems(_)
+                    | SettingChange::Derivations(_)
+                    | SettingChange::Binding(_)
+                    | SettingChange::Reset => Err(Error::SettingsEdit {
+                        key: key.config_key(),
+                        reason: SettingsEditRejection::ValueKindMismatch,
+                    }),
+                }
+            });
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(()) => view.load_signing(cx),
+                Err(error) => view.report(
+                    MessageKind::SettingsFailed,
+                    Some(key.config_key().to_owned()),
+                    copy::SETTINGS_WRITE_FAILED,
+                    error.to_string(),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    pub fn apply_edit(&mut self, edit: SettingEdit, cx: &mut Context<Self>) {
+        if let Some(key) = SigningKey::from_config_key(edit.key) {
+            self.apply_signing(key, edit.change, cx);
+            return;
+        }
         let key = edit.key;
         let store = Arc::clone(&self.store);
         let common = self.model.common().map(Path::to_path_buf);
@@ -571,10 +648,10 @@ impl SettingsView {
     }
 
     fn begin(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let current = match self.model.row(key).map(|row| &row.display) {
+        let current = match self.model.display(key) {
             Some(SettingDisplay::Text(text)) => Ok(text.clone()),
             Some(SettingDisplay::Number { value, bounds }) => Ok(bounds.unit.format(*value)),
-            Some(SettingDisplay::Derivations(_)) => Ok(String::new()),
+            Some(SettingDisplay::Derivations(_) | SettingDisplay::UnsetText) => Ok(String::new()),
             Some(_) => Err(SettingsEditRejection::ValueKindMismatch),
             None => Err(SettingsEditRejection::StoredValueMissing),
         };
@@ -600,11 +677,11 @@ impl SettingsView {
         let Some((key, text)) = self.editing.take() else {
             return;
         };
-        let Some(row) = self.model.row(key) else {
+        let Some(display) = self.model.display(key).cloned() else {
             self.reject(key, SettingsEditRejection::StoredValueMissing, cx);
             return;
         };
-        match row.display.clone() {
+        match display {
             SettingDisplay::Number { value, bounds } => match bounds.parse(&text) {
                 Ok(parsed) if parsed == value => {}
                 Ok(parsed) => self.apply_edit(
@@ -638,6 +715,7 @@ impl SettingsView {
                 ),
             },
             SettingDisplay::Text(current) if current == text => {}
+            SettingDisplay::UnsetText if text.is_empty() => {}
             _ => self.apply_edit(
                 SettingEdit { key, change: SettingChange::Set(SettingValue::Text(text)) },
                 cx,
@@ -775,40 +853,48 @@ impl SettingsView {
         body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
     }
 
-    fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
+    fn render_page(&self, page: &SettingsPage, cx: &mut Context<Self>) -> AnyElement {
         if let Some(state) = self.managed_state() {
             return settings_page(self.managed_body(state, cx));
         }
         let scope = self.model.scope();
-        let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable) => {
-                empty_state(copy::SETTINGS_UNAVAILABLE, None, SETTINGS_UNAVAILABLE_SELECTOR)
-            }
-            (SettingScope::Repository, RepositoryTarget::None, _) => {
-                empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
-            }
-            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => empty_state(
-                copy::SETTINGS_REPOSITORY_UNAVAILABLE,
-                None,
-                SETTINGS_UNAVAILABLE_SELECTOR,
-            ),
-            _ => {
-                let handlers = Self::handlers(cx);
-                div().flex().flex_col().children(rows.iter().map(|row| {
-                    let buffer = self
-                        .editing
-                        .as_ref()
-                        .filter(|(key, _)| *key == row.descriptor.key)
-                        .map(|(_, buffer)| buffer.as_str());
-                    let state = SettingRowState {
-                        editing: buffer,
+        let body =
+            match (scope, self.model.target(), self.model.state()) {
+                (_, _, SettingsState::Unavailable) => {
+                    empty_state(copy::SETTINGS_UNAVAILABLE, None, SETTINGS_UNAVAILABLE_SELECTOR)
+                }
+                (SettingScope::Repository, RepositoryTarget::None, _) => {
+                    empty_state(copy::SETTINGS_NO_REPOSITORY, None, SETTINGS_UNAVAILABLE_SELECTOR)
+                }
+                (SettingScope::Repository, RepositoryTarget::Unresolved, _) => empty_state(
+                    copy::SETTINGS_REPOSITORY_UNAVAILABLE,
+                    None,
+                    SETTINGS_UNAVAILABLE_SELECTOR,
+                ),
+                _ => {
+                    let handlers = Self::handlers(cx);
+                    let state = |key: &str| SettingRowState {
+                        editing: self
+                            .editing
+                            .as_ref()
+                            .filter(|(editing, _)| *editing == key)
+                            .map(|(_, buffer)| buffer.as_str()),
                         recording: self.recording,
                         shortcuts: &self.shortcuts,
                     };
-                    setting_row(row, scope, state, &handlers)
-                }))
-            }
-        };
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(page.rows.iter().map(|row| {
+                            setting_row(row, scope, state(row.descriptor.key), &handlers)
+                        }))
+                        .children(
+                            page.signing.iter().map(|row| {
+                                signing_row(row, state(row.key.config_key()), &handlers)
+                            }),
+                        )
+                }
+            };
         settings_page(body)
     }
 }
@@ -848,7 +934,7 @@ impl Render for SettingsView {
             self.managed_page(),
             &on_managed,
         );
-        let page = self.render_page(&page.rows, cx);
+        let page = self.render_page(&page, cx);
         let close = div().debug_selector(|| SETTINGS_CLOSE_ID.to_owned()).child(text_action(
             SETTINGS_CLOSE_ID,
             copy::SETTINGS_CLOSE,

@@ -122,6 +122,7 @@ pub enum SettingDisplay {
     Choice { options: &'static [&'static str], current: String },
     Number { value: u64, bounds: NumberBounds },
     Text(String),
+    UnsetText,
     Bindings(BTreeMap<String, String>),
     Ecosystems(Vec<Ecosystem>),
     Derivations(Vec<ReviewDerivationRule>),

@@ -24,11 +24,16 @@ use gitvane_gpui::views::{SettingsClosed, SettingsView};
 use gpui::prelude::*;
 use gpui::{Context, TestAppContext, VisualTestContext, Window};
 use shared_types::settings_schema::{SETTING_DESCRIPTORS, SettingCategory, SettingScope};
-use shared_types::{AppSettings, RepositorySettings};
+use shared_types::{
+    AppSettings, EffectiveSigningValues, RepositorySettings, SigningFormat, SigningSettings,
+    SigningValues, SourcedSigningValue,
+};
 use workspace_runtime::settings_document::{
     Origin, SettingChange, SettingDisplay, SettingEdit, SettingRow, SettingsDocument,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, SettingsEvent, Sourced};
+
+use workspace_runtime::signing_rows::{SigningKey, signing_rows};
 
 const STRUCTURAL_MERGE_KEY: &str = "structuralMergeEnabled";
 const OS_SANDBOX_KEY: &str = "osSandboxAgentsEnabled";
@@ -41,6 +46,10 @@ const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
 const NON_UTF8_BYTE: u8 = 0xff;
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
+
+const SIGNING_QUERY: &str = "signing key";
+
+const LOCAL_LEVEL: &str = "local";
 
 fn effective() -> EffectiveSettings {
     EffectiveSettings {
@@ -633,4 +642,77 @@ fn search_filters_managed_pages_and_no_match_needs_both_empty() {
     model.set_query(NO_MATCH_QUERY.to_owned());
     let page = model.page();
     assert!(page.pages.is_empty() && page.categories.is_empty());
+}
+
+fn sourced(value: &str, level: Option<&str>) -> SourcedSigningValue {
+    SourcedSigningValue { value: Some(value.to_owned()), level: level.map(str::to_owned) }
+}
+
+fn signing_settings() -> SigningSettings {
+    SigningSettings {
+        global: SigningValues {
+            format: SigningFormat::Ssh,
+            key: Some("global-key".to_owned()),
+            commit_sign: true,
+            tag_sign: false,
+            gpg_program: None,
+            ssh_program: None,
+        },
+        effective: Some(EffectiveSigningValues {
+            format: sourced("ssh", Some(LOCAL_LEVEL)),
+            key: sourced("local-key", Some(LOCAL_LEVEL)),
+            commit_sign: sourced("true", Some("global")),
+            tag_sign: sourced("false", None),
+            gpg_program: SourcedSigningValue { value: None, level: None },
+            ssh_program: SourcedSigningValue { value: None, level: None },
+        }),
+    }
+}
+
+#[test]
+
+fn signing_rows_carry_global_values_and_the_effective_source() {
+    let rows = signing_rows(&signing_settings());
+    assert_eq!(rows.len(), SigningKey::ALL.len());
+    let keys: std::collections::BTreeSet<&str> =
+        rows.iter().map(|row| row.key.config_key()).collect();
+    assert_eq!(keys.len(), rows.len());
+    assert!(rows.iter().all(|row| row.effective.is_some()));
+    let key = rows.iter().find(|row| row.key == SigningKey::Key).expect("key row");
+    assert_eq!(key.display, SettingDisplay::Text("global-key".to_owned()));
+    assert_eq!(key.effective.as_ref().and_then(|value| value.level.as_deref()), Some(LOCAL_LEVEL));
+    let global_only = SigningSettings { effective: None, ..signing_settings() };
+    assert!(signing_rows(&global_only).iter().all(|row| row.effective.is_none()));
+}
+
+#[test]
+
+fn signing_rows_join_the_git_category_and_follow_the_query() {
+    let mut model = model(None);
+    let git_count = |model: &SettingsModel| {
+        model
+            .page()
+            .categories
+            .iter()
+            .find(|entry| entry.category == SettingCategory::Git)
+            .map(|entry| entry.count)
+    };
+    let before = git_count(&model).expect("git descriptors");
+    model.set_signing(signing_rows(&signing_settings()));
+    assert_eq!(git_count(&model), Some(before + SigningKey::ALL.len()));
+    model.select(SettingCategory::Git);
+    let page = model.page();
+    assert_eq!(page.rows.len(), before);
+    assert_eq!(page.signing.len(), SigningKey::ALL.len());
+    model.set_query(SIGNING_QUERY.to_owned());
+    let page = model.page();
+    assert_eq!(page.selected, Some(SettingCategory::Git));
+    assert!(page.rows.iter().all(|row| SigningKey::from_config_key(row.descriptor.key).is_none()));
+    assert_eq!(page.signing.len(), 1);
+    assert_eq!(
+        model.display(SigningKey::Key.config_key()),
+        Some(&SettingDisplay::Text("global-key".to_owned()))
+    );
+    model.set_scope(SettingScope::Repository);
+    assert!(model.page().signing.is_empty());
 }

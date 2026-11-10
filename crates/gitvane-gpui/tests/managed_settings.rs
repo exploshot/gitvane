@@ -16,13 +16,14 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, RepositoryData,
     RepositoryTarget, TagState, about_rows, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows, signing_rows,
+    layer_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::SettingsView;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::Error;
+use shared_types::RemoteEntry;
 use shared_types::provider::{
     ProviderAccount, ProviderDeployment, ProviderKind, ProviderTokenKind,
 };
@@ -30,19 +31,25 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::{RemoteDeploymentConsentGrant, RemoteDeploymentConsentList};
 use shared_types::settings_schema::SETTING_DESCRIPTORS;
-use shared_types::{RemoteEntry, SigningFormat, SigningSettings, SigningValues};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
+use workspace_runtime::settings_document::{
+    SettingChange, SettingDisplay, SettingEdit, SettingValue,
+};
+use workspace_runtime::signing_rows::SigningKey;
 
 const SETTLE_ATTEMPTS: usize = 200;
 const SETTLE_PAUSE: Duration = Duration::from_millis(25);
 const SCHEMA: u32 = 14;
 const ABOUT_ROW_COUNT: usize = 4;
-const SIGNING_ROW_COUNT: usize = 6;
-const FORMAT_SWITCH_COUNT: usize = 2;
 const HOME_VARIABLE: &str = "HOME";
 const CHILD_TEST: &str = "every_managed_page_loads_child";
+const SIGNING_CHILD_TEST: &str = "signing_edits_child";
+const SSH_FORMAT: &str = "ssh";
+const LOCAL_KEY: &str = "local-signing-key";
+const LOCAL_LEVEL: &str = "local";
+const INVALID_PROGRAM: &str = "../escape";
 const SEEDED_LOGIN: &str = "seeded-login";
 const SECRET_WORDS: [&str; 4] = ["token", "secret", "password", "credential"];
 const REJECTED_ACCOUNT: &str = "not a valid account id";
@@ -121,7 +128,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
         let messages = messages.clone();
         move |_, cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
-            view.attach_managed(backend);
+            view.attach_managed(backend, cx);
             view
         }
     });
@@ -154,20 +161,13 @@ fn loaded_rows(fixture: &Fixture, cx: &mut VisualTestContext) -> Option<usize> {
 }
 
 fn guaranteed_rows(page: ManagedPage) -> bool {
-    matches!(
-        page,
-        ManagedPage::CommitSigning
-            | ManagedPage::GuestImage
-            | ManagedPage::EngineRemotes
-            | ManagedPage::About
-    )
+    matches!(page, ManagedPage::GuestImage | ManagedPage::EngineRemotes | ManagedPage::About)
 }
 
-#[test]
-fn every_managed_page_loads_its_rows() {
+fn run_isolated(child: &str) {
     let home = tempfile::tempdir().expect("home");
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--ignored", "--exact", CHILD_TEST, "--nocapture"])
+        .args(["--ignored", "--exact", child, "--nocapture"])
         .env(HOME_VARIABLE, home.path())
         .output()
         .expect("child");
@@ -177,6 +177,16 @@ fn every_managed_page_loads_its_rows() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn every_managed_page_loads_its_rows() {
+    run_isolated(CHILD_TEST);
+}
+
+#[test]
+fn signing_edits_persist_report_and_show_the_repository_source() {
+    run_isolated(SIGNING_CHILD_TEST);
 }
 
 #[gpui::test]
@@ -226,26 +236,6 @@ fn failing_layer_removal_reaches_the_message_centre(cx: &mut TestAppContext) {
     fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
-}
-
-#[test]
-fn signing_rows_offer_the_other_formats_and_both_toggles() {
-    let settings = SigningSettings {
-        global: SigningValues {
-            format: SigningFormat::Openpgp,
-            key: None,
-            commit_sign: false,
-            tag_sign: true,
-            gpg_program: None,
-            ssh_program: None,
-        },
-        effective: None,
-    };
-    let rows = signing_rows(&settings);
-    assert_eq!(rows.len(), SIGNING_ROW_COUNT);
-    assert_eq!(rows[0].actions.len(), FORMAT_SWITCH_COUNT);
-    assert!(rows[1..3].iter().all(|row| row.actions.len() == 1));
-    assert!(rows[3..].iter().all(|row| row.actions.is_empty()));
 }
 
 #[test]
@@ -587,4 +577,73 @@ fn revoking_a_missing_grant_reaches_the_message_centre(cx: &mut TestAppContext) 
     fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
+}
+
+fn signing_display(
+    fixture: &Fixture,
+    key: SigningKey,
+    cx: &mut VisualTestContext,
+) -> Option<SettingDisplay> {
+    fixture.view.read_with(cx, |view, _| {
+        view.model().signing().iter().find(|row| row.key == key).map(|row| row.display.clone())
+    })
+}
+
+fn signing_edit(key: SigningKey, value: SettingValue) -> SettingEdit {
+    SettingEdit { key: key.config_key(), change: SettingChange::Set(value) }
+}
+
+#[gpui::test]
+#[ignore = "isolated home directory"]
+fn signing_edits_child(cx: &mut TestAppContext) {
+    let (fixture, window_cx) = mount(cx);
+    assert!(settle(window_cx, |cx| {
+        fixture.view.read_with(cx, |view, _| !view.model().signing().is_empty())
+    }));
+    let rows = fixture.view.read_with(window_cx, |view, _| view.model().signing().to_vec());
+    assert_eq!(rows.len(), SigningKey::ALL.len());
+    assert!(rows.iter().all(|row| row.effective.is_none()));
+    fixture.view.update(window_cx, |view, cx| {
+        view.apply_edit(
+            signing_edit(SigningKey::Format, SettingValue::Choice(SSH_FORMAT.to_owned())),
+            cx,
+        )
+    });
+    let ssh = SettingDisplay::Choice {
+        options: &["openpgp", "ssh", "x509"],
+        current: SSH_FORMAT.to_owned(),
+    };
+    assert!(settle(window_cx, |cx| signing_display(&fixture, SigningKey::Format, cx)
+        == Some(ssh.clone())));
+    assert!(summaries(&fixture, window_cx).is_empty());
+    fixture.view.update(window_cx, |view, cx| {
+        view.apply_edit(
+            signing_edit(SigningKey::GpgProgram, SettingValue::Text(INVALID_PROGRAM.to_owned())),
+            cx,
+        )
+    });
+    assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
+    assert_eq!(summaries(&fixture, window_cx), vec![copy::SETTINGS_WRITE_FAILED.to_owned()]);
+    assert_eq!(
+        signing_display(&fixture, SigningKey::GpgProgram, window_cx),
+        Some(SettingDisplay::UnsetText)
+    );
+    let work = fixture.directory.path().join("repository");
+    std::fs::create_dir_all(&work).expect("repository");
+    git(&work, &["init", "-b", MAIN]);
+    git(&work, &["config", "--local", "user.signingkey", LOCAL_KEY]);
+    fixture.view.update(window_cx, |view, cx| view.set_repository(Some(work.clone()), cx));
+    let local_key = |cx: &mut VisualTestContext| {
+        fixture.view.read_with(cx, |view, _| {
+            view.model()
+                .signing()
+                .iter()
+                .find(|row| row.key == SigningKey::Key)
+                .and_then(|row| row.effective.clone())
+        })
+    };
+    assert!(settle(window_cx, |cx| local_key(cx).is_some()));
+    let effective = local_key(window_cx).expect("effective key");
+    assert_eq!(effective.value.as_deref(), Some(LOCAL_KEY));
+    assert_eq!(effective.level.as_deref(), Some(LOCAL_LEVEL));
 }

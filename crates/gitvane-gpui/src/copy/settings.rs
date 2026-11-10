@@ -1,4 +1,6 @@
+use shared_types::SourcedSigningValue;
 use shared_types::settings_schema::{SettingCategory, SettingScope};
+use workspace_runtime::signing_rows::SigningKey;
 
 pub const SETTINGS_TITLE: &str = "Settings";
 pub const SETTINGS_SEARCH_PLACEHOLDER: &str = "Search settings";
@@ -81,4 +83,44 @@ pub fn category_label(category: SettingCategory) -> &'static str {
         SettingCategory::Sandboxing => "Sandboxing",
         SettingCategory::Worktrees => "Worktrees",
     }
+}
+
+pub const SIGNING_LOAD_FAILED: &str = "Commit signing settings could not be loaded";
+pub const SIGNING_LOAD_GROUP: &str = "settings-signing-load";
+pub const JOB_LOADING_SIGNING: &str = "Reading commit signing settings";
+pub const SIGNING_EFFECTIVE: &str = "In this repository";
+pub const SIGNING_DEFAULT_SOURCE: &str = "default";
+
+pub fn signing_label(key: SigningKey) -> &'static str {
+    match key {
+        SigningKey::Format => "Signature format",
+        SigningKey::Key => "Signing key",
+        SigningKey::CommitSign => "Sign commits",
+        SigningKey::TagSign => "Sign tags",
+        SigningKey::GpgProgram => "GPG program",
+        SigningKey::SshProgram => "SSH signing program",
+    }
+}
+
+pub fn signing_description(key: SigningKey) -> &'static str {
+    match key {
+        SigningKey::Format => "Signature format used for commits and tags.",
+        SigningKey::Key => "Key identifier or public key path used to sign.",
+        SigningKey::CommitSign => "Sign every commit.",
+        SigningKey::TagSign => "Sign every tag.",
+        SigningKey::GpgProgram => "Program that creates OpenPGP and X.509 signatures.",
+        SigningKey::SshProgram => "Program that creates SSH signatures.",
+    }
+}
+
+pub fn signing_effective(effective: &SourcedSigningValue) -> String {
+    let value = match &effective.value {
+        Some(value) => value.as_str(),
+        None => SETTINGS_NOT_SET,
+    };
+    let source = match &effective.level {
+        Some(level) => level.as_str(),
+        None => SIGNING_DEFAULT_SOURCE,
+    };
+    format!("{SIGNING_EFFECTIVE}: {value} ({source})")
 }

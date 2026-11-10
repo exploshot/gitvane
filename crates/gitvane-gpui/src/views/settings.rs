@@ -19,8 +19,8 @@ use workspace_runtime::settings_document::{
 use workspace_runtime::settings_watch::{SettingsEvent, SettingsWatch};
 
 use crate::atoms::{
-    ActionHandler, edited_query, edited_text, heading, muted_text, pressable, search_field,
-    section_title, tab_pill, text_action,
+    ActionHandler, edited_query, edited_text, heading, pressable, search_field, section_title,
+    tab_pill, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -34,10 +34,37 @@ use crate::molecules::{BeginTextHandler, EditHandler, SettingRowHandlers, settin
 use crate::organisms::settings_tree;
 use crate::theme;
 
-fn load_state(store: &SqlStore, common: Option<&Path>) -> SettingsState {
+fn report_to(
+    messages: &Entity<MessageCentre>,
+    kind: MessageKind,
+    code: Option<String>,
+    summary: &'static str,
+    detail: String,
+    cx: &mut App,
+) {
+    let key = MessageKey { group: copy::SETTINGS_GROUP.to_owned(), kind, code };
+    messages.update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
+}
+
+fn load_state(
+    store: &SqlStore,
+    messages: &Entity<MessageCentre>,
+    common: Option<&Path>,
+    cx: &mut App,
+) -> SettingsState {
     match SettingsDocument::load(store, common) {
         Ok(document) => SettingsState::Loaded(document),
-        Err(error) => SettingsState::Unavailable(error.to_string()),
+        Err(error) => {
+            report_to(
+                messages,
+                MessageKind::SettingsFailed,
+                None,
+                copy::SETTINGS_LOAD_FAILED,
+                error.to_string(),
+                cx,
+            );
+            SettingsState::Unavailable
+        }
     }
 }
 
@@ -59,7 +86,7 @@ impl SettingsView {
         target: RepositoryTarget,
         cx: &mut Context<Self>,
     ) -> Self {
-        let state = load_state(&store, target.common());
+        let state = load_state(&store, &messages, target.common(), cx);
         let mut view = Self {
             store,
             messages,
@@ -82,7 +109,7 @@ impl SettingsView {
     }
 
     pub fn set_target(&mut self, target: RepositoryTarget, cx: &mut Context<Self>) {
-        let state = load_state(&self.store, target.common());
+        let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
         self.editing = None;
         self.start_watch(cx);
@@ -97,9 +124,7 @@ impl SettingsView {
         detail: String,
         cx: &mut Context<Self>,
     ) {
-        let key = MessageKey { group: copy::SETTINGS_GROUP.to_owned(), kind, code };
-        self.messages
-            .update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));
+        report_to(&self.messages, kind, code, summary, detail, cx);
     }
 
     fn start_watch(&mut self, cx: &mut Context<Self>) {
@@ -158,7 +183,20 @@ impl SettingsView {
                     None => String::new(),
                 };
                 let detail = format!("{}{location}: {reason}", path.display());
-                let scope = self.scope_of(&path);
+                let scope = match self.scope_of(&path) {
+                    Ok(Some(scope)) => scope,
+                    Ok(None) => return,
+                    Err(error) => {
+                        self.report(
+                            MessageKind::SettingsFailed,
+                            Some(path.display().to_string()),
+                            copy::SETTINGS_EVENT_UNRESOLVED,
+                            error.to_string(),
+                            cx,
+                        );
+                        return;
+                    }
+                };
                 let key = MessageKey {
                     group: copy::invalid_group(scope).to_owned(),
                     kind: MessageKind::SettingsInvalid,
@@ -171,16 +209,19 @@ impl SettingsView {
         }
     }
 
-    fn scope_of(&self, path: &Path) -> SettingScope {
-        if matches!(self.settings_file(SettingScope::Repository), Ok(file) if file == path) {
-            SettingScope::Repository
-        } else {
-            SettingScope::Global
+    fn scope_of(&self, path: &Path) -> Result<Option<SettingScope>> {
+        if self.settings_file(SettingScope::Global)? == path {
+            return Ok(Some(SettingScope::Global));
+        }
+        match self.model.common() {
+            None => Ok(None),
+            Some(_) => Ok((self.settings_file(SettingScope::Repository)? == path)
+                .then_some(SettingScope::Repository)),
         }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let state = load_state(&self.store, self.model.common());
+        let state = load_state(&self.store, &self.messages, self.model.common(), cx);
         self.model.reload(state);
         cx.notify();
     }
@@ -326,14 +367,12 @@ impl SettingsView {
     fn render_page(&self, rows: &[&SettingRow], cx: &mut Context<Self>) -> AnyElement {
         let scope = self.model.scope();
         let body = match (scope, self.model.target(), self.model.state()) {
-            (_, _, SettingsState::Unavailable(reason)) => {
-                unavailable(copy::SETTINGS_UNAVAILABLE, Some(reason.as_str()))
-            }
+            (_, _, SettingsState::Unavailable) => unavailable(copy::SETTINGS_UNAVAILABLE),
             (SettingScope::Repository, RepositoryTarget::None, _) => {
-                unavailable(copy::SETTINGS_NO_REPOSITORY, None)
+                unavailable(copy::SETTINGS_NO_REPOSITORY)
             }
-            (SettingScope::Repository, RepositoryTarget::Unresolved(reason), _) => {
-                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE, Some(reason.as_str()))
+            (SettingScope::Repository, RepositoryTarget::Unresolved, _) => {
+                unavailable(copy::SETTINGS_REPOSITORY_UNAVAILABLE)
             }
             _ => {
                 let handlers = Self::handlers(cx);
@@ -359,7 +398,7 @@ impl SettingsView {
     }
 }
 
-fn unavailable(line: &'static str, reason: Option<&str>) -> Div {
+fn unavailable(line: &'static str) -> Div {
     div()
         .debug_selector(|| SETTINGS_UNAVAILABLE_SELECTOR.to_owned())
         .flex()
@@ -367,7 +406,6 @@ fn unavailable(line: &'static str, reason: Option<&str>) -> Div {
         .gap_1()
         .py_4()
         .child(section_title(line))
-        .children(reason.map(|reason| muted_text(reason.to_owned())))
 }
 
 impl Render for SettingsView {

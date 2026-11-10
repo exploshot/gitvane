@@ -10,7 +10,7 @@ use gpui::{
 };
 
 use crate::atoms::ActionHandler;
-use crate::messages::MessageCentre;
+use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{CommitDrafts, RepositoryTarget, ShellPage};
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::runtime::RepositoryRuntime;
@@ -91,18 +91,33 @@ impl AppShell {
         self
     }
 
-    fn settings_target(&self) -> RepositoryTarget {
+    fn settings_target(&self, cx: &mut Context<Self>) -> RepositoryTarget {
         let (Some(runtime), Some(path)) = (&self.repository_runtime, &self.open_path) else {
             return RepositoryTarget::None;
         };
         match runtime.common_directory(path) {
             Ok(common) => RepositoryTarget::Resolved(common),
-            Err(error) => RepositoryTarget::Unresolved(error.to_string()),
+            Err(error) => {
+                let key = MessageKey {
+                    group: copy::SETTINGS_GROUP.to_owned(),
+                    kind: MessageKind::SettingsFailed,
+                    code: Some(path.display().to_string()),
+                };
+                self.messages.update(cx, |messages, cx| {
+                    messages.push_keyed(
+                        key,
+                        copy::SETTINGS_REPOSITORY_UNAVAILABLE,
+                        Some(error.to_string()),
+                        cx,
+                    )
+                });
+                RepositoryTarget::Unresolved
+            }
         }
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
-        let target = self.settings_target();
+        let target = self.settings_target(cx);
         if let Some(settings) = &self.settings {
             settings.update(cx, |settings, cx| settings.set_target(target, cx));
         }

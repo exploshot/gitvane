@@ -25,7 +25,6 @@ const DESCRIPTOR_FLOOR: usize = 30;
 const DISPLAY_KIND_COUNT: usize = 6;
 const SANDBOX_QUERY: &str = "SANDBOX";
 const NO_MATCH_QUERY: &str = "zzzz-no-such-setting";
-const SETTINGS_FILE_NAME: &str = "settings.toml";
 const INVALID_LINE: u32 = 3;
 const INVALID_REASON: &str = "expected a table";
 
@@ -133,10 +132,7 @@ fn scope_switch_shows_inherited_then_overridden() {
 
 #[test]
 fn unavailable_state_renders_no_rows() {
-    let model = SettingsModel::new(
-        SettingsState::Unavailable("settings file unreadable".to_owned()),
-        RepositoryTarget::None,
-    );
+    let model = SettingsModel::new(SettingsState::Unavailable, RepositoryTarget::None);
     let page = model.page();
     assert!(!page.categories.is_empty());
     assert!(page.rows.is_empty());
@@ -211,6 +207,7 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
     let store = std::sync::Arc::new(
         store::open_app_sql_store(&directory.path().join("state")).expect("store"),
     );
+    let settings_path = store::global_settings_path(&store).expect("path");
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let (view, window_cx) = cx.add_window_view({
@@ -218,10 +215,17 @@ fn invalid_file_event_reports_once_and_clears_when_the_file_becomes_valid(cx: &m
         move |_, cx| SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
     });
     let invalid = || SettingsEvent::Invalid {
-        path: directory.path().join(SETTINGS_FILE_NAME),
+        path: settings_path.clone(),
         line: Some(INVALID_LINE),
         reason: INVALID_REASON.to_owned(),
     };
+    let stale = SettingsEvent::Invalid {
+        path: directory.path().join("closed-repository.toml"),
+        line: None,
+        reason: INVALID_REASON.to_owned(),
+    };
+    view.update(window_cx, |view, cx| view.apply_event(stale, cx));
+    assert!(messages.read_with(window_cx, |messages, _| messages.entries().is_empty()));
     view.update(window_cx, |view, cx| view.apply_event(invalid(), cx));
     view.update(window_cx, |view, cx| view.apply_event(invalid(), cx));
     let reported = messages.read_with(window_cx, |messages, _| {

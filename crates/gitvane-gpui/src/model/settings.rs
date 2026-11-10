@@ -1,9 +1,12 @@
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use shared_types::settings_schema::{
     SETTING_DESCRIPTORS, SettingCategory, SettingDescriptor, SettingScope,
 };
 use workspace_runtime::settings_document::{SettingRow, SettingsDocument};
+
+const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
@@ -14,7 +17,7 @@ pub enum ShellPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RepositoryTarget {
     None,
-    Unresolved(String),
+    Unresolved,
     Resolved(PathBuf),
 }
 
@@ -22,7 +25,7 @@ impl RepositoryTarget {
     pub fn common(&self) -> Option<&Path> {
         match self {
             Self::Resolved(common) => Some(common),
-            Self::None | Self::Unresolved(_) => None,
+            Self::None | Self::Unresolved => None,
         }
     }
 }
@@ -30,7 +33,7 @@ impl RepositoryTarget {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettingsState {
     Loaded(SettingsDocument),
-    Unavailable(String),
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,19 +54,46 @@ pub struct SettingsModel {
     scope: SettingScope,
     query: String,
     category: Option<SettingCategory>,
+    matching: Vec<&'static SettingDescriptor>,
     state: SettingsState,
     target: RepositoryTarget,
 }
 
-fn matches(descriptor: &SettingDescriptor, needle: &str) -> bool {
-    [descriptor.label, descriptor.key, descriptor.description]
+static SEARCH_TEXT: OnceLock<Vec<String>> = OnceLock::new();
+
+fn search_text() -> &'static [String] {
+    SEARCH_TEXT.get_or_init(|| {
+        SETTING_DESCRIPTORS
+            .iter()
+            .map(|descriptor| {
+                [descriptor.label, descriptor.key, descriptor.description]
+                    .join(SEARCH_FIELD_SEPARATOR)
+                    .to_lowercase()
+            })
+            .collect()
+    })
+}
+
+fn matching_descriptors(scope: SettingScope, query: &str) -> Vec<&'static SettingDescriptor> {
+    let needle = query.to_lowercase();
+    SETTING_DESCRIPTORS
         .iter()
-        .any(|field| field.to_lowercase().contains(needle))
+        .zip(search_text())
+        .filter(|(descriptor, text)| descriptor.scope == scope && text.contains(&needle))
+        .map(|(descriptor, _)| descriptor)
+        .collect()
 }
 
 impl SettingsModel {
     pub fn new(state: SettingsState, target: RepositoryTarget) -> Self {
-        Self { scope: SettingScope::Global, query: String::new(), category: None, state, target }
+        Self {
+            scope: SettingScope::Global,
+            query: String::new(),
+            category: None,
+            matching: matching_descriptors(SettingScope::Global, ""),
+            state,
+            target,
+        }
     }
 
     pub fn scope(&self) -> SettingScope {
@@ -98,9 +128,11 @@ impl SettingsModel {
     pub fn set_scope(&mut self, scope: SettingScope) {
         self.scope = scope;
         self.category = None;
+        self.matching = matching_descriptors(scope, &self.query);
     }
 
     pub fn set_query(&mut self, query: String) {
+        self.matching = matching_descriptors(self.scope, &query);
         self.query = query;
     }
 
@@ -113,18 +145,14 @@ impl SettingsModel {
             SettingsState::Loaded(document) => {
                 document.rows(self.scope).find(|row| row.descriptor.key == key)
             }
-            SettingsState::Unavailable(_) => None,
+            SettingsState::Unavailable => None,
         }
     }
 
     pub fn page(&self) -> SettingsPage<'_> {
-        let needle = self.query.to_lowercase();
-        let matching: Vec<&'static SettingDescriptor> = SETTING_DESCRIPTORS
-            .iter()
-            .filter(|descriptor| descriptor.scope == self.scope && matches(descriptor, &needle))
-            .collect();
+        let matching = &self.matching;
         let mut categories: Vec<CategoryEntry> = Vec::new();
-        for descriptor in &matching {
+        for descriptor in matching {
             match categories.iter_mut().find(|entry| entry.category == descriptor.category) {
                 Some(entry) => entry.count += 1,
                 None => categories.push(CategoryEntry { category: descriptor.category, count: 1 }),
@@ -143,7 +171,7 @@ impl SettingsModel {
                         && matching.iter().any(|descriptor| descriptor.key == row.descriptor.key)
                 })
                 .collect(),
-            SettingsState::Unavailable(_) => Vec::new(),
+            SettingsState::Unavailable => Vec::new(),
         };
         SettingsPage { categories, selected, rows }
     }

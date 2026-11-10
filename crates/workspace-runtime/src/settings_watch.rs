@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread::JoinHandle;
 use std::time::Instant;
@@ -14,6 +15,7 @@ use crate::repository_watch::{CoalescePolicy, io_error, next_wait_or_flush, watc
 use crate::{operational_settings, repository_settings};
 
 const WORKER_PANICKED: &str = "settings watch worker panicked";
+const EVENT_DELIVERY_FAILED: &str = "settings watch event delivery failed";
 const NO_PARENT_DIRECTORY: &str = "settings file has no parent directory";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,6 +172,7 @@ fn work(
 
 pub struct SettingsWatch {
     worker: JoinHandle<()>,
+    delivery_failed: Arc<AtomicBool>,
     watcher: RecommendedWatcher,
 }
 
@@ -191,8 +194,12 @@ impl SettingsWatch {
             None => None,
         };
         let (sender, receiver) = mpsc::channel();
+        let delivery_failed = Arc::new(AtomicBool::new(false));
+        let callback_failed = Arc::clone(&delivery_failed);
         let mut watcher = notify::recommended_watcher(move |event| {
-            sender.send(event).ok();
+            if sender.send(event).is_err() {
+                callback_failed.store(true, Ordering::SeqCst);
+            }
         })
         .map_err(watch_error)?;
         for path in std::iter::once(&global).chain(watched.as_ref().map(|watched| &watched.file)) {
@@ -203,11 +210,15 @@ impl SettingsWatch {
             watcher.watch(directory, RecursiveMode::NonRecursive).map_err(watch_error)?;
         }
         let worker = std::thread::spawn(move || work(receiver, store, global, watched, emit));
-        Ok(Self { worker, watcher })
+        Ok(Self { worker, delivery_failed, watcher })
     }
 
     pub fn stop(self) -> Result<()> {
         drop(self.watcher);
-        self.worker.join().map_err(|_| Error::Ipc { detail: WORKER_PANICKED.to_owned() })
+        self.worker.join().map_err(|_| Error::Ipc { detail: WORKER_PANICKED.to_owned() })?;
+        if self.delivery_failed.load(Ordering::SeqCst) {
+            return Err(Error::Ipc { detail: EVENT_DELIVERY_FAILED.to_owned() });
+        }
+        Ok(())
     }
 }

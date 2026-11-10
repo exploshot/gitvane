@@ -13,6 +13,7 @@ use dispatch::{
 };
 use shared_types::remote_consent::ResourceBundleStatus;
 use shared_types::repository_insights::{ActivityQuery, OwnershipGaps, RepositoryActivity};
+use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest, BranchDeleteRequest,
     BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome, CheckoutRequest,
@@ -295,7 +296,11 @@ pub async fn set_repository_settings(
         .map_err(IpcError::from)?;
     dispatch::run_custom_repository_identity_mutation(repo_path, move |_, common, checkpoint| {
         checkpoint()?;
-        workspace_runtime::repository_settings::execute(&store, &common, shared_types::repository_settings::RepositorySettingsOperation::SetStructuralMergeEnabled(structural_merge_enabled))
+        workspace_runtime::repository_settings::execute(
+            &store,
+            &common,
+            RepositorySettingsOperation::SetStructuralMergeEnabled(structural_merge_enabled),
+        )
     })
     .await
 }
@@ -310,7 +315,11 @@ pub async fn set_os_sandbox_agents_enabled(
         .map_err(IpcError::from)?;
     dispatch::run_custom_repository_identity_mutation(repo_path, move |_, common, checkpoint| {
         checkpoint()?;
-        workspace_runtime::repository_settings::execute(&store, &common, shared_types::repository_settings::RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled))
+        workspace_runtime::repository_settings::execute(
+            &store,
+            &common,
+            RepositorySettingsOperation::SetOsSandboxAgentsEnabled(enabled),
+        )
     })
     .await
 }

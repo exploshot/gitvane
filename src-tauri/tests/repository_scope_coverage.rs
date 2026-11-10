@@ -4997,12 +4997,8 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     let functions = free_functions(&commands);
     let operations = [
         ("get_repository_settings", "read", "run_repository_identity_operation"),
-        ("set_repository_settings", "set", "run_custom_repository_identity_mutation"),
-        (
-            "set_os_sandbox_agents_enabled",
-            "set_os_sandbox_agents",
-            "run_custom_repository_identity_mutation",
-        ),
+        ("set_repository_settings", "execute", "run_custom_repository_identity_mutation"),
+        ("set_os_sandbox_agents_enabled", "execute", "run_custom_repository_identity_mutation"),
     ];
     for (name, operation, chokepoint) in operations {
         let command = functions.get(name).expect("repository settings command");
@@ -5014,20 +5010,14 @@ fn repository_settings_commands_use_admitted_identity_and_runtime_store_operatio
     let runtime = parse("../crates/workspace-runtime/src/repository_settings.rs");
     let runtime_functions = free_functions(&runtime);
     assert!(runtime_functions.len() >= operations.len());
-    assert!(
-        history_call_names(&runtime_functions.get("read").expect("read").block)
-            .contains("get_repository_settings")
-    );
-    assert!(
-        history_call_names(&runtime_functions.get("set").expect("set").block)
-            .contains("put_repository_settings")
-    );
-    assert!(
-        history_call_names(
-            &runtime_functions.get("set_os_sandbox_agents").expect("OS sandbox setting").block
-        )
-        .contains("put_repository_settings")
-    );
+    let runtime_calls = |name: &str| {
+        history_call_names(&runtime_functions.get(name).expect("runtime function").block)
+    };
+    assert!(runtime_calls("read").contains("get_repository_settings"));
+    assert!(runtime_calls("write").contains("put_repository_settings"));
+    let execute = runtime_calls("execute");
+    assert!(execute.contains("read"));
+    assert!(execute.contains("write"));
 }
 
 #[test]

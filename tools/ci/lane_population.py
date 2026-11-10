@@ -416,7 +416,8 @@ ADDED_TEST_NAMES = {
         'reads::retained_plain_log_cursor_round_trips_through_admitted_reads',
         'agent_run_io::cli_stderr_tail_masks_evicted_json_escaped_credential_key',
         'agent_run_io::cli_stderr_tail_masks_evicted_fully_escaped_credential_key',
-        'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',        'settings_watch::an_external_valid_write_gives_one_changed_within_the_coalesce_window',
+        'agent_run_io::cli_stderr_tail_masks_evicted_escaped_key_with_long_separators',
+        'settings_watch::an_external_valid_write_gives_one_changed_within_the_coalesce_window',
         'settings_watch::an_invalid_write_reports_the_line_and_keeps_the_last_good_value',
         'settings_watch::recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again',
         'settings_watch::a_global_only_key_in_a_repository_file_is_rejected_and_the_override_stays_empty',
@@ -436,7 +437,8 @@ ADDED_TEST_NAMES = {
         'log::remote_log_pages_with_reduced_limit_and_rejects_unresumable_minimum_limit',
         'jira_commands::jira_list_renders_fixture_success_and_next_page',
         'jira_commands::jira_show_renders_fixture_success',
-        'jira_commands::jira_search_renders_fixture_success',        'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
+        'jira_commands::jira_search_renders_fixture_success',
+        'settings_scopes::settings_show_and_set_round_trip_in_both_scopes_and_path_prints_the_file',
     ),
 }
 

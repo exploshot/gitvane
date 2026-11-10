@@ -36,7 +36,7 @@ fn restoring() -> AppSettings {
 fn valid_global_text() -> String {
     let donor = tempfile::tempdir().expect("donor");
     let store = store::open_app_sql_store(donor.path()).expect("donor store");
-    store::put_app_settings(&store, restoring()).expect("donor write");
+    store::put_app_settings(&store, &restoring()).expect("donor write");
     std::fs::read_to_string(store::global_settings_path(&store).expect("donor path"))
         .expect("donor text")
 }
@@ -150,7 +150,7 @@ fn recovering_the_same_valid_content_after_an_invalid_write_emits_changed_again(
 #[test]
 fn a_repository_override_shadows_global_only_for_repository_scope_keys() {
     let fixture = fixture();
-    store::put_app_settings(&fixture.store, restoring()).expect("global");
+    store::put_app_settings(&fixture.store, &restoring()).expect("global");
     let unset = effective(&fixture.store, Some(&fixture.common)).expect("unset");
     assert_eq!(unset.structural_merge, Sourced { value: true, source: SettingScope::Global });
     assert_eq!(unset.os_sandbox_agents, Sourced { value: false, source: SettingScope::Global });

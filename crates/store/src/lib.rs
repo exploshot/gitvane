@@ -182,6 +182,8 @@ pub use sql::local_agent_reviews::{
     get_local_agent_suggestion, list_local_agent_reviews, save_local_agent_review,
     settle_and_carry_local_agent_suggestion, settle_local_agent_suggestion,
 };
+#[cfg(feature = "test-fixtures")]
+pub use sql::repositories::provider_repository::stage_upsert_for_test as stage_provider_repository_for_test;
 pub use sql::{
     DEFAULT_POOL_CAPACITY_SAMPLE_LIMIT, MAX_POOL_BINDINGS_PER_RUN, MAX_POOL_CAPACITY_SAMPLE_LIMIT,
     ModelPoolBindingLane, PoolTransitionContext,

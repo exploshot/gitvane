@@ -79,6 +79,14 @@ impl WriteSet {
     }
 
     pub fn stages_put<V>(&self, keyspace: &Keyspace<V>, key: &RecordKey) -> bool {
+        matches!(self.last_mutation(keyspace, key), Some(Mutation::Put(_)))
+    }
+
+    pub fn stages_delete<V>(&self, keyspace: &Keyspace<V>, key: &RecordKey) -> bool {
+        matches!(self.last_mutation(keyspace, key), Some(Mutation::Delete | Mutation::DeletePrefix))
+    }
+
+    fn last_mutation<V>(&self, keyspace: &Keyspace<V>, key: &RecordKey) -> Option<&Mutation> {
         let physical_key = keyspace.physical_key(key);
         self.writes
             .iter()
@@ -87,7 +95,7 @@ impl WriteSet {
                 Mutation::DeletePrefix => physical_key.starts_with(&write.physical_key),
                 Mutation::Put(_) | Mutation::Delete => write.physical_key == physical_key,
             })
-            .is_some_and(|write| matches!(write.mutation, Mutation::Put(_)))
+            .map(|write| &write.mutation)
     }
 
     pub fn is_empty(&self) -> bool {

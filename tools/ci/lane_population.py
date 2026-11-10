@@ -216,7 +216,7 @@ CONSOLIDATED_TESTS = {
     'git-engine': ('git_engine_integration', 2452),
     'agents': ('agents_integration', 602),
     'gitvane-core': ('issue_tracker_origin', 32),
-    'store': ('store_integration', 946),
+    'store': ('store_integration', 955),
     'ngg': ('ngg_integration', 718),
     'providers': ('providers_integration', 1032),
     'shared-errors': ('shared_errors_integration', 58),
@@ -327,7 +327,7 @@ MACOS_NAME_DIGESTS = {
 }
 FILTERED_TESTS = {
     'git-engine': ('stale_hook_gates_are_swept_before_the_next_push', 2451),
-    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 945),
+    'store': ('an_app_data_directory_owned_by_another_user_is_refused', 954),
 }
 REQUIRED_TEST_NAMES = {
     'git-engine': (
@@ -394,6 +394,15 @@ ADDED_TEST_NAMES = {
         'settings_file::a_failing_staging_cleanup_is_reported_with_the_original_failure',
         'settings_file::a_newer_settings_file_is_not_overwritten',
         'durable_workspace::corrupt_legacy_app_settings_record_opens_the_store_and_reports_unavailable',
+        'write_set_staging::an_empty_set_stages_nothing',
+        'write_set_staging::a_put_is_staged_as_a_put_only',
+        'write_set_staging::a_delete_is_staged_as_a_delete_only',
+        'write_set_staging::a_delete_after_a_put_wins',
+        'write_set_staging::a_put_after_a_delete_wins',
+        'write_set_staging::a_prefix_delete_after_a_put_removes_the_staged_put',
+        'write_set_staging::a_put_after_a_prefix_delete_is_staged',
+        'write_set_staging::a_repository_of_a_recorded_account_stages',
+        'write_set_staging::a_repository_of_an_account_deleted_in_the_same_write_set_is_rejected',
     ),
     'providers': (
         'jira::adf_nested_lists_indent_from_their_parent_markers',

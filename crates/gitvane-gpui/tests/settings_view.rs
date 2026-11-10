@@ -304,6 +304,11 @@ fn load_error_reaches_the_message_centre_and_page_shows_only_copy(cx: &mut TestA
         SettingsState::Unavailable
     );
     assert!(window_cx.debug_bounds(SETTINGS_UNAVAILABLE_SELECTOR).is_some());
+    for descriptor in SETTING_DESCRIPTORS {
+        let selector: &'static str =
+            Box::leak(setting_row_selector(descriptor.key).into_boxed_str());
+        assert!(window_cx.debug_bounds(selector).is_none());
+    }
     view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
     let recovered = summaries(&messages, window_cx);
     assert_eq!(count(&recovered, copy::SETTINGS_LOAD_FAILED), 0);
@@ -333,6 +338,11 @@ fn unresolved_target_reaches_the_message_centre_and_clears_on_recovery(cx: &mut 
         view.read_with(window_cx, |view, _| view.model().target().clone()),
         RepositoryTarget::Unresolved
     );
+    view.update(window_cx, |view, cx| {
+        view.apply_event(SettingsEvent::Changed(SettingScope::Global), cx)
+    });
+    let after_reload = summaries(&messages, window_cx);
+    assert_eq!(count(&after_reload, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 1);
     view.update(window_cx, |view, cx| view.set_target(RepositoryTarget::None, cx));
     let recovered = summaries(&messages, window_cx);
     assert_eq!(count(&recovered, copy::SETTINGS_REPOSITORY_UNAVAILABLE), 0);
@@ -402,9 +412,13 @@ fn cached_matches_follow_scope_and_query_changes() {
     model.set_scope(SettingScope::Repository);
     let repository_sandbox = expected(SettingScope::Repository, &SANDBOX_QUERY.to_lowercase());
     assert!(repository_sandbox > 0);
+    assert_ne!(global_sandbox, repository_sandbox);
     assert_eq!(total(&mut model), repository_sandbox);
     model.set_query(String::new());
-    assert_eq!(total(&mut model), expected(SettingScope::Repository, ""));
+    let repository_all = expected(SettingScope::Repository, "");
+    assert_ne!(repository_all, global_all);
+    assert_ne!(repository_all, repository_sandbox);
+    assert_eq!(total(&mut model), repository_all);
     model.set_scope(SettingScope::Global);
     assert_eq!(total(&mut model), global_all);
 }

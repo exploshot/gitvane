@@ -115,6 +115,10 @@ impl SettingsView {
     }
 
     pub fn set_target(&mut self, target: RepositoryTarget, cx: &mut Context<Self>) {
+        if target != RepositoryTarget::Unresolved {
+            self.messages
+                .update(cx, |messages, cx| messages.dismiss_group(copy::SETTINGS_TARGET_GROUP, cx));
+        }
         let state = load_state(&self.store, &self.messages, target.common(), cx);
         self.model.replace(state, target);
         self.editing = None;
@@ -126,7 +130,7 @@ impl SettingsView {
         self.set_target(RepositoryTarget::Unresolved, cx);
         report_to(
             &self.messages,
-            copy::SETTINGS_LOAD_GROUP,
+            copy::SETTINGS_TARGET_GROUP,
             MessageKind::SettingsFailed,
             None,
             copy::SETTINGS_REPOSITORY_UNAVAILABLE,

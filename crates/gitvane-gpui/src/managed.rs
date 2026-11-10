@@ -36,14 +36,11 @@ fn account(id: String) -> Result<AccountId> {
 }
 
 fn engine_runtime(engine: Option<RepositoryRuntime>) -> Result<RepositoryRuntime> {
-    engine.ok_or_else(|| Error::Validation { reason: copy::ENGINE_RUNTIME_MISSING.to_owned() })
+    engine.ok_or(Error::RepositoryNotInSession { path: None })
 }
 
 fn engine_remote(runtime: &RepositoryRuntime) -> Result<Arc<RemoteRuntime>> {
-    runtime
-        .remote()
-        .cloned()
-        .ok_or_else(|| Error::Validation { reason: copy::ENGINE_RUNTIME_MISSING.to_owned() })
+    runtime.remote().cloned().ok_or(Error::RemoteSessionUnavailable)
 }
 
 fn transport_rows(result: &TransportResult) -> Result<Vec<ManagedRow>> {
@@ -63,8 +60,7 @@ async fn transport(
     choose_remote: impl FnOnce(&mut RepositoryCommandOptions),
 ) -> Result<EngineOutcome> {
     let runtime = engine_runtime(engine)?;
-    let path = repository
-        .ok_or_else(|| Error::Validation { reason: copy::ENGINE_NO_REPOSITORY.to_owned() })?;
+    let path = repository.ok_or(Error::RepositoryNotInSession { path: None })?;
     let data = runtime.load(path.clone()).await?;
     let mut options = runtime.command_options(path.clone()).await?;
     choose_remote(&mut options);

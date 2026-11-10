@@ -11,6 +11,9 @@ use crate::copy;
 const CONSENT_ROW_PREFIX: &str = "engine-consent-";
 const REMOTE_ROW_PREFIX: &str = "engine-remote-";
 const UPDATE_ROW_PREFIX: &str = "engine-update-";
+const REPOSITORY_ROW_ID: &str = "engine-repository";
+const PATH_ROW_ID: &str = "engine-path";
+const BRANCH_ROW_ID: &str = "engine-branch";
 
 fn consent_rows(grants: &RemoteDeploymentConsentList) -> Vec<ManagedRow> {
     if grants.grants.is_empty() {
@@ -26,14 +29,11 @@ fn consent_rows(grants: &RemoteDeploymentConsentList) -> Vec<ManagedRow> {
         .iter()
         .map(|grant| {
             let key = grant.consent_key();
-            let detail = match grant.proxy_jump.as_ref().or(grant.proxy_command.as_ref()) {
-                Some(proxy) => proxy.clone(),
-                None => copy::ENGINE_CONSENT_APPROVED.to_owned(),
-            };
+            let proxy = grant.proxy_jump.as_ref().or(grant.proxy_command.as_ref()).cloned();
             row(
                 format!("{CONSENT_ROW_PREFIX}{key}"),
                 copy::consent_destination(grant.user.as_deref(), &grant.host, grant.port),
-                detail,
+                &proxy,
                 vec![action(copy::ACTION_REVOKE, ManagedCommand::RevokeConsent(key))],
             )
         })
@@ -43,14 +43,11 @@ fn consent_rows(grants: &RemoteDeploymentConsentList) -> Vec<ManagedRow> {
 fn repository_rows(path: &Path, data: &RepositoryData) -> Vec<ManagedRow> {
     let name = path.file_name().and_then(OsStr::to_str).map(str::to_owned);
     let branch = data.current_branch();
-    let branch_label = match branch {
-        Some(branch) => branch,
-        None => copy::ENGINE_DETACHED,
-    };
+    let branch_label = branch.map(str::to_owned);
     let mut rows = vec![
-        row(copy::ENGINE_REPOSITORY, copy::ENGINE_REPOSITORY, &name, Vec::new()),
-        row(copy::ENGINE_PATH, copy::ENGINE_PATH, path.display().to_string(), Vec::new()),
-        row(copy::ENGINE_BRANCH, copy::ENGINE_BRANCH, branch_label, Vec::new()),
+        row(REPOSITORY_ROW_ID, copy::ENGINE_REPOSITORY, &name, Vec::new()),
+        row(PATH_ROW_ID, copy::ENGINE_PATH, path.display().to_string(), Vec::new()),
+        row(BRANCH_ROW_ID, copy::ENGINE_BRANCH, &branch_label, Vec::new()),
     ];
     if data.remotes.is_empty() {
         rows.push(row(
@@ -110,10 +107,6 @@ pub fn fetch_outcome_rows(outcome: &FetchOutcome) -> Vec<ManagedRow> {
 }
 
 pub fn push_outcome_rows(outcome: &PushOutcome) -> Vec<ManagedRow> {
-    let advertised = match &outcome.advertised_remote_oid {
-        Some(oid) => oid.as_str(),
-        None => copy::ENGINE_ADVERTISED_UNKNOWN,
-    };
     vec![
         row(
             format!("{UPDATE_ROW_PREFIX}pushed"),
@@ -130,7 +123,7 @@ pub fn push_outcome_rows(outcome: &PushOutcome) -> Vec<ManagedRow> {
         row(
             format!("{UPDATE_ROW_PREFIX}advertised"),
             copy::ENGINE_ADVERTISED_OID,
-            advertised,
+            &outcome.advertised_remote_oid,
             Vec::new(),
         ),
         row(

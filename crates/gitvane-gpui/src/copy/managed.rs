@@ -49,21 +49,17 @@ pub const UNAVAILABLE_ACCOUNT: &str = "unavailable";
 
 pub const ENGINE_CONSENT_EMPTY: &str = "No remote deployments are approved";
 pub const ENGINE_CONSENT_EMPTY_HINT: &str = "Approve a host when connecting to a remote repository";
-pub const ENGINE_CONSENT_APPROVED: &str = "Daemon deployment approved";
 pub const ENGINE_NO_REPOSITORY: &str = "No repository is open";
 pub const ENGINE_NO_REPOSITORY_HINT: &str = "Open a repository to see its remotes";
-pub const ENGINE_RUNTIME_MISSING: &str = "Repository operations are unavailable";
 pub const ENGINE_REPOSITORY: &str = "Repository";
 pub const ENGINE_PATH: &str = "Path";
 pub const ENGINE_BRANCH: &str = "Branch";
-pub const ENGINE_DETACHED: &str = "Detached HEAD";
 pub const ENGINE_NO_REMOTES: &str = "No remotes configured";
 pub const ENGINE_NO_REMOTES_HINT: &str = "Add a remote to fetch or push";
 pub const ENGINE_FETCHED: &str = "Fetched";
 pub const ENGINE_PUSHED: &str = "Pushed";
 pub const ENGINE_LOCAL_OID: &str = "Local commit";
 pub const ENGINE_ADVERTISED_OID: &str = "Advertised remote commit";
-pub const ENGINE_ADVERTISED_UNKNOWN: &str = "Unknown";
 pub const ENGINE_REMOTE_OID: &str = "Remote commit after push";
 
 pub fn arrow(from: &str, to: &str) -> String {

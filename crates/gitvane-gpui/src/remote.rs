@@ -30,7 +30,6 @@ use workspace_runtime::dashboard_source::RemoteSessionsProvider;
 
 use crate::runtime::{RuntimeFuture, run_on};
 
-const CONSENT_GRANT_MISSING: &str = "the consent grant no longer exists";
 const PREPARE_TICKETS_UNAVAILABLE: &str = "consent prepare tickets unavailable";
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(150);
 const SHUTDOWN_TIMED_OUT: &str = "remote session shutdown exceeded its budget";
@@ -247,9 +246,7 @@ impl RemoteRuntime {
                         .grants
                         .into_iter()
                         .find(|grant| grant.consent_key() == key)
-                        .ok_or_else(|| Error::Validation {
-                            reason: CONSENT_GRANT_MISSING.to_owned(),
-                        })?;
+                        .ok_or(Error::RemoteGrantRevoked)?;
                     let target = RemoteDeploymentTarget::new(grant.host, grant.user, grant.port)?
                         .with_proxy_command(grant.proxy_command)?
                         .with_proxy_jump(grant.proxy_jump)?;

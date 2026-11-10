@@ -1,5 +1,6 @@
 mod attention_panel;
 mod background_jobs;
+mod commit_detail;
 mod commit_graph;
 mod consent_dialog;
 mod diff_viewer;
@@ -15,6 +16,7 @@ mod tab_strip;
 
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use commit_detail::{CommitDetail, FileAction, commit_detail};
 pub use commit_graph::{CommitAction, CommitGraph, commit_graph};
 pub use consent_dialog::consent_dialog;
 pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};

@@ -1,0 +1,373 @@
+use std::rc::Rc;
+
+use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use shared_errors::Error;
+use shared_types::{BranchIntegrationRequest, BranchIntegrationSession};
+
+use super::{RepositoryState, RepositoryView};
+use crate::copy;
+use crate::jobs::track;
+use crate::messages::MessageSeverity;
+use crate::model::{
+    ConflictScope, ConflictsModel, IntegrationDialog, OperationAction, OperationContext,
+    OperationKind, OperationPlan, OperationRefusal, RebaseDraft, finish_plan, session_from_outcome,
+    session_rows, submit_plan, unavailable_reason,
+};
+use crate::organisms::{
+    OperationHandler, conflicts_panel, integration_dialog, operations_toolbar, rebase_panel,
+    recovered_sessions,
+};
+
+impl RepositoryView {
+    pub(super) fn load_sessions(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.integration_sessions(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_SESSIONS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(sessions) => {
+                        view.operations.sessions = sessions;
+                        cx.notify();
+                    }
+                    Err(error) => {
+                        view.report_operation_error(copy::SESSIONS_LOAD_FAILED, &error, cx)
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn operation_action(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+        match action {
+            OperationAction::Integrate
+            | OperationAction::Merge
+            | OperationAction::CherryPick
+            | OperationAction::Rebase
+            | OperationAction::Continue
+            | OperationAction::Skip
+            | OperationAction::Abort => self.start_operation(action, cx),
+            OperationAction::Conflicts => self.open_conflicts(ConflictScope::Repository, cx),
+            OperationAction::Resume(index) => {
+                if let Some(session) = self.operations.sessions.get(index).cloned() {
+                    self.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                }
+            }
+            OperationAction::ChooseIntegration(operation) => {
+                if let Some(dialog) = self.operations.dialog.as_mut() {
+                    dialog.choose(operation);
+                }
+            }
+            OperationAction::ConfirmIntegration => {
+                let confirmed = self.operations.dialog.as_ref().map(IntegrationDialog::confirm);
+                match confirmed {
+                    Some(Ok(request)) => self.spawn_integrate(request, cx),
+                    Some(Err(refusal)) => self.refuse_operation(refusal, cx),
+                    None => {}
+                }
+            }
+            OperationAction::CloseIntegration => self.operations.dialog = None,
+            OperationAction::SelectConflict(index) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.select(index);
+                }
+            }
+            OperationAction::ChooseSide(side) => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.choose(side);
+                }
+            }
+            OperationAction::SubmitConflicts => {
+                let plan = self.operations.conflicts.as_ref().map(submit_plan);
+                self.run_plan(plan, cx);
+            }
+            OperationAction::CloseConflicts => self.operations.conflicts = None,
+            OperationAction::CycleStep(index) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.cycle_action(index);
+                }
+            }
+            OperationAction::MoveStep(index, direction) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.move_step(index, direction);
+                }
+            }
+            OperationAction::ExecuteRebase => {
+                let plan = self.operations.rebase.as_ref().map(RebaseDraft::execute);
+                self.run_plan(plan, cx);
+            }
+            OperationAction::CancelRebase => self.operations.rebase = None,
+        }
+        cx.notify();
+    }
+
+    fn run_plan(
+        &mut self,
+        plan: Option<Result<OperationPlan, OperationRefusal>>,
+        cx: &mut Context<Self>,
+    ) {
+        match plan {
+            Some(Ok(plan)) => self.spawn_plan(plan, cx),
+            Some(Err(refusal)) => self.refuse_operation(refusal, cx),
+            None => {}
+        }
+    }
+
+    fn start_operation(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let context = OperationContext {
+            data,
+            selected_ref: self.selected.as_deref(),
+            selected_commit: self.graph_selected.as_deref(),
+        };
+        match action {
+            OperationAction::Integrate => match context.integration_refs() {
+                Ok(refs) => {
+                    let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
+                    self.spawn_preview(source, target, cx);
+                }
+                Err(refusal) => self.refuse_operation(refusal, cx),
+            },
+            OperationAction::Merge => {
+                let plan = context.merge();
+                self.run_plan(Some(plan), cx);
+            }
+            OperationAction::CherryPick => {
+                let plan = context.cherry_pick();
+                self.run_plan(Some(plan), cx);
+            }
+            OperationAction::Rebase => match context.rebase_bounds() {
+                Ok((upstream, head)) => self.spawn_rebase_build(upstream, head, cx),
+                Err(refusal) => self.refuse_operation(refusal, cx),
+            },
+            _ => {
+                if let Some(kind) = data.operation() {
+                    match finish_plan(kind, action, None) {
+                        Err(OperationRefusal::NoMergeSession) => {
+                            self.spawn_merge_finish(action, cx)
+                        }
+                        plan => self.run_plan(Some(plan), cx),
+                    }
+                }
+            }
+        }
+    }
+
+    fn refuse_operation(&mut self, refusal: OperationRefusal, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, refusal.line(), None, None, cx)
+        });
+    }
+
+    fn report_operation_error(
+        &mut self,
+        summary: &'static str,
+        error: &Error,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(reason) = unavailable_reason(error) {
+            self.operations.close_all();
+            self.state = RepositoryState::Unavailable(reason);
+        }
+        self.messages
+            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        cx.notify();
+    }
+
+    fn announce(&mut self, line: &'static str, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Info, line, None, None, cx)
+        });
+    }
+
+    fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
+        let working = self.runtime.mutate_all(self.path.clone(), plan.operations.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, plan.job, working, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(()) => {
+                        view.operations.close_all();
+                        view.announce(copy::OPERATION_DONE, cx);
+                        view.reload(cx);
+                    }
+                    Err(error) => view.report_operation_error(plan.failure, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_merge_finish(&mut self, action: OperationAction, cx: &mut Context<Self>) {
+        let reading = self.runtime.merge_token(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let failure = match action {
+            OperationAction::Abort => copy::ABORT_FAILED,
+            _ => copy::CONTINUE_FAILED,
+        };
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONFLICTS, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(token) => {
+                        let plan = finish_plan(OperationKind::Merge, action, token);
+                        view.run_plan(Some(plan), cx);
+                    }
+                    Err(error) => view.report_operation_error(failure, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_preview(&mut self, source: String, target: String, cx: &mut Context<Self>) {
+        let loading = self.runtime.integration_preview(self.path.clone(), source, Some(target));
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_PREVIEWING_INTEGRATION, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(preview) => match IntegrationDialog::new(preview) {
+                            Ok(dialog) => view.operations.dialog = Some(dialog),
+                            Err(refusal) => view.refuse_operation(refusal, cx),
+                        },
+                        Err(error) => view.report_operation_error(
+                            copy::INTEGRATION_PREVIEW_FAILED,
+                            &error,
+                            cx,
+                        ),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_integrate(&mut self, request: BranchIntegrationRequest, cx: &mut Context<Self>) {
+        let working = self.runtime.integrate(self.path.clone(), request.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_INTEGRATING, working, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| match outcome {
+                    Ok(outcome) => match session_from_outcome(&outcome, &request) {
+                        Some(session) => {
+                            view.announce(copy::INTEGRATION_CONFLICTED, cx);
+                            view.open_conflicts(ConflictScope::Session(Box::new(session)), cx);
+                        }
+                        None => {
+                            view.operations.close_all();
+                            view.announce(copy::INTEGRATION_APPLIED, cx);
+                            view.reload(cx);
+                        }
+                    },
+                    Err(error) => view.report_operation_error(copy::INTEGRATION_FAILED, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn open_conflicts(&mut self, scope: ConflictScope, cx: &mut Context<Self>) {
+        let loading = match &scope {
+            ConflictScope::Repository => self.runtime.merge_conflicts(self.path.clone()),
+            ConflictScope::Session(session) => {
+                let session: BranchIntegrationSession = (**session).clone();
+                self.runtime.session_conflicts(self.path.clone(), session)
+            }
+        };
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONFLICTS, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(conflicts) => {
+                            view.operations.dialog = None;
+                            view.operations.conflicts =
+                                Some(ConflictsModel::new(scope, &conflicts));
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::CONFLICTS_LOAD_FAILED, &error, cx)
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn spawn_rebase_build(&mut self, upstream: String, head: String, cx: &mut Context<Self>) {
+        let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_BUILDING_REBASE, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(plan) => match RebaseDraft::new(plan) {
+                            Ok(draft) => view.operations.rebase = Some(draft),
+                            Err(refusal) => view.refuse_operation(refusal, cx),
+                        },
+                        Err(error) => {
+                            view.report_operation_error(copy::REBASE_BUILD_FAILED, &error, cx)
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let (active, enabled) = match &self.state {
+            RepositoryState::Ready(data) => (data.operation().is_some(), true),
+            _ => (false, false),
+        };
+        operations_toolbar(active, enabled, &self.operation_handler(cx))
+    }
+
+    pub(super) fn operation_panels(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let RepositoryState::Ready(_) = &self.state else {
+            return Vec::new();
+        };
+        let handler = self.operation_handler(cx);
+        let mut panels = Vec::new();
+        if let Some(dialog) = &self.operations.dialog {
+            panels.push(integration_dialog(dialog, &handler));
+        }
+        if let Some(conflicts) = &self.operations.conflicts {
+            panels.push(conflicts_panel(conflicts, &handler));
+        }
+        if let Some(draft) = &self.operations.rebase {
+            panels.push(rebase_panel(draft, &handler));
+        }
+        if !self.operations.sessions.is_empty() {
+            panels.push(recovered_sessions(&session_rows(&self.operations.sessions), &handler));
+        }
+        panels
+    }
+
+    fn operation_handler(&self, cx: &mut Context<Self>) -> OperationHandler {
+        let entity = cx.entity();
+        Rc::new(move |action: OperationAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.operation_action(action, cx))
+        })
+    }
+}

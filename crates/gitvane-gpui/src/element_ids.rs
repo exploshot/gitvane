@@ -375,3 +375,53 @@ pub fn command_run_id(slug: &str) -> SharedString {
 pub fn command_options_id(slug: &str) -> SharedString {
     SharedString::from(format!("{COMMAND_OPTIONS_PREFIX}{slug}"))
 }
+
+pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
+pub const INTEGRATION_DIALOG_SELECTOR: &str = "integration-dialog";
+pub const INTEGRATION_CONFIRM_ID: &str = "integration-confirm";
+pub const INTEGRATION_CANCEL_ID: &str = "integration-cancel";
+pub const SESSIONS_PANEL_SELECTOR: &str = "recovered-sessions";
+pub const CONFLICTS_PANEL_SELECTOR: &str = "conflicts-panel";
+pub const CONFLICTS_SUBMIT_ID: &str = "conflicts-submit";
+pub const CONFLICTS_CLOSE_ID: &str = "conflicts-close";
+pub const CONFLICTS_EMPTY_SELECTOR: &str = "conflicts-empty";
+pub const CONFLICT_OURS_ID: &str = "conflict-ours";
+pub const CONFLICT_THEIRS_ID: &str = "conflict-theirs";
+pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
+pub const REBASE_APPLY_ID: &str = "rebase-apply";
+pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
+const OPERATION_BUTTON_PREFIX: &str = "operation-";
+const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
+const SESSION_RESUME_PREFIX: &str = "session-resume-";
+const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
+const REBASE_STEP_PREFIX: &str = "rebase-step-";
+const REBASE_UP_PREFIX: &str = "rebase-up-";
+const REBASE_DOWN_PREFIX: &str = "rebase-down-";
+
+pub fn operation_button_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{OPERATION_BUTTON_PREFIX}{slug}"))
+}
+
+pub fn integration_choice_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{INTEGRATION_CHOICE_PREFIX}{slug}"))
+}
+
+pub fn session_resume_id(index: usize) -> SharedString {
+    SharedString::from(format!("{SESSION_RESUME_PREFIX}{index}"))
+}
+
+pub fn conflict_file_id(index: usize) -> SharedString {
+    SharedString::from(format!("{CONFLICT_FILE_PREFIX}{index}"))
+}
+
+pub fn rebase_step_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REBASE_STEP_PREFIX}{index}"))
+}
+
+pub fn rebase_up_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REBASE_UP_PREFIX}{index}"))
+}
+
+pub fn rebase_down_id(index: usize) -> SharedString {
+    SharedString::from(format!("{REBASE_DOWN_PREFIX}{index}"))
+}

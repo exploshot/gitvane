@@ -1,0 +1,129 @@
+pub const OPS_INTEGRATE: &str = "Integrate";
+pub const OPS_MERGE: &str = "Merge";
+pub const OPS_CHERRY_PICK: &str = "Cherry-pick";
+pub const OPS_REBASE: &str = "Rebase";
+pub const OPS_CONTINUE: &str = "Continue";
+pub const OPS_SKIP: &str = "Skip";
+pub const OPS_ABORT: &str = "Abort";
+pub const OPS_CONFLICTS: &str = "Conflicts";
+pub const OPS_CLOSE: &str = "Close";
+pub const OPS_CANCEL: &str = "Cancel";
+pub const OPS_CONFIRM: &str = "Confirm";
+
+pub const REFUSAL_NO_BRANCH: &str = "Select a local branch in the sidebar first";
+pub const REFUSAL_NO_CURRENT_BRANCH: &str = "Check out a branch first";
+pub const REFUSAL_SAME_BRANCH: &str = "The selected branch is already checked out";
+pub const REFUSAL_NO_COMMIT: &str = "Select a commit in the history first";
+pub const REFUSAL_NO_CANDIDATE: &str = "This branch has no integration target";
+pub const REFUSAL_NO_CHOICE: &str = "Choose how to integrate first";
+pub const REFUSAL_SESSION_UNAVAILABLE: &str = "The integration worktree is unavailable";
+pub const REFUSAL_MERGE_SKIP: &str = "A merge cannot be skipped";
+pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found";
+pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
+pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
+pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
+pub const REFUSAL_BUSY: &str = "An operation is already in progress";
+
+pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
+pub const JOB_PREVIEWING_INTEGRATION: &str = "Previewing integration";
+pub const JOB_INTEGRATING: &str = "Integrating branches";
+pub const JOB_MERGING: &str = "Merging";
+pub const JOB_CHERRY_PICKING: &str = "Cherry-picking";
+pub const JOB_BUILDING_REBASE: &str = "Building rebase plan";
+pub const JOB_REBASING: &str = "Rebasing";
+pub const JOB_CONTINUING: &str = "Continuing operation";
+pub const JOB_SKIPPING: &str = "Skipping step";
+pub const JOB_ABORTING: &str = "Aborting operation";
+pub const JOB_LOADING_CONFLICTS: &str = "Loading conflicts";
+pub const JOB_RESOLVING_CONFLICTS: &str = "Resolving conflicts";
+
+pub const SESSIONS_LOAD_FAILED: &str = "Could not load integration sessions";
+pub const INTEGRATION_PREVIEW_FAILED: &str = "Could not preview the integration";
+pub const INTEGRATION_FAILED: &str = "Could not integrate the branches";
+pub const MERGE_FAILED: &str = "Could not merge";
+pub const CHERRY_PICK_FAILED: &str = "Could not cherry-pick";
+pub const REBASE_BUILD_FAILED: &str = "Could not build the rebase plan";
+pub const REBASE_FAILED: &str = "Could not rebase";
+pub const CONTINUE_FAILED: &str = "Could not continue the operation";
+pub const SKIP_FAILED: &str = "Could not skip the step";
+pub const ABORT_FAILED: &str = "Could not abort the operation";
+pub const CONFLICTS_LOAD_FAILED: &str = "Could not load the conflicts";
+pub const CONFLICTS_RESOLVE_FAILED: &str = "Could not resolve the conflicts";
+pub const REBASE_PAUSED: &str = "Rebase paused; resolve it from the rebase recoveries";
+pub const INTEGRATION_CONFLICTED: &str = "Integration stopped on conflicts";
+pub const INTEGRATION_APPLIED: &str = "Branches integrated";
+pub const CONFLICTS_RESOLVED: &str = "Conflicts resolved";
+pub const OPERATION_DONE: &str = "Operation finished";
+
+pub const INTEGRATION_TITLE: &str = "Integrate branches";
+pub const INTEGRATION_FAST_FORWARD: &str = "Fast-forward";
+pub const INTEGRATION_MERGE: &str = "Merge commit";
+pub const INTEGRATION_REBASE: &str = "Rebase";
+pub const INTEGRATION_NOT_FAST_FORWARD: &str = "The target cannot be fast-forwarded";
+pub const BLOCK_INVALID_PAIR: &str = "These branches cannot be integrated";
+pub const BLOCK_EMPTY: &str = "Nothing to integrate";
+pub const BLOCK_CHECKED_OUT: &str = "Checked out in another worktree";
+pub const BLOCK_DIRTY_TARGET: &str = "The target has uncommitted changes";
+pub const BLOCK_DIRTY_SOURCE: &str = "The source has uncommitted changes";
+pub const BLOCK_MERGE_COMMIT: &str = "The range contains a merge commit";
+pub const BLOCK_REBASE_LIMIT: &str = "Too many commits to rebase";
+
+pub const SESSIONS_TITLE: &str = "Recovered integrations";
+pub const SESSION_RESUME: &str = "Resume";
+pub const SESSION_UNAVAILABLE: &str = "Worktree unavailable";
+
+pub const CONFLICTS_TITLE: &str = "Resolve conflicts";
+pub const CONFLICTS_EMPTY: &str = "No conflicted files";
+pub const CONFLICT_OURS: &str = "Ours";
+pub const CONFLICT_THEIRS: &str = "Theirs";
+pub const CONFLICT_RESULT: &str = "Result";
+pub const CONFLICT_UNDECIDED: &str = "Choose a side";
+pub const CONFLICT_BINARY: &str = "Binary or non-text content";
+pub const CONFLICT_ABSENT: &str = "Absent on this side";
+pub const CONFLICT_SUBMIT: &str = "Apply resolutions";
+pub const CONFLICT_TAKE_OURS: &str = "Take ours";
+pub const CONFLICT_TAKE_THEIRS: &str = "Take theirs";
+
+pub const MARK_DONE: &str = "\u{2713}";
+pub const MARK_CURRENT: &str = ">";
+pub const REBASE_DROPPED_NOTE: &str = "removed";
+pub const REBASE_FOLDS_NOTE: &str = "folds into previous";
+pub const REBASE_TITLE: &str = "Rebase plan";
+pub const REBASE_APPLY: &str = "Apply";
+pub const REBASE_PICK: &str = "pick";
+pub const REBASE_EDIT: &str = "edit";
+pub const REBASE_SQUASH: &str = "squash";
+pub const REBASE_FIXUP: &str = "fixup";
+pub const REBASE_DROP: &str = "drop";
+pub const REBASE_REWORD: &str = "reword";
+pub const REBASE_MOVE_UP: &str = "Up";
+pub const REBASE_MOVE_DOWN: &str = "Down";
+
+pub fn marked(mark: &str, label: &str) -> String {
+    format!("{mark} {label}")
+}
+
+pub fn conflict_progress(resolved: usize, total: usize) -> String {
+    format!("{resolved} of {total} resolved")
+}
+
+pub fn rebase_summary(steps: usize, onto: &str) -> String {
+    format!("{steps} steps onto {onto}")
+}
+
+pub fn integration_commits(source: u32, target: u32) -> String {
+    format!("{source} commits from source, {target} on target")
+}
+
+pub fn dirty_paths(label: &str, paths: &[String], omitted: usize) -> String {
+    let listed = paths.join(", ");
+    if omitted == 0 {
+        format!("{label}: {listed}")
+    } else {
+        format!("{label}: {listed} (+{omitted})")
+    }
+}
+
+pub fn checked_out_at(path: &str) -> String {
+    format!("{BLOCK_CHECKED_OUT}: {path}")
+}

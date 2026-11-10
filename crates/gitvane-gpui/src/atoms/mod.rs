@@ -24,7 +24,7 @@ pub use icon::{IconAssets, IconName, icon};
 pub use label::{heading, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub use panel::panel;
-pub use pressable::{ClickHandler, pressable};
+pub use pressable::{ClickHandler, action_click, pressable};
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;
 pub use ref_chip::ref_chip;

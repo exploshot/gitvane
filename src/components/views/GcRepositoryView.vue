@@ -3,7 +3,6 @@ import GcSectionHeader from '@/components/molecules/GcSectionHeader.vue'
 import GcTabs from '@/components/molecules/GcTabs.vue'
 import { computed } from 'vue'
 import GcBranchHealthPanel from '@/components/organisms/GcBranchHealthPanel.vue'
-import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
@@ -14,11 +13,7 @@ import GcIconButton from '@/components/atoms/GcIconButton.vue'
 import GcSurface from '@/components/atoms/GcSurface.vue'
 import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcMenuButton from '@/components/molecules/GcMenuButton.vue'
-import GcRebaseModeBar from '@/components/organisms/GcRebaseModeBar.vue'
-import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
-import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
-import GcRecoveredIntegrationSessions from '@/components/organisms/GcRecoveredIntegrationSessions.vue'
 import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import GcRepositoryPullRequestsPanel from '@/components/organisms/GcRepositoryPullRequestsPanel.vue'
@@ -65,7 +60,7 @@ const {
   selectRef, openStackHistory, openStackDiff, inspectSubmodule, retrySubmodule, openSubmodule, openInspectedWorktree, initSubmodule,
   syncSubmoduleUrl, updateSubmodule, removeSubmodule, pullSubtree, addSubtree, parentTab, backToParent, closeDiff, refresh, repoPath,
   selectedSha, selectedPath, commitDiffLoadState, workingDiffPath, diffTarget, diffLoadState, stagingPending, discardConfirmation, surface,
-  branchIntegration, integrationConflictPath, integrationConflictSourcePath, inspectRecoveredIntegration, inspectIntegrationConflicts,
+  branchIntegration, integrationConflictPath, integrationConflictSourcePath,
   continueIntegrationRebase, abortIntegrationRebase, continueIntegrationMerge, abortIntegrationMerge, modes, operation, rebaseMode,
   selectedShas, rangeEnd, compareSha, clearComparison, toggleCommitSha, selectCommitRange, compareSelected, inspectionPath,
   inspectionOperationPath, inspectionSelectedPath, inspectionRow, inspectionLoading, submoduleEntries, submoduleIssues,
@@ -114,9 +109,6 @@ const stashTabs = computed(() => [
       <GcButton unstyled v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></GcButton>
       <span aria-hidden="true" class="header-divider" />
       </template>
-      <template #center>
-      <GcRebaseModeBar v-if="rebaseMode" />
-      </template>
       <template #end>
       <div class="repo-tools">
         <GcButton size="control" variant="repository" data-ui="repo.refresh" :aria-label="copy.refresh" :title="copy.refresh" :disabled="repoPath === null" @click="refresh">↻<template v-if="!compactHeader">&nbsp;{{ copy.refresh }}</template></GcButton>
@@ -130,8 +122,6 @@ const stashTabs = computed(() => [
       <GcButton size="iconSmall" variant="repository" data-ui="repo.settings.open" :aria-label="copy.settings" @click="settingsOpen = true"><GcIcon name="settings" size="control" /></GcButton>
       </template>
     </GcToolbar>
-    <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
-    <GcRecoveredIntegrationSessions :sessions="branchIntegration.sessions" @inspect="inspectRecoveredIntegration" />
     <GcRepositorySettings
       v-if="settingsOpen"
       :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
@@ -196,10 +186,6 @@ const stashTabs = computed(() => [
             </template>
           </div>
         </GcSurface>
-      </div>
-      <div v-else-if="surface === 'rebase'" class="flex min-h-0 flex-1">
-        <div class="min-w-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcRebasePanel /></div>
-        <aside class="w-gc-392 shrink-0 overflow-y-auto border-l border-bd bg-panel"><GcRebasePreview /></aside>
       </div>
       <div v-else-if="surface === 'compare'" class="flex min-h-0 min-w-0 flex-1 flex-col">
         <div v-if="activeStashPreview" class="flex items-center gap-gc-8 border-b border-bd p-gc-12">

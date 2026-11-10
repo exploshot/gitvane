@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
 
@@ -15,4 +17,12 @@ pub fn pressable(
         .id(id)
         .when(enabled, |element| element.cursor_pointer().on_click(on_click))
         .when(!enabled, |element| element.opacity(theme::DISABLED_OPACITY))
+}
+
+pub fn action_click<A: Copy + 'static>(
+    handler: &Rc<dyn Fn(A, &mut App)>,
+    action: A,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let handler = Rc::clone(handler);
+    move |_, _, cx| handler(action, cx)
 }

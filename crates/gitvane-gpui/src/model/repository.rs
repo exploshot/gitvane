@@ -104,11 +104,21 @@ impl RepositoryData {
         }
     }
 
-    pub fn current_branch(&self) -> Option<&str> {
+    pub fn local_branch(&self, id: &str) -> Option<&BranchRef> {
+        let name = id.strip_prefix(BRANCH_ID_PREFIX)?;
+        self.branches
+            .iter()
+            .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
+    }
+
+    pub fn head_branch(&self) -> Option<&BranchRef> {
         self.branches
             .iter()
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.is_head)
-            .map(|branch| branch.name.as_str())
+    }
+
+    pub fn current_branch(&self) -> Option<&str> {
+        self.head_branch().map(|branch| branch.name.as_str())
     }
 }
 

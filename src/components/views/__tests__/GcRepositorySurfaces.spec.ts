@@ -4,14 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
-import GcRebasePreview from '@/components/organisms/GcRebasePreview.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRepositoryInsights from '@/components/organisms/GcRepositoryInsights.vue'
 import GcRepositoryView from '@/components/views/GcRepositoryView.vue'
 import { CONFLICT_COPY } from '@/constants/conflict'
-import { REBASE_COPY } from '@/constants/rebase'
-import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useShellStore } from '@/stores/shell'
 
@@ -44,7 +40,7 @@ function mountView() {
   const wrapper = mount(GcRepositoryView, {
     global: { plugins: [pinia], stubs: { GcCommitGraphList: true } },
   })
-  return { wrapper, repository, rebase: useRebaseStore(pinia), shell: useShellStore(pinia) }
+  return { wrapper, repository, shell: useShellStore(pinia) }
 }
 
 describe('repository tools', () => {
@@ -60,18 +56,6 @@ describe('repository tools', () => {
     await flushPromises()
     expect(shell.repositorySurface).toBe('graph')
     expect(repository.selectedSha).toBe(sha)
-  })
-
-  it('reaches interactive rebase and renders the delivered organism', async () => {
-    const { wrapper, repository, shell } = mountView()
-    repository.$patch({ repoPath: '/repo', loadState: 'ready' })
-    shell.navigate({ view: 'repository', surface: 'rebase' })
-    await nextTick()
-    const panel = wrapper.getComponent(GcRebasePanel)
-    expect(panel.isVisible()).toBe(true)
-    expect(panel.get('h2').text()).toBe(REBASE_COPY.heading)
-    expect(panel.find('fieldset').exists()).toBe(true)
-    expect(wrapper.getComponent(GcRebasePreview).isVisible()).toBe(true)
   })
 
   it('reaches conflict resolution and renders the delivered organism with store context', async () => {
@@ -107,32 +91,5 @@ describe('repository tools', () => {
     await nextTick()
     expect(wrapper.get('[data-conflict-idle]').text()).toBe(CONFLICT_COPY.idle)
     expect(commands.getMergeConflicts).not.toHaveBeenCalled()
-  })
-
-  it('previews kept rebase steps and reacts to edits without changing the plan', async () => {
-    const { wrapper, repository, rebase, shell } = mountView()
-    repository.repoPath = '/repo'
-    const session = rebase.sessionFor('/repo')
-    session.plan = { upstreamOid: 'base', headOid: 'head', steps: [
-      { action: 'reword', commitOid: 'one', message: 'First message' },
-      { action: 'squash', commitOid: 'two', message: null },
-      { action: 'fixup', commitOid: 'three', message: null },
-      { action: 'drop', commitOid: 'four', message: null },
-      { action: 'reword', commitOid: 'five', message: 'Last message' },
-    ] }
-    shell.navigate({ view: 'repository', surface: 'rebase' })
-    await nextTick()
-    const preview = wrapper.getComponent(GcRebasePreview)
-    const rows = preview.findAll('li')
-    expect(session.plan.steps.length).toBeGreaterThan(0)
-    expect(rows.length).toBeGreaterThan(0)
-    expect(rows.map((row) => row.text())).toEqual(['Last message', 'First message'])
-    session.plan.steps[0].message = 'Updated message'
-    await nextTick()
-    expect(preview.text()).toContain('Updated message')
-    expect(session.plan.steps).toHaveLength(5)
-    repository.repoPath = '/other'
-    await nextTick()
-    expect(preview.find('ol').exists()).toBe(false)
   })
 })

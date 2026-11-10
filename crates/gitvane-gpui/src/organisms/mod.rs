@@ -8,6 +8,7 @@ mod diff_viewer;
 mod discard_confirmation;
 mod icon_rail;
 mod message_list;
+mod operations;
 mod pull_request_card;
 mod repository_commands;
 mod repository_row;
@@ -28,6 +29,10 @@ pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
 pub use message_list::message_list;
+pub use operations::{
+    OperationHandler, conflicts_panel, integration_dialog, operations_toolbar, rebase_panel,
+    recovered_sessions,
+};
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use repository_commands::{CommandHandler, command_options_panel, command_toolbar};
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};

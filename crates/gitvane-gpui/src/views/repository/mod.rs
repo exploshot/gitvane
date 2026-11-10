@@ -207,6 +207,11 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(data) => {
+                if let Some(detail) = data.tags.failure() {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::TAGS_LOAD_FAILED, Some(detail.to_owned()), cx)
+                    });
+                }
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);

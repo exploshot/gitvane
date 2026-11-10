@@ -28,7 +28,7 @@ use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchS
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData,
+    FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData, TagState,
 };
 
 const WATCH_OWNER: &str = "gitvane-gpui";
@@ -233,7 +233,12 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
-            let tags = session.read(path.clone(), ReadOperation::Tags {}).await?.into_tags()?;
+            let tags = TagState::from_read(
+                session
+                    .read(path.clone(), ReadOperation::Tags {})
+                    .await
+                    .and_then(|read| read.into_tags()),
+            );
             let remotes =
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =

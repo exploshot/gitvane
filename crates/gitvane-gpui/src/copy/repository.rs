@@ -1,6 +1,8 @@
 pub const SECTION_BRANCHES: &str = "Branches";
 pub const SECTION_REMOTES: &str = "Remotes";
 pub const SECTION_TAGS: &str = "Tags";
+pub const TAGS_UNAVAILABLE: &str = "Tags unavailable";
+pub const TAGS_LOAD_FAILED: &str = "Could not read the repository tags";
 pub const SECTION_STASHES: &str = "Stashes";
 pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter refs";
 pub const SIDEBAR_EMPTY: &str = "No matching refs";

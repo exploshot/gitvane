@@ -35,11 +35,11 @@ pub struct RepositorySettings {
 
 impl RepositorySettings {
     pub fn structural_merge(&self) -> bool {
-        self.structural_merge_enabled.map_or(STRUCTURAL_MERGE_DEFAULT, |enabled| enabled)
+        self.structural_merge_enabled.or(Some(STRUCTURAL_MERGE_DEFAULT)) == Some(true)
     }
 
     pub fn os_sandbox_agents(&self) -> bool {
-        self.os_sandbox_agents_enabled.map_or(OS_SANDBOX_AGENTS_DEFAULT, |enabled| enabled)
+        self.os_sandbox_agents_enabled.or(Some(OS_SANDBOX_AGENTS_DEFAULT)) == Some(true)
     }
 
     pub fn toggle(&self, key: &str) -> Option<bool> {

@@ -5,8 +5,9 @@ use std::sync::Arc;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
-    JOBS_PANEL_SELECTOR, SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR,
-    SHORTCUTS_MODAL_SELECTOR, job_row_selector, shortcut_row_selector,
+    JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, SHORTCUTS_CLOSE_SELECTOR,
+    SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, STATUS_BAR_SELECTOR, job_row_selector,
+    shortcut_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
@@ -239,6 +240,34 @@ fn profile_writer_refresh_failure_lands_in_the_message_centre_once() {
     mounted
         .footer_update(|footer, cx| footer.apply_profile_writer(Ok(ProfileWriterState::Alone), cx));
     assert_eq!(mounted.message_count(), 0);
+}
+
+const REPEATED_PUSHES: usize = 3;
+const OTHER_TOAST: &str = "another failure";
+
+#[test]
+fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_bar() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    for _ in 0..REPEATED_PUSHES {
+        mounted
+            .messages
+            .update(&mut *mounted.cx, |messages, cx| messages.push(copy::OPEN_FAILED, None, cx));
+    }
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| messages.push(OTHER_TOAST, None, cx));
+    let (summaries, counts) = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        (messages.toast_summaries(), messages.toast_counts())
+    });
+    assert_eq!(summaries.len(), 2);
+    assert_eq!(counts, vec![REPEATED_PUSHES, 1]);
+    assert_eq!(mounted.message_count(), REPEATED_PUSHES + 1);
+    mounted.redraw();
+    let toast = support::bounds(mounted.cx, MESSAGE_TOAST_SELECTOR.to_owned()).expect("toast");
+    let status = support::bounds(mounted.cx, STATUS_BAR_SELECTOR.to_owned()).expect("status bar");
+    let window = mounted.cx.update(|window, _| window.viewport_size());
+    assert!(toast.right() > window.width / 2.0);
+    assert!(toast.bottom() <= status.top());
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::sync::mpsc::{TryRecvError, channel};
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle,
-    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, Subscription, WeakEntity, Window, div,
 };
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::settings_schema::{SettingCategory, SettingScope};
@@ -33,10 +33,10 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind};
 use crate::model::{
     ManagedCommand, ManagedPage, ManagedState, RepositoryTarget, SettingsModel, SettingsState,
 };
-use crate::molecules::{EditHandler, ShortcutHandler, empty_state, managed_row, muted_row};
+use crate::molecules::{ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
-    BeginEditHandler, SettingRowHandlers, SettingRowState, scope_pills, setting_row, settings_page,
-    settings_rows, settings_shell, settings_tree,
+    BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, settings_page,
+    settings_shell, settings_tree,
 };
 use crate::shortcuts::{Chord, Platform, Rebinding, ShortcutRegistry};
 use crate::theme;
@@ -648,27 +648,30 @@ impl SettingsView {
     }
 
     fn scope_switch(&self, cx: &Context<Self>) -> AnyElement {
-        scope_pills(
-            [
-                (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
-                (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
-            ]
-            .map(|(scope, label)| {
-                pressable(
-                    tab_pill(section_title(label), self.model.scope() == scope),
-                    settings_scope_id(scope),
-                    true,
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
-                )
-            }),
-        )
-        .into_any_element()
+        div()
+            .flex()
+            .gap_2()
+            .children(
+                [
+                    (SettingScope::Global, copy::SETTINGS_SCOPE_GLOBAL),
+                    (SettingScope::Repository, copy::SETTINGS_SCOPE_REPOSITORY),
+                ]
+                .map(|(scope, label)| {
+                    pressable(
+                        tab_pill(section_title(label), self.model.scope() == scope),
+                        settings_scope_id(scope),
+                        true,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.set_scope(scope, cx)),
+                    )
+                }),
+            )
+            .into_any_element()
     }
 
     fn handlers(cx: &mut Context<Self>) -> SettingRowHandlers {
         let view = cx.entity();
         let editor = view.clone();
-        let edit: EditHandler =
+        let edit: ActionHandler<SettingEdit> =
             Rc::new(move |edit, cx| editor.update(cx, |view, cx| view.apply_edit(edit, cx)));
         let beginner = view.clone();
         let begin: BeginEditHandler =
@@ -687,9 +690,10 @@ impl SettingsView {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(copy::MANAGED_EMPTY),
-            ManagedState::Loaded(rows) => {
-                settings_rows(rows.iter().map(|row| managed_row(row, &on_command)))
-            }
+            ManagedState::Loaded(rows) => div()
+                .flex()
+                .flex_col()
+                .children(rows.iter().map(|row| managed_row(row, &on_command))),
         };
         body.debug_selector(|| MANAGED_PAGE_SELECTOR.to_owned())
     }
@@ -713,7 +717,7 @@ impl SettingsView {
             ),
             _ => {
                 let handlers = Self::handlers(cx);
-                settings_rows(rows.iter().map(|row| {
+                div().flex().flex_col().children(rows.iter().map(|row| {
                     let buffer = self
                         .editing
                         .as_ref()
@@ -784,7 +788,7 @@ impl Render for SettingsView {
             .track_focus(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this: &mut Self, _: &MouseDownEvent, window, cx| {
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
                     this.commit_editing(cx);
                     window.focus(&this.focus, cx)
                 }),

@@ -27,9 +27,6 @@ mod shortcut_editor;
 mod stat_bar;
 mod summary_tab;
 
-pub type EditHandler =
-    std::rc::Rc<dyn Fn(workspace_runtime::settings_document::SettingEdit, &mut gpui::App)>;
-
 pub use ahead_behind::ahead_behind;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;

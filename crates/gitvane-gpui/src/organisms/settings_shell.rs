@@ -5,10 +5,6 @@ use crate::atoms::heading;
 use crate::element_ids::{SETTINGS_PAGE_ID, SETTINGS_PAGE_SELECTOR};
 use crate::theme;
 
-pub fn settings_rows(rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
-    div().flex().flex_col().children(rows)
-}
-
 pub fn settings_page(body: impl IntoElement) -> AnyElement {
     div()
         .debug_selector(|| SETTINGS_PAGE_SELECTOR.to_owned())
@@ -42,8 +38,4 @@ pub fn settings_shell(
         .size_full()
         .child(header)
         .child(div().flex().flex_1().min_h_0().child(tree).child(page))
-}
-
-pub fn scope_pills(pills: impl IntoIterator<Item = impl IntoElement>) -> Div {
-    div().flex().gap_2().children(pills)
 }

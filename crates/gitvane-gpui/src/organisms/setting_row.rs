@@ -8,14 +8,13 @@ use workspace_runtime::settings_document::{
 };
 
 use crate::atoms::{
-    BadgeTone, action_click, badge, muted_text, section_title, stepper, tab_pill, text_action,
-    text_input, toggle,
+    ActionHandler, BadgeTone, action_click, badge, muted_text, section_title, stepper, tab_pill,
+    text_action, text_input, toggle,
 };
 use crate::copy;
 use crate::element_ids::{setting_control_id, setting_reset_id, setting_row_selector};
 use crate::molecules::{
-    EditHandler, ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame,
-    shortcut_editor,
+    ShortcutHandler, derivation_editor, ecosystem_editor, settings_row_frame, shortcut_editor,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -24,7 +23,7 @@ pub type BeginEditHandler = Rc<dyn Fn(&'static str, &mut App)>;
 
 #[derive(Clone)]
 pub struct SettingRowHandlers {
-    pub edit: EditHandler,
+    pub edit: ActionHandler<SettingEdit>,
     pub begin: BeginEditHandler,
     pub shortcut: ShortcutHandler,
 }
@@ -37,7 +36,7 @@ pub struct SettingRowState<'a> {
 }
 
 fn set_click(
-    handler: &EditHandler,
+    handler: &ActionHandler<SettingEdit>,
     key: &'static str,
     value: SettingValue,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {

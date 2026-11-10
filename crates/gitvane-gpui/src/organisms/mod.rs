@@ -47,7 +47,7 @@ pub use repository_commands::{CommandHandler, command_options_panel, command_too
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
 pub use repository_sidebar::{SelectRef, repository_sidebar};
 pub use setting_row::{BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row};
-pub use settings_shell::{scope_pills, settings_page, settings_rows, settings_shell};
+pub use settings_shell::{settings_page, settings_shell};
 pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};

@@ -640,6 +640,14 @@ pub const MODEL_ADD_TOGGLE_ID: &str = "model-add-toggle";
 pub const MODEL_ADD_SUBMIT_ID: &str = "model-add-submit";
 pub const MODEL_RENAME_SAVE_ID: &str = "model-rename-save";
 pub const MODEL_RENAME_CANCEL_ID: &str = "model-rename-cancel";
+pub const MODEL_REMOVE_CONFIRM_ID: &str = "model-remove-confirm";
+pub const MODEL_REMOVE_CANCEL_ID: &str = "model-remove-cancel";
+pub const MODEL_REMOVE_CONFIRM_SELECTOR: &str = "model-remove-confirmation";
+pub const MODEL_REMOVE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: MODEL_REMOVE_CONFIRM_ID,
+    cancel_id: MODEL_REMOVE_CANCEL_ID,
+    selector: MODEL_REMOVE_CONFIRM_SELECTOR,
+};
 pub const MODEL_LANE_ID: &str = "model-add-lane";
 pub const MODEL_TOOL_ID: &str = "model-add-tool";
 pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";

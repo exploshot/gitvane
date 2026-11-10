@@ -25,6 +25,7 @@ pub const MODEL_SIGNED_OUT: &str = "signed out";
 pub const MODEL_UNREACHABLE: &str = "unreachable";
 pub const MODEL_UNAVAILABLE: &str = "unavailable";
 pub const VALUE_UNSET: &str = "Not set";
+pub const MANAGED_COMMAND_VIEW_ONLY: &str = "This command runs in the settings view";
 pub const LAYER_ACTIVE: &str = "active";
 pub const LAYER_INACTIVE: &str = "inactive";
 pub const LAYER_CORRUPT: &str = "corrupt";
@@ -163,4 +164,3 @@ pub fn agent_backend_detail(
         None => label.to_owned(),
     }
 }
-pub const MANAGED_COMMAND_VIEW_ONLY: &str = "This command runs in the settings view";

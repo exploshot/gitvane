@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -18,6 +19,7 @@ use crate::copy;
 use crate::element_ids;
 use crate::model::times::message_label;
 use crate::model::{CommandKind, CommandReport};
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
@@ -58,6 +60,11 @@ pub enum ManagedCommand {
         revision: String,
     },
     BeginRenameModel {
+        account: String,
+        label: String,
+        revision: String,
+    },
+    BeginRemoveModel {
         account: String,
         label: String,
         revision: String,
@@ -111,11 +118,45 @@ impl ManagedCommand {
         }
     }
 
+    pub fn model_claims(&self) -> Vec<String> {
+        match self {
+            Self::SetModelEnabled { account, .. }
+            | Self::RemoveModel { account, .. }
+            | Self::RenameModel { account, .. }
+            | Self::BeginRenameModel { account, .. }
+            | Self::BeginRemoveModel { account, .. }
+            | Self::SetModelConcurrency { account, .. }
+            | Self::SignInModel { account, .. } => vec![account.clone()],
+            Self::ReorderModels { order, .. } => order.clone(),
+            Self::ConnectModel(tool) => vec![copy::tool_name(*tool).to_owned()],
+            _ => Vec::new(),
+        }
+    }
+
     pub fn failure(&self, error: &Error) -> &'static str {
         match self {
             Self::Fetch(_) => CommandKind::Fetch.failure(error),
             Self::Push(_) => CommandKind::Push.failure(error),
             _ => copy::MANAGED_MUTATION_FAILED,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct ModelBusy(BTreeSet<String>);
+
+impl ModelBusy {
+    pub fn blocks(&self, command: &ManagedCommand) -> bool {
+        command.model_claims().iter().any(|claim| self.0.contains(claim))
+    }
+
+    pub fn begin(&mut self, command: &ManagedCommand) {
+        self.0.extend(command.model_claims());
+    }
+
+    pub fn end(&mut self, command: &ManagedCommand) {
+        for claim in command.model_claims() {
+            self.0.remove(&claim);
         }
     }
 }
@@ -339,8 +380,17 @@ fn model_status(
     }
     let missing_cli = matches!(account.lane, ModelProviderLane::Subscription)
         && !cli_available(snapshot, account.tool);
-    if let (ModelProviderAvailability::Unavailable, true) = (account.availability, missing_cli) {
-        return Ok(copy::MODEL_CLI_MISSING.to_owned());
+    match (account.availability, missing_cli) {
+        (ModelProviderAvailability::Unavailable, true) => {
+            return Ok(copy::MODEL_CLI_MISSING.to_owned());
+        }
+        (
+            ModelProviderAvailability::SignedOut
+            | ModelProviderAvailability::Unavailable
+            | ModelProviderAvailability::Unreachable,
+            _,
+        ) => return Ok(availability_label(account.availability).to_owned()),
+        _ => {}
     }
     if let Some(cooling) = &account.cooling {
         let millis = u64::try_from(cooling.until_ms)
@@ -368,6 +418,12 @@ fn account_actions(
     index: usize,
     login: Option<&ModelLogin>,
 ) -> Vec<ManagedAction> {
+    if let Some(login) = login {
+        return vec![action(
+            copy::MODEL_ACTION_CANCEL,
+            ManagedCommand::CancelModelLogin(login.account_id.clone()),
+        )];
+    }
     let revision = snapshot.revision.clone();
     let id = account.id.clone();
     let subscription = matches!(account.lane, ModelProviderLane::Subscription);
@@ -380,22 +436,15 @@ fn account_actions(
             revision: revision.clone(),
         },
     )];
-    match login {
-        Some(login) => actions.push(action(
-            copy::MODEL_ACTION_CANCEL,
-            ManagedCommand::CancelModelLogin(login.account_id.clone()),
-        )),
-        None if subscription && cli_available(snapshot, account.tool) => {
-            let label = match account.availability {
-                ModelProviderAvailability::SignedOut => copy::MODEL_ACTION_SIGN_IN,
-                _ => copy::MODEL_ACTION_SIGN_IN_AGAIN,
-            };
-            actions.push(action(
-                label,
-                ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
-            ));
-        }
-        None => {}
+    if subscription && cli_available(snapshot, account.tool) {
+        let label = match account.availability {
+            ModelProviderAvailability::SignedOut => copy::MODEL_ACTION_SIGN_IN,
+            _ => copy::MODEL_ACTION_SIGN_IN_AGAIN,
+        };
+        actions.push(action(
+            label,
+            ManagedCommand::SignInModel { account: id.clone(), tool: account.tool },
+        ));
     }
     if let (true, Some(command)) = (subscription, &account.login_command) {
         actions
@@ -410,7 +459,7 @@ fn account_actions(
         },
     ));
     let reduced =
-        account.concurrency_cap.checked_sub(1).filter(|cap| *cap >= copy::MODEL_MIN_CONCURRENCY);
+        account.concurrency_cap.checked_sub(1).filter(|cap| *cap >= theme::MODEL_MIN_CONCURRENCY);
     let concurrency = |label, cap| {
         action(
             label,
@@ -438,7 +487,11 @@ fn account_actions(
     }
     actions.push(action(
         copy::ACTION_REMOVE,
-        ManagedCommand::RemoveModel { account: id.clone(), revision: revision.clone() },
+        ManagedCommand::BeginRemoveModel {
+            account: id.clone(),
+            label: account.label.clone(),
+            revision: revision.clone(),
+        },
     ));
     actions
 }

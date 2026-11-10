@@ -7,10 +7,13 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     MODEL_ADD_SUBMIT_ID, MODEL_ADD_TOGGLE_ID, MODEL_CONCURRENCY_KEY, MODEL_FORM_ID, MODEL_LANE_ID,
-    MODEL_RENAME_CANCEL_ID, MODEL_RENAME_SAVE_ID, MODEL_TOOL_ID, model_field_id,
+    MODEL_REMOVE_CONFIRMATION, MODEL_RENAME_CANCEL_ID, MODEL_RENAME_SAVE_ID, MODEL_TOOL_ID,
+    model_field_id,
 };
-use crate::model::{ModelField, ModelForm, ModelFormAction};
+use crate::model::{ModelField, ModelForm, ModelFormAction, ModelLane};
 use crate::molecules::{cycle_row, label_actions_row, settings_row_frame};
+use crate::organisms::discard_confirmation;
+use crate::theme;
 
 const FIELD_MIN_HEIGHT_PX: f32 = 28.0;
 
@@ -57,6 +60,18 @@ fn rename_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> 
         )
 }
 
+fn remove_confirmation(label: &str, on_action: &ActionHandler<ModelFormAction>) -> Div {
+    discard_confirmation(
+        MODEL_REMOVE_CONFIRMATION,
+        copy::MODEL_REMOVE_TITLE,
+        label,
+        copy::MODEL_REMOVE_WARNING,
+        copy::MODEL_REMOVE_CONFIRM,
+        Box::new(action_click(on_action, ModelFormAction::Submit)),
+        Box::new(action_click(on_action, ModelFormAction::Cancel)),
+    )
+}
+
 fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
     let concurrency = settings_row_frame(
         MODEL_CONCURRENCY_KEY.to_owned(),
@@ -64,7 +79,7 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
         [stepper(
             MODEL_CONCURRENCY_KEY,
             muted_text(form.cap().to_string()),
-            form.cap() > copy::MODEL_MIN_CONCURRENCY,
+            form.cap() > theme::MODEL_MIN_CONCURRENCY,
             true,
             action_click(on_action, ModelFormAction::FewerRuns),
             action_click(on_action, ModelFormAction::MoreRuns),
@@ -72,8 +87,8 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
         .into_any_element()],
     );
     let help = match form.lane() {
-        crate::model::ModelLane::ApiKey => copy::MODEL_KEYCHAIN_HELP,
-        crate::model::ModelLane::Local => copy::MODEL_ENDPOINT_HELP,
+        ModelLane::ApiKey => copy::MODEL_KEYCHAIN_HELP,
+        ModelLane::Local => copy::MODEL_ENDPOINT_HELP,
     };
     div()
         .debug_selector(|| MODEL_FORM_ID.to_owned())
@@ -106,19 +121,20 @@ fn add_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div
 }
 
 pub fn model_provider_form(form: &ModelForm, on_action: &ActionHandler<ModelFormAction>) -> Div {
-    let body: Option<AnyElement> = match (form.is_open(), form.renaming()) {
-        (false, _) => None,
-        (true, true) => Some(rename_form(form, on_action).into_any_element()),
-        (true, false) => Some(add_form(form, on_action).into_any_element()),
+    let body: Option<AnyElement> = match (form.is_open(), form.renaming(), form.removing()) {
+        (false, ..) => None,
+        (true, _, Some(label)) => Some(remove_confirmation(label, on_action).into_any_element()),
+        (true, true, None) => Some(rename_form(form, on_action).into_any_element()),
+        (true, false, None) => Some(add_form(form, on_action).into_any_element()),
     };
     let toggle = text_action(
         MODEL_ADD_TOGGLE_ID,
-        if form.is_open() && !form.renaming() {
+        if form.is_open() && !form.account_scoped() {
             copy::MODEL_ADD_CLOSE
         } else {
             copy::MODEL_ADD_OPEN
         },
-        !form.renaming(),
+        !form.account_scoped(),
         action_click(on_action, ModelFormAction::Toggle),
     );
     div()

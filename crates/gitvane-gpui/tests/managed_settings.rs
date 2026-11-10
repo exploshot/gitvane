@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gitvane_core::model_providers::{
-    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderSnapshot,
+    ModelProviderAccount, ModelProviderAvailability, ModelProviderLane, ModelProviderLoginPhase,
+    ModelProviderLoginStatus, ModelProviderSnapshot,
 };
 use gitvane_core::provider_accounts::{SavedAccount, SavedAccountUnavailable, SavedAccounts};
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -18,9 +19,9 @@ use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, ManagedCommand, ManagedDetail, ManagedPage,
-    ManagedRow, ManagedState, RepositoryData, RepositoryTarget, SignInAvailability, TagState,
-    about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows, guest_layer_rows,
-    layer_rows, model_provider_rows,
+    ManagedRow, ManagedState, ModelBusy, RepositoryData, RepositoryTarget, SignInAvailability,
+    TagState, about_rows, agent_status_rows, cli_gate, engine_rows, git_account_rows,
+    guest_layer_rows, layer_rows, model_provider_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -1021,4 +1022,68 @@ fn rejected_model_rename_reaches_the_message_centre(cx: &mut TestAppContext) {
     fixture.view.update(window_cx, |view, cx| view.run_managed(command, cx));
     assert!(settle(window_cx, |cx| !summaries(&fixture, cx).is_empty()));
     assert_eq!(summaries(&fixture, window_cx), vec![copy::MANAGED_MUTATION_FAILED.to_owned()]);
+}
+
+const GONE_LOGIN: &str = "login-whose-core-job-is-gone";
+const SECOND_ACCOUNT: &str = "second-account";
+const BUSY_REVISION: &str = "busy-revision";
+
+fn running_login(account: &str) -> ModelProviderLoginStatus {
+    ModelProviderLoginStatus {
+        account_id: Some(account.to_owned()),
+        phase: ModelProviderLoginPhase::Running,
+        code: None,
+        terminal_command: None,
+        terminal_fallback: false,
+    }
+}
+
+#[test]
+fn a_failed_login_poll_settles_the_login_entry() {
+    let directory = tempfile::tempdir().expect("directory");
+    let data_dir = directory.path().join("state");
+    let store = Arc::new(store::open_app_sql_store(&data_dir).expect("store"));
+    let tokio = Runtime::new().expect("tokio runtime");
+    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        store,
+        Arc::clone(environment.provider()),
+        data_dir,
+    );
+    let logins = backend.logins();
+    logins.settle(Some(AccountToolKind::Codex), &running_login(GONE_LOGIN)).expect("seed");
+    assert_eq!(logins.snapshot().expect("snapshot").len(), 1);
+    assert!(tokio.block_on(backend.model_login_poll(GONE_LOGIN.to_owned())).is_err());
+    assert!(logins.snapshot().expect("snapshot").is_empty());
+}
+
+#[test]
+fn the_busy_guard_blocks_only_the_account_in_flight() {
+    let rename = ManagedCommand::RenameModel {
+        account: MODEL_ACCOUNT_IDS[0].to_owned(),
+        label: String::new(),
+        revision: BUSY_REVISION.to_owned(),
+    };
+    let other = ManagedCommand::SetModelConcurrency {
+        account: SECOND_ACCOUNT.to_owned(),
+        cap: 1,
+        revision: BUSY_REVISION.to_owned(),
+    };
+    let reorder = ManagedCommand::ReorderModels {
+        order: MODEL_ACCOUNT_IDS.iter().map(|id| (*id).to_owned()).collect(),
+        revision: BUSY_REVISION.to_owned(),
+    };
+    let mut busy = ModelBusy::default();
+    assert!(!busy.blocks(&rename));
+    busy.begin(&rename);
+    assert!(busy.blocks(&rename));
+    assert!(busy.blocks(&reorder));
+    assert!(!busy.blocks(&other));
+    busy.end(&rename);
+    assert!(!busy.blocks(&rename));
+    assert!(!busy.blocks(&reorder));
+    busy.begin(&reorder);
+    assert!(MODEL_ACCOUNT_IDS.len() > 1);
+    assert!(busy.blocks(&rename) && busy.blocks(&other));
 }

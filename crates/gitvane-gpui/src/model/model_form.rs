@@ -2,6 +2,8 @@ use shared_types::account_registry::{AccountCredentialReference, AccountToolKind
 
 use crate::copy;
 use crate::model::ManagedCommand;
+use crate::model::form_focus::FieldFocus;
+use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelFormAction {
@@ -76,6 +78,11 @@ enum Mode {
         account: String,
         revision: String,
     },
+    Remove {
+        account: String,
+        label: String,
+        revision: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,7 +90,7 @@ pub struct ModelForm {
     mode: Mode,
     lane: ModelLane,
     tool: AccountToolKind,
-    focus: Option<ModelField>,
+    focus: FieldFocus<ModelField>,
     label: String,
     credential: String,
     cap: usize,
@@ -95,10 +102,10 @@ impl Default for ModelForm {
             mode: Mode::Closed,
             lane: ModelLane::ApiKey,
             tool: AccountToolKind::Codex,
-            focus: None,
+            focus: FieldFocus::default(),
             label: String::new(),
             credential: String::new(),
-            cap: copy::MODEL_MIN_CONCURRENCY,
+            cap: theme::MODEL_MIN_CONCURRENCY,
         }
     }
 }
@@ -112,6 +119,17 @@ impl ModelForm {
         matches!(self.mode, Mode::Rename { .. })
     }
 
+    pub fn removing(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Remove { label, .. } => Some(label),
+            _ => None,
+        }
+    }
+
+    pub fn account_scoped(&self) -> bool {
+        matches!(self.mode, Mode::Rename { .. } | Mode::Remove { .. })
+    }
+
     pub fn toggle(&mut self) {
         *self = match self.mode {
             Mode::Add => Self::default(),
@@ -123,9 +141,13 @@ impl ModelForm {
         *self = Self {
             mode: Mode::Rename { account, revision },
             label,
-            focus: Some(ModelField::Label),
+            focus: FieldFocus::on(ModelField::Label),
             ..Self::default()
         };
+    }
+
+    pub fn open_remove(&mut self, account: String, label: String, revision: String) {
+        *self = Self { mode: Mode::Remove { account, label, revision }, ..Self::default() };
     }
 
     pub fn close(&mut self) {
@@ -167,7 +189,7 @@ impl ModelForm {
     }
 
     pub fn fewer_runs(&mut self) {
-        self.cap = self.cap.saturating_sub(1).max(copy::MODEL_MIN_CONCURRENCY);
+        self.cap = self.cap.saturating_sub(1).max(theme::MODEL_MIN_CONCURRENCY);
     }
 
     pub fn more_runs(&mut self) {
@@ -178,24 +200,20 @@ impl ModelForm {
         match self.mode {
             Mode::Add => &[ModelField::Label, ModelField::Credential],
             Mode::Rename { .. } => &[ModelField::Label],
-            Mode::Closed => &[],
+            Mode::Closed | Mode::Remove { .. } => &[],
         }
     }
 
     pub fn focused(&self) -> Option<ModelField> {
-        self.focus
+        self.focus.current()
     }
 
     pub fn focus(&mut self, field: Option<ModelField>) {
-        self.focus = field;
+        self.focus.set(field);
     }
 
     pub fn focus_next(&mut self) {
-        let fields = self.fields();
-        self.focus = self.focus.and_then(|current| {
-            let position = fields.iter().position(|field| *field == current)?;
-            fields.get((position + 1) % fields.len()).copied()
-        });
+        self.focus.advance(self.fields());
     }
 
     pub fn text(&self, field: ModelField) -> &str {
@@ -213,13 +231,21 @@ impl ModelForm {
     }
 
     pub fn submit(&self) -> Result<ManagedCommand, ModelFormRefusal> {
+        if let Mode::Remove { account, revision, .. } = &self.mode {
+            return Ok(ManagedCommand::RemoveModel {
+                account: account.clone(),
+                revision: revision.clone(),
+            });
+        }
         let label = self.label.trim();
         if label.is_empty() {
             return Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane));
         }
         let credential = self.credential.trim();
         match &self.mode {
-            Mode::Closed => Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane)),
+            Mode::Closed | Mode::Remove { .. } => {
+                Err(ModelFormRefusal::Incomplete(ModelField::Label, self.lane))
+            }
             Mode::Rename { account, revision } => Ok(ManagedCommand::RenameModel {
                 account: account.clone(),
                 label: label.to_owned(),
@@ -243,8 +269,8 @@ impl ModelForm {
                 Ok(AccountCredentialReference::ApiKey { handle: credential.to_owned() })
             }
             ModelLane::Local
-                if credential.len() > copy::MODEL_ENDPOINT_PREFIX.len()
-                    && credential.starts_with(copy::MODEL_ENDPOINT_PREFIX) =>
+                if credential.len() > theme::MODEL_ENDPOINT_PREFIX.len()
+                    && credential.starts_with(theme::MODEL_ENDPOINT_PREFIX) =>
             {
                 Ok(AccountCredentialReference::Endpoint { url: credential.to_owned() })
             }

@@ -38,8 +38,9 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
-    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, RepositoryTarget,
-    SettingsDestination, SettingsModel, SettingsPage, SettingsState, agent_status_rows,
+    EngineOutcome, ManagedCommand, ManagedPage, ManagedRow, ManagedState, ModelBusy,
+    RepositoryTarget, SettingsDestination, SettingsModel, SettingsPage, SettingsState,
+    agent_status_rows,
 };
 use crate::molecules::{ShortcutCommand, ShortcutHandler, empty_state, managed_row, muted_row};
 use crate::organisms::{
@@ -331,12 +332,13 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
-        if self.run_model_view_command(&command, cx) {
+        if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
             return;
         }
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        self.models.busy.begin(&command);
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let (job, running) =
             (command.job(), backend.run(command.clone(), self.repository.as_deref()));
@@ -347,6 +349,7 @@ impl SettingsView {
             };
             view.update(cx, |view, cx| match outcome {
                 Ok(engine) => {
+                    view.models.busy.end(&command);
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_MUTATION_GROUP, cx)
                     });
@@ -357,15 +360,18 @@ impl SettingsView {
                         view.load_managed(page, cx);
                     }
                 }
-                Err(error) => report_to(
-                    &view.messages,
-                    copy::MANAGED_MUTATION_GROUP,
-                    MessageKind::SettingsFailed,
-                    Some(command.failure(&error).to_owned()),
-                    command.failure(&error),
-                    error.to_string(),
-                    cx,
-                ),
+                Err(error) => {
+                    view.models.busy.end(&command);
+                    report_to(
+                        &view.messages,
+                        copy::MANAGED_MUTATION_GROUP,
+                        MessageKind::SettingsFailed,
+                        Some(command.failure(&error).to_owned()),
+                        command.failure(&error),
+                        error.to_string(),
+                        cx,
+                    )
+                }
             });
         })
         .detach();
@@ -916,14 +922,19 @@ impl SettingsView {
         SettingRowHandlers { edit, begin, shortcut }
     }
 
-    fn managed_list(rows: &[ManagedRow], extra: &[ManagedRow], cx: &mut Context<Self>) -> Div {
+    fn managed_list(
+        rows: &[ManagedRow],
+        extra: &[ManagedRow],
+        busy: &ModelBusy,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entity = cx.entity();
         let on_command: ActionHandler<ManagedCommand> =
             Rc::new(move |command, cx| entity.update(cx, |view, cx| view.run_managed(command, cx)));
         div()
             .flex()
             .flex_col()
-            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command)))
+            .children(rows.iter().chain(extra).map(|row| managed_row(row, &on_command, busy)))
     }
 
     fn managed_body(&self, state: &ManagedState, cx: &mut Context<Self>) -> Div {
@@ -931,7 +942,9 @@ impl SettingsView {
             ManagedState::Loading => muted_row(copy::MANAGED_LOADING),
             ManagedState::Failed => muted_row(copy::MANAGED_FAILED),
             ManagedState::Loaded(rows) if rows.is_empty() => muted_row(self.empty_line()),
-            ManagedState::Loaded(rows) => Self::managed_list(rows, &self.outcome, cx),
+            ManagedState::Loaded(rows) => {
+                Self::managed_list(rows, &self.outcome, &self.models.busy, cx)
+            }
         };
         let section = match self.managed_page() {
             Some(ManagedPage::GitAccounts) => Some(self.accounts_section(cx)),

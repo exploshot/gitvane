@@ -180,6 +180,11 @@ pub const PROGRESS_TRACK_HEIGHT_PX: f32 = 4.0;
 pub const JOBS_PANEL_WIDTH_PX: f32 = 392.0;
 pub const SHORTCUTS_MODAL_WIDTH_PX: f32 = 420.0;
 pub const SETTINGS_WATCH_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+pub const MODEL_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+pub const MODEL_LOGIN_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(500);
+pub const MODEL_MIN_CONCURRENCY: usize =
+    shared_types::account_registry::DEFAULT_ACCOUNT_CONCURRENCY_CAP;
+pub const MODEL_ENDPOINT_PREFIX: &str = "https://";
 pub const PROFILE_WRITER_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 280.0;
 pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;

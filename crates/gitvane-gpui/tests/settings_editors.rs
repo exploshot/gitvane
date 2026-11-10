@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 
-use gitvane_gpui::copy;
 use gitvane_gpui::model::{ManagedCommand, ModelField, ModelForm, ModelFormRefusal};
 use gitvane_gpui::shortcuts::{
     Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, Rebinding, ShortcutRegistry,
 };
+use gitvane_gpui::theme;
 use gpui::Keystroke;
 use shared_errors::{Error, SettingsEditRejection};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardSettings};
@@ -333,7 +333,7 @@ fn model_form_refuses_an_incomplete_or_non_https_connection() {
     local.cycle_lane();
     local.set_text(ModelField::Credential, "http://localhost".to_owned());
     assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
-    local.set_text(ModelField::Credential, copy::MODEL_ENDPOINT_PREFIX.to_owned());
+    local.set_text(ModelField::Credential, theme::MODEL_ENDPOINT_PREFIX.to_owned());
     assert_eq!(local.submit(), Err(ModelFormRefusal::InvalidEndpoint));
     local.set_text(ModelField::Credential, FORM_ENDPOINT.to_owned());
     assert!(matches!(local.submit(), Ok(ManagedCommand::AddModel { .. })));
@@ -347,14 +347,14 @@ fn model_form_refuses_an_incomplete_or_non_https_connection() {
 fn model_form_concurrency_never_drops_below_the_minimum() {
     let mut form = filled(FORM_LABEL, FORM_HANDLE);
     form.fewer_runs();
-    assert_eq!(form.cap(), copy::MODEL_MIN_CONCURRENCY);
+    assert_eq!(form.cap(), theme::MODEL_MIN_CONCURRENCY);
     form.more_runs();
     form.more_runs();
-    assert_eq!(form.cap(), copy::MODEL_MIN_CONCURRENCY + 2);
+    assert_eq!(form.cap(), theme::MODEL_MIN_CONCURRENCY + 2);
     form.fewer_runs();
     assert!(matches!(
         form.submit(),
-        Ok(ManagedCommand::AddModel { cap, .. }) if cap == copy::MODEL_MIN_CONCURRENCY + 1
+        Ok(ManagedCommand::AddModel { cap, .. }) if cap == theme::MODEL_MIN_CONCURRENCY + 1
     ));
 }
 
@@ -375,4 +375,19 @@ fn model_form_rename_submits_the_edited_label_with_its_revision() {
     assert!(form.submit().is_err());
     form.close();
     assert!(!form.is_open());
+}
+
+#[test]
+fn model_form_remove_confirms_with_the_account_and_revision() {
+    let mut form = ModelForm::default();
+    form.open_remove(FORM_ACCOUNT.to_owned(), FORM_LABEL.to_owned(), FORM_REVISION.to_owned());
+    assert!(form.is_open());
+    assert_eq!(form.removing(), Some(FORM_LABEL));
+    assert_eq!(
+        form.submit(),
+        Ok(ManagedCommand::RemoveModel {
+            account: FORM_ACCOUNT.to_owned(),
+            revision: FORM_REVISION.to_owned(),
+        })
+    );
 }

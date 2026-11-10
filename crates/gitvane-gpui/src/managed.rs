@@ -113,41 +113,53 @@ pub struct ManagedBackend {
     engine: Option<RepositoryRuntime>,
     agent_status_loader: AgentStatusLoader,
     sign_in: Option<Arc<SignInRegistry>>,
-    logins: Arc<Mutex<Vec<ModelLogin>>>,
+    logins: Arc<LoginBook>,
 }
 
-fn lock_logins(
-    logins: &Mutex<Vec<ModelLogin>>,
-) -> Result<std::sync::MutexGuard<'_, Vec<ModelLogin>>> {
-    logins.lock().map_err(|_| Error::ModelProviderLoginFailed)
-}
+#[derive(Default)]
+pub struct LoginBook(Mutex<Vec<ModelLogin>>);
 
-fn settle_login(
-    logins: &Mutex<Vec<ModelLogin>>,
-    tool: Option<AccountToolKind>,
-    status: &ModelProviderLoginStatus,
-) -> Result<()> {
-    let Some(id) = status.account_id.as_ref() else {
-        return Ok(());
-    };
-    let mut logins = lock_logins(logins)?;
-    let position = logins.iter().position(|login| &login.account_id == id);
-    match (position, tool, status.phase) {
-        (Some(position), _, ModelProviderLoginPhase::Running) => {
-            logins[position].terminal_fallback = status.terminal_fallback;
-        }
-        (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
-            account_id: id.clone(),
-            tool,
-            connecting: true,
-            terminal_fallback: status.terminal_fallback,
-        }),
-        (Some(position), _, _) => {
-            logins.remove(position);
-        }
-        (None, _, _) => {}
+impl LoginBook {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Vec<ModelLogin>>> {
+        self.0.lock().map_err(|_| Error::ModelProviderLoginFailed)
     }
-    Ok(())
+
+    pub fn snapshot(&self) -> Result<Vec<ModelLogin>> {
+        Ok(self.lock()?.clone())
+    }
+
+    pub fn forget(&self, account: &str) -> Result<()> {
+        self.lock()?.retain(|login| login.account_id != account);
+        Ok(())
+    }
+
+    pub fn settle(
+        &self,
+        tool: Option<AccountToolKind>,
+        status: &ModelProviderLoginStatus,
+    ) -> Result<()> {
+        let Some(id) = status.account_id.as_ref() else {
+            return Ok(());
+        };
+        let mut logins = self.lock()?;
+        let position = logins.iter().position(|login| &login.account_id == id);
+        match (position, tool, status.phase) {
+            (Some(position), _, ModelProviderLoginPhase::Running) => {
+                logins[position].terminal_fallback = status.terminal_fallback;
+            }
+            (None, Some(tool), ModelProviderLoginPhase::Running) => logins.push(ModelLogin {
+                account_id: id.clone(),
+                tool,
+                connecting: true,
+                terminal_fallback: status.terminal_fallback,
+            }),
+            (Some(position), _, _) => {
+                logins.remove(position);
+            }
+            (None, _, _) => {}
+        }
+        Ok(())
+    }
 }
 
 impl ManagedBackend {
@@ -232,7 +244,7 @@ impl ManagedBackend {
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
             let status = model_providers::begin_login(store, &root, tool, existing).await?;
-            settle_login(&logins, Some(tool), &status)?;
+            logins.settle(Some(tool), &status)?;
             Ok(status)
         })
     }
@@ -240,10 +252,22 @@ impl ManagedBackend {
     pub fn model_login_poll(&self, account: String) -> RuntimeFuture<ModelProviderLoginStatus> {
         let logins = Arc::clone(&self.logins);
         run_on(&self.handle, async move {
-            let status = model_providers::poll_login(&account)?;
-            settle_login(&logins, None, &status)?;
+            let polled = model_providers::poll_login(&account);
+            if polled.is_err() {
+                logins.forget(&account)?;
+            }
+            let status = polled?;
+            logins.settle(None, &status)?;
             Ok(status)
         })
+    }
+
+    pub fn model_login_forget(&self, account: &str) -> Result<()> {
+        self.logins.forget(account)
+    }
+
+    pub fn logins(&self) -> Arc<LoginBook> {
+        Arc::clone(&self.logins)
     }
 
     pub fn model_login_cancel(&self, account: String) -> RuntimeFuture<ModelProviderLoginStatus> {
@@ -279,7 +303,7 @@ impl ManagedBackend {
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
                     let snapshot = model_providers::snapshot_with_probe(store, &root).await?;
-                    model_provider_rows(&snapshot, &lock_logins(&logins)?)
+                    model_provider_rows(&snapshot, &logins.snapshot()?)
                 }
                 ManagedPage::GuestImage => guest_layers::status(&data_dir)
                     .await
@@ -357,6 +381,7 @@ impl ManagedBackend {
                     .map(|_| None)
                 }
                 ManagedCommand::BeginRenameModel { .. }
+                | ManagedCommand::BeginRemoveModel { .. }
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

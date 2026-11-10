@@ -6,6 +6,7 @@ mod detail;
 mod diff;
 mod engine;
 mod footer;
+mod form_focus;
 mod graph;
 mod inspection;
 mod managed;
@@ -60,7 +61,7 @@ pub use inspection::{
 };
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
-    ManagedState, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
+    ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
     guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{

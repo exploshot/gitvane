@@ -9,10 +9,10 @@ use std::time::{Duration, Instant};
 
 use gitvane_core::issue_previews;
 use gitvane_core::issue_trackers::{
-    PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted, connect_impl,
-    disconnect_impl, list_assigned_admitted, list_connections_impl, list_open_admitted,
-    preview_admitted, preview_request_admitted, put_binding_admitted, put_binding_impl,
-    remove_binding_admitted, warm_previews_admitted,
+    PREVIEW_REQUEST_CAPACITY, TrackerPersistence, TrackerService, asset_admitted,
+    batch_previews_admitted, connect_impl, disconnect_impl, list_assigned_admitted,
+    list_connections_impl, list_open_admitted, preview_admitted, preview_request_admitted,
+    put_binding_admitted, put_binding_impl, remove_binding_admitted,
 };
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_commands::{
@@ -2699,7 +2699,7 @@ async fn warm_request_cancellation_drops_in_flight_admission()
     let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
     let running = Arc::clone(&service);
     let warm = tokio::spawn(async move {
-        warm_previews_admitted(
+        batch_previews_admitted(
             &running,
             "/repo".to_owned(),
             "tracker".to_owned(),
@@ -2715,12 +2715,12 @@ async fn warm_request_cancellation_drops_in_flight_admission()
     });
     entered_rx.await?;
     service.cancel_preview_request("warm-cancel-test")?;
-    assert_eq!(warm.await??, 0);
+    assert!(warm.await??.is_empty());
     service.cancel_preview_request("warm-cancel-before-start")?;
     let admissions = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&admissions);
     assert!(
-        warm_previews_admitted(
+        batch_previews_admitted(
             &service,
             "/repo".to_owned(),
             "tracker".to_owned(),
@@ -2813,7 +2813,7 @@ async fn late_warm_cancellation_does_not_exhaust_request_capacity()
         Arc::new(TrackerCredentials::default()),
         Arc::new(TrackerHttp(Vec::new())),
     );
-    let completed = warm_previews_admitted(
+    let completed = batch_previews_admitted(
         &service,
         "/repo".to_owned(),
         "tracker".to_owned(),
@@ -2831,7 +2831,7 @@ async fn late_warm_cancellation_does_not_exhaust_request_capacity()
     service.cancel_preview_request("finished")?;
     let admissions = AtomicUsize::new(0);
     assert!(
-        warm_previews_admitted(
+        batch_previews_admitted(
             &service,
             "/repo".to_owned(),
             "tracker".to_owned(),

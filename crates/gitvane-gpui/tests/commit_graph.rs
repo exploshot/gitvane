@@ -13,6 +13,7 @@ use shared_types::{
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";
@@ -355,20 +356,31 @@ fn session_graph_page_read_returns_the_fixture_commits() {
     }
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let dashboard = Arc::new(
-        DashboardSession::open(
-            database,
-            RecentRepositoryProfile::Development,
-            Arc::new(UnsupportedRemoteReopener),
-        )
-        .unwrap(),
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .unwrap(),
     );
     let runtime = RepositoryRuntime::from_session(tokio.handle().clone(), Arc::clone(&dashboard));
-    let page = tokio.block_on(async {
-        let canonical = dashboard.open_repository(repository).await.unwrap();
-        runtime
-            .graph_page(canonical, PageRequest { generation: 0, cursor: None, limit: 10 })
-            .await
-            .unwrap()
-    });
+    let canonical = tokio.block_on(dashboard.open_repository(repository)).unwrap();
+    let page =
+        tokio
+            .block_on(runtime.graph_page(
+                canonical.clone(),
+                PageRequest { generation: 0, cursor: None, limit: 10 },
+            ))
+            .unwrap();
     assert_eq!(page.nodes.len(), commits);
+    let ReadResult::MessageInsightsSample(sample) =
+        tokio.block_on(dashboard.read(canonical, ReadOperation::MessageInsightsSample {})).unwrap()
+    else {
+        panic!("history-index read returned another result");
+    };
+    assert!(sample.bound > 0);
+    assert!(sample.subjects.len() <= commits);
 }

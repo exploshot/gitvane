@@ -4,9 +4,9 @@ use gpui::{Div, Stateful, div, px, rgb};
 use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_LIST_ID,
-    MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    management_action_id, management_row_id, management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_INPUT_ID,
+    MANAGEMENT_LIST_ID, MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_SUBMIT_ID, management_action_id, management_row_id, management_tab_id,
 };
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
@@ -96,14 +96,21 @@ pub fn management_panel(
             ),
         )
         .children(input.map(|(spec, field)| {
-            div().flex().items_center().gap_2().child(div().flex_1().child(field)).child(
-                div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).child(action_button(
-                    MANAGEMENT_SUBMIT_ID,
-                    spec.submit_label,
-                    true,
-                    action_click(on_action, spec.submit),
-                )),
-            )
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div().debug_selector(|| MANAGEMENT_INPUT_ID.to_owned()).flex_1().child(field),
+                )
+                .child(div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).child(
+                    action_button(
+                        MANAGEMENT_SUBMIT_ID,
+                        spec.submit_label,
+                        true,
+                        action_click(on_action, spec.submit),
+                    ),
+                ))
         }))
         .children(confirmation.map(|text| {
             discard_confirmation(

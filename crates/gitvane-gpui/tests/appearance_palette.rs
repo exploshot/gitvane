@@ -168,3 +168,53 @@ fn alpha_tints_composite_over_the_diff_surface() {
     let opaque_red = (0xff0000 << 8) | OPAQUE;
     assert_eq!(gitvane_gpui::theme::composite(dark.diff_surface, opaque_red), 0xff0000);
 }
+
+const ISLAND_GAP_PX: f32 = 10.0;
+const ISLAND_RADIUS_PX: f32 = 10.0;
+const SURFACE_RADIUS_PX: f32 = 6.0;
+const MENU_PADDING_PX: f32 = 4.0;
+const ISLAND_BACKGROUND_ALPHA: u32 = 0xf0;
+const ISLAND_SHADOW_OFFSET_Y_PX: f32 = 2.0;
+const ISLAND_SHADOW_BLUR_PX: f32 = 8.0;
+const ISLAND_SHADOW_ALPHA: f32 = 24.0 / 255.0;
+const ALPHA_TOLERANCE: f32 = 0.001;
+const BYTE_BITS: u32 = 8;
+
+#[test]
+fn island_tokens_match_the_vue_values_in_both_themes() {
+    let themes = variants::<AppearanceTheme>(THEME_KEY);
+    let concrete: Vec<_> =
+        themes.into_iter().filter(|theme| !matches!(theme, AppearanceTheme::System)).collect();
+    assert_eq!(concrete.len(), 2);
+    for theme in concrete {
+        let palette = resolve(&appearance(theme, AppearanceAccent::Violet), true);
+        assert_eq!(palette.island_border, palette.border);
+        assert_eq!(
+            palette.island_background,
+            (palette.panel_background << BYTE_BITS) | ISLAND_BACKGROUND_ALPHA
+        );
+    }
+    assert_eq!(gitvane_gpui::theme::ISLAND_GAP_PX, ISLAND_GAP_PX);
+    assert_eq!(gitvane_gpui::theme::ISLAND_RADIUS_PX, ISLAND_RADIUS_PX);
+    let shadow = gitvane_gpui::theme::island_shadow();
+    assert_eq!(shadow.offset.y, gpui::px(ISLAND_SHADOW_OFFSET_Y_PX));
+    assert_eq!(shadow.offset.x, gpui::px(0.0));
+    assert_eq!(shadow.blur_radius, gpui::px(ISLAND_SHADOW_BLUR_PX));
+    assert!((shadow.color.a - ISLAND_SHADOW_ALPHA).abs() < ALPHA_TOLERANCE);
+}
+
+#[test]
+fn surface_variants_carry_distinct_tokens() {
+    use gitvane_gpui::atoms::{SurfaceVariant, surface_style};
+    let variants = [SurfaceVariant::Standard, SurfaceVariant::Island, SurfaceVariant::Menu];
+    let styles: Vec<_> = variants.into_iter().map(surface_style).collect();
+    assert_eq!(styles.len(), variants.len());
+    let [standard, island, menu] = [styles[0], styles[1], styles[2]];
+    assert_eq!(island.radius_px, ISLAND_RADIUS_PX);
+    assert_eq!(standard.radius_px, SURFACE_RADIUS_PX);
+    assert_eq!(menu.radius_px, SURFACE_RADIUS_PX);
+    assert_eq!(menu.padding_px, MENU_PADDING_PX);
+    assert_ne!(island.background, standard.background);
+    assert_ne!(island, menu);
+    assert_ne!(standard, island);
+}

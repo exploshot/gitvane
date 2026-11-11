@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::text_action;
+use crate::atoms::{SurfaceVariant, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
@@ -77,14 +77,11 @@ pub fn repository_sidebar(
         true,
         move |_, _, cx| handler(cx),
     );
-    let frame = div()
+    let frame = surface(SurfaceVariant::Island)
         .debug_selector(|| REPOSITORY_SIDEBAR_SELECTOR.to_owned())
-        .flex()
-        .flex_col()
         .flex_none()
         .w(px(layout.rendered_width()))
-        .h_full()
-        .bg(rgb(theme::palette().panel_background));
+        .h_full();
     if layout.is_collapsed() {
         return frame.child(untitled_panel_header().child(toggle));
     }

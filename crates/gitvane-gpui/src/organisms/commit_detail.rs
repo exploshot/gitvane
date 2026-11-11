@@ -3,7 +3,9 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 
-use crate::atoms::{ClickHandler, muted_text, panel, scrolled_rows, text_action, virtual_list};
+use crate::atoms::{
+    ClickHandler, SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
     DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_HISTORY_ID, DETAIL_LIST_ID,
@@ -256,7 +258,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
         true,
         intent_handler(&actions.on_intent, DetailIntent::ToggleInspector),
     );
-    let panel = panel()
+    let panel = surface(SurfaceVariant::Island)
         .debug_selector(|| INSPECTOR_SELECTOR.to_owned())
         .flex_none()
         .h_full()

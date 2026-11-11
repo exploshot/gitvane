@@ -277,12 +277,12 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'management', 40),
     ('gitvane-gpui', 'context_menu', 12),
     ('gitvane-gpui', 'repository_settings', 11),
-    ('gitvane-gpui', 'appearance_palette', 8),
+    ('gitvane-gpui', 'appearance_palette', 10),
     ('gitvane-gpui', 'settings_numbers', 3),
     ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
     ('gitvane-gpui', 'remote_worker_panel', 8),
-    ('gitvane-gpui', 'remote_worker_view', 15),
+    ('gitvane-gpui', 'remote_worker_view', 16),
     ('gitvane-gpui', 'messages_tracing', 1),
 )
 TOOLS_CI_TEST_COUNT = 905
@@ -403,6 +403,9 @@ REQUIRED_TEST_NAMES = {
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
         'dark_palette_matches_the_vue_tokens',
+        'island_tokens_match_the_vue_values_in_both_themes',
+        'surface_variants_carry_distinct_tokens',
+        'the_toolbar_and_the_sidebar_float_as_islands_separated_by_the_gap',
         'accent_options_match_the_vue_palette_per_theme',
         'semantic_colours_follow_the_theme',
         'alpha_tints_composite_over_the_diff_surface',

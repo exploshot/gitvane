@@ -257,6 +257,9 @@ pub fn shortcut_group_selector(group: &str) -> String {
 
 pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
 pub const REPOSITORY_BACK_ID: &str = "repository-back";
+pub const SHELL_STAGE_SELECTOR: &str = "shell-stage";
+pub const REPOSITORY_TOOLBAR_SELECTOR: &str = "repository-toolbar";
+pub const REPOSITORY_CENTRE_SELECTOR: &str = "repository-centre";
 pub const REPOSITORY_SIDEBAR_SELECTOR: &str = "repository-sidebar";
 pub const REPOSITORY_SIDEBAR_SCROLL_ID: &str = "repository-sidebar-scroll";
 pub const SIDEBAR_TOGGLE_ID: &str = "sidebar-toggle";

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{ClickHandler, action_button, muted_text, panel, text_action};
+use crate::atoms::{ClickHandler, SurfaceVariant, action_button, muted_text, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR,
@@ -36,7 +36,7 @@ pub fn commit_composer(
         if props.author_editing { copy::COMPOSER_AUTHOR_RESET } else { copy::COMPOSER_AUTHOR_EDIT };
     let commit_label =
         if props.committing { copy::COMPOSER_COMMITTING } else { copy::COMPOSER_COMMIT };
-    panel()
+    surface(SurfaceVariant::Standard)
         .debug_selector(|| COMPOSER_SELECTOR.to_owned())
         .flex_none()
         .child(panel_header(copy::COMPOSER_TITLE))

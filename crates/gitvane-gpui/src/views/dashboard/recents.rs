@@ -5,7 +5,7 @@ use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_view::ViewFilter;
 
-use crate::atoms::{muted_text, panel, search_field, text_action};
+use crate::atoms::{SurfaceVariant, muted_text, search_field, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     DASHBOARD_ROWS_SELECTOR, RECENTS_EMPTY_SELECTOR, REFRESH_ACTION_ID, REFRESH_ACTION_SELECTOR,
@@ -126,7 +126,7 @@ impl DashboardView {
         let empty = self.model.empty.map(empty_copy).map(|(line, detail)| {
             padded(div()).child(empty_state(line, detail, RECENTS_EMPTY_SELECTOR))
         });
-        panel()
+        surface(SurfaceVariant::Standard)
             .child(panel_header(copy::RECENT_TITLE).children(self.render_refresh(cx)))
             .children(search)
             .children(strip)

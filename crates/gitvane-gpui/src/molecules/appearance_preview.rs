@@ -1,14 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, div, px, rgb};
 
-use crate::atoms::panel;
+use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
 use crate::element_ids::APPEARANCE_PREVIEW_SELECTOR;
 use crate::theme;
 
 pub fn appearance_preview() -> Div {
     let palette = theme::palette();
-    panel()
+    surface(SurfaceVariant::Standard)
         .debug_selector(|| APPEARANCE_PREVIEW_SELECTOR.to_owned())
         .gap(px(theme::PREVIEW_CARD_GAP_PX))
         .p_4()

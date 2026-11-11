@@ -124,10 +124,6 @@ pub fn message_list(
         .max_h(px(theme::MESSAGE_LIST_MAX_HEIGHT_PX))
         .overflow_y_scroll()
         .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface))
         .child(
             div()
                 .flex()

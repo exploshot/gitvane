@@ -1,0 +1,61 @@
+use gpui::prelude::*;
+use gpui::{Div, div, px, rgb, rgba};
+
+use crate::theme;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceVariant {
+    Standard,
+    Island,
+    Menu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SurfaceStyle {
+    pub radius_px: f32,
+    pub border: u32,
+    pub background: u32,
+    pub padding_px: f32,
+}
+
+pub fn surface_style(variant: SurfaceVariant) -> SurfaceStyle {
+    let palette = theme::palette();
+    match variant {
+        SurfaceVariant::Standard => SurfaceStyle {
+            radius_px: theme::SURFACE_RADIUS_PX,
+            border: palette.panel_border,
+            background: theme::solid(palette.panel_background),
+            padding_px: 0.0,
+        },
+        SurfaceVariant::Island => SurfaceStyle {
+            radius_px: theme::ISLAND_RADIUS_PX,
+            border: palette.island_border,
+            background: palette.island_background,
+            padding_px: 0.0,
+        },
+        SurfaceVariant::Menu => SurfaceStyle {
+            radius_px: theme::SURFACE_RADIUS_PX,
+            border: palette.border,
+            background: theme::solid(palette.panel_background),
+            padding_px: theme::MENU_PADDING_PX,
+        },
+    }
+}
+
+pub fn surface(variant: SurfaceVariant) -> Div {
+    let style = surface_style(variant);
+    let base = div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .rounded(px(style.radius_px))
+        .border(px(theme::PANEL_BORDER_PX))
+        .border_color(rgb(style.border))
+        .bg(rgba(style.background))
+        .p(px(style.padding_px));
+    match variant {
+        SurfaceVariant::Standard => base,
+        SurfaceVariant::Island => base.overflow_hidden().shadow(vec![theme::island_shadow()]),
+        SurfaceVariant::Menu => base.shadow_lg(),
+    }
+}

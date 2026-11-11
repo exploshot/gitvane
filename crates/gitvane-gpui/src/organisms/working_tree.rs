@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{muted_text, panel, scrolled_rows, text_action, virtual_list};
+use crate::atoms::{SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, working_action_id,
@@ -142,7 +142,7 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
         WorkingStatus::Ready if props.model.is_empty() => notice(copy::WORKING_CLEAN, None),
         WorkingStatus::Ready => list(props, actions),
     };
-    panel()
+    surface(SurfaceVariant::Standard)
         .flex_1()
         .min_h_0()
         .child(panel_header(copy::WORKING_TITLE))

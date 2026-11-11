@@ -4,6 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Anchor, AnyElement, Bounds, Div, Pixels, anchored, canvas, deferred, div, point, px};
 
+use crate::atoms::{SurfaceVariant, surface};
 use crate::theme;
 
 pub fn popover_host(
@@ -41,7 +42,7 @@ fn host(
                 .anchor(anchor)
                 .offset(point(px(0.), px(offset_y_px)))
                 .snap_to_window()
-                .child(div().occlude().w(px(width_px)).child(panel)),
+                .child(surface(SurfaceVariant::Island).occlude().w(px(width_px)).child(panel)),
         )
         .with_priority(1)
     });

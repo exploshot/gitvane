@@ -16,8 +16,8 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, IconName, action_button, edited_query, edited_text, icon_button, scrolled_rows,
-    search_field, split_handle, text_input, viewport_rows,
+    ClickHandler, IconName, SurfaceVariant, action_button, edited_query, edited_text, icon_button,
+    scrolled_rows, search_field, split_gutter, split_handle, surface, text_input, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -25,10 +25,11 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_ACTIONS_SELECTOR, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR,
-    REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    REPOSITORY_BACK_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -1774,14 +1775,13 @@ impl RepositoryView {
             RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
             _ => None,
         };
-        div()
-            .flex()
+        surface(SurfaceVariant::Island)
+            .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
+            .flex_row()
             .items_center()
             .gap_3()
             .px(px(theme::PANEL_PADDING_X_PX))
             .py_2()
-            .border_b_1()
-            .border_color(rgb(theme::palette().border))
             .child(div().debug_selector(|| REPOSITORY_BACK_ID.to_owned()).child(action_button(
                 REPOSITORY_BACK_ID,
                 copy::BACK_TO_DASHBOARD,
@@ -2082,6 +2082,7 @@ impl RepositoryView {
             .flex_col()
             .flex_1()
             .min_h_0()
+            .gap(px(theme::ISLAND_GAP_PX))
             .children(data.operation().map(|operation| {
                 div()
                     .debug_selector(|| OPERATION_BANNER_SELECTOR.to_owned())
@@ -2100,7 +2101,7 @@ impl RepositoryView {
                     .flex_1()
                     .min_h_0()
                     .child(sidebar)
-                    .children(handle)
+                    .child(split_gutter(handle))
                     .child(workbench(
                         bar,
                         body,
@@ -2109,7 +2110,7 @@ impl RepositoryView {
                         self.diff_focused,
                         self.diff_height,
                     ))
-                    .children(inspector_handle)
+                    .child(split_gutter(inspector_handle))
                     .child(detail),
             )
     }
@@ -2123,7 +2124,9 @@ fn workbench(
     focused: bool,
     diff_height: f32,
 ) -> Div {
-    let column = div().flex().flex_col().flex_1().min_w_0();
+    let column = surface(SurfaceVariant::Island)
+        .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
+        .flex_1();
     if focused {
         return column.child(diff);
     }
@@ -2199,6 +2202,7 @@ impl Render for RepositoryView {
             .size_full()
             .flex()
             .flex_col()
+            .gap(px(theme::ISLAND_GAP_PX))
             .bg(rgb(theme::palette().background))
             .on_mouse_move(
                 cx.listener(|this, event: &MouseMoveEvent, _, cx| this.drag_to(event, cx)),

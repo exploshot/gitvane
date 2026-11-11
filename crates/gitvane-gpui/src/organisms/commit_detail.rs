@@ -4,7 +4,8 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FontWeight, ScrollHandle, SharedString, div, px, rgb};
 
 use crate::atoms::{
-    ClickHandler, IconName, icon, muted_text, panel, scrolled_rows, text_action, virtual_list,
+    ClickHandler, IconName, SurfaceVariant, icon, muted_text, scrolled_rows, surface, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -334,7 +335,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
         true,
         intent_handler(&actions.on_intent, DetailIntent::ToggleInspector),
     );
-    let panel = panel()
+    let panel = surface(SurfaceVariant::Island)
         .debug_selector(|| INSPECTOR_SELECTOR.to_owned())
         .flex_none()
         .h_full()

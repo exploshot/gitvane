@@ -149,10 +149,6 @@ pub fn jobs_panel(jobs: &BackgroundJobs) -> Div {
         .flex()
         .flex_col()
         .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().border))
-        .bg(rgb(theme::palette().surface_raised))
         .child(
             div().text_xs().text_color(rgb(theme::palette().text_muted)).child(copy::JOBS_HEADING),
         )

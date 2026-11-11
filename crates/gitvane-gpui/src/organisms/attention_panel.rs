@@ -3,7 +3,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 use workspace_runtime::dashboard::AttentionKind;
 
 use crate::atoms::ClickHandler;
-use crate::atoms::{IconName, muted_text, panel, text_action};
+use crate::atoms::{IconName, SurfaceVariant, muted_text, surface, text_action};
 use crate::copy;
 use crate::element_ids::{
     ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_ID, ATTENTION_FOOTER_SELECTOR,
@@ -75,7 +75,7 @@ pub fn attention_panel(
             .gap_3()
             .children(groups.iter().map(|group| section(group, &on_item))),
     };
-    panel()
+    surface(SurfaceVariant::Standard)
         .debug_selector(|| ATTENTION_PANEL_SELECTOR.to_owned())
         .child(panel_header(copy::ATTENTION_TITLE))
         .child(

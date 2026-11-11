@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::atoms::{ActionHandler, edited_query};
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP, SHELL_STAGE_SELECTOR};
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
@@ -499,7 +499,14 @@ impl Render for AppShell {
                     .flex_1()
                     .min_h_0()
                     .child(icon_rail(self.navigation.page(), &entries, &on_page))
-                    .child(div().flex_1().min_w_0().child(content)),
+                    .child(
+                        div()
+                            .debug_selector(|| SHELL_STAGE_SELECTOR.to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .p(px(theme::ISLAND_GAP_PX))
+                            .child(content),
+                    ),
             )
             .child(self.messages.clone())
             .child(self.footer.clone())

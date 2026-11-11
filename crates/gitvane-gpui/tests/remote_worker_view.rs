@@ -16,14 +16,16 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    REPOSITORY_SIDEBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector, toolbar_action_id,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector,
+    toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{CommitDrafts, Listing, RemoteHostState, remote_host_section};
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, Result};
@@ -528,6 +530,24 @@ fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
     );
     let posted = summaries(&mounted, window);
     assert!(!posted.iter().any(|summary| summary == copy::HOST_SUMMARY_FAILED));
+    drop(mounted.view);
+}
+
+#[test]
+fn the_toolbar_and_the_sidebar_float_as_islands_separated_by_the_gap() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "toolbar and sidebar islands", |cx| {
+        support::bounds(cx, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).is_some()
+            && support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
+    });
+    let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned());
+    let sidebar = support::bounds(window, REPOSITORY_SIDEBAR_SELECTOR.to_owned());
+    assert!(toolbar.is_some() && sidebar.is_some());
+    if let (Some(toolbar), Some(sidebar)) = (toolbar, sidebar) {
+        assert_eq!(sidebar.top() - toolbar.bottom(), gpui::px(theme::ISLAND_GAP_PX));
+    }
     drop(mounted.view);
 }
 

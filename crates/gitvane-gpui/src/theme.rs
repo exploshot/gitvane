@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, WindowAppearance};
+use gpui::{App, BoxShadow, WindowAppearance, point, px, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -19,6 +19,10 @@ const BYTE_MASK: u32 = 0xff;
 
 pub const fn tint(rgb: u32, percent: u32) -> u32 {
     (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT_INT)
+}
+
+pub const fn solid(rgb: u32) -> u32 {
+    tint(rgb, PERCENT_INT)
 }
 
 pub fn composite(base: u32, overlay: u32) -> u32 {
@@ -45,6 +49,8 @@ pub struct Palette {
     pub text_secondary: u32,
     pub panel_background: u32,
     pub panel_border: u32,
+    pub island_background: u32,
+    pub island_border: u32,
     pub success: u32,
     pub danger: u32,
     pub warning: u32,
@@ -84,6 +90,7 @@ struct AccentTone {
     background: u32,
 }
 
+const ISLAND_BACKGROUND_PERCENT: u32 = 94;
 const REF_ACCENT_PERCENT: u32 = 16;
 const REF_ACCENT_EDGE_PERCENT: u32 = 35;
 const DARK_ACCENT_BG_PERCENT: u32 = 8;
@@ -102,6 +109,8 @@ const DARK: Palette = Palette {
     text_secondary: 0x98a1b1,
     panel_background: 0x12141b,
     panel_border: 0x1a1e27,
+    island_background: tint(0x12141b, ISLAND_BACKGROUND_PERCENT),
+    island_border: 0x232733,
     success: 0x3fb950,
     danger: 0xf85149,
     warning: 0xd6a032,
@@ -146,6 +155,8 @@ const LIGHT: Palette = Palette {
     text_secondary: 0x555d6b,
     panel_background: 0xffffff,
     panel_border: 0xe3e5ea,
+    island_background: tint(0xffffff, ISLAND_BACKGROUND_PERCENT),
+    island_border: 0xd6d9e0,
     success: 0x218739,
     danger: 0xc9362b,
     warning: 0x9c6900,
@@ -305,6 +316,22 @@ pub const STATUS_DOT_PX: f32 = 8.0;
 pub const ICON_SIZE_PX: f32 = 14.0;
 pub const EMPTY_ICON_SIZE_PX: f32 = 32.0;
 pub const PANEL_BORDER_PX: f32 = 1.0;
+pub const ISLAND_GAP_PX: f32 = 10.0;
+pub const ISLAND_RADIUS_PX: f32 = 10.0;
+pub const SURFACE_RADIUS_PX: f32 = 6.0;
+pub const MENU_PADDING_PX: f32 = 4.0;
+const ISLAND_SHADOW_OFFSET_Y_PX: f32 = 2.0;
+const ISLAND_SHADOW_BLUR_PX: f32 = 8.0;
+const ISLAND_SHADOW_COLOR: u32 = 0x0000_0018;
+
+pub fn island_shadow() -> BoxShadow {
+    BoxShadow {
+        color: rgba(ISLAND_SHADOW_COLOR).into(),
+        offset: point(px(0.0), px(ISLAND_SHADOW_OFFSET_Y_PX)),
+        blur_radius: px(ISLAND_SHADOW_BLUR_PX),
+        spread_radius: px(0.0),
+    }
+}
 pub const CELL_GAP_PX: f32 = 12.0;
 pub const BRANCH_WIDTH_PX: f32 = 120.0;
 pub const STATUS_CELL_WIDTH_PX: f32 = 208.0;
@@ -346,6 +373,7 @@ pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 280.0;
 pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;
 pub const SIDEBAR_MAX_WIDTH_PX: f32 = 520.0;
 pub const SPLIT_HANDLE_WIDTH_PX: f32 = 4.0;
+pub const ISLAND_HANDLE_WIDTH_PX: f32 = ISLAND_GAP_PX;
 pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;

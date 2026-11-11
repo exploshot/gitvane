@@ -1,14 +1,14 @@
 use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
-use crate::atoms::{heading, muted_text, panel, section_title};
+use crate::atoms::{SurfaceVariant, heading, muted_text, section_title, surface};
 use crate::copy;
 use crate::element_ids::{SETTINGS_LIVE_EFFECT_CARD_SELECTOR, SETTINGS_LIVE_EFFECT_SELECTOR};
 use crate::model::EffectCard;
 use crate::theme;
 
 fn effect_card(card: &EffectCard) -> Div {
-    panel()
+    surface(SurfaceVariant::Standard)
         .debug_selector(|| SETTINGS_LIVE_EFFECT_CARD_SELECTOR.to_owned())
         .p_3()
         .gap_1()

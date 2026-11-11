@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px};
 
 use crate::atoms::{muted_text, ref_chip, scrolled_rows, virtual_list};
 use crate::copy;
@@ -42,9 +42,6 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
         .p_2()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .overflow_y_scroll()
-        .bg(rgb(theme::palette().surface_raised))
-        .border_1()
-        .border_color(rgb(theme::palette().border))
         .children(row.refs.iter().map(|entry| {
             ref_chip(SharedString::from(entry.label.clone()), entry.kind, entry.current)
         }))

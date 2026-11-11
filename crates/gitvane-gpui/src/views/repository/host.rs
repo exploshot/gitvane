@@ -6,6 +6,7 @@ use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
 use super::{RepositoryView, workers};
+use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
@@ -93,12 +94,8 @@ impl RepositoryView {
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
-        div()
-            .flex()
-            .flex_1()
-            .min_h_0()
-            .child(sidebar)
-            .children(handle)
-            .child(div().flex_1().p_4().children(self.workers_panel(window, cx)))
+        div().flex().flex_1().min_h_0().child(sidebar).child(split_gutter(handle)).child(
+            surface(SurfaceVariant::Island).flex_1().p_4().children(self.workers_panel(window, cx)),
+        )
     }
 }

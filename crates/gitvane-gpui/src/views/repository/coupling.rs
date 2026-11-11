@@ -50,6 +50,7 @@ impl RepositoryView {
         match outcome {
             Ok(report) => {
                 let group = self.coupling_group();
+                let repository = self.repository_label(cx);
                 self.messages.update(cx, |messages, cx| {
                     for notice in coupling_notices(paths, &report) {
                         let key = MessageKey {
@@ -57,9 +58,10 @@ impl RepositoryView {
                             kind: MessageKind::CouplingWarning,
                             code: Some(notice.summary.clone()),
                         };
-                        messages.push_keyed_severity(
+                        messages.push_keyed_in(
                             key,
                             notice.severity,
+                            repository.clone(),
                             notice.summary,
                             notice.detail,
                             cx,

@@ -1,5 +1,5 @@
 pub const MESSAGES_TITLE: &str = "Messages";
-pub const MESSAGES_EMPTY: &str = "No messages.";
+pub const MESSAGES_EMPTY: &str = "No messages";
 pub const TOAST_DISMISS: &str = "Dismiss notification";
 pub const TOAST_DETAILS: &str = "Technical details";
 pub const REMOVED_FROM_RECENTS: &str = "Repository removed from recents.";
@@ -18,6 +18,9 @@ pub const PICKER_FAILED: &str = "The folder picker failed";
 pub const RUNTIME_STOPPED: &str = "The repository runtime stopped responding";
 pub const REMOVED_WITHOUT_UNDO: &str =
     "Removed from recents; undo is unavailable because the dashboard closed";
+pub const MESSAGE_SOURCE_OPERATION: &str = "Operation";
+pub const MESSAGE_SOURCE_APPLICATION: &str = "Application";
+pub const REPOSITORY_LABEL_FAILED: &str = "Could not name the repository for its messages";
 pub const CLEAR_ALL: &str = "Clear all";
 pub const DISMISS_MESSAGE: &str = "Dismiss message";
 pub const COPY_DETAIL: &str = "Copy detail";
@@ -25,6 +28,10 @@ pub const MESSAGE_TIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 pub const REPEAT_SUFFIX: &str = "×";
 pub const TOAST_UNAVAILABLE: &str = "The notification is no longer available.";
 pub const COPY_UNAVAILABLE: &str = "The message is no longer available to copy.";
+
+pub fn repository_source(source: &str, label: &str) -> String {
+    format!("{source} · {label}")
+}
 
 pub fn toast_more(count: usize) -> String {
     format!("+{count} more")

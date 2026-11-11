@@ -19,18 +19,19 @@ use gitvane_gpui::element_ids::{
     FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
     FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
     FOOTER_UNAVAILABLE_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
-    MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
-    RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
-    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR,
-    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID,
-    attention_action_selector, column_label_selector, consent_detail_selector,
-    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
-    message_entry_selector, message_time_selector, repository_action_selector,
-    repository_card_selector, repository_current_selector, repository_menu_selector,
-    row_cell_selector, summary_tab_selector, toast_action_selector, unavailable_state_selector,
+    MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID,
+    NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR,
+    SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID,
+    TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
+    TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID, attention_action_selector, column_label_selector,
+    consent_detail_selector, footer_badge_selector, message_copy_selector, message_count_selector,
+    message_dismiss_selector, message_entry_selector, message_time_selector,
+    repository_action_selector, repository_card_selector, repository_current_selector,
+    repository_menu_selector, row_cell_selector, summary_tab_selector, toast_action_selector,
+    unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
-use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
+use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use gitvane_gpui::model::{AttentionState, RowBody, ShellPage, shell_entries};
 use gitvane_gpui::organisms::consent_dialog;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -1167,6 +1168,109 @@ fn message_list_groups_dismisses_copies_and_clears() {
     assert!(mounted.bounds(message_entry_selector(single)).is_none());
     assert!(mounted.bounds(MESSAGE_CLEAR_SELECTOR.to_owned()).is_none());
     assert!(mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn message_panel_shows_the_empty_state_until_a_message_arrives() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    assert!(mounted.message_ids().is_empty());
+    assert!(mounted.bounds(MESSAGE_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(MESSAGE_CLEAR_SELECTOR.to_owned()).is_none());
+    mounted.push(MessageSeverity::Error);
+    mounted.redraw();
+    assert_eq!(mounted.message_ids().len(), 1);
+    assert!(mounted.bounds(MESSAGE_EMPTY_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(MESSAGE_CLEAR_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn message_panel_height_is_bounded_by_the_space_above_the_footer_trigger() {
+    const ROWS: usize = 40;
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    for index in 0..ROWS {
+        mounted.push_message(MessageSeverity::Error, &format!("failure {index}"), "detail");
+    }
+    assert_eq!(mounted.message_ids().len(), ROWS);
+    mounted.click(FOOTER_MESSAGES_SELECTOR.to_owned());
+    mounted.redraw();
+    let trigger = mounted.bounds(FOOTER_MESSAGES_SELECTOR.to_owned());
+    let panel = mounted.bounds(MESSAGE_LIST_SELECTOR.to_owned());
+    assert!(trigger.is_some() && panel.is_some());
+    if let (Some(trigger), Some(panel)) = (trigger, panel) {
+        let limit = trigger.top()
+            - gpui::px(theme::MESSAGE_POPOVER_GAP_PX + theme::MESSAGE_VIEWPORT_MARGIN_PX);
+        assert!(panel.size.height <= limit);
+        assert!(panel.bottom() <= trigger.top());
+    }
+}
+
+#[test]
+fn message_source_names_the_operation_or_the_application() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    let key = |kind| MessageKey { group: "source-test".to_owned(), kind, code: None };
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+        messages.push(copy::OPEN_FAILED, None, cx);
+        messages.push_keyed(key(MessageKind::SyncFailed), copy::RECENT_FAILED, None, cx);
+        messages.push_keyed(key(MessageKind::SettingsFailed), copy::PICKER_FAILED, None, cx);
+    });
+    let sources: Vec<String> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.source_line().to_string()).collect()
+    });
+    assert_eq!(
+        sources,
+        [
+            copy::MESSAGE_SOURCE_OPERATION,
+            copy::MESSAGE_SOURCE_OPERATION,
+            copy::MESSAGE_SOURCE_APPLICATION
+        ]
+    );
+}
+
+#[test]
+fn message_source_names_the_repository_when_the_failure_has_one() {
+    const REPOSITORY: &str = "gitvane";
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    let key = |code: &str| MessageKey {
+        group: "repository-source-test".to_owned(),
+        kind: MessageKind::RepositoryTagsFailed,
+        code: Some(code.to_owned()),
+    };
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+        messages.push_keyed_in(
+            key("scoped"),
+            MessageSeverity::Error,
+            Some(REPOSITORY.into()),
+            copy::TAGS_LOAD_FAILED,
+            None,
+            cx,
+        );
+        messages.push_keyed(key("bare"), copy::TAGS_LOAD_FAILED, None, cx);
+    });
+    let sources: Vec<String> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.source_line().to_string()).collect()
+    });
+    assert_eq!(sources.len(), 2);
+    assert_eq!(
+        sources,
+        [
+            copy::repository_source(copy::MESSAGE_SOURCE_OPERATION, REPOSITORY),
+            copy::MESSAGE_SOURCE_OPERATION.to_owned()
+        ]
+    );
 }
 
 #[test]

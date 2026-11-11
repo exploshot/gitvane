@@ -4,25 +4,27 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::DiffLineOrigin;
 
-use crate::atoms::{diff_line, muted_text, scrolled_rows, text_action, virtual_list};
+use crate::atoms::{diff_line, muted_text, pressable, scrolled_rows, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LIST_ID,
-    DIFF_LIST_SELECTOR,
+    DIFF_LIST_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImagePreview,
+    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImagePreview, LineAnchor,
 };
 use crate::molecules::{empty_state, hunk_header, image_compare};
 use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
-pub type HunkAction = Rc<dyn Fn(usize, usize) -> Option<AnyElement>>;
+pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
+pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 
 pub struct DiffViewer<'a> {
     pub model: &'a DiffModel,
     pub scroll: &'a ScrollHandle,
     pub hunk_action: Option<&'a HunkAction>,
+    pub line_action: Option<&'a LineAction>,
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -51,19 +53,37 @@ fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&Image
     )
 }
 
-fn line(view: &DiffLineView, old: bool) -> Div {
+fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement {
+    match (view.anchor, props.line_action) {
+        (Some(anchor), Some(action)) => {
+            let action = Rc::clone(action);
+            pressable(body, diff_line_id(anchor), true, move |_, _, cx| action(anchor, cx))
+                .debug_selector(|| diff_line_selector(anchor))
+                .into_any_element()
+        }
+        _ => body.into_any_element(),
+    }
+}
+
+fn line(view: &DiffLineView, old: bool, model: &DiffModel, props: &DiffViewer) -> AnyElement {
     let number = if old { view.old_lineno } else { view.new_lineno };
     let origin = match view.origin {
         DiffLineOrigin::Context => None,
         other => Some(other),
     };
-    diff_line(&[number], origin, view.text.clone())
+    let chosen = view.anchor.is_some_and(|anchor| model.is_chosen(anchor));
+    selectable(diff_line(&[number], origin, chosen, view.text.clone()), view, props)
 }
 
-fn side(view: &Option<DiffLineView>, old: bool) -> Div {
+fn side(
+    view: &Option<DiffLineView>,
+    old: bool,
+    model: &DiffModel,
+    props: &DiffViewer,
+) -> AnyElement {
     match view {
-        Some(view) => line(view, old),
-        None => diff_line(&[None], None, SharedString::default()),
+        Some(view) => line(view, old, model, props),
+        None => diff_line(&[None], None, false, SharedString::default()).into_any_element(),
     }
 }
 
@@ -71,19 +91,23 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
-            let action = props.hunk_action.and_then(|build| build(*file, *hunk));
+            let chosen = model.chosen_count(*file, *hunk);
+            let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
             hunk_header(header.clone(), action).into_any_element()
         }
         DiffRow::Unified(body) => {
-            diff_line(&[body.old_lineno, body.new_lineno], Some(body.origin), body.text.clone())
-                .into_any_element()
+            let chosen = body.anchor.is_some_and(|anchor| model.is_chosen(anchor));
+            let origin = Some(body.origin);
+            let text = body.text.clone();
+            let numbers = [body.old_lineno, body.new_lineno];
+            selectable(diff_line(&numbers, origin, chosen, text), body, props)
         }
         DiffRow::Split { old, new } => div()
             .flex()
             .flex_1()
             .h_full()
-            .child(side(old, true))
-            .child(side(new, false))
+            .child(side(old, true, model, props))
+            .child(side(new, false, model, props))
             .into_any_element(),
         DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))

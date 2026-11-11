@@ -1,13 +1,13 @@
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    DiffEffect, DiffLayout, DiffModel, DiffRow, DiffStatus, ImageNotice, ImagePreview, flatten,
-    image_preview,
+    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, ImageNotice,
+    ImagePreview, LineAnchor, flatten, image_preview,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
-    ImageBlobRead,
+    HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 
@@ -285,4 +285,73 @@ fn image_slices_carry_their_blob_ids_until_the_previews_land() {
         .count();
     assert_eq!(slices, theme::DIFF_IMAGE_BLOCK_ROWS);
     assert!(matches!(model.preview(Some("old")), Some(ImagePreview::Notice(ImageNotice::Loading))));
+}
+
+fn selectable_hunk() -> DiffHunk {
+    DiffHunk {
+        selection: Some(HunkSelection {
+            id: "hunk-a".to_owned(),
+            lines: HunkLineSelection::WholeHunk,
+        }),
+        ..mixed_hunk()
+    }
+}
+
+fn anchor(hunk: usize, index: u32) -> LineAnchor {
+    LineAnchor { file: 0, hunk, index }
+}
+
+fn anchors_of(rows: &[DiffRow]) -> Vec<LineAnchor> {
+    let of = |view: &DiffLineView| view.anchor;
+    rows.iter()
+        .flat_map(|row| match row {
+            DiffRow::Unified(view) => vec![of(view)],
+            DiffRow::Split { old, new } => {
+                vec![old.as_ref().and_then(of), new.as_ref().and_then(of)]
+            }
+            _ => Vec::new(),
+        })
+        .flatten()
+        .collect()
+}
+
+#[test]
+fn only_changed_lines_of_selectable_hunks_carry_an_anchor() {
+    let files = vec![file(vec![selectable_hunk(), mixed_hunk()])];
+    let unified = anchors_of(&flatten(&files, DiffLayout::Unified));
+    assert_eq!(unified.len(), 3, "three changed lines in the one selectable hunk");
+    assert!(unified.iter().all(|anchor| anchor.hunk == 0));
+    let split = anchors_of(&flatten(&files, DiffLayout::Split));
+    assert_eq!(split.len(), unified.len());
+}
+
+#[test]
+fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
+    let mut model = DiffModel::default();
+    let generation = model.begin(SHORT);
+    model.apply(generation, Ok(vec![file(vec![selectable_hunk(), mixed_hunk()])]));
+    assert!(matches!(
+        model.hunk_selection(0, 0).map(|selection| selection.lines),
+        Some(HunkLineSelection::WholeHunk)
+    ));
+    model.toggle_line(anchor(0, 3));
+    model.toggle_line(anchor(0, 1));
+    model.toggle_line(anchor(0, 0));
+    model.toggle_line(anchor(1, 1));
+    assert_eq!(model.chosen_count(0, 0), 2, "context and unselectable hunks are refused");
+    assert_eq!(model.chosen_count(0, 1), 0);
+    assert!(model.is_chosen(anchor(0, 1)) && !model.is_chosen(anchor(0, 2)));
+    let selection = model.hunk_selection(0, 0).map(|selection| selection.lines);
+    assert_eq!(selection, Some(HunkLineSelection::Lines { line_indices: vec![1, 3] }));
+    model.toggle_line(anchor(0, 1));
+    model.toggle_line(anchor(0, 3));
+    assert!(matches!(
+        model.hunk_selection(0, 0).map(|selection| selection.lines),
+        Some(HunkLineSelection::WholeHunk)
+    ));
+    model.toggle_line(anchor(0, 2));
+    let next = model.begin(SHORT);
+    assert_eq!(model.chosen_count(0, 0), 0);
+    model.apply(next, Ok(vec![file(vec![selectable_hunk()])]));
+    assert!(!model.is_chosen(anchor(0, 2)));
 }

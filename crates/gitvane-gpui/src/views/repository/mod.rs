@@ -33,15 +33,15 @@ use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
+    InspectionMode, LineAnchor, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
     RepositoryData, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
+    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, LineAction,
+    SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
     commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
     working_tree,
 };
@@ -765,6 +765,23 @@ impl RepositoryView {
         self.messages.update(cx, |messages, cx| messages.push(copy::HUNK_NOT_ACTIONABLE, None, cx));
     }
 
+    fn toggle_line(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
+        self.diff.toggle_line(anchor);
+        cx.notify();
+    }
+
+    fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
+        match self.working_side? {
+            WorkingGroup::Conflicted => None,
+            WorkingGroup::Staged | WorkingGroup::Unstaged => {
+                let entity = cx.entity();
+                Some(Rc::new(move |anchor: LineAnchor, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.toggle_line(anchor, cx))
+                }))
+            }
+        }
+    }
+
     fn request_discard(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
         match self.diff.discard_target(file, hunk) {
             Some(target) => self.pending_discard = Some(target),
@@ -816,7 +833,7 @@ impl RepositoryView {
     fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
         let side = self.working_side?;
         let entity = cx.entity();
-        Some(Rc::new(move |file: usize, hunk: usize| {
+        Some(Rc::new(move |file: usize, hunk: usize, chosen: usize| {
             let primary_entity = entity.clone();
             let discard_entity = entity.clone();
             match side {
@@ -824,7 +841,7 @@ impl RepositoryView {
                 WorkingGroup::Staged => Some(
                     hunk_actions(
                         hunk_unstage_id(file, hunk),
-                        copy::ACTION_UNSTAGE,
+                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::ACTION_UNSTAGE },
                         move |_, _, cx| {
                             primary_entity.update(cx, |view, cx| {
                                 view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
@@ -841,13 +858,21 @@ impl RepositoryView {
                     Some(
                         hunk_actions(
                             hunk_stage_id(file, hunk),
-                            copy::ACTION_STAGE,
+                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::ACTION_STAGE },
                             move |_, _, cx| {
                                 primary_entity.update(cx, |view, cx| {
                                     view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
                                 })
                             },
-                            Some((hunk_discard_id(file, hunk).into(), on_discard)),
+                            Some((
+                                hunk_discard_id(file, hunk).into(),
+                                if chosen > 0 {
+                                    copy::ACTION_DISCARD_LINES
+                                } else {
+                                    copy::ACTION_DISCARD
+                                },
+                                on_discard,
+                            )),
                         )
                         .into_any_element(),
                     )
@@ -1137,11 +1162,13 @@ impl RepositoryView {
             })
         };
         let hunk_action = self.hunk_action(cx);
+        let line_action = self.line_action(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: &self.diff,
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
+                line_action: line_action.as_ref(),
             },
             &on_layout,
         );

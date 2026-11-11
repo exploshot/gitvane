@@ -27,6 +27,7 @@ pub struct Palette {
     pub diff_addition_bg: u32,
     pub diff_deletion_bg: u32,
     pub diff_hunk_bg: u32,
+    pub diff_selected_bg: u32,
     pub accent: u32,
     pub row_padding_y_px: f32,
     pub font_size_px: f32,
@@ -47,6 +48,7 @@ const DARK: Palette = Palette {
     diff_addition_bg: 0x14291d,
     diff_deletion_bg: 0x2f171b,
     diff_hunk_bg: 0x1b2030,
+    diff_selected_bg: 0x2b3a63,
     accent: VIOLET,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -67,6 +69,7 @@ const LIGHT: Palette = Palette {
     diff_addition_bg: 0xd7f0df,
     diff_deletion_bg: 0xf8dadd,
     diff_hunk_bg: 0xe3e8f4,
+    diff_selected_bg: 0xc6d4f5,
     ..DARK
 };
 

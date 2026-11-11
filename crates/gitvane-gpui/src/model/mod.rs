@@ -52,7 +52,7 @@ pub use detail::{
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
-    FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
+    FileHeader, FileLocation, ImageNotice, ImagePreview, LineAnchor, flatten, image_preview,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use footer::{FooterBranch, FooterHead};

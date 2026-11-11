@@ -338,6 +338,7 @@ pub const TAB_MAX_WIDTH_PX: f32 = 238.0;
 pub const TAB_TEXT_PX: f32 = 12.0;
 pub const TAB_CLOSE_PX: f32 = 24.0;
 pub const TAB_STATUS_GAP_PX: f32 = 6.0;
+pub const SPLIT_CHEVRON_WIDTH_PX: f32 = 30.0;
 pub const TAB_MENU_WIDTH_PX: f32 = 238.0;
 pub const TAB_REMOTE_WIDTH_PX: f32 = 280.0;
 pub const TAB_REMOTE_STATUS_MAX_WIDTH_PX: f32 = 96.0;
@@ -345,6 +346,9 @@ pub const WINDOW_CONTROL_WIDTH_PX: f32 = 36.0;
 pub const WINDOW_CONTROL_RADIUS_PX: f32 = 4.0;
 pub const WINDOW_CONTROL_OUTLINE_PX: f32 = 1.0;
 pub const WINDOW_CONTROLS_VISIBLE: bool = cfg!(not(target_os = "macos"));
+pub const SOURCE_MENU_WIDTH_PX: f32 = 258.0;
+
+pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
 pub const MENU_GAP_PX: f32 = 4.0;
 pub const TAB_CLOSE_VISIBLE_OPACITY: f32 = 1.0;
 pub const TAB_CLOSE_HIDDEN_OPACITY: f32 = 0.0;

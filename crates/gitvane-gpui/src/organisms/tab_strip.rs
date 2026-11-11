@@ -1,20 +1,22 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, icon, icon_button, pressable,
+    text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
-    NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_OPEN_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID,
-    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TAB_REPOSITORY_ID,
+    NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID,
+    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID,
+    TAB_REPOSITORY_ID,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus};
 use crate::molecules::{
-    DropdownAlign, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row, window_controls,
-    workspace_tab,
+    DropdownAlign, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row, split_button,
+    window_controls, workspace_tab,
 };
 use crate::theme;
 
@@ -30,6 +32,7 @@ pub struct TabStrip<'a> {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub tab_menu_open: bool,
+    pub source_menu_open: bool,
 }
 
 struct Tab {
@@ -121,18 +124,38 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
     )
 }
 
-fn open_button(on_action: &ActionHandler<ChromeAction>) -> Stateful<Div> {
+fn source_menu(open: bool, on_action: &ActionHandler<ChromeAction>) -> Option<AnyElement> {
+    let rows = [
+        (SOURCE_REMOTE_ID, copy::SOURCE_REMOTE, ChromeAction::OpenRemoteConnect),
+        (SOURCE_CLONE_ID, copy::SOURCE_CLONE, ChromeAction::OpenClone),
+    ];
+    open.then(|| {
+        div()
+            .flex()
+            .flex_col()
+            .p(px(theme::MENU_PADDING_PX))
+            .children(rows.into_iter().map(|(id, label, action)| {
+                div().debug_selector(move || id.to_owned()).child(menu_row(
+                    id,
+                    label,
+                    true,
+                    false,
+                    action_click(on_action, action),
+                ))
+            }))
+            .into_any_element()
+    })
+}
+
+fn open_button(open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
     let palette = theme::palette();
-    pressable(
+    let primary = pressable(
         div()
             .flex()
             .items_center()
             .gap_2()
             .px_3()
             .h(px(theme::CHROME_BUTTON_PX))
-            .rounded(px(theme::CHROME_RADIUS_PX))
-            .border_1()
-            .border_color(rgb(palette.border))
             .bg(rgb(palette.surface_raised))
             .text_sm()
             .child(icon(IconName::Folder, palette.text_secondary))
@@ -141,7 +164,30 @@ fn open_button(on_action: &ActionHandler<ChromeAction>) -> Stateful<Div> {
         true,
         action_click(on_action, ChromeAction::OpenRepository),
     )
-    .debug_selector(|| SOURCE_OPEN_ID.to_owned())
+    .debug_selector(|| SOURCE_OPEN_ID.to_owned());
+    let chevron = pressable(
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
+            .h(px(theme::CHROME_BUTTON_PX))
+            .bg(rgb(palette.surface_raised))
+            .child(icon(IconName::ChevronDown, palette.text_secondary)),
+        SOURCE_MENU_ID,
+        true,
+        action_click(on_action, ChromeAction::ToggleSourceMenu),
+    )
+    .debug_selector(|| SOURCE_MENU_ID.to_owned())
+    .tooltip(text_tooltip(copy::SOURCE_MENU));
+    let dismiss = Rc::clone(on_action);
+    dropdown_host(
+        split_button(primary, chevron),
+        source_menu(open, on_action),
+        theme::SOURCE_MENU_WIDTH_PX,
+        DropdownAlign::End,
+        move |_, _, cx| dismiss(ChromeAction::DismissSourceMenu, cx),
+    )
 }
 
 pub fn tab_strip(
@@ -187,7 +233,7 @@ pub fn tab_strip(
             IconButtonKind::Chrome { enabled: true },
             action_click(on_action, ChromeAction::OpenRepository),
         ))
-        .child(open_button(on_action))
+        .child(open_button(props.source_menu_open, on_action))
         .when(theme::WINDOW_CONTROLS_VISIBLE, |strip| {
             strip.child(window_controls(props.maximized, on_window))
         })

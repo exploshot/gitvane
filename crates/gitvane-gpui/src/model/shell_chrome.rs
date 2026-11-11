@@ -14,6 +14,10 @@ pub enum ChromeAction {
     OpenRepository,
     ToggleTabMenu,
     DismissTabMenu,
+    ToggleSourceMenu,
+    DismissSourceMenu,
+    OpenRemoteConnect,
+    OpenClone,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

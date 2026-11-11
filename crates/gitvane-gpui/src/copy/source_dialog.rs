@@ -1,0 +1,48 @@
+use shared_types::remote_clone::CloneFailure;
+
+pub const SOURCE_MENU: &str = "More ways to add a repository";
+pub const SOURCE_REMOTE: &str = "Remote";
+pub const SOURCE_CLONE: &str = "Clone";
+pub const CLONE_TITLE: &str = "Clone a repository";
+pub const CLONE_URL: &str = "Repository URL";
+pub const CLONE_URL_PLACEHOLDER: &str = "https://host/owner/repository.git";
+pub const CLONE_DESTINATION: &str = "Destination path";
+pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/repo";
+pub const CLONE_BROWSE: &str = "Browse…";
+pub const CLONE_BROWSE_PROMPT: &str = "Choose clone location";
+pub const CLONE_BROWSE_FAILED: &str = "Could not choose a clone destination folder.";
+pub const CLONE_START: &str = "Clone";
+pub const CLONE_START_FAILED: &str = "Could not start the clone.";
+pub const CLONE_PROGRESS_LOST: &str = "Local clone progress notifications unavailable.";
+pub const JOB_CLONING: &str = "Cloning repository";
+pub const REMOTE_TITLE: &str = "Connect to a remote host";
+pub const REMOTE_HOST: &str = "Host";
+pub const REMOTE_HOST_PLACEHOLDER: &str = "box-96core";
+pub const REMOTE_USER: &str = "User";
+pub const REMOTE_USER_PLACEHOLDER: &str = "optional";
+pub const REMOTE_PORT: &str = "Port";
+pub const REMOTE_PORT_PLACEHOLDER: &str = "From SSH config (default 22)";
+pub const REMOTE_PATH: &str = "Repository path";
+pub const REMOTE_PATH_PLACEHOLDER: &str = "/home/user/project";
+pub const REMOTE_LABEL: &str = "Label";
+pub const REMOTE_LABEL_PLACEHOLDER: &str = "Repository name";
+pub const REMOTE_CONNECT: &str = "Connect";
+pub const REMOTE_CONNECT_FAILED: &str = "Could not connect to the remote host.";
+pub const REMOTE_HOST_INVALID: &str = "Host must be 1-253 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
+pub const REMOTE_PORT_INVALID: &str = "Port must be between 1 and 65535.";
+pub const REMOTE_PATH_INVALID: &str =
+    "Repository path must be absolute, under 4096 bytes, without \".\" or \"..\" segments.";
+pub const REMOTE_USER_INVALID: &str =
+    "User must be 1-64 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
+pub const DIALOG_CANCEL: &str = "Cancel";
+
+pub fn clone_failure(failure: CloneFailure) -> &'static str {
+    match failure {
+        CloneFailure::DestinationRefused => "The destination path was refused.",
+        CloneFailure::DestinationConflict => "Something already exists at that destination.",
+        CloneFailure::AuthenticationRejected => "The clone credentials were rejected.",
+        CloneFailure::HostUnreachable => "The repository could not be reached during the clone.",
+        CloneFailure::GitFailed => "The git clone process failed.",
+        CloneFailure::DaemonRefused => "The local clone request was refused.",
+    }
+}

@@ -6,24 +6,25 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
-    Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
+    PathPromptOptions, Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
 };
 
-use crate::atoms::{ActionHandler, edited_query};
+use crate::atoms::{ActionHandler, edited_query, edited_text};
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP, SHELL_STAGE_SELECTOR};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, SHELL_STAGE_SELECTOR};
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
     ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry,
     PaletteSources, PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, TabStatus, palette_entries,
-    repository_tab_label, shell_entries,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm,
+    SourceKind, TabStatus, palette_entries, repository_tab_label, shell_entries,
 };
 use crate::molecules::{WindowControlHandler, perform_window_control};
 use crate::organisms::{
-    PickHandler, RepositoryTab, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip,
+    PickHandler, RepositoryTab, TabStrip, command_palette, icon_rail, shortcuts_modal,
+    source_dialog, tab_strip,
 };
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
@@ -58,6 +59,10 @@ pub struct AppShell {
     navigation: ShellNavigation,
     history: ShellHistory,
     tab_menu_open: bool,
+    source_menu_open: bool,
+    source_dialog: Option<SourceForm>,
+    source_focus: FocusHandle,
+    focus_source: bool,
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
     store: Option<Arc<SqlStore>>,
@@ -102,6 +107,10 @@ impl AppShell {
             navigation: ShellNavigation::new(),
             history: ShellHistory::new(ShellPage::Dashboard),
             tab_menu_open: false,
+            source_menu_open: false,
+            source_dialog: None,
+            source_focus: cx.focus_handle(),
+            focus_source: false,
             settings: None,
             focus_settings: false,
             store: None,
@@ -243,6 +252,7 @@ impl AppShell {
 
     fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
         let was_open = std::mem::take(&mut self.tab_menu_open);
+        let source_was_open = std::mem::take(&mut self.source_menu_open);
         match action {
             ChromeAction::Select(page) => self.select_page(page, cx),
             ChromeAction::CloseRepository => self.close_repository(cx),
@@ -252,7 +262,106 @@ impl AppShell {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
             ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
-            ChromeAction::DismissTabMenu => {}
+            ChromeAction::DismissTabMenu | ChromeAction::DismissSourceMenu => {}
+            ChromeAction::ToggleSourceMenu => self.source_menu_open = !source_was_open,
+            ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote),
+            ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone),
+        }
+        cx.notify();
+    }
+
+    fn open_source_dialog(&mut self, kind: SourceKind) {
+        self.source_dialog = Some(SourceForm::new(kind));
+        self.focus_source = true;
+    }
+
+    fn source_action(&mut self, action: SourceDialogAction, cx: &mut Context<Self>) {
+        match action {
+            SourceDialogAction::Focus(field) => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.focus(field);
+                }
+            }
+            SourceDialogAction::Browse => self.browse_clone_destination(cx),
+            SourceDialogAction::Submit => self.submit_source(cx),
+            SourceDialogAction::Cancel => self.source_dialog = None,
+        }
+        cx.notify();
+    }
+
+    fn source_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(form) = self.source_dialog.as_mut() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ESCAPE => self.source_dialog = None,
+            KEY_ENTER => self.submit_source(cx),
+            KEY_TAB => form.focus_next(),
+            _ => {
+                if let Some(field) = form.focused()
+                    && let Some(edited) = edited_text(form.text(field), &event.keystroke, false)
+                {
+                    form.set_text(field, edited);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn submit_source(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.source_dialog.as_ref() else {
+            return;
+        };
+        let submitted = match form.kind() {
+            SourceKind::Clone => form
+                .clone_request()
+                .map(|request| {
+                    self.dashboard
+                        .update(cx, |dashboard, cx| dashboard.clone_repository(request, cx))
+                })
+                .map_err(|error| (copy::CLONE_START_FAILED, error)),
+            SourceKind::Remote => form
+                .remote_uri()
+                .map(|uri| {
+                    self.dashboard.update(cx, |dashboard, cx| dashboard.reopen_remote(uri, cx))
+                })
+                .map_err(|error| (copy::REMOTE_CONNECT_FAILED, error)),
+        };
+        match submitted {
+            Ok(()) => self.source_dialog = None,
+            Err((summary, error)) => self.report(summary, error, cx),
+        }
+    }
+
+    fn browse_clone_destination(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some(copy::CLONE_BROWSE_PROMPT.into()),
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = match picked.await {
+                Ok(Ok(paths)) => Ok(paths),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.browsed(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn browsed(&mut self, outcome: Result<Option<Vec<PathBuf>>, String>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(paths) => {
+                let parent = paths.as_ref().and_then(|paths| paths.first());
+                if let (Some(parent), Some(form)) = (parent, self.source_dialog.as_mut()) {
+                    form.browsed(parent);
+                }
+            }
+            Err(reason) => self.report(copy::CLONE_BROWSE_FAILED, Error::Validation { reason }, cx),
         }
         cx.notify();
     }
@@ -463,6 +572,12 @@ impl Render for AppShell {
             (ShellPage::Workspace, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
         };
+        if self.focus_source && self.source_dialog.is_some() {
+            window.focus(&self.source_focus, cx);
+        } else if self.source_dialog.is_none() && self.source_focus.is_focused(window) {
+            window.focus(&self.root_focus, cx);
+        }
+        self.focus_source = false;
         if self.focus_settings
             && let Some(settings) = &self.settings
         {
@@ -551,6 +666,38 @@ impl Render for AppShell {
                     ),
             )
         });
+        let source_overlay = self.source_dialog.as_ref().map(|form| {
+            let shell = cx.entity();
+            let on_source: ActionHandler<SourceDialogAction> = Rc::new(move |action, cx| {
+                shell.update(cx, |shell, cx| shell.source_action(action, cx))
+            });
+            deferred(
+                div()
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .key_context(TEXT_FIELD_CONTEXT)
+                    .track_focus(&self.source_focus)
+                    .on_key_down(
+                        cx.listener(|this, event: &KeyDownEvent, _, cx| this.source_key(event, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.source_action(SourceDialogAction::Cancel, cx);
+                            window.prevent_default();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(source_dialog(form, &on_source)),
+                    ),
+            )
+        });
         div()
             .relative()
             .key_context(APP_SHELL_CONTEXT)
@@ -611,6 +758,7 @@ impl Render for AppShell {
                     can_go_back: self.history.can_go_back(),
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
+                    source_menu_open: self.source_menu_open,
                 },
                 &on_chrome,
                 &on_window,
@@ -634,5 +782,6 @@ impl Render for AppShell {
             .child(self.footer.clone())
             .children(modal)
             .children(palette_overlay)
+            .children(source_overlay)
     }
 }

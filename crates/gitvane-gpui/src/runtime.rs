@@ -18,6 +18,8 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::remote_clone::{CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest};
+use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
@@ -33,11 +35,13 @@ use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use workspace_runtime::blocking::run_blocking;
+use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
 use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
@@ -60,6 +64,8 @@ const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
 const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 
+const CLONE_UNAVAILABLE: &str = "local clones are not configured";
+const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
@@ -124,12 +130,48 @@ async fn with_configured_refspecs(
     }
 }
 
+pub type CloneUpdates = mpsc::UnboundedReceiver<CloneJobUpdate>;
+
+struct CloneUpdateSink(mpsc::UnboundedSender<CloneJobUpdate>);
+
+impl CloneProgressPublisher for CloneUpdateSink {
+    fn publish(&self, _: RemoteCloneJobId, update: CloneJobUpdate) -> Result<()> {
+        self.0
+            .send(update)
+            .map_err(|_| Error::Ipc { detail: CLONE_PROGRESS_DELIVERY_FAILED.to_owned() })
+    }
+}
+
+pub struct LocalClones {
+    registry: LocalCloneRegistry,
+    store: Arc<store::SqlStore>,
+}
+
+impl LocalClones {
+    pub fn new(registry: LocalCloneRegistry, store: Arc<store::SqlStore>) -> Self {
+        Self { registry, store }
+    }
+
+    fn start(&self, request: RemoteCloneRequest) -> Result<(CloneStartOutcome, CloneUpdates)> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let started = self.registry.start_with_store(
+            request,
+            Arc::new(CloneUpdateSink(sender)),
+            LocalCloneConsent::Granted,
+            Arc::clone(&self.store),
+            store::DurableGrantee::Gui,
+        )?;
+        Ok((started, receiver))
+    }
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
     service: DashboardService,
     reopen: Arc<RemoteReopen>,
     actions: Arc<dyn RepositoryActions>,
+    clones: Option<Arc<LocalClones>>,
 }
 
 impl DashboardRuntime {
@@ -139,7 +181,24 @@ impl DashboardRuntime {
         reopen: Arc<RemoteReopen>,
         actions: Arc<dyn RepositoryActions>,
     ) -> Self {
-        Self { handle, service, reopen, actions }
+        Self { handle, service, reopen, actions, clones: None }
+    }
+
+    pub fn with_clones(mut self, clones: LocalClones) -> Self {
+        self.clones = Some(Arc::new(clones));
+        self
+    }
+
+    pub fn start_clone(
+        &self,
+        request: RemoteCloneRequest,
+    ) -> RuntimeFuture<(CloneStartOutcome, CloneUpdates)> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            clones
+                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .start(request)
+        })
     }
 
     pub fn handle(&self) -> &Handle {
@@ -147,12 +206,15 @@ impl DashboardRuntime {
     }
 
     pub fn from_session(handle: Handle, session: Arc<DashboardSession>) -> Self {
+        let clones =
+            LocalClones::new(LocalCloneRegistry::new(session.repository_scope()), session.store());
         Self::new(
             handle,
             session.service().clone(),
             session.reopen(),
             Arc::new(SessionActions(session)),
         )
+        .with_clones(clones)
     }
 
     fn run<T: Send + 'static>(

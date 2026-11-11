@@ -46,6 +46,7 @@ mod stat_bar;
 mod summary_tab;
 mod toast_card;
 mod uncommitted_row;
+mod window_controls;
 mod workspace_tab;
 
 pub use action_row::action_row;
@@ -102,4 +103,5 @@ pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::uncommitted_row;
+pub use window_controls::{WindowControlHandler, perform_window_control, window_controls};
 pub use workspace_tab::{WorkspaceTab, workspace_tab};

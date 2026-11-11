@@ -1,4 +1,9 @@
+use std::path::Path;
+
 use super::settings::ShellPage;
+use crate::copy;
+
+const REMOTE_SCHEME: &str = "remote://";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeAction {
@@ -9,6 +14,58 @@ pub enum ChromeAction {
     OpenRepository,
     ToggleTabMenu,
     DismissTabMenu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowControlAction {
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteHealth {
+    Connected,
+    Syncing,
+    Reconnecting,
+    Disconnected,
+}
+
+impl RemoteHealth {
+    pub const ALL: [Self; 4] =
+        [Self::Connected, Self::Syncing, Self::Reconnecting, Self::Disconnected];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Connected => copy::REMOTE_HEALTH_CONNECTED,
+            Self::Syncing => copy::REMOTE_HEALTH_SYNCING,
+            Self::Reconnecting => copy::REMOTE_HEALTH_RECONNECTING,
+            Self::Disconnected => copy::REMOTE_HEALTH_DISCONNECTED,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabStatus {
+    Local,
+    Remote { host: String, health: RemoteHealth },
+}
+
+impl TabStatus {
+    pub fn for_path(path: &Path) -> Self {
+        let text = path.to_string_lossy();
+        let remote = text
+            .get(..REMOTE_SCHEME.len())
+            .is_some_and(|scheme| scheme.eq_ignore_ascii_case(REMOTE_SCHEME));
+        if remote {
+            Self::Remote {
+                host: copy::TAB_REMOTE_HOST_FALLBACK.to_owned(),
+                health: RemoteHealth::Disconnected,
+            }
+        } else {
+            Self::Local
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

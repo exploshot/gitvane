@@ -1,25 +1,28 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_gpui::atoms::visible_rows;
+use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
+    CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
+    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector,
+    graph_ref_action_selector, graph_ref_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
-    GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
-    row_scroll_offset_px,
+    GraphColumns, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
+    RefTone, SelectionGesture, row_scroll_offset_px, short_ref_label,
 };
 use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
 };
 use gitvane_gpui::organisms::{
-    CommitAction, CommitGraph, CommitSelect, UncommittedSelect, commit_graph,
+    CommitAction, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect, commit_graph,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -32,7 +35,7 @@ use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage,
-    HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature,
+    HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature, Worktree,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
@@ -971,10 +974,12 @@ fn clicking_a_centre_tab_reports_that_tab() {
 }
 struct GraphHost {
     model: GraphModel,
+    menu: Option<String>,
     query: &'static str,
     scroll: ScrollHandle,
     members: CommitSelection,
     columns: GraphColumns,
+    acts: Rc<RefCell<Vec<String>>>,
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -983,6 +988,9 @@ impl Render for GraphHost {
         let uncommitted: UncommittedSelect = Rc::new(|_| {});
         let column: ColumnDragStart = Rc::new(|_, _, _| {});
         let context: ContextRequest = Rc::new(|_, _, _| {});
+        let hover: RefHover = Rc::new(|_, _, _| {});
+        let acts = Rc::clone(&self.acts);
+        let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -991,7 +999,7 @@ impl Render for GraphHost {
             members: &self.members,
             columns: &self.columns,
             now: 0,
-            menu: None,
+            menu: self.menu.as_deref(),
             uncommitted: 0,
             uncommitted_selected: false,
         };
@@ -1002,6 +1010,8 @@ impl Render for GraphHost {
             &uncommitted,
             &column,
             &context,
+            &hover,
+            &act,
         ))
     }
 }
@@ -1010,8 +1020,27 @@ fn mount_graph<'a>(
     model: GraphModel,
     query: &'static str,
 ) -> &'a mut VisualTestContext {
+    mount_graph_with_menu(cx, model, query, None)
+}
+fn mount_graph_with_menu<'a>(
+    cx: &'a mut TestAppContext,
+    model: GraphModel,
+    query: &'static str,
+    menu: Option<String>,
+) -> &'a mut VisualTestContext {
+    mount_recording(cx, model, query, menu, Rc::default())
+}
+fn mount_recording<'a>(
+    cx: &'a mut TestAppContext,
+    model: GraphModel,
+    query: &'static str,
+    menu: Option<String>,
+    acts: Rc<RefCell<Vec<String>>>,
+) -> &'a mut VisualTestContext {
     let host = GraphHost {
+        acts,
         model,
+        menu,
         query,
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
@@ -1045,4 +1074,173 @@ fn a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state() {
     let matching = mount_graph(&mut other, loaded(PAGE_ROWS), "commit 7");
     assert!(!present(matching, GRAPH_NO_MATCHES_SELECTOR));
     assert!(present(matching, GRAPH_LIST_SELECTOR));
+}
+
+fn ref_of(name: &str, kind: RefKind, is_head: bool, upstream: bool, target: usize) -> BranchRef {
+    BranchRef {
+        name: name.to_owned(),
+        full_name: format!("refs/{name}"),
+        kind,
+        remote_name: None,
+        target_sha: sha(target),
+        is_head,
+        upstream: upstream.then(|| format!("origin/{name}")),
+        ahead: 0,
+        behind: 0,
+    }
+}
+fn model_with_refs(refs: &[BranchRef]) -> GraphModel {
+    let mut model = loaded(PAGE_ROWS);
+    model.set_refs(refs);
+    model
+}
+#[test]
+fn ref_tones_follow_kind_head_and_upstream() {
+    let cases = [
+        (RefKind::Tag, false, false, RefTone::Tag),
+        (RefKind::RemoteBranch, true, true, RefTone::Remote),
+        (RefKind::LocalBranch, true, true, RefTone::Head),
+        (RefKind::LocalBranch, false, true, RefTone::Tracked),
+        (RefKind::LocalBranch, false, false, RefTone::Untracked),
+    ];
+    let mut tones = HashSet::new();
+    for (kind, head, upstream, expected) in cases {
+        assert_eq!(RefTone::of(kind, head, upstream), expected);
+        tones.insert(expected as u8);
+    }
+    assert_eq!(tones.len(), cases.len());
+}
+#[test]
+fn the_head_chip_label_is_prefixed_and_other_labels_are_not() {
+    let head = GraphRefView::of(&ref_of("main", RefKind::LocalBranch, true, true, 0));
+    let other = GraphRefView::of(&ref_of("dev", RefKind::LocalBranch, false, true, 0));
+    assert_eq!(head.label(), copy::head_ref("main"));
+    assert_eq!(other.label(), "dev");
+}
+#[test]
+fn long_ref_labels_shorten_to_the_limit_keeping_the_last_segment() {
+    let short = "feature/x";
+    assert_eq!(short_ref_label(short), short);
+    let long = "feature/very-long-branch-name/final-leaf";
+    let shortened = short_ref_label(long);
+    assert_eq!(shortened.chars().count(), theme::REF_LABEL_MAX_CHARS);
+    assert!(shortened.contains(copy::REF_LABEL_ELLIPSIS));
+    assert!(shortened.ends_with("final-leaf"));
+    assert!(shortened.starts_with("fea"));
+    let unsegmented = "a".repeat(theme::REF_LABEL_MAX_CHARS * 2);
+    assert_eq!(short_ref_label(&unsegmented).chars().count(), theme::REF_LABEL_MAX_CHARS);
+}
+#[test]
+fn a_row_with_several_refs_shows_one_chip_and_a_count_pill() {
+    let refs = [
+        ref_of("heads/main", RefKind::LocalBranch, true, true, 3),
+        ref_of("remotes/origin/main", RefKind::RemoteBranch, false, false, 3),
+        ref_of("tags/v1", RefKind::Tag, false, false, 3),
+        ref_of("heads/solo", RefKind::LocalBranch, false, false, 4),
+    ];
+    let mut cx = TestAppContext::single();
+    let window = mount_graph(&mut cx, model_with_refs(&refs), "");
+    let chip = support::bounds(window, commit_ref_chip_selector(&sha(3))).unwrap();
+    assert_eq!(f32::from(chip.size.height), theme::REF_CHIP_HEIGHT_PX);
+    assert!(present(window, &commit_overflow_selector(&sha(3))));
+    assert!(present(window, &commit_ref_chip_selector(&sha(4))));
+    assert!(!present(window, &commit_overflow_selector(&sha(4))));
+    assert!(!present(window, &commit_ref_chip_selector(&sha(5))));
+    assert_eq!(copy::ref_overflow(2), "+2");
+}
+#[test]
+fn the_ref_menu_lists_every_ref_on_the_commit_at_the_row_height() {
+    let refs = [
+        ref_of("heads/main", RefKind::LocalBranch, true, true, 3),
+        ref_of("remotes/origin/main", RefKind::RemoteBranch, false, false, 3),
+        ref_of("tags/v1", RefKind::Tag, false, false, 3),
+    ];
+    let mut cx = TestAppContext::single();
+    let window = mount_graph_with_menu(&mut cx, model_with_refs(&refs), "", Some(sha(3)));
+    let menu = support::bounds(window, GRAPH_MENU_SELECTOR.to_owned()).unwrap();
+    assert_eq!(f32::from(menu.size.height), refs.len() as f32 * theme::GRAPH_MENU_ROW_HEIGHT_PX);
+}
+
+fn worktree_of(path: &str, branch: &str) -> Worktree {
+    Worktree {
+        path: path.to_owned(),
+        branch_name: Some(branch.to_owned()),
+        head_oid: None,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: None,
+    }
+}
+fn action_refs() -> [BranchRef; 5] {
+    [
+        ref_of("heads/main", RefKind::LocalBranch, true, true, 3),
+        ref_of("heads/dev", RefKind::LocalBranch, false, true, 3),
+        ref_of("heads/wt", RefKind::LocalBranch, false, true, 3),
+        ref_of("remotes/origin/main", RefKind::RemoteBranch, false, false, 3),
+        ref_of("tags/v1", RefKind::Tag, false, false, 3),
+    ]
+}
+fn model_with_actions() -> GraphModel {
+    let mut model = model_with_refs(&action_refs());
+    let trees = [worktree_of("/trees/wt", "heads/wt"), worktree_of("/repo", "heads/main")];
+    model.set_worktrees(Path::new("/repo"), &trees);
+    model
+}
+#[test]
+fn chip_colours_are_distinct_for_each_of_the_five_tones() {
+    let tones =
+        [RefTone::Head, RefTone::Tracked, RefTone::Untracked, RefTone::Remote, RefTone::Tag];
+    let fills: HashSet<u32> = tones.iter().map(|tone| tone_colors(*tone).fill).collect();
+    let texts: HashSet<u32> = tones.iter().map(|tone| tone_colors(*tone).text).collect();
+    assert_eq!(fills.len(), tones.len());
+    assert_eq!(texts.len(), tones.len());
+}
+#[test]
+fn ref_actions_follow_kind_head_and_worktree_occupancy() {
+    let model = model_with_actions();
+    let rows = model.visible(0..PAGE_ROWS, "");
+    let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
+    let actions: Vec<(String, GraphRefAction)> =
+        row.refs.iter().map(|entry| (entry.name.clone(), entry.action)).collect();
+    assert_eq!(actions.len(), action_refs().len());
+    assert_eq!(
+        actions,
+        vec![
+            ("heads/main".to_owned(), GraphRefAction::None),
+            ("heads/dev".to_owned(), GraphRefAction::Switch),
+            ("heads/wt".to_owned(), GraphRefAction::OpenWorktree),
+            ("remotes/origin/main".to_owned(), GraphRefAction::None),
+            ("tags/v1".to_owned(), GraphRefAction::None),
+        ]
+    );
+    let occupied: Vec<&str> =
+        row.refs.iter().filter_map(|entry| entry.worktree.as_deref()).collect();
+    assert_eq!(occupied, vec!["/repo", "/trees/wt"]);
+}
+#[test]
+fn the_ref_menu_offers_a_button_only_where_an_action_exists() {
+    let mut cx = TestAppContext::single();
+    let window = mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::default());
+    let rows: Vec<bool> = action_refs()
+        .iter()
+        .map(|branch| present(window, &graph_ref_row_selector(&branch.full_name)))
+        .collect();
+    assert_eq!(rows.len(), action_refs().len());
+    assert!(rows.iter().all(|shown| *shown));
+    let buttons: Vec<bool> = action_refs()
+        .iter()
+        .map(|branch| present(window, &graph_ref_action_selector(&branch.full_name)))
+        .collect();
+    assert_eq!(buttons, vec![false, true, true, false, false]);
+}
+#[test]
+fn clicking_a_ref_menu_button_reports_that_ref() {
+    let acts = Rc::new(RefCell::new(Vec::new()));
+    let mut cx = TestAppContext::single();
+    let window = mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::clone(&acts));
+    for name in ["refs/heads/dev", "refs/heads/wt"] {
+        click_support::click(window, graph_ref_action_selector(name));
+    }
+    assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned(), "refs/heads/wt".to_owned()]);
 }

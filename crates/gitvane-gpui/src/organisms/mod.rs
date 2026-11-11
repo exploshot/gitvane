@@ -50,7 +50,9 @@ pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
 };
-pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, UncommittedSelect, commit_graph};
+pub use commit_graph::{
+    CommitAction, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect, commit_graph,
+};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;

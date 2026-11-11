@@ -27,11 +27,12 @@ use crate::element_ids::{
     CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR,
+    REPOSITORY_BACK_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -41,16 +42,16 @@ use crate::model::{
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
     ComposerRefusal, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel,
     DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
-    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HeadChip,
+    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, GraphRefView, HeadChip,
     HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
-    IssuesAction, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementAction, ManagementModel,
-    ManagementTab, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
-    RepositorySettingsModel, RepositoryShortcut, RepositorySurface, RepositorySurfaces,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackAction, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
+    ManagementModel, ManagementTab, OperationsModel, PageEffect, PurgeAction, RefRowView,
+    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsAction,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurface,
+    RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackAction, StackModel, ToolbarAction, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,
@@ -59,11 +60,11 @@ use crate::molecules::{
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, SelectRef, SidebarActions, SidebarFrame, SourceAction,
-    SourceEditor, ToggleSidebar, ToolbarHandler, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingTree, code_search_panel, commit_composer,
-    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
-    repository_toolbar_actions, source_editor, working_tree,
+    IntentAction, LayoutAction, LineAction, RefAct, RefHover, SelectRef, SidebarActions,
+    SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, code_search_panel,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -88,6 +89,7 @@ mod issues;
 mod management;
 mod operations;
 mod pull_requests;
+mod ref_menu;
 mod settings;
 mod stack;
 mod workers;
@@ -126,6 +128,8 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
     graph_menu: Option<String>,
+    graph_menu_pinned: bool,
+    graph_menu_epoch: u64,
     centre_tab: CentreTab,
     history_menu_open: bool,
     context: ContextMenu,
@@ -245,6 +249,8 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
             graph_menu: None,
+            graph_menu_pinned: false,
+            graph_menu_epoch: 0,
             centre_tab: CentreTab::default(),
             history_menu_open: false,
             context: ContextMenu::default(),
@@ -395,6 +401,9 @@ impl RepositoryView {
                 self.load_identity(cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
+                if let Listing::Listed(worktrees) = &data.worktrees {
+                    self.graph.set_worktrees(&self.path, worktrees);
+                }
                 self.clear_selection();
                 self.graph.begin_reload();
                 self.load_page(cx);
@@ -1598,12 +1607,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn toggle_menu(&mut self, sha: &str, cx: &mut Context<Self>) {
-        self.graph_menu =
-            if self.graph_menu.as_deref() == Some(sha) { None } else { Some(sha.to_owned()) };
-        cx.notify();
-    }
-
     fn split_handle(
         &self,
         id: &'static str,
@@ -1939,6 +1942,18 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
             })
         };
+        let on_ref_hover: RefHover = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_ref_menu(sha, entered, cx));
+            })
+        };
+        let on_ref_act: RefAct = {
+            let entity = entity.clone();
+            Rc::new(move |entry: &GraphRefView, cx: &mut App| {
+                entity.update(cx, |view, cx| view.ref_action(entry, cx));
+            })
+        };
         let on_uncommitted: UncommittedSelect = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| {
@@ -2038,6 +2053,8 @@ impl RepositoryView {
             &on_uncommitted,
             &on_column,
             &on_commit_context,
+            &on_ref_hover,
+            &on_ref_act,
         );
         let history = div()
             .flex()
@@ -2255,6 +2272,14 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.graph_menu.is_some() {
+            let entity = cx.entity();
+            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
+                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
+                    entity.update(cx, |view, cx| view.close_ref_menu(cx));
+                }
+            });
+        }
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph_columns.set_available(
                 f32::from(window.viewport_size().width)

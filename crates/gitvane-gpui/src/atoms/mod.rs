@@ -32,10 +32,12 @@ pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized};
 pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{heading, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
-pub use pressable::{ActionHandler, ClickHandler, MouseDownHandler, action_click, pressable};
+pub use pressable::{
+    ActionHandler, ClickHandler, HoverHandler, MouseDownHandler, action_click, pressable,
+};
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;
-pub use ref_chip::{ref_chip, ref_glyph};
+pub use ref_chip::{ChipColors, ref_chip, ref_count_pill, ref_glyph, tone_colors};
 pub use search_field::{edited_query, placeholder_field, search_field, typed_query};
 pub use split_handle::{gutter_handle, split_gutter, split_handle};
 pub use status_code::status_code;

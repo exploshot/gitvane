@@ -1,16 +1,17 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
-use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, RefKind, Signature};
+use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, Signature, Worktree};
 use workspace_runtime::graph_rows::{GraphRows, RowRail};
 
 use crate::copy;
-use crate::model::{LoadGate, RefRowKind, RefRowView};
+use crate::model::{GraphRefView, LoadGate};
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -31,7 +32,7 @@ pub struct CommitRowView {
     pub summary: String,
     pub author: String,
     pub timestamp: i64,
-    pub refs: Vec<RefRowView>,
+    pub refs: Vec<GraphRefView>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,28 +84,12 @@ pub struct GraphModel {
     match_count: RefCell<Option<MatchCount>>,
     rows: GraphRows,
     dates: Vec<String>,
-    refs: HashMap<String, Vec<RefRowView>>,
+    refs: HashMap<String, Vec<GraphRefView>>,
     gate: LoadGate,
     fresh: bool,
     loading: bool,
     failed: bool,
     restarts: u32,
-}
-
-fn ref_row_view(branch: &BranchRef) -> RefRowView {
-    let kind = match branch.kind {
-        RefKind::LocalBranch => RefRowKind::LocalBranch,
-        RefKind::RemoteBranch => RefRowKind::RemoteBranch,
-        RefKind::Tag => RefRowKind::Tag,
-    };
-    RefRowView {
-        id: branch.full_name.clone(),
-        kind,
-        label: branch.name.clone(),
-        current: branch.is_head,
-        ahead: branch.ahead,
-        behind: branch.behind,
-    }
 }
 
 pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
@@ -146,10 +131,16 @@ impl GraphModel {
         self.rows.nodes().is_empty()
     }
 
+    pub fn set_worktrees(&mut self, repository: &Path, worktrees: &[Worktree]) {
+        for row in self.refs.values_mut().flatten() {
+            row.occupy(repository, worktrees);
+        }
+    }
+
     pub fn set_refs(&mut self, branches: &[BranchRef]) {
         self.refs.clear();
         for branch in branches {
-            self.refs.entry(branch.target_sha.clone()).or_default().push(ref_row_view(branch));
+            self.refs.entry(branch.target_sha.clone()).or_default().push(GraphRefView::of(branch));
         }
         self.match_count.take();
     }
@@ -246,7 +237,7 @@ impl GraphModel {
             || self
                 .refs
                 .get(&node.sha)
-                .is_some_and(|refs| refs.iter().any(|row| row.label.to_lowercase().contains(query)))
+                .is_some_and(|refs| refs.iter().any(|row| row.name.to_lowercase().contains(query)))
     }
 
     fn matching(&self, query: &str) -> Rc<[usize]> {

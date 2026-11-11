@@ -280,7 +280,11 @@ impl StatusFooter {
 }
 
 impl Render for StatusFooter {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let requested = self.messages.update(cx, |centre, _| centre.take_open_request());
+        if requested && !self.messages_popover.open {
+            self.toggle_messages(window, cx);
+        }
         let centre = self.messages.read(cx);
         let messages_open = self.messages_popover.open;
         let watermark = if messages_open { centre.watermark() } else { self.seen_below };

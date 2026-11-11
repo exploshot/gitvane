@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use shared_types::{
-    HistorySizeOutcome, HistorySizeReport, JobId, PathMatcher, PruneEmpty, PurgeManifest,
-    PurgeReport, PurgeRequest, RefScope, SecretPattern,
+use shared_types::JobId;
+use shared_types::history_purge::{
+    PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, PurgeRequest, RefScope, SecretPattern,
 };
+use shared_types::repository_insights::{HistorySizeOutcome, HistorySizeReport};
 
 use super::form_focus::FieldFocus;
 use crate::copy;

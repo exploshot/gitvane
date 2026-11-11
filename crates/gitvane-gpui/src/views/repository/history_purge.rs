@@ -7,7 +7,7 @@ use gpui::{
     App, AsyncApp, Context, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity, Window,
 };
 use shared_errors::Error;
-use shared_types::PurgeRequest;
+use shared_types::history_purge::{PurgeReport, PurgeRequest, RefScope};
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
@@ -131,7 +131,7 @@ impl RepositoryView {
     fn settle_purge(
         &mut self,
         dry_run: bool,
-        outcome: shared_errors::Result<shared_types::PurgeReport>,
+        outcome: shared_errors::Result<PurgeReport>,
         cx: &mut Context<Self>,
     ) {
         match outcome {
@@ -154,7 +154,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn spawn_purge_size_audit(&mut self, scope: shared_types::RefScope, cx: &mut Context<Self>) {
+    fn spawn_purge_size_audit(&mut self, scope: RefScope, cx: &mut Context<Self>) {
         let reading = self.runtime.history_size(self.path.clone(), scope);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

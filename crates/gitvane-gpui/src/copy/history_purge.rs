@@ -66,6 +66,7 @@ pub const JOB_UNDOING_PURGE: &str = "Undoing history purge";
 pub const JOB_FINALIZING_PURGE: &str = "Finalizing history purge";
 
 pub const HISTORY_PURGE_PREVIEW_FAILED: &str = "Could not preview the history purge";
+pub const HISTORY_PURGE_PROGRESS_FAILED: &str = "Could not read history purge progress";
 pub const HISTORY_PURGE_FAILED: &str = "History purge failed";
 pub const HISTORY_PURGE_SIZE_FAILED: &str = "Could not audit the history size";
 pub const HISTORY_PURGE_LIST_FAILED: &str = "Could not list previous history purges";

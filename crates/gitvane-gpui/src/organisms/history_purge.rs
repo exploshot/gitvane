@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
-use shared_types::{HistorySizeReport, PurgeManifest, PurgeReport};
+use shared_types::history_purge::{PurgeManifest, PurgeReport};
+use shared_types::repository_insights::HistorySizeReport;
 
 use crate::atoms::{
     ActionHandler, action_button, action_click, edited_text, muted_text, section_title,

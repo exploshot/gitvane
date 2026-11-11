@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
+    Listing, ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
     mutation_unavailable_reason, remove_worktree_plan,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -64,11 +64,11 @@ fn worktree_rows_offer_removal_except_locked() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    model.set_worktrees(vec![
+    model.set_worktrees(Listing::Listed(vec![
         worktree("/work/a", false, false, false),
         worktree("/work/b", true, false, false),
         worktree("/work/c", false, false, true),
-    ]);
+    ]));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
     assert_eq!(rows[0].actions.len(), 1);
@@ -94,7 +94,7 @@ fn removal_uses_registration_for_unavailable_worktrees() {
 fn removal_needs_confirmation() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     assert!(model.confirmation(&[]).is_none());
     model.request_removal(0);
     assert!(model.confirmation(&[]).is_some());
@@ -160,7 +160,7 @@ fn submodule_rows_expose_inspection() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Submodules);
     assert!(model.submodule_path(0).is_none());
-    model.set_submodules(SubmoduleListing {
+    model.set_submodules(Listing::Listed(SubmoduleListing {
         entries: vec![SubmoduleEntry {
             path: "vendor/lib".to_owned(),
             metadata: SubmoduleMetadata::Undeclared,
@@ -170,7 +170,7 @@ fn submodule_rows_expose_inspection() {
         }],
         truncation: None,
         issues: Vec::new(),
-    });
+    }));
     let listed = rows(model.body(&[]));
     assert_eq!(listed.len(), 1);
     assert_eq!(model.submodule_path(0).as_deref(), Some("vendor/lib"));
@@ -298,7 +298,7 @@ fn confirmation_wording_matches_the_action() {
     model.request_drop(0);
     assert_eq!(model.confirmation(&stashes).map(|text| text.confirm), Some(copy::STASH_DROP));
     model.open(ManagementTab::Worktrees);
-    model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     model.request_removal(0);
     assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_WORKTREE_TITLE));
 }
@@ -316,11 +316,11 @@ fn submodule_entry(presence: SubmodulePresence) -> SubmoduleEntry {
 fn submodule_model(presence: SubmodulePresence) -> ManagementModel {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Submodules);
-    model.set_submodules(SubmoduleListing {
+    model.set_submodules(Listing::Listed(SubmoduleListing {
         entries: vec![submodule_entry(presence)],
         truncation: None,
         issues: Vec::new(),
-    });
+    }));
     model
 }
 
@@ -432,7 +432,7 @@ fn submodule_removal_needs_confirmation() {
 fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Subtrees);
-    model.set_subtrees(SubtreeListing {
+    model.set_subtrees(Listing::Listed(SubtreeListing {
         entries: vec![SubtreeEntry {
             prefix: SUBTREE_PREFIX.to_owned(),
             split_commit: None,
@@ -442,7 +442,7 @@ fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
         }],
         complete,
         malformed_count: 0,
-    });
+    }));
     model
 }
 
@@ -452,7 +452,11 @@ fn subtree_rows_list_prefixes_and_offer_pull() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Subtrees);
     assert!(matches!(model.body(&[]), ManagementBody::Loading));
-    model.set_subtrees(SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 });
+    model.set_subtrees(Listing::Listed(SubtreeListing {
+        entries: Vec::new(),
+        complete: true,
+        malformed_count: 0,
+    }));
     assert!(matches!(model.body(&[]), ManagementBody::Notice(copy::SUBTREE_EMPTY)));
     let listed = rows(subtree_model(Some(SUBTREE_REMOTE), false).body(&[]));
     assert_eq!(listed.len(), 2);
@@ -595,7 +599,7 @@ fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
 #[test]
 fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
     let mut worktrees = ManagementModel::default();
-    worktrees.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    worktrees.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
     let mut submodules = submodule_model(SubmodulePresence::Missing);
     let mut subtrees = subtree_model(None, true);
     let cases = [
@@ -613,4 +617,27 @@ fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
         }
     }
     assert_eq!(kept, populated);
+}
+
+#[test]
+fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others() {
+    let failure = || Error::Git { operation: "list", detail: "listing read failed".to_owned() };
+    let mut model = ManagementModel::default();
+    model.set_worktrees(Listing::from_read(Err(failure())));
+    model.set_submodules(Listing::from_read(Err(failure())));
+    model.set_subtrees(Listing::from_read(Ok(SubtreeListing {
+        entries: Vec::new(),
+        complete: true,
+        malformed_count: 0,
+    })));
+    let cases = [
+        (ManagementTab::Worktrees, copy::WORKTREES_UNAVAILABLE),
+        (ManagementTab::Submodules, copy::SUBMODULES_UNAVAILABLE),
+        (ManagementTab::Subtrees, copy::SUBTREE_EMPTY),
+    ];
+    assert_eq!(cases.len(), 3);
+    for (tab, notice) in cases {
+        model.open(tab);
+        assert!(matches!(model.body(&[]), ManagementBody::Notice(line) if line == notice));
+    }
 }

@@ -36,6 +36,9 @@ pub enum MessageKind {
     SettingsInvalid,
     SettingsFailed,
     RepositoryTagsFailed,
+    RepositoryWorktreesFailed,
+    RepositorySubmodulesFailed,
+    RepositorySubtreesFailed,
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
 }

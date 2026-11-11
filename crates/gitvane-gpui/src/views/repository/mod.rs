@@ -59,6 +59,9 @@ use crate::runtime::{
 use crate::theme;
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
+const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
+const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
+const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
@@ -279,21 +282,42 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(data) => {
-                self.messages.update(cx, |messages, cx| match data.tags.failure() {
-                    Some(error) => {
-                        let key = MessageKey {
-                            group: TAGS_MESSAGE_GROUP.to_owned(),
-                            kind: MessageKind::RepositoryTagsFailed,
-                            code: None,
-                        };
-                        messages.push_keyed(
-                            key,
-                            copy::TAGS_LOAD_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        );
+                let listings = [
+                    (
+                        TAGS_MESSAGE_GROUP,
+                        MessageKind::RepositoryTagsFailed,
+                        copy::TAGS_LOAD_FAILED,
+                        data.tags.failure(),
+                    ),
+                    (
+                        WORKTREES_MESSAGE_GROUP,
+                        MessageKind::RepositoryWorktreesFailed,
+                        copy::WORKTREES_LOAD_FAILED,
+                        data.worktrees.failure(),
+                    ),
+                    (
+                        SUBMODULES_MESSAGE_GROUP,
+                        MessageKind::RepositorySubmodulesFailed,
+                        copy::SUBMODULES_LOAD_FAILED,
+                        data.submodules.failure(),
+                    ),
+                    (
+                        SUBTREES_MESSAGE_GROUP,
+                        MessageKind::RepositorySubtreesFailed,
+                        copy::SUBTREES_LOAD_FAILED,
+                        data.subtrees.failure(),
+                    ),
+                ];
+                self.messages.update(cx, |messages, cx| {
+                    for (group, kind, summary, failure) in listings {
+                        match failure {
+                            Some(error) => {
+                                let key = MessageKey { group: group.to_owned(), kind, code: None };
+                                messages.push_keyed(key, summary, Some(error.to_string()), cx);
+                            }
+                            None => messages.dismiss_group(group, cx),
+                        }
                     }
-                    None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());

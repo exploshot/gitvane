@@ -32,7 +32,8 @@ use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchS
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData, TagState,
+    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
+    TagState,
 };
 use crate::remote::RemoteRuntime;
 
@@ -275,18 +276,16 @@ impl RepositoryRuntime {
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =
                 session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
-            let worktrees = session
-                .read(path.clone(), ReadOperation::Worktrees {})
-                .await?
-                .into_list_worktrees()?;
-            let submodules = session
-                .read(path.clone(), ReadOperation::Submodules {})
-                .await?
-                .into_list_submodules()?;
-            let subtrees = session
-                .read(path.clone(), ReadOperation::Subtrees {})
-                .await?
-                .into_list_subtrees()?;
+            let (worktrees, submodules, subtrees) = tokio::join!(
+                session.read(path.clone(), ReadOperation::Worktrees {}),
+                session.read(path.clone(), ReadOperation::Submodules {}),
+                session.read(path.clone(), ReadOperation::Subtrees {}),
+            );
+            let worktrees =
+                Listing::from_read(worktrees.and_then(|read| read.into_list_worktrees()));
+            let submodules =
+                Listing::from_read(submodules.and_then(|read| read.into_list_submodules()));
+            let subtrees = Listing::from_read(subtrees.and_then(|read| read.into_list_subtrees()));
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session

@@ -18,10 +18,10 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, LayerField, LayerForm, ManagedCommand, ManagedDetail,
-    ManagedPage, ManagedRow, ManagedState, ModelBusy, RepositoryData, RepositoryTarget,
-    SignInAvailability, TagState, about_rows, agent_status_rows, cli_gate, engine_rows,
-    git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    AccountAction, AccountField, AccountForm, LayerField, LayerForm, Listing, ManagedCommand,
+    ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy, RepositoryData,
+    RepositoryTarget, SignInAvailability, TagState, about_rows, agent_status_rows, cli_gate,
+    engine_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -673,9 +673,17 @@ fn engine_rows_offer_push_only_on_a_branch() {
         tags: TagState::Listed(Vec::new()),
         remotes,
         stashes: Vec::new(),
-        worktrees: Vec::new(),
-        submodules: SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() },
-        subtrees: SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 },
+        worktrees: Listing::Listed(Vec::new()),
+        submodules: Listing::Listed(SubmoduleListing {
+            entries: Vec::new(),
+            truncation: None,
+            issues: Vec::new(),
+        }),
+        subtrees: Listing::Listed(SubtreeListing {
+            entries: Vec::new(),
+            complete: true,
+            malformed_count: 0,
+        }),
         merging: false,
         rebasing: false,
         cherry_picking: false,

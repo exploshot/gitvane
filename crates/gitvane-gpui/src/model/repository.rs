@@ -97,16 +97,25 @@ impl OperationKind {
 }
 
 #[derive(Debug, Clone)]
-pub enum TagState {
-    Listed(Vec<String>),
+pub enum Listing<T> {
+    Listed(T),
     Unavailable(Error),
 }
 
-impl TagState {
-    pub fn from_read(read: Result<Vec<String>>) -> Self {
+pub type TagState = Listing<Vec<String>>;
+
+impl<T> Listing<T> {
+    pub fn from_read(read: Result<T>) -> Self {
         match read {
-            Ok(tags) => Self::Listed(tags),
+            Ok(listed) => Self::Listed(listed),
             Err(error) => Self::Unavailable(error),
+        }
+    }
+
+    pub fn listed(&self) -> Option<&T> {
+        match self {
+            Self::Listed(listed) => Some(listed),
+            Self::Unavailable(_) => None,
         }
     }
 
@@ -124,9 +133,9 @@ pub struct RepositoryData {
     pub tags: TagState,
     pub remotes: Vec<RemoteEntry>,
     pub stashes: Vec<StashEntry>,
-    pub worktrees: Vec<Worktree>,
-    pub submodules: SubmoduleListing,
-    pub subtrees: SubtreeListing,
+    pub worktrees: Listing<Vec<Worktree>>,
+    pub submodules: Listing<SubmoduleListing>,
+    pub subtrees: Listing<SubtreeListing>,
     pub merging: bool,
     pub rebasing: bool,
     pub cherry_picking: bool,
@@ -263,12 +272,13 @@ fn remote_groups(data: &RepositoryData, query: &str) -> Vec<RefGroup> {
         .collect()
 }
 
+fn unavailable_group(heading: &str) -> RefGroup {
+    RefGroup { heading: Some(heading.to_owned()), rows: Vec::new() }
+}
+
 fn tag_group(data: &RepositoryData, query: &str) -> RefGroup {
-    let tags = match &data.tags {
-        TagState::Listed(tags) => tags,
-        TagState::Unavailable(_) => {
-            return RefGroup { heading: Some(copy::TAGS_UNAVAILABLE.to_owned()), rows: Vec::new() };
-        }
+    let Listing::Listed(tags) = &data.tags else {
+        return unavailable_group(copy::TAGS_UNAVAILABLE);
     };
     let mut names: Vec<&String> = tags.iter().filter(|tag| matches_query(tag, query)).collect();
     names.sort_unstable();
@@ -341,10 +351,12 @@ fn worktree_label(worktree: &Worktree) -> String {
 }
 
 fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
+    let Listing::Listed(worktrees) = &data.worktrees else {
+        return unavailable_group(copy::WORKTREES_UNAVAILABLE);
+    };
     RefGroup {
         heading: None,
-        rows: data
-            .worktrees
+        rows: worktrees
             .iter()
             .filter(|worktree| matches_query(&worktree.path, query))
             .map(|worktree| {
@@ -366,10 +378,12 @@ fn submodule_label(entry: &SubmoduleEntry) -> &str {
 }
 
 fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
+    let Listing::Listed(submodules) = &data.submodules else {
+        return unavailable_group(copy::SUBMODULES_UNAVAILABLE);
+    };
     RefGroup {
         heading: None,
-        rows: data
-            .submodules
+        rows: submodules
             .entries
             .iter()
             .filter(|entry| matches_query(&entry.path, query))
@@ -385,10 +399,12 @@ fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
 }
 
 fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
+    let Listing::Listed(subtrees) = &data.subtrees else {
+        return unavailable_group(copy::SUBTREES_UNAVAILABLE);
+    };
     RefGroup {
         heading: None,
-        rows: data
-            .subtrees
+        rows: subtrees
             .entries
             .iter()
             .filter(|entry| matches_query(&entry.prefix, query))
@@ -417,13 +433,19 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     sections
         .into_iter()
         .filter(|section| {
-            section.row_count() > 0 || is_open_remote(section) || is_unavailable_tags(section, data)
+            section.row_count() > 0 || is_open_remote(section) || is_unavailable(section, data)
         })
         .collect()
 }
 
-fn is_unavailable_tags(section: &RefSection, data: &RepositoryData) -> bool {
-    matches!(section.kind, RefSectionKind::Tags) && data.tags.failure().is_some()
+fn is_unavailable(section: &RefSection, data: &RepositoryData) -> bool {
+    match section.kind {
+        RefSectionKind::Tags => data.tags.failure().is_some(),
+        RefSectionKind::Worktrees => data.worktrees.failure().is_some(),
+        RefSectionKind::Submodules => data.submodules.failure().is_some(),
+        RefSectionKind::Subtrees => data.subtrees.failure().is_some(),
+        RefSectionKind::Branches | RefSectionKind::Remotes | RefSectionKind::Stashes => false,
+    }
 }
 
 fn is_open_remote(section: &RefSection) -> bool {

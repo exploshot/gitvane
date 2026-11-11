@@ -30,7 +30,7 @@ impl Subscriber for CapturedLevels {
     fn exit(&self, _: &Id) {}
 }
 
-fn emitted_level(severity: MessageSeverity) -> Vec<Level> {
+fn emitted_levels(severity: MessageSeverity) -> Vec<Level> {
     let captured = CapturedLevels::default();
     let mut cx = TestAppContext::single();
     let messages = cx.new(|_| MessageCentre::new());
@@ -39,8 +39,7 @@ fn emitted_level(severity: MessageSeverity) -> Vec<Level> {
             messages.push_severity(severity, "summary", None, None, cx);
         });
     });
-    let levels = captured.0.lock().expect("capture lock").clone();
-    levels
+    captured.0.lock().expect("capture lock").clone()
 }
 
 #[test]
@@ -54,6 +53,6 @@ fn each_severity_logs_at_its_tracing_level() {
     for severity in MessageSeverity::ALL {
         let (_, level) =
             expected.iter().find(|(candidate, _)| *candidate == severity).expect("severity mapped");
-        assert_eq!(emitted_level(severity), vec![*level], "{}", severity.slug());
+        assert_eq!(emitted_levels(severity), vec![*level], "{}", severity.slug());
     }
 }

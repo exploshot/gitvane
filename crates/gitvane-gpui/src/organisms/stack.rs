@@ -1,17 +1,22 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, action_button, action_click, lane_canvas, muted_text, section_title, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CLOSE_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID,
     STACK_LIST_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
     STACK_RENAME_ID, STACK_TOGGLE_ID, stack_branch_action_id, stack_branch_id,
-    stack_candidate_action_id, stack_candidate_id, stack_operation_action_id, stack_operation_id,
-    stack_preview_action_id, stack_preview_id, stack_restore_action_id, stack_restore_id,
+    stack_candidate_action_id, stack_candidate_id, stack_commit_action_id, stack_commit_id,
+    stack_operation_action_id, stack_operation_id, stack_preview_action_id, stack_preview_id,
+    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id, stack_restore_id,
     stack_row_action_id, stack_row_id,
 };
-use crate::model::{ManagementConfirmation, StackAction, StackBody, StackEntry, StackSections};
+use crate::model::{
+    ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackEntry, StackSections,
+};
 use crate::molecules::{action_row, empty_state};
 use crate::organisms::discard_confirmation;
 use crate::theme;
@@ -48,6 +53,53 @@ fn section(
                 |label| action_id(index, label),
                 on_action,
             )
+        }),
+    ))
+}
+
+fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<Div> {
+    if rows.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_BUILT_ON)).children(
+        rows.iter().enumerate().map(|(index, row)| {
+            div()
+                .flex()
+                .flex_col()
+                .child(div().flex().items_center().child(lane_canvas(row.rail.clone())).child(
+                    div().flex_1().min_w_0().child(action_row(
+                        stack_branch_id(index),
+                        &row.label,
+                        &row.detail,
+                        &row.actions,
+                        |label| stack_branch_action_id(index, label),
+                        on_action,
+                    )),
+                ))
+                .children(row.commits.iter().enumerate().map(|(position, commit)| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                        .child(muted_text(commit.short_oid.clone()))
+                        .child(div().flex_1().min_w_0().truncate().child(commit.subject.clone()))
+                        .child(text_action(
+                            stack_commit_action_id(index, position),
+                            copy::STACK_ACTION_HISTORY,
+                            true,
+                            action_click(on_action, commit.action),
+                        ))
+                        .debug_selector({
+                            let id = stack_commit_id(index, position);
+                            move || id
+                        })
+                }))
+                .children(row.more_commits.then(|| {
+                    div()
+                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                        .child(muted_text(copy::STACK_MORE_COMMITS))
+                }))
         }),
     ))
 }
@@ -120,13 +172,7 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
                     (!sections.heading.is_empty())
                         .then(|| div().child(section_title(sections.heading.clone()))),
                 )
-                .children(section(
-                    copy::STACK_BUILT_ON,
-                    &sections.branches,
-                    stack_branch_id,
-                    stack_branch_action_id,
-                    on_action,
-                ))
+                .children(branch_section(&sections.branches, on_action))
                 .child(restack_actions(sections, on_action))
                 .children(preview_section(sections, on_action))
                 .children(section(
@@ -141,6 +187,13 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
                     &sections.candidates,
                     stack_candidate_id,
                     stack_candidate_action_id,
+                    on_action,
+                ))
+                .children(section(
+                    copy::STACK_REJECTED,
+                    &sections.rejected,
+                    stack_rejected_id,
+                    stack_rejected_action_id,
                     on_action,
                 ))
                 .children(section(

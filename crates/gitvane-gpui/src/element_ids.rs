@@ -830,6 +830,8 @@ const STACK_PREVIEW_PREFIX: &str = "stack-preview-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
+const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
+const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")
 }
@@ -859,6 +861,18 @@ pub fn stack_candidate_id(index: usize) -> String {
 }
 pub fn stack_candidate_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_CANDIDATE_PREFIX}{index}-{slug}"))
+}
+pub fn stack_rejected_id(index: usize) -> String {
+    format!("{STACK_REJECTED_PREFIX}{index}")
+}
+pub fn stack_rejected_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{STACK_REJECTED_PREFIX}{index}-{slug}"))
+}
+pub fn stack_commit_id(branch: usize, commit: usize) -> String {
+    format!("{STACK_COMMIT_PREFIX}{branch}-{commit}")
+}
+pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
+    SharedString::from(format!("{STACK_COMMIT_PREFIX}{branch}-{commit}-open"))
 }
 pub fn stack_restore_id(index: usize) -> String {
     format!("{STACK_RESTORE_PREFIX}{index}")

@@ -64,8 +64,29 @@ impl RepositoryView {
                 }
             }
             StackAction::Cancel => self.stack.cancel(),
+            StackAction::ToggleCommits(index) => {
+                if let Err(refusal) = self.stack.toggle_commits(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::History(index) => self.reveal_stack_history(index, None, cx),
+            StackAction::HistoryCommit(index, commit) => {
+                self.reveal_stack_history(index, Some(commit), cx);
+            }
         }
         cx.notify();
+    }
+
+    fn reveal_stack_history(
+        &mut self,
+        index: usize,
+        commit: Option<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.stack.history_oid(index, commit) {
+            Ok(oid) => self.reveal_commit(&oid, cx),
+            Err(refusal) => self.refuse_management(refusal.line(), cx),
+        }
     }
 
     fn run_stack(&mut self, plan: Result<StackPlan, StackRefusal>, cx: &mut Context<Self>) {

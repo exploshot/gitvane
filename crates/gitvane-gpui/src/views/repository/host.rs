@@ -11,8 +11,7 @@ use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
 use crate::model::{Listing, RemoteHostState, RemoteHostView, SplitSide};
-use crate::molecules::ContextRequest;
-use crate::organisms::{SelectRef, ToggleSidebar, repository_sidebar};
+use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
 impl RepositoryView {
@@ -76,21 +75,27 @@ impl RepositoryView {
 
     pub(super) fn remote_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_select: SelectRef = Rc::new(|_: &str, _: &mut App| {});
-        let on_toggle: ToggleSidebar = {
-            let entity = entity.clone();
-            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx)))
+        let actions = SidebarActions {
+            select: Rc::new(|_: &str, _: &mut App| {}),
+            context: Rc::new(|_: &str, _: Point<Pixels>, _: &mut App| {}),
+            toggle: Rc::new({
+                let entity = entity.clone();
+                move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx))
+            }),
+            new_branch: Rc::new(|_: &mut App| {}),
         };
-        let on_context: ContextRequest = Rc::new(|_: &str, _: Point<Pixels>, _: &mut App| {});
         let sections: Vec<_> = self.host.section().into_iter().collect();
+        let name = self.path.file_name().map(|name| name.to_string_lossy());
         let sidebar = repository_sidebar(
             div(),
-            &sections,
-            self.selected.as_deref(),
-            &on_select,
-            &on_context,
-            &self.sidebar,
-            &on_toggle,
+            &SidebarFrame {
+                name: name.as_deref(),
+                chip: None,
+                sections: &sections,
+                selected: self.selected.as_deref(),
+                layout: &self.sidebar,
+            },
+            &actions,
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));

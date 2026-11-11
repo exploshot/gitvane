@@ -7,6 +7,7 @@ use crate::theme;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IconButtonKind {
     Chrome { enabled: bool },
+    Compact { enabled: bool },
     Toggle { pressed: bool },
 }
 
@@ -21,6 +22,12 @@ pub fn icon_button(
     let (frame, color, enabled, hoverable) = match kind {
         IconButtonKind::Chrome { enabled } => (
             div().size(px(theme::CHROME_BUTTON_PX)).rounded(px(theme::CHROME_RADIUS_PX)),
+            palette.text_secondary,
+            enabled,
+            enabled,
+        ),
+        IconButtonKind::Compact { enabled } => (
+            div().size(px(theme::SIDEBAR_ACTION_PX)).rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX)),
             palette.text_secondary,
             enabled,
             enabled,

@@ -3,10 +3,10 @@ use std::path::Path;
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CouplingNotice, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
-    RemoteHostView, RepositoryData, ShellEntryKind, ShellHistory, ShellPage, SplitLayout,
-    SplitSide, coupling_notices, remote_host_section, repository_tab_label, shell_entries,
-    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind,
+    RefSectionKind, RemoteHostView, RepositoryData, ShellEntryKind, ShellHistory, ShellPage,
+    SplitDrag, SplitLayout, SplitSide, coupling_notices, remote_host_section, repository_tab_label,
+    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -22,6 +22,11 @@ use shared_types::{
 const HOST_DAEMON: &str = "1.2.3";
 const HOST_ROWS: usize = 3;
 const BYTES_PER_GIBIBYTE: u64 = 1 << 30;
+const SIDEBAR_DEFAULT_WIDTH: f32 = 220.0;
+const SIDEBAR_MIN_WIDTH: f32 = 160.0;
+const SIDEBAR_MAX_WIDTH: f32 = 420.0;
+const DRAG_OVERSHOOT: f32 = 10_000.0;
+const LOCAL_BRANCH_COUNT: usize = 3;
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
     BranchRef {
@@ -753,4 +758,48 @@ fn remote_host_copy_pluralises_counts() {
     let single = copy::host_specs(1, BYTES_PER_GIBIBYTE, "Linux");
     let separator = copy::DETAIL_SEPARATOR;
     assert!(single.starts_with(&format!("1 core{separator}")));
+}
+
+#[test]
+fn the_sidebar_default_and_drag_bounds_match_the_vue_layout() {
+    let layout = SplitLayout::new(SplitSide::Sidebar);
+    assert_eq!(layout.width(), SIDEBAR_DEFAULT_WIDTH);
+    let drag = SplitDrag::begin(SplitSide::Sidebar, 0.0, layout.width());
+    assert_eq!(drag.size_at(-DRAG_OVERSHOOT), SIDEBAR_MIN_WIDTH);
+    assert_eq!(drag.size_at(DRAG_OVERSHOOT), SIDEBAR_MAX_WIDTH);
+}
+
+#[test]
+fn the_head_chip_carries_the_head_branch_tracking_and_working_status() {
+    let mut tracked = data();
+    let head = tracked.branches.iter_mut().find(|branch| branch.is_head).unwrap();
+    head.upstream = Some("origin/main".to_owned());
+    head.behind = 1;
+    let chip = HeadChip::of(&tracked, None).unwrap();
+    assert_eq!(chip.name, "main");
+    assert_eq!(chip.id, "branch:refs/main");
+    assert_eq!(chip.tracking, Some((2, 1)));
+    let statuses: Vec<String> = [None, Some(0), Some(1), Some(3)]
+        .into_iter()
+        .map(|changes| HeadChip::of(&tracked, changes).unwrap().status())
+        .collect();
+    assert_eq!(statuses, vec!["—", "Clean", "1 change", "3 changes"]);
+    assert_eq!(HeadChip::of(&data(), Some(0)).unwrap().tracking, None);
+}
+
+#[test]
+fn a_detached_head_has_no_head_chip() {
+    let mut detached = data();
+    assert!(HeadChip::of(&detached, Some(0)).is_some());
+    detached.branches.iter_mut().for_each(|branch| branch.is_head = false);
+    assert!(HeadChip::of(&detached, Some(0)).is_none());
+}
+
+#[test]
+fn the_local_section_is_titled_local_and_counts_its_rows() {
+    let sections = sidebar_sections(&data(), "");
+    let local = sections.iter().find(|section| section.kind == RefSectionKind::Branches).unwrap();
+    assert_eq!(local.kind.title(), "Local");
+    assert_eq!(local.row_count(), labels(&data(), "", RefSectionKind::Branches).len());
+    assert_eq!(local.row_count(), LOCAL_BRANCH_COUNT);
 }

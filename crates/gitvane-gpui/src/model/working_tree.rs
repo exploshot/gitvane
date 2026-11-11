@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use gpui::SharedString;
@@ -248,6 +249,11 @@ fn items_of(rows: &[Rc<WorkingRow>], filtered: bool) -> Vec<WorkingItem> {
 impl WorkingTreeModel {
     pub fn begin(&mut self) -> u64 {
         self.gate.begin()
+    }
+
+    pub fn change_count(&self) -> Option<usize> {
+        matches!(self.status, WorkingStatus::Ready)
+            .then(|| self.source.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len())
     }
 
     pub fn apply(

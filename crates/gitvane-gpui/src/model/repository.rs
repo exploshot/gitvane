@@ -85,6 +85,34 @@ impl RefSection {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadChip {
+    pub id: String,
+    pub name: String,
+    pub tracking: Option<(u32, u32)>,
+    pub changes: Option<usize>,
+}
+
+impl HeadChip {
+    pub fn of(data: &RepositoryData, changes: Option<usize>) -> Option<Self> {
+        let head = data.head_branch()?;
+        Some(Self {
+            id: format!("{BRANCH_ID_PREFIX}{}", head.full_name),
+            name: head.name.clone(),
+            tracking: head.upstream.as_ref().map(|_| (head.ahead, head.behind)),
+            changes,
+        })
+    }
+
+    pub fn status(&self) -> String {
+        match self.changes {
+            None => copy::SIDEBAR_COUNT_UNKNOWN.to_owned(),
+            Some(0) => copy::SIDEBAR_HEAD_CLEAN.to_owned(),
+            Some(count) => copy::change_count(count),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OperationKind {
     Merge,

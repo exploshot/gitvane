@@ -3,14 +3,15 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{SurfaceVariant, surface, text_action};
+use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
-    SIDEBAR_TOGGLE_ID,
 };
-use crate::model::{RefGroup, RefSection, SplitLayout};
-use crate::molecules::{ContextRequest, empty_state, panel_header, ref_row, untitled_panel_header};
+use crate::model::{HeadChip, RefGroup, RefSection, SplitLayout};
+use crate::molecules::{
+    ContextRequest, empty_state, head_chip, ref_row, section_header, sidebar_header,
+};
 use crate::theme;
 
 pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
@@ -57,52 +58,76 @@ fn section(
     div()
         .flex()
         .flex_col()
-        .child(panel_header(section.kind.title()))
+        .child(section_header(section.kind.title(), section.row_count().to_string()))
         .children(section.groups.iter().map(|entry| group(entry, selected, on_select, on_context)))
 }
 
-pub fn repository_sidebar(
-    filter: Div,
-    sections: &[RefSection],
-    selected: Option<&str>,
-    on_select: &SelectRef,
-    on_context: &ContextRequest,
-    layout: &SplitLayout,
-    on_toggle: &ToggleSidebar,
-) -> Div {
-    let handler = Rc::clone(on_toggle);
-    let toggle = text_action(
-        SIDEBAR_TOGGLE_ID,
-        if layout.is_collapsed() { copy::SIDEBAR_EXPAND } else { copy::SIDEBAR_COLLAPSE },
-        true,
-        move |_, _, cx| handler(cx),
+pub struct SidebarActions {
+    pub select: SelectRef,
+    pub context: ContextRequest,
+    pub toggle: ToggleSidebar,
+    pub new_branch: ToggleSidebar,
+}
+
+pub struct SidebarFrame<'a> {
+    pub name: Option<&'a str>,
+    pub chip: Option<&'a HeadChip>,
+    pub sections: &'a [RefSection],
+    pub selected: Option<&'a str>,
+    pub layout: &'a SplitLayout,
+}
+
+pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarActions) -> Div {
+    let collapsed = frame.layout.is_collapsed();
+    let toggle = Rc::clone(&actions.toggle);
+    let new_branch = Rc::clone(&actions.new_branch);
+    let header = sidebar_header(
+        frame.name,
+        collapsed,
+        frame.chip.is_some(),
+        move |_, _, cx| toggle(cx),
+        move |_, _, cx| new_branch(cx),
     );
-    let frame = surface(SurfaceVariant::Island)
+    let shell = surface(SurfaceVariant::Island)
         .debug_selector(|| REPOSITORY_SIDEBAR_SELECTOR.to_owned())
         .flex_none()
-        .w(px(layout.rendered_width()))
-        .h_full();
-    if layout.is_collapsed() {
-        return frame.child(untitled_panel_header().child(toggle));
+        .w(px(frame.layout.rendered_width()))
+        .h_full()
+        .child(header);
+    if collapsed {
+        return shell;
     }
-    let body = if sections.is_empty() {
+    let body = if frame.sections.is_empty() {
         empty_state(copy::SIDEBAR_EMPTY, Some(copy::SIDEBAR_EMPTY_DETAIL), SIDEBAR_EMPTY_SELECTOR)
             .px(px(theme::PANEL_PADDING_X_PX))
             .into_any_element()
     } else {
         scroll_body()
-            .children(sections.iter().map(|entry| section(entry, selected, on_select, on_context)))
+            .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX))
+            .children(
+                frame
+                    .sections
+                    .iter()
+                    .map(|entry| section(entry, frame.selected, &actions.select, &actions.context)),
+            )
             .into_any_element()
     };
-    frame
+    shell
         .child(
             div()
                 .flex()
-                .items_center()
-                .gap_2()
-                .p_2()
-                .child(div().flex_1().child(filter))
-                .child(toggle),
+                .flex_col()
+                .flex_none()
+                .gap(px(theme::SIDEBAR_BLOCK_GAP_PX))
+                .p(px(theme::SIDEBAR_BLOCK_PADDING_PX))
+                .border_b_1()
+                .border_color(rgb(theme::palette().border))
+                .children(frame.chip.map(|chip| {
+                    let select = Rc::clone(&actions.select);
+                    let id = chip.id.clone();
+                    head_chip(chip, move |_, _, cx| select(&id, cx))
+                }))
+                .child(filter),
         )
         .child(body)
 }

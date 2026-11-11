@@ -18,6 +18,7 @@ mod directory_row;
 mod ecosystem_editor;
 mod empty_state;
 mod graph_column_header;
+mod head_chip;
 mod hunk_actions;
 mod hunk_header;
 mod image_compare;
@@ -35,8 +36,10 @@ mod pull_request_row;
 mod rebase_step_row;
 mod ref_row;
 mod row_columns;
+mod section_header;
 mod settings_row_frame;
 mod shortcut_editor;
+mod sidebar_header;
 mod stat_bar;
 mod summary_tab;
 mod uncommitted_row;
@@ -61,6 +64,7 @@ pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::{empty_state, searched_empty_state};
 pub use graph_column_header::{ColumnDragStart, graph_column_header};
+pub use head_chip::head_chip;
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::{hunk_band, hunk_header};
 pub use image_compare::image_compare;
@@ -83,10 +87,12 @@ pub use ref_row::ref_row;
 pub use row_columns::{
     column_labels, fixed_column, graph_cell, main_columns, name_column, row_cells,
 };
+pub use section_header::section_header;
 pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
+pub use sidebar_header::sidebar_header;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use uncommitted_row::uncommitted_row;

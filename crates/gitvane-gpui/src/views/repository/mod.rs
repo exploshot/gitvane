@@ -40,9 +40,9 @@ use crate::model::{
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
     ComposerRefusal, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel,
     DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
-    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HistoryPurgeModel,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesAction,
-    IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementAction, ManagementModel,
+    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HeadChip,
+    HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
+    IssuesAction, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementAction, ManagementModel,
     ManagementTab, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
     RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
     RepositorySettingsModel, RepositoryShortcut, RepositorySurface, RepositorySurfaces,
@@ -58,11 +58,11 @@ use crate::molecules::{
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, ToggleSidebar,
-    ToolbarHandler, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
-    discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
-    working_tree,
+    IntentAction, LayoutAction, LineAction, SelectRef, SidebarActions, SidebarFrame, SourceAction,
+    SourceEditor, ToggleSidebar, ToolbarHandler, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingTree, code_search_panel, commit_composer,
+    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -2118,14 +2118,29 @@ impl RepositoryView {
             CentreTab::Changes => self.status_column(window, cx).min_h_0().overflow_hidden(),
         };
         let sections = sidebar_sections(data, &self.filter);
+        let new_branch_entity = entity.clone();
+        let actions = SidebarActions {
+            select: on_select,
+            context: on_ref_context,
+            toggle: on_toggle,
+            new_branch: Rc::new(move |cx: &mut App| {
+                new_branch_entity.update(cx, |view, cx| {
+                    view.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
+                })
+            }),
+        };
+        let chip = HeadChip::of(data, self.working.change_count());
+        let name = self.path.file_name().map(|name| name.to_string_lossy());
         let sidebar = repository_sidebar(
             filter,
-            &sections,
-            self.selected.as_deref(),
-            &on_select,
-            &on_ref_context,
-            &self.sidebar,
-            &on_toggle,
+            &SidebarFrame {
+                name: name.as_deref(),
+                chip: chip.as_ref(),
+                sections: &sections,
+                selected: self.selected.as_deref(),
+                layout: &self.sidebar,
+            },
+            &actions,
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));

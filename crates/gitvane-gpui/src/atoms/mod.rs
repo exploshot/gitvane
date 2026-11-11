@@ -1,6 +1,7 @@
 mod avatar;
 mod badge;
 mod button;
+mod count_badge;
 mod diff_line;
 mod icon;
 mod icon_button;
@@ -25,6 +26,7 @@ mod virtual_list;
 pub use avatar::avatar;
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
+pub use count_badge::count_badge;
 pub use diff_line::{diff_line, line_background, line_bar, line_foreground};
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized};
 pub use icon_button::{IconButtonKind, icon_button};

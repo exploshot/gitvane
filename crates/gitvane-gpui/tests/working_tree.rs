@@ -580,3 +580,15 @@ fn staged_paths_list_only_the_staged_group() {
     assert_eq!(model.staged_paths().len(), staged);
     assert_eq!(model.staged_paths(), vec!["b.rs".to_owned(), "c.rs".to_owned()]);
 }
+
+#[test]
+fn the_change_count_is_unknown_until_loaded_and_counts_distinct_paths() {
+    assert_eq!(WorkingTreeModel::default().change_count(), None);
+    let model = loaded(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+        entry("c.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Modified),
+    ]);
+    assert!(model.items().len() > 3);
+    assert_eq!(model.change_count(), Some(3));
+}

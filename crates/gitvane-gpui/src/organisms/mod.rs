@@ -82,7 +82,9 @@ pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
 };
-pub use repository_sidebar::{SelectRef, ToggleSidebar, repository_sidebar};
+pub use repository_sidebar::{
+    SelectRef, SidebarActions, SidebarFrame, ToggleSidebar, repository_sidebar,
+};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
 };

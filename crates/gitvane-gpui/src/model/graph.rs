@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -66,8 +67,16 @@ pub struct PageRequest {
     pub limit: u32,
 }
 
+#[derive(Debug)]
+struct MatchCount {
+    query: String,
+    len: usize,
+    count: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
+    match_count: RefCell<Option<MatchCount>>,
     rows: GraphRows,
     dates: Vec<String>,
     refs: HashMap<String, Vec<RefRowView>>,
@@ -182,6 +191,7 @@ impl GraphModel {
             return PageEffect::Stale;
         }
         self.loading = false;
+        self.match_count.take();
         let appended = outcome.and_then(|page| {
             let dates = page
                 .nodes
@@ -231,7 +241,16 @@ impl GraphModel {
 
     pub fn match_count(&self, query: &str) -> usize {
         let query = query.trim().to_lowercase();
-        self.rows.nodes().iter().filter(|node| matches_query(node, &query)).count()
+        let len = self.len();
+        let mut cached = self.match_count.borrow_mut();
+        if let Some(entry) =
+            cached.as_ref().filter(|entry| entry.len == len && entry.query == query)
+        {
+            return entry.count;
+        }
+        let count = self.rows.nodes().iter().filter(|node| matches_query(node, &query)).count();
+        *cached = Some(MatchCount { query, len, count });
+        count
     }
 
     pub fn status_line(&self, query: &str) -> String {

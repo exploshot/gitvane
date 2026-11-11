@@ -495,7 +495,8 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
     let mut model = GraphModel::default();
     let generation = model.begin_reload();
     issue(&mut model);
-    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    let rows = theme::COMMIT_PREFETCH_ROWS + PAGE_ROWS;
+    model.apply(generation, Ok(page(SNAPSHOT, 0, rows, true)));
     let far_from_the_end = 0;
     assert!(!model.wants_more(far_from_the_end, ""));
     assert!(!model.wants_more(far_from_the_end, "   "));

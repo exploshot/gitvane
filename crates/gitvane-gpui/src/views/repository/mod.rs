@@ -22,7 +22,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, KEY_ENTER,
     OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
@@ -389,6 +389,7 @@ impl RepositoryView {
         self.graph_selected = self.graph_members.end().map(str::to_owned);
         let Some(end) = self.graph_selected.clone() else {
             self.detail.reset();
+            self.diff.reset();
             cx.notify();
             return;
         };
@@ -1318,7 +1319,7 @@ impl RepositoryView {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if event.keystroke.key == "enter" {
+            if event.keystroke.key == KEY_ENTER {
                 this.run_code_search(cx);
             } else if let Some(pattern) = edited_query(this.code_search.pattern(), &event.keystroke)
             {

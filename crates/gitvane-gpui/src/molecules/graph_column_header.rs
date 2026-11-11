@@ -23,10 +23,19 @@ fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDra
                 begin(column, f32::from(event.position.x), cx)
             });
     div()
+        .relative()
         .flex()
         .items_center()
         .h_full()
-        .child(div().debug_selector(move || selector).h_full().child(handle))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(-theme::SPLIT_HANDLE_WIDTH_PX))
+                .h_full()
+                .debug_selector(move || selector)
+                .child(handle),
+        )
         .child(
             fixed_column(columns.width(column))
                 .truncate()

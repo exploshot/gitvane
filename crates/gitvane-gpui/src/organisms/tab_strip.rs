@@ -11,8 +11,7 @@ use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_OPEN_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID,
     TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TAB_REPOSITORY_ID,
 };
-use crate::model::TabStatus;
-use crate::model::{ChromeAction, ShellEntry, ShellEntryKind};
+use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus};
 use crate::molecules::{
     DropdownAlign, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row, window_controls,
     workspace_tab,

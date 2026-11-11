@@ -63,7 +63,6 @@ pub const TAB_MENU_DASHBOARD_ID: &str = "tab-menu-dashboard";
 pub const TAB_MENU_REPOSITORY_ID: &str = "tab-menu-repository";
 pub const TAB_LOCAL_SELECTOR: &str = "tab-local";
 pub const TAB_REMOTE_HOST_SELECTOR: &str = "tab-remote-host";
-pub const TAB_HEALTH_SELECTOR: &str = "tab-health";
 pub const WINDOW_MINIMIZE_ID: &str = "window-minimize";
 pub const WINDOW_MAXIMIZE_ID: &str = "window-maximize";
 pub const WINDOW_CLOSE_ID: &str = "window-close";

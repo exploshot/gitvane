@@ -187,7 +187,7 @@ pub use settings::{
     ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
-pub use shell_chrome::{ChromeAction, RemoteHealth, ShellHistory, TabStatus, WindowControlAction};
+pub use shell_chrome::{ChromeAction, ShellHistory, TabStatus, WindowControlAction};
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{

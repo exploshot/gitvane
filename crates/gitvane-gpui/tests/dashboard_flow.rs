@@ -20,20 +20,19 @@ use gitvane_gpui::element_ids::{
     FOOTER_SYNC_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
     MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
     RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
-    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID,
-    TAB_HEALTH_SELECTOR, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_MENU_REPOSITORY_ID, TAB_REMOTE_HOST_SELECTOR, TAB_REPOSITORY_ID, WINDOW_CLOSE_ID,
-    WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, attention_action_selector, column_label_selector,
-    consent_detail_selector, footer_badge_selector, message_copy_selector, message_count_selector,
-    message_dismiss_selector, message_entry_selector, message_time_selector,
-    repository_action_selector, repository_card_selector, repository_current_selector,
-    repository_menu_selector, row_cell_selector, summary_tab_selector, toast_action_selector,
-    unavailable_state_selector,
+    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR,
+    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_REMOTE_HOST_SELECTOR,
+    TAB_REPOSITORY_ID, WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID,
+    attention_action_selector, column_label_selector, consent_detail_selector,
+    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
+    repository_card_selector, repository_current_selector, repository_menu_selector,
+    row_cell_selector, summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::model::{
-    AttentionState, RemoteHealth, RowBody, ShellPage, TabStatus, WindowControlAction, shell_entries,
+    AttentionState, RowBody, ShellPage, TabStatus, WindowControlAction, shell_entries,
 };
 use gitvane_gpui::molecules::{WindowControlHandler, WorkspaceTab, window_controls, workspace_tab};
 use gitvane_gpui::organisms::consent_dialog;
@@ -1681,8 +1680,11 @@ fn navigation_buttons_step_through_the_visited_pages() {
 const REMOTE_PATH: &str = "remote://1-a-0/grant";
 const LOCAL_PATH: &str = "/repositories/project";
 const SCHEME_UPPER_PATH: &str = "REMOTE://1-a-0/grant";
-const WINDOW_CONTROL_COUNT: usize = 3;
+const REMOTE_HOST: &str = "1-a-0";
+const EMPTY_HOST_PATH: &str = "remote:///grant";
+const UNSUPPORTED_SCHEME_PATH: &str = "ftp://host/grant";
 const TAB_LABEL: &str = "project";
+const WINDOW_CONTROL_IDS: [&str; 3] = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID];
 
 struct TabHost {
     status: Option<TabStatus>,
@@ -1710,8 +1712,8 @@ fn mount_tab(cx: &mut TestAppContext, status: Option<TabStatus>) -> &mut VisualT
     window
 }
 
-fn pills_present(window: &mut VisualTestContext) -> [bool; 4] {
-    [TAB_LOCAL_SELECTOR, TAB_REMOTE_HOST_SELECTOR, TAB_HEALTH_SELECTOR, TAB_CLOSE_ID]
+fn pills_present(window: &mut VisualTestContext) -> [bool; 3] {
+    [TAB_LOCAL_SELECTOR, TAB_REMOTE_HOST_SELECTOR, TAB_CLOSE_ID]
         .map(|selector| support::bounds(window, selector.to_owned()).is_some())
 }
 
@@ -1719,42 +1721,43 @@ fn pills_present(window: &mut VisualTestContext) -> [bool; 4] {
 fn a_local_tab_shows_only_the_local_pill_and_a_close_control() {
     let mut cx = TestAppContext::single();
     let window = mount_tab(&mut cx, Some(TabStatus::Local));
-    assert_eq!(pills_present(window), [true, false, false, true]);
+    assert_eq!(pills_present(window), [true, false, true]);
 }
 
 #[test]
-fn a_remote_tab_shows_the_host_chip_and_a_health_dot_for_every_health() {
-    assert_eq!(RemoteHealth::ALL.len(), 4);
-    let labels: HashSet<&str> = RemoteHealth::ALL.iter().map(|health| health.label()).collect();
-    assert_eq!(labels.len(), RemoteHealth::ALL.len());
-    for health in RemoteHealth::ALL {
-        let mut cx = TestAppContext::single();
-        let status = TabStatus::Remote { host: "build-host".to_owned(), health };
-        let window = mount_tab(&mut cx, Some(status));
-        assert_eq!(pills_present(window), [false, true, true, true], "{health:?}");
-    }
+fn a_remote_tab_shows_the_host_chip_and_no_health_dot() {
+    let mut cx = TestAppContext::single();
+    let status = TabStatus::Remote { host: "build-host".to_owned() };
+    let window = mount_tab(&mut cx, Some(status));
+    assert_eq!(pills_present(window), [false, true, true]);
+}
+
+#[test]
+fn an_unresolved_tab_shows_no_pill_and_keeps_the_close_control() {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, Some(TabStatus::Unresolved));
+    assert_eq!(pills_present(window), [false, false, true]);
 }
 
 #[test]
 fn a_tab_without_a_status_shows_no_pills_and_no_close_control() {
     let mut cx = TestAppContext::single();
     let window = mount_tab(&mut cx, None);
-    assert_eq!(pills_present(window), [false, false, false, false]);
+    assert_eq!(pills_present(window), [false, false, false]);
 }
 
 #[test]
-fn the_tab_status_follows_the_repository_path_scheme() {
+fn the_tab_status_is_derived_from_the_repository_path() {
     assert_eq!(TabStatus::for_path(Path::new(LOCAL_PATH)), TabStatus::Local);
     for path in [REMOTE_PATH, SCHEME_UPPER_PATH] {
-        let status = TabStatus::for_path(Path::new(path));
         assert_eq!(
-            status,
-            TabStatus::Remote {
-                host: copy::TAB_REMOTE_HOST_FALLBACK.to_owned(),
-                health: RemoteHealth::Disconnected,
-            },
+            TabStatus::for_path(Path::new(path)),
+            TabStatus::Remote { host: REMOTE_HOST.to_owned() },
             "{path}"
         );
+    }
+    for path in [EMPTY_HOST_PATH, UNSUPPORTED_SCHEME_PATH] {
+        assert_eq!(TabStatus::for_path(Path::new(path)), TabStatus::Unresolved, "{path}");
     }
 }
 
@@ -1792,7 +1795,6 @@ fn each_window_control_reports_its_action_when_clicked() {
         (WINDOW_MAXIMIZE_ID, WindowControlAction::ToggleMaximize),
         (WINDOW_CLOSE_ID, WindowControlAction::Close),
     ];
-    assert_eq!(controls.len(), WINDOW_CONTROL_COUNT);
     for (id, _) in controls {
         click_support::click(window, id.to_owned());
     }
@@ -1805,12 +1807,12 @@ fn the_window_controls_are_36_pixels_wide_in_both_maximize_states() {
     for maximized in [false, true] {
         let mut cx = TestAppContext::single();
         let (window, _) = mount_controls(&mut cx, maximized);
-        let widths: Vec<f32> = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID]
+        let widths: Vec<f32> = WINDOW_CONTROL_IDS
             .iter()
             .filter_map(|id| support::bounds(window, (*id).to_owned()))
             .map(|bounds| f32::from(bounds.size.width))
             .collect();
-        assert_eq!(widths.len(), WINDOW_CONTROL_COUNT, "{maximized}");
+        assert_eq!(widths.len(), WINDOW_CONTROL_IDS.len(), "{maximized}");
         assert!(widths.iter().all(|width| *width == theme::WINDOW_CONTROL_WIDTH_PX), "{widths:?}");
     }
 }
@@ -1822,7 +1824,6 @@ fn the_tab_strip_hosts_window_controls_only_off_macos() {
     let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), None);
     mounted.redraw();
     assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
-    let present = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID]
-        .map(|id| mounted.bounds(id.to_owned()).is_some());
-    assert_eq!(present, [cfg!(not(target_os = "macos")); WINDOW_CONTROL_COUNT]);
+    let present = WINDOW_CONTROL_IDS.map(|id| mounted.bounds(id.to_owned()).is_some());
+    assert_eq!(present, [cfg!(not(target_os = "macos")); WINDOW_CONTROL_IDS.len()]);
 }

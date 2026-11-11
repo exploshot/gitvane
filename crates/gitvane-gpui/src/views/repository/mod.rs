@@ -465,7 +465,7 @@ impl RepositoryView {
             self.detail.reset();
             self.diff.reset();
             cx.notify();
-            return;
+            return false;
         };
         match self.compare_order() {
             Some((old, new)) => self.load_compare(old, new, cx),

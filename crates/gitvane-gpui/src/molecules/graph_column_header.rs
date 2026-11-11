@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, MouseDownEvent, SharedString, div, px, rgb};
+use gpui::{App, Axis, Div, MouseButton, MouseDownEvent, SharedString, div, px, rgb};
 
 use crate::atoms::split_handle;
 use crate::copy;
@@ -17,11 +17,14 @@ pub type ColumnDragStart = Rc<dyn Fn(GraphColumn, f32, &mut App)>;
 fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDragStart) -> Div {
     let begin = Rc::clone(on_begin);
     let selector = graph_column_handle_selector(column.label());
-    let handle =
-        split_handle(graph_column_handle_id(column.label()), columns.dragging() == Some(column))
-            .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
-                begin(column, f32::from(event.position.x), cx)
-            });
+    let handle = split_handle(
+        graph_column_handle_id(column.label()),
+        columns.dragging() == Some(column),
+        Axis::Horizontal,
+    )
+    .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
+        begin(column, f32::from(event.position.x), cx)
+    });
     div()
         .relative()
         .flex()

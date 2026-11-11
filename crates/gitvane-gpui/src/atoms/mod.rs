@@ -25,7 +25,7 @@ mod virtual_list;
 pub use avatar::avatar;
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
-pub use diff_line::diff_line;
+pub use diff_line::{diff_line, line_background, line_bar, line_foreground};
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized};
 pub use icon_button::icon_button;
 pub use label::{heading, muted_text, section_title};

@@ -9,9 +9,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID,
-    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_PINNED_SELECTOR, diff_line_id,
-    diff_line_selector,
+    DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR,
+    DIFF_LAYOUT_TOGGLE_ID, DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR,
+    DIFF_PINNED_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, ImagePreview,
@@ -119,7 +119,9 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
             let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
-            hunk_header(header.clone(), action).into_any_element()
+            hunk_header(header.clone(), action)
+                .debug_selector(|| DIFF_HUNK_SELECTOR.to_owned())
+                .into_any_element()
         }
         DiffRow::Unified(body) => {
             let chosen = body.anchor.is_some_and(|anchor| model.is_chosen(anchor));

@@ -8,10 +8,11 @@ use gpui::{
 use shared_types::DiffLineOrigin;
 
 use crate::copy;
+use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR};
 use crate::model::{Emphasis, SyntaxKind, text_runs};
 use crate::theme;
 
-fn background(origin: Option<DiffLineOrigin>) -> u32 {
+pub fn line_background(origin: Option<DiffLineOrigin>) -> u32 {
     let palette = theme::palette();
     match origin {
         Some(DiffLineOrigin::Addition) => {
@@ -32,7 +33,7 @@ fn change_color(origin: Option<DiffLineOrigin>) -> Option<u32> {
     }
 }
 
-fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
+pub fn line_foreground(origin: Option<DiffLineOrigin>) -> u32 {
     match origin {
         Some(DiffLineOrigin::Addition) => theme::palette().diff_addition_text,
         Some(DiffLineOrigin::Deletion) => theme::palette().diff_deletion_text,
@@ -40,7 +41,7 @@ fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
     }
 }
 
-fn bar(origin: Option<DiffLineOrigin>, selected: bool) -> Hsla {
+pub fn line_bar(origin: Option<DiffLineOrigin>, selected: bool) -> Hsla {
     match (selected, change_color(origin)) {
         (true, _) => rgb(theme::palette().accent).into(),
         (false, Some(color)) => rgb(color).into(),
@@ -97,6 +98,7 @@ fn highlights(
 
 fn gutter(number: Option<u32>) -> Div {
     div()
+        .debug_selector(|| DIFF_GUTTER_SELECTOR.to_owned())
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
         .flex()
@@ -124,13 +126,14 @@ pub fn diff_line(
         .whitespace_nowrap()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::DIFF_FONT_PX))
-        .bg(rgb(background(origin)))
+        .bg(rgb(line_background(origin)))
         .border_l(px(theme::DIFF_BAR_WIDTH_PX))
-        .border_color(bar(origin, selected))
-        .text_color(rgb(foreground(origin)))
+        .border_color(line_bar(origin, selected))
+        .text_color(rgb(line_foreground(origin)))
         .children(numbers.iter().copied().map(gutter))
         .child(
             div()
+                .debug_selector(|| DIFF_MARKER_SELECTOR.to_owned())
                 .w(px(theme::DIFF_MARKER_WIDTH_PX))
                 .flex_none()
                 .flex()

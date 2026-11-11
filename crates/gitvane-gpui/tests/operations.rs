@@ -2,11 +2,11 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HunkState,
-    IntegrationDialog, ManagementModel, ManagementTab, OperationAction, OperationContext,
+    IntegrationDialog, Listing, ManagementModel, ManagementTab, OperationAction, OperationContext,
     OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft,
-    RepositoryData, StepMove, TagState, classify_results, close_surfaces, finish_plan,
-    integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
+    RepositoryData, StepMove, classify_results, close_surfaces, finish_plan, integration_slug,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -47,12 +47,20 @@ fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
 fn data() -> RepositoryData {
     RepositoryData {
         branches: vec![branch("main", true, HEAD_OID), branch("feature", false, FEATURE_OID)],
-        tags: TagState::Listed(Vec::new()),
+        tags: Listing::Listed(Vec::new()),
         remotes: Vec::new(),
         stashes: Vec::new(),
-        worktrees: Vec::new(),
-        submodules: SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() },
-        subtrees: SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 },
+        worktrees: Listing::Listed(Vec::new()),
+        submodules: Listing::Listed(SubmoduleListing {
+            entries: Vec::new(),
+            truncation: None,
+            issues: Vec::new(),
+        }),
+        subtrees: Listing::Listed(SubtreeListing {
+            entries: Vec::new(),
+            complete: true,
+            malformed_count: 0,
+        }),
         merging: false,
         rebasing: false,
         cherry_picking: false,

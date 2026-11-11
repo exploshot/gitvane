@@ -3,8 +3,8 @@ use std::path::Path;
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CouplingNotice, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
-    RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, coupling_notices,
+    CouplingNotice, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
+    RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide, coupling_notices,
     repository_tab_label, shell_entries, sidebar_sections, unavailable_line, unavailable_reason,
     watch_start_effect,
 };
@@ -88,33 +88,48 @@ fn data() -> RepositoryData {
             branch("origin/main", RefKind::RemoteBranch, Some("origin"), false, 0),
             branch("origin/feature", RefKind::RemoteBranch, Some("origin"), false, 0),
         ],
-        tags: TagState::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
+        tags: Listing::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
         remotes: vec![
             RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
             RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
         ],
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
-        worktrees: vec![worktree("/work/repo", Some("main")), worktree("/work/gone", None)],
-        submodules: SubmoduleListing {
+        worktrees: Listing::Listed(vec![
+            worktree("/work/repo", Some("main")),
+            worktree("/work/gone", None),
+        ]),
+        submodules: Listing::Listed(SubmoduleListing {
             entries: vec![submodule("vendor/lib", Some("lib")), submodule("vendor/raw", None)],
             truncation: None,
             issues: Vec::new(),
-        },
-        subtrees: SubtreeListing {
+        }),
+        subtrees: Listing::Listed(SubtreeListing {
             entries: vec![subtree("crates/shared"), subtree("docs/theme")],
             complete: true,
             malformed_count: 0,
-        },
+        }),
         merging: false,
         rebasing: false,
         cherry_picking: false,
     }
 }
 
+fn listed_worktree_count(data: &RepositoryData) -> usize {
+    data.worktrees.listed().map_or(0, Vec::len)
+}
+
+fn listed_submodule_count(data: &RepositoryData) -> usize {
+    data.submodules.listed().map_or(0, |listing| listing.entries.len())
+}
+
+fn listed_subtree_count(data: &RepositoryData) -> usize {
+    data.subtrees.listed().map_or(0, |listing| listing.entries.len())
+}
+
 fn listed_tag_count(data: &RepositoryData) -> usize {
     match &data.tags {
-        TagState::Listed(tags) => tags.len(),
-        TagState::Unavailable(_) => 0,
+        Listing::Listed(tags) => tags.len(),
+        Listing::Unavailable(_) => 0,
     }
 }
 
@@ -199,13 +214,13 @@ fn filter_hides_sections_and_remote_groups_without_matches() {
 fn worktree_submodule_and_subtree_sections_list_every_entry() {
     let fixture = data();
     let worktrees = labels(&fixture, "", RefSectionKind::Worktrees);
-    assert_eq!(worktrees.len(), fixture.worktrees.len());
+    assert_eq!(worktrees.len(), listed_worktree_count(&fixture));
     assert_eq!(worktrees, vec!["main", "/work/gone (missing)"]);
     let submodules = labels(&fixture, "", RefSectionKind::Submodules);
-    assert_eq!(submodules.len(), fixture.submodules.entries.len());
+    assert_eq!(submodules.len(), listed_submodule_count(&fixture));
     assert_eq!(submodules, vec!["lib", "vendor/raw"]);
     let subtrees = labels(&fixture, "", RefSectionKind::Subtrees);
-    assert_eq!(subtrees.len(), fixture.subtrees.entries.len());
+    assert_eq!(subtrees.len(), listed_subtree_count(&fixture));
     assert_eq!(subtrees, vec!["crates/shared", "docs/theme"]);
 }
 
@@ -234,9 +249,9 @@ fn row_ids_are_unique_across_kinds() {
     let population = fixture.branches.len()
         + listed_tag_count(&fixture)
         + fixture.stashes.len()
-        + fixture.worktrees.len()
-        + fixture.submodules.entries.len()
-        + fixture.subtrees.entries.len();
+        + listed_worktree_count(&fixture)
+        + listed_submodule_count(&fixture)
+        + listed_subtree_count(&fixture);
     assert!(population > 0);
     assert_eq!(ids.len(), population);
     assert_eq!(unique.len(), ids.len());
@@ -405,7 +420,7 @@ fn late_watch_failures_cannot_override_a_newer_load() {
 #[test]
 fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
     let detail = Error::Git { operation: "list_tags", detail: "tag read failed".to_owned() };
-    let tags = TagState::from_read(Err(detail));
+    let tags = Listing::from_read(Err(detail));
     let failure = tags.failure().map(Error::to_string);
     assert!(failure.as_deref().is_some_and(|text| text.contains("tag read failed")));
     let fixture = RepositoryData { tags, ..data() };
@@ -424,6 +439,61 @@ fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
 }
 
 #[test]
+fn a_failed_listing_read_marks_only_its_section_unavailable() {
+    let detail = |operation| Error::Git { operation, detail: "listing read failed".to_owned() };
+    let cases = [
+        (RefSectionKind::Worktrees, copy::WORKTREES_UNAVAILABLE),
+        (RefSectionKind::Submodules, copy::SUBMODULES_UNAVAILABLE),
+        (RefSectionKind::Subtrees, copy::SUBTREES_UNAVAILABLE),
+    ];
+    for (failed, heading) in cases {
+        let fixture = data();
+        let populated = [
+            (RefSectionKind::Worktrees, listed_worktree_count(&fixture)),
+            (RefSectionKind::Submodules, listed_submodule_count(&fixture)),
+            (RefSectionKind::Subtrees, listed_subtree_count(&fixture)),
+        ];
+        assert!(populated.iter().all(|(_, count)| *count > 0));
+        let fixture = match failed {
+            RefSectionKind::Worktrees => RepositoryData {
+                worktrees: Listing::from_read(Err(detail("list_worktrees"))),
+                ..fixture
+            },
+            RefSectionKind::Submodules => RepositoryData {
+                submodules: Listing::from_read(Err(detail("list_submodules"))),
+                ..fixture
+            },
+            _ => RepositoryData {
+                subtrees: Listing::from_read(Err(detail("list_subtrees"))),
+                ..fixture
+            },
+        };
+        let mut gate = LoadGate::default();
+        let generation = gate.begin();
+        let LoadEffect::Ready(loaded) = gate.resolve(generation, Ok(fixture)) else {
+            panic!("a failed listing read must not fail the load");
+        };
+        let sections = sidebar_sections(&loaded, "");
+        for (kind, count) in populated {
+            let section: Vec<_> = sections.iter().filter(|section| section.kind == kind).collect();
+            assert_eq!(section.len(), 1);
+            if kind == failed {
+                assert_eq!(section[0].row_count(), 0);
+                assert_eq!(section[0].groups[0].heading.as_deref(), Some(heading));
+            } else {
+                assert_eq!(section[0].row_count(), count);
+            }
+        }
+        let failures = [
+            loaded.worktrees.failure().is_some(),
+            loaded.submodules.failure().is_some(),
+            loaded.subtrees.failure().is_some(),
+        ];
+        assert_eq!(failures.iter().filter(|failed| **failed).count(), 1);
+    }
+}
+
+#[test]
 fn a_failed_branch_read_still_fails_the_load() {
     let mut gate = LoadGate::default();
     let generation = gate.begin();
@@ -433,7 +503,7 @@ fn a_failed_branch_read_still_fails_the_load() {
 
 #[test]
 fn a_listed_tag_read_reports_no_failure() {
-    let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
+    let tags = Listing::from_read(Ok(vec!["v1".to_owned()]));
     assert!(tags.failure().is_none());
 }
 

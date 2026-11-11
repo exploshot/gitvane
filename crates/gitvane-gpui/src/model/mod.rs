@@ -114,10 +114,9 @@ pub use remote_workers::{
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
 pub use repository::{
-    LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
-    RefSectionKind, RepositoryData, TagState, WatchStartEffect, close_surfaces,
-    mutation_unavailable_reason, sidebar_sections, unavailable_line, unavailable_reason,
-    watch_start_effect,
+    Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, RepositoryData, WatchStartEffect, close_surfaces, mutation_unavailable_reason,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

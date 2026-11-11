@@ -45,6 +45,7 @@ mod rows;
 mod settings;
 mod shell_chrome;
 mod shell_entries;
+mod source_dialog;
 mod source_edit;
 mod stack;
 mod stack_lanes;
@@ -189,6 +190,9 @@ pub use settings::{
 };
 pub use shell_chrome::{ChromeAction, ShellHistory};
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
+pub use source_dialog::{
+    SourceDialogAction, SourceField, SourceForm, SourceKind, clone_directory_name,
+};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCommitLine, StackEntry, StackField, StackModel,

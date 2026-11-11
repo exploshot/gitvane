@@ -37,6 +37,10 @@ name = "footer_parity"
 path = "tests/footer_parity.rs"
 
 [[test]]
+name = "source_open_split"
+path = "tests/source_open_split.rs"
+
+[[test]]
 name = "shortcuts"
 path = "tests/shortcuts.rs"
 

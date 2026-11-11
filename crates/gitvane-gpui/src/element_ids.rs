@@ -65,6 +65,13 @@ pub const TAB_LOCAL_SELECTOR: &str = "tab-local";
 pub const NAV_BACK_ID: &str = "nav-back";
 pub const NAV_FORWARD_ID: &str = "nav-forward";
 pub const SOURCE_OPEN_ID: &str = "source-open";
+pub const SOURCE_MENU_ID: &str = "source-menu";
+pub const SOURCE_REMOTE_ID: &str = "source-remote";
+pub const SOURCE_CLONE_ID: &str = "source-clone";
+pub const SOURCE_DIALOG_SELECTOR: &str = "source-dialog";
+pub const SOURCE_SUBMIT_ID: &str = "source-submit";
+pub const SOURCE_DIALOG_CANCEL_ID: &str = "source-dialog-cancel";
+pub const SOURCE_BROWSE_ID: &str = "source-browse";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const ROW_CELL_PREFIX: &str = "row-cell-";
@@ -773,6 +780,7 @@ pub const ACCOUNT_DEPLOYMENT_ID: &str = "account-deployment";
 pub const ACCOUNT_TOKEN_KIND_ID: &str = "account-token-kind";
 pub const ACCOUNT_SUBMIT_ID: &str = "account-submit";
 const ACCOUNT_FIELD_PREFIX: &str = "account-field-";
+const SOURCE_FIELD_PREFIX: &str = "source-field-";
 const LAYER_FIELD_PREFIX: &str = "layer-field-";
 const MANAGED_PAGE_PREFIX: &str = "managed-page-";
 const MANAGED_ROW_PREFIX: &str = "managed-row-";
@@ -889,6 +897,10 @@ pub fn managed_row_selector(row: &str) -> String {
 
 pub fn account_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{ACCOUNT_FIELD_PREFIX}{label}"))
+}
+
+pub fn source_field_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SOURCE_FIELD_PREFIX}{slug}"))
 }
 
 pub fn layer_field_id(label: &str) -> SharedString {

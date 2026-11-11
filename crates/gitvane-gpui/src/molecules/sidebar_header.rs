@@ -14,9 +14,9 @@ pub fn sidebar_header(
     on_new_branch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let (chevron, label) = if collapsed {
-        (IconName::ChevronUp, copy::SIDEBAR_EXPAND)
+        (IconName::ChevronRight, copy::SIDEBAR_EXPAND)
     } else {
-        (IconName::ChevronDown, copy::SIDEBAR_COLLAPSE)
+        (IconName::ChevronLeft, copy::SIDEBAR_COLLAPSE)
     };
     div()
         .debug_selector(|| SIDEBAR_HEADER_SELECTOR.to_owned())

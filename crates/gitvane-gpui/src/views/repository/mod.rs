@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -157,6 +158,8 @@ pub struct RepositoryView {
     remote_host: Option<String>,
     host: RemoteHostState,
     sidebar: SplitLayout,
+    sidebar_scroll: ScrollHandle,
+    collapsed_sections: HashSet<RefSectionKind>,
     inspector: SplitLayout,
     diff_height: f32,
     diff_focused: bool,
@@ -274,6 +277,8 @@ impl RepositoryView {
             remote_host,
             host: RemoteHostState::NoSession,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
+            sidebar_scroll: ScrollHandle::new(),
+            collapsed_sections: HashSet::new(),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_focused: false,
@@ -553,6 +558,13 @@ impl RepositoryView {
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle();
+        cx.notify();
+    }
+
+    pub(super) fn toggle_section(&mut self, kind: RefSectionKind, cx: &mut Context<Self>) {
+        if !self.collapsed_sections.remove(&kind) {
+            self.collapsed_sections.insert(kind);
+        }
         cx.notify();
     }
 
@@ -2119,6 +2131,7 @@ impl RepositoryView {
         };
         let sections = sidebar_sections(data, &self.filter);
         let new_branch_entity = entity.clone();
+        let section_entity = entity.clone();
         let actions = SidebarActions {
             select: on_select,
             context: on_ref_context,
@@ -2127,6 +2140,9 @@ impl RepositoryView {
                 new_branch_entity.update(cx, |view, cx| {
                     view.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
                 })
+            }),
+            toggle_section: Rc::new(move |kind: RefSectionKind, cx: &mut App| {
+                section_entity.update(cx, |view, cx| view.toggle_section(kind, cx))
             }),
         };
         let chip = HeadChip::of(data, self.working.change_count());
@@ -2139,6 +2155,8 @@ impl RepositoryView {
                 sections: &sections,
                 selected: self.selected.as_deref(),
                 layout: &self.sidebar,
+                scroll: &self.sidebar_scroll,
+                collapsed_sections: &self.collapsed_sections,
             },
             &actions,
         );

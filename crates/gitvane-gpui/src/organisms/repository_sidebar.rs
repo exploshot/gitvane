@@ -1,14 +1,16 @@
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
 use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
+    SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
-use crate::model::{HeadChip, RefGroup, RefSection, SplitLayout};
+use crate::model::{HeadChip, RefGroup, RefSection, RefSectionKind, SplitLayout, sticky_section};
 use crate::molecules::{
     ContextRequest, empty_state, head_chip, ref_row, section_header, sidebar_header,
 };
@@ -16,6 +18,7 @@ use crate::theme;
 
 pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
 pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
+pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
 
 fn group(
     group: &RefGroup,
@@ -49,17 +52,72 @@ fn group(
         }))
 }
 
-fn section(
+fn header(
+    prefix: &'static str,
+    index: usize,
     section: &RefSection,
+    expanded: bool,
+    on_toggle: &ToggleSection,
+) -> Stateful<Div> {
+    let toggle = Rc::clone(on_toggle);
+    let kind = section.kind;
+    section_header(
+        prefix,
+        index,
+        section.kind.title(),
+        section.row_count().to_string(),
+        expanded,
+        move |_, _, cx| toggle(kind, cx),
+    )
+}
+
+fn section(
+    index: usize,
+    section: &RefSection,
+    expanded: bool,
     selected: Option<&str>,
-    on_select: &SelectRef,
-    on_context: &ContextRequest,
+    actions: &SidebarActions,
 ) -> Div {
     div()
         .flex()
         .flex_col()
-        .child(section_header(section.kind.title(), section.row_count().to_string()))
-        .children(section.groups.iter().map(|entry| group(entry, selected, on_select, on_context)))
+        .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, &actions.toggle_section))
+        .when(expanded, |body| {
+            body.children(
+                section
+                    .groups
+                    .iter()
+                    .map(|entry| group(entry, selected, &actions.select, &actions.context)),
+            )
+        })
+}
+
+fn sticky_header(frame: &SidebarFrame, actions: &SidebarActions) -> Option<Div> {
+    let tops = (0..frame.sections.len())
+        .map(|index| frame.scroll.bounds_for_item(index).map(|bounds| f32::from(bounds.origin.y)))
+        .collect::<Option<Vec<f32>>>()?;
+    let viewport_top = f32::from(frame.scroll.bounds().origin.y);
+    let sticky = sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX)?;
+    let entry = frame.sections.get(sticky.index)?;
+    let expanded = !frame.collapsed_sections.contains(&entry.kind);
+    Some(
+        div()
+            .absolute()
+            .top(px(sticky.offset_px))
+            .left_0()
+            .right_0()
+            .h(px(theme::SECTION_HEADER_HEIGHT_PX))
+            .bg(rgb(theme::palette().panel_background))
+            .border_b_1()
+            .border_color(rgb(theme::palette().border))
+            .child(header(
+                SIDEBAR_STICKY_SECTION_PREFIX,
+                sticky.index,
+                entry,
+                expanded,
+                &actions.toggle_section,
+            )),
+    )
 }
 
 pub struct SidebarActions {
@@ -67,6 +125,7 @@ pub struct SidebarActions {
     pub context: ContextRequest,
     pub toggle: ToggleSidebar,
     pub new_branch: ToggleSidebar,
+    pub toggle_section: ToggleSection,
 }
 
 pub struct SidebarFrame<'a> {
@@ -75,6 +134,8 @@ pub struct SidebarFrame<'a> {
     pub sections: &'a [RefSection],
     pub selected: Option<&'a str>,
     pub layout: &'a SplitLayout,
+    pub scroll: &'a ScrollHandle,
+    pub collapsed_sections: &'a HashSet<RefSectionKind>,
 }
 
 pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarActions) -> Div {
@@ -102,14 +163,20 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .px(px(theme::PANEL_PADDING_X_PX))
             .into_any_element()
     } else {
-        scroll_body()
-            .pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX))
-            .children(
-                frame
-                    .sections
-                    .iter()
-                    .map(|entry| section(entry, frame.selected, &actions.select, &actions.context)),
-            )
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
+                frame.sections.iter().enumerate().map(|(index, entry)| {
+                    let expanded = !frame.collapsed_sections.contains(&entry.kind);
+                    section(index, entry, expanded, frame.selected, actions)
+                }),
+            ))
+            .children(sticky_header(frame, actions))
             .into_any_element()
     };
     shell
@@ -132,6 +199,13 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
         .child(body)
 }
 
-fn scroll_body() -> Stateful<Div> {
-    div().id(REPOSITORY_SIDEBAR_SCROLL_ID).flex_1().min_h_0().overflow_y_scroll().flex().flex_col()
+fn scroll_body(handle: &ScrollHandle) -> Stateful<Div> {
+    div()
+        .id(REPOSITORY_SIDEBAR_SCROLL_ID)
+        .track_scroll(handle)
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
 }

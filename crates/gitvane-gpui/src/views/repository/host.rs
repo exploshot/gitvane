@@ -10,7 +10,7 @@ use crate::atoms::{SurfaceVariant, split_gutter, surface};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
-use crate::model::{Listing, RemoteHostState, RemoteHostView, SplitSide};
+use crate::model::{Listing, RefSectionKind, RemoteHostState, RemoteHostView, SplitSide};
 use crate::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
@@ -83,6 +83,12 @@ impl RepositoryView {
                 move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx))
             }),
             new_branch: Rc::new(|_: &mut App| {}),
+            toggle_section: Rc::new({
+                let entity = entity.clone();
+                move |kind: RefSectionKind, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.toggle_section(kind, cx))
+                }
+            }),
         };
         let sections: Vec<_> = self.host.section().into_iter().collect();
         let name = self.path.file_name().map(|name| name.to_string_lossy());
@@ -94,6 +100,8 @@ impl RepositoryView {
                 sections: &sections,
                 selected: self.selected.as_deref(),
                 layout: &self.sidebar,
+                scroll: &self.sidebar_scroll,
+                collapsed_sections: &self.collapsed_sections,
             },
             &actions,
         );

@@ -46,7 +46,7 @@ pub struct RefGroup {
     pub rows: Vec<RefRowView>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RefSectionKind {
     RemoteHost,
     Branches,
@@ -83,6 +83,21 @@ impl RefSection {
     pub fn row_count(&self) -> usize {
         self.groups.iter().map(|group| group.rows.len()).sum()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StickySection {
+    pub index: usize,
+    pub offset_px: f32,
+}
+
+pub fn sticky_section(tops: &[f32], viewport_top: f32, header_px: f32) -> Option<StickySection> {
+    let index = tops.iter().rposition(|top| *top < viewport_top)?;
+    let offset_px = match tops.get(index + 1) {
+        Some(next) => (next - viewport_top - header_px).min(0.0),
+        None => 0.0,
+    };
+    Some(StickySection { index, offset_px })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

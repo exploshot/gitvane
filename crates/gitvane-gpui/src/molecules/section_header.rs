@@ -1,11 +1,20 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, IconSize, count_badge, icon_sized};
+use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable};
+use crate::element_ids::section_selector;
 use crate::theme;
 
-pub fn section_header(title: &str, count: impl Into<SharedString>) -> Div {
-    div()
+pub fn section_header(
+    prefix: &'static str,
+    index: usize,
+    title: &str,
+    count: impl Into<SharedString>,
+    expanded: bool,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let chevron = if expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    let frame = div()
         .flex()
         .flex_none()
         .items_center()
@@ -13,7 +22,7 @@ pub fn section_header(title: &str, count: impl Into<SharedString>) -> Div {
         .h(px(theme::SECTION_HEADER_HEIGHT_PX))
         .pl(px(theme::SECTION_HEADER_PADDING_LEFT_PX))
         .pr(px(theme::SECTION_HEADER_PADDING_RIGHT_PX))
-        .child(icon_sized(IconName::ChevronDown, IconSize::Branch, theme::palette().text_muted))
+        .child(icon_sized(chevron, IconSize::Branch, theme::palette().text_muted))
         .child(
             div()
                 .flex_1()
@@ -24,5 +33,7 @@ pub fn section_header(title: &str, count: impl Into<SharedString>) -> Div {
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(title.to_uppercase())),
         )
-        .child(count_badge(count))
+        .child(count_badge(count));
+    pressable(frame, (prefix, index), true, on_toggle)
+        .debug_selector(move || section_selector(prefix, index))
 }

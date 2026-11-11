@@ -275,6 +275,8 @@ pub const SIDEBAR_TOGGLE_ID: &str = "sidebar-toggle";
 pub const SIDEBAR_NEW_BRANCH_ID: &str = "sidebar-new-branch";
 pub const SIDEBAR_HEAD_CHIP_ID: &str = "sidebar-head-chip";
 pub const SIDEBAR_HEADER_SELECTOR: &str = "sidebar-header";
+pub const SIDEBAR_SECTION_PREFIX: &str = "sidebar-section";
+pub const SIDEBAR_STICKY_SECTION_PREFIX: &str = "sidebar-sticky-section";
 pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
 pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
@@ -298,6 +300,10 @@ const REF_ROW_PREFIX: &str = "ref-row-";
 
 pub fn ref_row_selector(id: &str) -> String {
     format!("{REF_ROW_PREFIX}{id}")
+}
+
+pub fn section_selector(prefix: &str, index: usize) -> String {
+    format!("{prefix}-{index}")
 }
 
 pub fn ref_row_id(id: &str) -> SharedString {

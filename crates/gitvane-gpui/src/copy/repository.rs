@@ -3,7 +3,6 @@ pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
-pub const SIDEBAR_FILTER_LABEL: &str = "Filter every section";
 pub const REF_COMMIT_NOT_LOADED: &str = "The commit of this ref is not in the loaded history";
 pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
@@ -50,9 +49,6 @@ pub const SECTION_SUBMODULES: &str = "Submodules";
 pub const SECTION_SUBTREES: &str = "Subtrees";
 pub const SIDEBAR_WORKTREE_MISSING: &str = "missing";
 pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter…";
-pub fn sidebar_head_chip(branch: &str, status: &str) -> String {
-    format!("Scroll the graph to HEAD, {branch}, {status}")
-}
 pub const SIDEBAR_EMPTY: &str = "No matching entries";
 pub const SIDEBAR_EMPTY_DETAIL: &str =
     "Clear the filter to see every branch, tag, stash, worktree, submodule and subtree.";

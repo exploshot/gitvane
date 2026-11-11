@@ -1,12 +1,28 @@
-use gitvane_gpui::copy;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::path::Path;
+use std::rc::Rc;
+
+use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    SIDEBAR_HEAD_CHIP_ID, SIDEBAR_HEADER_SELECTOR, SIDEBAR_NEW_BRANCH_ID, SIDEBAR_SECTION_PREFIX,
+    SIDEBAR_STICKY_SECTION_PREFIX, ref_row_selector, section_selector,
+};
+use gitvane_gpui::organisms::{SidebarActions, SidebarFrame, repository_sidebar};
+use gitvane_gpui::theme;
+use gpui::prelude::*;
+use gpui::{
+    App, Context, IntoElement, Pixels, Point, Render, ScrollHandle, TestAppContext,
+    VisualTestContext, Window, div,
+};
 
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind,
+    CouplingNotice, HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSection,
     RefSectionKind, RemoteHostView, RepositoryData, ShellEntryKind, ShellHistory, ShellPage,
-    SplitDrag, SplitLayout, SplitSide, coupling_notices, remote_host_section, repository_tab_label,
-    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    SplitDrag, SplitLayout, SplitSide, StickySection, coupling_notices, remote_host_section,
+    repository_tab_label, shell_entries, sidebar_sections, sticky_section, unavailable_line,
+    unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -802,4 +818,189 @@ fn the_local_section_is_titled_local_and_counts_its_rows() {
     assert_eq!(local.kind.title(), "Local");
     assert_eq!(local.row_count(), labels(&data(), "", RefSectionKind::Branches).len());
     assert_eq!(local.row_count(), LOCAL_BRANCH_COUNT);
+}
+
+mod click_support;
+mod support;
+
+const SIDEBAR_SECTION_COUNT: usize = 7;
+
+struct SidebarHost {
+    sections: Vec<RefSection>,
+    chip: Option<HeadChip>,
+    layout: SplitLayout,
+    scroll: ScrollHandle,
+    collapsed: HashSet<RefSectionKind>,
+    toggled: Rc<RefCell<Vec<RefSectionKind>>>,
+    new_branches: Rc<Cell<usize>>,
+}
+
+impl Render for SidebarHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let toggled = Rc::clone(&self.toggled);
+        let new_branches = Rc::clone(&self.new_branches);
+        let actions = SidebarActions {
+            select: Rc::new(|_: &str, _: &mut App| {}),
+            context: Rc::new(|_: &str, _: Point<Pixels>, _: &mut App| {}),
+            toggle: Rc::new(|_: &mut App| {}),
+            new_branch: Rc::new(move |_: &mut App| new_branches.set(new_branches.get() + 1)),
+            toggle_section: Rc::new(move |kind: RefSectionKind, _: &mut App| {
+                toggled.borrow_mut().push(kind)
+            }),
+        };
+        div().size_full().child(repository_sidebar(
+            div(),
+            &SidebarFrame {
+                name: Some("repo"),
+                chip: self.chip.as_ref(),
+                sections: &self.sections,
+                selected: None,
+                layout: &self.layout,
+                scroll: &self.scroll,
+                collapsed_sections: &self.collapsed,
+            },
+            &actions,
+        ))
+    }
+}
+
+fn sidebar_host(collapsed: HashSet<RefSectionKind>, with_chip: bool) -> SidebarHost {
+    SidebarHost {
+        sections: sidebar_sections(&data(), ""),
+        chip: with_chip.then(|| HeadChip::of(&data(), Some(0))).flatten(),
+        layout: SplitLayout::new(SplitSide::Sidebar),
+        scroll: ScrollHandle::new(),
+        collapsed,
+        toggled: Rc::new(RefCell::new(Vec::new())),
+        new_branches: Rc::new(Cell::new(0)),
+    }
+}
+
+fn mount_sidebar(cx: &mut TestAppContext, host: SidebarHost) -> &mut VisualTestContext {
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+
+fn first_row_selector(section: &RefSection) -> String {
+    ref_row_selector(&section.groups[0].rows[0].id)
+}
+
+#[test]
+fn every_section_renders_a_header_and_its_rows_when_expanded() {
+    let host = sidebar_host(HashSet::new(), true);
+    let sections = host.sections.clone();
+    assert_eq!(sections.len(), SIDEBAR_SECTION_COUNT);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    assert!(support::bounds(window, SIDEBAR_HEADER_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, SIDEBAR_HEAD_CHIP_ID.to_owned()).is_some());
+    let headers = (0..sections.len())
+        .filter(|index| {
+            support::bounds(window, section_selector(SIDEBAR_SECTION_PREFIX, *index)).is_some()
+        })
+        .count();
+    assert_eq!(headers, sections.len());
+    assert!(support::bounds(window, first_row_selector(&sections[0])).is_some());
+}
+
+#[test]
+fn a_collapsed_section_hides_its_rows_and_keeps_its_header() {
+    let collapsed = HashSet::from([RefSectionKind::Branches]);
+    let host = sidebar_host(collapsed, true);
+    let sections = host.sections.clone();
+    let hidden = first_row_selector(&sections[0]);
+    let shown = first_row_selector(&sections[1]);
+    assert_eq!(sections[0].kind, RefSectionKind::Branches);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    assert!(support::bounds(window, section_selector(SIDEBAR_SECTION_PREFIX, 0)).is_some());
+    assert!(support::bounds(window, hidden).is_none());
+    assert!(support::bounds(window, shown).is_some());
+}
+
+#[test]
+fn clicking_a_section_header_toggles_that_section() {
+    let host = sidebar_host(HashSet::new(), true);
+    let toggled = Rc::clone(&host.toggled);
+    let kinds: Vec<RefSectionKind> = host.sections.iter().map(|section| section.kind).collect();
+    assert_eq!(kinds.len(), SIDEBAR_SECTION_COUNT);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    click_support::click(window, section_selector(SIDEBAR_SECTION_PREFIX, 1));
+    assert_eq!(*toggled.borrow(), vec![kinds[1]]);
+}
+
+#[test]
+fn clicking_new_branch_requests_the_branch_form() {
+    let host = sidebar_host(HashSet::new(), true);
+    let new_branches = Rc::clone(&host.new_branches);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    click_support::click(window, SIDEBAR_NEW_BRANCH_ID.to_owned());
+    assert_eq!(new_branches.get(), 1);
+}
+
+#[test]
+fn a_detached_head_disables_new_branch_and_hides_the_chip() {
+    let host = sidebar_host(HashSet::new(), false);
+    let new_branches = Rc::clone(&host.new_branches);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    assert!(support::bounds(window, SIDEBAR_HEAD_CHIP_ID.to_owned()).is_none());
+    click_support::click(window, SIDEBAR_NEW_BRANCH_ID.to_owned());
+    assert_eq!(new_branches.get(), 0);
+}
+
+#[test]
+fn a_collapsed_sidebar_renders_only_the_header() {
+    let mut host = sidebar_host(HashSet::new(), true);
+    host.layout.toggle();
+    assert!(host.layout.is_collapsed());
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    assert!(support::bounds(window, SIDEBAR_HEADER_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, SIDEBAR_HEAD_CHIP_ID.to_owned()).is_none());
+    assert!(support::bounds(window, section_selector(SIDEBAR_SECTION_PREFIX, 0)).is_none());
+}
+
+#[test]
+fn no_sticky_header_renders_before_the_list_scrolls() {
+    let host = sidebar_host(HashSet::new(), true);
+    let mut cx = TestAppContext::single();
+    let window = mount_sidebar(&mut cx, host);
+    let sticky = (0..SIDEBAR_SECTION_COUNT)
+        .filter(|index| {
+            support::bounds(window, section_selector(SIDEBAR_STICKY_SECTION_PREFIX, *index))
+                .is_some()
+        })
+        .count();
+    assert_eq!(sticky, 0);
+}
+
+#[test]
+fn the_sticky_section_is_the_last_header_above_the_viewport() {
+    let tops = [0.0, 100.0, 200.0, 300.0];
+    let cases = [
+        (0.0, None),
+        (50.0, Some(StickySection { index: 0, offset_px: 0.0 })),
+        (150.0, Some(StickySection { index: 1, offset_px: 0.0 })),
+        (320.0, Some(StickySection { index: 3, offset_px: 0.0 })),
+    ];
+    let expected = cases.len();
+    let mut checked = 0;
+    for (viewport_top, sticky) in cases {
+        assert_eq!(sticky_section(&tops, viewport_top, theme::SECTION_HEADER_HEIGHT_PX), sticky);
+        checked += 1;
+    }
+    assert_eq!(checked, expected);
+    assert!(sticky_section(&[], 10.0, theme::SECTION_HEADER_HEIGHT_PX).is_none());
+}
+
+#[test]
+fn the_next_section_pushes_the_sticky_header_up() {
+    let pushed = sticky_section(&[0.0, 100.0], 80.0, theme::SECTION_HEADER_HEIGHT_PX);
+    assert_eq!(pushed, Some(StickySection { index: 0, offset_px: -8.0 }));
+    let clear = sticky_section(&[0.0, 100.0], 60.0, theme::SECTION_HEADER_HEIGHT_PX);
+    assert_eq!(clear, Some(StickySection { index: 0, offset_px: 0.0 }));
 }

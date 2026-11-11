@@ -163,8 +163,8 @@ pub use remote_workers::{
 pub use repository::{
     HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView,
     RefSection, RefSectionKind, RepositoryData, RepositorySurface, RepositorySurfaces,
-    WatchStartEffect, mutation_unavailable_reason, sidebar_sections, unavailable_line,
-    unavailable_reason, watch_start_effect,
+    StickySection, WatchStartEffect, mutation_unavailable_reason, sidebar_sections, sticky_section,
+    unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

@@ -45,8 +45,8 @@ use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction,
     LayoutAction, SelectRef, UncommittedSelect, WorkingActions, WorkingGroupAction,
-    WorkingRowAction, WorkingTree, commit_composer, commit_detail, commit_graph, diff_viewer,
-    discard_confirmation, repository_sidebar, working_tree,
+    WorkingRowAction, WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph,
+    diff_viewer, discard_confirmation, repository_sidebar, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,

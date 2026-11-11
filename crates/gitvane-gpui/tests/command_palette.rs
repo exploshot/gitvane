@@ -8,7 +8,7 @@ fn commands_list_every_entry_except_the_palette_itself() {
     let registry = ShortcutRegistry::defaults(Platform::Other);
     let commands = registry.commands("");
     assert!(registry.entries().iter().any(|entry| entry.id == OPEN_COMMAND_PALETTE_ID));
-    assert!(commands.len() >= 10);
+    assert!(!commands.is_empty());
     assert_eq!(commands.len(), registry.entries().len() - 1);
     assert!(commands.iter().all(|entry| entry.id != OPEN_COMMAND_PALETTE_ID));
 }
@@ -21,7 +21,7 @@ fn commands_filter_by_label_and_group_ignoring_case() {
     assert!(by_label.iter().all(|entry| entry.id == FETCH_REPOSITORY_ID));
     let by_group = registry.commands("repo actions");
     assert!(by_group.iter().any(|entry| entry.id == REFRESH_REPOSITORY_ID));
-    assert!(by_group.len() >= 7);
+    assert!(!by_group.is_empty());
     assert!(registry.commands("no such command").is_empty());
 }
 

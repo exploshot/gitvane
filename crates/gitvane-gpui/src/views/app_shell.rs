@@ -24,8 +24,8 @@ use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
     CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform, PullRepository,
-    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected, ZoomIn,
-    ZoomOut, ZoomReset,
+    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, TEXT_FIELD_CONTEXT,
+    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -307,8 +307,12 @@ impl AppShell {
             .find(|entry| entry.id == id)
             .map(|entry| entry.action());
         self.toggle_palette(window, cx);
-        if let Some(action) = action {
-            window.dispatch_action(action, cx);
+        match action {
+            Some(action) => window.dispatch_action(action, cx),
+            None => {
+                let error = Error::Validation { reason: id.to_owned() };
+                self.report(copy::COMMAND_NOT_FOUND, error, cx);
+            }
         }
     }
 
@@ -418,6 +422,7 @@ impl Render for AppShell {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .key_context(TEXT_FIELD_CONTEXT)
                     .track_focus(&self.palette_focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         this.palette_key(event, window, cx)

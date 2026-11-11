@@ -414,7 +414,11 @@ impl ShortcutRegistry {
             Rebinding::Clear => None,
         };
         let taken = chord.as_ref().is_some_and(|chord| {
-            self.entries.iter().any(|entry| entry.id != id && entry.chord.as_ref() == Some(chord))
+            self.entries.iter().any(|entry| {
+                entry.id != id
+                    && (entry.chord.as_ref() == Some(chord)
+                        || (!entry.changed && entry.aliases.contains(chord)))
+            })
         });
         if taken {
             return Err(Error::SettingsEdit {

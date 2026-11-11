@@ -9,6 +9,7 @@ pub const SHORTCUT_GROUP_ORDER: &[&str] =
     &[SHORTCUT_GROUP_NAVIGATION, SHORTCUT_GROUP_WORKSPACE, SHORTCUT_GROUP_REPO_ACTIONS];
 pub const SHORTCUT_PALETTE_LABEL: &str = "Open the command palette";
 pub const PALETTE_PLACEHOLDER: &str = "Search commands";
+pub const COMMAND_NOT_FOUND: &str = "The command is no longer available";
 pub const PALETTE_NO_MATCHES: &str = "No commands match your search.";
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";

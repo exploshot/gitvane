@@ -3,45 +3,52 @@ use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphColumn {
+    Refs,
+    Graph,
+    Message,
     Author,
+    When,
     Sha,
-    Date,
 }
 
+const COLLAPSE_ORDER: [GraphColumn; 3] = [GraphColumn::Sha, GraphColumn::When, GraphColumn::Author];
+const SHRINK_ORDER: [GraphColumn; 6] = [
+    GraphColumn::Sha,
+    GraphColumn::Refs,
+    GraphColumn::When,
+    GraphColumn::Author,
+    GraphColumn::Graph,
+    GraphColumn::Message,
+];
+
+type Widths = [f32; theme::GRAPH_COLUMN_COUNT];
+
 impl GraphColumn {
-    pub const ALL: [Self; 3] = [Self::Author, Self::Sha, Self::Date];
+    pub const ALL: [Self; theme::GRAPH_COLUMN_COUNT] =
+        [Self::Refs, Self::Graph, Self::Message, Self::Author, Self::When, Self::Sha];
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Refs => copy::GRAPH_COLUMN_REFS,
+            Self::Graph => copy::GRAPH_COLUMN_GRAPH,
+            Self::Message => copy::GRAPH_COLUMN_MESSAGE,
             Self::Author => copy::GRAPH_COLUMN_AUTHOR,
+            Self::When => copy::GRAPH_COLUMN_WHEN,
             Self::Sha => copy::GRAPH_COLUMN_SHA,
-            Self::Date => copy::GRAPH_COLUMN_DATE,
         }
     }
 
-    fn index(self) -> usize {
-        match self {
-            Self::Author => 0,
-            Self::Sha => 1,
-            Self::Date => 2,
-        }
+    pub fn minimum(self) -> f32 {
+        theme::GRAPH_COLUMN_MIN_PX[self as usize]
     }
 
-    fn default_width(self) -> f32 {
-        match self {
-            Self::Author => theme::COMMIT_AUTHOR_WIDTH_PX,
-            Self::Sha => theme::COMMIT_SHA_WIDTH_PX,
-            Self::Date => theme::COMMIT_DATE_WIDTH_PX,
-        }
+    pub fn maximum(self) -> f32 {
+        theme::GRAPH_COLUMN_MAX_PX[self as usize]
     }
+}
 
-    fn bounds(self) -> (f32, f32) {
-        match self {
-            Self::Author => (theme::GRAPH_AUTHOR_MIN_PX, theme::GRAPH_AUTHOR_MAX_PX),
-            Self::Sha => (theme::GRAPH_SHA_MIN_PX, theme::GRAPH_SHA_MAX_PX),
-            Self::Date => (theme::GRAPH_DATE_MIN_PX, theme::GRAPH_DATE_MAX_PX),
-        }
-    }
+fn total(widths: &Widths) -> f32 {
+    widths.iter().sum()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -53,19 +60,70 @@ struct ColumnDrag {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GraphColumns {
-    widths: [f32; 3],
+    requested: Widths,
+    available: f32,
+    message_resized: bool,
     drag: Option<ColumnDrag>,
 }
 
 impl Default for GraphColumns {
     fn default() -> Self {
-        Self { widths: GraphColumn::ALL.map(GraphColumn::default_width), drag: None }
+        Self {
+            requested: theme::GRAPH_COLUMN_DEFAULT_PX,
+            available: 0.0,
+            message_resized: false,
+            drag: None,
+        }
     }
 }
 
 impl GraphColumns {
+    pub fn set_available(&mut self, width: f32) {
+        self.available = width.max(0.0);
+    }
+
+    fn effective(&self) -> Widths {
+        let mut columns = self.requested;
+        if self.available <= 0.0 {
+            return columns;
+        }
+        let mut minima = theme::GRAPH_COLUMN_MIN_PX;
+        let mut presentation = minima;
+        presentation[GraphColumn::Message as usize] =
+            self.requested[GraphColumn::Message as usize].min(theme::GRAPH_MESSAGE_DEFAULT_PX);
+        for column in COLLAPSE_ORDER {
+            if total(&presentation) <= self.available {
+                break;
+            }
+            let index = column as usize;
+            columns[index] = 0.0;
+            minima[index] = 0.0;
+            presentation[index] = 0.0;
+        }
+        let mut excess = total(&columns) - self.available.max(total(&minima));
+        for column in SHRINK_ORDER {
+            if excess <= 0.0 {
+                break;
+            }
+            let index = column as usize;
+            let reduction = excess.min(columns[index] - minima[index]);
+            columns[index] -= reduction;
+            excess -= reduction;
+        }
+        if !self.message_resized {
+            let message = GraphColumn::Message as usize;
+            let others = total(&columns) - columns[message];
+            columns[message] = columns[message].max(self.available - others);
+        }
+        columns
+    }
+
     pub fn width(&self, column: GraphColumn) -> f32 {
-        self.widths[column.index()]
+        self.effective()[column as usize]
+    }
+
+    pub fn fills(&self, column: GraphColumn) -> bool {
+        column == GraphColumn::Message && !self.message_resized
     }
 
     pub fn dragging(&self) -> Option<GraphColumn> {
@@ -81,9 +139,10 @@ impl GraphColumns {
         let Some(drag) = self.drag else {
             return;
         };
-        let (minimum, maximum) = drag.column.bounds();
-        self.widths[drag.column.index()] =
-            (drag.origin_width + drag.origin_x - pointer_x).clamp(minimum, maximum);
+        let column = drag.column;
+        self.requested[column as usize] = (drag.origin_width + pointer_x - drag.origin_x)
+            .clamp(column.minimum(), column.maximum());
+        self.message_resized |= column == GraphColumn::Message;
     }
 
     pub fn end(&mut self) {

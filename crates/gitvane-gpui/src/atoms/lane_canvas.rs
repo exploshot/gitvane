@@ -51,7 +51,7 @@ fn paint_node(lane: usize, area: Bounds<Pixels>, window: &mut Window) {
     window.paint_quad(fill(bounds, rgb(lane_color(lane))).corner_radii(px(radius)));
 }
 
-pub fn lane_canvas(rail: RowRail) -> Canvas<()> {
+pub fn lane_canvas(rail: RowRail, width: f32) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
@@ -62,6 +62,6 @@ pub fn lane_canvas(rail: RowRail) -> Canvas<()> {
         },
     )
     .flex_none()
-    .w(px(theme::GRAPH_RAIL_WIDTH_PX))
+    .w(px(width))
     .h(px(theme::COMMIT_ROW_HEIGHT_PX))
 }

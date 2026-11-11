@@ -91,10 +91,17 @@ pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result 
 pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
 pub const JOB_CODE_SEARCH: &str = "Searching code history";
 pub const CODE_SEARCH_NOT_LOADED: &str = "The commit is not in the loaded history yet";
-pub const GRAPH_COLUMN_MESSAGE: &str = "Message";
+pub const GRAPH_COLUMN_REFS: &str = "Branch / tag";
+pub const GRAPH_COLUMN_GRAPH: &str = "Graph";
+pub const GRAPH_COLUMN_MESSAGE: &str = "Commit message";
 pub const GRAPH_COLUMN_AUTHOR: &str = "Author";
+pub const GRAPH_COLUMN_WHEN: &str = "When";
 pub const GRAPH_COLUMN_SHA: &str = "SHA";
-pub const GRAPH_COLUMN_DATE: &str = "Date";
+pub const RELATIVE_NOW: &str = "now";
+
+pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
+    format!("{amount}{suffix} ago")
+}
 pub const UNCOMMITTED_CHANGES: &str = "Uncommitted changes";
 pub fn uncommitted_count(count: usize) -> String {
     format!("{count}")

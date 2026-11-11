@@ -3,6 +3,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::copy;
 use crate::element_ids::{RECENTS_HEADER_SELECTOR, column_label_selector, row_cell_selector};
+use crate::model::{GraphColumn, GraphColumns};
 use crate::theme;
 
 const DATA_COLUMNS: [(&str, f32); 3] = [
@@ -13,6 +14,17 @@ const DATA_COLUMNS: [(&str, f32); 3] = [
 
 pub fn fixed_column(width: f32) -> Div {
     div().w(px(width)).max_w_full().flex_none()
+}
+
+pub fn graph_cell(columns: &GraphColumns, column: GraphColumn, padded: bool) -> Div {
+    let width = columns.width(column);
+    let cell = if columns.fills(column) {
+        div().flex_1().min_w(px(column.minimum()))
+    } else {
+        div().w(px(width)).flex_none()
+    };
+    cell.when(padded && width > 0.0, |cell| cell.px(px(theme::GRAPH_CELL_PADDING_X_PX)))
+        .when(width <= 0.0, |cell| cell.overflow_hidden())
 }
 
 pub fn name_column() -> Div {

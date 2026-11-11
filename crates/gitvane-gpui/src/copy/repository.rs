@@ -109,9 +109,14 @@ pub const RELATIVE_NOW: &str = "now";
 pub fn relative_elapsed(amount: i64, suffix: &str) -> String {
     format!("{amount}{suffix} ago")
 }
-pub const UNCOMMITTED_CHANGES: &str = "Uncommitted changes";
-pub fn uncommitted_count(count: usize) -> String {
-    format!("{count}")
+pub const GRAPH_WIP_LABEL: &str = "WIP";
+pub const GRAPH_WIP_CURRENT: &str = "Current workspace";
+pub const GRAPH_WIP_CONFLICTED: &str = "!";
+pub const GRAPH_WIP_MODIFIED: &str = "M";
+pub const GRAPH_WIP_ADDED: &str = "+";
+pub const GRAPH_WIP_DELETED: &str = "\u{2212}";
+pub fn graph_wip_count(symbol: &str, count: usize) -> String {
+    format!("{symbol} {count}")
 }
 
 pub const REF_LABEL_ELLIPSIS: &str = "\u{2026}";

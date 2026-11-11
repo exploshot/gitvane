@@ -89,7 +89,7 @@ pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_menu_row::ref_menu_row;
 pub use ref_row::ref_row;
 pub use row_columns::{
-    column_labels, fixed_column, graph_cell, main_columns, name_column, row_cells,
+    column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
 };
 pub use section_header::section_header;
 pub use settings_row_frame::{

@@ -11,7 +11,8 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    CommitRowView, CommitSelection, GraphColumns, GraphModel, GraphRefView, SelectionGesture,
+    ChangeCounts, CommitRowView, CommitSelection, GraphColumns, GraphModel, GraphRefView,
+    SelectionGesture,
 };
 use crate::molecules::{
     ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, commit_row, empty_state,
@@ -34,7 +35,8 @@ pub struct CommitGraph<'a> {
     pub columns: &'a GraphColumns,
     pub now: i64,
     pub menu: Option<&'a str>,
-    pub uncommitted: Option<usize>,
+    pub uncommitted: Option<ChangeCounts>,
+    pub worktree_name: Option<&'a str>,
     pub uncommitted_selected: bool,
 }
 
@@ -120,8 +122,14 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {
     let open = Rc::clone(handlers.on_uncommitted);
-    let working = props.uncommitted.filter(|count| *count > 0).map(|count| {
-        uncommitted_row(count, props.uncommitted_selected, Box::new(move |_, _, cx| open(cx)))
+    let working = props.uncommitted.map(|counts| {
+        uncommitted_row(
+            counts,
+            props.worktree_name,
+            props.columns,
+            props.uncommitted_selected,
+            Box::new(move |_, _, cx| open(cx)),
+        )
     });
     let body = if props.model.is_filtered_out(props.query) {
         searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()

@@ -197,8 +197,8 @@ pub use stack::{
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;
 pub use working_tree::{
-    HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,
-    WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
+    WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

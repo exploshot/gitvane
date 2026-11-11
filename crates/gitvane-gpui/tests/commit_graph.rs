@@ -9,14 +9,15 @@ use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
-    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector,
-    graph_ref_action_selector, graph_ref_row_selector,
+    GRAPH_STATUS_SELECTOR, UNCOMMITTED_COUNTS_SELECTOR, UNCOMMITTED_CURRENT_SELECTOR,
+    UNCOMMITTED_NAME_SELECTOR, UNCOMMITTED_ROW_SELECTOR, commit_overflow_selector,
+    commit_ref_chip_selector, graph_ref_action_selector, graph_ref_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
-    CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
-    GraphColumns, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
-    RefTone, SelectionGesture, row_scroll_offset_px, short_ref_label,
+    CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection,
+    GraphColumn, GraphColumns, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect,
+    PageRequest, RefTone, SelectionGesture, row_scroll_offset_px, short_ref_label,
 };
 use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
@@ -981,6 +982,8 @@ struct GraphHost {
     members: CommitSelection,
     columns: GraphColumns,
     acts: Rc<RefCell<Vec<String>>>,
+    wip: Option<ChangeCounts>,
+    worktree: Option<&'static str>,
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -1001,7 +1004,8 @@ impl Render for GraphHost {
             columns: &self.columns,
             now: 0,
             menu: self.menu.as_deref(),
-            uncommitted: None,
+            uncommitted: self.wip,
+            worktree_name: self.worktree,
             uncommitted_selected: false,
         };
         div().size_full().child(commit_graph(
@@ -1048,6 +1052,28 @@ fn mount_recording<'a>(
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
         columns: GraphColumns::default(),
+        wip: None,
+        worktree: None,
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+fn mount_wip<'a>(
+    cx: &'a mut TestAppContext,
+    wip: Option<ChangeCounts>,
+    worktree: Option<&'static str>,
+) -> &'a mut VisualTestContext {
+    let host = GraphHost {
+        acts: Rc::default(),
+        model: loaded(PAGE_ROWS),
+        menu: None,
+        query: "",
+        scroll: ScrollHandle::new(),
+        members: CommitSelection::default(),
+        columns: GraphColumns::default(),
+        wip,
+        worktree,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
@@ -1246,4 +1272,31 @@ fn clicking_a_ref_menu_button_reports_that_ref() {
         click_support::click(window, graph_ref_action_selector(name));
     }
     assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned(), "refs/heads/wt".to_owned()]);
+}
+
+#[test]
+fn the_wip_row_shows_counts_the_current_marker_and_the_worktree_name() {
+    let counts = ChangeCounts { conflicted: 1, modified: 2, added: 3, deleted: 4 };
+    let mut cx = TestAppContext::single();
+    let window = mount_wip(&mut cx, Some(counts), Some("checkout"));
+    let selectors = [
+        UNCOMMITTED_ROW_SELECTOR,
+        UNCOMMITTED_COUNTS_SELECTOR,
+        UNCOMMITTED_CURRENT_SELECTOR,
+        UNCOMMITTED_NAME_SELECTOR,
+    ];
+    let mounted = selectors.iter().filter(|selector| present(window, selector)).count();
+    assert_eq!(mounted, selectors.len());
+    assert_eq!(counts.total(), 10);
+}
+#[test]
+fn a_clean_worktree_still_shows_the_wip_row_and_a_loading_one_hides_it() {
+    let mut cx = TestAppContext::single();
+    let clean = mount_wip(&mut cx, Some(ChangeCounts::default()), None);
+    assert!(present(clean, UNCOMMITTED_ROW_SELECTOR));
+    assert!(present(clean, UNCOMMITTED_COUNTS_SELECTOR));
+    let mut other = TestAppContext::single();
+    let unknown = mount_wip(&mut other, None, None);
+    assert!(!present(unknown, UNCOMMITTED_ROW_SELECTOR));
+    assert!(present(unknown, GRAPH_LIST_SELECTOR));
 }

@@ -17,7 +17,7 @@ use crate::element_ids::{
 };
 use crate::model::times::relative_short;
 use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphRefView};
-use crate::molecules::{graph_cell, popover_host};
+use crate::molecules::{graph_cell, graph_row_states, popover_host};
 use crate::theme;
 
 pub struct CommitRowHandlers {
@@ -103,8 +103,6 @@ pub fn commit_row(
         .items_center()
         .size_full()
         .on_mouse_down(MouseButton::Right, handlers.context)
-        .when(selected || member, |element| element.bg(rgb(palette.surface_raised)))
-        .when(member && !selected, |element| element.border_l_2().border_color(rgb(palette.accent)))
         .child(
             graph_cell(columns, GraphColumn::Refs, true)
                 .flex()
@@ -152,7 +150,11 @@ pub fn commit_row(
             .font_family(theme::MONO_FONT_FAMILY),
         );
     let select = handlers.select;
-    pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
-        select(event, window, cx)
-    })
+    graph_row_states(
+        pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
+            select(event, window, cx)
+        }),
+        selected,
+        member,
+    )
 }

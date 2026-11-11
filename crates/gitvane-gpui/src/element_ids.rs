@@ -376,6 +376,9 @@ pub fn code_search_hit_id(sha: &str) -> SharedString {
 
 pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
 pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
+pub const UNCOMMITTED_COUNTS_SELECTOR: &str = "graph-uncommitted-counts";
+pub const UNCOMMITTED_NAME_SELECTOR: &str = "graph-uncommitted-name";
+pub const UNCOMMITTED_CURRENT_SELECTOR: &str = "graph-uncommitted-current";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";

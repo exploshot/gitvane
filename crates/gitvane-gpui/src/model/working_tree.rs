@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use gpui::SharedString;
@@ -68,6 +68,29 @@ impl WorkingGroup {
             Self::Conflicted => None,
             Self::Staged => Some(copy::ACTION_UNSTAGE),
             Self::Unstaged => Some(copy::ACTION_STAGE),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ChangeCounts {
+    pub conflicted: usize,
+    pub modified: usize,
+    pub added: usize,
+    pub deleted: usize,
+}
+
+impl ChangeCounts {
+    pub fn total(self) -> usize {
+        self.conflicted + self.modified + self.added + self.deleted
+    }
+
+    fn record(&mut self, status: StatusCode) {
+        match status {
+            StatusCode::Conflicted => self.conflicted += 1,
+            StatusCode::Added | StatusCode::Untracked | StatusCode::Copied => self.added += 1,
+            StatusCode::Deleted => self.deleted += 1,
+            StatusCode::Modified | StatusCode::Renamed => self.modified += 1,
         }
     }
 }
@@ -254,6 +277,21 @@ impl WorkingTreeModel {
     pub fn change_count(&self) -> Option<usize> {
         matches!(self.status, WorkingStatus::Ready)
             .then(|| self.source.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len())
+    }
+
+    pub fn change_counts(&self) -> Option<ChangeCounts> {
+        matches!(self.status, WorkingStatus::Ready).then(|| {
+            let mut statuses = BTreeMap::new();
+            for row in self.source.iter() {
+                let status = statuses.entry(row.path.as_str()).or_insert(row.entry.status);
+                if row.entry.status == StatusCode::Conflicted {
+                    *status = StatusCode::Conflicted;
+                }
+            }
+            let mut counts = ChangeCounts::default();
+            statuses.into_values().for_each(|status| counts.record(status));
+            counts
+        })
     }
 
     pub fn apply(

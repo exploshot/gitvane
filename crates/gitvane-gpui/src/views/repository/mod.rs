@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -2114,7 +2115,8 @@ impl RepositoryView {
                 columns: &self.graph_columns,
                 now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
-                uncommitted: self.working.change_count(),
+                uncommitted: self.working.change_counts(),
+                worktree_name: self.path.file_name().and_then(OsStr::to_str),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
             &CommitGraphHandlers {

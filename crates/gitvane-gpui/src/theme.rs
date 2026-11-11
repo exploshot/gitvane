@@ -80,6 +80,7 @@ pub struct Palette {
     pub branch_current: u32,
     pub accent: u32,
     pub accent_bg: u32,
+    pub row_divider: u32,
     pub row_padding_y_px: f32,
     pub font_size_px: f32,
     pub rem_size_px: f32,
@@ -94,6 +95,7 @@ struct AccentTone {
 const ISLAND_BACKGROUND_PERCENT: u32 = 94;
 const REF_ACCENT_PERCENT: u32 = 16;
 const REF_ACCENT_EDGE_PERCENT: u32 = 35;
+const ROW_DIVIDER_PERCENT: u32 = 45;
 const DARK_ACCENT_BG_PERCENT: u32 = 8;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
 
@@ -141,6 +143,7 @@ const DARK: Palette = Palette {
     branch_current: tint(0x2dd4bf, 6),
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
+    row_divider: tint(0x1a1e27, ROW_DIVIDER_PERCENT),
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
     rem_size_px: BASE_REM_PX,
@@ -187,6 +190,7 @@ const LIGHT: Palette = Palette {
     branch_current: tint(0x087f73, 6),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
+    row_divider: tint(0xe3e5ea, ROW_DIVIDER_PERCENT),
     ..DARK
 };
 
@@ -523,6 +527,10 @@ pub const GRAPH_HEADER_TEXT_PX: f32 = 11.0;
 pub const GRAPH_AUTHOR_TEXT_PX: f32 = 11.0;
 pub const GRAPH_WHEN_TEXT_PX: f32 = 11.0;
 pub const GRAPH_SHA_TEXT_PX: f32 = 10.5;
+pub const GRAPH_ROW_ACCENT_BAR_PX: f32 = 2.0;
+pub const GRAPH_WIP_TEXT_PX: f32 = 10.0;
+pub const GRAPH_WIP_GAP_PX: f32 = 8.0;
+pub const GRAPH_WIP_NAME_TEXT_PX: f32 = 10.5;
 pub const GRAPH_MESSAGE_TEXT_PX: f32 = 13.0;
 pub const CODE_SEARCH_MAX_PATTERN_BYTES: usize = 4096;
 pub const CODE_SEARCH_PANEL_MAX_HEIGHT_PX: f32 = 220.0;

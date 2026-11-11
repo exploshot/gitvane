@@ -6,7 +6,7 @@ use gpui::{
     Transformation, Window, div, percentage, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, icon_sized, pressable, text_tooltip};
+use crate::atoms::{IconName, IconSize, control_chrome, icon_sized, pressable, text_tooltip};
 use crate::theme;
 
 const SPINNER_ANIMATION: &str = "spinner";
@@ -83,29 +83,26 @@ pub fn control_button(
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let palette = theme::palette();
     let id: ElementId = id.into();
-    pressable(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::CONTROL_BUTTON_GAP_PX))
-            .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
-            .py(px(theme::CONTROL_BUTTON_PADDING_Y_PX))
-            .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
-            .text_sm()
-            .child(control_glyph(&id, glyph))
-            .children(label),
-        id,
+    control_chrome(
+        pressable(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::CONTROL_BUTTON_GAP_PX))
+                .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
+                .py(px(theme::CONTROL_BUTTON_PADDING_Y_PX))
+                .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
+                .text_sm()
+                .child(control_glyph(&id, glyph))
+                .children(label),
+            id,
+            enabled,
+            on_click,
+        ),
         enabled,
-        on_click,
     )
     .tooltip(text_tooltip(tooltip))
-    .when(enabled, |button| {
-        button
-            .hover(|hover| hover.bg(rgb(palette.surface_raised)))
-            .active(|pressed| pressed.bg(rgb(palette.accent_bg)))
-    })
 }
 
 fn control_glyph(id: &ElementId, glyph: IconName) -> AnyElement {

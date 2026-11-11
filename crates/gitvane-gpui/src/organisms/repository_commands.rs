@@ -5,13 +5,13 @@ use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, IconName, IconSize, action_button, action_click, badge,
-    control_button, icon_sized, muted_text, text_action, text_tooltip, toolbar_divider,
+    ActionHandler, BadgeTone, FocusRing, IconName, action_button, action_click, badge,
+    control_button, muted_text, text_action, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, REMOTES_LABEL_ID,
+    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
     command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
@@ -35,14 +35,19 @@ pub struct ToolbarState<'a> {
     pub compact: bool,
     pub running: Option<CommandKind>,
     pub remote_host: Option<String>,
-    pub remotes: String,
     pub open_menu: Option<ToolbarMenu>,
     pub shortcuts: Option<&'a ShortcutRegistry>,
+    pub focus: &'a FocusRing,
+    pub cx: &'a App,
 }
 
 impl ToolbarState<'_> {
-    fn idle(&self) -> bool {
+    pub fn idle(&self) -> bool {
         self.ready && self.running.is_none()
+    }
+
+    fn focusable(&self, button: Stateful<Div>, id: &SharedString) -> Stateful<Div> {
+        self.focus.wrap(button, id, self.cx)
     }
 }
 
@@ -86,15 +91,19 @@ fn toolbar_button(
 ) -> Stateful<Div> {
     let id = toolbar_action_id(action.slug());
     let label = action.label();
-    control_button(
+    let button = control_button(
         id.clone(),
         toolbar_glyph(action),
         action.labelled(state.compact).then(|| SharedString::from(label)),
         tooltip(label, action.shortcut_id(), state),
-        state.ready || !action.requires_ready(),
+        state.idle() || !action.requires_ready(),
         action_click(on_action, action),
     )
-    .debug_selector(move || id.to_string())
+    .debug_selector({
+        let id = id.clone();
+        move || id.to_string()
+    });
+    state.focusable(button, &id)
 }
 
 fn command_run_button(
@@ -106,7 +115,7 @@ fn command_run_button(
     let label = kind.label();
     let glyph =
         if state.running == Some(kind) { IconName::LoaderCircle } else { command_glyph(kind) };
-    control_button(
+    let button = control_button(
         run_id.clone(),
         glyph,
         Some(SharedString::from(label)),
@@ -114,23 +123,28 @@ fn command_run_button(
         state.idle(),
         action_click(on_action, CommandAction::Run(kind)),
     )
-    .debug_selector(move || run_id.to_string())
+    .debug_selector({
+        let id = run_id.clone();
+        move || id.to_string()
+    });
+    state.focusable(button, &run_id)
 }
 
 fn command_button(kind: CommandKind, state: &ToolbarState, on_action: &CommandHandler) -> Div {
     let options_id = command_options_id(kind.slug());
-    split_button(
-        command_run_button(kind, state, on_action),
-        control_button(
-            options_id.clone(),
-            IconName::ChevronDown,
-            None,
-            SharedString::from(copy::command_options_of(kind.label())),
-            state.idle(),
-            action_click(on_action, CommandAction::Options(kind)),
-        )
-        .debug_selector(move || options_id.to_string()),
+    let options = control_button(
+        options_id.clone(),
+        IconName::ChevronDown,
+        None,
+        SharedString::from(copy::command_options_of(kind.label())),
+        state.idle(),
+        action_click(on_action, CommandAction::Options(kind)),
     )
+    .debug_selector({
+        let id = options_id.clone();
+        move || id.to_string()
+    });
+    split_button(command_run_button(kind, state, on_action), state.focusable(options, &options_id))
 }
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
@@ -168,10 +182,14 @@ fn menu_split(
         IconName::ChevronDown,
         None,
         SharedString::from(menu.label()),
-        state.ready,
+        state.idle(),
         action_click(on_menu, MenuAction::Toggle(menu)),
     )
-    .debug_selector(move || id.to_string());
+    .debug_selector({
+        let id = id.clone();
+        move || id.to_string()
+    });
+    let chevron = state.focusable(chevron, &id);
     let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
@@ -183,26 +201,11 @@ fn menu_split(
     )
 }
 
-fn remotes_label(names: String, compact: bool) -> Stateful<Div> {
-    let palette = theme::palette();
-    let tip = SharedString::from(names.clone());
-    div()
-        .id(REMOTES_LABEL_ID)
-        .debug_selector(|| REMOTES_LABEL_ID.to_owned())
-        .flex()
-        .flex_shrink_1()
-        .min_w_0()
-        .items_center()
-        .gap(px(theme::CONTROL_BUTTON_GAP_PX))
-        .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
-        .text_sm()
-        .text_color(rgb(palette.text_secondary))
-        .tooltip(text_tooltip(tip))
-        .child(icon_sized(IconName::Server, IconSize::Tiny, palette.text_secondary))
-        .when(!compact, |label| label.child(div().truncate().child(names)))
-}
-
-pub fn repository_toolbar_actions(state: &ToolbarState, handlers: &ToolbarHandlers) -> Div {
+pub fn repository_toolbar_actions(
+    state: &ToolbarState,
+    handlers: &ToolbarHandlers,
+    remotes: AnyElement,
+) -> Div {
     let network = if state.compact {
         vec![
             menu_split(
@@ -239,17 +242,7 @@ pub fn repository_toolbar_actions(state: &ToolbarState, handlers: &ToolbarHandle
         ))
         .child(toolbar_divider())
         .children(network)
-        .children(
-            (!state.remotes.is_empty())
-                .then(|| {
-                    [
-                        toolbar_divider().into_any_element(),
-                        remotes_label(state.remotes.clone(), state.compact).into_any_element(),
-                    ]
-                })
-                .into_iter()
-                .flatten(),
-        )
+        .child(remotes)
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 

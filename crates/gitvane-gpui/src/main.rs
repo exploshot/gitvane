@@ -149,7 +149,6 @@ fn main() {
         })
         .detach();
         theme::apply(&settings.appearance, cx);
-        cx.set_global(registry.clone());
         if let Err(error) = registry.bind(cx) {
             binding_failures.push(error);
         }

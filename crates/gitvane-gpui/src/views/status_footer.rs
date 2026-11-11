@@ -22,7 +22,7 @@ use crate::organisms::{
     repository_label, status_bar,
 };
 use crate::runtime::run_on;
-use crate::shortcuts::ShortcutRegistry;
+use crate::shortcuts::{OPEN_SHORTCUTS_ID, ShortcutRegistry};
 use crate::theme;
 use crate::views::DashboardView;
 
@@ -81,7 +81,6 @@ pub struct StatusFooter {
     messages: Entity<MessageCentre>,
     dashboard: Entity<DashboardView>,
     jobs: Entity<BackgroundJobs>,
-    registry: ShortcutRegistry,
     profile_writer: Option<ProfileWriterState>,
     messages_popover: Popover,
     jobs_popover: Popover,
@@ -96,7 +95,6 @@ impl StatusFooter {
     pub fn new(
         messages: Entity<MessageCentre>,
         dashboard: Entity<DashboardView>,
-        registry: ShortcutRegistry,
         cx: &mut Context<Self>,
     ) -> Self {
         let jobs = dashboard.read(cx).jobs().clone();
@@ -107,7 +105,6 @@ impl StatusFooter {
             messages,
             dashboard,
             jobs,
-            registry,
             profile_writer: None,
             messages_popover: Popover::new(cx),
             jobs_popover: Popover::new(cx),
@@ -145,15 +142,6 @@ impl StatusFooter {
 
     pub fn shortcuts_query(&self) -> &str {
         &self.shortcuts_query
-    }
-
-    pub fn set_registry(&mut self, registry: ShortcutRegistry, cx: &mut Context<Self>) {
-        self.registry = registry;
-        cx.notify();
-    }
-
-    pub fn registry(&self) -> &ShortcutRegistry {
-        &self.registry
     }
 
     pub fn profile_writer(&self) -> Option<ProfileWriterState> {
@@ -356,7 +344,7 @@ impl Render for StatusFooter {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_jobs(window, cx)),
             ),
             profile_writer: self.profile_writer.map(profile_writer_badge),
-            shortcuts_label: self.registry.open_shortcuts_label(),
+            shortcuts_label: cx.global::<ShortcutRegistry>().chord_label(OPEN_SHORTCUTS_ID),
             open_shortcuts: Box::new(
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_shortcuts(window, cx)),
             ),

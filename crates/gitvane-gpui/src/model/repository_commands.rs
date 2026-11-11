@@ -143,6 +143,13 @@ pub enum ToolbarMenu {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwitcherMenu {
+    Repository,
+    Branch,
+    Remotes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuChoice {
     Operation(OperationAction),
     Management(ManagementAction),
@@ -520,10 +527,6 @@ impl CommandsModel {
 
     pub fn open(&self) -> Option<CommandKind> {
         self.open
-    }
-
-    pub fn is_busy(&self) -> bool {
-        self.running.is_some()
     }
 
     pub fn running(&self) -> Option<CommandKind> {

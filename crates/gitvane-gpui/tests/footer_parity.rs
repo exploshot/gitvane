@@ -15,7 +15,9 @@ use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeve
 use gitvane_gpui::model::{ManagedPage, SettingsDestination, ShellPage, shell_entries};
 use gitvane_gpui::molecules::ToastKind;
 use gitvane_gpui::runtime::DashboardRuntime;
-use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
+use gitvane_gpui::shortcuts::{
+    OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID, ShortcutRegistry,
+};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
@@ -263,8 +265,8 @@ fn shortcuts_button_opens_and_closes_the_modal_listing_every_binding() {
     mounted.redraw();
     assert!(mounted.footer_update(|footer, _| footer.shortcuts_open()));
     assert!(mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
-    let ids = mounted.footer_update(|footer, _| {
-        footer.registry().entries().iter().map(|entry| entry.id).collect::<Vec<_>>()
+    let ids = mounted.footer_update(|_, cx| {
+        cx.global::<ShortcutRegistry>().entries().iter().map(|entry| entry.id).collect::<Vec<_>>()
     });
     assert!(!ids.is_empty());
     for id in ids {

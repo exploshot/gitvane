@@ -437,3 +437,30 @@ fn remote_host_label_refuses_an_unsupported_endpoint_scheme() {
     let malformed = std::path::Path::new("ftp://build/srv/repo");
     assert!(remote_host_label(malformed).is_err());
 }
+
+#[test]
+fn a_running_command_makes_the_toolbar_not_idle_for_every_kind() {
+    use gitvane_gpui::atoms::FocusRing;
+    use gitvane_gpui::organisms::ToolbarState;
+    let mut cx = gpui::TestAppContext::single();
+    let focus = FocusRing::default();
+    let idle_states = cx.update(|cx| {
+        let state = |ready: bool, running: Option<CommandKind>| ToolbarState {
+            ready,
+            compact: false,
+            running,
+            remote_host: None,
+            open_menu: None,
+            shortcuts: None,
+            focus: &focus,
+            cx,
+        };
+        let mut states = vec![(state(true, None).idle(), true), (state(false, None).idle(), false)];
+        states.extend(CommandKind::ALL.map(|kind| (state(true, Some(kind)).idle(), false)));
+        states
+    });
+    assert_eq!(idle_states.len(), 2 + CommandKind::ALL.len());
+    for (observed, expected) in idle_states {
+        assert_eq!(observed, expected);
+    }
+}

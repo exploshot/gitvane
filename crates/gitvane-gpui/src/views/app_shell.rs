@@ -93,8 +93,8 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> Self {
         let footer_dashboard = dashboard.clone();
-        let footer =
-            cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, registry, cx));
+        cx.set_global(registry);
+        let footer = cx.new(|cx| StatusFooter::new(messages.clone(), footer_dashboard, cx));
         cx.observe(&footer, |_, _, cx| cx.notify()).detach();
         Self {
             dashboard,
@@ -175,8 +175,8 @@ impl AppShell {
         });
         match rebound {
             Ok(registry) => {
-                cx.set_global(registry.clone());
-                self.footer.update(cx, |footer, cx| footer.set_registry(registry, cx))
+                cx.set_global(registry);
+                self.footer.update(cx, |_, cx| cx.notify())
             }
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
         }
@@ -406,6 +406,10 @@ impl AppShell {
             RepositoryEvent::Settings => this.open_settings(SettingsDestination::Repository, cx),
         })
         .detach();
+        let dashboard = self.dashboard.clone();
+        view.update(cx, |view, _| {
+            view.set_recents(Rc::new(move |cx: &App| dashboard.read(cx).recent_paths()))
+        });
         self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);
         self.show_page(cx);
@@ -453,7 +457,7 @@ impl AppShell {
             self.repository.iter().flat_map(|open| open.view.read(cx).palette_refs()).collect();
         palette_entries(
             &PaletteSources {
-                registry: self.footer.read(cx).registry(),
+                registry: cx.global::<ShortcutRegistry>(),
                 repositories: &dashboard.model().rows,
                 refs: &refs,
                 pull_requests: &pull_requests,
@@ -504,10 +508,8 @@ impl AppShell {
     }
 
     fn run_command(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        let action = self
-            .footer
-            .read(cx)
-            .registry()
+        let action = cx
+            .global::<ShortcutRegistry>()
             .commands("")
             .into_iter()
             .find(|entry| entry.id == id)
@@ -625,7 +627,7 @@ impl Render for AppShell {
                         div()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .child(shortcuts_modal(
-                                footer.registry(),
+                                cx.global::<ShortcutRegistry>(),
                                 footer.shortcuts_query(),
                                 move |_: &ClickEvent, window, cx| {
                                     footer_entity.update(cx, |footer, cx| {

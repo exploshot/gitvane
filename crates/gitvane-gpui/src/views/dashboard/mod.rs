@@ -135,6 +135,10 @@ impl DashboardView {
         row.summary().map(FooterBranch::from_summary)
     }
 
+    pub fn recent_paths(&self) -> Vec<String> {
+        self.snapshot.rows.iter().map(|row| row.path().to_owned()).collect()
+    }
+
     pub fn footer_unavailable(&self) -> bool {
         let current = self.filter.current.as_deref();
         self.snapshot

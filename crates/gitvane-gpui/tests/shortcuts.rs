@@ -23,9 +23,9 @@ fn chord(text: &str) -> Chord {
 #[test]
 fn footer_label_joins_the_tokens_without_a_separator() {
     let defaults = ShortcutRegistry::defaults(Platform::Mac);
-    assert_eq!(defaults.open_shortcuts_label().as_ref(), "⌘/");
+    assert_eq!(defaults.chord_label(OPEN_SHORTCUTS_ID).as_deref(), Some("⌘/"));
     let other = ShortcutRegistry::defaults(Platform::Other);
-    assert_eq!(other.open_shortcuts_label().as_ref(), "Ctrl/");
+    assert_eq!(other.chord_label(OPEN_SHORTCUTS_ID).as_deref(), Some("Ctrl/"));
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn an_override_replaces_the_default_chord() {
     let registry = ShortcutRegistry::with_overrides(Platform::Other, &saved);
     assert!(registry.is_ok());
     if let Ok(registry) = registry {
-        assert_eq!(registry.open_shortcuts_label().as_ref(), "CtrlK");
+        assert_eq!(registry.chord_label(OPEN_SHORTCUTS_ID).as_deref(), Some("CtrlK"));
         assert!(registry.entries().iter().all(|entry| entry.chord.is_some()));
     }
 }
@@ -108,13 +108,13 @@ fn a_saved_chord_unbinds_the_default_it_collides_with() {
     if let Ok(registry) = registry {
         let refresh = registry.entries().iter().find(|entry| entry.id == REFRESH_REPOSITORY_ID);
         assert!(refresh.is_some_and(|entry| entry.chord.is_none()));
-        assert_eq!(registry.open_shortcuts_label().as_ref(), "CtrlR");
+        assert_eq!(registry.chord_label(OPEN_SHORTCUTS_ID).as_deref(), Some("CtrlR"));
     }
     let foreign = settings(&[("workspace-zoom-in", "Mod+Slash")]);
     let registry = ShortcutRegistry::with_overrides(Platform::Other, &foreign);
     assert!(registry.is_ok());
     if let Ok(registry) = registry {
-        assert_eq!(registry.open_shortcuts_label().as_ref(), "");
+        assert_eq!(registry.chord_label(OPEN_SHORTCUTS_ID), None);
     }
 }
 

@@ -1,7 +1,12 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, MouseDownEvent, Stateful, Window};
+use gpui::{
+    App, ClickEvent, Div, ElementId, FocusHandle, MouseDownEvent, SharedString, Stateful, Window,
+    rgb,
+};
 
 use crate::theme;
 
@@ -28,4 +33,40 @@ pub fn action_click<A: Clone + 'static>(
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let handler = Rc::clone(handler);
     move |_, _, cx| handler(action.clone(), cx)
+}
+
+pub fn control_chrome(button: Stateful<Div>, enabled: bool) -> Stateful<Div> {
+    let palette = theme::palette();
+    button.when(enabled, |button| {
+        button
+            .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+            .active(|pressed| pressed.bg(rgb(palette.accent_bg)))
+    })
+}
+
+pub fn focus_ring(button: Stateful<Div>, focus: &FocusHandle) -> Stateful<Div> {
+    button.track_focus(focus).focus_visible(|style| style.shadow(vec![theme::focus_ring_shadow()]))
+}
+
+#[derive(Default)]
+pub struct FocusRing {
+    handles: RefCell<HashMap<SharedString, FocusHandle>>,
+}
+
+impl FocusRing {
+    pub fn handle(&self, id: &SharedString, cx: &App) -> FocusHandle {
+        self.handles
+            .borrow_mut()
+            .entry(id.clone())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    pub fn ids(&self) -> Vec<SharedString> {
+        self.handles.borrow().keys().cloned().collect()
+    }
+
+    pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
+        focus_ring(button, &self.handle(id, cx))
+    }
 }

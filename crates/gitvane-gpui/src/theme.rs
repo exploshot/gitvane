@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, WindowAppearance, point, px, rgba};
+use gpui::{App, BoxShadow, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -447,10 +447,7 @@ pub const CONTROL_BUTTON_PADDING_X_PX: f32 = 8.0;
 pub const CONTROL_BUTTON_PADDING_Y_PX: f32 = 4.0;
 pub const CONTROL_BUTTON_GAP_PX: f32 = 4.0;
 pub const CONTROL_BUTTON_RADIUS_PX: f32 = 4.0;
-pub const SEGMENT_HEIGHT_PX: f32 = 24.0;
-pub const SEGMENT_PADDING_X_PX: f32 = 10.0;
-pub const SEGMENT_RADIUS_PX: f32 = 5.0;
-pub const SEGMENT_TRACK_PADDING_PX: f32 = 2.0;
+pub const FOCUS_RING_PX: f32 = 2.0;
 pub const SWITCHER_LABEL_MAX_WIDTH_PX: f32 = 180.0;
 pub const SPINNER_PERIOD_MS: u64 = 900;
 pub const COMMAND_PANEL_WIDTH_PX: f32 = 480.0;
@@ -468,6 +465,15 @@ pub fn island_shadow() -> BoxShadow {
         blur_radius: px(ISLAND_SHADOW_BLUR_PX),
         spread_radius: px(0.0),
         inset: false,
+    }
+}
+pub fn focus_ring_shadow() -> BoxShadow {
+    BoxShadow {
+        color: rgb(palette().accent).into(),
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(FOCUS_RING_PX),
+        inset: true,
     }
 }
 pub const CELL_GAP_PX: f32 = 12.0;

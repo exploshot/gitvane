@@ -477,16 +477,6 @@ impl ShortcutRegistry {
             .collect()
     }
 
-    pub fn open_shortcuts_label(&self) -> SharedString {
-        self.entries
-            .iter()
-            .filter(|entry| entry.id == OPEN_SHORTCUTS_ID)
-            .filter_map(|entry| entry.chord.as_ref())
-            .map(|chord| chord.label(self.platform).to_string())
-            .collect::<String>()
-            .into()
-    }
-
     fn bound_chords(&self) -> impl Iterator<Item = (&ShortcutEntry, &Chord)> {
         self.entries.iter().flat_map(|entry| {
             let aliases = entry.chord.iter().filter(|_| !entry.changed).flat_map(|_| entry.aliases);

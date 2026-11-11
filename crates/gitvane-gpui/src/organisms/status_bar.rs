@@ -23,7 +23,7 @@ pub struct StatusBarState {
 pub struct FooterWidgets {
     pub jobs: Option<Div>,
     pub profile_writer: Option<Stateful<Div>>,
-    pub shortcuts_label: SharedString,
+    pub shortcuts_label: Option<SharedString>,
     pub open_shortcuts: ClickHandler,
 }
 
@@ -62,11 +62,9 @@ fn branch_location(branch: &FooterBranch) -> Div {
 }
 
 pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
-    let shortcuts_label = match widgets.shortcuts_label.is_empty() {
-        true => SharedString::from(copy::SHORTCUTS_LABEL),
-        false => {
-            SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL))
-        }
+    let shortcuts_label = match &widgets.shortcuts_label {
+        Some(chord) => SharedString::from(format!("{chord} {}", copy::SHORTCUTS_LABEL)),
+        None => SharedString::from(copy::SHORTCUTS_LABEL),
     };
     let location = match (state.unavailable, state.branch) {
         (true, _) => div().debug_selector(|| FOOTER_UNAVAILABLE_SELECTOR.to_owned()).truncate(),

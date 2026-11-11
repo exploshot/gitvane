@@ -33,7 +33,8 @@ pub use icon_button::{IconButtonKind, icon_button};
 pub use label::{heading, muted_text, section_title};
 pub use lane_canvas::lane_canvas;
 pub use pressable::{
-    ActionHandler, ClickHandler, HoverHandler, MouseDownHandler, action_click, pressable,
+    ActionHandler, ClickHandler, FocusRing, HoverHandler, MouseDownHandler, action_click,
+    control_chrome, focus_ring, pressable,
 };
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;

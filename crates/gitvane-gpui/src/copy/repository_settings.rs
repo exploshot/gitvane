@@ -1,4 +1,4 @@
-pub const REPO_SETTINGS_OPEN: &str = "Settings";
+pub const REPO_SETTINGS_OPEN: &str = "Repo settings";
 pub const REPO_SETTINGS_TITLE: &str = "Repository settings";
 pub const REPO_SETTINGS_CLOSE: &str = "Back to repository";
 pub const REPO_SETTINGS_TAB_GENERAL: &str = "General";

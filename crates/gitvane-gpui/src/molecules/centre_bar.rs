@@ -34,6 +34,20 @@ pub fn centre_tab(
     )
 }
 
+pub fn tab_track(tabs: Vec<AnyElement>) -> Div {
+    let palette = theme::palette();
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(theme::CENTRE_TABS_PADDING_PX))
+        .p(px(theme::CENTRE_TABS_PADDING_PX))
+        .border_1()
+        .border_color(rgb(palette.border))
+        .rounded(px(theme::CENTRE_TABS_RADIUS_PX))
+        .bg(rgb(palette.background))
+        .children(tabs)
+}
+
 pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
     let palette = theme::palette();
     div()
@@ -46,18 +60,7 @@ pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
         .p(px(theme::CENTRE_BAR_PADDING_PX))
         .border_b_1()
         .border_color(rgb(palette.border))
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(theme::CENTRE_TABS_PADDING_PX))
-                .p(px(theme::CENTRE_TABS_PADDING_PX))
-                .border_1()
-                .border_color(rgb(palette.border))
-                .rounded(px(theme::CENTRE_TABS_RADIUS_PX))
-                .bg(rgb(palette.background))
-                .children(tabs),
-        )
+        .child(tab_track(tabs))
         .child(
             div()
                 .flex()

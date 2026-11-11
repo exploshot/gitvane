@@ -56,7 +56,7 @@ pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
-pub use centre_bar::{CentreTabView, centre_bar, centre_tab};
+pub use centre_bar::{CentreTabView, centre_bar, centre_tab, tab_track};
 pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
@@ -104,7 +104,10 @@ pub use sidebar_header::sidebar_header;
 pub use split_button::split_button;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
-pub use switcher::{Segment, Switcher, segmented_control, switcher_button};
+pub use switcher::{
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
+};
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, uncommitted_row};
 pub use window_controls::{WindowControlHandler, perform_window_control, window_controls};

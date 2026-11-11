@@ -1,12 +1,17 @@
 use gitvane_gpui::copy;
 use std::path::Path;
 
+use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
-    ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, repository_tab_label,
-    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    CouplingNotice, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
+    RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, coupling_notices,
+    repository_tab_label, shell_entries, sidebar_sections, unavailable_line, unavailable_reason,
+    watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_types::repository_insights::{
+    CouplingRelation, CouplingReport, CouplingUnavailableReason,
+};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
     SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
@@ -514,4 +519,78 @@ fn each_entry_targets_the_page_it_selects() {
 fn the_repository_tab_is_labelled_by_the_directory_name() {
     assert_eq!(repository_tab_label(Path::new("/work/gitvane")).expect("named"), "gitvane");
     assert!(matches!(repository_tab_label(Path::new("/")), Err(Error::Validation { .. })));
+}
+
+fn relation(path: &str, companion: &str) -> CouplingRelation {
+    CouplingRelation {
+        path: path.to_owned(),
+        companion: companion.to_owned(),
+        support: 4,
+        path_commits: 5,
+    }
+}
+
+fn ready_report(
+    observed: &[&str],
+    unobserved: &[&str],
+    missing: Vec<CouplingRelation>,
+) -> CouplingReport {
+    CouplingReport::Ready {
+        window_commits: 100,
+        eligible_commits: 90,
+        observed_paths: observed.iter().map(|path| (*path).to_owned()).collect(),
+        unobserved_paths: unobserved.iter().map(|path| (*path).to_owned()).collect(),
+        relations: Vec::new(),
+        missing,
+    }
+}
+
+#[test]
+fn coupling_notices_name_each_missing_companion_and_unobserved_files() {
+    let paths = vec!["a.rs".to_owned(), "b.rs".to_owned()];
+    let missing = vec![relation("a.rs", "c.rs"), relation("a.rs", "d.rs")];
+    let expected = missing.len() + 1;
+    let notices = coupling_notices(&paths, &ready_report(&["a.rs"], &["b.rs"], missing));
+    assert_eq!(notices.len(), expected);
+    assert_eq!(
+        notices[0].summary,
+        "a.rs usually changes with c.rs, which is not staged for this commit."
+    );
+    assert_eq!(
+        notices[2],
+        CouplingNotice {
+            severity: MessageSeverity::Warning,
+            summary: "Coupling unavailable for 1 file".to_owned(),
+            detail: Some("b.rs".to_owned()),
+        }
+    );
+}
+
+#[test]
+fn coupling_notices_say_unavailable_when_a_staged_path_is_not_covered() {
+    let paths = vec!["a.rs".to_owned(), "b.rs".to_owned()];
+    let uncovered = coupling_notices(&paths, &ready_report(&["a.rs"], &[], Vec::new()));
+    let failed = coupling_notices(
+        &paths,
+        &CouplingReport::Unavailable { reason: CouplingUnavailableReason::Cache },
+    );
+    assert_eq!(uncovered.len(), 1);
+    assert_eq!(uncovered, failed);
+    assert_eq!(uncovered[0].summary, "File coupling is unavailable for this repository.");
+}
+
+#[test]
+fn coupling_notices_report_the_selection_limit() {
+    let paths = vec!["a.rs".to_owned()];
+    let notices = coupling_notices(
+        &paths,
+        &CouplingReport::Unavailable {
+            reason: CouplingUnavailableReason::SelectionLimit { selected: 300, limit: 200 },
+        },
+    );
+    assert_eq!(notices.len(), 1);
+    assert_eq!(
+        notices[0].summary,
+        "File coupling is unavailable for 300 selected files (limit 200)."
+    );
 }

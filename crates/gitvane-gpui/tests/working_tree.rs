@@ -566,3 +566,17 @@ fn only_staged_and_unstaged_rows_select_lines_and_only_unstaged_edit() {
     assert_eq!(selecting, [WorkingGroup::Staged, WorkingGroup::Unstaged]);
     assert_eq!(editing, [WorkingGroup::Unstaged]);
 }
+
+#[test]
+fn staged_paths_list_only_the_staged_group() {
+    let model = loaded(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+        entry("c.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Modified),
+        entry("d.rs", WorkingTreeStatus::Conflicted, WorkingTreeStatus::Conflicted),
+    ]);
+    let staged = model.staged_count();
+    assert_eq!(staged, 2);
+    assert_eq!(model.staged_paths().len(), staged);
+    assert_eq!(model.staged_paths(), vec!["b.rs".to_owned(), "c.rs".to_owned()]);
+}

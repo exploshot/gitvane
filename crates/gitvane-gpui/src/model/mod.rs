@@ -5,6 +5,7 @@ mod commit_selection;
 mod composer;
 mod conflicts;
 mod context_menu;
+mod coupling;
 mod detail;
 mod diff;
 mod engine;
@@ -61,6 +62,7 @@ pub use context_menu::{
     ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget, effect,
     items, submit,
 };
+pub use coupling::{CouplingNotice, coupling_notices};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, Unavailable,

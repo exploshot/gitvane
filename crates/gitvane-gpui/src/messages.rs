@@ -38,6 +38,7 @@ pub enum MessageKind {
     RepositoryTagsFailed,
     RemoteWorkerProfilesFailed,
     RemoteWorkerAcknowledgeFailed,
+    CouplingWarning,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

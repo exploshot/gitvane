@@ -638,6 +638,20 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn coupling(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<shared_types::repository_insights::CouplingReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::Coupling { paths: paths.clone() })
+                .await?
+                .coupling_report(&paths)
+        })
+    }
+
     pub fn mutate_all(
         &self,
         path: PathBuf,

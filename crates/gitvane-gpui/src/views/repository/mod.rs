@@ -63,6 +63,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
 mod context_menu;
+mod coupling;
 mod management;
 mod operations;
 mod settings;
@@ -112,6 +113,7 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     working: WorkingTreeModel,
+    coupling_paths: Vec<String>,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
@@ -210,6 +212,7 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             working: WorkingTreeModel::default(),
+            coupling_paths: Vec::new(),
             working_scroll: ScrollHandle::new(),
             working_side: None,
             pending_file: None,
@@ -764,10 +767,12 @@ impl RepositoryView {
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
-        if let WorkingEffect::Failed(detail) = self.working.apply(generation, outcome) {
-            self.messages.update(cx, |messages, cx| {
+        match self.working.apply(generation, outcome) {
+            WorkingEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKING_LOAD_FAILED, Some(detail), cx)
-            });
+            }),
+            WorkingEffect::Applied => self.refresh_coupling(cx),
+            WorkingEffect::Stale | WorkingEffect::Unavailable => {}
         }
         cx.notify();
     }

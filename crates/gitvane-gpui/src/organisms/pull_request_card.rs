@@ -41,7 +41,9 @@ fn group(
         .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
         .children(group.rows.iter().map(|row| {
             let handler = on_row(row);
-            pull_request_row(row, move |event, window, cx| handler(event, window, cx))
+            pull_request_row(row, row.web_url.is_some(), move |event, window, cx| {
+                handler(event, window, cx)
+            })
         }))
 }
 

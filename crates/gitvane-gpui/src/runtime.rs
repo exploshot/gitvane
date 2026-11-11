@@ -4,10 +4,17 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::repository_pull_requests::{
+    RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
+    sync_repository_pull_requests,
+};
 use gitvane_core::stack_panel::{self, StackPanelData};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderAccount;
+use shared_types::CiInsights;
+use shared_types::provider::{ProviderAccount, ProviderRepository};
+use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
@@ -45,6 +52,7 @@ const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
+const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -205,6 +213,13 @@ pub struct RepositoryRuntime {
     session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
     issues: Option<Arc<IssueIntake>>,
+    providers: Option<RepositoryProviders>,
+}
+
+#[derive(Clone)]
+struct RepositoryProviders {
+    environment: Arc<ProviderEnvironment>,
+    cache: Arc<store::StoreHandle>,
 }
 
 pub enum WatchMessage {
@@ -255,7 +270,52 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None, issues: None }
+        Self { handle, session, remote: None, issues: None, providers: None }
+    }
+
+    pub fn with_providers(
+        mut self,
+        environment: Arc<ProviderEnvironment>,
+        cache: Arc<store::StoreHandle>,
+    ) -> Self {
+        self.providers = Some(RepositoryProviders { environment, cache });
+        self
+    }
+
+    fn providers(&self) -> Result<RepositoryProviders> {
+        self.providers
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn repository_pull_requests(&self, path: PathBuf) -> RuntimeFuture<RepositoryPullRequests> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests(&providers?.environment, path).await
+        })
+    }
+
+    pub fn sync_repository_pull_requests(
+        &self,
+        repository: ProviderRepository,
+    ) -> RuntimeFuture<PrSyncSummary> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            sync_repository_pull_requests(&providers?.environment, repository).await
+        })
+    }
+
+    pub fn repository_ci_insights(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<CiInsights> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            repository_ci_insights(&providers.environment, &providers.cache, repository, number)
+                .await
+        })
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {

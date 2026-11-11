@@ -38,11 +38,11 @@ use crate::model::{
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
     HunkAction as HunkKind, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, LoadEffect,
     LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
-    RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
-    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px, sidebar_sections,
+    unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -71,6 +71,7 @@ mod coupling;
 mod issues;
 mod management;
 mod operations;
+mod pull_requests;
 mod settings;
 mod stack;
 mod workers;
@@ -153,6 +154,8 @@ pub struct RepositoryView {
     issues_focus: FocusHandle,
     issues_prefix_focus: FocusHandle,
     settings: RepositorySettingsModel,
+    repository_pull_requests: RepositoryPullRequestsModel,
+    pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
     stop: Option<WatchStop>,
@@ -259,6 +262,8 @@ impl RepositoryView {
             issues_focus: cx.focus_handle(),
             issues_prefix_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
+            repository_pull_requests: RepositoryPullRequestsModel::default(),
+            pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
@@ -419,6 +424,7 @@ impl RepositoryView {
             &mut self.management,
             &mut self.issues,
             &mut self.stack,
+            &mut self.repository_pull_requests,
         );
         self.settings.close();
     }
@@ -1603,6 +1609,7 @@ impl RepositoryView {
             .child(self.stack_toolbar(cx))
             .child(self.issues_toolbar(cx))
             .child(self.settings_toolbar(cx))
+            .child(self.pull_requests_toolbar(cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1991,6 +1998,7 @@ impl Render for RepositoryView {
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))
+            .children(self.pull_requests_panel(cx))
             .children(self.management_panel(window, cx))
             .children(self.stack_panel(window, cx))
             .children(self.issues_panel(window, cx))

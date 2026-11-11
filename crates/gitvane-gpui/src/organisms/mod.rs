@@ -1,6 +1,7 @@
 mod account_connect;
 mod attention_panel;
 mod background_jobs;
+mod ci_insights;
 mod code_search;
 mod commit_composer;
 mod commit_detail;
@@ -19,6 +20,7 @@ mod operations;
 mod pull_request_card;
 mod remote_worker_panel;
 mod repository_commands;
+mod repository_pull_requests;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
@@ -37,6 +39,7 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
@@ -62,6 +65,10 @@ pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_w
 pub use repository_commands::{
     CommandHandler, ToolbarHandler, command_options_panel, command_toolbar,
     repository_toolbar_actions,
+};
+pub use repository_pull_requests::{
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+    repository_pull_requests_toolbar,
 };
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{

@@ -1,0 +1,299 @@
+use std::collections::HashSet;
+
+use gitvane_core::repository_pull_requests::{
+    LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
+};
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel, sync_outcome,
+};
+use shared_types::PrQueryState;
+use shared_types::provider::ProviderRepository;
+use shared_types::pull_request_ipc::{
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus,
+    PrSyncSummary, PullRequestDisplay,
+};
+use shared_types::team_membership::PrTeamMembershipStatus;
+use shared_types::{
+    CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
+    CiSlowJob, StaleRemoteUrl,
+};
+
+const NOW: i64 = 1_000_000;
+const UPDATED_SECONDS_AGO: i64 = 7_200;
+const FULL_PATH: &str = "octo/widgets";
+const CONNECTION: &str = "connection";
+const NUMBER_FIRST: i32 = 7;
+const NUMBER_SECOND: i32 = 9;
+const CI_LABEL: &str = "passing";
+const STALE_FROM: &str = "octo/old";
+const BRANCH: &str = "main";
+const CHECK_NAME: &str = "unit";
+const JOB_NAME: &str = "build";
+const JOB_SECONDS: u64 = 95;
+const OBSERVED_ATTEMPTS: u32 = 12;
+const OBSERVED_HEADS: u32 = 4;
+const FLAKE_PERCENT: u32 = 25;
+const EXPECTED_ROWS: usize = 2;
+const FIRST_KEY: u64 = 7;
+const REJECTED_NUMBERS: [i32; 2] = [0, -3];
+
+fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
+    match reason {
+        NotLinkedReason::Unavailable => Some(NotLinkedReason::Superseded),
+        NotLinkedReason::Superseded => Some(NotLinkedReason::RemoteSession),
+        NotLinkedReason::RemoteSession => Some(NotLinkedReason::UnrecognizedRemotes),
+        NotLinkedReason::UnrecognizedRemotes => Some(NotLinkedReason::UnconnectedHost),
+        NotLinkedReason::UnconnectedHost => Some(NotLinkedReason::UnconnectedAccount),
+        NotLinkedReason::UnconnectedAccount => Some(NotLinkedReason::UnverifiedCandidate),
+        NotLinkedReason::UnverifiedCandidate => None,
+    }
+}
+
+fn next_ci(reason: CiInsightsUnavailableReason) -> Option<CiInsightsUnavailableReason> {
+    match reason {
+        CiInsightsUnavailableReason::RepositoryUnavailable => {
+            Some(CiInsightsUnavailableReason::RemoteSession)
+        }
+        CiInsightsUnavailableReason::RemoteSession => {
+            Some(CiInsightsUnavailableReason::ProviderUnavailable)
+        }
+        CiInsightsUnavailableReason::ProviderUnavailable => {
+            Some(CiInsightsUnavailableReason::NoCheckHistory)
+        }
+        CiInsightsUnavailableReason::NoCheckHistory => {
+            Some(CiInsightsUnavailableReason::HistoryIncomplete)
+        }
+        CiInsightsUnavailableReason::HistoryIncomplete => None,
+    }
+}
+
+fn chain<T: Copy>(first: T, next: fn(T) -> Option<T>) -> Vec<T> {
+    let mut all = vec![first];
+    while let Some(following) = next(all[all.len() - 1]) {
+        all.push(following);
+    }
+    all
+}
+
+fn load(model: &mut RepositoryPullRequestsModel, loaded: &RepositoryPullRequests) {
+    let generation = model.begin_load();
+    model.apply_loaded(generation, loaded, NOW).expect("load applies");
+}
+
+fn repository() -> ProviderRepository {
+    ProviderRepository {
+        connection_id: CONNECTION.to_owned(),
+        remote_id: "remote".to_owned(),
+        full_path: FULL_PATH.to_owned(),
+        web_url: "https://example.test/octo/widgets".to_owned(),
+        can_write: true,
+    }
+}
+
+fn pull_request(number: i32, draft: bool) -> NormalizedPullRequest {
+    NormalizedPullRequest {
+        id: format!("pr-{number}"),
+        provider_repository_id: "repo".to_owned(),
+        remote_pull_request_id: format!("remote-{number}"),
+        number,
+        title: format!("Change {number}"),
+        state: PrQueryState::Open,
+        head_oid: "head".to_owned(),
+        fetched_at: NOW,
+        base_oid: None,
+        author: Some("octo".to_owned()),
+        labels: None,
+        review_decision: Some(PrReviewDecision::Approved),
+        provider_updated_at: Some(NOW - UPDATED_SECONDS_AGO),
+        display: PullRequestDisplay {
+            draft: Some(draft),
+            ci_rollup: Some(CI_LABEL.to_owned()),
+            ..PullRequestDisplay::default()
+        },
+    }
+}
+
+fn linked(truncated: bool, stale: bool) -> RepositoryPullRequests {
+    RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
+        repository: repository(),
+        stale_remote_url: stale.then(|| StaleRemoteUrl {
+            remote_full_path: STALE_FROM.to_owned(),
+            current_full_path: FULL_PATH.to_owned(),
+        }),
+        page: PrPageResponse {
+            items: vec![pull_request(NUMBER_FIRST, true), pull_request(NUMBER_SECOND, false)],
+            page: 0,
+            limit: 50,
+            returned: EXPECTED_ROWS,
+            truncated,
+            freshness: PrCacheFreshness::Fresh { fetched_at: NOW },
+            provider_account_id: "account".to_owned(),
+            needs_fact_refresh: false,
+        },
+    }))
+}
+
+fn report() -> CiInsights {
+    CiInsights::Ready(CiInsightsReport {
+        repository_id: "repo".to_owned(),
+        branch: BRANCH.to_owned(),
+        observed_attempts: OBSERVED_ATTEMPTS,
+        checks: vec![CiCheckTrend {
+            name: CHECK_NAME.to_owned(),
+            observed_heads: OBSERVED_HEADS,
+            flaky_heads: 1,
+            flake_rate_percent: Some(FLAKE_PERCENT),
+            duration_trend: vec![CiDurationPoint {
+                head_oid: "head".to_owned(),
+                completed_at_seconds: NOW - UPDATED_SECONDS_AGO,
+                duration_seconds: JOB_SECONDS,
+            }],
+        }],
+        slowest_jobs: vec![CiSlowJob {
+            name: JOB_NAME.to_owned(),
+            head_oid: "head".to_owned(),
+            duration_seconds: JOB_SECONDS,
+        }],
+    })
+}
+
+#[test]
+fn linked_rows_carry_reference_pills_and_notices() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(true, true));
+    let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
+        panic!("linked body expected");
+    };
+    assert_eq!(view.rows.len(), EXPECTED_ROWS);
+    assert!(view.truncated);
+    let stale = view.stale_remote.clone().expect("stale remote line");
+    assert!(stale.contains(STALE_FROM) && stale.contains(FULL_PATH));
+    let first = &view.rows[0];
+    assert_eq!(first.reference, format!("{FULL_PATH} #{NUMBER_FIRST}"));
+    assert_eq!(first.number, FIRST_KEY);
+    assert!(first.pills.iter().any(|pill| pill.label == copy::PR_DRAFT));
+    assert!(first.pills.iter().any(|pill| pill.label == CI_LABEL));
+    assert!(!view.rows[1].pills.iter().any(|pill| pill.label == copy::PR_DRAFT));
+    let keys: HashSet<_> = view.rows.iter().map(|row| row.key.clone()).collect();
+    assert_eq!(keys.len(), EXPECTED_ROWS);
+}
+
+#[test]
+fn not_linked_reasons_have_distinct_copy() {
+    let reasons = chain(NotLinkedReason::Unavailable, next_not_linked);
+    let lines: HashSet<_> = reasons
+        .iter()
+        .map(|reason| {
+            let mut model = RepositoryPullRequestsModel::default();
+            load(&mut model, &RepositoryPullRequests::NotLinked(*reason));
+            let Some(RepositoryPullRequestsBody::Notice { detail, .. }) = model.body() else {
+                panic!("notice body expected");
+            };
+            detail.clone().expect("reason detail")
+        })
+        .collect();
+    assert!(!reasons.is_empty());
+    assert_eq!(lines.len(), reasons.len());
+}
+
+#[test]
+fn selecting_a_row_requires_a_linked_repository() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &RepositoryPullRequests::Local(Vec::new()));
+    assert!(model.select(FIRST_KEY).is_none());
+    load(&mut model, &linked(false, false));
+    let selected = model.select(FIRST_KEY);
+    assert!(selected.is_some());
+    assert_eq!(model.ci(), Some(&CiInsightsBody::Loading));
+}
+
+#[test]
+fn ci_insights_render_sample_checks_and_slowest_jobs() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    let number = FIRST_KEY;
+    let _ = model.select(number);
+    model.apply_ci(number, &report(), NOW);
+    let Some(CiInsightsBody::Ready(view)) = model.ci() else {
+        panic!("ready ci body expected");
+    };
+    assert!(view.sample.contains(&OBSERVED_ATTEMPTS.to_string()) && view.sample.contains(BRANCH));
+    assert_eq!(view.checks.len(), 1);
+    assert!(view.checks[0].flake_rate.contains(&FLAKE_PERCENT.to_string()));
+    assert_eq!(view.checks[0].trend.len(), 1);
+    assert_eq!(view.slowest.len(), 1);
+    assert!(view.slowest[0].duration.contains(&JOB_SECONDS.to_string()));
+    model.apply_ci(number + 1, &report(), NOW);
+    assert!(matches!(model.ci(), Some(CiInsightsBody::Ready(_))));
+}
+
+#[test]
+fn ci_unavailable_reasons_have_distinct_copy() {
+    let reasons = chain(CiInsightsUnavailableReason::RepositoryUnavailable, next_ci);
+    let lines: HashSet<_> = reasons
+        .iter()
+        .map(|reason| {
+            match CiInsightsBody::from_insights(&CiInsights::Unavailable { reason: *reason }, NOW) {
+                CiInsightsBody::Notice(line) => line,
+                _ => panic!("notice expected"),
+            }
+        })
+        .collect();
+    assert!(!reasons.is_empty());
+    assert_eq!(lines.len(), reasons.len());
+}
+
+#[test]
+fn non_positive_provider_numbers_are_rejected() {
+    let mut checked = 0;
+    for number in REJECTED_NUMBERS {
+        let mut loaded = linked(false, false);
+        if let RepositoryPullRequests::Linked(linked) = &mut loaded {
+            linked.page.items[0] = pull_request(number, false);
+        }
+        let mut model = RepositoryPullRequestsModel::default();
+        let generation = model.begin_load();
+        assert!(model.apply_loaded(generation, &loaded, NOW).is_err());
+        assert_eq!(model.body(), Some(&RepositoryPullRequestsBody::Loading));
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, REJECTED_NUMBERS.len());
+}
+
+#[test]
+fn a_superseded_load_cannot_overwrite_a_newer_one() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let older = model.begin_load();
+    let newer = model.begin_load();
+    model.apply_loaded(newer, &RepositoryPullRequests::Local(Vec::new()), NOW).expect("newer");
+    model.apply_loaded(older, &linked(false, false), NOW).expect("older ignored");
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Local(_))));
+    model.fail_load(older);
+    assert!(model.body().is_some());
+}
+
+#[test]
+fn sync_outcomes_cover_every_summary_variant() {
+    let synced = |status| PrSyncSummary::Synced {
+        pages_walked: 1,
+        status,
+        provider_account_id: "account".to_owned(),
+        team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+    };
+    let cases = [
+        (synced(PrSyncStatus::Complete), None, true),
+        (synced(PrSyncStatus::Partial), Some(copy::REPO_PR_SYNC_PARTIAL), true),
+        (synced(PrSyncStatus::Failed), Some(copy::REPO_PR_SYNC_FAILED_STATUS), true),
+        (PrSyncSummary::Unsupported, Some(copy::REPO_PR_SYNC_UNSUPPORTED), false),
+    ];
+    let mut checked = 0;
+    for (summary, notice, reload) in &cases {
+        let outcome = sync_outcome(summary);
+        assert_eq!((outcome.notice, outcome.reload), (*notice, *reload));
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
+}

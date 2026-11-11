@@ -1,0 +1,93 @@
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, Hsla, SharedString, Window, div, px, rgb, transparent_black};
+
+use crate::atoms::{BadgeTone, IconName, badge, icon, pressable};
+use crate::copy;
+use crate::element_ids::{TAB_CLOSE_ID, TAB_LOCAL_SELECTOR};
+use crate::theme;
+
+const GROUP: &str = "workspace-tab";
+
+pub struct WorkspaceTab {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub label: SharedString,
+    pub current: bool,
+    pub repository: bool,
+}
+
+pub fn workspace_tab(
+    props: WorkspaceTab,
+    on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let palette = theme::palette();
+    let id = props.id;
+    let color = if props.current { palette.text } else { palette.text_secondary };
+    let member = pressable(
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(theme::TAB_STATUS_GAP_PX))
+            .h_full()
+            .px_2()
+            .text_size(px(theme::TAB_TEXT_PX))
+            .text_color(rgb(color))
+            .child(icon(props.icon, color))
+            .child(div().min_w_0().truncate().child(props.label)),
+        props.id,
+        true,
+        on_select,
+    )
+    .debug_selector(move || id.to_owned());
+    div()
+        .group(GROUP)
+        .flex()
+        .flex_1()
+        .items_center()
+        .h(px(theme::CHROME_BUTTON_PX))
+        .min_w(px(theme::TAB_MIN_WIDTH_PX))
+        .max_w(px(theme::TAB_MAX_WIDTH_PX))
+        .rounded(px(theme::CHROME_RADIUS_PX))
+        .border_1()
+        .border_color(if props.current {
+            Hsla::from(rgb(palette.border))
+        } else {
+            transparent_black()
+        })
+        .bg(rgb(if props.current { palette.surface_raised } else { palette.surface }))
+        .when(!props.current, |tab| {
+            tab.group_hover(GROUP, |hover| hover.bg(rgb(palette.surface_raised)))
+        })
+        .child(member)
+        .when(props.repository, |tab| {
+            tab.child(
+                div()
+                    .debug_selector(|| TAB_LOCAL_SELECTOR.to_owned())
+                    .child(badge(copy::TAB_LOCAL, BadgeTone::Neutral)),
+            )
+        })
+        .when(props.repository, |tab| {
+            tab.child(
+                pressable(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(theme::TAB_CLOSE_PX))
+                        .mr_1()
+                        .rounded(px(theme::CHROME_RADIUS_PX))
+                        .opacity(if props.current { 1. } else { 0. })
+                        .child(icon(IconName::X, color)),
+                    TAB_CLOSE_ID,
+                    true,
+                    on_close,
+                )
+                .group_hover(GROUP, |hover| hover.opacity(1.))
+                .debug_selector(|| TAB_CLOSE_ID.to_owned()),
+            )
+        })
+}

@@ -5,13 +5,15 @@ use std::sync::Arc;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
-    JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, SHORTCUTS_CLOSE_SELECTOR,
-    SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, STATUS_BAR_SELECTOR, job_row_selector,
-    shortcut_row_selector,
+    JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
+    SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_CLONE_ID,
+    SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, STATUS_BAR_SELECTOR, TAB_CLOSE_ID,
+    TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
+    TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, job_row_selector, shortcut_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{ManagedPage, SettingsDestination};
+use gitvane_gpui::model::{ManagedPage, SettingsDestination, ShellPage, shell_entries};
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
 use gitvane_gpui::theme;
@@ -515,4 +517,58 @@ fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
         messages.entries().iter().map(|entry| entry.summary.to_string()).collect()
     });
     assert_eq!(summaries, vec![copy::SETTINGS_UNAVAILABLE.to_owned()]);
+}
+
+const CHROME_CONTROLS: [&str; 6] =
+    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, TAB_MENU_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
+
+#[test]
+fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    mounted.redraw();
+    assert!(mounted.present(TAB_DASHBOARD_ID.to_owned()));
+    let present = CHROME_CONTROLS.iter().filter(|id| mounted.present((**id).to_owned())).count();
+    assert_eq!(present, CHROME_CONTROLS.len());
+    assert!(!mounted.present(TAB_CLOSE_ID.to_owned()));
+    assert!(!mounted.present(TAB_LOCAL_SELECTOR.to_owned()));
+}
+
+#[test]
+fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    mounted.redraw();
+    let rows = [TAB_MENU_DASHBOARD_ID, TAB_MENU_REPOSITORY_ID];
+    let listed =
+        |mounted: &mut Mounted| rows.iter().filter(|id| mounted.present((**id).to_owned())).count();
+    assert_eq!(listed(&mut mounted), 0);
+    mounted.click(TAB_MENU_ID);
+    mounted.redraw();
+    assert_eq!(listed(&mut mounted), shell_entries(ShellPage::Dashboard, false).len());
+    assert!(mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
+    mounted.click(TAB_MENU_DASHBOARD_ID);
+    mounted.redraw();
+    assert_eq!(listed(&mut mounted), 0);
+}
+
+#[test]
+fn the_open_split_menu_toggles_and_offers_remote_and_clone() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, runtime(&tokio));
+    mounted.redraw();
+    let entries = [SOURCE_REMOTE_ID, SOURCE_CLONE_ID];
+    let listed = |mounted: &mut Mounted| {
+        entries.iter().filter(|id| mounted.present((**id).to_owned())).count()
+    };
+    assert_eq!(listed(&mut mounted), 0);
+    mounted.click(SOURCE_MENU_ID);
+    mounted.redraw();
+    assert_eq!(listed(&mut mounted), entries.len());
+    mounted.click(SOURCE_MENU_ID);
+    mounted.redraw();
+    assert_eq!(listed(&mut mounted), 0);
 }

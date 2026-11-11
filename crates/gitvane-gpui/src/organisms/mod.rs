@@ -94,7 +94,7 @@ pub use source_editor::{SourceAction, SourceEditor, source_editor};
 pub use stack::{StackHandler, stack_panel, stack_toolbar};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;
-pub use tab_strip::tab_strip;
+pub use tab_strip::{TabStrip, tab_strip};
 pub use working_tree::{
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, working_tree,
 };

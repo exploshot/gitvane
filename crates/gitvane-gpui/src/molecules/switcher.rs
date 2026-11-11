@@ -121,7 +121,6 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .py_1()
             .text_sm()
             .text_color(rgb(palette.text))
-            .tooltip(text_tooltip(tooltip))
             .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
             .child(
                 div()
@@ -143,6 +142,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
         true,
         on_click,
     )
+    .tooltip(text_tooltip(tooltip))
     .into_any_element()
 }
 

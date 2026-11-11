@@ -483,8 +483,56 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
     ));
     assert!(matches!(
         subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(3),
-        Err(ManagementRefusal::NoSubtreeRemote)
+        Err(ManagementRefusal::SubtreeIndex)
     ));
+    assert_ne!(ManagementRefusal::SubtreeIndex.line(), ManagementRefusal::NoSubtreeRemote.line());
+}
+
+#[test]
+fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
+    let mut model = subtree_model(None, true);
+    model.set_draft(format!("{SUBTREE_REMOTE} v2 --squash"));
+    assert!(matches!(
+        model.subtree_pull_plan(0).map(|plan| plan.operation),
+        Ok(MutationOperation::PullSubtree { request })
+            if request.remote_url == SUBTREE_REMOTE && request.git_ref == "v2" && request.squash
+    ));
+    model.set_draft("a b c".to_owned());
+    assert!(matches!(model.subtree_pull_plan(0), Err(ManagementRefusal::SubtreeSpec)));
+}
+
+#[test]
+fn add_subtree_needs_a_prefix_and_a_remote_and_takes_an_optional_ref() {
+    let mut model = subtree_model(None, true);
+    for draft in ["", SUBTREE_PREFIX, "a b c d", "--squash a"] {
+        model.set_draft(draft.to_owned());
+        assert!(matches!(model.add_subtree(), Err(ManagementRefusal::SubtreeSpec)), "{draft}");
+    }
+    model.set_draft(format!("{SUBTREE_PREFIX} {SUBTREE_REMOTE}"));
+    assert!(matches!(
+        model.add_subtree().map(|plan| plan.operation),
+        Ok(MutationOperation::AddSubtree { request })
+            if request.prefix == SUBTREE_PREFIX
+                && request.remote_url == SUBTREE_REMOTE
+                && request.git_ref == "HEAD"
+                && !request.squash
+    ));
+    model.set_draft(format!("--squash {SUBTREE_PREFIX} {SUBTREE_REMOTE} main"));
+    assert!(matches!(
+        model.add_subtree().map(|plan| plan.operation),
+        Ok(MutationOperation::AddSubtree { request })
+            if request.git_ref == "main" && request.squash
+    ));
+}
+
+#[test]
+fn the_subtrees_tab_has_its_own_label_slug_and_add_input() {
+    let tab = ManagementTab::Subtrees;
+    assert_eq!(tab.label(), copy::MANAGE_SUBTREES);
+    let slugs: Vec<&str> = ManagementTab::ALL.iter().map(|other| other.slug()).collect();
+    assert_eq!(slugs.iter().filter(|slug| **slug == tab.slug()).count(), 1);
+    assert_eq!(tab.slug(), gitvane_gpui::element_ids::SLUG_SUBTREES);
+    assert!(matches!(tab.input().map(|spec| spec.submit), Some(ManagementAction::AddSubtree)));
 }
 
 fn remote(name: &str) -> RemoteEntry {

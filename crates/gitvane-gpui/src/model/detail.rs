@@ -20,7 +20,6 @@ const INITIALS_LENGTH: usize = 2;
 #[derive(Debug, Clone)]
 pub struct CommitHeader {
     pub sha: String,
-    pub short: String,
     pub summary: SharedString,
     pub body: Option<SharedString>,
     pub author: SharedString,
@@ -43,7 +42,6 @@ impl CommitHeader {
     pub fn new(node: &CommitNode, now_seconds: i64) -> Self {
         Self {
             sha: node.sha.clone(),
-            short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: SharedString::from(node.summary.clone()),
             body: node
                 .body
@@ -254,6 +252,10 @@ impl DetailModel {
 
     pub fn missing_sha(&self) -> Option<&str> {
         self.missing.as_deref()
+    }
+
+    pub fn mark_clock_failed(&mut self) {
+        self.clear(DetailStatus::Failed);
     }
 
     pub fn mark_copied(&mut self, sha: &str) {

@@ -4,9 +4,8 @@ use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 use crate::atoms::{IconName, IconSize, action_button, icon, icon_sized, pressable, text_tooltip};
 use crate::copy;
 use crate::element_ids::{
-    MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_DETAILS_TEXT_SELECTOR, TOAST_MORE_ID,
-    TOAST_MORE_SELECTOR, toast_card_id, toast_details_id, toast_details_selector, toast_dismiss_id,
-    toast_dismiss_selector,
+    MESSAGE_TOAST_SELECTOR, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, toast_card_id, toast_details_id,
+    toast_details_selector, toast_dismiss_id, toast_dismiss_selector,
 };
 use crate::theme;
 

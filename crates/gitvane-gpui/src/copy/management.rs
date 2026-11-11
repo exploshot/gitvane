@@ -1,6 +1,7 @@
 pub const MANAGE_WORKTREES: &str = "Worktrees";
 pub const MANAGE_STASHES: &str = "Stashes";
 pub const MANAGE_SUBMODULES: &str = "Submodules";
+pub const MANAGE_SUBTREES: &str = "Subtrees";
 pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
 pub const MANAGE_CLOSE: &str = "Close";
 
@@ -72,6 +73,19 @@ pub const HEALTH_CURRENT: &str = "Current";
 pub const HEALTH_UNKNOWN: &str = "Unknown";
 pub const HEALTH_PROTECTED: &str = "Protected";
 pub const UNKNOWN_VALUE: &str = "\u{2014}";
+
+pub const SUBTREE_EMPTY: &str = "No subtree history detected";
+pub const SUBTREE_INCOMPLETE: &str =
+    "Subtree history is incomplete; older commits may be unscanned or unreadable";
+pub const SUBTREE_SPLIT: &str = "Split commit";
+pub const SUBTREE_LAST_SYNC: &str = "Last synced commit";
+pub const SUBTREE_NONE: &str = "None recorded";
+pub const SUBTREE_PULL: &str = "Pull";
+pub const JOB_LOADING_SUBTREES: &str = "Loading subtrees";
+pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
+pub const SUBTREES_LOAD_FAILED: &str = "Could not load subtrees";
+pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";
+pub const REFUSAL_NO_SUBTREE_REMOTE: &str = "No remote URL is recorded for this subtree";
 
 pub const MANAGEMENT_LOADING: &str = "Loading";
 pub const MANAGEMENT_DONE: &str = "Done";

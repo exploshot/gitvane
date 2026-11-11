@@ -5,7 +5,7 @@ use shared_types::{
     BranchRemovalRequest, StashApplyRequest, StashDropRequest, StashEntry, StashSaveRequest,
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    Worktree, WorktreeUnavailableReason,
+    SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -17,6 +17,7 @@ pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
+const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,18 +25,20 @@ pub enum ManagementTab {
     Worktrees,
     Stashes,
     Submodules,
+    Subtrees,
     BranchHealth,
 }
 
 impl ManagementTab {
-    pub const ALL: [Self; 4] =
-        [Self::Worktrees, Self::Stashes, Self::Submodules, Self::BranchHealth];
+    pub const ALL: [Self; 5] =
+        [Self::Worktrees, Self::Stashes, Self::Submodules, Self::Subtrees, Self::BranchHealth];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Worktrees => copy::MANAGE_WORKTREES,
             Self::Stashes => copy::MANAGE_STASHES,
             Self::Submodules => copy::MANAGE_SUBMODULES,
+            Self::Subtrees => copy::MANAGE_SUBTREES,
             Self::BranchHealth => copy::MANAGE_BRANCH_HEALTH,
         }
     }
@@ -45,6 +48,7 @@ impl ManagementTab {
             Self::Worktrees => element_ids::SLUG_WORKTREES,
             Self::Stashes => element_ids::SLUG_STASHES,
             Self::Submodules => element_ids::SLUG_SUBMODULES,
+            Self::Subtrees => element_ids::SLUG_SUBTREES,
             Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
         }
     }
@@ -61,7 +65,7 @@ impl ManagementTab {
                 submit_label: copy::STASH_SAVE,
                 submit: ManagementAction::SaveStash,
             }),
-            Self::Submodules | Self::BranchHealth => None,
+            Self::Submodules | Self::Subtrees | Self::BranchHealth => None,
         }
     }
 }
@@ -89,6 +93,7 @@ pub enum ManagementAction {
     UpdateSubmodule(usize),
     RemoveSubmodule(usize),
     OpenSubmodule(usize),
+    PullSubtree(usize),
     Confirm,
     Cancel,
 }
@@ -112,6 +117,7 @@ pub enum ManagementRefusal {
     EmptyName,
     InvalidName,
     NoParent,
+    NoSubtreeRemote,
 }
 
 impl ManagementRefusal {
@@ -120,6 +126,7 @@ impl ManagementRefusal {
             Self::EmptyName => copy::REFUSAL_NAME_EMPTY,
             Self::InvalidName => copy::REFUSAL_NAME_INVALID,
             Self::NoParent => copy::REFUSAL_NO_PARENT,
+            Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
         }
     }
 }
@@ -154,6 +161,7 @@ pub struct ManagementModel {
     worktrees: Option<Vec<Worktree>>,
     submodules: Option<SubmoduleListing>,
     inspection: Option<SubmoduleInspection>,
+    subtrees: Option<SubtreeListing>,
     hygiene: Option<BranchHygieneReport>,
     pending: Option<Pending>,
 }
@@ -174,6 +182,7 @@ impl ManagementModel {
                 self.submodules = None;
                 self.inspection = None;
             }
+            ManagementTab::Subtrees => self.subtrees = None,
             ManagementTab::BranchHealth => self.hygiene = None,
         }
     }
@@ -200,6 +209,10 @@ impl ManagementModel {
 
     pub fn set_inspection(&mut self, inspection: SubmoduleInspection) {
         self.inspection = Some(inspection);
+    }
+
+    pub fn set_subtrees(&mut self, listing: SubtreeListing) {
+        self.subtrees = Some(listing);
     }
 
     pub fn set_hygiene(&mut self, report: BranchHygieneReport) {
@@ -390,9 +403,36 @@ impl ManagementModel {
             | ManagementAction::RemoveBranch(_)
             | ManagementAction::InspectSubmodule(_)
             | ManagementAction::OpenSubmodule(_)
+            | ManagementAction::PullSubtree(_)
             | ManagementAction::Confirm
             | ManagementAction::Cancel => None,
         }
+    }
+
+    pub fn subtree_pull_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+        let entry = self
+            .subtrees
+            .as_ref()
+            .and_then(|listing| listing.entries.get(index))
+            .ok_or(ManagementRefusal::NoSubtreeRemote)?;
+        let remote_url = entry
+            .remote_hint
+            .clone()
+            .filter(|hint| !hint.is_empty())
+            .ok_or(ManagementRefusal::NoSubtreeRemote)?;
+        Ok(ManagementPlan {
+            operation: MutationOperation::PullSubtree {
+                request: SubtreePullRequest {
+                    prefix: entry.prefix.clone(),
+                    remote_url,
+                    git_ref: SUBTREE_DEFAULT_REF.to_owned(),
+                    squash: false,
+                    configured_remote: None,
+                },
+            },
+            job: copy::JOB_PULLING_SUBTREE,
+            failure: copy::SUBTREE_PULL_FAILED,
+        })
     }
 
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {
@@ -441,6 +481,18 @@ impl ManagementModel {
                         actions: Vec::new(),
                     });
                     rows_or(entries.chain(issues).chain(truncated), copy::SUBMODULE_EMPTY)
+                }
+            },
+            Some(ManagementTab::Subtrees) => match &self.subtrees {
+                None => ManagementBody::Loading,
+                Some(listing) => {
+                    let entries = listing.entries.iter().enumerate().map(subtree_row);
+                    let incomplete = (!listing.complete).then(|| ManagementRow {
+                        label: copy::SUBTREE_INCOMPLETE.to_owned(),
+                        detail: String::new(),
+                        actions: Vec::new(),
+                    });
+                    rows_or(entries.chain(incomplete), copy::SUBTREE_EMPTY)
                 }
             },
             Some(ManagementTab::BranchHealth) => match &self.hygiene {
@@ -656,6 +708,21 @@ fn submodule_row(
         .into_iter()
         .flatten()
         .collect(),
+    }
+}
+
+fn subtree_row((index, entry): (usize, &SubtreeEntry)) -> ManagementRow {
+    let split = match &entry.split_commit {
+        Some(oid) => short_oid(oid),
+        None => copy::SUBTREE_NONE.to_owned(),
+    };
+    ManagementRow {
+        label: entry.prefix.clone(),
+        detail: join([
+            format!("{} {split}", copy::SUBTREE_SPLIT),
+            format!("{} {}", copy::SUBTREE_LAST_SYNC, short_oid(&entry.last_sync_commit)),
+        ]),
+        actions: vec![(ManagementAction::PullSubtree(index), copy::SUBTREE_PULL)],
     }
 }
 

@@ -11,7 +11,7 @@ use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositoryStatus, SubmoduleInspection, SubmoduleListing, Worktree,
+    RepositoryStatus, SubmoduleInspection, SubmoduleListing, SubtreeListing, Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -542,6 +542,13 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             session.read(path, ReadOperation::Submodules {}).await?.into_list_submodules()
+        })
+    }
+
+    pub fn subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 

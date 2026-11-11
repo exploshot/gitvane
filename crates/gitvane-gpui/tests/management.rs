@@ -11,7 +11,7 @@ use shared_types::{
     BranchHygieneReport, BranchHygieneVerdict, RepositoryUnavailableReason, StashEntry,
     SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
     SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    Worktree, WorktreeUnavailableReason,
+    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -23,6 +23,8 @@ const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
+const SUBTREE_PREFIX: &str = "vendor/tool";
+const SUBTREE_REMOTE: &str = "https://example.test/tool.git";
 const INSPECTED_ACTIONS: usize = 6;
 
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
@@ -420,5 +422,59 @@ fn submodule_removal_needs_confirmation() {
     assert!(matches!(
         model.confirm(&[]).map(|plan| plan.operation),
         Some(MutationOperation::RemoveSubmodule { .. })
+    ));
+}
+
+fn subtree_model(hint: Option<&str>, complete: bool) -> ManagementModel {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Subtrees);
+    model.set_subtrees(SubtreeListing {
+        entries: vec![SubtreeEntry {
+            prefix: SUBTREE_PREFIX.to_owned(),
+            split_commit: None,
+            mainline_commit: None,
+            remote_hint: hint.map(str::to_owned),
+            last_sync_commit: OID.to_owned(),
+        }],
+        complete,
+        malformed_count: 0,
+    });
+    model
+}
+
+#[test]
+fn subtree_rows_list_prefixes_and_offer_pull() {
+    assert!(ManagementTab::ALL.contains(&ManagementTab::Subtrees));
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Subtrees);
+    assert!(matches!(model.body(&[]), ManagementBody::Loading));
+    model.set_subtrees(SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 });
+    assert!(matches!(model.body(&[]), ManagementBody::Notice(copy::SUBTREE_EMPTY)));
+    let listed = rows(subtree_model(Some(SUBTREE_REMOTE), false).body(&[]));
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].label, SUBTREE_PREFIX);
+    assert!(listed[0].detail.contains(copy::SUBTREE_NONE));
+    assert!(matches!(listed[0].actions[0].0, ManagementAction::PullSubtree(0)));
+    assert_eq!(listed[1].label, copy::SUBTREE_INCOMPLETE);
+    assert!(listed[1].actions.is_empty());
+}
+
+#[test]
+fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
+    let plan = subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(0);
+    assert!(matches!(
+        plan.map(|plan| plan.operation),
+        Ok(MutationOperation::PullSubtree { request })
+            if request.prefix == SUBTREE_PREFIX
+                && request.remote_url == SUBTREE_REMOTE
+                && !request.squash
+    ));
+    assert!(matches!(
+        subtree_model(None, true).subtree_pull_plan(0),
+        Err(ManagementRefusal::NoSubtreeRemote)
+    ));
+    assert!(matches!(
+        subtree_model(Some(SUBTREE_REMOTE), true).subtree_pull_plan(3),
+        Err(ManagementRefusal::NoSubtreeRemote)
     ));
 }

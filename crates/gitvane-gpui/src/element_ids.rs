@@ -616,6 +616,7 @@ pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
 pub const SLUG_WORKTREES: &str = "worktrees";
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
+pub const SLUG_SUBTREES: &str = "subtrees";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";

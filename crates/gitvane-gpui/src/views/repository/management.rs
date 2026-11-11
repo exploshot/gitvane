@@ -74,6 +74,12 @@ impl RepositoryView {
                     cx.emit(RepositoryEvent::Open(self.path.join(workdir)));
                 }
             }
+            ManagementAction::PullSubtree(index) => {
+                match self.management.subtree_pull_plan(index) {
+                    Ok(plan) => self.spawn_management_plan(plan, cx),
+                    Err(refusal) => self.refuse_management(refusal.line(), cx),
+                }
+            }
             ManagementAction::Confirm => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
@@ -108,6 +114,16 @@ impl RepositoryView {
                     copy::SUBMODULES_LOAD_FAILED,
                     reading,
                     ManagementModel::set_submodules,
+                    cx,
+                );
+            }
+            ManagementTab::Subtrees => {
+                let reading = self.runtime.subtrees(self.path.clone());
+                self.spawn_management_read(
+                    copy::JOB_LOADING_SUBTREES,
+                    copy::SUBTREES_LOAD_FAILED,
+                    reading,
+                    ManagementModel::set_subtrees,
                     cx,
                 );
             }

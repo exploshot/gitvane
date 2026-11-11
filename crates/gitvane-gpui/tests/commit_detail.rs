@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gitvane_gpui::atoms::visible_rows;
@@ -16,6 +17,7 @@ use shared_types::{
 const HUGE_FILES: usize = 100_000;
 const VIEWPORT_PX: f32 = 220.0;
 const COMMITS: usize = 3;
+const MIN_DISTINCT_PHRASES: usize = 5;
 const SNAPSHOT: &str = "snapshot";
 const NOW_SECONDS: i64 = 1_700_000_000 + 7_200;
 
@@ -107,7 +109,7 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
     assert_eq!(detail.apply(generation, Ok(files)), DetailEffect::Applied);
     assert_eq!(detail.status(), DetailStatus::Ready);
     let shown = detail.header().unwrap();
-    assert_eq!(shown.short.len(), theme::SHORT_SHA_LEN);
+    assert_eq!(shown.sha, sha(0));
     assert_eq!(shown.body.as_ref().map(|body| body.as_ref()), Some("why"));
     assert_eq!(shown.parents.len(), 2);
     assert_eq!(detail.len(), 2);
@@ -147,10 +149,67 @@ fn relative_long_picks_the_unit_and_singular_phrase() {
         (172_800, "2 days ago"),
     ];
     let observed: Vec<String> = cases.iter().map(|(elapsed, _)| at(*elapsed)).collect();
-    assert_eq!(observed.len(), cases.len());
+    let distinct: HashSet<&String> = observed.iter().collect();
+    assert!(distinct.len() >= MIN_DISTINCT_PHRASES);
     for ((_, expected), observed) in cases.iter().zip(&observed) {
         assert_eq!(observed, expected);
     }
+}
+
+#[test]
+fn initials_cover_empty_single_and_multi_word_names() {
+    let graph = graph();
+    let (base, _) = graph.detail(&sha(0)).unwrap();
+    let initials = |name: &str| {
+        let mut named = base.clone();
+        named.author.name = name.to_owned();
+        CommitHeader::new(&named, NOW_SECONDS).initials.to_string()
+    };
+    let cases = [
+        ("", copy::ANONYMOUS_INITIALS),
+        ("   ", copy::ANONYMOUS_INITIALS),
+        ("ada", "AD"),
+        ("x", "X"),
+        ("Ada Lovelace", "AL"),
+        ("ada king lovelace", "AL"),
+    ];
+    let observed: Vec<String> = cases.iter().map(|(name, _)| initials(name)).collect();
+    assert!(
+        observed.iter().filter(|value| value.as_str() == copy::ANONYMOUS_INITIALS).count() >= 2
+    );
+    for ((_, expected), observed) in cases.iter().zip(&observed) {
+        assert_eq!(observed, expected);
+    }
+}
+
+#[test]
+fn every_selection_change_clears_the_copied_hash() {
+    let graph = graph();
+    let mut detail = DetailModel::default();
+    detail.begin(header(&graph, 0));
+    detail.mark_copied(&sha(0));
+    detail.mark_commit_missing(&sha(1));
+    assert!(detail.copied().is_none());
+    detail.begin(header(&graph, 0));
+    detail.mark_copied(&sha(0));
+    detail.reset();
+    assert!(detail.copied().is_none());
+    detail.begin(header(&graph, 0));
+    detail.mark_copied(&sha(0));
+    detail.mark_clock_failed();
+    assert!(detail.copied().is_none());
+}
+
+#[test]
+fn a_clock_failure_leaves_no_stale_header() {
+    let graph = graph();
+    let mut detail = DetailModel::default();
+    let generation = detail.begin(header(&graph, 0));
+    detail.mark_clock_failed();
+    assert_eq!(detail.status(), DetailStatus::Failed);
+    assert!(detail.header().is_none());
+    assert_eq!(detail.apply(generation, Ok(Vec::new())), DetailEffect::Stale);
+    assert_eq!(detail.status(), DetailStatus::Failed);
 }
 
 #[test]

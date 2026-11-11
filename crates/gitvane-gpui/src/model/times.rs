@@ -47,26 +47,33 @@ where
     DateTime::<Utc>::from(at).with_timezone(zone).format(copy::MESSAGE_TIME_FORMAT).to_string()
 }
 
-const NOW_SECONDS: i64 = 45;
-
 struct RelativeUnit {
     divisor_seconds: i64,
-    singular: &'static str,
+    singular: Option<&'static str>,
     plural: &'static str,
 }
 
 const SECOND: RelativeUnit =
-    RelativeUnit { divisor_seconds: 1, singular: "1 second ago", plural: "seconds" };
-const MINUTE: RelativeUnit =
-    RelativeUnit { divisor_seconds: 60, singular: "1 minute ago", plural: "minutes" };
-const HOUR: RelativeUnit =
-    RelativeUnit { divisor_seconds: 3_600, singular: "1 hour ago", plural: "hours" };
-const DAY: RelativeUnit =
-    RelativeUnit { divisor_seconds: 86_400, singular: "yesterday", plural: "days" };
+    RelativeUnit { divisor_seconds: 1, singular: None, plural: copy::RELATIVE_SECONDS };
+const MINUTE: RelativeUnit = RelativeUnit {
+    divisor_seconds: SECONDS_PER_MINUTE,
+    singular: Some(copy::RELATIVE_MINUTE_AGO),
+    plural: copy::RELATIVE_MINUTES,
+};
+const HOUR: RelativeUnit = RelativeUnit {
+    divisor_seconds: SECONDS_PER_HOUR,
+    singular: Some(copy::RELATIVE_HOUR_AGO),
+    plural: copy::RELATIVE_HOURS,
+};
+const DAY: RelativeUnit = RelativeUnit {
+    divisor_seconds: SECONDS_PER_DAY,
+    singular: Some(copy::RELATIVE_YESTERDAY),
+    plural: copy::RELATIVE_DAYS,
+};
 
 pub fn relative_long(now_seconds: i64, timestamp: i64) -> String {
     let elapsed = now_seconds.saturating_sub(timestamp).max(0);
-    if elapsed < NOW_SECONDS {
+    if elapsed < RELATIVE_NOW_SECONDS {
         return copy::RELATIVE_NOW.to_owned();
     }
     let unit = if elapsed < MINUTE.divisor_seconds {
@@ -78,8 +85,8 @@ pub fn relative_long(now_seconds: i64, timestamp: i64) -> String {
     } else {
         DAY
     };
-    match elapsed / unit.divisor_seconds {
-        1 => unit.singular.to_owned(),
-        amount => copy::relative_plural(amount, unit.plural),
+    match (elapsed / unit.divisor_seconds, unit.singular) {
+        (1, Some(singular)) => singular.to_owned(),
+        (amount, _) => copy::relative_plural(amount, unit.plural),
     }
 }

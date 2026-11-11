@@ -631,6 +631,7 @@ impl RepositoryView {
         let now = match now_seconds() {
             Ok(now) => now,
             Err(error) => {
+                self.detail.mark_clock_failed();
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx)
                 });

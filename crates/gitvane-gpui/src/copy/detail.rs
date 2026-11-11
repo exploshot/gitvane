@@ -26,8 +26,14 @@ pub const HASH_MERGE_EXPLANATION: &str =
 pub const HASH_REVEAL: &str = "Show commit in History";
 pub const HASH_COPY: &str = "Copy full commit hash";
 pub const HASH_COPIED: &str = "Copied";
+pub const RELATIVE_MINUTE_AGO: &str = "1 minute ago";
+pub const RELATIVE_HOUR_AGO: &str = "1 hour ago";
+pub const RELATIVE_YESTERDAY: &str = "yesterday";
+pub const RELATIVE_SECONDS: &str = "seconds";
+pub const RELATIVE_MINUTES: &str = "minutes";
+pub const RELATIVE_HOURS: &str = "hours";
+pub const RELATIVE_DAYS: &str = "days";
 pub const ANONYMOUS_INITIALS: &str = "?";
-pub const RELATIVE_NOW: &str = "now";
 pub const DETAIL_FILE_NOT_IN_DIFF: &str = "The selected file is not in the loaded diff";
 pub const JOB_LOADING_DETAIL: &str = "Loading commit details";
 
@@ -35,19 +41,15 @@ pub fn detail_committed(when: &str) -> String {
     format!("committed {when}")
 }
 
+pub const TOOLTIP_LINE_BREAK: &str = "\n";
+
 pub fn hash_reveal_tooltip(explanation: Option<&str>, sha: &str) -> String {
     let lines: Vec<&str> = explanation.into_iter().chain([HASH_REVEAL, sha]).collect();
-    lines.join(
-        "
-",
-    )
+    lines.join(TOOLTIP_LINE_BREAK)
 }
 
 pub fn hash_copy_tooltip(sha: &str) -> String {
-    format!(
-        "{HASH_COPY}
-{sha}"
-    )
+    format!("{HASH_COPY}{TOOLTIP_LINE_BREAK}{sha}")
 }
 
 pub fn relative_plural(amount: i64, unit: &str) -> String {

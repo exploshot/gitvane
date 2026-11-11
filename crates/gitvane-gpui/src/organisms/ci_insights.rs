@@ -58,7 +58,7 @@ pub fn ci_insights_panel(
 ) -> Div {
     let content = match body {
         CiInsightsBody::Loading => empty_state(copy::CI_LOADING, None, CI_NOTICE_SELECTOR),
-        CiInsightsBody::Notice(line) => empty_state(*line, None, CI_NOTICE_SELECTOR),
+        CiInsightsBody::Notice(line) => empty_state(line, None, CI_NOTICE_SELECTOR),
         CiInsightsBody::Ready(view) => report(view),
     };
     div()

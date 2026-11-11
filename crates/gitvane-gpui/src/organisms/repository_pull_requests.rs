@@ -120,7 +120,7 @@ fn body_content(
             div().child(empty_state(copy::REPO_PR_LOADING, None, REPO_PR_NOTICE_SELECTOR))
         }
         RepositoryPullRequestsBody::Notice { line, detail } => div()
-            .child(empty_state(*line, None, REPO_PR_NOTICE_SELECTOR))
+            .child(empty_state(line, None, REPO_PR_NOTICE_SELECTOR))
             .children(detail.clone().map(|detail| muted_text(SharedString::from(detail)))),
         RepositoryPullRequestsBody::Local(rows) => local_list(rows),
         RepositoryPullRequestsBody::Linked(view) => linked(view, selected, on_action),
@@ -176,5 +176,5 @@ pub fn repository_pull_requests_panel(
                 ),
         )
         .children(view.body.map(|body| body_content(body, view.selected, on_action)))
-        .children(view.selected.and_then(|_| view.ci).map(|ci| ci_insights_panel(ci, on_action)))
+        .children(view.selected.and(view.ci).map(|ci| ci_insights_panel(ci, on_action)))
 }

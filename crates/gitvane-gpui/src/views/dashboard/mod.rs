@@ -35,7 +35,7 @@ use crate::element_ids::{
 use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
-use crate::model::{DashboardModel, FooterBranch};
+use crate::model::{DashboardModel, FooterBranch, RowView};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{CloneUpdates, DashboardRuntime};
 use crate::theme;
@@ -127,6 +127,10 @@ impl DashboardView {
 
     pub fn model(&self) -> &DashboardModel {
         &self.model
+    }
+
+    pub fn every_recent(&self) -> Vec<RowView> {
+        DashboardModel::every_row(&self.snapshot, &Local)
     }
 
     pub fn footer_branch(&self) -> Option<FooterBranch> {

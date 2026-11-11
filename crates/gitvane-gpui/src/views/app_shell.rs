@@ -126,6 +126,13 @@ impl AppShell {
             DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
         })
         .detach();
+        cx.observe(&self.dashboard, |this, dashboard, cx| {
+            if let Some(repository) = &this.repository {
+                let recents = dashboard.read(cx).every_recent();
+                repository.view.update(cx, |view, cx| view.set_recents(recents, cx));
+            }
+        })
+        .detach();
         self.repository_runtime = Some(runtime);
         self
     }
@@ -403,7 +410,7 @@ impl AppShell {
         let drafts = Rc::clone(&self.drafts);
         let header = RepositoryHeader {
             label: label.clone(),
-            recents: self.dashboard.read(cx).model().rows.clone(),
+            recents: self.dashboard.read(cx).every_recent(),
         };
         let view = cx.new(|cx| {
             RepositoryView::new(runtime, path.clone(), header, messages, jobs, drafts, cx)

@@ -30,8 +30,8 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CommandKind, CommitDrafts, Listing, RemoteHostState, RowBody, RowView, StatusTone,
-    ToolbarAction, ToolbarMenu, remote_host_section,
+    CommandKind, CommitDrafts, Listing, RemoteHostState, RowBody, RowView, StatusTone, ToolbarMenu,
+    remote_host_section,
 };
 use gitvane_gpui::molecules::switcher_item_id;
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
@@ -709,7 +709,7 @@ fn the_refresh_action_requests_a_repository_reload() {
 }
 
 #[test]
-fn the_gear_opens_repository_settings_and_no_second_settings_control_exists() {
+fn the_gear_opens_repository_settings() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -1203,7 +1203,6 @@ fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_ri
         .collect();
     let expected = 2 + segments.len() + panel_actions.len() + CommandKind::ALL.len() + 2;
     assert_eq!(ordered.len(), expected);
-    assert!(ordered.len() >= 2 + 5 + ToolbarAction::ALL.len() + CommandKind::ALL.len());
     let present = ordered
         .iter()
         .filter(|selector| support::bounds(window, (*selector).clone()).is_some())
@@ -1263,7 +1262,25 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     });
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
     window.simulate_click(toolbar.origin + gpui::point(px(1.0), px(1.0)), gpui::Modifiers::none());
-    let required_stops = 3 + 1 + ToolbarAction::ALL.len();
+    let required_stops = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
+        .into_iter()
+        .map(str::to_owned)
+        .chain(
+            [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID, INSIGHTS_OPEN_ID]
+                .into_iter()
+                .map(str::to_owned),
+        )
+        .chain(
+            [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
+                .into_iter()
+                .map(|slug| toolbar_action_id(slug).to_string()),
+        )
+        .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
+            [command_run_id(kind.slug()).to_string(), command_options_id(kind.slug()).to_string()]
+        }))
+        .filter(|selector| support::bounds(window, selector.clone()).is_some())
+        .count();
+    assert!(required_stops >= 3 + 5 + 5 + 2 * CommandKind::ALL.len());
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {
         window.simulate_keystrokes("tab");
@@ -1273,6 +1290,12 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
         }
     }
     assert!(visited.len() >= required_stops, "tab stops {}", visited.len());
+    assert!(visited.len() < TAB_PRESSES, "tab stops {}", visited.len());
+    let anchor = focused_id(window);
+    for _ in 0..visited.len() {
+        window.simulate_keystrokes("tab");
+    }
+    assert_eq!(focused_id(window), anchor);
     window.simulate_keystrokes("tab");
     let forward = focused_id(window);
     window.simulate_keystrokes("tab");
@@ -1329,6 +1352,26 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     click_support::click(window, REPOSITORY_OPEN_ID.to_owned());
     window.run_until_parked();
     assert_eq!(events.borrow().last().map(String::as_str), Some("pick"));
+    drop(mounted.view);
+}
+
+#[test]
+fn the_repository_switcher_follows_recents_pushed_while_it_is_open() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
+    wait_redrawn(window, "empty repository switcher", |cx| {
+        support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some()
+    });
+    let recent_item = switcher_item_id(&REPOSITORY_SWITCHER_ID.into(), 0).to_string();
+    assert!(support::bounds(window, recent_item.clone()).is_none());
+    let pushed = vec![recent_row("/recent/pushed-repository", "pushed-repository")];
+    window.update(|_, cx| mounted.view.update(cx, |view, cx| view.set_recents(pushed, cx)));
+    wait_redrawn(window, "pushed recents", |cx| support::bounds(cx, recent_item.clone()).is_some());
+    assert!(support::bounds(window, SWITCHER_EMPTY_SELECTOR.to_owned()).is_none());
     drop(mounted.view);
 }
 

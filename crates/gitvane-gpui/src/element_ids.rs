@@ -22,6 +22,7 @@ pub const SCOPE_CLEAR_ID: &str = "scope-clear";
 pub const SCOPE_CLEAR_SELECTOR: &str = "scope-clear";
 pub const ATTENTION_FOOTER_ID: &str = "attention-footer";
 pub const ATTENTION_FOOTER_SELECTOR: &str = "attention-footer";
+pub const SWITCHER_ROWS_ID: &str = "switcher-rows";
 pub const RECENTS_EMPTY_SELECTOR: &str = "recents-empty";
 pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";

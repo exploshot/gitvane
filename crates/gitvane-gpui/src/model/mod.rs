@@ -253,6 +253,13 @@ impl DashboardModel {
         }
     }
 
+    pub fn every_row<Tz: TimeZone>(snapshot: &DashboardSnapshot, zone: &Tz) -> Vec<RowView>
+    where
+        Tz::Offset: Display,
+    {
+        snapshot.rows.iter().map(|row| rows::row_view(row, snapshot, None, zone)).collect()
+    }
+
     pub fn from_snapshot<Tz: TimeZone>(
         snapshot: &DashboardSnapshot,
         filter: &RecentFilter,

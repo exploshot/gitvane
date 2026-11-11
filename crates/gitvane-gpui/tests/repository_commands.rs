@@ -440,7 +440,8 @@ fn toolbar_enablement_follows_readiness_and_the_running_command() {
     let loading = ToolbarReadiness { ready: false, running: None };
     assert!(ToolbarAction::Refresh.enabled(ready));
     assert!(!ToolbarAction::Refresh.enabled(loading));
-    assert!(ToolbarAction::Settings.enabled(loading));
+    assert!(ToolbarAction::Settings.enabled(ready));
+    assert!(!ToolbarAction::Settings.enabled(loading));
     assert!(ToolbarMenu::Branch.enabled(ready));
     assert!(!ToolbarMenu::Branch.enabled(loading));
     assert!(!CommandKind::ALL.is_empty());

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
 use gpui::{ClickEvent, Div, FontWeight, SharedString, Stateful, div, px, rgb};
 
@@ -37,7 +39,11 @@ fn current_pill() -> Div {
         .child(copy::GRAPH_REF_MENU_CURRENT)
 }
 
-fn action_button(entry: &GraphRefView, label: &'static str, on_act: ClickHandler) -> Stateful<Div> {
+fn action_button(
+    entry: &GraphRefView,
+    label: &'static str,
+    on_act: Rc<ClickHandler>,
+) -> Stateful<Div> {
     let palette = theme::palette();
     let selector = graph_ref_action_selector(&entry.id);
     pressable(
@@ -57,7 +63,7 @@ fn action_button(entry: &GraphRefView, label: &'static str, on_act: ClickHandler
         true,
         move |event: &ClickEvent, window, cx| {
             cx.stop_propagation();
-            on_act(event, window, cx)
+            (*on_act)(event, window, cx)
         },
     )
 }
@@ -69,16 +75,21 @@ pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div>
         Some(path) => copy::graph_ref_worktree(path),
         None => kind_detail(entry.tone).to_owned(),
     };
-    let title = SharedString::from(entry.id.clone());
+    let title = SharedString::from(entry.name.clone());
     let action = match entry.action {
         GraphRefAction::Switch => Some(copy::GRAPH_REF_MENU_SWITCH),
         GraphRefAction::OpenWorktree => Some(copy::GRAPH_REF_MENU_OPEN_WORKTREE),
         GraphRefAction::None => None,
     };
     let row_selector = graph_ref_row_selector(&entry.id);
+    let on_act = Rc::new(on_act);
+    let on_row = Rc::clone(&on_act);
+    let on_button = Rc::clone(&on_act);
     div()
         .id(graph_ref_row_id(&entry.id))
         .debug_selector(move || row_selector)
+        .cursor_pointer()
+        .on_click(move |event, window, cx| (*on_row)(event, window, cx))
         .tooltip(text_tooltip(title.clone()))
         .flex()
         .flex_none()
@@ -102,7 +113,7 @@ pub fn ref_menu_row(entry: &GraphRefView, on_act: ClickHandler) -> Stateful<Div>
         .when(entry.worktree.is_some(), |row| {
             row.child(icon_sized(IconName::FolderTree, IconSize::Chip, palette.teal))
         })
-        .when_some(action, |row, label| row.child(action_button(entry, label, on_act)))
+        .when_some(action, |row, label| row.child(action_button(entry, label, on_button)))
         .when(entry.action == GraphRefAction::None && !entry.current(), |row| {
             row.child(
                 div()

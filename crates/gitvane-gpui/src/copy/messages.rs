@@ -20,7 +20,6 @@ pub const REMOVED_WITHOUT_UNDO: &str =
     "Removed from recents; undo is unavailable because the dashboard closed";
 pub const MESSAGE_SOURCE_OPERATION: &str = "Operation";
 pub const MESSAGE_SOURCE_APPLICATION: &str = "Application";
-pub const REPOSITORY_LABEL_FAILED: &str = "Could not name the repository for its messages";
 pub const CLEAR_ALL: &str = "Clear all";
 pub const DISMISS_MESSAGE: &str = "Dismiss message";
 pub const COPY_DETAIL: &str = "Copy detail";

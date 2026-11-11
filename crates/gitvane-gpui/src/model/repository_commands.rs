@@ -124,7 +124,7 @@ impl ToolbarAction {
         match self {
             Self::Refresh => readiness.ready,
             Self::Commit | Self::Branch => readiness.idle(),
-            Self::Settings => true,
+            Self::Settings => readiness.ready,
         }
     }
 

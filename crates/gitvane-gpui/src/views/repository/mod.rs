@@ -370,6 +370,11 @@ impl RepositoryView {
         view
     }
 
+    pub fn set_recents(&mut self, recents: Vec<RowView>, cx: &mut Context<Self>) {
+        self.recents = recents;
+        cx.notify();
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
@@ -1372,11 +1377,14 @@ impl RepositoryView {
                     Listing::Listed(worktrees) => worktrees.as_slice(),
                     _ => &[],
                 };
-                data.branches
+                let mut local: Vec<_> = data
+                    .branches
                     .iter()
-                    .filter(|branch| {
-                        matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch)
-                    })
+                    .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+                    .collect();
+                local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
+                local
+                    .into_iter()
                     .map(|branch| {
                         let mut entry = GraphRefView::of(branch);
                         entry.occupy(&self.path, worktrees);
@@ -1413,18 +1421,13 @@ impl RepositoryView {
                 )
             })
         };
-        let labels: Vec<SharedString> = if names.is_empty() {
-            vec![copy::NO_REMOTES.into()]
-        } else {
-            names.into_iter().map(SharedString::from).collect()
-        };
-        let rows = labels
+        let rows = names
             .into_iter()
             .enumerate()
-            .map(|(index, title)| {
+            .map(|(index, name)| {
                 choice_row(SwitcherChoice {
                     id: switcher_item_id(&trigger, index),
-                    title,
+                    title: SharedString::from(name),
                     detail: None,
                     current: false,
                     on_click: open_settings(cx),
@@ -1436,7 +1439,8 @@ impl RepositoryView {
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let names = self.remote_names();
-        let label = (!compact && !names.is_empty()).then(|| names.len().to_string());
+        let label =
+            (!compact && !names.is_empty()).then(|| names.join(copy::REMOTE_NAME_SEPARATOR));
         let panel =
             self.switcher_open(SwitcherMenu::Remotes).then(|| self.remotes_panel(names, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
@@ -2320,21 +2324,16 @@ impl RepositoryView {
     ) -> Stateful<Div> {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let button = control_button(id, glyph, Some(label.into()), label.into(), enabled, on_click)
-            .debug_selector(move || id.to_owned());
+            .debug_selector(move || id.to_owned())
+            .h(px(theme::SEGMENT_TRACK_HEIGHT_PX));
         self.toolbar_focus.wrap(button, &id.into(), cx)
     }
 
-    fn panel_buttons(&self, cx: &mut Context<Self>) -> Div {
+    fn panel_buttons(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let insights = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.insights_action(InsightsAction::Open, cx)
         }));
-        div().flex().items_center().child(self.panel_button(
-            INSIGHTS_OPEN_ID,
-            IconName::Gauge,
-            copy::INSIGHTS_OPEN,
-            insights,
-            cx,
-        ))
+        self.panel_button(INSIGHTS_OPEN_ID, IconName::Gauge, copy::INSIGHTS_OPEN, insights, cx)
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {

@@ -9,8 +9,8 @@ use crate::atoms::{
     pressable, text_tooltip, toolbar_tab,
 };
 use crate::copy;
-use crate::element_ids::SWITCHER_EMPTY_SELECTOR;
-use crate::molecules::{DropdownAlign, dropdown_host, muted_row};
+use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID};
+use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
 use crate::theme;
 
 pub struct Segment {
@@ -61,12 +61,7 @@ fn segment(segment: Segment) -> AnyElement {
 }
 
 pub fn segmented_control(segments: Vec<Segment>) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(theme::CENTRE_TABS_PADDING_PX))
-        .children(segments.into_iter().map(segment))
+    tab_track(segments.into_iter().map(segment).collect())
 }
 
 pub fn switcher_button(
@@ -163,7 +158,15 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
         .flex()
         .flex_col()
         .p(px(theme::MENU_PADDING_PX))
-        .children(body)
+        .child(
+            div()
+                .id(SWITCHER_ROWS_ID)
+                .flex()
+                .flex_col()
+                .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .children(body),
+        )
         .children((!footer.is_empty()).then(|| {
             div()
                 .flex()

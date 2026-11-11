@@ -52,7 +52,7 @@ pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{CommandHandler, command_options_panel, command_toolbar};
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
-pub use repository_sidebar::{SelectRef, repository_sidebar};
+pub use repository_sidebar::{SelectRef, ToggleSidebar, repository_sidebar};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
 };

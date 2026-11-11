@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData, TagState,
-    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    LoadEffect, LoadGate, OperationKind, PaneLayout, RefRowKind, RefSectionKind, RepositoryData,
+    TagState, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -419,4 +419,18 @@ fn a_failed_branch_read_still_fails_the_load() {
 fn a_listed_tag_read_reports_no_failure() {
     let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
     assert!(tags.failure().is_none());
+}
+
+#[test]
+fn sidebar_collapse_shows_the_rail_and_expand_restores_the_dragged_width() {
+    let mut layout = PaneLayout::sidebar();
+    let default = layout.rendered_width();
+    layout.set_width(default + 40.0);
+    let dragged = layout.rendered_width();
+    layout.toggle();
+    assert!(layout.is_collapsed());
+    assert!(layout.rendered_width() < default);
+    layout.toggle();
+    assert!(!layout.is_collapsed());
+    assert_eq!(layout.rendered_width(), dragged);
 }

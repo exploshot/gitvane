@@ -64,7 +64,7 @@ pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
-pub use inspector::{InspectorLayout, SplitDrag, SplitSide};
+pub use inspector::{PaneLayout, SplitDrag, SplitSide};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{

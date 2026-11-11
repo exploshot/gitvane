@@ -1,3 +1,5 @@
+pub const SIDEBAR_COLLAPSE: &str = "«";
+pub const SIDEBAR_EXPAND: &str = "»";
 pub const SECTION_BRANCHES: &str = "Branches";
 pub const SECTION_REMOTES: &str = "Remotes";
 pub const SECTION_TAGS: &str = "Tags";

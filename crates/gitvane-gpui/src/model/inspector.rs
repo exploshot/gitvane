@@ -45,24 +45,26 @@ impl SplitDrag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct InspectorLayout {
+pub struct PaneLayout {
     width: f32,
     collapsed: bool,
 }
 
-impl Default for InspectorLayout {
-    fn default() -> Self {
+impl PaneLayout {
+    pub fn inspector() -> Self {
         Self { width: theme::INSPECTOR_DEFAULT_WIDTH_PX, collapsed: false }
     }
-}
 
-impl InspectorLayout {
+    pub fn sidebar() -> Self {
+        Self { width: theme::SIDEBAR_DEFAULT_WIDTH_PX, collapsed: false }
+    }
+
     pub fn width(&self) -> f32 {
         self.width
     }
 
     pub fn rendered_width(&self) -> f32 {
-        if self.collapsed { theme::INSPECTOR_RAIL_WIDTH_PX } else { self.width }
+        if self.collapsed { theme::PANE_RAIL_WIDTH_PX } else { self.width }
     }
 
     pub fn is_collapsed(&self) -> bool {

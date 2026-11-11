@@ -34,18 +34,18 @@ use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel, OperationsModel,
-    PageEffect, RepositoryData, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, PaneLayout,
+    RepositoryData, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
     DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
-    SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
-    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
-    working_tree,
+    SelectRef, ToggleSidebar, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -109,8 +109,8 @@ pub struct RepositoryView {
     author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
-    sidebar_width: f32,
-    inspector: InspectorLayout,
+    sidebar: PaneLayout,
+    inspector: PaneLayout,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
@@ -184,8 +184,8 @@ impl RepositoryView {
             author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
-            sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            inspector: InspectorLayout::default(),
+            sidebar: PaneLayout::sidebar(),
+            inspector: PaneLayout::inspector(),
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -348,6 +348,11 @@ impl RepositoryView {
 
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
+        cx.notify();
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.toggle();
         cx.notify();
     }
 
@@ -1084,7 +1089,7 @@ impl RepositoryView {
 
     fn begin_drag(&mut self, side: SplitSide, pointer_x: f32, cx: &mut Context<Self>) {
         let width = match side {
-            SplitSide::Sidebar => self.sidebar_width,
+            SplitSide::Sidebar => self.sidebar.width(),
             SplitSide::Inspector => self.inspector.width(),
         };
         self.drag = Some(SplitDrag::begin(side, pointer_x, width));
@@ -1098,7 +1103,7 @@ impl RepositoryView {
         if event.pressed_button == Some(MouseButton::Left) {
             let width = drag.width_at(f32::from(event.position.x));
             match drag.side() {
-                SplitSide::Sidebar => self.sidebar_width = width,
+                SplitSide::Sidebar => self.sidebar.set_width(width),
                 SplitSide::Inspector => self.inspector.set_width(width),
             }
         } else {
@@ -1150,6 +1155,10 @@ impl RepositoryView {
         let select_entity = entity.clone();
         let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
             select_entity.update(cx, |view, cx| view.select(id, cx));
+        });
+        let toggle_entity = entity.clone();
+        let on_toggle: ToggleSidebar = Rc::new(move |cx: &mut App| {
+            toggle_entity.update(cx, |view, cx| view.toggle_sidebar(cx));
         });
         let focused = self.filter_focus.is_focused(window);
         let filter = div().debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned()).child(
@@ -1258,9 +1267,11 @@ impl RepositoryView {
             &sections,
             self.selected.as_deref(),
             &on_select,
-            self.sidebar_width,
+            &self.sidebar,
+            &on_toggle,
         );
-        let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let handle = (!self.sidebar.is_collapsed())
+            .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
@@ -1285,7 +1296,7 @@ impl RepositoryView {
                     .flex_1()
                     .min_h_0()
                     .child(sidebar)
-                    .child(handle)
+                    .children(handle)
                     .child(workbench(history, diff, status))
                     .children(inspector_handle)
                     .child(detail),

@@ -36,12 +36,12 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
     ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
-    HunkAction as HunkKind, InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositorySettingsModel,
-    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    HunkAction as HunkKind, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, LoadEffect,
+    LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
+    RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -67,6 +67,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod context_menu;
 mod coupling;
+mod issues;
 mod management;
 mod operations;
 mod settings;
@@ -142,6 +143,8 @@ pub struct RepositoryView {
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
+    issues: IssuesModel,
+    issues_focus: FocusHandle,
     settings: RepositorySettingsModel,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
@@ -241,6 +244,8 @@ impl RepositoryView {
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
+            issues: IssuesModel::default(),
+            issues_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
@@ -394,6 +399,7 @@ impl RepositoryView {
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
         self.settings.close();
+        self.issues.close();
         self.working.mark_unavailable(reason);
     }
 
@@ -1569,6 +1575,7 @@ impl RepositoryView {
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))
+            .child(self.issues_toolbar(cx))
             .child(self.settings_toolbar(cx))
     }
 
@@ -1959,6 +1966,7 @@ impl Render for RepositoryView {
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))
             .children(self.management_panel(window, cx))
+            .children(self.issues_panel(window, cx))
             .child(body)
             .children(self.context_panel(window, cx))
     }

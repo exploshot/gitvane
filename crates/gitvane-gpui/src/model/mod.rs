@@ -16,6 +16,7 @@ mod graph;
 mod graph_columns;
 mod inspection;
 mod inspector;
+mod issues;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -83,6 +84,9 @@ pub use inspection::{
     InspectionRow, InspectionStatus,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
+pub use issues::{
+    IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
+};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{

@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use gitvane_core::issue_intake::{IssueIntake, IssueListing};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderAccount;
@@ -42,6 +43,13 @@ const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
+
+const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
+
+fn repository_text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
+}
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub type OpenFuture = RuntimeFuture<PathBuf>;
@@ -194,6 +202,7 @@ pub struct RepositoryRuntime {
     handle: Handle,
     session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
+    issues: Option<Arc<IssueIntake>>,
 }
 
 pub enum WatchMessage {
@@ -244,12 +253,52 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None }
+        Self { handle, session, remote: None, issues: None }
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self
+    }
+
+    pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
+        self.issues = Some(Arc::new(IssueIntake::new(store)));
+        self
+    }
+
+    fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
+        self.issues
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn issue_listing(&self, path: PathBuf, offset: u32) -> RuntimeFuture<IssueListing> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move { issues?.list(repository_text(&path)?, offset).await })
+    }
+
+    pub fn open_issue(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.open(repository_text(&path)?, &connection_id, &issue_id).await
+        })
+    }
+
+    pub fn link_issues(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        prefix: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.link(repository_text(&path)?, &connection_id, &prefix).await
+        })
     }
 
     pub fn remote(&self) -> Option<&Arc<RemoteRuntime>> {

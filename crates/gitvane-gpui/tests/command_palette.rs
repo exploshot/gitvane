@@ -1,7 +1,27 @@
-use gitvane_gpui::model::{CommandPalette, PaletteStep};
-use gitvane_gpui::shortcuts::{
-    FETCH_REPOSITORY_ID, OPEN_COMMAND_PALETTE_ID, Platform, REFRESH_REPOSITORY_ID, ShortcutRegistry,
+use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    FOOTER_SHORTCUTS_SELECTOR, PALETTE_SELECTOR, SHORTCUTS_MODAL_SELECTOR, palette_row_selector,
 };
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::{
+    CommandPalette, PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget,
+    RefRowKind, RefRowView, RowView, palette_entries,
+};
+use gitvane_gpui::shortcuts::{
+    FETCH_REPOSITORY_ID, OPEN_COMMAND_PALETTE_ID, Platform, REFRESH_REPOSITORY_ID,
+    ShortcutRegistry, UnstageSelected,
+};
+use gitvane_gpui::views::AppShell;
+use gpui::{Entity, Keystroke, TestAppContext, VisualTestContext};
+use tokio::runtime::Runtime;
+
+mod idle_support;
+mod shell_support;
+mod support;
+
+const SETTINGS_ROW_KEY: &str = "action-settings";
+const DASHBOARD_ROW_KEY: &str = "action-dashboard";
+const MINUS: &str = "-";
 
 #[test]
 fn commands_list_every_entry_except_the_palette_itself() {
@@ -33,7 +53,7 @@ fn the_palette_chords_are_bound_to_its_action() {
         .filter(|(id, _)| *id == OPEN_COMMAND_PALETTE_ID)
         .map(|(_, keystroke)| keystroke.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(chords, ["cmd-shift-p", "cmd-k"]);
+    assert_eq!(chords, ["cmd-shift-p", "cmd-k", "cmd-p"]);
 }
 
 #[test]
@@ -76,4 +96,227 @@ fn editing_the_query_resets_the_active_row_and_clear_empties_it() {
     assert_eq!(palette.active(4), Some(0));
     palette.clear();
     assert_eq!(palette.query(), "");
+}
+
+struct Mounted<'a> {
+    shell: Entity<AppShell>,
+    messages: Entity<MessageCentre>,
+    cx: &'a mut VisualTestContext,
+    chords: Vec<String>,
+}
+
+fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
+    let parts =
+        shell_support::mount_shell(cx, idle_support::idle_runtime(tokio), std::rc::Rc::new(|_| {}));
+    let registry = ShortcutRegistry::defaults(Platform::current());
+    let chords = registry
+        .keystrokes()
+        .into_iter()
+        .filter(|(id, _)| *id == OPEN_COMMAND_PALETTE_ID)
+        .map(|(_, keystroke)| keystroke)
+        .collect();
+    parts.cx.update(|_, cx| registry.bind(cx).expect("bind defaults"));
+    drop(parts.dashboard);
+    let mounted = Mounted { shell: parts.shell, messages: parts.messages, cx: parts.cx, chords };
+    support::redraw(mounted.cx);
+    mounted
+}
+
+impl Mounted<'_> {
+    fn redraw(&mut self) {
+        support::redraw(self.cx);
+    }
+
+    fn palette_open(&mut self) -> bool {
+        support::bounds(self.cx, PALETTE_SELECTOR.to_owned()).is_some()
+    }
+
+    fn row_present(&mut self, key: &str) -> bool {
+        support::bounds(self.cx, palette_row_selector(key)).is_some()
+    }
+
+    fn press(&mut self, keystrokes: &str) {
+        self.cx.simulate_keystrokes(keystrokes);
+        self.redraw();
+    }
+
+    fn entries(&mut self) -> Vec<PaletteEntry> {
+        self.shell.read_with(&*self.cx, |shell, cx| shell.palette_entries(cx))
+    }
+
+    fn active(&mut self) -> Option<usize> {
+        self.shell.read_with(&*self.cx, |shell, cx| shell.palette_active(cx))
+    }
+
+    fn message_count(&mut self) -> usize {
+        self.messages.read_with(&*self.cx, |messages, _| messages.entries().len())
+    }
+}
+
+fn shortcuts_open(mounted: &mut Mounted<'_>) -> bool {
+    support::bounds(mounted.cx, SHORTCUTS_MODAL_SELECTOR.to_owned()).is_some()
+}
+
+#[test]
+fn every_palette_chord_opens_and_escape_closes_it() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    assert_eq!(mounted.chords.len(), 3);
+    for chord in mounted.chords.clone() {
+        assert!(!mounted.palette_open());
+        mounted.press(&chord);
+        assert!(mounted.palette_open(), "{chord} did not open the palette");
+        mounted.press("escape");
+        assert!(!mounted.palette_open(), "escape did not close the palette after {chord}");
+    }
+}
+
+#[test]
+fn down_and_up_move_the_selection_and_wrap() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    let chord = mounted.chords[0].clone();
+    mounted.press(&chord);
+    let count = mounted.entries().len();
+    assert!(count >= 3);
+    assert_eq!(mounted.active(), Some(0));
+    mounted.press("down");
+    assert_eq!(mounted.active(), Some(1));
+    mounted.press("up");
+    assert_eq!(mounted.active(), Some(0));
+    mounted.press("up");
+    assert_eq!(mounted.active(), Some(count - 1));
+}
+
+#[test]
+fn enter_dispatches_the_active_entry_and_closes_the_palette() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    let chord = mounted.chords[0].clone();
+    mounted.press(&chord);
+    mounted.cx.simulate_input(copy::PALETTE_ACTION_SETTINGS);
+    mounted.redraw();
+    let entries = mounted.entries();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].key, SETTINGS_ROW_KEY);
+    assert_eq!(entries[0].target, PaletteTarget::Action(PaletteAction::Settings));
+    mounted.press("enter");
+    assert!(!mounted.palette_open());
+    assert_eq!(mounted.message_count(), 1);
+}
+
+#[test]
+fn clicking_a_row_picks_it_and_closes_the_palette() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    let chord = mounted.chords[1].clone();
+    mounted.press(&chord);
+    assert!(mounted.row_present(DASHBOARD_ROW_KEY));
+    support::click(mounted.cx, palette_row_selector(DASHBOARD_ROW_KEY));
+    mounted.redraw();
+    assert!(!mounted.palette_open());
+}
+
+#[test]
+fn typing_minus_in_the_palette_does_not_reach_unstage_selected() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    let reaches_unstage = |mounted: &mut Mounted<'_>| {
+        mounted.cx.update(|window, cx| {
+            let (bindings, _) = cx.key_bindings().borrow().bindings_for_input(
+                &[Keystroke::parse(MINUS).expect("keystroke")],
+                &window.context_stack(),
+            );
+            bindings.iter().any(|binding| binding.action().as_any().is::<UnstageSelected>())
+        })
+    };
+    assert!(reaches_unstage(&mut mounted));
+    let chord = mounted.chords[0].clone();
+    mounted.press(&chord);
+    assert!(mounted.palette_open());
+    assert!(!reaches_unstage(&mut mounted));
+    mounted.press(MINUS);
+    assert!(mounted.palette_open());
+    assert!(mounted.entries().iter().all(|entry| entry.label.contains(MINUS)
+        || entry.tokens.iter().any(|token| token.contains(MINUS))));
+}
+
+#[test]
+fn the_palette_and_the_shortcuts_overlay_are_mutually_exclusive() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio);
+    let chord = mounted.chords[0].clone();
+    mounted.press(&chord);
+    mounted.cx.dispatch_action(gitvane_gpui::shortcuts::OpenShortcuts);
+    mounted.redraw();
+    assert!(shortcuts_open(&mut mounted));
+    assert!(!mounted.palette_open());
+    mounted.press(&chord);
+    assert!(mounted.palette_open());
+    assert!(!shortcuts_open(&mut mounted));
+    assert!(support::bounds(mounted.cx, FOOTER_SHORTCUTS_SELECTOR.to_owned()).is_some());
+}
+
+fn ref_row(id: &str, label: &str) -> RefRowView {
+    RefRowView {
+        id: id.to_owned(),
+        kind: RefRowKind::LocalBranch,
+        label: label.to_owned(),
+        current: false,
+        ahead: 0,
+        behind: 0,
+    }
+}
+
+#[test]
+fn entity_search_matches_refs_and_caps_each_section() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let refs = (0..12)
+        .map(|index| ref_row(&format!("refs/heads/topic-{index}"), &format!("topic-{index}")))
+        .chain([ref_row("refs/heads/main", "main")])
+        .collect::<Vec<_>>();
+    let sources = PaletteSources {
+        registry: &registry,
+        repositories: &[] as &[RowView],
+        refs: &refs,
+        pull_requests: &[],
+        repository_open: true,
+    };
+    let topics = palette_entries(&sources, "TOPIC");
+    let matched =
+        topics.iter().filter(|entry| matches!(entry.target, PaletteTarget::Ref(_))).count();
+    assert_eq!(matched, gitvane_gpui::model::PALETTE_RESULT_LIMIT);
+    let main = palette_entries(&sources, "main");
+    assert_eq!(
+        main.iter().filter(|entry| matches!(entry.target, PaletteTarget::Ref(_))).count(),
+        1
+    );
+    assert!(palette_entries(&sources, "zzz-no-such-thing").is_empty());
+}
+
+#[test]
+fn repository_actions_appear_only_with_an_open_repository() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let sources = |repository_open| PaletteSources {
+        registry: &registry,
+        repositories: &[],
+        refs: &[],
+        pull_requests: &[],
+        repository_open,
+    };
+    let actions = |open| {
+        palette_entries(&sources(open), "")
+            .into_iter()
+            .filter(|entry| matches!(entry.target, PaletteTarget::Action(_)))
+            .count()
+    };
+    let closed = actions(false);
+    assert_eq!(closed, 2);
+    assert_eq!(actions(true), 10);
 }

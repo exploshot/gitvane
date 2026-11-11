@@ -191,3 +191,7 @@ path = "tests/ci_insights.rs"
 [[test]]
 name = "dependency_insights"
 path = "tests/dependency_insights.rs"
+
+[[test]]
+name = "surface_exclusivity"
+path = "tests/surface_exclusivity.rs"

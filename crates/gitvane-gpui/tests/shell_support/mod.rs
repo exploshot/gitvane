@@ -1,7 +1,7 @@
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, StartupSink};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::DashboardRuntime;
-use gitvane_gpui::views::{AppShell, DashboardView, StatusFooter};
+use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 
 pub struct ShellParts<'a> {
@@ -24,8 +24,4 @@ pub fn mount_shell<'a>(
     let (shell, window_cx) =
         cx.add_window_view(move |_, cx| AppShell::new(shell_dashboard, shell_messages, cx));
     ShellParts { shell, dashboard, messages, cx: window_cx }
-}
-
-pub fn footer(cx: &VisualTestContext, shell: &Entity<AppShell>) -> Entity<StatusFooter> {
-    shell.read_with(cx, |shell, _| shell.footer().clone())
 }

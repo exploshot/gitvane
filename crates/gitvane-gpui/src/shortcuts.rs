@@ -38,6 +38,7 @@ pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
 pub const ZOOM_OUT_ID: &str = "workspace-zoom-out";
 pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
 
+pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 
@@ -201,7 +202,8 @@ static ZOOM_IN_ALIASES: [Chord; 4] = [
     Chord::fixed(true, false, true, "+"),
     Chord::fixed(true, false, false, "add"),
 ];
-static PALETTE_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "k")];
+static PALETTE_ALIASES: [Chord; 2] =
+    [Chord::fixed(true, false, false, "k"), Chord::fixed(true, false, false, "p")];
 static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 

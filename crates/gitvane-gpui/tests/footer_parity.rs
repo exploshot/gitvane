@@ -1,6 +1,4 @@
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
@@ -12,93 +10,24 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
 use gitvane_gpui::model::{ManagedPage, SettingsDestination};
-use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
+use gitvane_gpui::runtime::DashboardRuntime;
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITORY_ID};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
+mod idle_support;
 mod shell_support;
 mod support;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
 use shared_errors::Error;
 use shared_types::profile_writer::{ProfilePeerUnknownCause, ProfileWriterState};
-use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::{BranchRef, RepositoryStatus};
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard::{
-    DashboardFuture, DashboardPolicy, DashboardService, DashboardSource, RetryPolicy,
-};
-use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
-use workspace_runtime::operational_repository::RepositoryGrantList;
-
-struct EmptySource;
-
-impl DashboardSource for EmptySource {
-    fn recent(&self) -> DashboardFuture<'_, Vec<RecentRepositoryEntry>> {
-        Box::pin(async move { Ok(Vec::new()) })
-    }
-
-    fn grants(&self) -> DashboardFuture<'_, RepositoryGrantList> {
-        Box::pin(async move { Ok(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 }) })
-    }
-
-    fn probe(&self, _path: String) -> DashboardFuture<'_, bool> {
-        Box::pin(async move { Ok(false) })
-    }
-
-    fn status(&self, _path: String) -> DashboardFuture<'_, RepositoryStatus> {
-        Box::pin(async move { Err(Error::Validation { reason: "unused".to_owned() }) })
-    }
-
-    fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {
-        Box::pin(async move { Ok(Vec::new()) })
-    }
-}
-
-struct IdleReopener;
-
-impl RemoteReopener for IdleReopener {
-    fn connect(&self, _path: String) -> ConnectFuture<'_> {
-        Box::pin(async move { Err(shared_errors::RemoteConnectError::Cancelled) })
-    }
-
-    fn open(&self, _endpoint: String) -> DashboardFuture<'_, ()> {
-        Box::pin(async move { Ok(()) })
-    }
-}
-
-struct IdleActions;
-
-impl RepositoryActions for IdleActions {
-    fn open(&self, path: PathBuf) -> OpenFuture {
-        Box::pin(async move { Ok(path) })
-    }
-
-    fn remove(&self, path: String) -> RuntimeFuture<RecentRepositoryEntry> {
-        Box::pin(async move {
-            Ok(RecentRepositoryEntry { path, opened_at: 1, availability: None, remote: None })
-        })
-    }
-
-    fn restore(&self, _entry: RecentRepositoryEntry) -> RuntimeFuture<()> {
-        Box::pin(async move { Ok(()) })
-    }
-}
 
 struct Mounted<'a> {
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
     shell: Entity<AppShell>,
     cx: &'a mut VisualTestContext,
-}
-
-fn runtime(tokio: &Runtime) -> DashboardRuntime {
-    let service = DashboardService::new(Arc::new(EmptySource), DashboardPolicy::STANDARD);
-    let reopen = Arc::new(RemoteReopen::new(
-        Arc::new(IdleReopener) as Arc<dyn RemoteReopener>,
-        RetryPolicy::STANDARD,
-    ));
-    DashboardRuntime::new(tokio.handle().clone(), service, reopen, Arc::new(IdleActions))
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
@@ -150,7 +79,7 @@ impl Mounted<'_> {
 fn jobs_indicator_follows_running_queued_and_finished_jobs() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     assert!(!mounted.present(FOOTER_JOBS_SELECTOR.to_owned()));
     let jobs = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.jobs().clone());
@@ -188,7 +117,7 @@ fn jobs_indicator_follows_running_queued_and_finished_jobs() {
 fn finishing_an_untracked_job_is_a_typed_error() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     let jobs = mounted.dashboard.read_with(&*mounted.cx, |view, _| view.jobs().clone());
     let outcome =
         jobs.update(&mut *mounted.cx, |jobs, cx| jobs.finish(u64::MAX, JobOutcome::Finished, cx));
@@ -199,7 +128,7 @@ fn finishing_an_untracked_job_is_a_typed_error() {
 fn profile_writer_badge_reflects_the_derived_state() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     assert!(!mounted.present(FOOTER_PROFILE_WRITER_SELECTOR.to_owned()));
     mounted
@@ -229,7 +158,7 @@ fn profile_writer_badge_reflects_the_derived_state() {
 fn profile_writer_refresh_failure_lands_in_the_message_centre_once() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     for _ in 0..2 {
         mounted.footer_update(|footer, cx| {
             footer.apply_profile_writer(Err(Error::Validation { reason: "probe".to_owned() }), cx)
@@ -253,7 +182,7 @@ const COALESCED_CODES: [&str; 2] = ["first", "second"];
 fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_bar() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     for _ in 0..REPEATED_PUSHES {
         mounted
             .messages
@@ -278,7 +207,7 @@ fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_
 fn dismissing_covered_entries_shrinks_then_removes_the_coalesced_toast() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     for _ in 0..REPEATED_PUSHES {
         mounted
             .messages
@@ -318,7 +247,7 @@ fn dismissing_covered_entries_shrinks_then_removes_the_coalesced_toast() {
 fn shortcuts_button_opens_and_closes_the_modal_listing_every_binding() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     assert!(!mounted.present(SHORTCUTS_MODAL_SELECTOR.to_owned()));
     mounted.click(FOOTER_SHORTCUTS_SELECTOR);
@@ -341,7 +270,7 @@ fn shortcuts_button_opens_and_closes_the_modal_listing_every_binding() {
 fn the_open_shortcuts_action_toggles_the_modal() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     let previous = mounted.footer_update(|footer, _| footer.trigger_focus().clone());
     mounted.cx.update(|window, cx| window.focus(&previous, cx));
@@ -361,7 +290,7 @@ fn the_open_shortcuts_action_toggles_the_modal() {
 fn typing_in_the_modal_filters_the_sections_and_shows_the_empty_state() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     mounted.click(FOOTER_SHORTCUTS_SELECTOR);
     mounted.redraw();
@@ -391,7 +320,7 @@ fn open_jobs_panel(mounted: &mut Mounted<'_>) {
 fn assert_modal_reopens_after_closing_with_jobs_open(close: impl FnOnce(&mut Mounted<'_>)) {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     open_jobs_panel(&mut mounted);
     mounted.cx.dispatch_action(OpenShortcuts);
     mounted.redraw();
@@ -422,7 +351,7 @@ fn a_backdrop_click_with_a_popover_open_leaves_the_chord_working() {
 fn the_shortcuts_chord_closes_an_open_popover_and_escape_leaves_the_chord_working() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     open_jobs_panel(&mut mounted);
     mounted.cx.dispatch_action(OpenShortcuts);
     mounted.redraw();
@@ -440,12 +369,12 @@ fn the_shortcuts_chord_closes_an_open_popover_and_escape_leaves_the_chord_workin
 fn escape_closes_the_jobs_popover_and_restores_trigger_focus() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     open_jobs_panel(&mut mounted);
     mounted.cx.simulate_keystrokes("escape");
     mounted.redraw();
     assert!(!mounted.present(JOBS_PANEL_SELECTOR.to_owned()));
-    let footer = shell_support::footer(mounted.cx, &mounted.shell);
+    let footer = mounted.shell.read_with(&*mounted.cx, |shell, _| shell.footer().clone());
     let focus = footer.read_with(&*mounted.cx, |footer, _| footer.jobs_trigger_focus().clone());
     assert!(mounted.cx.update(|window, _| focus.is_focused(window)));
 }
@@ -454,7 +383,7 @@ fn escape_closes_the_jobs_popover_and_restores_trigger_focus() {
 fn an_outside_click_closes_the_jobs_popover() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     open_jobs_panel(&mut mounted);
     mounted.click(FOOTER_SHORTCUTS_SELECTOR);
     mounted.redraw();
@@ -465,7 +394,7 @@ fn an_outside_click_closes_the_jobs_popover() {
 fn copying_an_unknown_message_reports_a_typed_failure() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     assert_eq!(mounted.message_count(), 0);
     mounted.messages.update(&mut *mounted.cx, |messages, cx| messages.copy_detail(u64::MAX, cx));
     let summaries = mounted.messages.read_with(&*mounted.cx, |messages, _| {
@@ -478,7 +407,7 @@ fn copying_an_unknown_message_reports_a_typed_failure() {
 fn informational_notices_are_capped_while_errors_are_kept() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     let pushed = theme::MESSAGE_LIMIT + 50;
     mounted.messages.update(&mut *mounted.cx, |messages, cx| {
         messages.push("failure", None, cx);
@@ -506,7 +435,7 @@ fn informational_notices_are_capped_while_errors_are_kept() {
 fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mounted = mount(&mut cx, runtime(&tokio));
+    let mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     assert_eq!(mounted.messages.read_with(&*mounted.cx, |m, _| m.entries().len()), 0);
     mounted.shell.update(&mut *mounted.cx, |shell, cx| {
         shell.open_settings(SettingsDestination::Managed(ManagedPage::About), cx)

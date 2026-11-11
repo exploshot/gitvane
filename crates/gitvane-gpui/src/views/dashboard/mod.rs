@@ -120,6 +120,10 @@ impl DashboardView {
         self.runtime.handle().clone()
     }
 
+    pub fn pull_request_panel(&self) -> Option<&Entity<PullRequestPanel>> {
+        self.pull_requests.as_ref()
+    }
+
     pub fn model(&self) -> &DashboardModel {
         &self.model
     }

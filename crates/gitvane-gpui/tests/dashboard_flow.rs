@@ -34,7 +34,7 @@ use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
 use gitvane_gpui::theme::{self, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{
-    AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel,
+    AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel, StatusFooter,
 };
 use gpui::{
     AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, ParentElement,
@@ -384,14 +384,18 @@ impl Mounted<'_> {
         support::click(self.cx, selector);
     }
 
+    fn footer(&mut self) -> Entity<StatusFooter> {
+        self.shell.read_with(&*self.cx, |shell, _| shell.footer().clone())
+    }
+
     fn footer_trigger_focused(&mut self) -> bool {
-        let footer = shell_support::footer(self.cx, &self.shell);
+        let footer = self.footer();
         let focus = footer.read_with(&*self.cx, |footer, _| footer.trigger_focus().clone());
         self.cx.update(|window, _| focus.is_focused(window))
     }
 
     fn footer_shortcuts_focused(&mut self) -> bool {
-        let footer = shell_support::footer(self.cx, &self.shell);
+        let footer = self.footer();
         let focus = footer.read_with(&*self.cx, |footer, _| footer.shortcuts_focus().clone());
         self.cx.update(|window, _| focus.is_focused(window))
     }

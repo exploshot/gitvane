@@ -1,3 +1,9 @@
+use std::path::PathBuf;
+
+use super::{PullRequestRowView, RefRowView, RepositorySurface, RowView};
+use crate::copy;
+use crate::shortcuts::ShortcutRegistry;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaletteStep {
     Previous,
@@ -37,4 +43,188 @@ impl CommandPalette {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+}
+
+pub const PALETTE_RESULT_LIMIT: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteAction {
+    Settings,
+    Dashboard,
+    Repository,
+    Surface(RepositorySurface),
+}
+
+struct ActionSpec {
+    action: PaletteAction,
+    key: &'static str,
+    label: &'static str,
+    needs_repository: bool,
+}
+
+const fn action(
+    action: PaletteAction,
+    key: &'static str,
+    label: &'static str,
+    needs_repository: bool,
+) -> ActionSpec {
+    ActionSpec { action, key, label, needs_repository }
+}
+
+const ACTIONS: [ActionSpec; 10] = [
+    action(PaletteAction::Settings, "action-settings", copy::PALETTE_ACTION_SETTINGS, false),
+    action(PaletteAction::Dashboard, "action-dashboard", copy::PALETTE_ACTION_DASHBOARD, false),
+    action(PaletteAction::Repository, "action-repository", copy::PALETTE_ACTION_REPOSITORY, true),
+    action(
+        PaletteAction::Surface(RepositorySurface::PullRequests),
+        "action-pull-requests",
+        copy::PALETTE_ACTION_PULL_REQUESTS,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Issues),
+        "action-issues",
+        copy::PALETTE_ACTION_ISSUES,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Stack),
+        "action-stack",
+        copy::PALETTE_ACTION_STACK,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Branches),
+        "action-branch",
+        copy::PALETTE_ACTION_BRANCH,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Stashes),
+        "action-stash",
+        copy::PALETTE_ACTION_STASH,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::HistoryPurge),
+        "action-history-purge",
+        copy::PALETTE_ACTION_HISTORY_PURGE,
+        true,
+    ),
+    action(
+        PaletteAction::Surface(RepositorySurface::Worktrees),
+        "action-worktrees",
+        copy::PALETTE_ACTION_WORKTREES,
+        true,
+    ),
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteTarget {
+    Command(&'static str),
+    Action(PaletteAction),
+    Repository(PathBuf),
+    Ref(String),
+    PullRequest(Box<PullRequestRowView>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteEntry {
+    pub key: String,
+    pub section: &'static str,
+    pub label: String,
+    pub detail: Option<String>,
+    pub tokens: Vec<String>,
+    pub target: PaletteTarget,
+}
+
+pub struct PaletteSources<'a> {
+    pub registry: &'a ShortcutRegistry,
+    pub repositories: &'a [RowView],
+    pub refs: &'a [RefRowView],
+    pub pull_requests: &'a [PullRequestRowView],
+    pub repository_open: bool,
+}
+
+fn matches(term: &str, values: &[&str]) -> bool {
+    term.is_empty() || values.iter().any(|value| value.to_lowercase().contains(term))
+}
+
+fn entity(
+    key: &str,
+    section: &'static str,
+    label: String,
+    detail: Option<String>,
+    target: PaletteTarget,
+) -> PaletteEntry {
+    PaletteEntry { key: key.to_owned(), section, label, detail, tokens: Vec::new(), target }
+}
+
+pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
+    let term = query.trim().to_lowercase();
+    let platform = sources.registry.platform();
+    let commands = sources.registry.commands(query).into_iter().map(|command| PaletteEntry {
+        key: command.id.to_owned(),
+        section: copy::PALETTE_SECTION_COMMANDS,
+        label: command.label.to_owned(),
+        detail: None,
+        tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
+        target: PaletteTarget::Command(command.id),
+    });
+    let actions = ACTIONS
+        .iter()
+        .filter(|spec| sources.repository_open || !spec.needs_repository)
+        .filter(|spec| matches(&term, &[spec.label]))
+        .map(|spec| {
+            entity(
+                spec.key,
+                copy::PALETTE_SECTION_ACTIONS,
+                spec.label.to_owned(),
+                None,
+                PaletteTarget::Action(spec.action),
+            )
+        });
+    let repositories = sources
+        .repositories
+        .iter()
+        .filter(|row| matches(&term, &[&row.title, &row.display_path]))
+        .take(PALETTE_RESULT_LIMIT)
+        .map(|row| {
+            entity(
+                &row.path,
+                copy::PALETTE_SECTION_REPOSITORIES,
+                row.title.clone(),
+                Some(row.display_path.clone()),
+                PaletteTarget::Repository(PathBuf::from(&row.path)),
+            )
+        });
+    let refs = sources
+        .refs
+        .iter()
+        .filter(|row| matches(&term, &[&row.label]))
+        .take(PALETTE_RESULT_LIMIT)
+        .map(|row| {
+            entity(
+                &row.id,
+                copy::PALETTE_SECTION_REFS,
+                row.label.clone(),
+                None,
+                PaletteTarget::Ref(row.id.clone()),
+            )
+        });
+    let pull_requests = sources
+        .pull_requests
+        .iter()
+        .filter(|row| matches(&term, &[&row.title, &row.reference, &row.repository]))
+        .take(PALETTE_RESULT_LIMIT)
+        .map(|row| {
+            entity(
+                &row.key,
+                copy::PALETTE_SECTION_PULL_REQUESTS,
+                format!("{} {}", row.reference, row.title),
+                Some(row.repository.clone()),
+                PaletteTarget::PullRequest(Box::new(row.clone())),
+            )
+        });
+    commands.chain(actions).chain(repositories).chain(refs).chain(pull_requests).collect()
 }

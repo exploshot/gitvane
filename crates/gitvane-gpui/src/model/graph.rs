@@ -17,6 +17,10 @@ const SNAPSHOT_RESTART_LIMIT: u32 = 4;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
 
+pub fn row_scroll_offset_px(row: usize) -> f32 {
+    row as f32 * theme::COMMIT_ROW_HEIGHT_PX
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitRowView {
     pub index: usize,

@@ -33,8 +33,8 @@ use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchS
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, PageRequest, RepositoryData, StackOutcome,
-    StackPlan, TagState,
+    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
+    StackOutcome, StackPlan,
 };
 use crate::remote::RemoteRuntime;
 
@@ -267,7 +267,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
-            let tags = TagState::from_read(
+            let tags = Listing::from_read(
                 session
                     .read(path.clone(), ReadOperation::Tags {})
                     .await
@@ -277,18 +277,16 @@ impl RepositoryRuntime {
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =
                 session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
-            let worktrees = session
-                .read(path.clone(), ReadOperation::Worktrees {})
-                .await?
-                .into_list_worktrees()?;
-            let submodules = session
-                .read(path.clone(), ReadOperation::Submodules {})
-                .await?
-                .into_list_submodules()?;
-            let subtrees = session
-                .read(path.clone(), ReadOperation::Subtrees {})
-                .await?
-                .into_list_subtrees()?;
+            let (worktrees, submodules, subtrees) = tokio::join!(
+                session.read(path.clone(), ReadOperation::Worktrees {}),
+                session.read(path.clone(), ReadOperation::Submodules {}),
+                session.read(path.clone(), ReadOperation::Subtrees {}),
+            );
+            let worktrees =
+                Listing::from_read(worktrees.and_then(|read| read.into_list_worktrees()));
+            let submodules =
+                Listing::from_read(submodules.and_then(|read| read.into_list_submodules()));
+            let subtrees = Listing::from_read(subtrees.and_then(|read| read.into_list_subtrees()));
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session
@@ -703,6 +701,20 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::BranchHygiene { base_ref, stale_after_days })
                 .await?
                 .into_branch_hygiene()
+        })
+    }
+
+    pub fn coupling(
+        &self,
+        path: PathBuf,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<shared_types::repository_insights::CouplingReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::Coupling { paths: paths.clone() })
+                .await?
+                .coupling_report(&paths)
         })
     }
 

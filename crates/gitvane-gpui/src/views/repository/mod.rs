@@ -41,7 +41,7 @@ use crate::model::{
     RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
     SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -59,10 +59,14 @@ use crate::runtime::{
 use crate::theme;
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
+const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
+const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
+const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
 mod context_menu;
+mod coupling;
 mod management;
 mod operations;
 mod settings;
@@ -113,6 +117,7 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     working: WorkingTreeModel,
+    coupling_paths: Vec<String>,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
     pending_file: Option<SharedString>,
@@ -215,6 +220,7 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             working: WorkingTreeModel::default(),
+            coupling_paths: Vec::new(),
             working_scroll: ScrollHandle::new(),
             working_side: None,
             pending_file: None,
@@ -288,21 +294,42 @@ impl RepositoryView {
         self.state = match self.loads.resolve(generation, outcome) {
             LoadEffect::Stale => return,
             LoadEffect::Ready(data) => {
-                self.messages.update(cx, |messages, cx| match data.tags.failure() {
-                    Some(error) => {
-                        let key = MessageKey {
-                            group: TAGS_MESSAGE_GROUP.to_owned(),
-                            kind: MessageKind::RepositoryTagsFailed,
-                            code: None,
-                        };
-                        messages.push_keyed(
-                            key,
-                            copy::TAGS_LOAD_FAILED,
-                            Some(error.to_string()),
-                            cx,
-                        );
+                let listings = [
+                    (
+                        TAGS_MESSAGE_GROUP,
+                        MessageKind::RepositoryTagsFailed,
+                        copy::TAGS_LOAD_FAILED,
+                        data.tags.failure(),
+                    ),
+                    (
+                        WORKTREES_MESSAGE_GROUP,
+                        MessageKind::RepositoryWorktreesFailed,
+                        copy::WORKTREES_LOAD_FAILED,
+                        data.worktrees.failure(),
+                    ),
+                    (
+                        SUBMODULES_MESSAGE_GROUP,
+                        MessageKind::RepositorySubmodulesFailed,
+                        copy::SUBMODULES_LOAD_FAILED,
+                        data.submodules.failure(),
+                    ),
+                    (
+                        SUBTREES_MESSAGE_GROUP,
+                        MessageKind::RepositorySubtreesFailed,
+                        copy::SUBTREES_LOAD_FAILED,
+                        data.subtrees.failure(),
+                    ),
+                ];
+                self.messages.update(cx, |messages, cx| {
+                    for (group, kind, summary, failure) in listings {
+                        match failure {
+                            Some(error) => {
+                                let key = MessageKey { group: group.to_owned(), kind, code: None };
+                                messages.push_keyed(key, summary, Some(error.to_string()), cx);
+                            }
+                            None => messages.dismiss_group(group, cx),
+                        }
                     }
-                    None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());
@@ -431,9 +458,12 @@ impl RepositoryView {
             return;
         };
         if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
-            self.graph_scroll
-                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
+            self.scroll_graph_to_row(row);
         }
+    }
+
+    fn scroll_graph_to_row(&mut self, row: usize) {
+        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -748,9 +778,9 @@ impl RepositoryView {
 
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
         match self.diff.locate_file(title) {
-            FileLocation::Row(row) => self
-                .diff_scroll
-                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX))),
+            FileLocation::Row(row) => {
+                self.diff_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))))
+            }
             FileLocation::Pending => {}
             FileLocation::Missing => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, Some(title.to_owned()), cx)
@@ -778,10 +808,12 @@ impl RepositoryView {
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
-        if let WorkingEffect::Failed(detail) = self.working.apply(generation, outcome) {
-            self.messages.update(cx, |messages, cx| {
+        match self.working.apply(generation, outcome) {
+            WorkingEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKING_LOAD_FAILED, Some(detail), cx)
-            });
+            }),
+            WorkingEffect::Applied => self.refresh_coupling(cx),
+            WorkingEffect::Stale | WorkingEffect::Unavailable => {}
         }
         cx.notify();
     }
@@ -1351,8 +1383,7 @@ impl RepositoryView {
                 .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
             return;
         };
-        let offset = index as f32 * theme::COMMIT_ROW_HEIGHT_PX;
-        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-offset)));
+        self.scroll_graph_to_row(index);
         self.select_commit(sha, parents, SelectionGesture::Replace, cx);
     }
 

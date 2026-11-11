@@ -431,6 +431,14 @@ impl WorkingTreeModel {
         self.rows.get(index).map(Rc::as_ref)
     }
 
+    pub fn staged_paths(&self) -> Vec<String> {
+        self.source
+            .iter()
+            .filter(|row| row.group == WorkingGroup::Staged)
+            .map(|row| row.path.clone())
+            .collect()
+    }
+
     pub fn staged_count(&self) -> usize {
         self.rows.iter().filter(|row| row.group == WorkingGroup::Staged).count()
     }

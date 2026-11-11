@@ -5,6 +5,7 @@ mod commit_selection;
 mod composer;
 mod conflicts;
 mod context_menu;
+mod coupling;
 mod detail;
 mod diff;
 mod engine;
@@ -62,6 +63,7 @@ pub use context_menu::{
     ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget, effect,
     items, submit,
 };
+pub use coupling::{CouplingNotice, coupling_notices};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, Unavailable,
@@ -73,7 +75,9 @@ pub use diff::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
-pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use graph::{
+    CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
+};
 pub use graph_columns::{GraphColumn, GraphColumns};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
@@ -111,10 +115,9 @@ pub use remote_workers::{
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
 pub use repository::{
-    LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
-    RefSectionKind, RepositoryData, TagState, WatchStartEffect, close_surfaces,
-    mutation_unavailable_reason, sidebar_sections, unavailable_line, unavailable_reason,
-    watch_start_effect,
+    Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
+    RefSectionKind, RepositoryData, WatchStartEffect, close_surfaces, mutation_unavailable_reason,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

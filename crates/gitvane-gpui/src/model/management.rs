@@ -10,6 +10,7 @@ use shared_types::{
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::Listing;
 use super::rebase::short_oid;
 use crate::copy;
 use crate::element_ids;
@@ -191,10 +192,10 @@ enum Pending {
 pub struct ManagementModel {
     tab: Option<ManagementTab>,
     draft: String,
-    worktrees: Option<Vec<Worktree>>,
-    submodules: Option<SubmoduleListing>,
+    worktrees: Option<Listing<Vec<Worktree>>>,
+    submodules: Option<Listing<SubmoduleListing>>,
     inspection: Option<SubmoduleInspection>,
-    subtrees: Option<SubtreeListing>,
+    subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
@@ -242,11 +243,11 @@ impl ManagementModel {
         self.draft = draft;
     }
 
-    pub fn set_worktrees(&mut self, worktrees: Vec<Worktree>) {
+    pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>) {
         self.worktrees = Some(worktrees);
     }
 
-    pub fn set_submodules(&mut self, listing: SubmoduleListing) {
+    pub fn set_submodules(&mut self, listing: Listing<SubmoduleListing>) {
         self.submodules = Some(listing);
     }
 
@@ -254,7 +255,7 @@ impl ManagementModel {
         self.inspection = Some(inspection);
     }
 
-    pub fn set_subtrees(&mut self, listing: SubtreeListing) {
+    pub fn set_subtrees(&mut self, listing: Listing<SubtreeListing>) {
         self.subtrees = Some(listing);
     }
 
@@ -289,7 +290,7 @@ impl ManagementModel {
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
         match self.pending? {
             Pending::RemoveWorktree(index) => {
-                let worktree = self.worktrees.as_ref()?.get(index)?;
+                let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
                 Some(ManagementConfirmation {
                     title: copy::REMOVE_WORKTREE_TITLE,
                     warning: copy::REMOVE_WORKTREE_WARNING,
@@ -338,7 +339,7 @@ impl ManagementModel {
         let pending = self.pending.take()?;
         match pending {
             Pending::RemoveWorktree(index) => {
-                self.worktrees.as_ref()?.get(index).map(remove_worktree_plan)
+                self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)
             }
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
             Pending::RemoveBranch(index) => self.branch_removal_plan(index),
@@ -519,6 +520,7 @@ impl ManagementModel {
         let entry = self
             .subtrees
             .as_ref()
+            .and_then(Listing::listed)
             .and_then(|listing| listing.entries.get(index))
             .ok_or(ManagementRefusal::NoSubtreeRemote)?;
         let remote_url = entry
@@ -552,7 +554,7 @@ impl ManagementModel {
     }
 
     pub fn submodule_path(&self, index: usize) -> Option<String> {
-        self.submodules.as_ref()?.entries.get(index).map(|entry| entry.path.clone())
+        self.submodules.as_ref()?.listed()?.entries.get(index).map(|entry| entry.path.clone())
     }
 
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
@@ -560,7 +562,10 @@ impl ManagementModel {
             None => ManagementBody::Notice(copy::MANAGEMENT_LOADING),
             Some(ManagementTab::Worktrees) => match &self.worktrees {
                 None => ManagementBody::Loading,
-                Some(worktrees) => {
+                Some(Listing::Unavailable(_)) => {
+                    ManagementBody::Notice(copy::WORKTREES_UNAVAILABLE)
+                }
+                Some(Listing::Listed(worktrees)) => {
                     rows_or(worktrees.iter().enumerate().map(worktree_row), copy::WORKTREE_EMPTY)
                 }
             },
@@ -569,7 +574,10 @@ impl ManagementModel {
             }
             Some(ManagementTab::Submodules) => match &self.submodules {
                 None => ManagementBody::Loading,
-                Some(listing) => {
+                Some(Listing::Unavailable(_)) => {
+                    ManagementBody::Notice(copy::SUBMODULES_UNAVAILABLE)
+                }
+                Some(Listing::Listed(listing)) => {
                     let inspection = self.inspection.as_ref();
                     let entries = listing
                         .entries
@@ -591,7 +599,8 @@ impl ManagementModel {
             },
             Some(ManagementTab::Subtrees) => match &self.subtrees {
                 None => ManagementBody::Loading,
-                Some(listing) => {
+                Some(Listing::Unavailable(_)) => ManagementBody::Notice(copy::SUBTREES_UNAVAILABLE),
+                Some(Listing::Listed(listing)) => {
                     let entries = listing.entries.iter().enumerate().map(subtree_row);
                     let incomplete = (!listing.complete).then(|| ManagementRow {
                         label: copy::SUBTREE_INCOMPLETE.to_owned(),

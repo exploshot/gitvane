@@ -64,9 +64,15 @@ fn unrelated() -> RepositoryResult {
     RepositoryResult::Read(ReadResult::ChangeToken(String::new()))
 }
 
+const DAEMON_VERSION: &str = "test-daemon";
+
 impl RemoteSession for ScriptedSession {
     fn endpoints(&self) -> Vec<String> {
         vec![ENDPOINT.to_owned()]
+    }
+
+    fn daemon_version(&self) -> String {
+        DAEMON_VERSION.to_owned()
     }
 
     fn request(&self, _endpoint: String, _operation: RepositoryOperation) -> RequestFuture<'_> {

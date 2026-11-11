@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog, SSH_CONFIG_PORT};
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
+use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use workspace_runtime::dashboard::DashboardFuture;
@@ -42,6 +43,7 @@ pub type RequestFuture<'a> =
 
 pub trait RemoteSession: Send + Sync {
     fn endpoints(&self) -> Vec<String>;
+    fn daemon_version(&self) -> String;
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_>;
     fn shutdown(&self) -> SessionFuture<'_, ()>;
     fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin>;
@@ -172,6 +174,10 @@ impl RemoteSession for HeadlessSession {
             .collect()
     }
 
+    fn daemon_version(&self) -> String {
+        self.catalog.daemon_version().to_owned()
+    }
+
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
         Box::pin(async move {
             let connection = self.connection.read().await;
@@ -235,6 +241,12 @@ impl RemoteSessionConnector for StagedConnector {
             Ok(Arc::new(HeadlessSession::new(connection)?) as Arc<dyn RemoteSession>)
         })
     }
+}
+
+pub struct RemoteHostSummary {
+    pub daemon_version: String,
+    pub repositories: usize,
+    pub specs_request: RemoteHostSpecsRequest,
 }
 
 struct LiveSession {
@@ -332,6 +344,26 @@ impl SessionRemoteReopener {
             .values()
             .find(|live| live.endpoint == endpoint)
             .map(|live| Arc::clone(&live.session)))
+    }
+
+    pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {
+        let state = self.state()?;
+        let (location, live) = state
+            .sessions
+            .iter()
+            .find(|(_, live)| live.endpoint == endpoint)
+            .ok_or(Error::RemoteSessionUnavailable)?;
+        let specs_request = RemoteHostSpecsRequest::new(
+            location.host.clone(),
+            location.user.clone(),
+            wire_port(location.port),
+        )
+        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
+        Ok(RemoteHostSummary {
+            daemon_version: live.session.daemon_version(),
+            repositories: live.session.endpoints().len(),
+            specs_request,
+        })
     }
 
     pub fn sessions(&self) -> Result<RemoteSessions> {

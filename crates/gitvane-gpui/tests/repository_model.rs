@@ -4,11 +4,12 @@ use std::path::Path;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CouplingNotice, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
-    RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide, coupling_notices,
-    repository_tab_label, shell_entries, sidebar_sections, unavailable_line, unavailable_reason,
-    watch_start_effect,
+    RemoteHostView, RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide,
+    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_types::remote_host_specs::RemoteHostSpecs;
 use shared_types::repository_insights::{
     CouplingRelation, CouplingReport, CouplingUnavailableReason,
 };
@@ -17,6 +18,10 @@ use shared_types::{
     SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
     SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
+
+const HOST_DAEMON: &str = "1.2.3";
+const HOST_ROWS: usize = 3;
+const BYTES_PER_GIBIBYTE: u64 = 1 << 30;
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
     BranchRef {
@@ -663,4 +668,53 @@ fn coupling_notices_report_the_selection_limit() {
         notices[0].summary,
         "File coupling is unavailable for 300 selected files (limit 200)."
     );
+}
+
+fn host_view(specs: Option<Listing<RemoteHostSpecs>>) -> RemoteHostView {
+    RemoteHostView { daemon_version: HOST_DAEMON.to_owned(), repositories: 2, specs }
+}
+
+fn host_labels(host: &RemoteHostView) -> Vec<String> {
+    let section = remote_host_section(host);
+    assert_eq!(section.kind, RefSectionKind::RemoteHost);
+    assert_eq!(section.groups.len(), 1);
+    let rows = &section.groups[0].rows;
+    assert_eq!(rows.len(), HOST_ROWS);
+    assert!(rows.iter().all(|row| row.kind == RefRowKind::HostNote));
+    rows.iter().map(|row| row.label.clone()).collect()
+}
+
+#[test]
+fn remote_host_section_lists_daemon_repositories_and_unrequested_specs() {
+    assert_eq!(
+        host_labels(&host_view(None)),
+        vec![
+            copy::host_daemon(HOST_DAEMON),
+            copy::host_repositories(2),
+            copy::HOST_SPECS_UNKNOWN.to_owned()
+        ]
+    );
+}
+
+#[test]
+fn remote_host_section_formats_listed_specs() {
+    let specs = RemoteHostSpecs::new(8, 16 * BYTES_PER_GIBIBYTE, "Linux 6.8".to_owned()).unwrap();
+    let labels = host_labels(&host_view(Some(Listing::Listed(specs))));
+    let separator = copy::DETAIL_SEPARATOR;
+    assert_eq!(labels[2], format!("8 cores{separator}16.0 GiB{separator}Linux 6.8"));
+}
+
+#[test]
+fn remote_host_section_renders_the_typed_unavailable_state() {
+    let failed = Listing::Unavailable(Error::RemoteSessionUnavailable);
+    assert_eq!(host_labels(&host_view(Some(failed)))[2], copy::HOST_SPECS_UNAVAILABLE);
+}
+
+#[test]
+fn remote_host_copy_pluralises_counts() {
+    assert_eq!(copy::host_repositories(1), "1 repository open");
+    assert_eq!(copy::host_repositories(3), "3 repositories open");
+    let single = copy::host_specs(1, BYTES_PER_GIBIBYTE, "Linux");
+    let separator = copy::DETAIL_SEPARATOR;
+    assert!(single.starts_with(&format!("1 core{separator}")));
 }

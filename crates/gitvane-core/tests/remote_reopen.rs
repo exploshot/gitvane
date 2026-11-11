@@ -111,9 +111,15 @@ fn refusal() -> RpcResponse<RepositoryResult> {
     })
 }
 
+const DAEMON_VERSION: &str = "test-daemon";
+
 impl RemoteSession for FakeSession {
     fn endpoints(&self) -> Vec<String> {
         self.endpoints.clone()
+    }
+
+    fn daemon_version(&self) -> String {
+        DAEMON_VERSION.to_owned()
     }
 
     fn request(&self, endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -420,6 +426,26 @@ async fn reachable_recent_reopens_once_and_reuses_the_session() {
     reopener.shutdown_all().await.unwrap();
     assert_eq!(connector.shutdowns(), 1);
     assert!(reopener.sessions().unwrap().live_endpoints.is_empty());
+}
+
+#[tokio::test]
+async fn host_summary_reports_the_live_session_host() {
+    let connector = FakeConnector::open(Probe::ChangeToken);
+    let (reopener, reopen) = reopen_over(&connector);
+    assert_eq!(
+        reopen.reopen(RECENT).await,
+        ReopenOutcome::Reopened { endpoint: session_endpoint(0) }
+    );
+    let summary = reopener.host_summary(&session_endpoint(0)).unwrap();
+    assert_eq!(summary.daemon_version, DAEMON_VERSION);
+    assert_eq!(summary.repositories, 1);
+    assert_eq!(summary.specs_request.host(), HOST);
+    assert_eq!(summary.specs_request.user(), Some(USER));
+    assert_eq!(summary.specs_request.port(), PORT);
+    assert!(matches!(
+        reopener.host_summary(&session_endpoint(1)),
+        Err(Error::RemoteSessionUnavailable)
+    ));
 }
 
 #[tokio::test]

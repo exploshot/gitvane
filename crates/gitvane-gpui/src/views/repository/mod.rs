@@ -37,11 +37,12 @@ use crate::model::{
     ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
     HunkAction as HunkKind, InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositorySettingsModel,
-    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
+    ManagementModel, OperationsModel, PageEffect, RemoteHostView, RepositoryData,
+    RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -67,6 +68,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod context_menu;
 mod coupling;
+mod host;
 mod management;
 mod operations;
 mod settings;
@@ -135,6 +137,7 @@ pub struct RepositoryView {
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
+    host: Option<RemoteHostView>,
     sidebar: SplitLayout,
     inspector: SplitLayout,
     diff_height: f32,
@@ -238,6 +241,7 @@ impl RepositoryView {
             conflict_focus: cx.focus_handle(),
             identity: None,
             remote_host,
+            host: None,
             sidebar: SplitLayout::new(SplitSide::Sidebar),
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
@@ -256,6 +260,7 @@ impl RepositoryView {
             stop: None,
         };
         view.load_workers(cx);
+        view.load_host(cx);
         if remote {
             return view;
         }
@@ -1948,9 +1953,7 @@ impl Render for RepositoryView {
                 Some(unavailable_line(*reason)),
                 REPOSITORY_UNAVAILABLE_SELECTOR,
             )),
-            RepositoryState::Remote => {
-                div().flex_1().p_4().children(self.workers_panel(window, cx))
-            }
+            RepositoryState::Remote => self.remote_body(window, cx),
             RepositoryState::Ready(data) => {
                 let data = data.clone();
                 self.ready(&data, window, cx)

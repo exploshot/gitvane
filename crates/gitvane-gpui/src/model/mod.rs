@@ -26,6 +26,7 @@ mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod remote_host;
 mod remote_workers;
 mod repository;
 mod repository_commands;
@@ -112,6 +113,7 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
+pub use remote_host::{RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,

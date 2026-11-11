@@ -1,6 +1,33 @@
 pub const SIDEBAR_COLLAPSE: &str = "«";
 pub const SIDEBAR_EXPAND: &str = "»";
 pub const REF_COMMIT_NOT_LOADED: &str = "The commit of this ref is not in the loaded history";
+pub const SECTION_REMOTE_HOST: &str = "Remote host";
+pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
+pub const HOST_SPECS_UNAVAILABLE: &str = "Host specs unavailable";
+pub const HOST_SPECS_LOAD_FAILED: &str = "Could not read the remote host specs";
+pub const HOST_SUMMARY_FAILED: &str = "Could not read the remote host details";
+pub const JOB_LOADING_HOST_SPECS: &str = "Loading remote host specs";
+const BYTES_PER_GIBIBYTE: f64 = (1u64 << 30) as f64;
+
+pub fn host_daemon(version: &str) -> String {
+    format!("Daemon {version}")
+}
+
+pub fn host_repositories(count: usize) -> String {
+    match count {
+        1 => "1 repository open".to_owned(),
+        _ => format!("{count} repositories open"),
+    }
+}
+
+pub fn host_specs(cpu_count: u32, memory_bytes: u64, kernel: &str) -> String {
+    let cores = match cpu_count {
+        1 => "1 core".to_owned(),
+        _ => format!("{cpu_count} cores"),
+    };
+    let memory = memory_bytes as f64 / BYTES_PER_GIBIBYTE;
+    format!("{cores}{DETAIL_SEPARATOR}{memory:.1} GiB{DETAIL_SEPARATOR}{kernel}")
+}
 pub const SECTION_BRANCHES: &str = "Branches";
 pub const SECTION_REMOTES: &str = "Remotes";
 pub const SECTION_TAGS: &str = "Tags";

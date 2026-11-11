@@ -135,6 +135,7 @@ fn mount(cx: &mut TestAppContext) -> (Fixture, &mut VisualTestContext) {
         tokio.handle().clone(),
         consent,
         Arc::new(SessionRemoteReopener::new(Arc::new(NoConnector))),
+        Arc::new(|_| Box::pin(async { Err(shared_errors::Error::RemoteSessionUnavailable) })),
         None,
     ));
     let session = Arc::new(

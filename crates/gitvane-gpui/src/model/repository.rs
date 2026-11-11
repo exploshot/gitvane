@@ -24,6 +24,7 @@ pub enum RefRowKind {
     Worktree,
     Submodule,
     Subtree,
+    HostNote,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct RefGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefSectionKind {
+    RemoteHost,
     Branches,
     Remotes,
     Tags,
@@ -56,6 +58,7 @@ pub enum RefSectionKind {
 impl RefSectionKind {
     pub fn title(self) -> &'static str {
         match self {
+            Self::RemoteHost => copy::SECTION_REMOTE_HOST,
             Self::Branches => copy::SECTION_BRANCHES,
             Self::Remotes => copy::SECTION_REMOTES,
             Self::Tags => copy::SECTION_TAGS,
@@ -442,7 +445,10 @@ fn is_unavailable(section: &RefSection, data: &RepositoryData) -> bool {
         RefSectionKind::Worktrees => data.worktrees.failure().is_some(),
         RefSectionKind::Submodules => data.submodules.failure().is_some(),
         RefSectionKind::Subtrees => data.subtrees.failure().is_some(),
-        RefSectionKind::Branches | RefSectionKind::Remotes | RefSectionKind::Stashes => false,
+        RefSectionKind::RemoteHost
+        | RefSectionKind::Branches
+        | RefSectionKind::Remotes
+        | RefSectionKind::Stashes => false,
     }
 }
 

@@ -264,6 +264,14 @@ impl GraphModel {
         }
     }
 
+    pub fn locate(&self, sha: &str) -> Option<(usize, Vec<String>)> {
+        self.rows
+            .nodes()
+            .iter()
+            .position(|node| node.sha == sha)
+            .map(|index| (index, self.rows.nodes()[index].parents.clone()))
+    }
+
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
         self.rows
             .nodes()

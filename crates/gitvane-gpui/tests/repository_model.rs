@@ -3,11 +3,15 @@ use std::path::Path;
 
 use gitvane_gpui::model::{
     LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
-    ShellEntryKind, ShellPage, TagState, repository_tab_label, shell_entries, sidebar_sections,
-    unavailable_line, unavailable_reason, watch_start_effect,
+    ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, repository_tab_label,
+    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
-use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
+use shared_types::{
+    BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
+    SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
+};
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
     BranchRef {
@@ -35,6 +39,41 @@ fn stash(index: usize, message: &str) -> StashEntry {
     }
 }
 
+fn worktree(path: &str, branch: Option<&str>) -> Worktree {
+    Worktree {
+        path: path.to_owned(),
+        branch_name: branch.map(str::to_owned),
+        head_oid: None,
+        locked: false,
+        lock_reason: None,
+        prunable: false,
+        unavailable_reason: branch.is_none().then_some(WorktreeUnavailableReason::Missing),
+    }
+}
+
+fn submodule(path: &str, name: Option<&str>) -> SubmoduleEntry {
+    SubmoduleEntry {
+        path: path.to_owned(),
+        metadata: match name {
+            Some(name) => SubmoduleMetadata::Configured { name: name.to_owned(), url: None },
+            None => SubmoduleMetadata::Undeclared,
+        },
+        head_pin: SubmodulePin::Absent,
+        index_pin: SubmoduleIndexPin::Absent,
+        presence: SubmodulePresence::Present,
+    }
+}
+
+fn subtree(prefix: &str) -> SubtreeEntry {
+    SubtreeEntry {
+        prefix: prefix.to_owned(),
+        split_commit: None,
+        mainline_commit: None,
+        remote_hint: None,
+        last_sync_commit: "3".repeat(40),
+    }
+}
+
 fn data() -> RepositoryData {
     RepositoryData {
         branches: vec![
@@ -50,6 +89,17 @@ fn data() -> RepositoryData {
             RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
         ],
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
+        worktrees: vec![worktree("/work/repo", Some("main")), worktree("/work/gone", None)],
+        submodules: SubmoduleListing {
+            entries: vec![submodule("vendor/lib", Some("lib")), submodule("vendor/raw", None)],
+            truncation: None,
+            issues: Vec::new(),
+        },
+        subtrees: SubtreeListing {
+            entries: vec![subtree("crates/shared"), subtree("docs/theme")],
+            complete: true,
+            malformed_count: 0,
+        },
         merging: false,
         rebasing: false,
         cherry_picking: false,
@@ -83,7 +133,10 @@ fn sections_follow_the_fixed_order() {
             RefSectionKind::Branches,
             RefSectionKind::Remotes,
             RefSectionKind::Tags,
-            RefSectionKind::Stashes
+            RefSectionKind::Stashes,
+            RefSectionKind::Worktrees,
+            RefSectionKind::Submodules,
+            RefSectionKind::Subtrees
         ]
     );
 }
@@ -138,6 +191,29 @@ fn filter_hides_sections_and_remote_groups_without_matches() {
 }
 
 #[test]
+fn worktree_submodule_and_subtree_sections_list_every_entry() {
+    let fixture = data();
+    let worktrees = labels(&fixture, "", RefSectionKind::Worktrees);
+    assert_eq!(worktrees.len(), fixture.worktrees.len());
+    assert_eq!(worktrees, vec!["main", "/work/gone (missing)"]);
+    let submodules = labels(&fixture, "", RefSectionKind::Submodules);
+    assert_eq!(submodules.len(), fixture.submodules.len());
+    assert_eq!(submodules, vec!["lib", "vendor/raw"]);
+    let subtrees = labels(&fixture, "", RefSectionKind::Subtrees);
+    assert_eq!(subtrees.len(), fixture.subtrees.len());
+    assert_eq!(subtrees, vec!["crates/shared", "docs/theme"]);
+}
+
+#[test]
+fn filter_narrows_worktrees_submodules_and_subtrees_by_path() {
+    let fixture = data();
+    assert_eq!(labels(&fixture, "GONE", RefSectionKind::Worktrees), vec!["/work/gone (missing)"]);
+    assert_eq!(labels(&fixture, "RAW", RefSectionKind::Submodules), vec!["vendor/raw"]);
+    assert_eq!(labels(&fixture, "THEME", RefSectionKind::Subtrees), vec!["docs/theme"]);
+    assert!(labels(&fixture, "no-such", RefSectionKind::Worktrees).is_empty());
+}
+
+#[test]
 fn row_ids_are_unique_across_kinds() {
     let sections = sidebar_sections(&data(), "");
     let ids: Vec<String> = sections
@@ -150,7 +226,12 @@ fn row_ids_are_unique_across_kinds() {
     unique.sort();
     unique.dedup();
     let fixture = data();
-    let population = fixture.branches.len() + listed_tag_count(&fixture) + fixture.stashes.len();
+    let population = fixture.branches.len()
+        + listed_tag_count(&fixture)
+        + fixture.stashes.len()
+        + fixture.worktrees.len()
+        + fixture.submodules.len()
+        + fixture.subtrees.len();
     assert!(population > 0);
     assert_eq!(ids.len(), population);
     assert_eq!(unique.len(), ids.len());
@@ -349,6 +430,40 @@ fn a_failed_branch_read_still_fails_the_load() {
 fn a_listed_tag_read_reports_no_failure() {
     let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
     assert!(tags.failure().is_none());
+}
+
+#[test]
+fn sidebar_collapse_shows_the_rail_and_expand_restores_the_dragged_width() {
+    let mut layout = SplitLayout::new(SplitSide::Sidebar);
+    let default = layout.rendered_width();
+    layout.set_width(default + 40.0);
+    let dragged = layout.rendered_width();
+    layout.toggle();
+    assert!(layout.is_collapsed());
+    assert!(layout.rendered_width() < default);
+    layout.toggle();
+    assert!(!layout.is_collapsed());
+    assert_eq!(layout.rendered_width(), dragged);
+}
+
+#[test]
+fn ref_selection_resolves_the_commit_the_graph_must_focus() {
+    let mut fixture = data();
+    fixture.branches[1].target_sha = "a".repeat(40);
+    fixture.branches[3].target_sha = "b".repeat(40);
+    let rows: Vec<_> = sidebar_sections(&fixture, "")
+        .into_iter()
+        .flat_map(|section| section.groups)
+        .flat_map(|group| group.rows)
+        .filter(|row| matches!(row.kind, RefRowKind::LocalBranch | RefRowKind::RemoteBranch))
+        .collect();
+    assert_eq!(rows.len(), 5);
+    let targets: Vec<Option<&str>> = rows.iter().map(|row| fixture.ref_target(&row.id)).collect();
+    assert!(targets.iter().all(Option::is_some));
+    assert!(targets.contains(&Some("a".repeat(40).as_str())));
+    assert!(targets.contains(&Some("b".repeat(40).as_str())));
+    assert_eq!(fixture.ref_target("tag:v1"), None);
+    assert_eq!(fixture.ref_target("branch:refs/missing"), None);
 }
 
 fn selected_kinds(page: ShellPage, repository_open: bool) -> Vec<(ShellEntryKind, bool)> {

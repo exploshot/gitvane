@@ -36,20 +36,20 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
     ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
-    HunkAction as HunkKind, InspectionEffect, InspectionMode, InspectorLayout, LineAnchor,
-    LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
-    RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    HunkAction as HunkKind, InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate,
+    ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositorySettingsModel,
+    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label, sidebar_sections,
+    unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, ToolbarHandler,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
+    IntentAction, LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, ToggleSidebar,
+    ToolbarHandler, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
     discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
     working_tree,
 };
@@ -129,8 +129,8 @@ pub struct RepositoryView {
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     remote_host: Option<String>,
-    sidebar_width: f32,
-    inspector: InspectorLayout,
+    sidebar: SplitLayout,
+    inspector: SplitLayout,
     diff_height: f32,
     diff_focused: bool,
     drag: Option<SplitDrag>,
@@ -227,8 +227,8 @@ impl RepositoryView {
             conflict_focus: cx.focus_handle(),
             identity: None,
             remote_host,
-            sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            inspector: InspectorLayout::default(),
+            sidebar: SplitLayout::new(SplitSide::Sidebar),
+            inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_focused: false,
             drag: None,
@@ -296,6 +296,9 @@ impl RepositoryView {
                     None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
                 self.management.set_remotes(data.remotes.clone());
+                self.management.set_worktrees(data.worktrees.clone());
+                self.management.set_submodules(data.submodules.clone());
+                self.management.set_subtrees(data.subtrees.clone());
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
@@ -396,6 +399,31 @@ impl RepositoryView {
 
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
+        self.focus_graph_on_ref(id, cx);
+        cx.notify();
+    }
+
+    fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let Some(sha) = data.ref_target(id).map(str::to_owned) else {
+            return;
+        };
+        let Some((row, parents)) = self.graph.locate(&sha) else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REF_COMMIT_NOT_LOADED, Some(id.to_owned()), cx)
+            });
+            return;
+        };
+        if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
+            self.graph_scroll
+                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
+        }
+    }
+
+    fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.sidebar.toggle();
         cx.notify();
     }
 
@@ -412,9 +440,9 @@ impl RepositoryView {
         parents: Vec<String>,
         gesture: SelectionGesture,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if !self.release_source(cx) {
-            return;
+            return false;
         }
         self.working_side = None;
         self.pending_file = None;
@@ -451,6 +479,7 @@ impl RepositoryView {
         }
         self.load_detail(&end, cx);
         cx.notify();
+        true
     }
 
     fn compare_order(&self) -> Option<(String, String)> {
@@ -575,7 +604,7 @@ impl RepositoryView {
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
-                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx)
+                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
                 }
                 None => {
                     self.detail.inspection_mut().mark_outside_window();
@@ -1268,7 +1297,7 @@ impl RepositoryView {
 
     fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
         let size = match side {
-            SplitSide::Sidebar => self.sidebar_width,
+            SplitSide::Sidebar => self.sidebar.width(),
             SplitSide::Inspector => self.inspector.width(),
             SplitSide::Diff => self.diff_height,
         };
@@ -1338,7 +1367,7 @@ impl RepositoryView {
         if event.pressed_button == Some(MouseButton::Left) {
             let size = drag.size_at(drag.side().pointer(event.position));
             match drag.side() {
-                SplitSide::Sidebar => self.sidebar_width = size,
+                SplitSide::Sidebar => self.sidebar.set_width(size),
                 SplitSide::Inspector => self.inspector.set_width(size),
                 SplitSide::Diff => self.diff_height = size,
             }
@@ -1521,6 +1550,10 @@ impl RepositoryView {
         let select_entity = entity.clone();
         let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
             select_entity.update(cx, |view, cx| view.select(id, cx));
+        });
+        let toggle_entity = entity.clone();
+        let on_toggle: ToggleSidebar = Rc::new(move |cx: &mut App| {
+            toggle_entity.update(cx, |view, cx| view.toggle_sidebar(cx));
         });
         let focused = self.filter_focus.is_focused(window);
         let filter = div().debug_selector(|| SIDEBAR_FILTER_SELECTOR.to_owned()).child(
@@ -1757,9 +1790,11 @@ impl RepositoryView {
             self.selected.as_deref(),
             &on_select,
             &on_ref_context,
-            self.sidebar_width,
+            &self.sidebar,
+            &on_toggle,
         );
-        let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let handle = (!self.sidebar.is_collapsed())
+            .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
         let diff_handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
@@ -1785,7 +1820,7 @@ impl RepositoryView {
                     .flex_1()
                     .min_h_0()
                     .child(sidebar)
-                    .child(handle)
+                    .children(handle)
                     .child(workbench(
                         history,
                         diff,

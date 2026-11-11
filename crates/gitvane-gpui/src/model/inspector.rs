@@ -18,6 +18,14 @@ impl SplitSide {
         }
     }
 
+    fn default_size(self) -> f32 {
+        match self {
+            Self::Sidebar => theme::SIDEBAR_DEFAULT_WIDTH_PX,
+            Self::Inspector => theme::INSPECTOR_DEFAULT_WIDTH_PX,
+            Self::Diff => theme::DIFF_DEFAULT_HEIGHT_PX,
+        }
+    }
+
     pub fn axis(self) -> Axis {
         match self {
             Self::Sidebar | Self::Inspector => Axis::Horizontal,
@@ -63,24 +71,22 @@ impl SplitDrag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct InspectorLayout {
+pub struct SplitLayout {
     width: f32,
     collapsed: bool,
 }
 
-impl Default for InspectorLayout {
-    fn default() -> Self {
-        Self { width: theme::INSPECTOR_DEFAULT_WIDTH_PX, collapsed: false }
+impl SplitLayout {
+    pub fn new(side: SplitSide) -> Self {
+        Self { width: side.default_size(), collapsed: false }
     }
-}
 
-impl InspectorLayout {
     pub fn width(&self) -> f32 {
         self.width
     }
 
     pub fn rendered_width(&self) -> f32 {
-        if self.collapsed { theme::INSPECTOR_RAIL_WIDTH_PX } else { self.width }
+        if self.collapsed { theme::PANE_RAIL_WIDTH_PX } else { self.width }
     }
 
     pub fn is_collapsed(&self) -> bool {

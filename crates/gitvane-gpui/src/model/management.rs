@@ -210,21 +210,24 @@ impl ManagementModel {
         self.draft.clear();
         self.pending = None;
         match tab {
-            ManagementTab::Worktrees => self.worktrees = None,
-            ManagementTab::Stashes => {}
-            ManagementTab::Submodules => {
-                self.submodules = None;
-                self.inspection = None;
-            }
-            ManagementTab::Subtrees => self.subtrees = None,
+            ManagementTab::Submodules => self.inspection = None,
             ManagementTab::BranchHealth => self.hygiene = None,
-            ManagementTab::Branches | ManagementTab::Remotes => {}
+            ManagementTab::Worktrees
+            | ManagementTab::Stashes
+            | ManagementTab::Subtrees
+            | ManagementTab::Branches
+            | ManagementTab::Remotes => {}
         }
     }
 
     pub fn close(&mut self) {
-        let remotes = std::mem::take(&mut self.remotes);
-        *self = Self { remotes, ..Self::default() };
+        *self = Self {
+            remotes: std::mem::take(&mut self.remotes),
+            worktrees: self.worktrees.take(),
+            submodules: self.submodules.take(),
+            subtrees: self.subtrees.take(),
+            ..Self::default()
+        };
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {

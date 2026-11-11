@@ -1,12 +1,20 @@
+pub const SIDEBAR_COLLAPSE: &str = "«";
+pub const SIDEBAR_EXPAND: &str = "»";
+pub const REF_COMMIT_NOT_LOADED: &str = "The commit of this ref is not in the loaded history";
 pub const SECTION_BRANCHES: &str = "Branches";
 pub const SECTION_REMOTES: &str = "Remotes";
 pub const SECTION_TAGS: &str = "Tags";
 pub const TAGS_UNAVAILABLE: &str = "Tags unavailable";
 pub const TAGS_LOAD_FAILED: &str = "Could not read the repository tags";
 pub const SECTION_STASHES: &str = "Stashes";
+pub const SECTION_WORKTREES: &str = "Worktrees";
+pub const SECTION_SUBMODULES: &str = "Submodules";
+pub const SECTION_SUBTREES: &str = "Subtrees";
+pub const WORKTREE_MISSING: &str = "missing";
 pub const SIDEBAR_FILTER_PLACEHOLDER: &str = "Filter refs";
 pub const SIDEBAR_EMPTY: &str = "No matching refs";
-pub const SIDEBAR_EMPTY_DETAIL: &str = "Clear the filter to see every branch, tag and stash.";
+pub const SIDEBAR_EMPTY_DETAIL: &str =
+    "Clear the filter to see every branch, tag, stash, worktree, submodule and subtree.";
 pub const OPERATION_MERGE: &str = "Merge in progress";
 pub const OPERATION_REBASE: &str = "Rebase in progress";
 pub const OPERATION_CHERRY_PICK: &str = "Cherry-pick in progress";

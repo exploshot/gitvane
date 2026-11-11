@@ -248,6 +248,7 @@ pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
 pub const REPOSITORY_BACK_ID: &str = "repository-back";
 pub const REPOSITORY_SIDEBAR_SELECTOR: &str = "repository-sidebar";
 pub const REPOSITORY_SIDEBAR_SCROLL_ID: &str = "repository-sidebar-scroll";
+pub const SIDEBAR_TOGGLE_ID: &str = "sidebar-toggle";
 pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
 pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";

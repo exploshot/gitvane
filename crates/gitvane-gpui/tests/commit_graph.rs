@@ -233,6 +233,18 @@ fn pages_append_in_order_and_stop_when_the_history_ends() {
 }
 
 #[test]
+fn locate_returns_the_row_and_parents_of_a_loaded_commit_only() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    assert_eq!(model.len(), PAGE_ROWS);
+    let target = PAGE_ROWS - 3;
+    assert_eq!(model.locate(&sha(target)), Some((target, vec![sha(target + 1)])));
+    assert_eq!(model.locate(&sha(PAGE_ROWS)), None);
+}
+
+#[test]
 fn a_page_from_another_snapshot_is_rejected() {
     let mut model = GraphModel::default();
     let generation = model.begin_reload();

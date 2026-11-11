@@ -1,5 +1,8 @@
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
-use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
+use shared_types::{
+    BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
+    SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
+};
 
 use crate::copy;
 use crate::model::{CommandsModel, ContextTarget, ManagementModel, OperationsModel};
@@ -8,6 +11,9 @@ const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
 const TAG_ID_PREFIX: &str = "tag:";
 const STASH_ID_PREFIX: &str = "stash:";
+const WORKTREE_ID_PREFIX: &str = "worktree:";
+const SUBMODULE_ID_PREFIX: &str = "submodule:";
+const SUBTREE_ID_PREFIX: &str = "subtree:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefRowKind {
@@ -15,6 +21,9 @@ pub enum RefRowKind {
     RemoteBranch,
     Tag,
     Stash,
+    Worktree,
+    Submodule,
+    Subtree,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +48,9 @@ pub enum RefSectionKind {
     Remotes,
     Tags,
     Stashes,
+    Worktrees,
+    Submodules,
+    Subtrees,
 }
 
 impl RefSectionKind {
@@ -48,6 +60,9 @@ impl RefSectionKind {
             Self::Remotes => copy::SECTION_REMOTES,
             Self::Tags => copy::SECTION_TAGS,
             Self::Stashes => copy::SECTION_STASHES,
+            Self::Worktrees => copy::SECTION_WORKTREES,
+            Self::Submodules => copy::SECTION_SUBMODULES,
+            Self::Subtrees => copy::SECTION_SUBTREES,
         }
     }
 }
@@ -109,6 +124,9 @@ pub struct RepositoryData {
     pub tags: TagState,
     pub remotes: Vec<RemoteEntry>,
     pub stashes: Vec<StashEntry>,
+    pub worktrees: Vec<Worktree>,
+    pub submodules: SubmoduleListing,
+    pub subtrees: SubtreeListing,
     pub merging: bool,
     pub rebasing: bool,
     pub cherry_picking: bool,
@@ -132,6 +150,15 @@ impl RepositoryData {
         self.branches
             .iter()
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
+    }
+
+    pub fn ref_target(&self, id: &str) -> Option<&str> {
+        let full_name =
+            id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
+        self.branches
+            .iter()
+            .find(|branch| branch.full_name == full_name)
+            .map(|branch| branch.target_sha.as_str())
     }
 
     pub fn head_branch(&self) -> Option<&BranchRef> {
@@ -280,6 +307,102 @@ fn stash_group(data: &RepositoryData, query: &str) -> RefGroup {
     }
 }
 
+fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
+    RefRowView { id, kind, label, current: false, ahead: 0, behind: 0 }
+}
+
+enum WorktreeName<'a> {
+    Branch(&'a str),
+    Detached(&'a str),
+}
+
+impl<'a> WorktreeName<'a> {
+    fn of(worktree: &'a Worktree) -> Self {
+        match &worktree.branch_name {
+            Some(branch) => Self::Branch(branch),
+            None => Self::Detached(&worktree.path),
+        }
+    }
+
+    fn text(&self) -> &'a str {
+        match self {
+            Self::Branch(branch) => branch,
+            Self::Detached(path) => path,
+        }
+    }
+}
+
+fn worktree_label(worktree: &Worktree) -> String {
+    let name = WorktreeName::of(worktree).text();
+    match worktree.unavailable_reason {
+        Some(_) => format!("{name} ({})", copy::WORKTREE_MISSING),
+        None => name.to_owned(),
+    }
+}
+
+fn worktree_group(data: &RepositoryData, query: &str) -> RefGroup {
+    RefGroup {
+        heading: None,
+        rows: data
+            .worktrees
+            .iter()
+            .filter(|worktree| matches_query(&worktree.path, query))
+            .map(|worktree| {
+                plain_row(
+                    format!("{WORKTREE_ID_PREFIX}{}", worktree.path),
+                    RefRowKind::Worktree,
+                    worktree_label(worktree),
+                )
+            })
+            .collect(),
+    }
+}
+
+fn submodule_label(entry: &SubmoduleEntry) -> &str {
+    match &entry.metadata {
+        SubmoduleMetadata::Configured { name, .. } => name,
+        SubmoduleMetadata::Undeclared => &entry.path,
+    }
+}
+
+fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
+    RefGroup {
+        heading: None,
+        rows: data
+            .submodules
+            .entries
+            .iter()
+            .filter(|entry| matches_query(&entry.path, query))
+            .map(|entry| {
+                plain_row(
+                    format!("{SUBMODULE_ID_PREFIX}{}", entry.path),
+                    RefRowKind::Submodule,
+                    submodule_label(entry).to_owned(),
+                )
+            })
+            .collect(),
+    }
+}
+
+fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
+    RefGroup {
+        heading: None,
+        rows: data
+            .subtrees
+            .entries
+            .iter()
+            .filter(|entry| matches_query(&entry.prefix, query))
+            .map(|entry| {
+                plain_row(
+                    format!("{SUBTREE_ID_PREFIX}{}", entry.prefix),
+                    RefRowKind::Subtree,
+                    entry.prefix.clone(),
+                )
+            })
+            .collect(),
+    }
+}
+
 pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
     let query = query.trim();
     let sections = [
@@ -287,6 +410,9 @@ pub fn sidebar_sections(data: &RepositoryData, query: &str) -> Vec<RefSection> {
         RefSection { kind: RefSectionKind::Remotes, groups: remote_groups(data, query) },
         RefSection { kind: RefSectionKind::Tags, groups: vec![tag_group(data, query)] },
         RefSection { kind: RefSectionKind::Stashes, groups: vec![stash_group(data, query)] },
+        RefSection { kind: RefSectionKind::Worktrees, groups: vec![worktree_group(data, query)] },
+        RefSection { kind: RefSectionKind::Submodules, groups: vec![submodule_group(data, query)] },
+        RefSection { kind: RefSectionKind::Subtrees, groups: vec![subtree_group(data, query)] },
     ];
     sections
         .into_iter()

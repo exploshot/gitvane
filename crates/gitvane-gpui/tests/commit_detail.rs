@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
     CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
-    GraphModel, InspectorLayout, SplitDrag, SplitSide, Unavailable,
+    GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
 };
 use gitvane_gpui::{copy, theme};
 use shared_errors::Error;
@@ -345,7 +345,7 @@ fn collapsing_a_directory_hides_its_descendants() {
 
 #[test]
 fn inspector_toggle_swaps_between_width_and_rail() {
-    let mut layout = InspectorLayout::default();
+    let mut layout = SplitLayout::new(SplitSide::Inspector);
     assert!(!layout.is_collapsed());
     let expanded = layout.rendered_width();
     layout.toggle();
@@ -357,12 +357,12 @@ fn inspector_toggle_swaps_between_width_and_rail() {
 
 #[test]
 fn inspector_drag_grows_leftwards_and_clamps() {
-    let origin = InspectorLayout::default().width();
+    let origin = SplitLayout::new(SplitSide::Inspector).width();
     let drag = SplitDrag::begin(SplitSide::Inspector, DRAG_ORIGIN_X, origin);
     assert_eq!(drag.size_at(DRAG_ORIGIN_X - DRAG_DELTA), origin + DRAG_DELTA);
     assert!(drag.size_at(DRAG_ORIGIN_X + DRAG_OVERSHOOT) < origin);
     assert!(drag.size_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT) > origin);
-    let mut layout = InspectorLayout::default();
+    let mut layout = SplitLayout::new(SplitSide::Inspector);
     layout.set_width(drag.size_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT));
     assert!(layout.width() > origin);
     let sidebar = SplitDrag::begin(SplitSide::Sidebar, DRAG_ORIGIN_X, origin);

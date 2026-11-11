@@ -14,8 +14,7 @@ use shared_types::{
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
     HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, SubmoduleListing, SubtreeListing, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, Worktree,
+    SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -276,6 +275,18 @@ impl RepositoryRuntime {
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =
                 session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
+            let worktrees = session
+                .read(path.clone(), ReadOperation::Worktrees {})
+                .await?
+                .into_list_worktrees()?;
+            let submodules = session
+                .read(path.clone(), ReadOperation::Submodules {})
+                .await?
+                .into_list_submodules()?;
+            let subtrees = session
+                .read(path.clone(), ReadOperation::Subtrees {})
+                .await?
+                .into_list_subtrees()?;
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session
@@ -291,6 +302,9 @@ impl RepositoryRuntime {
                 tags,
                 remotes,
                 stashes: stashes.entries,
+                worktrees,
+                submodules,
+                subtrees,
                 merging: status.merge_state.is_some(),
                 rebasing,
                 cherry_picking,
@@ -592,27 +606,6 @@ impl RepositoryRuntime {
             let state =
                 session.read(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
             Ok(state.session().cloned())
-        })
-    }
-
-    pub fn worktrees(&self, path: PathBuf) -> RuntimeFuture<Vec<Worktree>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Worktrees {}).await?.into_list_worktrees()
-        })
-    }
-
-    pub fn submodules(&self, path: PathBuf) -> RuntimeFuture<SubmoduleListing> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Submodules {}).await?.into_list_submodules()
-        })
-    }
-
-    pub fn subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 

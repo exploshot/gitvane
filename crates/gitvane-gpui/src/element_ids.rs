@@ -378,13 +378,50 @@ pub fn code_search_hit_id(sha: &str) -> SharedString {
     SharedString::from(code_search_hit_selector(sha))
 }
 
-pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
-pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
+const UNCOMMITTED_ROW_PREFIX: &str = "graph-uncommitted-row-";
+const UNCOMMITTED_COUNTS_PREFIX: &str = "graph-uncommitted-counts-";
+const UNCOMMITTED_NAME_PREFIX: &str = "graph-uncommitted-name-";
+const UNCOMMITTED_CURRENT_PREFIX: &str = "graph-uncommitted-current-";
+pub const GRAPH_ROW_ACCENT_BAR_SELECTOR: &str = "graph-row-accent-bar";
+const UNCOMMITTED_COUNT_PREFIX: &str = "graph-uncommitted-count-";
+const UNCOMMITTED_OPEN_PREFIX: &str = "graph-uncommitted-open-";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
 const GRAPH_REF_ROW_PREFIX: &str = "graph-ref-row-";
 const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
+
+pub fn uncommitted_row_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_ROW_PREFIX}{path}")
+}
+
+pub fn uncommitted_row_id(path: &str) -> SharedString {
+    SharedString::from(uncommitted_row_selector(path))
+}
+
+pub fn uncommitted_counts_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_COUNTS_PREFIX}{path}")
+}
+
+pub fn uncommitted_count_selector(path: &str, symbol: &str) -> String {
+    format!("{UNCOMMITTED_COUNT_PREFIX}{symbol}-{path}")
+}
+
+pub fn uncommitted_name_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_NAME_PREFIX}{path}")
+}
+
+pub fn uncommitted_current_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_CURRENT_PREFIX}{path}")
+}
+
+pub fn uncommitted_open_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_OPEN_PREFIX}{path}")
+}
+
+pub fn uncommitted_open_id(path: &str) -> SharedString {
+    SharedString::from(uncommitted_open_selector(path))
+}
 
 pub fn commit_row_selector(sha: &str) -> String {
     format!("{COMMIT_ROW_PREFIX}{sha}")

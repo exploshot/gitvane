@@ -22,6 +22,7 @@ mod graph;
 mod graph_columns;
 mod graph_hover;
 mod graph_refs;
+mod graph_worktrees;
 mod history_purge;
 mod insights;
 mod inspection;
@@ -115,6 +116,7 @@ pub use graph::{
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
+pub use graph_worktrees::{WorktreeRowView, worktree_rows};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,
@@ -204,8 +206,8 @@ pub use stack::{
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;
 pub use working_tree::{
-    HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,
-    WorkingSelection, WorkingStatus, WorkingTreeModel,
+    ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
+    WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]

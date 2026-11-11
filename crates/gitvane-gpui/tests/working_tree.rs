@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::model::{
-    CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal, DiffModel,
-    HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingStatus,
-    WorkingTreeModel,
+    ChangeCounts, CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal,
+    DiffModel, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
+    WorkingStatus, WorkingTreeModel,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -578,4 +578,25 @@ fn the_change_count_is_unknown_until_loaded_and_counts_distinct_paths() {
     ]);
     assert!(model.items().len() > 3);
     assert_eq!(model.change_count(), Some(3));
+}
+
+#[test]
+fn change_counts_classify_each_path_once_with_conflicts_winning() {
+    let model = loaded(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Modified),
+        entry("c.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Deleted),
+        entry("d.rs", WorkingTreeStatus::Conflicted, WorkingTreeStatus::Conflicted),
+        entry("e.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Untracked),
+    ]);
+    let counts = model.change_counts();
+    let paths = model.change_count();
+    assert_eq!(paths, Some(5));
+    assert_eq!(counts, Some(ChangeCounts { conflicted: 1, modified: 1, added: 2, deleted: 1 }));
+    assert_eq!(counts.map(ChangeCounts::total), paths);
+}
+#[test]
+fn change_counts_are_absent_until_the_status_is_ready() {
+    assert_eq!(WorkingTreeModel::default().change_counts(), None);
+    assert_eq!(loaded(Vec::new()).change_counts(), Some(ChangeCounts::default()));
 }

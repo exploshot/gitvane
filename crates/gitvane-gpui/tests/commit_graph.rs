@@ -10,14 +10,18 @@ use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
-    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector, commit_row_selector,
-    graph_ref_action_selector, graph_ref_row_selector,
+    GRAPH_ROW_ACCENT_BAR_SELECTOR, GRAPH_STATUS_SELECTOR, commit_overflow_selector,
+    commit_ref_chip_selector, commit_row_selector, graph_ref_action_selector,
+    graph_ref_row_selector, uncommitted_count_selector, uncommitted_counts_selector,
+    uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_selector,
+    uncommitted_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
-    CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
-    GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect,
-    PageRequest, RefTone, SelectionGesture, rail_width, row_scroll_offset_px, short_ref_label,
+    CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection,
+    GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus,
+    PageEffect, PageRequest, RefTone, SelectionGesture, WorktreeRowView, rail_width,
+    row_scroll_offset_px, short_ref_label, worktree_rows,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -27,7 +31,7 @@ use gitvane_gpui::molecules::{
 };
 use gitvane_gpui::organisms::{
     CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
-    UncommittedSelect, commit_graph,
+    UncommittedSelect, WorktreeOpen, commit_graph,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -986,12 +990,19 @@ struct GraphHost {
     columns: GraphColumns,
     acts: Rc<RefCell<Vec<String>>>,
     hover: Option<GraphHover>,
+    worktrees: Vec<WorktreeRowView>,
+    opened: Rc<RefCell<Vec<String>>>,
+    selects: Rc<RefCell<u32>>,
+    wip_selected: bool,
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let select: CommitSelect = Rc::new(|_, _, _, _| {});
         let menu: CommitAction = Rc::new(|_, _| {});
-        let uncommitted: UncommittedSelect = Rc::new(|_| {});
+        let selects = Rc::clone(&self.selects);
+        let uncommitted: UncommittedSelect = Rc::new(move |_| *selects.borrow_mut() += 1);
+        let opened = Rc::clone(&self.opened);
+        let open: WorktreeOpen = Rc::new(move |path, _| opened.borrow_mut().push(path.to_owned()));
         let column: ColumnDragStart = Rc::new(|_, _, _| {});
         let context: ContextRequest = Rc::new(|_, _, _| {});
         let hover: RefHover = Rc::new(|_, _, _| {});
@@ -1008,8 +1019,8 @@ impl Render for GraphHost {
             now: 0,
             menu: self.menu.as_deref(),
             hover: self.hover.as_ref(),
-            uncommitted: None,
-            uncommitted_selected: false,
+            worktrees: &self.worktrees,
+            uncommitted_selected: self.wip_selected,
         };
         div().size_full().child(commit_graph(
             &props,
@@ -1017,6 +1028,7 @@ impl Render for GraphHost {
                 on_select: &select,
                 on_menu: &menu,
                 on_uncommitted: &uncommitted,
+                on_open_worktree: &open,
                 on_column: &column,
                 on_context: &context,
                 on_hover: &hover,
@@ -1058,6 +1070,42 @@ fn mount_recording<'a>(
         members: CommitSelection::default(),
         columns: GraphColumns::default(),
         hover,
+        worktrees: Vec::new(),
+        opened: Rc::default(),
+        selects: Rc::default(),
+        wip_selected: false,
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
+    WorktreeRowView {
+        path: path.to_owned(),
+        name: path.rsplit('/').next().map(str::to_owned),
+        counts,
+        current,
+    }
+}
+fn mount_wip<'a>(
+    cx: &'a mut TestAppContext,
+    worktrees: Vec<WorktreeRowView>,
+    opened: Rc<RefCell<Vec<String>>>,
+    selected: bool,
+) -> &'a mut VisualTestContext {
+    let host = GraphHost {
+        acts: Rc::default(),
+        model: loaded(PAGE_ROWS),
+        menu: None,
+        query: "",
+        scroll: ScrollHandle::new(),
+        members: CommitSelection::default(),
+        columns: GraphColumns::default(),
+        hover: None,
+        worktrees,
+        opened,
+        selects: Rc::default(),
+        wip_selected: selected,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
@@ -1507,4 +1555,113 @@ fn dimming_fades_edges_and_nodes_only_for_dimmed_rows() {
     assert!(!clear_row.fading());
     assert!(Dimming::new(Some(hover), 2, start).fading());
     assert_eq!(Dimming::new(None, 2, done).node(), 1.0);
+}
+
+const CHECKOUT: &str = "/work/checkout";
+const LINKED: &str = "/work/linked";
+const SPARE: &str = "/work/spare";
+const ALL_COUNTS: ChangeCounts = ChangeCounts { conflicted: 1, modified: 2, added: 3, deleted: 4 };
+const CLEAN: ChangeCounts = ChangeCounts { conflicted: 0, modified: 0, added: 0, deleted: 0 };
+#[test]
+fn the_wip_row_shows_counts_the_current_marker_and_the_worktree_name() {
+    let mut cx = TestAppContext::single();
+    let window = mount_wip(&mut cx, vec![tree(CHECKOUT, ALL_COUNTS, true)], Rc::default(), false);
+    let selectors = [
+        uncommitted_row_selector(CHECKOUT),
+        uncommitted_counts_selector(CHECKOUT),
+        uncommitted_current_selector(CHECKOUT),
+        uncommitted_name_selector(CHECKOUT),
+    ];
+    let mounted = selectors.iter().filter(|selector| present(window, selector)).count();
+    assert_eq!(mounted, selectors.len());
+    assert!(!present(window, &uncommitted_open_selector(CHECKOUT)));
+    assert_eq!(ALL_COUNTS.total(), 10);
+}
+#[test]
+fn every_count_symbol_is_shown_and_the_conflict_symbol_hides_at_zero() {
+    let symbols = [
+        copy::GRAPH_WIP_CONFLICTED,
+        copy::GRAPH_WIP_MODIFIED,
+        copy::GRAPH_WIP_ADDED,
+        copy::GRAPH_WIP_DELETED,
+    ];
+    let mut cx = TestAppContext::single();
+    let full = mount_wip(&mut cx, vec![tree(CHECKOUT, ALL_COUNTS, true)], Rc::default(), false);
+    let shown =
+        symbols.iter().filter(|s| present(full, &uncommitted_count_selector(CHECKOUT, s))).count();
+    assert_eq!(shown, symbols.len());
+    let mut other = TestAppContext::single();
+    let clean = mount_wip(&mut other, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
+    let hidden: Vec<bool> =
+        symbols.iter().map(|s| present(clean, &uncommitted_count_selector(CHECKOUT, s))).collect();
+    assert_eq!(hidden, vec![false, true, true, true]);
+}
+#[test]
+fn a_clean_worktree_still_shows_the_wip_row_and_a_loading_one_hides_it() {
+    let mut cx = TestAppContext::single();
+    let clean = mount_wip(&mut cx, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
+    assert!(present(clean, &uncommitted_row_selector(CHECKOUT)));
+    assert!(present(clean, &uncommitted_counts_selector(CHECKOUT)));
+    let mut other = TestAppContext::single();
+    let unknown = mount_wip(&mut other, Vec::new(), Rc::default(), false);
+    assert!(!present(unknown, &uncommitted_row_selector(CHECKOUT)));
+    assert!(present(unknown, GRAPH_LIST_SELECTOR));
+}
+#[test]
+fn every_worktree_gets_a_row_and_only_the_other_ones_offer_to_open() {
+    let rows = vec![
+        tree(CHECKOUT, ALL_COUNTS, true),
+        tree(LINKED, CLEAN, false),
+        tree(SPARE, ALL_COUNTS, false),
+    ];
+    let mut cx = TestAppContext::single();
+    let window = mount_wip(&mut cx, rows.clone(), Rc::default(), false);
+    let mounted =
+        rows.iter().filter(|row| present(window, &uncommitted_row_selector(&row.path))).count();
+    assert_eq!(mounted, rows.len());
+    let offers: Vec<bool> =
+        rows.iter().map(|row| present(window, &uncommitted_open_selector(&row.path))).collect();
+    assert_eq!(offers, vec![false, true, true]);
+    let markers: Vec<bool> =
+        rows.iter().map(|row| present(window, &uncommitted_current_selector(&row.path))).collect();
+    assert_eq!(markers, vec![true, false, false]);
+}
+#[test]
+fn clicking_open_worktree_reports_that_worktree_only() {
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let rows = vec![
+        tree(CHECKOUT, ALL_COUNTS, true),
+        tree(LINKED, CLEAN, false),
+        tree(SPARE, ALL_COUNTS, false),
+    ];
+    let mut cx = TestAppContext::single();
+    let window = mount_wip(&mut cx, rows, Rc::clone(&opened), false);
+    click_support::click(window, uncommitted_open_selector(SPARE));
+    click_support::click(window, uncommitted_open_selector(LINKED));
+    assert_eq!(*opened.borrow(), vec![SPARE.to_owned(), LINKED.to_owned()]);
+}
+#[test]
+fn the_selected_wip_row_carries_the_accent_bar_and_an_unselected_one_does_not() {
+    let mut cx = TestAppContext::single();
+    let selected = mount_wip(&mut cx, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), true);
+    assert!(present(selected, GRAPH_ROW_ACCENT_BAR_SELECTOR));
+    let mut other = TestAppContext::single();
+    let idle = mount_wip(&mut other, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
+    assert!(!present(idle, GRAPH_ROW_ACCENT_BAR_SELECTOR));
+}
+#[test]
+fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status() {
+    let listing = [
+        worktree_of(CHECKOUT, "heads/main"),
+        worktree_of(LINKED, "heads/linked"),
+        worktree_of(SPARE, "heads/spare"),
+    ];
+    let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
+    let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
+    let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, vec![CHECKOUT, LINKED]);
+    assert_eq!(rows.iter().filter(|row| row.current).count(), 1);
+    assert!(
+        worktree_rows(Path::new(CHECKOUT), None, &listing, &loaded).iter().all(|row| !row.current)
+    );
 }

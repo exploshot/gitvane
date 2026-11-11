@@ -89,7 +89,7 @@ pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_menu_row::ref_menu_row;
 pub use ref_row::{ref_row, ref_row_highlighted};
 pub use row_columns::{
-    column_labels, fixed_column, graph_cell, main_columns, name_column, row_cells,
+    column_labels, fixed_column, graph_cell, graph_row_states, main_columns, name_column, row_cells,
 };
 pub use section_header::section_header;
 pub use settings_row_frame::{
@@ -101,5 +101,5 @@ pub use split_button::split_button;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
-pub use uncommitted_row::uncommitted_row;
+pub use uncommitted_row::{UncommittedRowHandlers, uncommitted_row};
 pub use workspace_tab::{WorkspaceTab, workspace_tab};

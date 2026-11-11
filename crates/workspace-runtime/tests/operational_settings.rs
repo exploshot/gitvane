@@ -108,12 +108,12 @@ fn zoom_steps_the_saved_scale_within_its_bounds_and_resets() {
     let ins = (MAX_INTERFACE_SCALE_PERCENT - DEFAULT_INTERFACE_SCALE_PERCENT)
         / INTERFACE_SCALE_STEP_PERCENT;
     assert!(ins > 1);
-    let top = (0..=ins).map(|_| scale(InterfaceZoom::In)).last();
+    let top = (0..=ins).fold(None, |_, _| Some(scale(InterfaceZoom::In)));
     assert_eq!(top, Some(MAX_INTERFACE_SCALE_PERCENT));
     assert_eq!(scale(InterfaceZoom::Reset), DEFAULT_INTERFACE_SCALE_PERCENT);
     let outs = (DEFAULT_INTERFACE_SCALE_PERCENT - MIN_INTERFACE_SCALE_PERCENT)
         / INTERFACE_SCALE_STEP_PERCENT;
     assert!(outs > 1);
-    let bottom = (0..=outs).map(|_| scale(InterfaceZoom::Out)).last();
+    let bottom = (0..=outs).fold(None, |_, _| Some(scale(InterfaceZoom::Out)));
     assert_eq!(bottom, Some(MIN_INTERFACE_SCALE_PERCENT));
 }

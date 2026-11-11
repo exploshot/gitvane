@@ -169,6 +169,7 @@ struct ShortcutSpec {
     group: &'static str,
     label: &'static str,
     default: Chord,
+    aliases: &'static [Chord],
     context: Option<&'static str>,
     action: fn() -> Box<dyn Action>,
 }
@@ -182,11 +183,20 @@ const fn spec(
     group: &'static str,
     label: &'static str,
     default: Chord,
+    aliases: &'static [Chord],
     context: Option<&'static str>,
     action: fn() -> Box<dyn Action>,
 ) -> ShortcutSpec {
-    ShortcutSpec { id, group, label, default, context, action }
+    ShortcutSpec { id, group, label, default, aliases, context, action }
 }
+
+static NO_ALIASES: [Chord; 0] = [];
+static ZOOM_IN_ALIASES: [Chord; 3] = [
+    Chord::fixed(true, false, false, "+"),
+    Chord::fixed(true, false, true, "="),
+    Chord::fixed(true, false, true, "+"),
+];
+static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
 static SPECS: [ShortcutSpec; 11] = [
     spec(
@@ -194,6 +204,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_OPEN_LABEL,
         Chord::fixed(true, false, false, "/"),
+        &NO_ALIASES,
         None,
         action_of::<OpenShortcuts>,
     ),
@@ -202,6 +213,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_ZOOM_IN_LABEL,
         Chord::fixed(true, false, false, "="),
+        &ZOOM_IN_ALIASES,
         None,
         action_of::<ZoomIn>,
     ),
@@ -210,6 +222,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_ZOOM_OUT_LABEL,
         Chord::fixed(true, false, false, "-"),
+        &NO_ALIASES,
         None,
         action_of::<ZoomOut>,
     ),
@@ -218,6 +231,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_ZOOM_RESET_LABEL,
         Chord::fixed(true, false, false, "0"),
+        &NO_ALIASES,
         None,
         action_of::<ZoomReset>,
     ),
@@ -226,6 +240,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_STAGE_LABEL,
         Chord::fixed(false, false, false, "+"),
+        &STAGE_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<StageSelected>,
     ),
@@ -234,6 +249,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_UNSTAGE_LABEL,
         Chord::fixed(false, false, false, "-"),
+        &NO_ALIASES,
         Some(OUTSIDE_TEXT_FIELD),
         action_of::<UnstageSelected>,
     ),
@@ -242,6 +258,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_COMMIT_LABEL,
         Chord::fixed(true, false, false, "enter"),
+        &NO_ALIASES,
         None,
         action_of::<CommitStaged>,
     ),
@@ -250,6 +267,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_FETCH_LABEL,
         Chord::fixed(true, false, true, "f"),
+        &NO_ALIASES,
         None,
         action_of::<FetchRepository>,
     ),
@@ -258,6 +276,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_PULL_LABEL,
         Chord::fixed(true, false, true, "l"),
+        &NO_ALIASES,
         None,
         action_of::<PullRepository>,
     ),
@@ -266,6 +285,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_PUSH_LABEL,
         Chord::fixed(true, true, false, "p"),
+        &NO_ALIASES,
         None,
         action_of::<PushRepository>,
     ),
@@ -274,6 +294,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_REPO_ACTIONS,
         copy::SHORTCUT_REFRESH_LABEL,
         Chord::fixed(true, false, false, "r"),
+        &NO_ALIASES,
         None,
         action_of::<RefreshRepositories>,
     ),
@@ -294,6 +315,7 @@ pub struct ShortcutEntry {
     pub chord: Option<Chord>,
     pub changed: bool,
     pub context: Option<&'static str>,
+    aliases: &'static [Chord],
     action: fn() -> Box<dyn Action>,
 }
 
@@ -306,6 +328,7 @@ impl ShortcutEntry {
             chord,
             changed,
             context: spec.context,
+            aliases: spec.aliases,
             action: spec.action,
         }
     }
@@ -423,10 +446,21 @@ impl ShortcutRegistry {
             .into()
     }
 
+    fn bound_chords(&self) -> impl Iterator<Item = (&ShortcutEntry, &Chord)> {
+        self.entries.iter().flat_map(|entry| {
+            let aliases = entry.chord.iter().filter(|_| !entry.changed).flat_map(|_| entry.aliases);
+            entry.chord.iter().chain(aliases).map(move |chord| (entry, chord))
+        })
+    }
+
+    pub fn keystrokes(&self) -> Vec<(&'static str, String)> {
+        self.bound_chords()
+            .map(|(entry, chord)| (entry.id, chord.keystroke(self.platform)))
+            .collect()
+    }
+
     pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
-        self.entries
-            .iter()
-            .filter_map(|entry| entry.chord.as_ref().map(|chord| (entry, chord)))
+        self.bound_chords()
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
                 KeyBinding::load(&keystroke, (entry.action)(), entry.context, false, None, cx)

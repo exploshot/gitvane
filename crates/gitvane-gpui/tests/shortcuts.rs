@@ -189,3 +189,47 @@ fn zoom_actions_are_workspace_chords_without_a_context() {
         assert_eq!(shown.as_deref(), Some(label), "{id}");
     }
 }
+
+const VUE_CHORDS: [(&str, &str); 14] = [
+    (OPEN_SHORTCUTS_ID, "cmd-/"),
+    (ZOOM_IN_ID, "cmd-="),
+    (ZOOM_IN_ID, "cmd-+"),
+    (ZOOM_IN_ID, "cmd-shift-="),
+    (ZOOM_IN_ID, "cmd-shift-+"),
+    (ZOOM_OUT_ID, "cmd--"),
+    (ZOOM_RESET_ID, "cmd-0"),
+    (STAGE_SELECTED_ID, "+"),
+    (STAGE_SELECTED_ID, "="),
+    (UNSTAGE_SELECTED_ID, "-"),
+    (COMMIT_STAGED_ID, "cmd-enter"),
+    (FETCH_REPOSITORY_ID, "cmd-shift-f"),
+    (PULL_REPOSITORY_ID, "cmd-shift-l"),
+    (PUSH_REPOSITORY_ID, "cmd-alt-p"),
+];
+
+#[test]
+fn every_vue_chord_is_bound_to_its_action() {
+    let bound = ShortcutRegistry::defaults(Platform::Mac).keystrokes();
+    assert!(bound.len() >= VUE_CHORDS.len());
+    for (id, keystroke) in VUE_CHORDS {
+        assert!(
+            bound.iter().any(|(bound_id, bound_keystroke)| {
+                *bound_id == id && bound_keystroke == keystroke
+            }),
+            "{id} should bind {keystroke}"
+        );
+    }
+}
+
+#[test]
+fn a_rebound_action_drops_its_alias_chords() {
+    let saved = settings(&[(ZOOM_IN_ID, "Mod+KeyJ")]);
+    let registry = ShortcutRegistry::with_overrides(Platform::Mac, &saved).expect("registry");
+    let zoom_in = registry
+        .keystrokes()
+        .into_iter()
+        .filter(|(id, _)| *id == ZOOM_IN_ID)
+        .map(|(_, keystroke)| keystroke)
+        .collect::<Vec<_>>();
+    assert_eq!(zoom_in, ["cmd-j"]);
+}

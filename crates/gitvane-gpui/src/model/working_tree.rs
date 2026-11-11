@@ -386,6 +386,12 @@ impl WorkingTreeModel {
         Self::move_plan(row.group, vec![row.path.clone()], follow)
     }
 
+    pub fn move_selected(&self, from: WorkingGroup) -> Option<WorkingMutation> {
+        let index = (0..self.rows.len()).find(|index| self.is_selected(*index))?;
+        let row = self.rows.get(index)?;
+        if row.group == from { self.toggle(index) } else { None }
+    }
+
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {
         let paths: Vec<String> =
             self.rows.iter().filter(|row| row.group == group).map(|row| row.path.clone()).collect();

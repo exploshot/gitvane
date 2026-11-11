@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::{IconName, icon};
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const BACKSPACE_KEY: &str = "backspace";
@@ -37,6 +38,7 @@ pub fn search_field(
     };
     div()
         .id(id)
+        .key_context(TEXT_FIELD_CONTEXT)
         .flex()
         .items_center()
         .gap_2()

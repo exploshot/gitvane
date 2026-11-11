@@ -459,6 +459,31 @@ fn drafts_survive_a_reopen_and_blank_drafts_are_dropped() {
     assert!(drafts.take(&path).is_none());
 }
 
+#[test]
+fn move_selected_stages_only_from_the_unstaged_group_and_unstages_only_from_staged() {
+    let mut model = loaded(vec![
+        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
+        entry("b.rs", WorkingTreeStatus::Added, WorkingTreeStatus::Unmodified),
+    ]);
+    assert!(model.move_selected(WorkingGroup::Unstaged).is_none());
+    let index_of = |model: &WorkingTreeModel, group: WorkingGroup| {
+        model.items().iter().find_map(|item| match item {
+            WorkingItem::File { index, row } if row.group == group => Some(*index),
+            _ => None,
+        })
+    };
+    let staged = index_of(&model, WorkingGroup::Staged);
+    let unstaged = index_of(&model, WorkingGroup::Unstaged);
+    assert!(model.select(unstaged.expect("unstaged row")).is_some());
+    let stage = model.move_selected(WorkingGroup::Unstaged).expect("stage plan");
+    assert_eq!(paths(&stage), [(true, "a.rs".to_owned())]);
+    assert!(model.move_selected(WorkingGroup::Staged).is_none());
+    assert!(model.select(staged.expect("staged row")).is_some());
+    let unstage = model.move_selected(WorkingGroup::Staged).expect("unstage plan");
+    assert_eq!(paths(&unstage), [(false, "b.rs".to_owned())]);
+    assert!(model.move_selected(WorkingGroup::Unstaged).is_none());
+}
+
 fn author_composer() -> ComposerModel {
     let mut composer = composer_with_summary();
     composer.toggle_author(Some(&identity()));

@@ -1,14 +1,43 @@
-use gpui::{Action, App, KeyBinding, Keystroke, SharedString, actions};
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
 use workspace_runtime::settings_document::BindingEdit;
 
 use crate::copy;
 
-actions!(gitvane, [OpenShortcuts, RefreshRepositories]);
+actions!(
+    gitvane,
+    [
+        OpenShortcuts,
+        RefreshRepositories,
+        FetchRepository,
+        PullRepository,
+        PushRepository,
+        CommitStaged,
+        StageSelected,
+        UnstageSelected,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset
+    ]
+);
 
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
 pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
+pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
+pub const PULL_REPOSITORY_ID: &str = "repo-pull";
+pub const PUSH_REPOSITORY_ID: &str = "repo-push";
+pub const COMMIT_STAGED_ID: &str = "repo-commit";
+pub const STAGE_SELECTED_ID: &str = "repo-stage-selected";
+pub const UNSTAGE_SELECTED_ID: &str = "repo-unstage-selected";
+pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
+pub const ZOOM_OUT_ID: &str = "workspace-zoom-out";
+pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
+
+pub const TEXT_FIELD_CONTEXT: &str = "TextField";
+const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 
 const MAC_PRIMARY_KEYSTROKE: &str = "cmd-";
 const OTHER_PRIMARY_KEYSTROKE: &str = "ctrl-";
@@ -142,32 +171,135 @@ struct ShortcutSpec {
     group: &'static str,
     label: &'static str,
     default: Chord,
+    aliases: &'static [Chord],
+    context: Option<&'static str>,
     action: fn() -> Box<dyn Action>,
 }
 
-fn open_shortcuts_action() -> Box<dyn Action> {
-    Box::new(OpenShortcuts)
+fn action_of<A: Action + Default>() -> Box<dyn Action> {
+    Box::new(A::default())
 }
 
-fn refresh_repositories_action() -> Box<dyn Action> {
-    Box::new(RefreshRepositories)
+const fn spec(
+    id: &'static str,
+    group: &'static str,
+    label: &'static str,
+    default: Chord,
+    aliases: &'static [Chord],
+    context: Option<&'static str>,
+    action: fn() -> Box<dyn Action>,
+) -> ShortcutSpec {
+    ShortcutSpec { id, group, label, default, aliases, context, action }
 }
 
-static SPECS: [ShortcutSpec; 2] = [
-    ShortcutSpec {
-        id: OPEN_SHORTCUTS_ID,
-        group: copy::SHORTCUT_GROUP_WORKSPACE,
-        label: copy::SHORTCUT_OPEN_LABEL,
-        default: Chord::fixed(true, false, false, "/"),
-        action: open_shortcuts_action,
-    },
-    ShortcutSpec {
-        id: REFRESH_REPOSITORY_ID,
-        group: copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        label: copy::SHORTCUT_REFRESH_LABEL,
-        default: Chord::fixed(true, false, false, "r"),
-        action: refresh_repositories_action,
-    },
+static NO_ALIASES: [Chord; 0] = [];
+static ZOOM_IN_ALIASES: [Chord; 3] = [
+    Chord::fixed(true, false, false, "+"),
+    Chord::fixed(true, false, true, "="),
+    Chord::fixed(true, false, true, "+"),
+];
+static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
+
+static SPECS: [ShortcutSpec; 11] = [
+    spec(
+        OPEN_SHORTCUTS_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_OPEN_LABEL,
+        Chord::fixed(true, false, false, "/"),
+        &NO_ALIASES,
+        None,
+        action_of::<OpenShortcuts>,
+    ),
+    spec(
+        ZOOM_IN_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_IN_LABEL,
+        Chord::fixed(true, false, false, "="),
+        &ZOOM_IN_ALIASES,
+        None,
+        action_of::<ZoomIn>,
+    ),
+    spec(
+        ZOOM_OUT_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_OUT_LABEL,
+        Chord::fixed(true, false, false, "-"),
+        &NO_ALIASES,
+        None,
+        action_of::<ZoomOut>,
+    ),
+    spec(
+        ZOOM_RESET_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_RESET_LABEL,
+        Chord::fixed(true, false, false, "0"),
+        &NO_ALIASES,
+        None,
+        action_of::<ZoomReset>,
+    ),
+    spec(
+        STAGE_SELECTED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_STAGE_LABEL,
+        Chord::fixed(false, false, false, "+"),
+        &STAGE_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<StageSelected>,
+    ),
+    spec(
+        UNSTAGE_SELECTED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_UNSTAGE_LABEL,
+        Chord::fixed(false, false, false, "-"),
+        &NO_ALIASES,
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<UnstageSelected>,
+    ),
+    spec(
+        COMMIT_STAGED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_COMMIT_LABEL,
+        Chord::fixed(true, false, false, "enter"),
+        &NO_ALIASES,
+        None,
+        action_of::<CommitStaged>,
+    ),
+    spec(
+        FETCH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_FETCH_LABEL,
+        Chord::fixed(true, false, true, "f"),
+        &NO_ALIASES,
+        None,
+        action_of::<FetchRepository>,
+    ),
+    spec(
+        PULL_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_PULL_LABEL,
+        Chord::fixed(true, false, true, "l"),
+        &NO_ALIASES,
+        None,
+        action_of::<PullRepository>,
+    ),
+    spec(
+        PUSH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_PUSH_LABEL,
+        Chord::fixed(true, true, false, "p"),
+        &NO_ALIASES,
+        None,
+        action_of::<PushRepository>,
+    ),
+    spec(
+        REFRESH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_REFRESH_LABEL,
+        Chord::fixed(true, false, false, "r"),
+        &NO_ALIASES,
+        None,
+        action_of::<RefreshRepositories>,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +316,8 @@ pub struct ShortcutEntry {
     pub label: &'static str,
     pub chord: Option<Chord>,
     pub changed: bool,
+    pub context: Option<&'static str>,
+    aliases: &'static [Chord],
     action: fn() -> Box<dyn Action>,
 }
 
@@ -195,6 +329,8 @@ impl ShortcutEntry {
             label: spec.label,
             chord,
             changed,
+            context: spec.context,
+            aliases: spec.aliases,
             action: spec.action,
         }
     }
@@ -312,13 +448,32 @@ impl ShortcutRegistry {
             .into()
     }
 
+    fn bound_chords(&self) -> impl Iterator<Item = (&ShortcutEntry, &Chord)> {
+        self.entries.iter().flat_map(|entry| {
+            let aliases = entry.chord.iter().filter(|_| !entry.changed).flat_map(|_| entry.aliases);
+            entry.chord.iter().chain(aliases).map(move |chord| (entry, chord))
+        })
+    }
+
+    pub fn keystrokes(&self) -> Vec<(&'static str, String)> {
+        self.bound_chords()
+            .map(|(entry, chord)| (entry.id, chord.keystroke(self.platform)))
+            .collect()
+    }
+
     pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
-        self.entries
-            .iter()
-            .filter_map(|entry| entry.chord.as_ref().map(|chord| (entry, chord)))
+        self.bound_chords()
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
-                KeyBinding::load(&keystroke, (entry.action)(), None, false, None, cx)
+                let context = entry
+                    .context
+                    .map(|source| {
+                        KeyBindingContextPredicate::parse(source)
+                            .map(Rc::new)
+                            .map_err(|error| Error::Validation { reason: error.to_string() })
+                    })
+                    .transpose()?;
+                KeyBinding::load(&keystroke, (entry.action)(), context, false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
             .collect()

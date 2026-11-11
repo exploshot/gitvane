@@ -116,9 +116,12 @@ impl RepositoryView {
 
     pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
-            ManagementTab::Stashes => {}
-            ManagementTab::Worktrees | ManagementTab::Submodules | ManagementTab::Subtrees => {}
-            ManagementTab::Branches | ManagementTab::Remotes => {}
+            ManagementTab::Stashes
+            | ManagementTab::Worktrees
+            | ManagementTab::Submodules
+            | ManagementTab::Subtrees
+            | ManagementTab::Branches
+            | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
                     RepositoryState::Ready(data) => {

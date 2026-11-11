@@ -335,7 +335,7 @@ impl<'a> WorktreeName<'a> {
 fn worktree_label(worktree: &Worktree) -> String {
     let name = WorktreeName::of(worktree).text();
     match worktree.unavailable_reason {
-        Some(_) => format!("{name} ({})", copy::WORKTREE_MISSING),
+        Some(_) => format!("{name} ({})", copy::SIDEBAR_WORKTREE_MISSING),
         None => name.to_owned(),
     }
 }

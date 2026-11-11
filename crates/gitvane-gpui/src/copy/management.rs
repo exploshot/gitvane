@@ -42,6 +42,7 @@ pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
 pub const WORKTREE_LOCKED: &str = "Locked";
 pub const WORKTREE_PRUNABLE: &str = "Prunable";
 pub const WORKTREE_DETACHED: &str = "Detached";
+pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";
 pub const WORKTREE_DENIED: &str = "Unavailable: permission denied";
 pub const WORKTREE_INVALID: &str = "Unavailable: not a Git repository";
 pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";

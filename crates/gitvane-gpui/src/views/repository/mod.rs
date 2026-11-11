@@ -1332,11 +1332,7 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let located = self
-            .graph
-            .index_of(sha)
-            .zip(self.graph.detail(sha).map(|(node, _)| node.parents.clone()));
-        let Some((index, parents)) = located else {
+        let Some((index, parents)) = self.graph.locate(sha) else {
             self.messages
                 .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
             return;

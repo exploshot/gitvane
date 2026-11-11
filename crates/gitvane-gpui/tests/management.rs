@@ -74,7 +74,10 @@ fn worktree_rows_offer_removal_except_locked() {
     assert_eq!(rows[0].actions.len(), 1);
     assert!(rows[1].actions.is_empty());
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
-    assert!(rows[2].detail.contains(copy::WORKTREE_MISSING));
+    assert_eq!(
+        rows[2].detail,
+        format!("feature{}{}", copy::DETAIL_SEPARATOR, copy::WORKTREE_MISSING)
+    );
 }
 
 #[test]

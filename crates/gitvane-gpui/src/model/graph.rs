@@ -231,8 +231,10 @@ impl GraphModel {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty
-        } else if self.rows.has_more() {
+        } else if self.len() >= Self::node_limit() {
             GraphStatus::Limited
+        } else if self.rows.has_more() {
+            GraphStatus::Loading
         } else {
             GraphStatus::Complete
         }

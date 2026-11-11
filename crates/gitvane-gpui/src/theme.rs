@@ -247,6 +247,7 @@ pub const OPERATION_BANNER_PADDING_Y_PX: f32 = 6.0;
 pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
+pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
 pub const COMMIT_PREFETCH_ROWS: usize = 200;
 pub const GRAPH_LANE_WIDTH_PX: f32 = 10.0;
 pub const GRAPH_VISIBLE_LANES: usize = 12;

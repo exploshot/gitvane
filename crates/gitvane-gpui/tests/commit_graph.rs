@@ -12,6 +12,7 @@ use gitvane_gpui::model::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
+use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, HistorySearchHit,
@@ -535,7 +536,7 @@ fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
     assert_eq!(model.match_count("commit 7"), 1);
     assert_eq!(model.match_count("commit 1"), 11);
-    assert_eq!(model.status_line(""), GraphStatus::Limited.line());
+    assert_eq!(model.status_line(""), GraphStatus::Loading.line());
     assert_eq!(model.status_line("commit 7"), copy::history_search_status(1, false));
     let next = issue(&mut model);
     model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
@@ -717,4 +718,69 @@ fn many_branches_stay_within_the_reference_budget() {
     let listed = git(&fixture.repository, &["for-each-ref", "refs/heads/topic-*"]);
     assert_eq!(listed.lines().count(), branches);
     assert_eq!(fixture.first_page().unwrap().nodes.len(), 3);
+}
+
+const BASE_COMMITS: usize = 100;
+const SIDE_A_COMMITS: usize = 70;
+const SIDE_B_COMMITS: usize = 60;
+const HEAD_COMMITS: usize = 30;
+
+fn branch_with(fixture: &Fixture, name: &str, trunk: &str, commits: usize, first: usize) {
+    git(&fixture.repository, &["switch", "--quiet", "-c", name, trunk]);
+    (first..first + commits).for_each(|index| commit(&fixture.repository, index));
+    git(&fixture.repository, &["switch", "--quiet", trunk]);
+}
+
+#[test]
+fn the_first_page_of_three_branches_fills_the_page_and_carries_head() {
+    let fixture = Fixture::new(BASE_COMMITS);
+    let trunk = git(&fixture.repository, &["rev-parse", "--abbrev-ref", "HEAD"]);
+    branch_with(&fixture, "side-a", &trunk, SIDE_A_COMMITS, BASE_COMMITS);
+    branch_with(&fixture, "side-b", &trunk, SIDE_B_COMMITS, BASE_COMMITS + SIDE_A_COMMITS);
+    let first_head = BASE_COMMITS + SIDE_A_COMMITS + SIDE_B_COMMITS;
+    (first_head..first_head + HEAD_COMMITS).for_each(|index| commit(&fixture.repository, index));
+    let total = BASE_COMMITS + SIDE_A_COMMITS + SIDE_B_COMMITS + HEAD_COMMITS;
+    let branches = git(&fixture.repository, &["for-each-ref", "--format=%(refname)", "refs/heads"]);
+    assert_eq!(branches.lines().count(), 3);
+    let counted = git(&fixture.repository, &["rev-list", "--all", "--count"]);
+    assert_eq!(counted, total.to_string());
+    let head = git(&fixture.repository, &["rev-parse", "HEAD"]);
+    let (_dashboard, runtime, canonical) = fixture.open(fixture.root.path());
+    let page_size = u32::try_from(total).unwrap();
+    let page =
+        fixture
+            .tokio
+            .block_on(runtime.graph_page(
+                canonical,
+                PageRequest { generation: 0, cursor: None, limit: page_size },
+            ))
+            .unwrap();
+    assert_eq!(page.nodes.len(), page_size as usize);
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    assert_eq!(model.apply(generation, Ok(page)), PageEffect::Applied);
+    assert_eq!(model.len(), total);
+    assert!(model.locate(&head).is_some());
+    assert_ne!(model.status(), GraphStatus::Limited);
+    assert_eq!(model.status(), GraphStatus::Complete);
+}
+
+#[test]
+fn the_limit_notice_appears_only_when_the_node_bound_is_reached() {
+    let below = PAGE_ROWS;
+    let bound = DEFAULT_GRAPH_NODE_LIMIT as usize;
+    let mut partial = GraphModel::default();
+    let generation = partial.begin_reload();
+    issue(&mut partial);
+    partial.apply(generation, Ok(page(SNAPSHOT, 0, below, true)));
+    assert_eq!(partial.len(), below);
+    assert_ne!(partial.status(), GraphStatus::Limited);
+    let mut full = GraphModel::default();
+    let generation = full.begin_reload();
+    issue(&mut full);
+    full.apply(generation, Ok(page(SNAPSHOT, 0, bound, true)));
+    assert_eq!(full.len(), bound);
+    assert_eq!(full.status(), GraphStatus::Limited);
+    assert!(full.request().unwrap().is_none());
 }

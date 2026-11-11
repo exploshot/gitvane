@@ -259,7 +259,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_model', 40),
     ('gitvane-gpui', 'repository_pull_requests', 8),
     ('gitvane-core', 'repository_pull_requests', 4),
-    ('gitvane-gpui', 'commit_graph', 33),
+    ('gitvane-gpui', 'commit_graph', 35),
     ('gitvane-gpui', 'diff_viewer', 24),
     ('gitvane-gpui', 'commit_detail', 17),
     ('gitvane-gpui', 'managed_settings', 40),
@@ -402,6 +402,8 @@ REQUIRED_TEST_NAMES = {
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'the_first_page_of_three_branches_fills_the_page_and_carries_head',
+        'the_limit_notice_appears_only_when_the_node_bound_is_reached',
         'updated_ago_picks_the_largest_unit',
         'updated_ago_treats_a_future_timestamp_as_now',
         'every_notice_has_distinct_copy',

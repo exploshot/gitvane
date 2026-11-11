@@ -1945,7 +1945,12 @@ fn workbench(
     if focused {
         return body.child(diff);
     }
-    body.child(history).child(diff_handle).child(diff.flex_none().h(px(diff_height))).child(status)
+    body.child(
+        history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
+    )
+    .child(diff_handle)
+    .child(diff.flex_none().h(px(diff_height)))
+    .child(status.min_h_0().overflow_hidden())
 }
 
 async fn follow(

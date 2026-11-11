@@ -23,6 +23,7 @@ mod settings_live_effect;
 mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
+mod source_editor;
 mod status_bar;
 mod summary_tabs;
 mod tab_strip;
@@ -37,7 +38,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, commit_graph};
 pub use consent_dialog::consent_dialog;
-pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};
+pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
 pub use layer_build::layer_build;
@@ -50,7 +51,10 @@ pub use operations::{
 };
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
-pub use repository_commands::{CommandHandler, command_options_panel, command_toolbar};
+pub use repository_commands::{
+    CommandHandler, ToolbarHandler, command_options_panel, command_toolbar,
+    repository_toolbar_actions,
+};
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
 pub use repository_sidebar::{SelectRef, ToggleSidebar, repository_sidebar};
 pub use setting_row::{
@@ -60,6 +64,7 @@ pub use settings_live_effect::settings_live_effect;
 pub use settings_shell::{settings_page, settings_shell};
 pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;
+pub use source_editor::{SourceAction, SourceEditor, source_editor};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::tab_strip;

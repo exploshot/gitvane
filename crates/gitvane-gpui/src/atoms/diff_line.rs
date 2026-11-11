@@ -12,6 +12,10 @@ fn background(origin: Option<DiffLineOrigin>) -> Option<u32> {
     }
 }
 
+fn selected_background() -> u32 {
+    theme::palette().diff_selected_bg
+}
+
 fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
     match origin {
         Some(DiffLineOrigin::Addition) => theme::SUCCESS,
@@ -34,6 +38,7 @@ fn gutter(number: Option<u32>) -> Div {
 pub fn diff_line(
     numbers: &[Option<u32>],
     origin: Option<DiffLineOrigin>,
+    selected: bool,
     text: SharedString,
 ) -> Div {
     div()
@@ -47,6 +52,7 @@ pub fn diff_line(
         .font_family(theme::MONO_FONT_FAMILY)
         .text_sm()
         .when_some(background(origin), |line, color| line.bg(rgb(color)))
+        .when(selected, |line| line.bg(rgb(selected_background())))
         .children(numbers.iter().copied().map(gutter))
         .child(div().flex_1().min_w_0().text_color(rgb(foreground(origin))).child(text))
 }

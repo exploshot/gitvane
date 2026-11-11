@@ -649,6 +649,18 @@ fn closing_settings_returns_to_the_page_open_before_settings() {
 }
 
 #[test]
+fn revealing_a_page_while_settings_is_open_keeps_settings_and_retargets_the_return() {
+    let mut navigation = ShellNavigation::new();
+    navigation.reveal(ShellPage::Dashboard);
+    assert_eq!(navigation.page(), ShellPage::Dashboard);
+    navigation.select(ShellPage::Settings);
+    navigation.reveal(ShellPage::Workspace);
+    assert_eq!(navigation.page(), ShellPage::Settings);
+    navigation.close_settings();
+    assert_eq!(navigation.page(), ShellPage::Workspace);
+}
+
+#[test]
 fn scope_switch_keeps_the_selected_category_when_the_scope_has_it() {
     let mut model = model(None);
     let shared: Vec<SettingCategory> = SETTING_DESCRIPTORS
@@ -1051,4 +1063,22 @@ fn every_accent_option_has_a_distinct_swatch() {
     distinct.dedup();
     assert_eq!(distinct.len(), swatches.len());
     assert!(theme::accent_swatch(UNKNOWN_ACCENT).is_none());
+}
+
+#[gpui::test]
+fn open_at_repository_switches_to_the_repository_scope(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let initial = view.read_with(window_cx, |view, _| view.model().scope());
+    assert_eq!(initial, shared_types::settings_schema::SettingScope::Global);
+    view.update(window_cx, |view, cx| view.open_at(SettingsDestination::Repository, cx));
+    let opened = view.read_with(window_cx, |view, _| view.model().scope());
+    assert_eq!(opened, shared_types::settings_schema::SettingScope::Repository);
 }

@@ -25,6 +25,8 @@ mod repository;
 mod repository_commands;
 mod rows;
 mod settings;
+mod shell_entries;
+mod source_edit;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -54,7 +56,7 @@ pub use detail::{
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
-    FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
+    FileHeader, FileLocation, ImageNotice, ImagePreview, LineAnchor, flatten, image_preview,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
@@ -64,7 +66,7 @@ pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
-pub use inspector::{PaneLayout, SplitDrag, SplitSide};
+pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{
@@ -103,13 +105,16 @@ pub use repository::{
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
-    command_unavailable, default_remote_name, policy_label, settle_command_failure,
+    RepositoryShortcut, ToolbarAction, command_unavailable, default_remote_name, policy_label,
+    remote_host_label, settle_command_failure,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{
     ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
+pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
+pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

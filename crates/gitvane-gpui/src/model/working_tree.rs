@@ -36,6 +36,14 @@ impl WorkingGroup {
         }
     }
 
+    pub fn selects_lines(self) -> bool {
+        self != Self::Conflicted
+    }
+
+    pub fn edits_source(self) -> bool {
+        self == Self::Unstaged
+    }
+
     fn counterpart(self) -> Option<Self> {
         match self {
             Self::Conflicted => None,
@@ -384,6 +392,12 @@ impl WorkingTreeModel {
         let row = self.rows.get(index)?;
         let follow = self.destination(row.group, &row.path);
         Self::move_plan(row.group, vec![row.path.clone()], follow)
+    }
+
+    pub fn move_selected(&self, from: WorkingGroup) -> Option<WorkingMutation> {
+        let index = (0..self.rows.len()).find(|index| self.is_selected(*index))?;
+        let row = self.rows.get(index)?;
+        if row.group == from { self.toggle(index) } else { None }
     }
 
     pub fn bulk(&self, group: WorkingGroup) -> Option<WorkingMutation> {

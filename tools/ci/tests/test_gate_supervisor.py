@@ -23,6 +23,7 @@ CANONICAL_COMMAND = ['dagger', 'call', '--progress', 'plain', '-m', 'ci',
 RED_TOLERANCE_SECONDS = 2.0
 ARCHIVE_PREPARATION_SECONDS = 10.0
 ARCHIVE_POLL_SECONDS = 0.01
+STALLED_COPY_GUARD_SECONDS = 30
 ARCHIVE_ALARM_SECONDS = 0.25
 CHILD_READY_POLL_SECONDS = 0.01
 DETACHED_STOP_SECONDS = 8
@@ -875,17 +876,18 @@ class GateSupervisorTests(unittest.TestCase):
                 with tarfile.open(fileobj=options['stdout'], mode='w') as output:
                     output.addfile(entry, io.BytesIO(b'x'))
 
+            never_released = threading.Event()
+            released = []
+
             def stalled_copy(_source, _destination):
-                time.sleep(0.5)
+                released.append(never_released.wait(STALLED_COPY_GUARD_SECONDS))
 
             with mock.patch.object(gate, 'git', side_effect=git):
                 with mock.patch.object(gate, 'probe_command', side_effect=archive):
                     with mock.patch.object(gate.shutil, 'copyfileobj', side_effect=stalled_copy):
                         with mock.patch.object(gate, 'run') as supervisor:
-                            started = time.monotonic()
                             self.assertEqual(gate.verify(args), 1)
-                            elapsed = time.monotonic() - started
-            self.assertLess(elapsed, 0.4)
+            self.assertEqual(released, [])
             supervisor.assert_not_called()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())

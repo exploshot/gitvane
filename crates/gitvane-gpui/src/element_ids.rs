@@ -1,4 +1,5 @@
 use crate::messages::MessageSeverity;
+use crate::model::LineAnchor;
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use shared_types::settings_schema::SettingScope;
@@ -47,6 +48,9 @@ pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
 pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
+pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
+pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
+pub const TAB_REPOSITORY_ID: &str = "tab-repository";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const ROW_CELL_PREFIX: &str = "row-cell-";
@@ -249,6 +253,14 @@ pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
 pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
+pub const DIFF_RESIZE_HANDLE_ID: &str = "diff-resize-handle";
+pub const DIFF_FOCUS_ID: &str = "diff-focus";
+pub const DIFF_EDIT_ID: &str = "diff-edit";
+pub const SOURCE_EDITOR_ID: &str = "source-editor";
+pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
+pub const SOURCE_SAVE_ID: &str = "source-save";
+pub const SOURCE_CANCEL_ID: &str = "source-cancel";
+pub const SOURCE_RELOAD_ID: &str = "source-reload";
 pub const INSPECTOR_SPLIT_HANDLE_ID: &str = "inspector-split-handle";
 pub const INSPECTOR_TOGGLE_ID: &str = "inspector-toggle";
 pub const INSPECTOR_SELECTOR: &str = "inspector";
@@ -350,6 +362,7 @@ pub const WORKING_FILTER_ID: &str = "working-filter";
 const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
+const DIFF_LINE_PREFIX: &str = "diff-line-";
 
 pub fn working_row_selector(index: usize) -> String {
     format!("{WORKING_ROW_PREFIX}{index}")
@@ -385,6 +398,14 @@ pub fn hunk_unstage_id(file: usize, hunk: usize) -> SharedString {
 
 pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {
     SharedString::from(format!("{HUNK_DISCARD_PREFIX}{file}-{hunk}"))
+}
+
+pub fn diff_line_selector(anchor: LineAnchor) -> String {
+    format!("{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index)
+}
+
+pub fn diff_line_id(anchor: LineAnchor) -> SharedString {
+    SharedString::from(diff_line_selector(anchor))
 }
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
@@ -436,6 +457,15 @@ pub fn command_run_id(slug: &str) -> SharedString {
 
 pub fn command_options_id(slug: &str) -> SharedString {
     SharedString::from(format!("{COMMAND_OPTIONS_PREFIX}{slug}"))
+}
+
+pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
+pub const SLUG_REFRESH: &str = "refresh";
+pub const SLUG_SETTINGS: &str = "settings";
+const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
+
+pub fn toolbar_action_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{TOOLBAR_ACTION_PREFIX}{slug}"))
 }
 
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
@@ -617,7 +647,10 @@ pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
 pub const SLUG_WORKTREES: &str = "worktrees";
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
+pub const SLUG_SUBTREES: &str = "subtrees";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
+pub const SLUG_BRANCHES: &str = "branches";
+pub const SLUG_REMOTES: &str = "remotes";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
 pub fn management_tab_id(slug: &str) -> SharedString {

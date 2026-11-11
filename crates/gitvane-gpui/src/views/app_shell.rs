@@ -1,25 +1,31 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
-    Window, deferred, div, px, rgb,
+    AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
 };
 
 use crate::atoms::ActionHandler;
 use crate::copy;
+use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
+    CommandKind, CommitDrafts, RepositoryShortcut, RepositoryTarget, SettingsDestination,
+    ShellNavigation, ShellPage, repository_tab_label, shell_entries,
 };
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
-use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
+use crate::shortcuts::{
+    CommitStaged, FetchRepository, OpenShortcuts, Platform, PullRepository, PushRepository,
+    RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected, ZoomIn, ZoomOut,
+    ZoomReset,
+};
 use crate::theme;
 use crate::views::{
     DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
@@ -27,7 +33,13 @@ use crate::views::{
 };
 use shared_errors::Error;
 use store::SqlStore;
-use workspace_runtime::operational_settings::app_settings;
+use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
+
+struct OpenRepository {
+    view: Entity<RepositoryView>,
+    path: PathBuf,
+    label: SharedString,
+}
 
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
@@ -35,12 +47,12 @@ pub struct AppShell {
     footer: Entity<StatusFooter>,
     root_focus: FocusHandle,
     repository_runtime: Option<RepositoryRuntime>,
-    repository: Option<Entity<RepositoryView>>,
+    repository: Option<OpenRepository>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
     settings: Option<Entity<SettingsView>>,
-    open_path: Option<PathBuf>,
     focus_settings: bool,
+    store: Option<Arc<SqlStore>>,
 }
 
 impl AppShell {
@@ -77,8 +89,8 @@ impl AppShell {
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
             settings: None,
-            open_path: None,
             focus_settings: false,
+            store: None,
         }
     }
 
@@ -100,6 +112,7 @@ impl AppShell {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let applied_store = Arc::clone(&store);
+        let store_handle = Arc::clone(&store);
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
@@ -115,6 +128,7 @@ impl AppShell {
         })
         .detach();
         self.settings = Some(settings);
+        self.store = Some(store_handle);
         self
     }
 
@@ -138,13 +152,33 @@ impl AppShell {
         }
     }
 
+    fn zoom(&mut self, zoom: InterfaceZoom, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let saving = Arc::clone(&store);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx.background_spawn(async move { zoom_interface(&saving, zoom) });
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| match outcome {
+                    Ok(_) => shell.apply_settings(&store, cx),
+                    Err(error) => shell.report(copy::SETTINGS_WRITE_FAILED, error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+
     fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
         self.messages
             .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
-        let resolved = match (&self.repository_runtime, &self.open_path) {
+        let resolved = match (&self.repository_runtime, self.open_path()) {
             (Some(runtime), Some(path)) => {
                 runtime.common_directory(path).map(RepositoryTarget::Resolved)
             }
@@ -153,7 +187,7 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        let repository = self.open_path.clone();
+        let repository = self.open_path().map(Path::to_path_buf);
         settings.update(cx, |settings, cx| {
             match resolved {
                 Ok(target) => settings.set_target(target, cx),
@@ -177,6 +211,10 @@ impl AppShell {
         self.show_page(cx);
     }
 
+    fn open_path(&self) -> Option<&Path> {
+        self.repository.as_ref().map(|open| open.path.as_path())
+    }
+
     fn show_page(&mut self, cx: &mut Context<Self>) {
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         cx.notify();
@@ -186,28 +224,43 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
+        let label = match repository_tab_label(&path) {
+            Ok(label) => SharedString::from(label),
+            Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
+        };
+        self.navigation.reveal(ShellPage::Workspace);
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
-        self.open_path = Some(path.clone());
-        let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, drafts, cx));
+        let view =
+            cx.new(|cx| RepositoryView::new(runtime, path.clone(), messages, jobs, drafts, cx));
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => {
                 this.repository = None;
-                this.open_path = None;
+                this.navigation.reveal(ShellPage::Dashboard);
                 this.refresh_settings_target(cx);
-                cx.notify();
+                this.show_page(cx);
             }
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
+            RepositoryEvent::Settings => this.open_settings(SettingsDestination::Repository, cx),
         })
         .detach();
-        self.repository = Some(view);
+        self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);
-        cx.notify();
+        self.show_page(cx);
     }
 
     pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {
         self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
+    }
+
+    fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+        if self.navigation.page() == ShellPage::Settings {
+            return;
+        }
+        if let Some(repository) = &self.repository {
+            repository.view.update(cx, |view, cx| view.shortcut(shortcut, cx));
+        }
     }
 
     pub fn footer(&self) -> &Entity<StatusFooter> {
@@ -222,10 +275,13 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let content: AnyElement = match (&self.navigation.page(), &self.settings, &self.repository)
-        {
+        let content: AnyElement = match (
+            &self.navigation.page(),
+            &self.settings,
+            self.repository.as_ref().map(|open| &open.view),
+        ) {
             (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
-            (_, _, Some(repository)) => repository.clone().into_any_element(),
+            (ShellPage::Workspace, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
         };
         if self.focus_settings
@@ -237,6 +293,7 @@ impl Render for AppShell {
         let shell = cx.entity();
         let on_page: ActionHandler<ShellPage> =
             Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
+        let entries = shell_entries(self.navigation.page(), self.repository.is_some());
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
@@ -286,19 +343,46 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
+            .on_action(cx.listener(|this, _: &FetchRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Fetch), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PullRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Pull), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PushRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Push), cx)
+            }))
+            .on_action(cx.listener(|this, _: &CommitStaged, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Commit, cx)
+            }))
+            .on_action(cx.listener(|this, _: &StageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Stage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Unstage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(InterfaceZoom::In, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(InterfaceZoom::Out, cx)))
+            .on_action(
+                cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(InterfaceZoom::Reset, cx)),
+            )
             .flex()
             .flex_col()
             .size_full()
             .bg(rgb(theme::palette().background))
             .text_color(rgb(theme::palette().text))
             .text_size(px(palette.font_size_px))
-            .child(tab_strip())
+            .child(tab_strip(
+                &entries,
+                self.repository.as_ref().map(|open| open.label.clone()),
+                &on_page,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail(self.navigation.page(), &on_page))
+                    .child(icon_rail(self.navigation.page(), &entries, &on_page))
                     .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())

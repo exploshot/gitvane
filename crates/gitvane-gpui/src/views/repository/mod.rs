@@ -6,12 +6,12 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px, rgb,
+    Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, GraphPage, ImageBlobRead, RepositoryStatus,
-    RepositoryUnavailableReason,
+    RepositoryUnavailableReason, WorkingFileRead, WorkingFileSave,
 };
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -22,30 +22,33 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, INSPECTOR_SPLIT_HANDLE_ID,
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
-    ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
-    FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, PaneLayout,
-    RepositoryData, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    Before, CommandAction, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField,
+    ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
+    InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate, ManagementModel,
+    OperationsModel, PageEffect, RepositoryData, RepositoryShortcut, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
-    DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
-    SelectRef, ToggleSidebar, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
-    repository_sidebar, working_tree,
+    DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction,
+    LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
+    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -70,6 +73,7 @@ enum RepositoryState {
 
 pub enum RepositoryEvent {
     Closed,
+    Settings,
     Open(PathBuf),
 }
 
@@ -100,6 +104,8 @@ pub struct RepositoryView {
     pending_file: Option<SharedString>,
     pending_discard: Option<DiscardTarget>,
     composer: ComposerModel,
+    source: SourceEditModel,
+    source_focus: FocusHandle,
     drafts: Rc<RefCell<CommitDrafts>>,
     working_focus: FocusHandle,
     summary_focus: FocusHandle,
@@ -109,8 +115,11 @@ pub struct RepositoryView {
     author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
-    sidebar: PaneLayout,
-    inspector: PaneLayout,
+    remote_host: Option<String>,
+    sidebar: SplitLayout,
+    inspector: SplitLayout,
+    diff_height: f32,
+    diff_focused: bool,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
@@ -143,6 +152,15 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
+        let remote_host = match remote_host_label(&path) {
+            Ok(label) => label,
+            Err(error) => {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
+                });
+                None
+            }
+        };
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -175,6 +193,8 @@ impl RepositoryView {
             pending_file: None,
             pending_discard: None,
             composer,
+            source: SourceEditModel::default(),
+            source_focus: cx.focus_handle(),
             drafts,
             working_focus: cx.focus_handle(),
             summary_focus: cx.focus_handle(),
@@ -184,8 +204,11 @@ impl RepositoryView {
             author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
-            sidebar: PaneLayout::sidebar(),
-            inspector: PaneLayout::inspector(),
+            remote_host,
+            sidebar: SplitLayout::new(SplitSide::Sidebar),
+            inspector: SplitLayout::new(SplitSide::Inspector),
+            diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
+            diff_focused: false,
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -249,6 +272,7 @@ impl RepositoryView {
                     }
                     None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
+                self.management.set_remotes(data.remotes.clone());
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
@@ -381,6 +405,9 @@ impl RepositoryView {
     }
 
     fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         self.working_side = None;
         self.pending_file = None;
         self.pending_discard = None;
@@ -681,6 +708,9 @@ impl RepositoryView {
     }
 
     fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         let Some(row) = self.working.select(index) else {
             return;
         };
@@ -695,6 +725,7 @@ impl RepositoryView {
     fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
         self.working_side = Some(side);
         self.pending_discard = None;
+        self.source.close_unless_dirty();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.path.clone(), side.diff_target());
@@ -728,7 +759,19 @@ impl RepositoryView {
         }
     }
 
+    fn release_source(&mut self, cx: &mut Context<Self>) -> bool {
+        let released = self.source.close_unless_dirty();
+        if !released {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::SOURCE_UNSAVED_EDIT, None, cx));
+        }
+        released
+    }
+
     fn run_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         if let Some(plan) = self.working.start(plan, commit) {
             self.spawn_mutation(plan, commit, cx);
         }
@@ -767,6 +810,25 @@ impl RepositoryView {
             self.refresh_working(cx);
         }
         cx.notify();
+    }
+
+    fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
+        match action {
+            ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
+        }
+    }
+
+    fn toolbar_actions(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let handler: ToolbarHandler = Rc::new(move |action: ToolbarAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.toolbar_action(action, cx))
+        });
+        repository_toolbar_actions(
+            matches!(self.state, RepositoryState::Ready(_)),
+            self.remote_host.clone(),
+            &handler,
+        )
     }
 
     fn refresh_working(&mut self, cx: &mut Context<Self>) {
@@ -808,6 +870,19 @@ impl RepositoryView {
 
     fn report_hunk_not_actionable(&self, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| messages.push(copy::HUNK_NOT_ACTIONABLE, None, cx));
+    }
+
+    fn toggle_line(&mut self, anchor: LineAnchor, cx: &mut Context<Self>) {
+        self.diff.toggle_line(anchor);
+        cx.notify();
+    }
+
+    fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
+        self.working_side.filter(|side| side.selects_lines())?;
+        let entity = cx.entity();
+        Some(Rc::new(move |anchor: LineAnchor, cx: &mut App| {
+            entity.update(cx, |view, cx| view.toggle_line(anchor, cx))
+        }))
     }
 
     fn request_discard(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
@@ -867,10 +942,28 @@ impl RepositoryView {
         cx.notify();
     }
 
+    pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        match shortcut {
+            RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
+            RepositoryShortcut::Commit => self.submit_commit(cx),
+            RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
+            RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
+        }
+    }
+
+    fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {
+        if let Some(plan) = self.working.move_selected(from) {
+            self.run_mutation(plan, false, cx);
+        }
+    }
+
     fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {
         let side = self.working_side?;
         let entity = cx.entity();
-        Some(Rc::new(move |file: usize, hunk: usize| {
+        Some(Rc::new(move |file: usize, hunk: usize, chosen: usize| {
             let primary_entity = entity.clone();
             let discard_entity = entity.clone();
             match side {
@@ -878,7 +971,7 @@ impl RepositoryView {
                 WorkingGroup::Staged => Some(
                     hunk_actions(
                         hunk_unstage_id(file, hunk),
-                        copy::ACTION_UNSTAGE,
+                        if chosen > 0 { copy::ACTION_UNSTAGE_LINES } else { copy::ACTION_UNSTAGE },
                         move |_, _, cx| {
                             primary_entity.update(cx, |view, cx| {
                                 view.hunk_mutation(HunkKind::Unstage, file, hunk, cx)
@@ -895,13 +988,21 @@ impl RepositoryView {
                     Some(
                         hunk_actions(
                             hunk_stage_id(file, hunk),
-                            copy::ACTION_STAGE,
+                            if chosen > 0 { copy::ACTION_STAGE_LINES } else { copy::ACTION_STAGE },
                             move |_, _, cx| {
                                 primary_entity.update(cx, |view, cx| {
                                     view.hunk_mutation(HunkKind::Stage, file, hunk, cx)
                                 })
                             },
-                            Some((hunk_discard_id(file, hunk).into(), on_discard)),
+                            Some((
+                                hunk_discard_id(file, hunk).into(),
+                                if chosen > 0 {
+                                    copy::ACTION_DISCARD_LINES
+                                } else {
+                                    copy::ACTION_DISCARD
+                                },
+                                on_discard,
+                            )),
                         )
                         .into_any_element(),
                     )
@@ -1096,22 +1197,23 @@ impl RepositoryView {
         id: &'static str,
         side: SplitSide,
         cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
+    ) -> Stateful<Div> {
         let active = self.drag.is_some_and(|drag| drag.side() == side);
-        split_handle(id, active).on_mouse_down(
+        split_handle(id, active, side.axis()).on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(side, f32::from(event.position.x), cx)
+                this.begin_drag(side, event, cx)
             }),
         )
     }
 
-    fn begin_drag(&mut self, side: SplitSide, pointer_x: f32, cx: &mut Context<Self>) {
-        let width = match side {
+    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let size = match side {
             SplitSide::Sidebar => self.sidebar.width(),
             SplitSide::Inspector => self.inspector.width(),
+            SplitSide::Diff => self.diff_height,
         };
-        self.drag = Some(SplitDrag::begin(side, pointer_x, width));
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
     }
 
@@ -1120,10 +1222,11 @@ impl RepositoryView {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            let width = drag.width_at(f32::from(event.position.x));
+            let size = drag.size_at(drag.side().pointer(event.position));
             match drag.side() {
-                SplitSide::Sidebar => self.sidebar.set_width(width),
-                SplitSide::Inspector => self.inspector.set_width(width),
+                SplitSide::Sidebar => self.sidebar.set_width(size),
+                SplitSide::Inspector => self.inspector.set_width(size),
+                SplitSide::Diff => self.diff_height = size,
             }
         } else {
             self.drag = None;
@@ -1135,6 +1238,133 @@ impl RepositoryView {
         if self.drag.take().is_some() {
             cx.notify();
         }
+    }
+
+    fn open_source(&mut self, cx: &mut Context<Self>) {
+        let Some(file) = self.pending_file.clone() else {
+            return;
+        };
+        let generation = self.source.begin_open(&file);
+        let loading = self.runtime.working_file(self.path.clone(), file.to_string());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_OPENING_FILE, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_source_read(generation, outcome, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_source_read(
+        &mut self,
+        generation: u64,
+        outcome: Result<WorkingFileRead>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.source.apply_read(generation, outcome) {
+            SourceEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::SOURCE_UNAVAILABLE, Some(reason), cx)
+            }),
+            SourceEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::SOURCE_OPEN_FAILED, Some(detail), cx)
+            }),
+            SourceEffect::Opened | SourceEffect::Saved | SourceEffect::Stale => {}
+        }
+        cx.notify();
+    }
+
+    fn save_source(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, request)) = self.source.begin_save() else {
+            return;
+        };
+        let saving = self.runtime.save_working_file(self.path.clone(), request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_FILE, saving, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_source_save(generation, outcome, cx));
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn apply_source_save(
+        &mut self,
+        generation: u64,
+        outcome: Result<WorkingFileSave>,
+        cx: &mut Context<Self>,
+    ) {
+        match self.source.apply_save(generation, outcome) {
+            SourceEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::SOURCE_SAVE_FAILED, Some(detail), cx)
+            }),
+            SourceEffect::Saved => {
+                if let Some(side) = self.working_side {
+                    self.load_working_diff(side, cx);
+                }
+            }
+            SourceEffect::Opened | SourceEffect::Refused(_) | SourceEffect::Stale => {}
+        }
+        cx.notify();
+    }
+
+    fn cancel_source(&mut self, cx: &mut Context<Self>) {
+        self.source.close();
+        cx.notify();
+    }
+
+    fn source_input(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+        let handle = self.source_focus.clone();
+        let focus_target = handle.clone();
+        text_input(
+            SOURCE_EDITOR_ID,
+            self.source.content(),
+            copy::SOURCE_PLACEHOLDER,
+            handle.is_focused(window),
+            theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
+        )
+        .track_focus(&handle)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&focus_target, cx)),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if let Some(text) = edited_text(this.source.content(), &event.keystroke, true) {
+                this.source.edit(text);
+                cx.notify();
+            }
+        }))
+    }
+
+    fn edit_action(&self, cx: &mut Context<Self>) -> Option<FocusAction> {
+        let editable = self.working_side.is_some_and(WorkingGroup::edits_source)
+            && self.pending_file.is_some()
+            && self.diff.status() == DiffStatus::Ready;
+        editable.then(|| {
+            let entity = cx.entity();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.open_source(cx)))
+                as FocusAction
+        })
+    }
+
+    fn source_action(
+        &self,
+        run: fn(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) -> SourceAction {
+        let entity = cx.entity();
+        Rc::new(move |cx: &mut App| entity.update(cx, run))
+    }
+
+    fn toggle_focus(&mut self, cx: &mut Context<Self>) {
+        self.diff_focused = !self.diff_focused;
+        self.drag = None;
+        cx.notify();
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -1164,6 +1394,7 @@ impl RepositoryView {
                     .text_color(rgb(theme::TEAL))
                     .child(SharedString::from(name))
             }))
+            .child(self.toolbar_actions(cx))
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))
@@ -1249,15 +1480,43 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.set_layout(layout, cx));
             })
         };
+        let on_focus: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
+        };
         let hunk_action = self.hunk_action(cx);
+        let line_action = self.line_action(cx);
+        let on_edit = self.edit_action(cx);
         let diff = diff_viewer(
             &DiffViewer {
                 model: &self.diff,
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
+                line_action: line_action.as_ref(),
+                focused: self.diff_focused,
+                on_focus: &on_focus,
+                on_edit: on_edit.as_ref(),
             },
             &on_layout,
         );
+        let diff = match self.source.path() {
+            Some(path) if self.source.open_editor() => {
+                let on_save = self.source_action(RepositoryView::save_source, cx);
+                let on_cancel = self.source_action(RepositoryView::cancel_source, cx);
+                let on_reload = self.source_action(RepositoryView::open_source, cx);
+                source_editor(SourceEditor {
+                    path,
+                    input: self.source_input(window, cx),
+                    dirty: self.source.dirty(),
+                    saving: self.source.phase() == SourcePhase::Saving,
+                    stale: self.source.stale(),
+                    on_save: &on_save,
+                    on_cancel: &on_cancel,
+                    on_reload: &on_reload,
+                })
+            }
+            _ => diff,
+        };
         let on_file: FileAction = {
             let entity = entity.clone();
             Rc::new(move |index: usize, cx: &mut App| {
@@ -1291,6 +1550,7 @@ impl RepositoryView {
         );
         let handle = (!self.sidebar.is_collapsed())
             .then(|| self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx));
+        let diff_handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
         let inspector_handle = (!self.inspector.is_collapsed())
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
@@ -1316,15 +1576,33 @@ impl RepositoryView {
                     .min_h_0()
                     .child(sidebar)
                     .children(handle)
-                    .child(workbench(history, diff, status))
+                    .child(workbench(
+                        history,
+                        diff,
+                        diff_handle,
+                        status,
+                        self.diff_focused,
+                        self.diff_height,
+                    ))
                     .children(inspector_handle)
                     .child(detail),
             )
     }
 }
 
-fn workbench(history: Div, diff: Div, status: Div) -> Div {
-    div().flex().flex_col().flex_1().min_w_0().child(history).child(diff).child(status)
+fn workbench(
+    history: Div,
+    diff: Div,
+    diff_handle: Stateful<Div>,
+    status: Div,
+    focused: bool,
+    diff_height: f32,
+) -> Div {
+    let body = div().flex().flex_col().flex_1().min_w_0();
+    if focused {
+        return body.child(diff);
+    }
+    body.child(history).child(diff_handle).child(diff.flex_none().h(px(diff_height))).child(status)
 }
 
 async fn follow(

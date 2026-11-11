@@ -21,6 +21,9 @@ impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
         match action {
             ManagementAction::Open(tab) => {
+                if let RepositoryState::Ready(data) = &self.state {
+                    self.management.set_remotes(data.remotes.clone());
+                }
                 self.management.open(tab);
                 self.load_management(tab, cx);
             }
@@ -29,6 +32,19 @@ impl RepositoryView {
                 Ok(plan) => self.spawn_management_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
+            ManagementAction::CreateBranch => match self.management.create_branch() {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::AddRemote => match self.management.add_remote() {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::RenameRemote(index) => match self.management.rename_remote(index) {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
+            ManagementAction::RemoveRemote(index) => self.management.request_remote_removal(index),
             ManagementAction::SaveStash => {
                 let plan = self.management.save_stash();
                 self.spawn_management_plan(plan, cx);
@@ -74,6 +90,12 @@ impl RepositoryView {
                     cx.emit(RepositoryEvent::Open(self.path.join(workdir)));
                 }
             }
+            ManagementAction::PullSubtree(index) => {
+                match self.management.subtree_pull_plan(index) {
+                    Ok(plan) => self.spawn_management_plan(plan, cx),
+                    Err(refusal) => self.refuse_management(refusal.line(), cx),
+                }
+            }
             ManagementAction::Confirm => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
@@ -111,6 +133,17 @@ impl RepositoryView {
                     cx,
                 );
             }
+            ManagementTab::Subtrees => {
+                let reading = self.runtime.subtrees(self.path.clone());
+                self.spawn_management_read(
+                    copy::JOB_LOADING_SUBTREES,
+                    copy::SUBTREES_LOAD_FAILED,
+                    reading,
+                    ManagementModel::set_subtrees,
+                    cx,
+                );
+            }
+            ManagementTab::Branches | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {
                     RepositoryState::Ready(data) => {

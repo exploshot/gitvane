@@ -9,7 +9,7 @@ use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
     SIDEBAR_TOGGLE_ID,
 };
-use crate::model::{PaneLayout, RefGroup, RefSection};
+use crate::model::{RefGroup, RefSection, SplitLayout};
 use crate::molecules::{empty_state, panel_header, ref_row, untitled_panel_header};
 use crate::theme;
 
@@ -51,7 +51,7 @@ pub fn repository_sidebar(
     sections: &[RefSection],
     selected: Option<&str>,
     on_select: &SelectRef,
-    layout: &PaneLayout,
+    layout: &SplitLayout,
     on_toggle: &ToggleSidebar,
 ) -> Div {
     let handler = Rc::clone(on_toggle);

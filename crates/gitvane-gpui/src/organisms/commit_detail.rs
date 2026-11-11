@@ -13,7 +13,7 @@ use crate::element_ids::{
 };
 use crate::model::{
     Before, DetailModel, DetailRow, DetailStatus, InspectionMode, InspectionModel,
-    InspectionStatus, PaneLayout,
+    InspectionStatus, SplitLayout,
 };
 use crate::molecules::{
     InspectionRowHandlers, changed_file_row, commit_header, directory_row, empty_state,
@@ -45,7 +45,7 @@ pub struct CommitDetail<'a> {
     pub model: &'a DetailModel,
     pub scroll: &'a ScrollHandle,
     pub inspection_scroll: &'a ScrollHandle,
-    pub layout: &'a PaneLayout,
+    pub layout: &'a SplitLayout,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {

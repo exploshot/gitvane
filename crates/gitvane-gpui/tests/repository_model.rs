@@ -1,7 +1,10 @@
 use gitvane_gpui::copy;
+use std::path::Path;
+
 use gitvane_gpui::model::{
-    LoadEffect, LoadGate, OperationKind, PaneLayout, RefRowKind, RefSectionKind, RepositoryData,
-    TagState, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
+    ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, repository_tab_label,
+    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -423,7 +426,7 @@ fn a_listed_tag_read_reports_no_failure() {
 
 #[test]
 fn sidebar_collapse_shows_the_rail_and_expand_restores_the_dragged_width() {
-    let mut layout = PaneLayout::sidebar();
+    let mut layout = SplitLayout::new(SplitSide::Sidebar);
     let default = layout.rendered_width();
     layout.set_width(default + 40.0);
     let dragged = layout.rendered_width();
@@ -453,4 +456,54 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
     assert!(targets.contains(&Some("b".repeat(40).as_str())));
     assert_eq!(fixture.ref_target("tag:v1"), None);
     assert_eq!(fixture.ref_target("branch:refs/missing"), None);
+}
+
+fn selected_kinds(page: ShellPage, repository_open: bool) -> Vec<(ShellEntryKind, bool)> {
+    shell_entries(page, repository_open).iter().map(|entry| (entry.kind, entry.selected)).collect()
+}
+
+#[test]
+fn without_an_open_repository_only_the_dashboard_entry_exists_and_is_selected() {
+    for page in [ShellPage::Dashboard, ShellPage::Workspace] {
+        assert_eq!(selected_kinds(page, false), vec![(ShellEntryKind::Dashboard, true)]);
+    }
+    assert_eq!(
+        selected_kinds(ShellPage::Settings, false),
+        vec![(ShellEntryKind::Dashboard, false)]
+    );
+}
+
+#[test]
+fn an_open_repository_adds_a_tab_and_selection_follows_the_page() {
+    assert_eq!(
+        selected_kinds(ShellPage::Workspace, true),
+        vec![(ShellEntryKind::Dashboard, false), (ShellEntryKind::Repository, true)]
+    );
+    assert_eq!(
+        selected_kinds(ShellPage::Dashboard, true),
+        vec![(ShellEntryKind::Dashboard, true), (ShellEntryKind::Repository, false)]
+    );
+    assert_eq!(
+        selected_kinds(ShellPage::Settings, true),
+        vec![(ShellEntryKind::Dashboard, false), (ShellEntryKind::Repository, false)]
+    );
+}
+
+#[test]
+fn each_entry_targets_the_page_it_selects() {
+    let entries = shell_entries(ShellPage::Dashboard, true);
+    assert_eq!(entries.len(), 2);
+    for entry in &entries {
+        let expected = match entry.kind {
+            ShellEntryKind::Dashboard => ShellPage::Dashboard,
+            ShellEntryKind::Repository => ShellPage::Workspace,
+        };
+        assert_eq!(entry.page, expected);
+    }
+}
+
+#[test]
+fn the_repository_tab_is_labelled_by_the_directory_name() {
+    assert_eq!(repository_tab_label(Path::new("/work/gitvane")).expect("named"), "gitvane");
+    assert!(matches!(repository_tab_label(Path::new("/")), Err(Error::Validation { .. })));
 }

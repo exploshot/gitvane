@@ -16,18 +16,18 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     ATTENTION_CLEAR_SELECTOR, ATTENTION_FOOTER_SELECTOR, CONSENT_APPROVE_SELECTOR,
     CONSENT_DECLINE_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
-    FOOTER_BRANCH_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_MESSAGES_SELECTOR,
-    FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR,
-    FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR, MESSAGE_LIST_SELECTOR,
-    MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR,
-    RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR,
-    STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID,
-    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID, attention_action_selector,
-    column_label_selector, consent_detail_selector, footer_badge_selector, message_copy_selector,
-    message_count_selector, message_dismiss_selector, message_entry_selector,
-    message_time_selector, repository_action_selector, repository_card_selector,
-    repository_current_selector, repository_menu_selector, row_cell_selector, summary_tab_selector,
-    toast_action_selector, unavailable_state_selector,
+    FOOTER_BRANCH_SELECTOR, FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR,
+    FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR, FOOTER_SYNC_SELECTOR,
+    FOOTER_UNAVAILABLE_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
+    MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
+    RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
+    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR,
+    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID,
+    attention_action_selector, column_label_selector, consent_detail_selector,
+    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
+    repository_card_selector, repository_current_selector, repository_menu_selector,
+    row_cell_selector, summary_tab_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
@@ -55,7 +55,7 @@ use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
-use shared_types::{BranchRef, RepositoryStatus};
+use shared_types::{BranchRef, RefKind, RepositoryStatus};
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
 use workspace_runtime::dashboard::{
@@ -98,6 +98,7 @@ const TABLE_WINDOW_WIDTHS: [f32; 4] = [900., 1100., 1280., 1920.];
 const WINDOW_HEIGHT: f32 = 800.;
 const ONE_LINE_FROM_WIDTH: f32 = 1280.;
 const TEXT_SM_REMS: f32 = 0.875;
+const UPSTREAM: &str = "origin/main";
 const SYNC_AHEAD: u32 = 154;
 const SYNC_BEHIND: u32 = 344;
 const CARD_BOUND_TOLERANCE: f32 = 0.5;
@@ -107,9 +108,16 @@ type RecentList = Arc<Mutex<Vec<RecentRepositoryEntry>>>;
 struct FakeSource {
     recent: RecentList,
     present: HashSet<String>,
-    detached: bool,
+    head: HeadShape,
     recent_reads: Arc<AtomicUsize>,
     hold_recent: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum HeadShape {
+    Attached,
+    Detached,
+    Diverged,
 }
 
 fn local_entry(path: &str) -> RecentRepositoryEntry {
@@ -164,12 +172,12 @@ impl DashboardSource for FakeSource {
     }
 
     fn status(&self, _path: String) -> DashboardFuture<'_, RepositoryStatus> {
-        let detached = self.detached;
+        let shape = self.head;
         Box::pin(async move {
             Ok(RepositoryStatus {
                 head: Some(LONG_BRANCH.to_owned()),
                 head_sha: Some("a".repeat(SHA_LENGTH)),
-                detached,
+                detached: shape == HeadShape::Detached,
                 merge_state: None,
                 entries: Vec::new(),
             })
@@ -177,7 +185,23 @@ impl DashboardSource for FakeSource {
     }
 
     fn branches(&self, _path: String) -> DashboardFuture<'_, Vec<BranchRef>> {
-        Box::pin(async move { Ok(Vec::new()) })
+        let diverged = self.head == HeadShape::Diverged;
+        Box::pin(async move {
+            Ok(diverged
+                .then(|| BranchRef {
+                    name: LONG_BRANCH.to_owned(),
+                    full_name: format!("refs/heads/{LONG_BRANCH}"),
+                    kind: RefKind::LocalBranch,
+                    remote_name: None,
+                    target_sha: "a".repeat(SHA_LENGTH),
+                    is_head: true,
+                    upstream: Some(UPSTREAM.to_owned()),
+                    ahead: SYNC_AHEAD,
+                    behind: SYNC_BEHIND,
+                })
+                .into_iter()
+                .collect())
+        })
     }
 }
 
@@ -269,10 +293,10 @@ struct Fixture {
 }
 
 fn fixture(recent: Vec<RecentRepositoryEntry>) -> Fixture {
-    fixture_with(recent, false)
+    fixture_with(recent, HeadShape::Attached)
 }
 
-fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
+fn fixture_with(recent: Vec<RecentRepositoryEntry>, head: HeadShape) -> Fixture {
     let tokio = Runtime::new().expect("tokio runtime");
     let present = HashSet::from([PRESENT.to_owned(), SECOND_PRESENT.to_owned()]);
     let recent_reads = Arc::new(AtomicUsize::new(0));
@@ -281,7 +305,7 @@ fn fixture_with(recent: Vec<RecentRepositoryEntry>, detached: bool) -> Fixture {
     let source = Arc::new(FakeSource {
         recent: Arc::clone(&recent),
         present,
-        detached,
+        head,
         recent_reads: Arc::clone(&recent_reads),
         hold_recent: Arc::clone(&hold_recent),
     });
@@ -786,7 +810,7 @@ fn removed_toast_expires_and_survives_a_later_failure_until_then() {
 
 #[test]
 fn attention_click_dispatches_by_kind_and_reports_an_attention_failure() {
-    let fixture = fixture_with(vec![local_entry(PRESENT)], true);
+    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Detached);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();
@@ -984,6 +1008,60 @@ fn detached_head_shows_the_sans_detached_label_instead_of_a_branch_chip() {
     });
     assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_none());
     assert!(mounted.bounds(FOOTER_UNAVAILABLE_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn diverged_branch_shows_the_amber_change_count_and_counters() {
+    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Diverged);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert!(mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_none());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    mounted.wait_until("change count", |mounted| {
+        mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_some()
+    });
+    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn attached_clean_branch_hides_the_change_count_span() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
+    mounted.click(repository_action_selector(PRESENT, RecentAction::Open));
+    mounted.wait_until("branch chip", |mounted| {
+        mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_some()
+    });
+    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(FOOTER_CHANGES_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn unavailable_current_repository_blanks_the_footer_location() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(VANISHED)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert!(mounted.bounds(FOOTER_UNAVAILABLE_SELECTOR.to_owned()).is_none());
+    fixture.actions.fail_open.store(false, Ordering::SeqCst);
+    mounted
+        .dashboard
+        .update(&mut *mounted.cx, |view, cx| view.open_path(PathBuf::from(VANISHED), cx));
+    mounted.wait_until("unavailable footer", |mounted| {
+        mounted.bounds(FOOTER_UNAVAILABLE_SELECTOR.to_owned()).is_some()
+    });
+    assert!(mounted.dashboard.read_with(&*mounted.cx, |view, _| view.footer_unavailable()));
+    assert!(mounted.bounds(FOOTER_BRANCH_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(FOOTER_SYNC_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(FOOTER_DETACHED_SELECTOR.to_owned()).is_none());
 }
 
 #[test]

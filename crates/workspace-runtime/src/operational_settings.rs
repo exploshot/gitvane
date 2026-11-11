@@ -1,8 +1,11 @@
 use shared_errors::{Error, Result};
-use shared_types::AgentCli;
-use shared_types::AppSettings;
 use shared_types::agent_runtime::RunKind;
 use shared_types::agent_tooling::ModelField;
+use shared_types::durable::{
+    DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT,
+    MIN_INTERFACE_SCALE_PERCENT,
+};
+use shared_types::{AgentCli, AppSettings};
 
 pub fn cli_for_role(settings: &AppSettings, kind: RunKind) -> Result<AgentCli> {
     match kind {
@@ -48,5 +51,28 @@ pub fn update_app_settings(
         change(&mut settings)?;
         settings.validated()?;
         Ok(settings)
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InterfaceZoom {
+    In,
+    Out,
+    Reset,
+}
+
+pub fn zoom_interface(store: &store::SqlStore, zoom: InterfaceZoom) -> Result<AppSettings> {
+    update_app_settings(store, |settings| {
+        let current = settings.appearance.scale_percent;
+        settings.appearance.scale_percent = match zoom {
+            InterfaceZoom::In => current
+                .saturating_add(INTERFACE_SCALE_STEP_PERCENT)
+                .min(MAX_INTERFACE_SCALE_PERCENT),
+            InterfaceZoom::Out => current
+                .saturating_sub(INTERFACE_SCALE_STEP_PERCENT)
+                .max(MIN_INTERFACE_SCALE_PERCENT),
+            InterfaceZoom::Reset => DEFAULT_INTERFACE_SCALE_PERCENT,
+        };
+        Ok(())
     })
 }

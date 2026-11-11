@@ -6,8 +6,9 @@ use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
 use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
-use shared_types::RepositoryCommandOptions;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
+use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{RepositoryCommandOptions, RepositorySettings};
 use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
@@ -24,14 +25,16 @@ use crate::mutations::{
     MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,
 };
 use crate::operational_repository::{
-    GrantRollback, GrantRollbackOutcome, open_repository_tracked,
-    restore_repository_grant_with_store, roll_back_open,
+    GrantRollback, GrantRollbackOutcome, RepositoryGrantList, list_repository_grants,
+    open_repository_tracked, restore_repository_grant_with_store, revoke_repository_grant,
+    roll_back_open,
 };
 use crate::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use crate::recent_repositories::{self, RemoteSessions};
 use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
+use crate::repository_settings;
 use crate::transport::{
     TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
 };
@@ -231,6 +234,44 @@ impl DashboardSession {
             repository_command_options::set(&store, &common, options)
         })
         .await
+    }
+
+    pub async fn repository_settings(&self, path: PathBuf) -> Result<RepositorySettings> {
+        self.execute_repository_settings(path, RepositorySettingsOperation::Show).await
+    }
+
+    pub async fn execute_repository_settings(
+        &self,
+        path: PathBuf,
+        operation: RepositorySettingsOperation,
+    ) -> Result<RepositorySettings> {
+        let common = self.granted_common(&path)?;
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || {
+            repository_settings::execute(&store, &common, operation)
+        })
+        .await
+    }
+
+    pub async fn repository_grants(&self) -> Result<RepositoryGrantList> {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        run_blocking(SESSION_OPERATION, move || list_repository_grants(&store, &scope)).await
+    }
+
+    pub async fn revoke_repository_grant(&self, identity: String) -> Result<bool> {
+        let store = Arc::clone(&self.store);
+        let scope = Arc::clone(&self.scope);
+        run_blocking(SESSION_OPERATION, move || revoke_repository_grant(&store, &scope, &identity))
+            .await
+    }
+
+    pub async fn read_store<T: Send + 'static>(
+        &self,
+        read: impl FnOnce(&store::SqlStore) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let store = Arc::clone(&self.store);
+        run_blocking(SESSION_OPERATION, move || read(&store)).await
     }
 
     pub fn granted_common(&self, path: &Path) -> Result<PathBuf> {

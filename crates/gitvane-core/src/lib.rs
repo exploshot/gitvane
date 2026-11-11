@@ -33,6 +33,7 @@ pub mod pull_request_teams;
 pub mod pull_requests;
 pub mod remote_connections;
 pub mod remote_consent;
+pub mod remote_integrations;
 pub mod remote_loss;
 pub mod remote_reopen;
 pub mod remote_workers;

@@ -137,6 +137,10 @@ name = "repository_settings"
 path = "tests/repository_settings.rs"
 
 [[test]]
+name = "issue_intake"
+path = "tests/issue_intake.rs"
+
+[[test]]
 name = "management"
 path = "tests/management.rs"
 

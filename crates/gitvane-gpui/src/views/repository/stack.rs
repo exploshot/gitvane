@@ -18,8 +18,7 @@ impl RepositoryView {
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
             StackAction::Open => {
-                self.settings.close();
-                self.management.close();
+                self.close_panels();
                 self.stack.open();
                 self.load_stacks(None, cx);
             }

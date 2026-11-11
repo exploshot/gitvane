@@ -2,11 +2,11 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HunkState,
-    IntegrationDialog, Listing, ManagementModel, ManagementTab, OperationAction, OperationContext,
-    OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft,
-    RepositoryData, StepMove, classify_results, close_surfaces, finish_plan, integration_slug,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, unavailable_reason, undo_offer,
+    IntegrationDialog, IssuesModel, Listing, ManagementModel, ManagementTab, OperationAction,
+    OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
+    RebaseDraft, RepositoryData, StackModel, StepMove, classify_results, close_surfaces,
+    finish_plan, integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -656,10 +656,21 @@ fn closing_surfaces_closes_commands_operations_and_management() {
     };
     let mut management = ManagementModel::default();
     management.open(ManagementTab::Stashes);
-    let open_surfaces =
-        [commands.open().is_some(), operations.panel_open(), management.tab().is_some()];
+    let mut issues = IssuesModel::default();
+    issues.open();
+    let mut stack = StackModel::default();
+    stack.open();
+    let open_surfaces = [
+        commands.open().is_some(),
+        operations.panel_open(),
+        management.tab().is_some(),
+        issues.is_open(),
+        stack.is_open(),
+    ];
     assert_eq!(open_surfaces.iter().filter(|open| **open).count(), open_surfaces.len());
-    close_surfaces(&mut commands, &mut operations, &mut management);
+    close_surfaces(&mut commands, &mut operations, &mut management, &mut issues, &mut stack);
+    assert!(!stack.is_open());
+    assert!(!issues.is_open());
     assert!(commands.open().is_none());
     assert!(!operations.panel_open());
     assert!(management.tab().is_none());

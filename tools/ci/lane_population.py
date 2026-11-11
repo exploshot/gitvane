@@ -229,6 +229,7 @@ MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2460, 'ngg': 704, 'shar
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1831}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
+    ('gitvane-core', 'issue_intake', 4),
     ('gitvane-core', 'remote_integrations', 2),
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -264,6 +265,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'operations', 41),
     ('gitvane-gpui', 'management', 24),
     ('gitvane-gpui', 'stack_panel', 9),
+    ('gitvane-gpui', 'issue_intake', 10),
     ('gitvane-gpui', 'context_menu', 11),
     ('gitvane-gpui', 'repository_settings', 11),
     ('gitvane-gpui', 'appearance_palette', 4),
@@ -306,6 +308,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-core/remote_integrations': 'd7e35922b4edd0bcce70f88a56cdd859eae2d6499ea99e2326c661b49c71080d',
     'gitvane-core/remote_consent': '67f9305a542c7061568cab27febeb51e4d0ce004fa792915bd8cb8ab5cf463fa',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
+    'gitvane-core/issue_intake': '61084f4770d71eb801ac8251efa846f0f7ecfb2b8359b8dcf700215501b856fd',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
     'gitvane-core/stack_import_binding': '74fbd6048733c71e398f8e9adc448a3b880f6ed85f6a8c93509f71603ef963f7',
     'agents/process': '70e87ecdae42c10b7518cc526ce58f0009bb4056e3ef7e69750efa40262dbe8b',
@@ -348,6 +351,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
     'gitvane-gpui/management': '6b27b01bd67bed375d911f24eb1e09579cd09ea3d24911e113fca8b64e514b33',
     'gitvane-gpui/stack_panel': '46285ee97f86d69dba4f8060847ae34b7b1ade165841c94899f3fec4540eda63',
+    'gitvane-gpui/issue_intake': 'f45c790cdaeb89f80a80a247fe800b0bd46f07d46ab988ebc86b8b456c33fb80',
     'gitvane-gpui/context_menu': '696a407a8c9e526c08ad281e76ff2f20e09b9062358cd51d3a1e5d78a6f18bac',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
 }

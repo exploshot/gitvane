@@ -668,6 +668,17 @@ pub fn setting_control_id(key: &str, option: &str) -> SharedString {
 pub fn setting_reset_id(key: &str) -> SharedString {
     SharedString::from(format!("{SETTING_RESET_PREFIX}{key}"))
 }
+pub const ISSUES_BUTTON_ID: &str = "issues-button";
+pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
+pub const ISSUES_LIST_ID: &str = "issues-list";
+pub const ISSUES_INPUT_ID: &str = "issues-input";
+pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
+pub const ISSUES_CLOSE_ID: &str = "issues-close";
+pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
+pub const ISSUES_STATE_ID: &str = "issues-state";
+pub const ISSUES_SORT_ID: &str = "issues-sort";
+pub const ISSUES_MORE_ID: &str = "issues-more";
+pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
 pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
 pub const MANAGEMENT_LIST_ID: &str = "management-list";
@@ -705,8 +716,15 @@ pub const SLUG_SUBTREES: &str = "subtrees";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
 pub const SLUG_BRANCHES: &str = "branches";
 pub const SLUG_REMOTES: &str = "remotes";
+const ISSUE_ROW_PREFIX: &str = "issue-row-";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
+pub fn issue_row_id(index: usize) -> String {
+    format!("{ISSUE_ROW_PREFIX}{index}")
+}
+pub fn issue_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{ISSUE_ROW_PREFIX}{index}-{slug}"))
+}
 pub fn management_tab_id(slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
 }

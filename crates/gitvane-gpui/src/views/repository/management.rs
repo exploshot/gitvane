@@ -24,7 +24,8 @@ impl RepositoryView {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
                 }
-                self.settings.close();
+                self.management.set_default_start(self.graph_selected.clone());
+                self.close_panels();
                 self.management.open(tab);
                 self.load_management(tab, cx);
             }
@@ -100,6 +101,10 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_management(refusal.line(), cx),
                 }
             }
+            ManagementAction::AddSubtree => match self.management.add_subtree() {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::Confirm => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => self.management.confirm(&data.stashes),

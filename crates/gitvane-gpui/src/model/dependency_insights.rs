@@ -87,15 +87,14 @@ impl DependencyInsightsModel {
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
         let (head, base) = self.scope.clone()?;
+        self.generation += 1;
         let mut paths: Vec<String> =
             changed.iter().filter(|path| is_dependency_source(path)).cloned().collect();
         paths.sort_unstable();
         paths.dedup();
         if paths.is_empty() {
-            self.generation += 1;
             return None;
         }
-        self.generation += 1;
         Some(DependencyLoad { generation: self.generation, head, base, paths })
     }
 

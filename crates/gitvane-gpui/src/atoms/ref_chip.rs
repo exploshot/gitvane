@@ -8,7 +8,7 @@ use crate::theme;
 pub fn ref_glyph(kind: RefRowKind) -> IconName {
     match kind {
         RefRowKind::LocalBranch | RefRowKind::RemoteBranch => IconName::GitBranch,
-        RefRowKind::Tag => IconName::File,
+        RefRowKind::Tag | RefRowKind::HostNote => IconName::File,
         RefRowKind::Stash | RefRowKind::Worktree | RefRowKind::Submodule | RefRowKind::Subtree => {
             IconName::Folder
         }

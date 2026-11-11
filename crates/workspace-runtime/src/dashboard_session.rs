@@ -9,7 +9,7 @@ use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
-use shared_types::{RepositoryCommandOptions, RepositorySettings};
+use shared_types::{JobId, JobProgress, RepositoryCommandOptions, RepositorySettings};
 use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
@@ -20,7 +20,7 @@ use crate::dashboard_source::{RemoteSessionsProvider, RuntimeDashboardSource};
 use crate::grant_restoration::{EntryRestoration, GrantRestoration};
 use crate::graph_cache::GraphCacheService;
 use crate::history_index::HistoryIndexService;
-use crate::jobs::GitScheduler;
+use crate::jobs::{GitScheduler, JobContext, MutationInterruption};
 use crate::lease_gate::LeaseMutationAdmission;
 use crate::mutations::{
     MutationAdmission, MutationOperation, MutationResult, execute_guarded_mutation,
@@ -36,6 +36,7 @@ use crate::repository_command_options;
 use crate::repository_scope::RepositoryScope;
 use crate::repository_scope::RestoredGrant;
 use crate::repository_settings;
+use crate::stack_mutation::execute_guarded_stack_mutation;
 use crate::transport::{
     TransportOperation, TransportRequest, TransportResult, execute_guarded_transport,
 };
@@ -182,14 +183,67 @@ impl DashboardSession {
         path: PathBuf,
         operation: MutationOperation,
     ) -> Result<MutationResult> {
+        self.mutate_scheduled(path, operation, None).await
+    }
+
+    pub async fn mutate_with_job(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: JobId,
+    ) -> Result<MutationResult> {
+        self.mutate_scheduled(path, operation, Some(job)).await
+    }
+
+    pub fn job_progress(&self, job: &JobId) -> Result<JobProgress> {
+        self.scheduler.poll(job)
+    }
+
+    async fn mutate_scheduled(
+        &self,
+        path: PathBuf,
+        operation: MutationOperation,
+        job: Option<JobId>,
+    ) -> Result<MutationResult> {
         execute_guarded_mutation(
             Arc::clone(&self.scope),
             &self.scheduler,
             path,
             operation,
-            None,
+            job,
             Arc::clone(&self.gate),
             GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+    }
+
+    pub fn store(&self) -> Arc<store::SqlStore> {
+        Arc::clone(&self.store)
+    }
+
+    pub fn stack_identity(&self, path: &Path) -> Result<PathBuf> {
+        Ok(self.scope.admit(path)?.common().to_path_buf())
+    }
+
+    pub async fn stack_mutation<T, F>(
+        &self,
+        path: PathBuf,
+        interruption: MutationInterruption,
+        operation: F,
+    ) -> Result<T>
+    where
+        T: serde::Serialize + Clone + Send + 'static,
+        F: FnOnce(PathBuf, JobContext) -> Result<T> + Send + 'static,
+    {
+        let admission = Arc::new(self.scope.admit(&path)?);
+        execute_guarded_stack_mutation(
+            &self.scheduler,
+            Arc::clone(&self.scope),
+            admission,
+            Arc::clone(&self.gate),
+            interruption,
+            None,
+            operation,
         )
         .await
     }

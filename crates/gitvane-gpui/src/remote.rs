@@ -6,14 +6,15 @@ use std::time::Duration;
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
-    ReleaseTransportInputs, consented_release_transport, load_packaged_daemon_catalog,
+    ReleaseTransportInputs, SshProbeFailure, consented_release_transport, discover_ssh_binary,
+    load_packaged_daemon_catalog, remote_host_specs_impl,
 };
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
 use gitvane_core::remote_reopen::{
-    RemoteSession, SessionRemoteReopener, consent_target_for_recent, launch_session_worker,
-    list_session_worker_profiles, session_worktree_blocked,
+    RemoteHostSummary, RemoteSession, SessionRemoteReopener, consent_target_for_recent,
+    launch_session_worker, list_session_worker_profiles, session_worktree_blocked,
 };
 use gitvane_core::remote_workers::{
     RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile,
@@ -24,6 +25,7 @@ use shared_types::remote_consent::{
     RemoteDeploymentConsentList, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
     ResourceBundleStatus,
 };
+use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 use workspace_runtime::dashboard_reopen::RemoteReopener;
@@ -44,6 +46,24 @@ fn preview_failure(failure: ConsentPreviewFailure) -> Error {
     }
 }
 
+pub type HostSpecsProbe =
+    Arc<dyn Fn(RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> + Send + Sync>;
+
+pub fn ssh_host_specs_probe() -> HostSpecsProbe {
+    Arc::new(|request| {
+        Box::pin(async move {
+            remote_host_specs_impl(&request, discover_ssh_binary).await.map_err(|failure| {
+                match failure {
+                    SshProbeFailure::Setup(error) => error,
+                    SshProbeFailure::Probe(error) => {
+                        Error::RemoteConnection { message: error.to_string() }
+                    }
+                }
+            })
+        })
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PrepareTicket(u64);
 
@@ -58,6 +78,7 @@ pub struct RemoteRuntime {
     latest_tickets: Arc<Mutex<HashMap<String, PrepareTicket>>>,
     consent: Arc<DeploymentConsentService>,
     reopener: Arc<SessionRemoteReopener>,
+    host_specs_probe: HostSpecsProbe,
     resource_dir_failure: Option<String>,
 }
 
@@ -76,13 +97,20 @@ impl RemoteRuntime {
             grantee: store::DurableGrantee::Gui,
         })?;
         let reopener = Arc::new(SessionRemoteReopener::staged(Arc::new(transport.config)));
-        Ok(Self::with_reopener(handle, transport.consent, reopener, resource_dir_failure))
+        Ok(Self::with_reopener(
+            handle,
+            transport.consent,
+            reopener,
+            ssh_host_specs_probe(),
+            resource_dir_failure,
+        ))
     }
 
     pub fn with_reopener(
         handle: Handle,
         consent: Arc<DeploymentConsentService>,
         reopener: Arc<SessionRemoteReopener>,
+        host_specs_probe: HostSpecsProbe,
         resource_dir_failure: Option<String>,
     ) -> Self {
         Self {
@@ -91,6 +119,7 @@ impl RemoteRuntime {
             latest_tickets: Arc::new(Mutex::new(HashMap::new())),
             consent,
             reopener,
+            host_specs_probe,
             resource_dir_failure,
         }
     }
@@ -110,6 +139,14 @@ impl RemoteRuntime {
 
     fn session(&self, endpoint: &str) -> Result<Arc<dyn RemoteSession>> {
         self.reopener.session(endpoint)?.ok_or(Error::RemoteSessionUnavailable)
+    }
+
+    pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {
+        self.reopener.host_summary(endpoint)
+    }
+
+    pub fn host_specs(&self, request: RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> {
+        run_on(&self.handle, (self.host_specs_probe)(request))
     }
 
     pub fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {

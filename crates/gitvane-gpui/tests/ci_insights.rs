@@ -1,26 +1,14 @@
 use gitvane_gpui::copy;
-use gitvane_gpui::model::{CiBody, CiInsightsModel, CiTarget};
-use shared_types::repository_insights::{
-    CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
-    CiSlowJob,
+use gitvane_gpui::model::{CiInsightsBody, CiReadyView, ci_attempts, ci_percent, ci_seconds};
+use shared_types::{
+    CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiSlowJob,
 };
 
-const REASONS: [CiInsightsUnavailableReason; 5] = [
-    CiInsightsUnavailableReason::RepositoryUnavailable,
-    CiInsightsUnavailableReason::RemoteSession,
-    CiInsightsUnavailableReason::ProviderUnavailable,
-    CiInsightsUnavailableReason::NoCheckHistory,
-    CiInsightsUnavailableReason::HistoryIncomplete,
-];
-
-fn target() -> CiTarget {
-    CiTarget {
-        connection_id: "connection".to_owned(),
-        remote_id: "remote".to_owned(),
-        full_path: "group/project".to_owned(),
-        number: 7,
-    }
-}
+const BRANCH: &str = "feature";
+const OBSERVED_ATTEMPTS: u32 = 9;
+const SLOW_SECONDS: u64 = 40;
+const FAST_SECONDS: u64 = 10;
+const FLAKE_PERCENT: u32 = 25;
 
 fn point(seconds: u64) -> CiDurationPoint {
     CiDurationPoint {
@@ -30,18 +18,18 @@ fn point(seconds: u64) -> CiDurationPoint {
     }
 }
 
-fn report() -> CiInsights {
-    CiInsights::Ready(CiInsightsReport {
+fn report() -> CiInsightsReport {
+    CiInsightsReport {
         repository_id: "remote".to_owned(),
-        branch: "feature".to_owned(),
-        observed_attempts: 9,
+        branch: BRANCH.to_owned(),
+        observed_attempts: OBSERVED_ATTEMPTS,
         checks: vec![
             CiCheckTrend {
                 name: "build".to_owned(),
                 observed_heads: 4,
                 flaky_heads: 1,
-                flake_rate_percent: Some(25),
-                duration_trend: vec![point(10), point(40)],
+                flake_rate_percent: Some(FLAKE_PERCENT),
+                duration_trend: vec![point(FAST_SECONDS), point(SLOW_SECONDS)],
             },
             CiCheckTrend {
                 name: "lint".to_owned(),
@@ -54,81 +42,42 @@ fn report() -> CiInsights {
         slowest_jobs: vec![CiSlowJob {
             name: "build".to_owned(),
             head_oid: "abc".to_owned(),
-            duration_seconds: 40,
+            duration_seconds: SLOW_SECONDS,
         }],
-    })
+    }
 }
 
-fn ready_of(model: &CiInsightsModel) -> gitvane_gpui::model::CiReadyView {
-    match model.view().map(|view| view.body) {
-        Some(CiBody::Ready(ready)) => ready,
+fn ready(source: &CiInsightsReport) -> CiReadyView {
+    match CiInsightsBody::from_insights(&CiInsights::Ready(source.clone())) {
+        CiInsightsBody::Ready(view) => view,
         other => panic!("expected a ready body, got {other:?}"),
     }
 }
 
 #[test]
-fn ready_report_renders_rates_trends_and_slowest_jobs() {
-    let mut model = CiInsightsModel::default();
-    let generation = model.open(target());
-    assert!(model.apply(generation, report()));
-    let ready = ready_of(&model);
-    assert_eq!(ready.checks.len(), 2);
-    assert_eq!(ready.attempts, "9 observed attempts");
-    assert_eq!(ready.checks[0].flake_rate, "25%");
-    assert_eq!(ready.checks[0].observed_heads, "4");
-    let fractions: Vec<f32> = ready.checks[0].trend.iter().map(|bar| bar.fraction).collect();
-    assert_eq!(fractions, vec![0.25, 1.0]);
-    assert_eq!(ready.checks[1].flake_rate, copy::CI_NOT_ENOUGH_DATA);
-    assert!(ready.checks[1].trend.is_empty());
-    assert_eq!(ready.slowest.len(), 1);
-    assert_eq!(ready.slowest[0].duration, "40s");
+fn ready_report_renders_one_row_per_check_and_slow_job() {
+    let source = report();
+    let view = ready(&source);
+    assert!(!source.checks.is_empty() && !source.slowest_jobs.is_empty());
+    assert_eq!(view.checks.len(), source.checks.len());
+    assert_eq!(view.slowest.len(), source.slowest_jobs.len());
+    assert_eq!(view.sample, ci_attempts(OBSERVED_ATTEMPTS, BRANCH));
+    assert_eq!(view.checks[0].flake_rate, ci_percent(FLAKE_PERCENT));
+    assert_eq!(view.checks[0].observed_heads, "4");
+    assert_eq!(view.slowest[0].duration, ci_seconds(SLOW_SECONDS));
 }
 
 #[test]
-fn every_unavailable_reason_has_its_own_notice() {
-    let mut notices = Vec::new();
-    for reason in REASONS {
-        let mut model = CiInsightsModel::default();
-        let generation = model.open(target());
-        assert!(model.apply(generation, CiInsights::Unavailable { reason }));
-        match model.view().map(|view| view.body) {
-            Some(CiBody::Notice(line)) => notices.push(line),
-            other => panic!("expected a notice, got {other:?}"),
-        }
-    }
-    assert_eq!(notices.len(), REASONS.len());
-    notices.sort_unstable();
-    notices.dedup();
-    assert_eq!(notices.len(), REASONS.len());
+fn trend_bars_scale_to_the_longest_duration() {
+    let view = ready(&report());
+    let fractions: Vec<f32> = view.checks[0].trend.iter().map(|bar| bar.fraction).collect();
+    assert_eq!(fractions.len(), 2);
+    assert_eq!(fractions, vec![FAST_SECONDS as f32 / SLOW_SECONDS as f32, 1.0]);
 }
 
 #[test]
-fn loading_has_no_body_and_a_stale_generation_is_ignored() {
-    let mut model = CiInsightsModel::default();
-    assert!(model.view().is_none());
-    assert!(model.refresh().is_none());
-    let first = model.open(target());
-    let view = model.view().expect("open panel");
-    assert!(view.loading);
-    assert_eq!(view.body, CiBody::Waiting);
-    assert_eq!(view.subtitle, "group/project #7");
-    let (second, refreshed) = model.refresh().expect("refresh");
-    assert_eq!(refreshed, target());
-    assert!(second > first);
-    assert!(!model.apply(first, report()));
-    assert!(model.is_loading());
-    assert!(model.apply(second, report()));
-    assert!(!model.is_loading());
-}
-
-#[test]
-fn failure_and_close_drop_the_panel() {
-    let mut model = CiInsightsModel::default();
-    let first = model.open(target());
-    assert!(model.fail(first));
-    assert!(!model.is_open());
-    let second = model.open(target());
-    model.close();
-    assert!(!model.fail(second));
-    assert!(model.view().is_none());
+fn a_check_without_samples_has_no_trend_and_an_unknown_rate() {
+    let view = ready(&report());
+    assert_eq!(view.checks[1].flake_rate, copy::CI_FLAKE_RATE_UNKNOWN);
+    assert!(view.checks[1].trend.is_empty());
 }

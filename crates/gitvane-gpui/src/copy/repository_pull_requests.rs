@@ -1,0 +1,69 @@
+pub const REPO_PR_OPEN: &str = "Pull requests";
+pub const REPO_PR_CLOSE: &str = "Close pull requests";
+pub const REPO_PR_LOADING: &str = "Loading pull requests…";
+pub const REPO_PR_EMPTY: &str = "No open pull requests.";
+pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
+pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
+pub const REPO_PR_LOCAL_OPEN: &str = "Open";
+pub const REPO_PR_LOCAL_MERGED: &str = "Merged";
+pub const REPO_PR_LOCAL_REVISION: &str = "Revision ";
+pub const REPO_PR_LOCAL_SEPARATOR: &str = " · ";
+pub const REPO_PR_SYNC_PARTIAL: &str = "Pull request sync is incomplete. Sync again to finish.";
+pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete.";
+pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";
+pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
+pub const REPO_PR_REFRESH: &str = "Refresh";
+pub const REPO_PR_SYNC: &str = "Sync";
+pub const REPO_PR_SYNCING: &str = "Syncing…";
+pub const REPO_PR_TRUNCATED: &str = "More pull requests exist than are shown.";
+pub const REPO_PR_AMBIGUOUS: &str = "Multiple provider repositories match this checkout";
+pub const REPO_PR_AMBIGUOUS_PREFIX: &str = "Candidate repositories: ";
+pub const REPO_PR_AMBIGUOUS_SEPARATOR: &str = ", ";
+pub const REPO_PR_STALE_REMOTE_PREFIX: &str = "This repository moved on the provider from ";
+pub const REPO_PR_STALE_REMOTE_TO: &str = " to ";
+pub const REPO_PR_STALE_REMOTE_SUFFIX: &str =
+    ". Pull requests still load; update the git remote of this checkout to the new URL.";
+pub const REPO_PR_NOT_LINKED: &str = "Not linked to a pull request provider";
+pub const REPO_PR_NOT_LINKED_UNAVAILABLE: &str =
+    "This repository is unavailable. Reopen it to see its pull requests.";
+pub const REPO_PR_NOT_LINKED_SUPERSEDED: &str =
+    "The provider link for this repository was replaced. Reopen it to use the new link.";
+pub const REPO_PR_NOT_LINKED_REMOTE_SESSION: &str =
+    "Reconnect to the remote session to see this repository’s pull requests.";
+pub const REPO_PR_NOT_LINKED_UNRECOGNIZED: &str =
+    "None of this checkout’s remotes point to a recognized provider host.";
+pub const REPO_PR_NOT_LINKED_HOST: &str =
+    "Connect a provider account for this repository host to see its pull requests.";
+pub const REPO_PR_NOT_LINKED_ACCOUNT: &str =
+    "No connected account in this session matches the linked provider host.";
+pub const REPO_PR_NOT_LINKED_UNVERIFIED: &str = "A matching provider repository could not be confirmed. Sync provider repositories, then reopen this panel.";
+pub const REPO_PR_LOAD_FAILED: &str = "Could not load repository pull requests";
+pub const REPO_PR_SYNC_FAILED: &str = "Could not sync repository pull requests";
+pub const REPO_PR_CI_FAILED: &str = "Could not load CI trends";
+pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";
+pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
+pub const JOB_LOADING_CI_INSIGHTS: &str = "Loading CI trends";
+pub const CI_TITLE: &str = "CI trends";
+pub const CI_LOADING: &str = "Loading CI trends…";
+pub const CI_REFRESH: &str = "Refresh trends";
+pub const CI_ATTEMPTS_SUFFIX: &str = " observed attempts";
+pub const CI_FLAKY_CHECKS: &str = "Flaky checks";
+pub const CI_FLAKE_RATE_UNKNOWN: &str = "No completed pass or fail heads";
+pub const CI_CHECK: &str = "Check";
+pub const CI_FLAKE_RATE: &str = "Flake rate";
+pub const CI_OBSERVED_HEADS: &str = "Heads observed";
+pub const CI_DURATION: &str = "Duration";
+pub const CI_DURATION_TREND: &str = "Duration trend";
+pub const CI_SLOWEST_JOBS: &str = "Slowest jobs";
+pub const CI_NO_DURATIONS: &str = "No completed job durations are available.";
+pub const CI_PERCENT_SUFFIX: &str = "%";
+pub const CI_SECONDS_SUFFIX: &str = "s";
+pub const CI_FIELD_SEPARATOR: &str = " · ";
+pub const CI_UNAVAILABLE_REPOSITORY: &str = "CI trends are unavailable for this repository.";
+pub const CI_UNAVAILABLE_REMOTE_SESSION: &str =
+    "The remote session is unavailable. Reconnect to load CI trends.";
+pub const CI_UNAVAILABLE_PROVIDER: &str =
+    "The provider is unavailable. Retry when the connection returns.";
+pub const CI_UNAVAILABLE_NO_HISTORY: &str = "No check history is available for this branch.";
+pub const CI_UNAVAILABLE_INCOMPLETE: &str =
+    "The available check history is incomplete. Retry later.";

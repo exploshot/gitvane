@@ -58,7 +58,7 @@ fn controls(
         .children(InsightsPreset::ALL.map(|option| {
             tab_pill(
                 div().child(text_action(
-                    insights_range_id(option.slug()),
+                    insights_range_id(&option.slug()),
                     option.label(),
                     true,
                     action_click(on_action, InsightsAction::Preset(option)),

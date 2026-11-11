@@ -7,7 +7,6 @@ use shared_types::pull_request_ipc::PrReviewDecision;
 
 use crate::atoms::BadgeTone;
 use crate::copy;
-use crate::model::CiTarget;
 
 const BROWSABLE_SCHEMES: [&str; 2] = ["https://", "http://"];
 const SECONDS_PER_MINUTE: i64 = 60;
@@ -68,12 +67,12 @@ pub struct PullRequestRowView {
     pub title: String,
     pub repository: String,
     pub number: u64,
+    pub reference: String,
     pub pills: Vec<PillView>,
     pub account: Option<String>,
     pub account_unavailable: bool,
     pub updated: Option<String>,
     pub web_url: Option<String>,
-    pub ci_target: CiTarget,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,7 +99,7 @@ pub enum PullRequestCardState {
     Ready(PullRequestCardView),
 }
 
-fn decision_pill(decision: PrReviewDecision) -> PillView {
+pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
     let (label, tone) = match decision {
         PrReviewDecision::Approved => (copy::PR_APPROVED, BadgeTone::Neutral),
         PrReviewDecision::ChangesRequested => (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
@@ -138,17 +137,12 @@ fn row_view(
         title: inbox.pull_request.title.clone(),
         repository: inbox.repository_full_path.clone(),
         number: row.number,
+        reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
         account,
         account_unavailable,
         updated: row.updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url,
-        ci_target: CiTarget {
-            connection_id: inbox.connection_id.clone(),
-            remote_id: inbox.repository_remote_id.clone(),
-            full_path: inbox.repository_full_path.clone(),
-            number: row.number,
-        },
     }
 }
 

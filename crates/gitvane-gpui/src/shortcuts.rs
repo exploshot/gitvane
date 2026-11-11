@@ -11,6 +11,7 @@ actions!(
     gitvane,
     [
         OpenShortcuts,
+        OpenCommandPalette,
         RefreshRepositories,
         FetchRepository,
         PullRepository,
@@ -25,6 +26,7 @@ actions!(
 );
 
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
+pub const OPEN_COMMAND_PALETTE_ID: &str = "navigation-open-command-palette";
 pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
 pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
 pub const PULL_REPOSITORY_ID: &str = "repo-pull";
@@ -193,14 +195,26 @@ const fn spec(
 }
 
 static NO_ALIASES: [Chord; 0] = [];
-static ZOOM_IN_ALIASES: [Chord; 3] = [
+static ZOOM_IN_ALIASES: [Chord; 4] = [
     Chord::fixed(true, false, false, "+"),
     Chord::fixed(true, false, true, "="),
     Chord::fixed(true, false, true, "+"),
+    Chord::fixed(true, false, false, "add"),
 ];
+static PALETTE_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "k")];
+static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
-static SPECS: [ShortcutSpec; 11] = [
+static SPECS: [ShortcutSpec; 12] = [
+    spec(
+        OPEN_COMMAND_PALETTE_ID,
+        copy::SHORTCUT_GROUP_NAVIGATION,
+        copy::SHORTCUT_PALETTE_LABEL,
+        Chord::fixed(true, false, true, "p"),
+        &PALETTE_ALIASES,
+        None,
+        action_of::<OpenCommandPalette>,
+    ),
     spec(
         OPEN_SHORTCUTS_ID,
         copy::SHORTCUT_GROUP_WORKSPACE,
@@ -224,7 +238,7 @@ static SPECS: [ShortcutSpec; 11] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_ZOOM_OUT_LABEL,
         Chord::fixed(true, false, false, "-"),
-        &NO_ALIASES,
+        &ZOOM_OUT_ALIASES,
         None,
         action_of::<ZoomOut>,
     ),
@@ -339,6 +353,10 @@ impl ShortcutEntry {
         self.chord.iter().flat_map(|chord| chord.tokens(platform)).collect()
     }
 
+    pub fn action(&self) -> Box<dyn Action> {
+        (self.action)()
+    }
+
     fn matches(&self, term: &str) -> bool {
         term.is_empty()
             || self.label.to_lowercase().contains(term)
@@ -398,7 +416,11 @@ impl ShortcutRegistry {
             Rebinding::Clear => None,
         };
         let taken = chord.as_ref().is_some_and(|chord| {
-            self.entries.iter().any(|entry| entry.id != id && entry.chord.as_ref() == Some(chord))
+            self.entries.iter().any(|entry| {
+                entry.id != id
+                    && (entry.chord.as_ref() == Some(chord)
+                        || (!entry.changed && entry.aliases.contains(chord)))
+            })
         });
         if taken {
             return Err(Error::SettingsEdit {
@@ -435,6 +457,14 @@ impl ShortcutRegistry {
                 (*group, rows)
             })
             .filter(|(_, rows)| !rows.is_empty())
+            .collect()
+    }
+
+    pub fn commands(&self, query: &str) -> Vec<&ShortcutEntry> {
+        let term = query.trim().to_lowercase();
+        self.entries
+            .iter()
+            .filter(|entry| entry.id != OPEN_COMMAND_PALETTE_ID && entry.matches(&term))
             .collect()
     }
 

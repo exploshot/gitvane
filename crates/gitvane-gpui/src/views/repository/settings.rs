@@ -66,6 +66,7 @@ impl RepositoryView {
     }
 
     fn select_settings_tab(&mut self, tab: RepositorySettingsTab, cx: &mut Context<Self>) {
+        self.close_panels();
         self.settings.open(tab);
         match tab {
             RepositorySettingsTab::General | RepositorySettingsTab::Agents => {

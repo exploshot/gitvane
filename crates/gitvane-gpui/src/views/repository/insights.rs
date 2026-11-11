@@ -43,6 +43,7 @@ impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
         match action {
             InsightsAction::Open => {
+                self.close_panels();
                 self.insights.open();
                 self.load_insights(true, cx);
             }
@@ -104,10 +105,7 @@ impl RepositoryView {
                     self.schedule_insights_poll(generation, cx);
                 }
             }
-            Err(error) => {
-                self.insights.apply(generation, None);
-                self.report_operation_error(copy::INSIGHTS_FAILED, &error, cx);
-            }
+            Err(error) => self.report_operation_error(copy::INSIGHTS_FAILED, &error, cx),
         }
         cx.notify();
     }
@@ -169,7 +167,7 @@ impl RepositoryView {
                 if let Some(draft) = edited_query(read(&this.insights), &event.keystroke) {
                     write(&mut this.insights, draft);
                     if this.insights.preset().is_none() {
-                        this.load_insights(true, cx);
+                        this.load_insights(false, cx);
                     }
                     cx.notify();
                 }

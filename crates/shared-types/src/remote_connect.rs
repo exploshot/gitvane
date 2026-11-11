@@ -261,6 +261,9 @@ impl RemoteConnectionCatalog {
     pub fn incarnation(&self) -> &RemoteIncarnationId {
         &self.incarnation
     }
+    pub fn daemon_version(&self) -> &str {
+        self.daemon_version.as_str()
+    }
     pub fn repositories(&self) -> &[RemoteRepositoryBinding] {
         &self.repositories
     }

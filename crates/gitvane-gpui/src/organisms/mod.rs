@@ -3,6 +3,7 @@ mod attention_panel;
 mod background_jobs;
 mod ci_insights;
 mod code_search;
+mod command_palette;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
@@ -11,8 +12,10 @@ mod context_menu;
 mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
+mod history_purge;
 mod icon_rail;
 mod insights;
+mod issues;
 mod layer_build;
 mod management;
 mod message_list;
@@ -21,6 +24,7 @@ mod operations;
 mod pull_request_card;
 mod remote_worker_panel;
 mod repository_commands;
+mod repository_pull_requests;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
@@ -30,6 +34,7 @@ mod settings_shell;
 mod settings_tree;
 mod shortcuts_modal;
 mod source_editor;
+mod stack;
 mod status_bar;
 mod summary_tabs;
 mod tab_strip;
@@ -38,8 +43,9 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
-pub use ci_insights::{CiInsightsHandler, ci_insights_panel};
+pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
+pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
@@ -50,8 +56,10 @@ pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
+pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::{insights_panel, insights_toolbar};
+pub use issues::{IssuesHandler, issues_panel, issues_toolbar};
 pub use layer_build::layer_build;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
@@ -66,6 +74,10 @@ pub use repository_commands::{
     CommandHandler, ToolbarHandler, command_options_panel, command_toolbar,
     repository_toolbar_actions,
 };
+pub use repository_pull_requests::{
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+    repository_pull_requests_toolbar,
+};
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{
     RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
@@ -79,6 +91,7 @@ pub use settings_shell::{settings_page, settings_shell};
 pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};
+pub use stack::{StackHandler, stack_panel, stack_toolbar};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::tab_strip;

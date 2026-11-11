@@ -131,7 +131,7 @@ fn picking_a_month_bar_selects_through_the_month_end() {
     let selection = model.query(start + 400).selection;
     let selection = selection.expect("selection");
     assert_eq!(selection.from_day, start);
-    assert_eq!(day_label(selection.through_day), "2026-01-31");
+    assert_eq!(day_label(selection.through_day).as_deref(), Some("2026-01-31"));
     assert_eq!(selection.limit, 200);
     model.load_more_matches();
     assert_eq!(model.query(start + 400).selection.map(|picked| picked.limit), Some(400));
@@ -187,7 +187,7 @@ fn unavailable_and_loading_states_are_notices() {
 #[test]
 fn dates_round_trip_and_reject_invalid_days() {
     let leap = parse_day("2024-02-29").expect("leap day");
-    assert_eq!(day_label(leap), "2024-02-29");
+    assert_eq!(day_label(leap).as_deref(), Some("2024-02-29"));
     assert_eq!(parse_day("2025-02-29"), None);
     assert_eq!(parse_day("nonsense"), None);
     assert_eq!(parse_day("1970-01-01"), Some(0));

@@ -3,6 +3,7 @@ use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{muted_text, section_title};
 use crate::copy;
+use crate::element_ids::{CI_CHECK_SELECTOR, CI_SLOW_SELECTOR};
 use crate::model::{CiCheckRow, CiSlowRow, CiTrendBar};
 use crate::theme;
 
@@ -42,7 +43,7 @@ pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(copy::CI_CHECKS))
+        .child(section_title(copy::CI_FLAKY_CHECKS))
         .child(header(&[
             copy::CI_CHECK,
             copy::CI_FLAKE_RATE,
@@ -51,6 +52,7 @@ pub fn ci_check_table(rows: &[CiCheckRow]) -> Div {
         ]))
         .children(rows.iter().map(|row| {
             div()
+                .debug_selector(|| CI_CHECK_SELECTOR.to_owned())
                 .flex()
                 .items_center()
                 .gap_2()
@@ -66,10 +68,11 @@ pub fn ci_slow_table(rows: &[CiSlowRow]) -> Div {
         .flex()
         .flex_col()
         .gap_1()
-        .child(section_title(copy::CI_SLOWEST))
+        .child(section_title(copy::CI_SLOWEST_JOBS))
         .child(header(&[copy::CI_CHECK, copy::CI_DURATION]))
         .children(rows.iter().map(|row| {
             div()
+                .debug_selector(|| CI_SLOW_SELECTOR.to_owned())
                 .flex()
                 .gap_2()
                 .child(name_cell(row.name.clone()))

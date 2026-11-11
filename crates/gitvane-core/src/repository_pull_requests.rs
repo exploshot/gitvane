@@ -1,0 +1,242 @@
+use std::path::{Path, PathBuf};
+
+use git_engine::{ListLocalPullRequestsOutcome, LocalPullRequest};
+use providers::contract::time::SystemClock;
+use shared_errors::{Error, InsightUnavailability, Result};
+use shared_types::pr_query::PrQueryState;
+use shared_types::provider::ProviderRepository;
+use shared_types::pull_request_ipc::{PrPageResponse, PrSyncSummary};
+use shared_types::{
+    CiInsights, CiInsightsUnavailableReason, ForwardRepositoryLinkResolution,
+    LinkedProviderRepository, StaleRemoteUrl,
+};
+use workspace_runtime::blocking::run_blocking;
+
+use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
+use crate::provider_commands::{
+    LinkedRepositoryRequest, map_linked_provider_repository_impl, repository_identity,
+};
+use crate::provider_environment::ProviderEnvironment;
+use crate::pull_requests::list_cached_pull_requests_for_scope;
+use crate::repository_provider_links::{repository_link_discovery, resolve_forward_link};
+
+pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
+const FIRST_PAGE: u32 = 0;
+const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
+const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
+const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotLinkedReason {
+    Unavailable,
+    Superseded,
+    RemoteSession,
+    UnrecognizedRemotes,
+    UnconnectedHost,
+    UnconnectedAccount,
+    UnverifiedCandidate,
+}
+
+#[derive(Debug, Clone)]
+pub struct LinkedPullRequests {
+    pub repository: ProviderRepository,
+    pub stale_remote_url: Option<StaleRemoteUrl>,
+    pub page: PrPageResponse,
+}
+
+#[derive(Debug, Clone)]
+pub enum RepositoryPullRequests {
+    NotLinked(NotLinkedReason),
+    Ambiguous(Vec<String>),
+    Local(Vec<LocalPullRequest>),
+    Linked(Box<LinkedPullRequests>),
+}
+
+fn utf8(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkPlan {
+    NotLinked(NotLinkedReason),
+    Local,
+    Ambiguous(Vec<String>),
+    Connect { repository: LinkedProviderRepository, linked_remote_id: Option<String> },
+}
+
+pub fn plan_link(resolution: ForwardRepositoryLinkResolution) -> LinkPlan {
+    match resolution {
+        ForwardRepositoryLinkResolution::Unavailable => {
+            LinkPlan::NotLinked(NotLinkedReason::Unavailable)
+        }
+        ForwardRepositoryLinkResolution::Superseded { .. } => {
+            LinkPlan::NotLinked(NotLinkedReason::Superseded)
+        }
+        ForwardRepositoryLinkResolution::NoRemote => LinkPlan::Local,
+        ForwardRepositoryLinkResolution::UnrecognizedRemotes => {
+            LinkPlan::NotLinked(NotLinkedReason::UnrecognizedRemotes)
+        }
+        ForwardRepositoryLinkResolution::UnconnectedHost => {
+            LinkPlan::NotLinked(NotLinkedReason::UnconnectedHost)
+        }
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => LinkPlan::Ambiguous(
+            candidates.into_iter().map(|candidate| candidate.full_path).collect(),
+        ),
+        ForwardRepositoryLinkResolution::Resolved { repository }
+        | ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository }
+        | ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
+            LinkPlan::Connect { repository, linked_remote_id: None }
+        }
+        ForwardRepositoryLinkResolution::Unverified {
+            repository,
+            linked_remote_id: Some(remote_id),
+        } => LinkPlan::Connect { repository, linked_remote_id: Some(remote_id) },
+        ForwardRepositoryLinkResolution::Unverified { linked_remote_id: None, .. } => {
+            LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
+        }
+    }
+}
+
+pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
+    InsightUnavailability::from_error(error).map(|kind| match kind {
+        InsightUnavailability::Repository => NotLinkedReason::Unavailable,
+        InsightUnavailability::RemoteSession => NotLinkedReason::RemoteSession,
+    })
+}
+
+async fn list_local(path: PathBuf) -> Result<Vec<LocalPullRequest>> {
+    run_blocking(LOCAL_LIST_OPERATION, move || {
+        match git_engine::list_local_pull_requests(utf8(&path)?)? {
+            ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
+            ListLocalPullRequestsOutcome::Refused(refusal) => {
+                Err(Error::Validation { reason: format!("{refusal:?}") })
+            }
+        }
+    })
+    .await
+}
+
+async fn list_linked(
+    environment: &ProviderEnvironment,
+    repository: &ProviderRepository,
+) -> Result<PrPageResponse> {
+    let connection = environment.provider().connection(&repository.connection_id).await?;
+    repository_identity(connection.adapter.scope(), repository)?;
+    let scope = resolve_sync_scope(
+        environment.store(),
+        &connection.adapter,
+        &connection.account,
+        repository,
+    )
+    .await?;
+    list_cached_pull_requests_for_scope(
+        environment.store(),
+        scope,
+        Some(PrQueryState::Open),
+        FIRST_PAGE,
+        REPOSITORY_PULL_REQUEST_PAGE_SIZE,
+        &SystemClock,
+    )
+    .await
+}
+
+async fn link_connected(
+    environment: &ProviderEnvironment,
+    linked: LinkedProviderRepository,
+    linked_remote_id: Option<String>,
+) -> Result<RepositoryPullRequests> {
+    let listing = environment.provider().accounts().await?;
+    let Some(account) =
+        listing.accounts.iter().find(|view| view.provider_account_id == linked.provider_account_id)
+    else {
+        return Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::UnconnectedAccount));
+    };
+    let mapped = map_linked_provider_repository_impl(
+        environment.provider().as_ref(),
+        environment.store(),
+        LinkedRepositoryRequest {
+            connection_id: account.connection_id.clone(),
+            provider_account_id: linked.provider_account_id,
+            full_path: linked.full_path,
+            linked_remote_id,
+        },
+    )
+    .await?;
+    let page = list_linked(environment, &mapped.repository).await?;
+    Ok(RepositoryPullRequests::Linked(Box::new(LinkedPullRequests {
+        repository: mapped.repository,
+        stale_remote_url: mapped.stale_remote_url,
+        page,
+    })))
+}
+
+async fn resolve(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<RepositoryPullRequests> {
+    let discovered = path.clone();
+    let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
+        let identity = git_engine::repository_identity(utf8(&discovered)?)?;
+        repository_link_discovery(&discovered, &identity)
+    })
+    .await?;
+    let outcome = resolve_forward_link(environment.store(), discovery).await?;
+    match plan_link(outcome.resolution) {
+        LinkPlan::NotLinked(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
+        LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
+        LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),
+        LinkPlan::Connect { repository, linked_remote_id } => {
+            link_connected(environment, repository, linked_remote_id).await
+        }
+    }
+}
+
+pub async fn load_repository_pull_requests(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<RepositoryPullRequests> {
+    match resolve(environment, path).await {
+        Err(error) => match unavailable_reason(&error) {
+            Some(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
+            None => Err(error),
+        },
+        loaded => loaded,
+    }
+}
+
+pub async fn sync_repository_pull_requests(
+    environment: &ProviderEnvironment,
+    repository: ProviderRepository,
+) -> Result<PrSyncSummary> {
+    let connection = environment.provider().connection(&repository.connection_id).await?;
+    sync_pull_requests_for_adapter(
+        environment.store(),
+        &connection.adapter,
+        &connection.account,
+        &repository,
+        &SystemClock,
+    )
+    .await
+}
+
+pub fn ci_unavailable_reason(error: &Error) -> Option<CiInsightsUnavailableReason> {
+    InsightUnavailability::from_error(error).map(|kind| match kind {
+        InsightUnavailability::Repository => CiInsightsUnavailableReason::RepositoryUnavailable,
+        InsightUnavailability::RemoteSession => CiInsightsUnavailableReason::RemoteSession,
+    })
+}
+
+pub async fn repository_ci_insights(
+    environment: &ProviderEnvironment,
+    cache: &store::StoreHandle,
+    repository: ProviderRepository,
+    number: u64,
+) -> Result<CiInsights> {
+    match crate::ci_insights::collect(environment.provider(), cache, repository, number).await {
+        Err(error) => match ci_unavailable_reason(&error) {
+            Some(reason) => Ok(CiInsights::Unavailable { reason }),
+            None => Err(error),
+        },
+        collected => collected,
+    }
+}

@@ -8,9 +8,8 @@ pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_CLOSE: &str = "Close";
 
 pub const BRANCH_CREATE: &str = "Create branch";
-pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
-pub const BRANCH_CREATE_HINT: &str =
-    "Creates a branch at the current commit; the checkout stays where it is.";
+pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name [start point]";
+pub const BRANCH_CREATE_HINT: &str = "Creates a branch at the selected commit, or at the start point after the name; the checkout stays where it is.";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
 pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
 
@@ -114,6 +113,14 @@ pub const SUBTREE_PULL: &str = "Pull";
 pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
 pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";
 pub const REFUSAL_NO_SUBTREE_REMOTE: &str = "No remote URL is recorded for this subtree";
+pub const REFUSAL_SUBTREE_INDEX: &str = "That subtree is no longer listed";
+pub const REFUSAL_SUBTREE_SPEC: &str =
+    "Enter the prefix, remote URL and optional ref (add) or the remote URL and optional ref (pull)";
+pub const SUBTREE_ADD: &str = "Add subtree";
+pub const SUBTREE_ADD_PLACEHOLDER: &str =
+    "prefix url [ref] [--squash]; row Pull: [url [ref]] [--squash]";
+pub const JOB_ADDING_SUBTREE: &str = "Adding subtree";
+pub const SUBTREE_ADD_FAILED: &str = "Could not add the subtree";
 
 pub const MANAGEMENT_LOADING: &str = "Loading";
 pub const MANAGEMENT_DONE: &str = "Done";

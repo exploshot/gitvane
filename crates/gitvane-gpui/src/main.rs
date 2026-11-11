@@ -4,13 +4,11 @@ use std::sync::Arc;
 
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::atoms::IconAssets;
-use gitvane_gpui::ci_insights::CiInsightsRuntime;
 use gitvane_gpui::copy::{
     LEGACY_STATE_DISCARDED, LEGACY_STATE_NOTICE_FAILED, WINDOW_BOUNDS_RESTORE_FAILED,
 };
 use gitvane_gpui::copy::{REMOTE_RESOURCES_UNAVAILABLE, SHORTCUTS_BINDINGS_REJECTED, WINDOW_TITLE};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock, tracing_sink};
-use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
@@ -111,6 +109,8 @@ fn main() {
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
         .with_remote(Arc::clone(&remote))
+        .with_issues(Arc::clone(&store))
+        .with_providers(Arc::clone(&environment), Arc::clone(&cache))
         .with_dependency_insights(Arc::clone(&store), data_dir.clone());
     let managed_backend = match ManagedBackend::new(
         handle.clone(),
@@ -119,14 +119,12 @@ fn main() {
         data_dir.clone(),
     )
     .with_engine(repository_runtime.clone())
-    .with_cache(Arc::clone(&cache))
+    .with_cache(cache)
     .with_sign_in()
     {
         Ok(backend) => backend,
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
-    let ci_insights =
-        Arc::new(CiInsightsRuntime::new(handle.clone(), Arc::clone(&environment), cache));
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
     let restoring = Arc::clone(&session);
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
@@ -203,19 +201,15 @@ fn main() {
                 });
             }
             let probe = FirstFrameProbe::new(clock, tracing_sink());
-            let jobs = cx.new(|_| BackgroundJobs::new());
-            let panel = cx.new(|cx| {
-                PullRequestPanel::new(pull_requests, messages.clone(), cx)
-                    .with_ci_insights(ci_insights, jobs.clone())
-            });
+            let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
             let (quit_remote, quit_runtime) = (Arc::clone(&remote), runtime.clone());
             let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
-                    .with_jobs(jobs.clone())
                     .with_pull_requests(panel)
                     .with_remote(remote)
             });
+            let jobs = dashboard.read(cx).jobs().clone();
             let drain = move || quit::drain(&quit_remote, &quit_runtime, quit::QUIT_DRAIN_BUDGET);
             let installed = quit::install(
                 quit::quit_keystroke(),

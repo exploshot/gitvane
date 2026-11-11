@@ -4,11 +4,13 @@ use gitvane_core::dependency_local::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::DependencyInsightsModel;
-use shared_types::DependencyInsightStatus;
+use shared_types::{DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
 const MANIFEST: &str = "Cargo.toml";
+const MIN_SOURCE_FILES: usize = 4;
+const MIN_STATUSES: usize = 7;
 
 fn scoped() -> DependencyInsightsModel {
     let mut model = DependencyInsightsModel::default();
@@ -41,11 +43,13 @@ fn only_manifests_and_lockfiles_start_a_load() {
 
 #[test]
 fn every_source_file_name_is_recognised() {
-    assert!(!DEPENDENCY_SOURCE_FILES.is_empty());
+    let mut recognised = 0;
     for name in DEPENDENCY_SOURCE_FILES {
         assert!(is_dependency_source(name), "{name}");
         assert!(is_dependency_source(&format!("nested/dir/{name}")), "{name}");
+        recognised += 1;
     }
+    assert!(recognised >= MIN_SOURCE_FILES);
     assert!(!is_dependency_source("README.md"));
 }
 
@@ -87,16 +91,9 @@ fn a_failed_load_leaves_no_banner() {
 
 #[test]
 fn every_status_has_its_own_headline() {
-    let statuses = [
-        Some(DependencyInsightStatus::Clear),
-        Some(DependencyInsightStatus::Vulnerable),
-        Some(DependencyInsightStatus::Unknown),
-        Some(DependencyInsightStatus::Unsupported),
-        Some(DependencyInsightStatus::Stale),
-        Some(DependencyInsightStatus::Offline),
-        Some(DependencyInsightStatus::Failed),
-        None,
-    ];
+    let statuses: Vec<Option<DependencyInsightStatus>> =
+        DEPENDENCY_INSIGHT_STATUSES.into_iter().map(Some).chain([None]).collect();
+    assert!(statuses.len() > MIN_STATUSES);
     let mut headlines = Vec::new();
     for status in statuses {
         let mut model = scoped();

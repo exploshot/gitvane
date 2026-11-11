@@ -16,13 +16,13 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    WORKER_PANEL_SELECTOR, toolbar_action_id,
+    REPOSITORY_SIDEBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::CommitDrafts;
-use gitvane_gpui::remote::RemoteRuntime;
+use gitvane_gpui::model::{CommitDrafts, Listing, RemoteHostState, remote_host_section};
+use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
@@ -30,6 +30,7 @@ use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
 use shared_types::remote_consent::ResourceBundleStatus;
+use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_leases::{LeaseControlResult, RemoteLeaseId, RemoteLeaseList};
 use shared_types::remote_protocol::{
     JsonRpcVersion, REMOTE_PROTOCOL_VERSION, RemoteGrantId, RemoteIncarnationId, RemoteSessionId,
@@ -57,10 +58,31 @@ const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const OUTPUT_TEXT: &str = "worker output";
 const TYPED_INPUT: &str = "go";
 const END_REASON: &str = "worker host went away";
+const HOST_USER: &str = "operator";
+const HOST_NAME: &str = "consent.example.test";
+const HOST_PORT: u16 = 2222;
+const HOST_CPUS: u32 = 8;
+const HOST_MEMORY_BYTES: u64 = 16 << 30;
+const HOST_KERNEL: &str = "Linux 6.8";
+const FAULT_MESSAGE: &str = "scripted fault";
+const OTHER_SESSION_ENDPOINT: &str =
+    "remote://20-fixture-session-0001-fixture-incarnation-0001/fixture-grant-0001";
 const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+#[derive(Clone, Copy, Default)]
+struct Faults {
+    origin: bool,
+    profiles: bool,
+    probe: bool,
+}
+
+fn fault() -> Error {
+    Error::RemoteConnection { message: FAULT_MESSAGE.to_owned() }
+}
+
 struct ScriptedSession {
+    faults: Faults,
     owner: Mutex<OutputOwner>,
     profile_requests: AtomicUsize,
     lease_requests: AtomicUsize,
@@ -114,9 +136,15 @@ fn no_leases() -> RepositoryResult {
     })
 }
 
+const DAEMON_VERSION: &str = "test-daemon";
+
 impl RemoteSession for ScriptedSession {
     fn endpoints(&self) -> Vec<String> {
         vec![ENDPOINT.to_owned()]
+    }
+
+    fn daemon_version(&self) -> String {
+        DAEMON_VERSION.to_owned()
     }
 
     fn request(&self, _endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -131,7 +159,7 @@ impl RemoteSession for ScriptedSession {
             }
             RepositoryOperation::WorkerControl(_) => {
                 self.profile_requests.fetch_add(1, Ordering::SeqCst);
-                Ok(success(profiles()))
+                if self.faults.profiles { Err(fault()) } else { Ok(success(profiles())) }
             }
             RepositoryOperation::LeaseControl(_) => {
                 self.lease_requests.fetch_add(1, Ordering::SeqCst);
@@ -147,6 +175,9 @@ impl RemoteSession for ScriptedSession {
     }
 
     fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        if self.faults.origin {
+            return Err(fault());
+        }
         Ok(origin())
     }
 
@@ -188,14 +219,46 @@ struct Fixture {
     _tokio: Runtime,
     _root: tempfile::TempDir,
     session: Arc<ScriptedSession>,
+    probes: ProbeLog,
     runtime: RepositoryRuntime,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProbeRecord {
+    host: String,
+    user: Option<String>,
+    port: u16,
+}
+
+type ProbeLog = Arc<Mutex<Vec<ProbeRecord>>>;
+
+fn scripted_probe(probes: ProbeLog, fails: bool) -> HostSpecsProbe {
+    Arc::new(move |request: RemoteHostSpecsRequest| {
+        probes.lock().unwrap().push(ProbeRecord {
+            host: request.host().to_owned(),
+            user: request.user().map(str::to_owned),
+            port: request.port(),
+        });
+        Box::pin(async move {
+            if fails {
+                return Err(fault());
+            }
+            RemoteHostSpecs::new(HOST_CPUS, HOST_MEMORY_BYTES, HOST_KERNEL.to_owned())
+                .map_err(|error| Error::RemoteConnection { message: error.to_string() })
+        })
+    })
+}
+
 fn fixture() -> Fixture {
+    fixture_with(Faults::default())
+}
+
+fn fixture_with(faults: Faults) -> Fixture {
     let tokio = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let session = Arc::new(ScriptedSession {
+        faults,
         owner: Mutex::new(OutputOwner::default()),
         profile_requests: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
@@ -213,8 +276,14 @@ fn fixture() -> Fixture {
         None,
         store::DurableGrantee::Gui,
     ));
-    let remote =
-        Arc::new(RemoteRuntime::with_reopener(tokio.handle().clone(), consent, reopener, None));
+    let probes = Arc::new(Mutex::new(Vec::new()));
+    let remote = Arc::new(RemoteRuntime::with_reopener(
+        tokio.handle().clone(),
+        consent,
+        reopener,
+        scripted_probe(Arc::clone(&probes), faults.probe),
+        None,
+    ));
     let dashboard = Arc::new(
         tokio
             .block_on(async {
@@ -227,7 +296,7 @@ fn fixture() -> Fixture {
             .unwrap(),
     );
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard).with_remote(remote);
-    Fixture { _tokio: tokio, _root: root, session, runtime }
+    Fixture { _tokio: tokio, _root: root, session, probes, runtime }
 }
 
 struct Mounted {
@@ -424,6 +493,49 @@ fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
 }
 
 #[test]
+fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "host specs loaded", |cx| {
+        mounted
+            .view
+            .read_with(cx, |view, _| view.host().ready().is_some_and(|host| host.specs.is_some()))
+    });
+    let host = mounted.view.read_with(window, |view, _| view.host().ready().cloned()).unwrap();
+    let section = remote_host_section(&host);
+    let rows = &section.groups[0].rows;
+    assert!(!rows.is_empty());
+    let labels: Vec<&str> = rows.iter().map(|row| row.label.as_str()).collect();
+    let separator = copy::DETAIL_SEPARATOR;
+    assert_eq!(
+        labels,
+        vec![
+            copy::host_daemon(DAEMON_VERSION),
+            copy::host_repositories(1),
+            format!("{HOST_CPUS} cores{separator}16.0 GiB{separator}{HOST_KERNEL}"),
+        ]
+    );
+    let selectors: Vec<String> = rows.iter().map(|row| ref_row_selector(&row.id)).collect();
+    wait_redrawn(window, "remote host rows", |cx| {
+        support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
+            && selectors.iter().all(|row| support::bounds(cx, row.clone()).is_some())
+    });
+    let probes = fixture.probes.lock().unwrap().clone();
+    assert_eq!(
+        probes,
+        vec![ProbeRecord {
+            host: HOST_NAME.to_owned(),
+            user: Some(HOST_USER.to_owned()),
+            port: HOST_PORT,
+        }]
+    );
+    let posted = summaries(&mounted, window);
+    assert!(!posted.iter().any(|summary| summary == copy::HOST_SUMMARY_FAILED));
+    drop(mounted.view);
+}
+
+#[test]
 fn launching_through_the_mounted_panel_reaches_the_session() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
@@ -525,4 +637,95 @@ fn the_settings_action_emits_the_settings_event() {
     window.run_until_parked();
     assert!(emitted.get());
     drop(mounted.view);
+}
+
+fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<Option<String>> {
+    mounted.messages.read_with(cx, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .filter(|entry| entry.summary.as_ref() == summary)
+            .map(|entry| entry.detail.as_deref().map(str::to_owned))
+            .collect()
+    })
+}
+
+fn wait_for_entry(mounted: &Mounted, window: &mut VisualTestContext, summary: &str) {
+    wait_redrawn(window, summary, |cx| !entries_for(mounted, cx, summary).is_empty());
+}
+
+#[test]
+fn a_failed_specs_probe_reports_and_marks_the_specs_unavailable() {
+    let fixture = fixture_with(Faults { probe: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::HOST_SPECS_LOAD_FAILED);
+    let host = mounted.view.read_with(window, |view, _| view.host().ready().cloned()).unwrap();
+    assert!(matches!(host.specs, Some(Listing::Unavailable(_))));
+    let section = remote_host_section(&host);
+    let rows = &section.groups[0].rows;
+    assert!(!rows.is_empty());
+    assert_eq!(rows.last().map(|row| row.label.as_str()), Some(copy::HOST_SPECS_UNAVAILABLE));
+    assert_eq!(fixture.probes.lock().unwrap().len(), 1);
+    let posted = entries_for(&mounted, window, copy::HOST_SPECS_LOAD_FAILED);
+    assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    drop(mounted.view);
+}
+
+#[test]
+fn a_failed_worker_session_open_reports_and_renders_no_panel() {
+    let fixture = fixture_with(Faults { origin: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    let posted = entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    assert_eq!(fixture.session.profile_requests.load(Ordering::SeqCst), 0);
+    assert!(support::bounds(window, WORKER_PANEL_SELECTOR.to_owned()).is_none());
+    assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));
+    drop(mounted.view);
+}
+
+#[test]
+fn a_failed_worker_listing_reports_to_the_message_centre() {
+    let fixture = fixture_with(Faults { profiles: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::WORKER_PROFILES_FAILED);
+    assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
+    let posted = entries_for(&mounted, window, copy::WORKER_PROFILES_FAILED);
+    assert_eq!(posted.len(), 1);
+    assert!(
+        posted.iter().all(|detail| detail.as_deref().is_some_and(|d| d.contains(FAULT_MESSAGE)))
+    );
+    assert!(entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED).is_empty());
+    drop(mounted.view);
+}
+
+#[test]
+fn a_missing_session_is_a_typed_no_session_state_not_a_failure() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) =
+        mount_path_in_window(&mut cx, fixture.runtime.clone(), OTHER_SESSION_ENDPOINT.into());
+    wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    let state = mounted.view.read_with(window, |view, _| view.host().clone());
+    assert!(matches!(state, RemoteHostState::NoSession));
+    assert!(state.section().is_none());
+    assert!(entries_for(&mounted, window, copy::HOST_SUMMARY_FAILED).is_empty());
+    drop(mounted.view);
+}
+
+#[test]
+fn an_unavailable_host_state_renders_one_typed_note() {
+    let state = RemoteHostState::Unavailable(fault());
+    assert!(state.ready().is_none());
+    let section = state.section().unwrap();
+    let labels: Vec<&str> = section
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter())
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(labels, vec![copy::HOST_UNAVAILABLE]);
 }

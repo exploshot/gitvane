@@ -5,7 +5,10 @@ use shared_types::{
 };
 
 use crate::copy;
-use crate::model::{CommandsModel, ContextTarget, ManagementModel, OperationsModel};
+use crate::model::{
+    CommandsModel, ContextTarget, HistoryPurgeModel, InsightsModel, IssuesModel, ManagementModel, OperationsModel,
+    RepositoryPullRequestsModel, StackModel,
+};
 
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
@@ -24,6 +27,7 @@ pub enum RefRowKind {
     Worktree,
     Submodule,
     Subtree,
+    HostNote,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +48,7 @@ pub struct RefGroup {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RefSectionKind {
+    RemoteHost,
     Branches,
     Remotes,
     Tags,
@@ -56,6 +61,7 @@ pub enum RefSectionKind {
 impl RefSectionKind {
     pub fn title(self) -> &'static str {
         match self {
+            Self::RemoteHost => copy::SECTION_REMOTE_HOST,
             Self::Branches => copy::SECTION_BRANCHES,
             Self::Remotes => copy::SECTION_REMOTES,
             Self::Tags => copy::SECTION_TAGS,
@@ -442,7 +448,10 @@ fn is_unavailable(section: &RefSection, data: &RepositoryData) -> bool {
         RefSectionKind::Worktrees => data.worktrees.failure().is_some(),
         RefSectionKind::Submodules => data.submodules.failure().is_some(),
         RefSectionKind::Subtrees => data.subtrees.failure().is_some(),
-        RefSectionKind::Branches | RefSectionKind::Remotes | RefSectionKind::Stashes => false,
+        RefSectionKind::RemoteHost
+        | RefSectionKind::Branches
+        | RefSectionKind::Remotes
+        | RefSectionKind::Stashes => false,
     }
 }
 
@@ -473,10 +482,20 @@ pub fn close_surfaces(
     commands: &mut CommandsModel,
     operations: &mut OperationsModel,
     management: &mut ManagementModel,
+    issues: &mut IssuesModel,
+    stack: &mut StackModel,
+    pull_requests: &mut RepositoryPullRequestsModel,
+    history_purge: &mut HistoryPurgeModel,
+    insights: &mut InsightsModel,
 ) {
     commands.close();
     operations.close_all();
     management.close();
+    issues.close();
+    stack.close();
+    pull_requests.close();
+    history_purge.close();
+    insights.close();
 }
 
 #[derive(Debug, Default)]

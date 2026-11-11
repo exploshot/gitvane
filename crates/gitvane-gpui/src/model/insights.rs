@@ -1,10 +1,9 @@
-use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
 use shared_types::repository_insights::{
-    ActivityCommit, ActivityGrouping, ActivityMatches, ActivityQuery, ActivitySelection,
-    ActivityUnavailableReason, RepositoryActivity,
+    ActivityCommit, ActivityDay, ActivityGrouping, ActivityPunch, ActivityQuery, ActivitySelection,
+    ActivityUnavailableReason, ActivityVolume, RepositoryActivity,
 };
 
 use crate::copy;
@@ -22,10 +21,13 @@ pub const PUNCH_HOURS: usize = 24;
 const WEEKDAYS: usize = 7;
 const HEAT_LEVELS: usize = 4;
 const WEEK_LAST_OFFSET: i64 = 6;
-const DAYS_PER_ERA: i64 = 146_097;
-const ERA_SHIFT_DAYS: i64 = 719_468;
-const DATE_PARTS: usize = 3;
-const DATE_SEPARATOR: char = '-';
+const UNIX_EPOCH_DAYS_FROM_CE: i64 = 719_163;
+const DATE_FORMAT: &str = "%Y-%m-%d";
+const QUIET_DAY_COMMITS: u64 = 0;
+const PRESET_MONTH_DAYS: i64 = 30;
+const PRESET_QUARTER_DAYS: i64 = 90;
+const PRESET_YEAR_DAYS: i64 = 365;
+const PRESET_ALL_SLUG: &str = "all";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightsPreset {
@@ -38,12 +40,10 @@ pub enum InsightsPreset {
 impl InsightsPreset {
     pub const ALL: [Self; 4] = [Self::Month, Self::Quarter, Self::Year, Self::All];
 
-    pub fn slug(self) -> &'static str {
+    pub fn slug(self) -> String {
         match self {
-            Self::Month => "30",
-            Self::Quarter => "90",
-            Self::Year => "365",
-            Self::All => "all",
+            Self::All => PRESET_ALL_SLUG.to_owned(),
+            _ => self.days().to_string(),
         }
     }
 
@@ -58,9 +58,9 @@ impl InsightsPreset {
 
     pub fn days(self) -> i64 {
         match self {
-            Self::Month => 30,
-            Self::Quarter => 90,
-            Self::Year => 365,
+            Self::Month => PRESET_MONTH_DAYS,
+            Self::Quarter => PRESET_QUARTER_DAYS,
+            Self::Year => PRESET_YEAR_DAYS,
             Self::All => HISTORY_DAYS,
         }
     }
@@ -155,57 +155,30 @@ pub fn epoch_day(now: SystemTime) -> i64 {
     DateTime::<Utc>::from(now).timestamp().div_euclid(DAY_SECONDS)
 }
 
-fn civil_from_days(day: i64) -> (i64, i64, i64) {
-    let shifted = day + ERA_SHIFT_DAYS;
-    let era = shifted.div_euclid(DAYS_PER_ERA);
-    let day_of_era = shifted.rem_euclid(DAYS_PER_ERA);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day_of_month = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day_of_month)
+fn date_from_day(day: i64) -> Option<NaiveDate> {
+    i32::try_from(day + UNIX_EPOCH_DAYS_FROM_CE).ok().and_then(NaiveDate::from_num_days_from_ce_opt)
 }
 
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let adjusted = year - i64::from(month <= 2);
-    let era = adjusted.div_euclid(400);
-    let year_of_era = adjusted.rem_euclid(400);
-    let month_index = if month > 2 { month - 3 } else { month + 9 };
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * DAYS_PER_ERA + day_of_era - ERA_SHIFT_DAYS
+fn day_from_date(date: NaiveDate) -> i64 {
+    i64::from(date.num_days_from_ce()) - UNIX_EPOCH_DAYS_FROM_CE
 }
 
-pub fn day_label(day: i64) -> String {
-    let (year, month, day_of_month) = civil_from_days(day);
-    format!("{year:04}-{month:02}-{day_of_month:02}")
+pub fn day_label(day: i64) -> Option<String> {
+    date_from_day(day).map(|date| date.format(DATE_FORMAT).to_string())
 }
 
 pub fn parse_day(text: &str) -> Option<i64> {
-    let parts: Vec<&str> = text.trim().split(DATE_SEPARATOR).collect();
-    if parts.len() != DATE_PARTS {
-        return None;
-    }
-    let year = parts[0].parse::<i64>().ok()?;
-    let month = parts[1].parse::<i64>().ok()?;
-    let day = parts[2].parse::<i64>().ok()?;
-    let day_number = days_from_civil(year, month, day);
-    (civil_from_days(day_number) == (year, month, day)).then_some(day_number)
+    NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok().map(day_from_date)
 }
 
-fn period_through(start: i64, grouping: ActivityGrouping) -> i64 {
+fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
     match grouping {
-        ActivityGrouping::Day => start,
-        ActivityGrouping::Week => start + WEEK_LAST_OFFSET,
-        ActivityGrouping::Month => {
-            let (year, month, _) = civil_from_days(start);
-            let (next_year, next_month) =
-                if month == 12 { (year + 1, 1) } else { (year, month + 1) };
-            days_from_civil(next_year, next_month, 1) - 1
-        }
+        ActivityGrouping::Day => Some(start),
+        ActivityGrouping::Week => Some(start + WEEK_LAST_OFFSET),
+        ActivityGrouping::Month => date_from_day(start)?
+            .with_day(1)?
+            .checked_add_months(Months::new(1))
+            .map(|next| day_from_date(next) - 1),
     }
 }
 
@@ -285,15 +258,15 @@ pub enum InsightsBody {
     Ready(Box<InsightsReady>),
 }
 
-fn commit_line(commit: &ActivityCommit) -> CommitLine {
-    CommitLine {
+fn commit_line(commit: &ActivityCommit) -> Option<CommitLine> {
+    Some(CommitLine {
         sha: commit.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
         summary: commit.summary.clone(),
         author: commit.author.clone(),
-        date: day_label(commit.timestamp.div_euclid(DAY_SECONDS)),
+        date: day_label(commit.timestamp.div_euclid(DAY_SECONDS))?,
         additions: commit.additions,
         deletions: commit.deletions,
-    }
+    })
 }
 
 fn unavailable_line(reason: ActivityUnavailableReason) -> &'static str {
@@ -408,7 +381,7 @@ impl InsightsModel {
     fn selection(&self, today: i64) -> Option<ActivitySelection> {
         let (from, through) = self.bounds(today);
         let limit = SELECTION_LIMIT * self.match_pages;
-        self.pick.map(|pick| match pick {
+        Some(match self.pick? {
             InsightsPick::Day(day) => ActivitySelection {
                 from_day: day,
                 through_day: day,
@@ -427,7 +400,7 @@ impl InsightsModel {
             },
             InsightsPick::Period(start) => ActivitySelection {
                 from_day: start.max(from),
-                through_day: period_through(start, self.grouping).min(through),
+                through_day: period_through(start, self.grouping)?.min(through),
                 weekday: None,
                 hour: None,
                 offset: 0,
@@ -479,83 +452,79 @@ impl InsightsModel {
             Some(RepositoryActivity::Unavailable { reason }) => {
                 InsightsBody::Notice(unavailable_line(*reason))
             }
-            Some(ready @ RepositoryActivity::Ready { .. }) => self.ready(ready, today),
+            Some(RepositoryActivity::Ready {
+                indexed_count,
+                is_complete,
+                lines_complete,
+                calendar,
+                punch_card,
+                volume,
+                largest,
+                matches,
+                ..
+            }) => {
+                let commits: u64 = calendar.iter().map(|day| day.commits).sum();
+                if commits == 0 && *is_complete {
+                    return InsightsBody::Notice(copy::INSIGHTS_EMPTY);
+                }
+                InsightsBody::Ready(Box::new(InsightsReady {
+                    progress: (!is_complete).then(|| copy::insights_progress(*indexed_count)),
+                    stats: stat_tiles(calendar, commits, *lines_complete),
+                    calendar: self.calendar_grid(calendar, today),
+                    punch: self.punch_cells(punch_card),
+                    volume: self.volume_bars(volume),
+                    largest: largest
+                        .iter()
+                        .take(self.largest_limit)
+                        .filter_map(commit_line)
+                        .collect(),
+                    largest_more: largest.len() > self.largest_limit,
+                    selection: self.selection_label(today),
+                    matches: matches
+                        .as_ref()
+                        .map(|found| found.commits.iter().filter_map(commit_line).collect()),
+                    matches_more: matches.as_ref().is_some_and(|found| found.has_more),
+                }))
+            }
         }
     }
 
-    fn ready(&self, activity: &RepositoryActivity, today: i64) -> InsightsBody {
-        let RepositoryActivity::Ready {
-            indexed_count,
-            is_complete,
-            lines_complete,
-            calendar,
-            punch_card,
-            volume,
-            largest,
-            matches,
-            ..
-        } = activity
-        else {
-            return InsightsBody::Loading;
-        };
-        let commits: u64 = calendar.iter().map(|day| day.commits).sum();
-        if commits == 0 && *is_complete {
-            return InsightsBody::Notice(copy::INSIGHTS_EMPTY);
-        }
+    fn calendar_grid(&self, calendar: &[ActivityDay], today: i64) -> Vec<Vec<Option<CalendarCell>>> {
         let (_, through) = self.bounds(today);
+        let start = through - (CALENDAR_DAYS - 1);
+        let peak_day = calendar.iter().map(|day| day.commits).fold(0, u64::max);
         let picked_day = match self.pick {
             Some(InsightsPick::Day(day)) => Some(day),
             _ => None,
         };
-        let picked_period = match self.pick {
-            Some(InsightsPick::Period(start)) => Some(start),
-            _ => None,
-        };
-        let by_day: HashMap<i64, u64> = calendar.iter().map(|day| (day.day, day.commits)).collect();
-        let peak_day = calendar.iter().map(|day| day.commits).fold(0, u64::max);
-        let mut stats =
-            vec![StatTile { label: copy::INSIGHTS_TOTAL_COMMITS, value: commits.to_string() }];
-        if *lines_complete {
-            stats.push(StatTile {
-                label: copy::INSIGHTS_TOTAL_ADDITIONS,
-                value: calendar.iter().map(|day| day.additions).sum::<u64>().to_string(),
-            });
-            stats.push(StatTile {
-                label: copy::INSIGHTS_TOTAL_DELETIONS,
-                value: calendar.iter().map(|day| day.deletions).sum::<u64>().to_string(),
-            });
+        let mut counts = [QUIET_DAY_COMMITS; CALENDAR_CELLS];
+        for entry in calendar.iter().filter(|entry| (start..=through).contains(&entry.day)) {
+            counts[(entry.day - start) as usize] = entry.commits;
         }
-        stats.push(StatTile {
-            label: copy::INSIGHTS_ACTIVE_DAYS,
-            value: calendar.iter().filter(|day| day.commits > 0).count().to_string(),
-        });
-        let start = through - (CALENDAR_DAYS - 1);
         let lead = weekday_row(start);
-        let columns = (lead + CALENDAR_DAYS as usize).div_ceil(WEEKDAYS);
-        let grid = (0..columns)
-            .map(|column| {
-                (0..WEEKDAYS)
-                    .map(|row| {
-                        let day = start + (column * WEEKDAYS + row) as i64 - lead as i64;
-                        (start..=through).contains(&day).then(|| {
-                            let count = by_day.get(&day).into_iter().copied().sum::<u64>();
-                            CalendarCell {
-                                day,
-                                commits: count,
-                                opacity: theme::INSIGHTS_HEAT_OPACITY[heat_level(count, peak_day)],
-                                selected: picked_day == Some(day),
-                            }
-                        })
-                    })
-                    .collect()
-            })
+        let columns = (lead + CALENDAR_CELLS).div_ceil(WEEKDAYS);
+        let cells: Vec<Option<CalendarCell>> = std::iter::repeat_n(None, lead)
+            .chain(counts.iter().zip(start..).map(|(&commits, day)| {
+                Some(CalendarCell {
+                    day,
+                    commits,
+                    opacity: theme::INSIGHTS_HEAT_OPACITY[heat_level(commits, peak_day)],
+                    selected: picked_day == Some(day),
+                })
+            }))
+            .chain(std::iter::repeat(None))
+            .take(columns * WEEKDAYS)
             .collect();
+        cells.chunks(WEEKDAYS).map(<[_]>::to_vec).collect()
+    }
+
+    fn punch_cells(&self, punch_card: &[ActivityPunch]) -> Vec<PunchCell> {
         let peak_punch = punch_card.iter().map(|cell| cell.commits).fold(0, u64::max);
         let picked_punch = match self.pick {
             Some(InsightsPick::Punch { weekday, hour }) => Some((weekday, hour)),
             _ => None,
         };
-        let punch = punch_card
+        punch_card
             .iter()
             .map(|cell| {
                 let scale = fraction(cell.commits, peak_punch);
@@ -572,11 +541,18 @@ impl InsightsModel {
                     selected: picked_punch == Some((cell.weekday, cell.hour)),
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    fn volume_bars(&self, volume: &[ActivityVolume]) -> Vec<BarCell> {
+        let picked_period = match self.pick {
+            Some(InsightsPick::Period(start)) => Some(start),
+            _ => None,
+        };
         let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
         let peak_lines =
             volume.iter().map(|period| period.additions.max(period.deletions)).fold(0, u64::max);
-        let bars = volume
+        volume
             .iter()
             .map(|period| BarCell {
                 start_day: period.start_day,
@@ -585,41 +561,45 @@ impl InsightsModel {
                 deletions_fraction: fraction(period.deletions, peak_lines),
                 selected: picked_period == Some(period.start_day),
             })
-            .collect();
-        InsightsBody::Ready(Box::new(InsightsReady {
-            progress: (!is_complete).then(|| copy::insights_progress(*indexed_count)),
-            stats,
-            calendar: grid,
-            punch,
-            volume: bars,
-            largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),
-            largest_more: largest.len() > self.largest_limit,
-            selection: self.selection_label(today),
-            matches: matches
-                .as_ref()
-                .map(|found: &ActivityMatches| found.commits.iter().map(commit_line).collect()),
-            matches_more: matches.as_ref().is_some_and(|found| found.has_more),
-        }))
+            .collect()
     }
 
     fn selection_label(&self, today: i64) -> Option<String> {
-        self.selection(today).map(|selection| {
-            let mut label = if selection.from_day == selection.through_day {
-                day_label(selection.from_day)
-            } else {
-                format!(
-                    "{}{}{}",
-                    day_label(selection.from_day),
-                    copy::INSIGHTS_SELECTED_DAYS_MID,
-                    day_label(selection.through_day)
-                )
-            };
-            if let (Some(weekday), Some(hour)) = (selection.weekday, selection.hour) {
-                label.push_str(copy::INSIGHTS_SELECTED_WEEKDAY_LEAD);
-                label.push_str(copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS]);
-                label.push_str(&format!(" {hour:02}{}", copy::INSIGHTS_SELECTED_HOUR_SUFFIX));
-            }
-            label
-        })
+        let selection = self.selection(today)?;
+        let mut label = if selection.from_day == selection.through_day {
+            day_label(selection.from_day)?
+        } else {
+            format!(
+                "{}{}{}",
+                day_label(selection.from_day)?,
+                copy::INSIGHTS_SELECTED_DAYS_MID,
+                day_label(selection.through_day)?
+            )
+        };
+        if let (Some(weekday), Some(hour)) = (selection.weekday, selection.hour) {
+            label.push_str(copy::INSIGHTS_SELECTED_WEEKDAY_LEAD);
+            label.push_str(copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS]);
+            label.push_str(&format!(" {hour:02}{}", copy::INSIGHTS_SELECTED_HOUR_SUFFIX));
+        }
+        Some(label)
     }
+}
+
+fn stat_tiles(calendar: &[ActivityDay], commits: u64, lines_complete: bool) -> Vec<StatTile> {
+    let mut stats = vec![StatTile { label: copy::INSIGHTS_TOTAL_COMMITS, value: commits.to_string() }];
+    if lines_complete {
+        stats.push(StatTile {
+            label: copy::INSIGHTS_TOTAL_ADDITIONS,
+            value: calendar.iter().map(|day| day.additions).sum::<u64>().to_string(),
+        });
+        stats.push(StatTile {
+            label: copy::INSIGHTS_TOTAL_DELETIONS,
+            value: calendar.iter().map(|day| day.deletions).sum::<u64>().to_string(),
+        });
+    }
+    stats.push(StatTile {
+        label: copy::INSIGHTS_ACTIVE_DAYS,
+        value: calendar.iter().filter(|day| day.commits > 0).count().to_string(),
+    });
+    stats
 }

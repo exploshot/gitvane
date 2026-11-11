@@ -2,6 +2,7 @@ mod account_form;
 mod attention;
 mod ci_insights;
 mod code_search;
+mod command_palette;
 mod commit_selection;
 mod composer;
 mod conflicts;
@@ -17,8 +18,10 @@ mod form_focus;
 mod graph;
 mod graph_columns;
 mod insights;
+mod history_purge;
 mod inspection;
 mod inspector;
+mod issues;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -28,14 +31,18 @@ mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod remote_host;
 mod remote_workers;
 mod repository;
 mod repository_commands;
+mod repository_pull_requests;
 mod repository_settings;
 mod rows;
 mod settings;
 mod shell_entries;
 mod source_edit;
+mod stack;
+mod stack_lanes;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -55,10 +62,11 @@ pub use account_form::{
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use ci_insights::{
-    CiAction, CiBody, CiCheckRow, CiInsightsModel, CiPanelView, CiReadyView, CiSlowRow, CiTarget,
-    CiTrendBar,
+    CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendBar, ci_attempts, ci_percent,
+    ci_seconds,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
+pub use command_palette::{CommandPalette, PaletteStep};
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
@@ -94,11 +102,19 @@ pub use insights::{
     PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
     parse_day, weekday_row,
 };
+pub use history_purge::{
+    HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
+    purge_job_id, repository_name,
+};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
+pub use issues::{
+    IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
+    failure_detail,
+};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{
@@ -124,7 +140,8 @@ pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
+pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid};
+pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
@@ -139,6 +156,11 @@ pub use repository_commands::{
     RepositoryShortcut, ToolbarAction, command_unavailable, default_remote_name, policy_label,
     remote_host_label, settle_command_failure,
 };
+pub use repository_pull_requests::{
+    LinkedView, LocalRowView,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    SyncOutcome, sync_outcome,
+};
 pub use repository_settings::{
     RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
@@ -150,6 +172,11 @@ pub use settings::{
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use stack::{
+    StackAction, StackBody, StackBranchRow, StackCommitLine, StackEntry, StackField, StackModel,
+    StackOutcome, StackPlan, StackRefusal, StackSections,
+};
+pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

@@ -221,6 +221,16 @@ fn rename_and_upstream_collect_a_name_before_planning() {
 }
 
 #[test]
+fn set_upstream_without_an_upstream_prompts_empty_and_refuses_submit() {
+    let mut menu = ContextMenu::default();
+    menu.open(feature());
+    assert!(menu.activate(ContextCommand::SetUpstream, None).expect("prompt").is_none());
+    assert_eq!(menu.prompt(), Some((ContextCommand::SetUpstream, None)));
+    assert!(matches!(menu.submit_prompt(), Err(OperationRefusal::EmptyName)));
+    assert!(menu.is_open());
+}
+
+#[test]
 fn deleting_a_branch_needs_a_second_confirming_click() {
     let mut menu = ContextMenu::default();
     menu.open(feature());

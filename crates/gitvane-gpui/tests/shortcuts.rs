@@ -233,3 +233,22 @@ fn a_rebound_action_drops_its_alias_chords() {
         .collect::<Vec<_>>();
     assert_eq!(zoom_in, ["cmd-j"]);
 }
+
+#[test]
+fn numpad_add_and_subtract_zoom_the_workspace() {
+    let expected = [
+        (Platform::Mac, ZOOM_IN_ID, "cmd-add"),
+        (Platform::Mac, ZOOM_OUT_ID, "cmd-subtract"),
+        (Platform::Other, ZOOM_IN_ID, "ctrl-add"),
+        (Platform::Other, ZOOM_OUT_ID, "ctrl-subtract"),
+    ];
+    for (platform, id, keystroke) in expected {
+        let bound = ShortcutRegistry::defaults(platform).keystrokes();
+        assert!(
+            bound.iter().any(|(bound_id, bound_keystroke)| {
+                *bound_id == id && bound_keystroke == keystroke
+            }),
+            "{id} should bind {keystroke}"
+        );
+    }
+}

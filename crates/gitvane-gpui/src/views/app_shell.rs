@@ -9,22 +9,23 @@ use gpui::{
     Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
 };
 
-use crate::atoms::ActionHandler;
+use crate::atoms::{ActionHandler, edited_query};
 use crate::copy;
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_UP};
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommandKind, CommitDrafts, RepositoryShortcut, RepositoryTarget, SettingsDestination,
-    ShellNavigation, ShellPage, repository_tab_label, shell_entries,
+    CommandKind, CommandPalette, CommitDrafts, PaletteStep, RepositoryShortcut, RepositoryTarget,
+    SettingsDestination, ShellNavigation, ShellPage, repository_tab_label, shell_entries,
 };
-use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
+use crate::organisms::{PickHandler, command_palette, icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    CommitStaged, FetchRepository, OpenShortcuts, Platform, PullRepository, PushRepository,
-    RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected, ZoomIn, ZoomOut,
-    ZoomReset,
+    CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform, PullRepository,
+    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected, ZoomIn,
+    ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -53,6 +54,10 @@ pub struct AppShell {
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
     store: Option<Arc<SqlStore>>,
+    palette: CommandPalette,
+    palette_open: bool,
+    palette_focus: FocusHandle,
+    palette_return_focus: Option<FocusHandle>,
 }
 
 impl AppShell {
@@ -91,6 +96,10 @@ impl AppShell {
             settings: None,
             focus_settings: false,
             store: None,
+            palette: CommandPalette::default(),
+            palette_open: false,
+            palette_focus: cx.focus_handle(),
+            palette_return_focus: None,
         }
     }
 
@@ -263,6 +272,70 @@ impl AppShell {
         }
     }
 
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = !self.palette_open;
+        self.palette.clear();
+        if self.palette_open {
+            self.palette_return_focus = window.focused(cx);
+            window.focus(&self.palette_focus, cx);
+        } else {
+            match self.palette_return_focus.take() {
+                Some(previous) => window.focus(&previous, cx),
+                None => window.blur(cx),
+            }
+        }
+        cx.notify();
+    }
+
+    fn palette_commands(&self, cx: &Context<Self>) -> Vec<&'static str> {
+        self.footer
+            .read(cx)
+            .registry()
+            .commands(self.palette.query())
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect()
+    }
+
+    fn run_command(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self
+            .footer
+            .read(cx)
+            .registry()
+            .commands("")
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.action());
+        self.toggle_palette(window, cx);
+        if let Some(action) = action {
+            window.dispatch_action(action, cx);
+        }
+    }
+
+    fn palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let commands = self.palette_commands(cx);
+        match event.keystroke.key.as_str() {
+            KEY_ESCAPE => self.toggle_palette(window, cx),
+            KEY_UP => self.palette.step(PaletteStep::Previous, commands.len()),
+            KEY_DOWN => self.palette.step(PaletteStep::Next, commands.len()),
+            KEY_ENTER => {
+                if let Some(id) = self
+                    .palette
+                    .active(commands.len())
+                    .and_then(|index| commands.get(index).copied())
+                {
+                    self.run_command(id, window, cx);
+                }
+            }
+            _ => {
+                if let Some(query) = edited_query(self.palette.query(), &event.keystroke) {
+                    self.palette.set_query(query);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     pub fn footer(&self) -> &Entity<StatusFooter> {
         &self.footer
     }
@@ -332,9 +405,47 @@ impl Render for AppShell {
                     ),
             )
         });
+        let palette = self.palette_open.then(|| {
+            let shell = cx.entity();
+            let on_pick: PickHandler = Rc::new(move |id, window, cx| {
+                shell.update(cx, |shell, cx| shell.run_command(id, window, cx))
+            });
+            deferred(
+                div()
+                    .absolute()
+                    .size_full()
+                    .occlude()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .track_focus(&self.palette_focus)
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        this.palette_key(event, window, cx)
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            this.toggle_palette(window, cx);
+                            window.prevent_default();
+                        }),
+                    )
+                    .child(
+                        div()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(command_palette(
+                                self.footer.read(cx).registry(),
+                                &self.palette,
+                                &on_pick,
+                            )),
+                    ),
+            )
+        });
         div()
             .relative()
             .track_focus(&self.root_focus)
+            .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
+                this.toggle_palette(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &OpenShortcuts, window, cx| {
                 this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
             }))
@@ -388,5 +499,6 @@ impl Render for AppShell {
             .child(self.messages.clone())
             .child(self.footer.clone())
             .children(modal)
+            .children(palette)
     }
 }

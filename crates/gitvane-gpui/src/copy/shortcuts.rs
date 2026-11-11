@@ -4,7 +4,12 @@ pub const SHORTCUTS_TITLE: &str = "Keyboard shortcuts";
 pub const SHORTCUTS_CLOSE: &str = "Close";
 pub const SHORTCUTS_INVALID_CHORD: &str = "invalid keyboard shortcut binding";
 pub const SHORTCUT_GROUP_REPO_ACTIONS: &str = "Repo actions";
-pub const SHORTCUT_GROUP_ORDER: &[&str] = &[SHORTCUT_GROUP_WORKSPACE, SHORTCUT_GROUP_REPO_ACTIONS];
+pub const SHORTCUT_GROUP_NAVIGATION: &str = "Navigation";
+pub const SHORTCUT_GROUP_ORDER: &[&str] =
+    &[SHORTCUT_GROUP_NAVIGATION, SHORTCUT_GROUP_WORKSPACE, SHORTCUT_GROUP_REPO_ACTIONS];
+pub const SHORTCUT_PALETTE_LABEL: &str = "Open the command palette";
+pub const PALETTE_PLACEHOLDER: &str = "Search commands";
+pub const PALETTE_NO_MATCHES: &str = "No commands match your search.";
 pub const SHORTCUT_REFRESH_LABEL: &str = "Refresh the repository";
 pub const SHORTCUTS_FILTER_PLACEHOLDER: &str = "Filter shortcuts";
 pub const SHORTCUTS_NO_MATCHES: &str = "No shortcuts match your filter.";

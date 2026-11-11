@@ -883,7 +883,8 @@ fn mount_sidebar(cx: &mut TestAppContext, host: SidebarHost) -> &mut VisualTestC
 }
 
 fn first_row_selector(section: &RefSection) -> String {
-    ref_row_selector(&section.groups[0].rows[0].id)
+    let row = section.groups.iter().flat_map(|group| group.rows.first()).next().unwrap();
+    ref_row_selector(&row.id)
 }
 
 #[test]

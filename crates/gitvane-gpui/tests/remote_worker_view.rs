@@ -652,7 +652,8 @@ fn commit_subtree_without_remote(repository: &Path) {
         .arg("-C")
         .arg(repository)
         .args(FIXTURE_IDENTITY)
-        .args(["commit", "--allow-empty", "-m", &message])
+        .args(["commit", "--allow-empty", "-m"])
+        .arg(&message)
         .status()
         .unwrap();
     assert!(status.success());
@@ -668,10 +669,10 @@ fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
     });
 }
 
-fn mount_local(
+fn mount_local<'a>(
     fixture: &LocalFixture,
-    cx: &mut TestAppContext,
-) -> (Mounted, &mut VisualTestContext) {
+    cx: &'a mut TestAppContext,
+) -> (Mounted, &'a mut VisualTestContext) {
     mount_path_in_window(cx, fixture.runtime.clone(), fixture.repository.path().to_path_buf())
 }
 

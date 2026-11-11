@@ -6,7 +6,7 @@ mod recents;
 mod summary;
 
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chrono::Local;
@@ -19,9 +19,7 @@ use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate, RemoteCloneRequest};
 use tokio::runtime::Handle;
-use workspace_runtime::dashboard::{
-    DashboardSnapshot, RowFailureSource, RowState, UnavailableReason,
-};
+use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
 use workspace_runtime::dashboard_actions::{
     AttentionActionKind, RecentAction, is_current, recent_actions,
 };
@@ -142,8 +140,7 @@ impl DashboardView {
         self.snapshot
             .rows
             .iter()
-            .find(|row| is_current(row, current))
-            .is_some_and(|row| matches!(row.state, RowState::Unavailable(_)))
+            .any(|row| row.needs_regrant() && current == Some(Path::new(row.path())))
     }
 
     pub fn is_reopening(&self, path: &str) -> bool {

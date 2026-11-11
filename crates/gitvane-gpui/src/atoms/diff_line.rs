@@ -25,18 +25,20 @@ fn background(origin: Option<DiffLineOrigin>) -> u32 {
 }
 
 fn change_color(origin: Option<DiffLineOrigin>) -> Option<u32> {
+    let palette = theme::palette();
     match origin {
-        Some(DiffLineOrigin::Addition) => Some(theme::palette().diff_addition_text),
-        Some(DiffLineOrigin::Deletion) => Some(theme::palette().diff_deletion_text),
+        Some(DiffLineOrigin::Addition) => Some(palette.diff_addition_text),
+        Some(DiffLineOrigin::Deletion) => Some(palette.diff_deletion_text),
         Some(DiffLineOrigin::Context) | None => None,
     }
 }
 
 fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
+    let palette = theme::palette();
     match origin {
-        Some(DiffLineOrigin::Addition) => theme::palette().diff_addition_text,
-        Some(DiffLineOrigin::Deletion) => theme::palette().diff_deletion_text,
-        Some(DiffLineOrigin::Context) | None => theme::palette().text,
+        Some(DiffLineOrigin::Addition) => palette.diff_addition_text,
+        Some(DiffLineOrigin::Deletion) => palette.diff_deletion_text,
+        Some(DiffLineOrigin::Context) | None => palette.text,
     }
 }
 

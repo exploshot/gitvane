@@ -3,6 +3,7 @@ use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::edited_query;
 use crate::element_ids::KEY_ENTER;
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
 const LINE_BREAK: char = '\n';
@@ -33,6 +34,7 @@ pub fn text_input(
     };
     div()
         .id(id)
+        .key_context(TEXT_FIELD_CONTEXT)
         .w_full()
         .min_h(gpui::px(min_height_px))
         .px_3()

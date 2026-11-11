@@ -113,36 +113,7 @@ impl RepositoryView {
     fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
             ManagementTab::Stashes => {}
-            ManagementTab::Worktrees => {
-                let reading = self.runtime.worktrees(self.path.clone());
-                self.spawn_management_read(
-                    copy::JOB_LOADING_WORKTREES,
-                    copy::WORKTREES_LOAD_FAILED,
-                    reading,
-                    ManagementModel::set_worktrees,
-                    cx,
-                );
-            }
-            ManagementTab::Submodules => {
-                let reading = self.runtime.submodules(self.path.clone());
-                self.spawn_management_read(
-                    copy::JOB_LOADING_SUBMODULES,
-                    copy::SUBMODULES_LOAD_FAILED,
-                    reading,
-                    ManagementModel::set_submodules,
-                    cx,
-                );
-            }
-            ManagementTab::Subtrees => {
-                let reading = self.runtime.subtrees(self.path.clone());
-                self.spawn_management_read(
-                    copy::JOB_LOADING_SUBTREES,
-                    copy::SUBTREES_LOAD_FAILED,
-                    reading,
-                    ManagementModel::set_subtrees,
-                    cx,
-                );
-            }
+            ManagementTab::Worktrees | ManagementTab::Submodules | ManagementTab::Subtrees => {}
             ManagementTab::Branches | ManagementTab::Remotes => {}
             ManagementTab::BranchHealth => {
                 let base = match &self.state {

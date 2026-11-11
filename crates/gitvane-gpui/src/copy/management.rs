@@ -111,9 +111,7 @@ pub const SUBTREE_SPLIT: &str = "Split commit";
 pub const SUBTREE_LAST_SYNC: &str = "Last synced commit";
 pub const SUBTREE_NONE: &str = "None recorded";
 pub const SUBTREE_PULL: &str = "Pull";
-pub const JOB_LOADING_SUBTREES: &str = "Loading subtrees";
 pub const JOB_PULLING_SUBTREE: &str = "Pulling subtree";
-pub const SUBTREES_LOAD_FAILED: &str = "Could not load subtrees";
 pub const SUBTREE_PULL_FAILED: &str = "Could not pull the subtree";
 pub const REFUSAL_NO_SUBTREE_REMOTE: &str = "No remote URL is recorded for this subtree";
 
@@ -123,8 +121,6 @@ pub const REFUSAL_NAME_EMPTY: &str = "Enter a name first";
 pub const REFUSAL_NAME_INVALID: &str = "The name must not contain path separators or leading dots";
 pub const REFUSAL_NO_PARENT: &str = "The repository has no parent directory for a worktree";
 
-pub const JOB_LOADING_WORKTREES: &str = "Loading worktrees";
-pub const JOB_LOADING_SUBMODULES: &str = "Loading submodules";
 pub const JOB_INSPECTING_SUBMODULE: &str = "Inspecting submodule";
 pub const JOB_LOADING_BRANCH_HEALTH: &str = "Loading branch health";
 pub const JOB_ADDING_WORKTREE: &str = "Adding worktree";
@@ -133,8 +129,6 @@ pub const JOB_SAVING_STASH: &str = "Saving stash";
 pub const JOB_APPLYING_STASH: &str = "Applying stash";
 pub const JOB_DROPPING_STASH: &str = "Dropping stash";
 
-pub const WORKTREES_LOAD_FAILED: &str = "Could not load worktrees";
-pub const SUBMODULES_LOAD_FAILED: &str = "Could not load submodules";
 pub const SUBMODULE_INSPECT_FAILED: &str = "Could not inspect the submodule";
 pub const BRANCH_HEALTH_LOAD_FAILED: &str = "Could not load branch health";
 pub const WORKTREE_ADD_FAILED: &str = "Could not add the worktree";

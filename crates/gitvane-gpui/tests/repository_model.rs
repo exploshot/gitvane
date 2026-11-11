@@ -9,8 +9,8 @@ use gitvane_gpui::model::{
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
-    SubmoduleIndexPin, SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeEntry, Worktree,
-    WorktreeUnavailableReason,
+    SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
@@ -90,8 +90,16 @@ fn data() -> RepositoryData {
         ],
         stashes: vec![stash(0, "wip login"), stash(1, "experiment")],
         worktrees: vec![worktree("/work/repo", Some("main")), worktree("/work/gone", None)],
-        submodules: vec![submodule("vendor/lib", Some("lib")), submodule("vendor/raw", None)],
-        subtrees: vec![subtree("crates/shared"), subtree("docs/theme")],
+        submodules: SubmoduleListing {
+            entries: vec![submodule("vendor/lib", Some("lib")), submodule("vendor/raw", None)],
+            truncation: None,
+            issues: Vec::new(),
+        },
+        subtrees: SubtreeListing {
+            entries: vec![subtree("crates/shared"), subtree("docs/theme")],
+            complete: true,
+            malformed_count: 0,
+        },
         merging: false,
         rebasing: false,
         cherry_picking: false,

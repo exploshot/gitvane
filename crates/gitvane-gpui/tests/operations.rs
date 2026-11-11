@@ -17,7 +17,8 @@ use shared_types::{
     MergeConflict, MergeOutcome, MergeRecoveryToken, MergeStatus, RebaseAction, RebaseExecution,
     RebasePause, RebasePlan, RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
     RebaseRecoveryUnavailable, RebaseRecoveryUnavailableReason, RebaseStep, RefKind,
-    RepositoryCommandOptions, RepositoryUnavailableReason, WorktreeUnavailableReason,
+    RepositoryCommandOptions, RepositoryUnavailableReason, SubmoduleListing, SubtreeListing,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -50,8 +51,8 @@ fn data() -> RepositoryData {
         remotes: Vec::new(),
         stashes: Vec::new(),
         worktrees: Vec::new(),
-        submodules: Vec::new(),
-        subtrees: Vec::new(),
+        submodules: SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() },
+        subtrees: SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 },
         merging: false,
         rebasing: false,
         cherry_picking: false,

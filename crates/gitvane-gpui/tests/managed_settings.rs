@@ -41,7 +41,9 @@ use shared_types::settings_schema::{
     AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION, SETTING_DESCRIPTORS, SettingCategory,
 };
 use shared_types::user_guest_layer::UserLayerStatus;
-use shared_types::{AgentSettingsStatus, RemoteEntry, StoreIdentity};
+use shared_types::{
+    AgentSettingsStatus, RemoteEntry, StoreIdentity, SubmoduleListing, SubtreeListing,
+};
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::guest_layers::GuestLayerStatus;
@@ -672,8 +674,8 @@ fn engine_rows_offer_push_only_on_a_branch() {
         remotes,
         stashes: Vec::new(),
         worktrees: Vec::new(),
-        submodules: Vec::new(),
-        subtrees: Vec::new(),
+        submodules: SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() },
+        subtrees: SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 },
         merging: false,
         rebasing: false,
         cherry_picking: false,

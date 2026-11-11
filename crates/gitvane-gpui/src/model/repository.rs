@@ -1,7 +1,7 @@
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
-    SubmoduleMetadata, SubtreeEntry, Worktree,
+    SubmoduleListing, SubmoduleMetadata, SubtreeListing, Worktree,
 };
 
 use crate::copy;
@@ -125,8 +125,8 @@ pub struct RepositoryData {
     pub remotes: Vec<RemoteEntry>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Vec<Worktree>,
-    pub submodules: Vec<SubmoduleEntry>,
-    pub subtrees: Vec<SubtreeEntry>,
+    pub submodules: SubmoduleListing,
+    pub subtrees: SubtreeListing,
     pub merging: bool,
     pub rebasing: bool,
     pub cherry_picking: bool,
@@ -286,8 +286,29 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
     RefRowView { id, kind, label, current: false, ahead: 0, behind: 0 }
 }
 
+enum WorktreeName<'a> {
+    Branch(&'a str),
+    Detached(&'a str),
+}
+
+impl<'a> WorktreeName<'a> {
+    fn of(worktree: &'a Worktree) -> Self {
+        match &worktree.branch_name {
+            Some(branch) => Self::Branch(branch),
+            None => Self::Detached(&worktree.path),
+        }
+    }
+
+    fn text(&self) -> &'a str {
+        match self {
+            Self::Branch(branch) => branch,
+            Self::Detached(path) => path,
+        }
+    }
+}
+
 fn worktree_label(worktree: &Worktree) -> String {
-    let name = worktree.branch_name.as_deref().unwrap_or(worktree.path.as_str());
+    let name = WorktreeName::of(worktree).text();
     match worktree.unavailable_reason {
         Some(_) => format!("{name} ({})", copy::WORKTREE_MISSING),
         None => name.to_owned(),
@@ -324,6 +345,7 @@ fn submodule_group(data: &RepositoryData, query: &str) -> RefGroup {
         heading: None,
         rows: data
             .submodules
+            .entries
             .iter()
             .filter(|entry| matches_query(&entry.path, query))
             .map(|entry| {
@@ -342,6 +364,7 @@ fn subtree_group(data: &RepositoryData, query: &str) -> RefGroup {
         heading: None,
         rows: data
             .subtrees
+            .entries
             .iter()
             .filter(|entry| matches_query(&entry.prefix, query))
             .map(|entry| {

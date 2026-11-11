@@ -11,8 +11,8 @@ use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositoryStatus, SubmoduleInspection, SubmoduleListing, SubtreeListing, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, Worktree,
+    RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -279,13 +279,11 @@ impl RepositoryRuntime {
             let submodules = session
                 .read(path.clone(), ReadOperation::Submodules {})
                 .await?
-                .into_list_submodules()?
-                .entries;
+                .into_list_submodules()?;
             let subtrees = session
                 .read(path.clone(), ReadOperation::Subtrees {})
                 .await?
-                .into_list_subtrees()?
-                .entries;
+                .into_list_subtrees()?;
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session
@@ -546,27 +544,6 @@ impl RepositoryRuntime {
             let state =
                 session.read(path, ReadOperation::MergeRecovery {}).await?.into_merge_recovery()?;
             Ok(state.session().cloned())
-        })
-    }
-
-    pub fn worktrees(&self, path: PathBuf) -> RuntimeFuture<Vec<Worktree>> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Worktrees {}).await?.into_list_worktrees()
-        })
-    }
-
-    pub fn submodules(&self, path: PathBuf) -> RuntimeFuture<SubmoduleListing> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Submodules {}).await?.into_list_submodules()
-        })
-    }
-
-    pub fn subtrees(&self, path: PathBuf) -> RuntimeFuture<SubtreeListing> {
-        let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            session.read(path, ReadOperation::Subtrees {}).await?.into_list_subtrees()
         })
     }
 

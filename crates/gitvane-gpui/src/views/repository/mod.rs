@@ -273,6 +273,9 @@ impl RepositoryView {
                     None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
                 self.management.set_remotes(data.remotes.clone());
+                self.management.set_worktrees(data.worktrees.clone());
+                self.management.set_submodules(data.submodules.clone());
+                self.management.set_subtrees(data.subtrees.clone());
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);

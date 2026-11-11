@@ -210,15 +210,13 @@ impl ManagementModel {
         self.draft.clear();
         self.pending = None;
         match tab {
-            ManagementTab::Worktrees => self.worktrees = None,
-            ManagementTab::Stashes => {}
-            ManagementTab::Submodules => {
-                self.submodules = None;
-                self.inspection = None;
-            }
-            ManagementTab::Subtrees => self.subtrees = None,
+            ManagementTab::Submodules => self.inspection = None,
             ManagementTab::BranchHealth => self.hygiene = None,
-            ManagementTab::Branches | ManagementTab::Remotes => {}
+            ManagementTab::Worktrees
+            | ManagementTab::Stashes
+            | ManagementTab::Subtrees
+            | ManagementTab::Branches
+            | ManagementTab::Remotes => {}
         }
     }
 

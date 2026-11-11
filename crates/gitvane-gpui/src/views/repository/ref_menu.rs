@@ -96,7 +96,7 @@ impl RepositoryView {
         }
     }
 
-    fn switch_to_ref(&mut self, full_name: &str, cx: &mut Context<Self>) {
+    pub(super) fn switch_to_ref(&mut self, full_name: &str, cx: &mut Context<Self>) {
         let RepositoryState::Ready(data) = &self.state else {
             return;
         };

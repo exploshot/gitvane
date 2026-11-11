@@ -1217,7 +1217,7 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     let other = PathBuf::from("/recent/other-repository");
     let listed = vec![other.to_string_lossy().into_owned()];
     mounted.view.update(window, |view, _| {
-        view.set_recents(Rc::new(move |_| listed.clone()));
+        view.set_recents(move |_| listed.clone());
     });
     let opened: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
     let seen = Rc::clone(&opened);

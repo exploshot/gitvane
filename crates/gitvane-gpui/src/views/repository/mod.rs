@@ -53,10 +53,10 @@ use crate::model::{
     RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel, ToolbarAction,
-    ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    WorktreeRowView, remote_host_label, repository_tab_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, WorktreeRowView, remote_host_label, repository_tab_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -112,7 +112,7 @@ enum RepositoryState {
     Failed,
 }
 
-pub type RecentSource = Rc<dyn Fn(&App) -> Vec<String>>;
+type RecentSource = Rc<dyn Fn(&App) -> Vec<String>>;
 
 pub enum RepositoryEvent {
     Closed,
@@ -293,7 +293,7 @@ impl RepositoryView {
             switcher_menu: None,
             toolbar_focus: FocusRing::default(),
             repository_label,
-            recents: Rc::new(|_| Vec::new()),
+            recents: Rc::new(|_: &App| Vec::new()),
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -1296,8 +1296,8 @@ impl RepositoryView {
         &self.toolbar_focus
     }
 
-    pub fn set_recents(&mut self, recents: RecentSource) {
-        self.recents = recents;
+    pub fn set_recents(&mut self, recents: impl Fn(&App) -> Vec<String> + 'static) {
+        self.recents = Rc::new(recents);
     }
 
     fn switcher_trigger(
@@ -2290,7 +2290,7 @@ impl RepositoryView {
     ) -> Stateful<Div> {
         let enabled = matches!(self.state, RepositoryState::Ready(_));
         let button = control_button(id, glyph, Some(label.into()), label.into(), enabled, on_click)
-            .debug_selector(|| id.to_owned());
+            .debug_selector(move || id.to_owned());
         self.toolbar_focus.wrap(button, &id.into(), cx)
     }
 

@@ -100,4 +100,3 @@ pub const NO_REMOTES: &str = "No remotes";
 pub const REMOTES_SEPARATOR: &str = ", ";
 pub const NO_RECENT_REPOSITORIES: &str = "No recent repositories";
 pub const NO_BRANCHES: &str = "No branches";
-pub const REPOSITORY_LABEL_FAILED: &str = "Repository name unavailable";

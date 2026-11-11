@@ -408,7 +408,7 @@ impl AppShell {
         .detach();
         let dashboard = self.dashboard.clone();
         view.update(cx, |view, _| {
-            view.set_recents(Rc::new(move |cx: &App| dashboard.read(cx).recent_paths()))
+            view.set_recents(move |cx: &App| dashboard.read(cx).recent_paths())
         });
         self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);

@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollHandle, ScrollWheelEvent, SharedString, Stateful, WeakEntity, Window, div, px, rgb,
+    ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -2253,9 +2253,7 @@ impl RepositoryView {
                 }),
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
-            .on_scroll_wheel(
-                cx.listener(|this, _: &ScrollWheelEvent, _, cx| this.dismiss_commit_card(cx)),
-            );
+            .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
         let history =
             div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
         let bar = self.centre_bar(toggle, search, cx);

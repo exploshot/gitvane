@@ -66,7 +66,7 @@ fn invalid_saved_font_size_is_an_unavailable_settings_error() {
     let mut invalid = AppSettings::default();
     invalid.appearance.font_size_px = 11;
     store::put_app_settings(&store, &invalid).expect("seed invalid saved settings");
-    assert!(matches!(app_settings(&store), Err(shared_errors::Error::Validation { .. })));
+    assert!(matches!(app_settings(&store), Err(shared_errors::Error::SettingsFile { .. })));
 }
 
 #[test]

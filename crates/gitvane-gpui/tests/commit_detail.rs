@@ -113,7 +113,7 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
     assert_eq!(detail.len(), 2);
     let renamed = detail.file(1).unwrap();
     assert_eq!(renamed.title.as_ref(), "old.rs → new.rs");
-    assert_eq!(renamed.status, "Renamed");
+    assert_eq!(renamed.status.label(), "Renamed");
 }
 
 #[test]

@@ -8,7 +8,7 @@ use shared_types::{
 use workspace_runtime::mutations::MutationOperation;
 
 use super::composer::{CommitMoment, ComposerModel, ComposerRefusal};
-use super::detail::{FileEntry, FileStats};
+use super::detail::{FileEntry, FileStats, StatusCode};
 use super::diff::path_title;
 use super::repository::{LoadGate, matches_query, unavailable_reason};
 use crate::copy;
@@ -172,16 +172,16 @@ pub struct WorkingTreeModel {
     committing: bool,
 }
 
-fn status_label(status: WorkingTreeStatus) -> Option<&'static str> {
+fn status_code(status: WorkingTreeStatus) -> Option<StatusCode> {
     match status {
         WorkingTreeStatus::Unmodified | WorkingTreeStatus::Ignored => None,
-        WorkingTreeStatus::Modified => Some(copy::STATUS_MODIFIED),
-        WorkingTreeStatus::Added => Some(copy::STATUS_ADDED),
-        WorkingTreeStatus::Deleted => Some(copy::STATUS_DELETED),
-        WorkingTreeStatus::Renamed => Some(copy::STATUS_RENAMED),
-        WorkingTreeStatus::Copied => Some(copy::STATUS_COPIED),
-        WorkingTreeStatus::Untracked => Some(copy::STATUS_UNTRACKED),
-        WorkingTreeStatus::Conflicted => Some(copy::STATUS_CONFLICTED),
+        WorkingTreeStatus::Modified => Some(StatusCode::Modified),
+        WorkingTreeStatus::Added => Some(StatusCode::Added),
+        WorkingTreeStatus::Deleted => Some(StatusCode::Deleted),
+        WorkingTreeStatus::Renamed => Some(StatusCode::Renamed),
+        WorkingTreeStatus::Copied => Some(StatusCode::Copied),
+        WorkingTreeStatus::Untracked => Some(StatusCode::Untracked),
+        WorkingTreeStatus::Conflicted => Some(StatusCode::Conflicted),
     }
 }
 
@@ -189,7 +189,7 @@ fn row(
     group: WorkingGroup,
     path: &str,
     orig_path: &Option<String>,
-    status: &'static str,
+    status: StatusCode,
 ) -> WorkingRow {
     WorkingRow {
         group,
@@ -212,19 +212,19 @@ fn rows_of(status: &RepositoryStatus) -> Vec<WorkingRow> {
                 WorkingGroup::Conflicted,
                 &entry.path,
                 &entry.orig_path,
-                copy::STATUS_CONFLICTED,
+                StatusCode::Conflicted,
             ));
             continue;
         }
         let staged = match entry.index_status {
             WorkingTreeStatus::Untracked => None,
-            other => status_label(other),
+            other => status_code(other),
         };
-        if let Some(label) = staged {
-            rows.push(row(WorkingGroup::Staged, &entry.path, &entry.orig_path, label));
+        if let Some(code) = staged {
+            rows.push(row(WorkingGroup::Staged, &entry.path, &entry.orig_path, code));
         }
-        if let Some(label) = status_label(entry.worktree_status) {
-            rows.push(row(WorkingGroup::Unstaged, &entry.path, &None, label));
+        if let Some(code) = status_code(entry.worktree_status) {
+            rows.push(row(WorkingGroup::Unstaged, &entry.path, &None, code));
         }
     }
     rows.sort_by_key(|row| row.group as u8);

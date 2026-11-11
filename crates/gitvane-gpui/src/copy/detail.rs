@@ -54,8 +54,11 @@ pub fn relative_plural(amount: i64, unit: &str) -> String {
     format!("{amount} {unit} ago")
 }
 
+pub const DETAIL_FILES_EYEBROW: &str = "CHANGED FILES";
+
 pub fn detail_files(count: usize) -> String {
-    format!("Changed files ({count})")
+    let noun = if count == 1 { "file" } else { "files" };
+    format!("{count} {noun} changed")
 }
 pub const DETAIL_HISTORY: &str = "History";
 pub const DETAIL_BLAME: &str = "Blame";
@@ -80,7 +83,9 @@ pub fn inspection_title(mode: &str, path: &str) -> String {
     format!("{mode}{}{path}", super::SEPARATOR)
 }
 
-pub const STATS_UNAVAILABLE: &str = "Line counts unavailable";
+pub const STATS_UNAVAILABLE: &str = "—";
+pub const STATS_PENDING: &str = "…";
+pub const STATS_BINARY: &str = "bin";
 
 pub fn stats_truncated(shown: u32, total: u32) -> String {
     format!("Line counts for {shown} of {total} files")

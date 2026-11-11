@@ -83,7 +83,7 @@ pub use dependency_insights::{
 };
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
-    StatCells, StatsTruncation, Unavailable,
+    StatCells, StatsTruncation, StatusCode, Unavailable,
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,

@@ -73,7 +73,7 @@ fn node() -> CommitNode {
 
 fn ready_detail(paths: &[&str]) -> (DetailModel, u64) {
     let mut detail = DetailModel::default();
-    let generation = detail.begin(CommitHeader::new(&node(), "date"));
+    let generation = detail.begin(CommitHeader::new(&node(), TIMESTAMP));
     let files = paths
         .iter()
         .map(|path| DiffFileSummary {
@@ -248,7 +248,7 @@ fn diff_stats_join_files_by_path_and_type_unavailable_and_truncated_entries() {
 #[test]
 fn stats_of_a_superseded_commit_are_stale_after_a_second_begin() {
     let (mut detail, first) = ready_detail(&["a.rs"]);
-    let second = detail.begin(CommitHeader::new(&node(), "date"));
+    let second = detail.begin(CommitHeader::new(&node(), TIMESTAMP));
     assert_ne!(first, second);
     let outcome = Ok(vec![ready_stat("a.rs", 1, 1)]);
     assert_eq!(detail.apply_stats(first, outcome), DetailEffect::Stale);
@@ -262,7 +262,7 @@ fn a_new_commit_closes_an_open_inspection() {
     let (mut detail, _) = ready_detail(&[PATH]);
     detail.inspection_mut().begin(InspectionMode::History, PATH.to_owned(), REVISION.to_owned());
     assert_eq!(detail.inspection().status(), InspectionStatus::Loading);
-    detail.begin(CommitHeader::new(&node(), "date"));
+    detail.begin(CommitHeader::new(&node(), TIMESTAMP));
     assert_eq!(detail.inspection().status(), InspectionStatus::Closed);
     assert!(detail.inspection().mode().is_none());
 }

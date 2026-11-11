@@ -3,9 +3,11 @@ use std::ops::Range;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
-use shared_types::{CommitNode, DiffFileStats, DiffFileSummary, RepositoryUnavailableReason};
+use shared_types::{
+    CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, RepositoryUnavailableReason,
+};
 
-use super::diff::{path_title, status_label};
+use super::diff::path_title;
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
@@ -60,6 +62,12 @@ impl CommitHeader {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LineCounts {
+    pub additions: u32,
+    pub deletions: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatCells {
     pub additions: usize,
@@ -86,7 +94,57 @@ pub enum FileStats {
     #[default]
     Pending,
     Ready(LineCounts),
+    Binary,
     Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusCode {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    Untracked,
+    Conflicted,
+}
+
+impl StatusCode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Added => copy::STATUS_ADDED,
+            Self::Modified => copy::STATUS_MODIFIED,
+            Self::Deleted => copy::STATUS_DELETED,
+            Self::Renamed => copy::STATUS_RENAMED,
+            Self::Copied => copy::STATUS_COPIED,
+            Self::Untracked => copy::STATUS_UNTRACKED,
+            Self::Conflicted => copy::STATUS_CONFLICTED,
+        }
+    }
+
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::Added => copy::STATUS_LETTER_ADDED,
+            Self::Modified => copy::STATUS_LETTER_MODIFIED,
+            Self::Deleted => copy::STATUS_LETTER_DELETED,
+            Self::Renamed => copy::STATUS_LETTER_RENAMED,
+            Self::Copied => copy::STATUS_LETTER_COPIED,
+            Self::Untracked => copy::STATUS_LETTER_UNTRACKED,
+            Self::Conflicted => copy::STATUS_LETTER_CONFLICTED,
+        }
+    }
+}
+
+impl From<DiffFileStatus> for StatusCode {
+    fn from(status: DiffFileStatus) -> Self {
+        match status {
+            DiffFileStatus::Added => Self::Added,
+            DiffFileStatus::Modified => Self::Modified,
+            DiffFileStatus::Deleted => Self::Deleted,
+            DiffFileStatus::Renamed => Self::Renamed,
+            DiffFileStatus::Copied => Self::Copied,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,7 +156,7 @@ pub struct StatsTruncation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub title: SharedString,
-    pub status: &'static str,
+    pub status: StatusCode,
     pub stats: FileStats,
 }
 
@@ -165,7 +223,7 @@ pub struct DetailModel {
 fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
-        status: status_label(file.status),
+        status: StatusCode::from(file.status),
         stats: FileStats::Pending,
     }
 }
@@ -279,6 +337,9 @@ impl DetailModel {
                 let by_path: HashMap<&str, FileStats> = stats
                     .iter()
                     .filter_map(|stat| match stat {
+                        DiffFileStats::Ready { path, binary: true, .. } => {
+                            Some((path.as_str(), FileStats::Binary))
+                        }
                         DiffFileStats::Ready { path, additions, deletions, .. } => Some((
                             path.as_str(),
                             FileStats::Ready(LineCounts {
@@ -343,6 +404,17 @@ impl DetailModel {
 
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    pub fn totals(&self) -> Option<LineCounts> {
+        self.files.iter().try_fold(LineCounts::default(), |sum, file| match file.stats {
+            FileStats::Ready(counts) => Some(LineCounts {
+                additions: sum.additions.saturating_add(counts.additions),
+                deletions: sum.deletions.saturating_add(counts.deletions),
+            }),
+            FileStats::Binary => Some(sum),
+            FileStats::Pending | FileStats::Unavailable => None,
+        })
     }
 
     pub fn selected(&self) -> Option<usize> {

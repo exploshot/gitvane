@@ -1,15 +1,16 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{AnyElement, App, Div, FontWeight, ScrollHandle, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ClickHandler, IconName, icon, muted_text, panel, scrolled_rows, text_action, virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
-    DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_HISTORY_ID, DETAIL_LIST_ID,
-    DETAIL_LIST_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
+    DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR,
+    DETAIL_HISTORY_ID, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR, DETAIL_SUMMARY_SELECTOR,
+    DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
     INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id, detail_directory_selector,
     detail_file_id, detail_file_selector, inspection_row_selector,
 };
@@ -19,7 +20,7 @@ use crate::model::{
 };
 use crate::molecules::{
     CommitHeaderProps, HashAction, InspectionRowHandlers, changed_file_row, commit_header,
-    directory_row, empty_state, inspection_row, panel_header, untitled_panel_header,
+    directory_row, empty_state, inspection_row, panel_header, stat_summary, untitled_panel_header,
 };
 use crate::theme;
 
@@ -225,15 +226,22 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
                 inspection.path(),
             ))));
     }
+    let eyebrow = div()
+        .debug_selector(|| DETAIL_FILES_EYEBROW_SELECTOR.to_owned())
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .pt(px(theme::FILES_EYEBROW_PADDING_TOP_PX))
+        .text_size(px(theme::FILES_EYEBROW_TEXT_PX))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(theme::palette().text_muted))
+        .child(copy::DETAIL_FILES_EYEBROW);
     let selected = model.selected().is_some();
-    header
-        .child(muted_text(SharedString::from(copy::detail_files(model.len()))))
-        .children(model.truncation().map(|truncation| {
-            muted_text(SharedString::from(copy::stats_truncated(
-                truncation.shown,
-                truncation.total,
-            )))
-        }))
+    let toolbar = div()
+        .debug_selector(|| DETAIL_TOOLBAR_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap(px(theme::FILES_TOOLBAR_GAP_PX))
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py(px(theme::FILES_TOOLBAR_PADDING_Y_PX))
         .child(text_action(
             DETAIL_VIEW_TOGGLE_ID,
             if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },
@@ -252,6 +260,21 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
             selected,
             intent_handler(on_intent, DetailIntent::Inspect(InspectionMode::Blame)),
         ))
+        .children(model.truncation().map(|truncation| {
+            muted_text(SharedString::from(copy::stats_truncated(
+                truncation.shown,
+                truncation.total,
+            )))
+        }));
+    div()
+        .flex()
+        .flex_col()
+        .child(eyebrow)
+        .children((!model.is_empty()).then(|| {
+            stat_summary(model.len(), model.totals())
+                .debug_selector(|| DETAIL_SUMMARY_SELECTOR.to_owned())
+        }))
+        .child(toolbar)
 }
 
 fn files(props: &CommitDetail, actions: &DetailActions) -> Div {

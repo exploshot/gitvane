@@ -20,8 +20,8 @@ use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
     AccountAction, AccountField, AccountForm, LayerField, LayerForm, Listing, ManagedCommand,
     ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy, RepositoryData,
-    RepositoryTarget, SignInAvailability, TagState, about_rows, agent_status_rows, cli_gate,
-    engine_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    RepositoryTarget, SignInAvailability, about_rows, agent_status_rows, cli_gate, engine_rows,
+    git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -670,7 +670,7 @@ fn engine_rows_offer_push_only_on_a_branch() {
     }];
     let detached = RepositoryData {
         branches: Vec::new(),
-        tags: TagState::Listed(Vec::new()),
+        tags: Listing::Listed(Vec::new()),
         remotes,
         stashes: Vec::new(),
         worktrees: Listing::Listed(Vec::new()),

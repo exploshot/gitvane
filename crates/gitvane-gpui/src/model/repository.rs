@@ -102,8 +102,6 @@ pub enum Listing<T> {
     Unavailable(Error),
 }
 
-pub type TagState = Listing<Vec<String>>;
-
 impl<T> Listing<T> {
     pub fn from_read(read: Result<T>) -> Self {
         match read {
@@ -130,7 +128,7 @@ impl<T> Listing<T> {
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
-    pub tags: TagState,
+    pub tags: Listing<Vec<String>>,
     pub remotes: Vec<RemoteEntry>,
     pub stashes: Vec<StashEntry>,
     pub worktrees: Listing<Vec<Worktree>>,

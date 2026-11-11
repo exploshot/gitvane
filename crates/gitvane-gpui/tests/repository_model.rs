@@ -3,8 +3,8 @@ use std::path::Path;
 
 use gitvane_gpui::model::{
     Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind, RepositoryData,
-    ShellEntryKind, ShellPage, SplitLayout, SplitSide, TagState, repository_tab_label,
-    shell_entries, sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
+    ShellEntryKind, ShellPage, SplitLayout, SplitSide, repository_tab_label, shell_entries,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -83,7 +83,7 @@ fn data() -> RepositoryData {
             branch("origin/main", RefKind::RemoteBranch, Some("origin"), false, 0),
             branch("origin/feature", RefKind::RemoteBranch, Some("origin"), false, 0),
         ],
-        tags: TagState::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
+        tags: Listing::Listed(vec!["v2".to_owned(), "v1".to_owned()]),
         remotes: vec![
             RemoteEntry { name: "origin".to_owned(), sanitized_url: "u".to_owned() },
             RemoteEntry { name: "backup".to_owned(), sanitized_url: "b".to_owned() },
@@ -123,8 +123,8 @@ fn listed_subtree_count(data: &RepositoryData) -> usize {
 
 fn listed_tag_count(data: &RepositoryData) -> usize {
     match &data.tags {
-        TagState::Listed(tags) => tags.len(),
-        TagState::Unavailable(_) => 0,
+        Listing::Listed(tags) => tags.len(),
+        Listing::Unavailable(_) => 0,
     }
 }
 
@@ -415,7 +415,7 @@ fn late_watch_failures_cannot_override_a_newer_load() {
 #[test]
 fn a_failed_tag_read_leaves_the_load_ready_with_tags_marked_unavailable() {
     let detail = Error::Git { operation: "list_tags", detail: "tag read failed".to_owned() };
-    let tags = TagState::from_read(Err(detail));
+    let tags = Listing::from_read(Err(detail));
     let failure = tags.failure().map(Error::to_string);
     assert!(failure.as_deref().is_some_and(|text| text.contains("tag read failed")));
     let fixture = RepositoryData { tags, ..data() };
@@ -498,7 +498,7 @@ fn a_failed_branch_read_still_fails_the_load() {
 
 #[test]
 fn a_listed_tag_read_reports_no_failure() {
-    let tags = TagState::from_read(Ok(vec!["v1".to_owned()]));
+    let tags = Listing::from_read(Ok(vec!["v1".to_owned()]));
     assert!(tags.failure().is_none());
 }
 

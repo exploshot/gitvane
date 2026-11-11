@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{
     CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, Listing,
-    OperationRefusal, RepositoryData, TagState, effect, items,
+    OperationRefusal, RepositoryData, effect, items,
 };
 use shared_types::{BranchRef, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing};
 use workspace_runtime::mutations::MutationOperation;
@@ -61,7 +61,7 @@ fn data() -> RepositoryData {
             branch("feature", false, FEATURE_OID),
             remote_branch(),
         ],
-        tags: TagState::Listed(vec!["v1".to_owned()]),
+        tags: Listing::Listed(vec!["v1".to_owned()]),
         remotes: Vec::new(),
         stashes: vec![stash()],
         worktrees: Listing::Listed(Vec::new()),

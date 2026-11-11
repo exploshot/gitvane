@@ -33,7 +33,6 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
-    TagState,
 };
 use crate::remote::RemoteRuntime;
 
@@ -266,7 +265,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
-            let tags = TagState::from_read(
+            let tags = Listing::from_read(
                 session
                     .read(path.clone(), ReadOperation::Tags {})
                     .await

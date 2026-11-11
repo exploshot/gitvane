@@ -635,9 +635,12 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         (ManagementTab::Submodules, copy::SUBMODULES_UNAVAILABLE),
         (ManagementTab::Subtrees, copy::SUBTREE_EMPTY),
     ];
-    assert_eq!(cases.len(), 3);
+    let expected = cases.len();
+    let mut noticed = 0;
     for (tab, notice) in cases {
         model.open(tab);
         assert!(matches!(model.body(&[]), ManagementBody::Notice(line) if line == notice));
+        noticed += 1;
     }
+    assert_eq!(noticed, expected);
 }

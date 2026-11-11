@@ -1284,7 +1284,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> SourceAction {
         let entity = cx.entity();
-        Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| run(view, cx)))
+        Rc::new(move |cx: &mut App| entity.update(cx, run))
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {

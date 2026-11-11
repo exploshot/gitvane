@@ -39,9 +39,10 @@ use crate::model::{
     HunkAction as HunkKind, InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate,
     ManagementModel, OperationsModel, PageEffect, RemoteHostView, RepositoryData,
     RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -71,6 +72,7 @@ mod host;
 mod management;
 mod operations;
 mod settings;
+mod stack;
 mod workers;
 
 enum RepositoryState {
@@ -144,6 +146,10 @@ pub struct RepositoryView {
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
+    stack: StackModel,
+    stack_focus: FocusHandle,
+    stack_trunk_focus: FocusHandle,
+    stack_initial_focus: FocusHandle,
     settings: RepositorySettingsModel,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
@@ -244,6 +250,10 @@ impl RepositoryView {
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
+            stack: StackModel::default(),
+            stack_focus: cx.focus_handle(),
+            stack_trunk_focus: cx.focus_handle(),
+            stack_initial_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
@@ -330,6 +340,10 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
+                if self.stack.is_open() {
+                    let wanted = self.stack.selected_id();
+                    self.load_stacks(wanted, cx);
+                }
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
@@ -397,6 +411,7 @@ impl RepositoryView {
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
+        self.stack.close();
         self.settings.close();
         self.working.mark_unavailable(reason);
     }
@@ -1573,6 +1588,7 @@ impl RepositoryView {
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))
+            .child(self.stack_toolbar(cx))
             .child(self.settings_toolbar(cx))
     }
 
@@ -1961,6 +1977,7 @@ impl Render for RepositoryView {
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))
             .children(self.management_panel(window, cx))
+            .children(self.stack_panel(window, cx))
             .child(body)
             .children(self.context_panel(window, cx))
     }

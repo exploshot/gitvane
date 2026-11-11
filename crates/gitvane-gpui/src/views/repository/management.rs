@@ -25,6 +25,7 @@ impl RepositoryView {
                     self.management.set_remotes(data.remotes.clone());
                 }
                 self.settings.close();
+                self.stack.close();
                 self.management.open(tab);
                 self.load_management(tab, cx);
             }

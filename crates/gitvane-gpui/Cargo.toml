@@ -141,6 +141,10 @@ name = "management"
 path = "tests/management.rs"
 
 [[test]]
+name = "stack_panel"
+path = "tests/stack_panel.rs"
+
+[[test]]
 name = "managed_settings"
 path = "tests/managed_settings.rs"
 

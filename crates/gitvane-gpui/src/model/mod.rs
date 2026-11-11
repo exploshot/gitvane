@@ -34,6 +34,7 @@ mod rows;
 mod settings;
 mod shell_entries;
 mod source_edit;
+mod stack;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -110,11 +111,11 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, updated_ago,
 };
 pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
+pub use remote_host::{RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
-pub use remote_host::{RemoteHostView, remote_host_section};
 pub use repository::{
     Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
     RefSectionKind, RepositoryData, WatchStartEffect, close_surfaces, mutation_unavailable_reason,
@@ -136,6 +137,10 @@ pub use settings::{
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use stack::{
+    StackAction, StackBody, StackEntry, StackField, StackModel, StackOutcome, StackPlan,
+    StackRefusal, StackSections,
+};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

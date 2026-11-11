@@ -263,6 +263,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'file_inspection', 11),
     ('gitvane-gpui', 'operations', 41),
     ('gitvane-gpui', 'management', 24),
+    ('gitvane-gpui', 'stack_panel', 9),
     ('gitvane-gpui', 'context_menu', 11),
     ('gitvane-gpui', 'repository_settings', 11),
     ('gitvane-gpui', 'appearance_palette', 4),
@@ -346,6 +347,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
     'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
     'gitvane-gpui/management': '6b27b01bd67bed375d911f24eb1e09579cd09ea3d24911e113fca8b64e514b33',
+    'gitvane-gpui/stack_panel': '46285ee97f86d69dba4f8060847ae34b7b1ade165841c94899f3fec4540eda63',
     'gitvane-gpui/context_menu': '696a407a8c9e526c08ad281e76ff2f20e09b9062358cd51d3a1e5d78a6f18bac',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
 }

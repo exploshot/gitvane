@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use gitvane_core::stack_panel::{self, StackPanelData};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderAccount;
@@ -10,8 +11,8 @@ use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
-    BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
-    DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
+    BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity, DiffFile,
+    DiffFileStats, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
     HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
     RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
     SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
@@ -33,6 +34,7 @@ use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
+    StackOutcome, StackPlan,
 };
 use crate::remote::RemoteRuntime;
 
@@ -307,6 +309,72 @@ impl RepositoryRuntime {
                 rebasing,
                 cherry_picking,
             })
+        })
+    }
+
+    pub fn read_stacks(
+        &self,
+        path: PathBuf,
+        wanted: Option<String>,
+    ) -> RuntimeFuture<StackPanelData> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { stack_panel::read_stack_panel(&session, path, wanted).await },
+        )
+    }
+
+    pub fn run_stack_plan(&self, path: PathBuf, plan: StackPlan) -> RuntimeFuture<StackOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            match plan {
+                StackPlan::Preview(stack) => {
+                    let preview = stack_panel::preview_restack(&session, path, stack).await?;
+                    return Ok(StackOutcome::Previewed(Box::new(preview)));
+                }
+                StackPlan::Apply(stack, preview) => {
+                    stack_panel::apply_restack(&session, path, stack, *preview).await?;
+                }
+                StackPlan::Continue { operation_id, branch_name } => {
+                    stack_panel::continue_restack(&session, path, operation_id, branch_name)
+                        .await?;
+                }
+                StackPlan::Skip { operation_id, branch_name } => {
+                    stack_panel::skip_restack_node(&session, path, operation_id, branch_name)
+                        .await?;
+                }
+                StackPlan::Abort(operation_id) => {
+                    stack_panel::abort_restack(&session, path, operation_id).await?;
+                }
+                StackPlan::Restore(operation_id) => {
+                    stack_panel::restore_backup(&session, path, operation_id).await?;
+                }
+                StackPlan::Adopt(candidate_id) => {
+                    stack_panel::adopt_candidate(&session, path, candidate_id).await?;
+                }
+                StackPlan::Rename(stack, name) => {
+                    stack_panel::rename_stack(&session, path, stack, name).await?;
+                }
+                StackPlan::Create { name, trunk_branch, initial_branch } => {
+                    stack_panel::create_named_stack(
+                        &session,
+                        path,
+                        name,
+                        trunk_branch,
+                        initial_branch,
+                    )
+                    .await?;
+                }
+                StackPlan::Checkout(target) => {
+                    session
+                        .mutate(
+                            path,
+                            MutationOperation::Checkout { request: CheckoutRequest { target } },
+                        )
+                        .await?;
+                }
+            }
+            Ok(StackOutcome::Done)
         })
     }
 

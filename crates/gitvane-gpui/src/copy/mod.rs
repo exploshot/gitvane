@@ -22,6 +22,7 @@ mod rows;
 mod settings;
 mod shortcuts;
 mod source_edit;
+mod stack;
 mod summary;
 mod working_tree;
 
@@ -49,6 +50,7 @@ pub use rows::*;
 pub use settings::*;
 pub use shortcuts::*;
 pub use source_edit::*;
+pub use stack::*;
 pub use summary::*;
 pub use working_tree::*;
 

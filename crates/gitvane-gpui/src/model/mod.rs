@@ -122,8 +122,9 @@ pub use repository_commands::{
     remote_host_label, settle_command_failure,
 };
 pub use repository_pull_requests::{
-    CiCheckView, CiInsightsBody, CiReportView, CiSlowJobView, LinkedView,
+    CiCheckView, CiInsightsBody, CiReportView, CiSlowJobView, LinkedView, LocalRowView,
     RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    SyncOutcome, sync_outcome,
 };
 pub use repository_settings::{
     RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,

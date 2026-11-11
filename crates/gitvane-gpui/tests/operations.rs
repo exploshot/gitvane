@@ -4,9 +4,9 @@ use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HunkState,
     IntegrationDialog, ManagementModel, ManagementTab, OperationAction, OperationContext,
     OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText, RebaseDraft,
-    RepositoryData, StepMove, TagState, classify_results, close_surfaces, finish_plan,
-    integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
-    session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
+    RepositoryData, RepositoryPullRequestsModel, StepMove, TagState, classify_results,
+    close_surfaces, finish_plan, integration_slug, mutation_unavailable_reason, recovery_plan,
+    recovery_rows, session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
@@ -648,10 +648,17 @@ fn closing_surfaces_closes_commands_operations_and_management() {
     };
     let mut management = ManagementModel::default();
     management.open(ManagementTab::Stashes);
-    let open_surfaces =
-        [commands.open().is_some(), operations.panel_open(), management.tab().is_some()];
+    let mut pull_requests = RepositoryPullRequestsModel::default();
+    pull_requests.open();
+    let open_surfaces = [
+        commands.open().is_some(),
+        operations.panel_open(),
+        management.tab().is_some(),
+        pull_requests.is_open(),
+    ];
     assert_eq!(open_surfaces.iter().filter(|open| **open).count(), open_surfaces.len());
-    close_surfaces(&mut commands, &mut operations, &mut management);
+    close_surfaces(&mut commands, &mut operations, &mut management, &mut pull_requests);
+    assert!(!pull_requests.is_open());
     assert!(commands.open().is_none());
     assert!(!operations.panel_open());
     assert!(management.tab().is_none());

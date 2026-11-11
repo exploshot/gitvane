@@ -29,6 +29,7 @@ const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotLinkedReason {
     Unavailable,
+    Superseded,
     RemoteSession,
     UnrecognizedRemotes,
     UnconnectedHost,
@@ -55,7 +56,48 @@ fn utf8(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_owned() })
 }
 
-fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkPlan {
+    NotLinked(NotLinkedReason),
+    Local,
+    Ambiguous(Vec<String>),
+    Connect { repository: LinkedProviderRepository, linked_remote_id: Option<String> },
+}
+
+pub fn plan_link(resolution: ForwardRepositoryLinkResolution) -> LinkPlan {
+    match resolution {
+        ForwardRepositoryLinkResolution::Unavailable => {
+            LinkPlan::NotLinked(NotLinkedReason::Unavailable)
+        }
+        ForwardRepositoryLinkResolution::Superseded { .. } => {
+            LinkPlan::NotLinked(NotLinkedReason::Superseded)
+        }
+        ForwardRepositoryLinkResolution::NoRemote => LinkPlan::Local,
+        ForwardRepositoryLinkResolution::UnrecognizedRemotes => {
+            LinkPlan::NotLinked(NotLinkedReason::UnrecognizedRemotes)
+        }
+        ForwardRepositoryLinkResolution::UnconnectedHost => {
+            LinkPlan::NotLinked(NotLinkedReason::UnconnectedHost)
+        }
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => LinkPlan::Ambiguous(
+            candidates.into_iter().map(|candidate| candidate.full_path).collect(),
+        ),
+        ForwardRepositoryLinkResolution::Resolved { repository }
+        | ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository }
+        | ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
+            LinkPlan::Connect { repository, linked_remote_id: None }
+        }
+        ForwardRepositoryLinkResolution::Unverified {
+            repository,
+            linked_remote_id: Some(remote_id),
+        } => LinkPlan::Connect { repository, linked_remote_id: Some(remote_id) },
+        ForwardRepositoryLinkResolution::Unverified { linked_remote_id: None, .. } => {
+            LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
+        }
+    }
+}
+
+pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
     InsightUnavailability::from_error(error).map(|kind| match kind {
         InsightUnavailability::Repository => NotLinkedReason::Unavailable,
         InsightUnavailability::RemoteSession => NotLinkedReason::RemoteSession,
@@ -139,35 +181,12 @@ async fn resolve(
     })
     .await?;
     let outcome = resolve_forward_link(environment.store(), discovery).await?;
-    match outcome.resolution {
-        ForwardRepositoryLinkResolution::Unavailable
-        | ForwardRepositoryLinkResolution::Superseded { .. } => {
-            Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::Unavailable))
-        }
-        ForwardRepositoryLinkResolution::NoRemote => {
-            Ok(RepositoryPullRequests::Local(list_local(path).await?))
-        }
-        ForwardRepositoryLinkResolution::UnrecognizedRemotes => {
-            Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::UnrecognizedRemotes))
-        }
-        ForwardRepositoryLinkResolution::UnconnectedHost => {
-            Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::UnconnectedHost))
-        }
-        ForwardRepositoryLinkResolution::Ambiguous { candidates } => {
-            Ok(RepositoryPullRequests::Ambiguous(
-                candidates.into_iter().map(|candidate| candidate.full_path).collect(),
-            ))
-        }
-        ForwardRepositoryLinkResolution::Resolved { repository }
-        | ForwardRepositoryLinkResolution::AlreadyLinkedElsewhere { repository }
-        | ForwardRepositoryLinkResolution::ProviderRepositoryAlreadyLinked { repository } => {
-            link_connected(environment, repository, None).await
-        }
-        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id } => {
-            match linked_remote_id {
-                Some(remote_id) => link_connected(environment, repository, Some(remote_id)).await,
-                None => Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::UnverifiedCandidate)),
-            }
+    match plan_link(outcome.resolution) {
+        LinkPlan::NotLinked(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
+        LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
+        LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),
+        LinkPlan::Connect { repository, linked_remote_id } => {
+            link_connected(environment, repository, linked_remote_id).await
         }
     }
 }
@@ -200,6 +219,13 @@ pub async fn sync_repository_pull_requests(
     .await
 }
 
+pub fn ci_unavailable_reason(error: &Error) -> Option<CiInsightsUnavailableReason> {
+    InsightUnavailability::from_error(error).map(|kind| match kind {
+        InsightUnavailability::Repository => CiInsightsUnavailableReason::RepositoryUnavailable,
+        InsightUnavailability::RemoteSession => CiInsightsUnavailableReason::RemoteSession,
+    })
+}
+
 pub async fn repository_ci_insights(
     environment: &ProviderEnvironment,
     cache: &store::StoreHandle,
@@ -207,13 +233,8 @@ pub async fn repository_ci_insights(
     number: u64,
 ) -> Result<CiInsights> {
     match crate::ci_insights::collect(environment.provider(), cache, repository, number).await {
-        Err(error) => match InsightUnavailability::from_error(&error) {
-            Some(InsightUnavailability::Repository) => Ok(CiInsights::Unavailable {
-                reason: CiInsightsUnavailableReason::RepositoryUnavailable,
-            }),
-            Some(InsightUnavailability::RemoteSession) => {
-                Ok(CiInsights::Unavailable { reason: CiInsightsUnavailableReason::RemoteSession })
-            }
+        Err(error) => match ci_unavailable_reason(&error) {
+            Some(reason) => Ok(CiInsights::Unavailable { reason }),
             None => Err(error),
         },
         collected => collected,

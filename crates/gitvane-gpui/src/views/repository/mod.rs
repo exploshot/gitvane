@@ -140,6 +140,7 @@ pub struct RepositoryView {
     management: ManagementModel,
     settings: RepositorySettingsModel,
     repository_pull_requests: RepositoryPullRequestsModel,
+    pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
     stop: Option<WatchStop>,
@@ -239,6 +240,7 @@ impl RepositoryView {
             management: ManagementModel::default(),
             settings: RepositorySettingsModel::default(),
             repository_pull_requests: RepositoryPullRequestsModel::default(),
+            pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
@@ -368,9 +370,13 @@ impl RepositoryView {
     }
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
-        close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
+        close_surfaces(
+            &mut self.commands,
+            &mut self.operations,
+            &mut self.management,
+            &mut self.repository_pull_requests,
+        );
         self.settings.close();
-        self.repository_pull_requests.close();
         self.working.mark_unavailable(reason);
     }
 

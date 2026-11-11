@@ -5,13 +5,15 @@ use gitvane_core::repository_pull_requests::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
+    CiInsightsBody, RepositoryPullRequestsBody, RepositoryPullRequestsModel, sync_outcome,
 };
 use shared_types::PrQueryState;
 use shared_types::provider::ProviderRepository;
 use shared_types::pull_request_ipc::{
-    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PullRequestDisplay,
+    NormalizedPullRequest, PrCacheFreshness, PrPageResponse, PrReviewDecision, PrSyncStatus,
+    PrSyncSummary, PullRequestDisplay,
 };
+use shared_types::team_membership::PrTeamMembershipStatus;
 use shared_types::{
     CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiInsightsUnavailableReason,
     CiSlowJob, StaleRemoteUrl,
@@ -33,21 +35,51 @@ const OBSERVED_ATTEMPTS: u32 = 12;
 const OBSERVED_HEADS: u32 = 4;
 const FLAKE_PERCENT: u32 = 25;
 const EXPECTED_ROWS: usize = 2;
-const NOT_LINKED_REASONS: [NotLinkedReason; 6] = [
-    NotLinkedReason::Unavailable,
-    NotLinkedReason::RemoteSession,
-    NotLinkedReason::UnrecognizedRemotes,
-    NotLinkedReason::UnconnectedHost,
-    NotLinkedReason::UnconnectedAccount,
-    NotLinkedReason::UnverifiedCandidate,
-];
-const CI_REASONS: [CiInsightsUnavailableReason; 5] = [
-    CiInsightsUnavailableReason::RepositoryUnavailable,
-    CiInsightsUnavailableReason::RemoteSession,
-    CiInsightsUnavailableReason::ProviderUnavailable,
-    CiInsightsUnavailableReason::NoCheckHistory,
-    CiInsightsUnavailableReason::HistoryIncomplete,
-];
+const FIRST_KEY: u64 = 7;
+const REJECTED_NUMBERS: [i32; 2] = [0, -3];
+
+fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
+    match reason {
+        NotLinkedReason::Unavailable => Some(NotLinkedReason::Superseded),
+        NotLinkedReason::Superseded => Some(NotLinkedReason::RemoteSession),
+        NotLinkedReason::RemoteSession => Some(NotLinkedReason::UnrecognizedRemotes),
+        NotLinkedReason::UnrecognizedRemotes => Some(NotLinkedReason::UnconnectedHost),
+        NotLinkedReason::UnconnectedHost => Some(NotLinkedReason::UnconnectedAccount),
+        NotLinkedReason::UnconnectedAccount => Some(NotLinkedReason::UnverifiedCandidate),
+        NotLinkedReason::UnverifiedCandidate => None,
+    }
+}
+
+fn next_ci(reason: CiInsightsUnavailableReason) -> Option<CiInsightsUnavailableReason> {
+    match reason {
+        CiInsightsUnavailableReason::RepositoryUnavailable => {
+            Some(CiInsightsUnavailableReason::RemoteSession)
+        }
+        CiInsightsUnavailableReason::RemoteSession => {
+            Some(CiInsightsUnavailableReason::ProviderUnavailable)
+        }
+        CiInsightsUnavailableReason::ProviderUnavailable => {
+            Some(CiInsightsUnavailableReason::NoCheckHistory)
+        }
+        CiInsightsUnavailableReason::NoCheckHistory => {
+            Some(CiInsightsUnavailableReason::HistoryIncomplete)
+        }
+        CiInsightsUnavailableReason::HistoryIncomplete => None,
+    }
+}
+
+fn chain<T: Copy>(first: T, next: fn(T) -> Option<T>) -> Vec<T> {
+    let mut all = vec![first];
+    while let Some(following) = next(all[all.len() - 1]) {
+        all.push(following);
+    }
+    all
+}
+
+fn load(model: &mut RepositoryPullRequestsModel, loaded: &RepositoryPullRequests) {
+    let generation = model.begin_load();
+    model.apply_loaded(generation, loaded, NOW).expect("load applies");
+}
 
 fn repository() -> ProviderRepository {
     ProviderRepository {
@@ -129,7 +161,7 @@ fn report() -> CiInsights {
 #[test]
 fn linked_rows_carry_reference_pills_and_notices() {
     let mut model = RepositoryPullRequestsModel::default();
-    model.apply_loaded(&linked(true, true), NOW);
+    load(&mut model, &linked(true, true));
     let Some(RepositoryPullRequestsBody::Linked(view)) = model.body() else {
         panic!("linked body expected");
     };
@@ -139,7 +171,7 @@ fn linked_rows_carry_reference_pills_and_notices() {
     assert!(stale.contains(STALE_FROM) && stale.contains(FULL_PATH));
     let first = &view.rows[0];
     assert_eq!(first.reference, format!("{FULL_PATH} #{NUMBER_FIRST}"));
-    assert_eq!(first.number, u64::from(NUMBER_FIRST.unsigned_abs()));
+    assert_eq!(first.number, FIRST_KEY);
     assert!(first.pills.iter().any(|pill| pill.label == copy::PR_DRAFT));
     assert!(first.pills.iter().any(|pill| pill.label == CI_LABEL));
     assert!(!view.rows[1].pills.iter().any(|pill| pill.label == copy::PR_DRAFT));
@@ -149,27 +181,29 @@ fn linked_rows_carry_reference_pills_and_notices() {
 
 #[test]
 fn not_linked_reasons_have_distinct_copy() {
-    let lines: HashSet<_> = NOT_LINKED_REASONS
+    let reasons = chain(NotLinkedReason::Unavailable, next_not_linked);
+    let lines: HashSet<_> = reasons
         .iter()
         .map(|reason| {
             let mut model = RepositoryPullRequestsModel::default();
-            model.apply_loaded(&RepositoryPullRequests::NotLinked(*reason), NOW);
+            load(&mut model, &RepositoryPullRequests::NotLinked(*reason));
             let Some(RepositoryPullRequestsBody::Notice { detail, .. }) = model.body() else {
                 panic!("notice body expected");
             };
             detail.clone().expect("reason detail")
         })
         .collect();
-    assert_eq!(lines.len(), NOT_LINKED_REASONS.len());
+    assert!(!reasons.is_empty());
+    assert_eq!(lines.len(), reasons.len());
 }
 
 #[test]
 fn selecting_a_row_requires_a_linked_repository() {
     let mut model = RepositoryPullRequestsModel::default();
-    model.apply_loaded(&RepositoryPullRequests::Local(Vec::new()), NOW);
-    assert!(model.select(u64::from(NUMBER_FIRST.unsigned_abs())).is_none());
-    model.apply_loaded(&linked(false, false), NOW);
-    let selected = model.select(u64::from(NUMBER_FIRST.unsigned_abs()));
+    load(&mut model, &RepositoryPullRequests::Local(Vec::new()));
+    assert!(model.select(FIRST_KEY).is_none());
+    load(&mut model, &linked(false, false));
+    let selected = model.select(FIRST_KEY);
     assert!(selected.is_some());
     assert_eq!(model.ci(), Some(&CiInsightsBody::Loading));
 }
@@ -177,8 +211,8 @@ fn selecting_a_row_requires_a_linked_repository() {
 #[test]
 fn ci_insights_render_sample_checks_and_slowest_jobs() {
     let mut model = RepositoryPullRequestsModel::default();
-    model.apply_loaded(&linked(false, false), NOW);
-    let number = u64::from(NUMBER_FIRST.unsigned_abs());
+    load(&mut model, &linked(false, false));
+    let number = FIRST_KEY;
     let _ = model.select(number);
     model.apply_ci(number, &report(), NOW);
     let Some(CiInsightsBody::Ready(view)) = model.ci() else {
@@ -196,7 +230,8 @@ fn ci_insights_render_sample_checks_and_slowest_jobs() {
 
 #[test]
 fn ci_unavailable_reasons_have_distinct_copy() {
-    let lines: HashSet<_> = CI_REASONS
+    let reasons = chain(CiInsightsUnavailableReason::RepositoryUnavailable, next_ci);
+    let lines: HashSet<_> = reasons
         .iter()
         .map(|reason| {
             match CiInsightsBody::from_insights(&CiInsights::Unavailable { reason: *reason }, NOW) {
@@ -205,5 +240,57 @@ fn ci_unavailable_reasons_have_distinct_copy() {
             }
         })
         .collect();
-    assert_eq!(lines.len(), CI_REASONS.len());
+    assert!(!reasons.is_empty());
+    assert_eq!(lines.len(), reasons.len());
+}
+
+#[test]
+fn non_positive_provider_numbers_are_rejected() {
+    for number in REJECTED_NUMBERS {
+        let mut loaded = linked(false, false);
+        if let RepositoryPullRequests::Linked(linked) = &mut loaded {
+            linked.page.items[0] = pull_request(number, false);
+        }
+        let mut model = RepositoryPullRequestsModel::default();
+        let generation = model.begin_load();
+        assert!(model.apply_loaded(generation, &loaded, NOW).is_err());
+        assert_eq!(model.body(), Some(&RepositoryPullRequestsBody::Loading));
+    }
+    assert!(!REJECTED_NUMBERS.is_empty());
+}
+
+#[test]
+fn a_superseded_load_cannot_overwrite_a_newer_one() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let older = model.begin_load();
+    let newer = model.begin_load();
+    model.apply_loaded(newer, &RepositoryPullRequests::Local(Vec::new()), NOW).expect("newer");
+    model.apply_loaded(older, &linked(false, false), NOW).expect("older ignored");
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Local(_))));
+    model.fail_load(older);
+    assert!(model.body().is_some());
+}
+
+#[test]
+fn sync_outcomes_cover_every_summary_variant() {
+    let synced = |status| PrSyncSummary::Synced {
+        pages_walked: 1,
+        status,
+        provider_account_id: "account".to_owned(),
+        team_membership: PrTeamMembershipStatus::Refreshed { teams: 0 },
+    };
+    let cases = [
+        (synced(PrSyncStatus::Complete), None, true),
+        (synced(PrSyncStatus::Partial), Some(copy::REPO_PR_SYNC_PARTIAL), true),
+        (synced(PrSyncStatus::Failed), Some(copy::REPO_PR_SYNC_FAILED_STATUS), true),
+        (PrSyncSummary::Unsupported, Some(copy::REPO_PR_SYNC_UNSUPPORTED), false),
+    ];
+    let mut checked = 0;
+    for (summary, notice, reload) in &cases {
+        let outcome = sync_outcome(summary);
+        assert_eq!((outcome.notice, outcome.reload), (*notice, *reload));
+        checked += 1;
+    }
+    assert!(checked > 0);
+    assert_eq!(checked, cases.len());
 }

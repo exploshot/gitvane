@@ -1,12 +1,17 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    WeakEntity,
+};
 use shared_types::provider::ProviderRepository;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
+use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::track;
-use crate::model::RepositoryPullRequestsAction;
+use crate::messages::MessageSeverity;
+use crate::model::{RepositoryPullRequestsAction, sync_outcome};
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
     repository_pull_requests_toolbar,
@@ -45,7 +50,7 @@ impl RepositoryView {
     }
 
     fn load_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
-        self.repository_pull_requests.begin_load();
+        let generation = self.repository_pull_requests.begin_load();
         let loading = self.runtime.repository_pull_requests(self.path.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -60,14 +65,12 @@ impl RepositoryView {
             .await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok((loaded, now)) => {
-                            view.repository_pull_requests.apply_loaded(&loaded, now)
-                        }
-                        Err(error) => {
-                            view.repository_pull_requests.fail_load();
-                            view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
-                        }
+                    let applied = outcome.and_then(|(loaded, now)| {
+                        view.repository_pull_requests.apply_loaded(generation, &loaded, now)
+                    });
+                    if let Err(error) = applied {
+                        view.repository_pull_requests.fail_load(generation);
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                     cx.notify();
                 });
@@ -90,7 +93,23 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     view.repository_pull_requests.finish_sync();
                     match outcome {
-                        Ok(_) => view.load_repository_pull_requests(cx),
+                        Ok(summary) => {
+                            let outcome = sync_outcome(&summary);
+                            if let Some(line) = outcome.notice {
+                                view.messages.update(cx, |messages, cx| {
+                                    messages.push_severity(
+                                        MessageSeverity::Warning,
+                                        line,
+                                        None,
+                                        None,
+                                        cx,
+                                    )
+                                });
+                            }
+                            if outcome.reload {
+                                view.load_repository_pull_requests(cx);
+                            }
+                        }
                         Err(error) => {
                             view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
                         }
@@ -150,15 +169,30 @@ impl RepositoryView {
             return None;
         }
         let model = &self.repository_pull_requests;
-        Some(repository_pull_requests_panel(
-            &RepositoryPullRequestsView {
-                body: model.body(),
-                syncing: model.syncing(),
-                selected: model.selected(),
-                ci: model.ci(),
-            },
-            &self.pull_requests_handler(cx),
-        ))
+        Some(
+            repository_pull_requests_panel(
+                &RepositoryPullRequestsView {
+                    body: model.body(),
+                    syncing: model.syncing(),
+                    selected: model.selected(),
+                    ci: model.ci(),
+                },
+                &self.pull_requests_handler(cx),
+            )
+            .track_focus(&self.pull_requests_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.pull_requests_focus, cx)
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    this.repository_pull_requests.close();
+                    cx.notify();
+                }
+            })),
+        )
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

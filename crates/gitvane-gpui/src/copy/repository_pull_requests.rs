@@ -6,6 +6,12 @@ pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
 pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
 pub const REPO_PR_LOCAL_OPEN: &str = "Open";
 pub const REPO_PR_LOCAL_MERGED: &str = "Merged";
+pub const REPO_PR_LOCAL_REVISION: &str = "Revision ";
+pub const REPO_PR_LOCAL_SEPARATOR: &str = " · ";
+pub const REPO_PR_SYNC_PARTIAL: &str = "Pull request sync is incomplete. Sync again to finish.";
+pub const REPO_PR_SYNC_FAILED_STATUS: &str = "Pull request sync did not complete.";
+pub const REPO_PR_SYNC_UNSUPPORTED: &str = "This provider does not support pull request sync.";
+pub const REPO_PR_NUMBER_INVALID: &str = "provider returned a non-positive pull request number";
 pub const REPO_PR_REFRESH: &str = "Refresh";
 pub const REPO_PR_SYNC: &str = "Sync";
 pub const REPO_PR_SYNCING: &str = "Syncing…";
@@ -20,6 +26,8 @@ pub const REPO_PR_STALE_REMOTE_SUFFIX: &str =
 pub const REPO_PR_NOT_LINKED: &str = "Not linked to a pull request provider";
 pub const REPO_PR_NOT_LINKED_UNAVAILABLE: &str =
     "This repository is unavailable. Reopen it to see its pull requests.";
+pub const REPO_PR_NOT_LINKED_SUPERSEDED: &str =
+    "The provider link for this repository was replaced. Reopen it to use the new link.";
 pub const REPO_PR_NOT_LINKED_REMOTE_SESSION: &str =
     "Reconnect to the remote session to see this repository’s pull requests.";
 pub const REPO_PR_NOT_LINKED_UNRECOGNIZED: &str =

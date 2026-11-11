@@ -2,13 +2,15 @@ use git_engine::{LocalPullRequest, LocalPullRequestState};
 use gitvane_core::repository_pull_requests::{
     LinkedPullRequests, NotLinkedReason, RepositoryPullRequests,
 };
+use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_ipc::NormalizedPullRequest;
+use shared_types::pull_request_ipc::{NormalizedPullRequest, PrSyncStatus, PrSyncSummary};
 use shared_types::{
     CiCheckTrend, CiInsights, CiInsightsReport, CiInsightsUnavailableReason, StaleRemoteUrl,
 };
 
 use super::pull_requests::{PillView, PullRequestRowView, decision_pill, updated_ago};
+use super::repository::LoadGate;
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
@@ -16,6 +18,7 @@ use crate::element_ids::REPO_PR_ROW_PREFIX;
 pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
     match reason {
         NotLinkedReason::Unavailable => copy::REPO_PR_NOT_LINKED_UNAVAILABLE,
+        NotLinkedReason::Superseded => copy::REPO_PR_NOT_LINKED_SUPERSEDED,
         NotLinkedReason::RemoteSession => copy::REPO_PR_NOT_LINKED_REMOTE_SESSION,
         NotLinkedReason::UnrecognizedRemotes => copy::REPO_PR_NOT_LINKED_UNRECOGNIZED,
         NotLinkedReason::UnconnectedHost => copy::REPO_PR_NOT_LINKED_HOST,
@@ -49,8 +52,11 @@ fn linked_row(
     pull_request: &NormalizedPullRequest,
     repository: &ProviderRepository,
     now_seconds: i64,
-) -> PullRequestRowView {
-    let number = u64::from(pull_request.number.unsigned_abs());
+) -> Result<PullRequestRowView> {
+    let number = u64::try_from(pull_request.number)
+        .ok()
+        .filter(|number| *number > 0)
+        .ok_or_else(|| Error::Validation { reason: copy::REPO_PR_NUMBER_INVALID.to_owned() })?;
     let draft = (pull_request.display.draft == Some(true))
         .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
     let decision = pull_request.review_decision.map(decision_pill);
@@ -59,7 +65,7 @@ fn linked_row(
         .ci_rollup
         .clone()
         .map(|label| PillView { label, tone: BadgeTone::Neutral });
-    PullRequestRowView {
+    Ok(PullRequestRowView {
         key: format!("{REPO_PR_ROW_PREFIX}{number}"),
         title: pull_request.title.clone(),
         repository: repository.full_path.clone(),
@@ -70,26 +76,28 @@ fn linked_row(
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
         web_url: None,
-    }
+    })
 }
 
-fn local_row(record: &LocalPullRequest) -> PullRequestRowView {
+fn local_row(record: &LocalPullRequest) -> LocalRowView {
     let state = match record.state {
         LocalPullRequestState::Open => copy::REPO_PR_LOCAL_OPEN,
         LocalPullRequestState::Merged => copy::REPO_PR_LOCAL_MERGED,
     };
-    PullRequestRowView {
+    LocalRowView {
         key: format!("{REPO_PR_ROW_PREFIX}{}", record.id.as_str()),
         title: record.title.clone(),
-        repository: record.id.as_str().to_owned(),
-        number: record.revision,
-        reference: format!("{} {}", record.id.as_str(), state),
-        pills: Vec::new(),
-        account: None,
-        account_unavailable: false,
-        updated: None,
-        web_url: None,
+        reference: format!("{}{}{}", record.id.as_str(), copy::REPO_PR_LOCAL_SEPARATOR, state),
+        revision: record.revision,
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalRowView {
+    pub key: String,
+    pub title: String,
+    pub reference: String,
+    pub revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +111,7 @@ pub struct LinkedView {
 pub enum RepositoryPullRequestsBody {
     Loading,
     Notice { line: &'static str, detail: Option<String> },
-    Local(Vec<PullRequestRowView>),
+    Local(Vec<LocalRowView>),
     Linked(LinkedView),
 }
 
@@ -202,8 +210,32 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncOutcome {
+    pub notice: Option<&'static str>,
+    pub reload: bool,
+}
+
+pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
+    match summary {
+        PrSyncSummary::Synced { status: PrSyncStatus::Complete, .. } => {
+            SyncOutcome { notice: None, reload: true }
+        }
+        PrSyncSummary::Synced { status: PrSyncStatus::Partial, .. } => {
+            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_PARTIAL), reload: true }
+        }
+        PrSyncSummary::Synced { status: PrSyncStatus::Failed, .. } => {
+            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_FAILED_STATUS), reload: true }
+        }
+        PrSyncSummary::Unsupported => {
+            SyncOutcome { notice: Some(copy::REPO_PR_SYNC_UNSUPPORTED), reload: false }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
+    gate: LoadGate,
     open: bool,
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
@@ -241,14 +273,11 @@ impl RepositoryPullRequestsModel {
         self.syncing
     }
 
-    pub fn repository(&self) -> Option<&ProviderRepository> {
-        self.repository.as_ref()
-    }
-
-    pub fn begin_load(&mut self) {
+    pub fn begin_load(&mut self) -> u64 {
         self.body = Some(RepositoryPullRequestsBody::Loading);
         self.selected = None;
         self.ci = None;
+        self.gate.begin()
     }
 
     pub fn begin_sync(&mut self) -> Option<ProviderRepository> {
@@ -264,11 +293,21 @@ impl RepositoryPullRequestsModel {
         self.syncing = false;
     }
 
-    pub fn fail_load(&mut self) {
-        self.body = None;
+    pub fn fail_load(&mut self, generation: u64) {
+        if self.gate.admits(generation) {
+            self.body = None;
+        }
     }
 
-    pub fn apply_loaded(&mut self, loaded: &RepositoryPullRequests, now_seconds: i64) {
+    pub fn apply_loaded(
+        &mut self,
+        generation: u64,
+        loaded: &RepositoryPullRequests,
+        now_seconds: i64,
+    ) -> Result<()> {
+        if !self.gate.admits(generation) {
+            return Ok(());
+        }
         self.repository = None;
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
@@ -286,26 +325,28 @@ impl RepositoryPullRequestsModel {
             RepositoryPullRequests::Local(records) => {
                 RepositoryPullRequestsBody::Local(records.iter().map(local_row).collect())
             }
-            RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds),
+            RepositoryPullRequests::Linked(linked) => self.apply_linked(linked, now_seconds)?,
         });
+        Ok(())
     }
 
     fn apply_linked(
         &mut self,
         linked: &LinkedPullRequests,
         now_seconds: i64,
-    ) -> RepositoryPullRequestsBody {
+    ) -> Result<RepositoryPullRequestsBody> {
+        let rows = linked
+            .page
+            .items
+            .iter()
+            .map(|item| linked_row(item, &linked.repository, now_seconds))
+            .collect::<Result<Vec<_>>>()?;
         self.repository = Some(linked.repository.clone());
-        RepositoryPullRequestsBody::Linked(LinkedView {
-            rows: linked
-                .page
-                .items
-                .iter()
-                .map(|item| linked_row(item, &linked.repository, now_seconds))
-                .collect(),
+        Ok(RepositoryPullRequestsBody::Linked(LinkedView {
+            rows,
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),
             truncated: linked.page.truncated,
-        })
+        }))
     }
 
     pub fn select(&mut self, number: u64) -> Option<(ProviderRepository, u64)> {

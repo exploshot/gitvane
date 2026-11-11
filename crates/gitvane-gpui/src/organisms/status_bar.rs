@@ -5,7 +5,10 @@ use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{ClickHandler, pressable};
 use crate::copy;
-use crate::element_ids::{FOOTER_SHORTCUTS_ID, FOOTER_SHORTCUTS_SELECTOR, STATUS_BAR_SELECTOR};
+use crate::element_ids::{
+    FOOTER_CHANGES_SELECTOR, FOOTER_DETACHED_SELECTOR, FOOTER_SHORTCUTS_ID,
+    FOOTER_SHORTCUTS_SELECTOR, FOOTER_UNAVAILABLE_SELECTOR, STATUS_BAR_SELECTOR,
+};
 use crate::model::{FooterBranch, FooterHead};
 use crate::molecules::{ahead_behind, branch_chip};
 use crate::theme;
@@ -13,6 +16,7 @@ use crate::theme;
 pub struct StatusBarState {
     pub repository: SharedString,
     pub branch: Option<FooterBranch>,
+    pub unavailable: bool,
     pub messages: AnyElement,
 }
 
@@ -35,7 +39,7 @@ fn branch_location(branch: &FooterBranch) -> Div {
         FooterHead::Branch(name) => Some(branch_chip(name.clone()).into_any_element()),
         FooterHead::Detached => Some(
             div()
-                .font_family(theme::MONO_FONT_FAMILY)
+                .debug_selector(|| FOOTER_DETACHED_SELECTOR.to_owned())
                 .child(copy::DETACHED_HEAD)
                 .into_any_element(),
         ),
@@ -48,6 +52,13 @@ fn branch_location(branch: &FooterBranch) -> Div {
         .gap(px(theme::STATUS_BAR_GAP_PX))
         .children(head)
         .child(ahead_behind(branch))
+        .children(branch.diverged().then(|| {
+            div()
+                .debug_selector(|| FOOTER_CHANGES_SELECTOR.to_owned())
+                .font_family(theme::MONO_FONT_FAMILY)
+                .text_color(rgb(theme::palette().warning))
+                .child(copy::change_count(branch.changes))
+        }))
 }
 
 pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
@@ -57,9 +68,12 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
             SharedString::from(format!("{} {}", widgets.shortcuts_label, copy::SHORTCUTS_LABEL))
         }
     };
-    let location = match state.branch {
-        Some(branch) => branch_location(&branch),
-        None => div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository),
+    let location = match (state.unavailable, state.branch) {
+        (true, _) => div().debug_selector(|| FOOTER_UNAVAILABLE_SELECTOR.to_owned()).truncate(),
+        (false, Some(branch)) => branch_location(&branch),
+        (false, None) => {
+            div().truncate().font_family(theme::MONO_FONT_FAMILY).child(state.repository)
+        }
     };
     // see NGG-2313
     let shortcuts = pressable(
@@ -69,6 +83,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         widgets.open_shortcuts,
     )
     .font_family(theme::MONO_FONT_FAMILY)
+    .hover(|hover| hover.text_color(rgb(theme::palette().text)))
     .child(shortcuts_label);
     div()
         .debug_selector(|| STATUS_BAR_SELECTOR.to_owned())
@@ -77,7 +92,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .items_center()
         .gap(px(theme::STATUS_BAR_GAP_PX))
         .h(px(theme::STATUS_BAR_HEIGHT_PX))
-        .px(px(theme::STATUS_BAR_PADDING_X_PX))
+        .px(px(theme::palette().status_bar_padding_x_px))
         .overflow_hidden()
         .whitespace_nowrap()
         .border_t_1()
@@ -88,8 +103,8 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .child(location)
         .children(widgets.jobs)
         .child(state.messages)
-        .child(div().min_w_0().flex_1())
         .children(widgets.profile_writer)
+        .child(div().min_w_0().flex_1())
         .child(div().font_family(theme::MONO_FONT_FAMILY).child(copy::ENCODING))
         .child(shortcuts)
 }

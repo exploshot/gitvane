@@ -314,6 +314,7 @@ impl Render for StatusFooter {
         let state = StatusBarState {
             repository: repository_label(dashboard.filter().current.as_deref()),
             branch: dashboard.footer_branch(),
+            unavailable: dashboard.footer_unavailable(),
             messages: messages_trigger(
                 trigger,
                 cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_messages(window, cx)),

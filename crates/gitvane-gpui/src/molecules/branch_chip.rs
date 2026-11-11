@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{SharedString, Stateful, div, rgb};
 
-use crate::atoms::{IconName, icon, text_tooltip};
+use crate::atoms::{IconName, IconSize, icon_sized, text_tooltip};
 use crate::element_ids::FOOTER_BRANCH_SELECTOR;
 use crate::theme;
 
@@ -17,6 +17,6 @@ pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
         .font_family(theme::MONO_FONT_FAMILY)
         .text_color(rgb(theme::palette().teal))
         .tooltip(text_tooltip(name.clone()))
-        .child(icon(IconName::GitBranch, theme::palette().teal))
+        .child(icon_sized(IconName::GitBranch, IconSize::Branch, theme::palette().teal))
         .child(div().truncate().child(name))
 }

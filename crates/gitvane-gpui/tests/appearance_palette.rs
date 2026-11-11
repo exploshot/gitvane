@@ -85,6 +85,20 @@ fn density_font_size_and_scale_reach_the_palette() {
 }
 
 #[test]
+fn density_sets_the_status_bar_horizontal_padding() {
+    let widths: Vec<f32> =
+        [SurfaceDensity::Compact, SurfaceDensity::Comfortable, SurfaceDensity::Spacious]
+            .into_iter()
+            .map(|density| {
+                resolve(&AppearanceSettings { density, ..AppearanceSettings::default() }, true)
+                    .status_bar_padding_x_px
+            })
+            .collect();
+    assert_eq!(widths.len(), 3);
+    assert_eq!(widths, vec![7.0, 14.0, 22.0]);
+}
+
+#[test]
 fn an_invalid_binding_yields_a_typed_validation_error() {
     let invalid = KeyboardSettings {
         bindings: [(OPEN_SHORTCUTS_ID.to_owned(), "Hyper+KeyK".to_owned())].into_iter().collect(),

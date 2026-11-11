@@ -97,6 +97,7 @@ impl RepositoryView {
             }
         }
         self.management.close();
+        self.stack.close();
     }
 
     fn load_grants(&mut self, cx: &mut Context<Self>) {

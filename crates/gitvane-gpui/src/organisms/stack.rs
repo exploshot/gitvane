@@ -1,0 +1,226 @@
+use gpui::prelude::*;
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
+use crate::copy;
+use crate::element_ids::{
+    STACK_APPLY_ID, STACK_CLOSE_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID,
+    STACK_LIST_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
+    STACK_RENAME_ID, STACK_TOGGLE_ID, stack_branch_action_id, stack_branch_id,
+    stack_candidate_action_id, stack_candidate_id, stack_operation_action_id, stack_operation_id,
+    stack_restore_action_id, stack_restore_id, stack_row_action_id, stack_row_id,
+};
+use crate::model::{ManagementConfirmation, StackAction, StackBody, StackEntry, StackSections};
+use crate::molecules::{action_row, empty_state};
+use crate::organisms::discard_confirmation;
+use crate::theme;
+
+pub type StackHandler = ActionHandler<StackAction>;
+
+pub fn stack_toolbar(open: bool, enabled: bool, on_action: &StackHandler) -> Div {
+    let label = if open {
+        copy::marked(copy::MARK_DONE, copy::STACK_TOGGLE)
+    } else {
+        copy::STACK_TOGGLE.to_owned()
+    };
+    let action = if open { StackAction::Close } else { StackAction::Open };
+    div().child(action_button(STACK_TOGGLE_ID, label, enabled, action_click(on_action, action)))
+}
+
+fn section(
+    title: &'static str,
+    entries: &[StackEntry],
+    row_id: fn(usize) -> String,
+    action_id: fn(usize, &str) -> SharedString,
+    on_action: &StackHandler,
+) -> Option<Div> {
+    if entries.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap_1().child(section_title(title)).children(
+        entries.iter().enumerate().map(|(index, entry)| {
+            action_row(
+                row_id(index),
+                &entry.label,
+                &entry.detail,
+                &entry.actions,
+                |label| action_id(index, label),
+                on_action,
+            )
+        }),
+    ))
+}
+
+fn preview_section(sections: &StackSections, on_action: &StackHandler) -> Option<Div> {
+    if sections.preview.is_empty() {
+        return None;
+    }
+    Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_PREVIEW_TITLE)).children(
+        sections.preview.iter().enumerate().map(|(index, entry)| {
+            action_row(
+                stack_branch_id(index),
+                &entry.label,
+                &entry.detail,
+                &entry.actions,
+                |label| stack_branch_action_id(index, label),
+                on_action,
+            )
+        }),
+    ))
+}
+
+fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(action_button(
+            STACK_PREVIEW_ID,
+            copy::STACK_ACTION_PREVIEW,
+            sections.can_preview,
+            action_click(on_action, StackAction::Preview),
+        ))
+        .child(action_button(
+            STACK_APPLY_ID,
+            copy::STACK_ACTION_APPLY,
+            sections.can_apply,
+            action_click(on_action, StackAction::Apply),
+        ))
+        .child(action_button(
+            STACK_DISCARD_ID,
+            copy::STACK_ACTION_DISCARD,
+            sections.can_apply,
+            action_click(on_action, StackAction::DiscardPreview),
+        ))
+}
+
+fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
+    match body {
+        StackBody::Loading => {
+            div().child(empty_state(copy::STACK_LOADING, None, STACK_NOTICE_SELECTOR))
+        }
+        StackBody::Notice(line) => div().child(empty_state(line, None, STACK_NOTICE_SELECTOR)),
+        StackBody::Sections(sections) => div().child(
+            div()
+                .id(STACK_LIST_ID)
+                .flex()
+                .flex_col()
+                .gap_2()
+                .max_h(px(theme::STACK_PANEL_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .children(section(
+                    copy::STACK_TOGGLE,
+                    &sections.stacks,
+                    stack_row_id,
+                    stack_row_action_id,
+                    on_action,
+                ))
+                .children(
+                    (!sections.heading.is_empty())
+                        .then(|| div().child(section_title(sections.heading.clone()))),
+                )
+                .children(section(
+                    copy::STACK_BUILT_ON,
+                    &sections.branches,
+                    stack_branch_id,
+                    stack_branch_action_id,
+                    on_action,
+                ))
+                .child(restack_actions(sections, on_action))
+                .children(preview_section(sections, on_action))
+                .children(section(
+                    copy::STACK_OPERATIONS,
+                    &sections.operations,
+                    stack_operation_id,
+                    stack_operation_action_id,
+                    on_action,
+                ))
+                .children(section(
+                    copy::STACK_CANDIDATES,
+                    &sections.candidates,
+                    stack_candidate_id,
+                    stack_candidate_action_id,
+                    on_action,
+                ))
+                .children(section(
+                    copy::STACK_RESTORE_POINTS,
+                    &sections.restore_points,
+                    stack_restore_id,
+                    stack_restore_action_id,
+                    on_action,
+                )),
+        ),
+    }
+}
+
+pub fn stack_panel(
+    body: &StackBody,
+    input: Stateful<Div>,
+    confirmation: Option<ManagementConfirmation>,
+    on_action: &StackHandler,
+) -> Div {
+    div()
+        .debug_selector(|| STACK_PANEL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_title(copy::STACK_TOGGLE))
+                .child(
+                    div()
+                        .flex()
+                        .gap_3()
+                        .child(text_action(
+                            STACK_REFRESH_ID,
+                            copy::STACK_REFRESH,
+                            true,
+                            action_click(on_action, StackAction::Refresh),
+                        ))
+                        .child(text_action(
+                            STACK_CLOSE_ID,
+                            copy::STACK_CLOSE,
+                            true,
+                            action_click(on_action, StackAction::Close),
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().child(input))
+                .child(action_button(
+                    STACK_RENAME_ID,
+                    copy::STACK_ACTION_RENAME,
+                    true,
+                    action_click(on_action, StackAction::Rename),
+                ))
+                .child(action_button(
+                    STACK_CREATE_ID,
+                    copy::STACK_ACTION_CREATE,
+                    true,
+                    action_click(on_action, StackAction::Create),
+                )),
+        )
+        .children(confirmation.map(|text| {
+            discard_confirmation(
+                STACK_CONFIRMATION,
+                text.title,
+                &text.subject,
+                text.warning,
+                text.confirm,
+                Box::new(action_click(on_action, StackAction::Confirm)),
+                Box::new(action_click(on_action, StackAction::Cancel)),
+            )
+        }))
+        .child(body_content(body, on_action))
+}

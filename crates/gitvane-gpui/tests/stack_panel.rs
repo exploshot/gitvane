@@ -1,0 +1,242 @@
+use gitvane_core::stack_panel::StackPanelData;
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    StackAction, StackBody, StackModel, StackPlan, StackRefusal, StackSections,
+};
+use shared_types::{
+    Stack, StackBranchSummary, StackDiscoveryState, StackId, StackListing, StackNode,
+    StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackPause, StackPauseReason, StackPreview,
+    StackProvenance, StackReconciliation, StackRestorePoint, StackRestorePointStatus,
+};
+
+const STACK_ID: &str = "stack-1";
+const OPERATION_ID: &str = "operation-1";
+const TRUNK: &str = "main";
+const FIRST_BRANCH: &str = "feature-a";
+const SECOND_BRANCH: &str = "feature-b";
+const OID: &str = "0123456789abcdef0123456789abcdef01234567";
+const EXPECTED_BRANCH_ROWS: usize = 2;
+const EXPECTED_PAUSED_ACTIONS: usize = 3;
+const STACK_NAME: &str = "payments";
+
+fn node(branch: &str) -> StackNode {
+    StackNode { branch_name: branch.to_owned(), tip_oid: OID.to_owned(), provider_binding: None }
+}
+
+fn stack() -> Stack {
+    Stack {
+        id: StackId::new(STACK_ID.to_owned()),
+        repository_identity: "/work/repo".to_owned(),
+        trunk_branch: TRUNK.to_owned(),
+        display_name: Some(STACK_NAME.to_owned()),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![node(FIRST_BRANCH), node(SECOND_BRANCH)],
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    }
+}
+
+fn summary(branch: &str, checked_out: bool) -> StackBranchSummary {
+    StackBranchSummary {
+        branch_name: branch.to_owned(),
+        parent_branch: TRUNK.to_owned(),
+        parent_tip_oid: None,
+        base_oid: None,
+        tip_oid: Some(OID.to_owned()),
+        ahead: 2,
+        behind: 0,
+        files_changed: 3,
+        additions: 10,
+        deletions: 4,
+        commits: Vec::new(),
+        commits_truncated: false,
+        checked_out,
+        can_adopt_tip: false,
+        pull_request: None,
+        unavailable: None,
+    }
+}
+
+fn paused_operation() -> StackOperation {
+    StackOperation {
+        id: StackOperationId::new(OPERATION_ID.to_owned()),
+        stack_id: StackId::new(STACK_ID.to_owned()),
+        kind: StackOperationKind::Restack,
+        state: StackOperationState::Paused {
+            pauses: vec![StackPause {
+                branch_name: SECOND_BRANCH.to_owned(),
+                worktree_path: "/work/repo".to_owned(),
+                conflicted_paths: vec!["a.rs".to_owned()],
+                diverged_paths: Vec::new(),
+                blocked_descendants: Vec::new(),
+                reason: StackPauseReason::Conflict,
+            }],
+        },
+        steps: Vec::new(),
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: 0,
+        updated_at_unix_ms: 0,
+    }
+}
+
+fn data(operations: Vec<StackOperation>) -> StackPanelData {
+    let stack = stack();
+    StackPanelData {
+        listing: StackListing {
+            stacks: vec![stack.clone()],
+            candidates: Vec::new(),
+            rejected: Vec::new(),
+            discovery_state: StackDiscoveryState::Available,
+        },
+        operations,
+        selected: Some(stack),
+        summaries: vec![summary(FIRST_BRANCH, true), summary(SECOND_BRANCH, false)],
+        reconciliations: vec![StackReconciliation {
+            branch_name: SECOND_BRANCH.to_owned(),
+            outcome: StackNodeOutcome::Conflicted,
+        }],
+        restore_points: vec![StackRestorePoint {
+            operation_id: StackOperationId::new(OPERATION_ID.to_owned()),
+            stack_id: Some(StackId::new(STACK_ID.to_owned())),
+            branches: Vec::new(),
+            written_at_unix_ms: None,
+            status: StackRestorePointStatus::Restorable,
+        }],
+    }
+}
+
+fn model(operations: Vec<StackOperation>) -> StackModel {
+    let mut model = StackModel::default();
+    model.open();
+    model.set_data(data(operations));
+    model
+}
+
+fn sections(model: &StackModel) -> StackSections {
+    match model.body() {
+        StackBody::Sections(sections) => *sections,
+        other => panic!("expected sections, got {other:?}"),
+    }
+}
+
+fn preview() -> StackPreview {
+    StackPreview {
+        root_branch: None,
+        stack_id: StackId::new(STACK_ID.to_owned()),
+        operation_kind: StackOperationKind::Restack,
+        affected_refs: Vec::new(),
+        nodes: vec![StackNodePreview {
+            branch_name: FIRST_BRANCH.to_owned(),
+            verdict: StackNodePreviewVerdict::Clean,
+            merge_base_collapse: None,
+        }],
+        before_edges: Vec::new(),
+        after_edges: Vec::new(),
+    }
+}
+
+#[test]
+fn branch_rows_show_outcome_and_offer_checkout_only_elsewhere() {
+    let sections = sections(&model(Vec::new()));
+    assert_eq!(sections.branches.len(), EXPECTED_BRANCH_ROWS);
+    let [current, other] = sections.branches.as_slice() else {
+        panic!("two branch rows expected");
+    };
+    assert!(current.actions.is_empty());
+    assert!(current.detail.contains(copy::STACK_CHECKED_OUT));
+    assert_eq!(other.actions, vec![(StackAction::Checkout(1), copy::STACK_ACTION_CHECKOUT)]);
+    assert!(other.detail.contains(copy::STACK_OUTCOME_CONFLICTED));
+}
+
+#[test]
+fn checkout_plan_names_the_stack_branch() {
+    let model = model(Vec::new());
+    assert_eq!(model.checkout_plan(1), Ok(StackPlan::Checkout(SECOND_BRANCH.to_owned())));
+    assert_eq!(model.checkout_plan(EXPECTED_BRANCH_ROWS), Err(StackRefusal::UnknownRow));
+}
+
+#[test]
+fn apply_needs_a_preview() {
+    let mut model = model(Vec::new());
+    assert_eq!(model.apply_plan(), Err(StackRefusal::NoPreview));
+    model.set_preview(preview());
+    assert!(matches!(model.apply_plan(), Ok(StackPlan::Apply(..))));
+    let sections = sections(&model);
+    assert_eq!(sections.preview.len(), 1);
+    assert!(sections.can_apply);
+    model.clear_preview();
+    assert_eq!(model.apply_plan(), Err(StackRefusal::NoPreview));
+}
+
+#[test]
+fn paused_operation_offers_continue_skip_and_abort_on_the_paused_branch() {
+    let model = model(vec![paused_operation()]);
+    let sections = sections(&model);
+    assert_eq!(sections.operations.len(), 1);
+    assert_eq!(sections.operations[0].actions.len(), EXPECTED_PAUSED_ACTIONS);
+    assert_eq!(
+        model.continue_plan(0),
+        Ok(StackPlan::Continue {
+            operation_id: OPERATION_ID.to_owned(),
+            branch_name: SECOND_BRANCH.to_owned(),
+        })
+    );
+    assert_eq!(
+        model.skip_plan(0),
+        Ok(StackPlan::Skip {
+            operation_id: OPERATION_ID.to_owned(),
+            branch_name: SECOND_BRANCH.to_owned(),
+        })
+    );
+}
+
+#[test]
+fn abort_and_restore_wait_for_confirmation() {
+    let mut model = model(vec![paused_operation()]);
+    assert!(model.confirmation().is_none());
+    assert_eq!(model.request_abort(0), Ok(()));
+    assert_eq!(model.confirmation().map(|text| text.title), Some(copy::STACK_CONFIRM_ABORT_TITLE));
+    assert_eq!(model.confirm(), Some(StackPlan::Abort(OPERATION_ID.to_owned())));
+    assert!(model.confirmation().is_none());
+    assert_eq!(model.request_restore(0), Ok(()));
+    model.cancel();
+    assert_eq!(model.confirm(), None);
+    assert_eq!(model.request_restore(1), Err(StackRefusal::UnknownRow));
+}
+
+#[test]
+fn rename_takes_one_word_and_create_takes_three() {
+    let mut model = model(Vec::new());
+    assert_eq!(model.rename_plan(), Err(StackRefusal::Rename));
+    assert_eq!(model.create_plan(), Err(StackRefusal::Create));
+    model.set_draft("billing".to_owned());
+    assert!(matches!(model.rename_plan(), Ok(StackPlan::Rename(_, name)) if name == "billing"));
+    model.set_draft("billing main work".to_owned());
+    assert_eq!(model.rename_plan(), Err(StackRefusal::Rename));
+    assert_eq!(
+        model.create_plan(),
+        Ok(StackPlan::Create {
+            name: "billing".to_owned(),
+            trunk_branch: "main".to_owned(),
+            initial_branch: "work".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn unread_and_empty_listings_show_notices() {
+    let mut model = StackModel::default();
+    assert_eq!(model.body(), StackBody::Notice(copy::STACK_UNAVAILABLE));
+    model.begin_load();
+    assert_eq!(model.body(), StackBody::Loading);
+    let mut empty = data(Vec::new());
+    empty.listing.stacks.clear();
+    empty.selected = None;
+    empty.restore_points.clear();
+    model.set_data(empty);
+    assert_eq!(model.body(), StackBody::Notice(copy::STACK_NONE));
+    assert_eq!(model.preview_plan(), Err(StackRefusal::NoSelection));
+}

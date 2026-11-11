@@ -32,6 +32,7 @@ mod rows;
 mod settings;
 mod shell_entries;
 mod source_edit;
+mod stack;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -131,6 +132,10 @@ pub use settings::{
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
+pub use stack::{
+    StackAction, StackBody, StackEntry, StackModel, StackOutcome, StackPlan, StackRefusal,
+    StackSections,
+};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

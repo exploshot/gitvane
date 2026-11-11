@@ -1,0 +1,618 @@
+use gitvane_core::stack_panel::StackPanelData;
+use shared_types::{
+    PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable,
+    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
+    StackOperationState, StackPauseReason, StackPreview, StackRestorePointStatus,
+};
+
+use crate::copy;
+use crate::model::ManagementConfirmation;
+
+const NAME_WORDS: usize = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackAction {
+    Open,
+    Close,
+    Refresh,
+    Select(usize),
+    Preview,
+    Apply,
+    DiscardPreview,
+    Continue(usize),
+    Skip(usize),
+    Abort(usize),
+    Restore(usize),
+    Adopt(usize),
+    Rename,
+    Create,
+    Checkout(usize),
+    Confirm,
+    Cancel,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackPlan {
+    Preview(Stack),
+    Apply(Stack, Box<StackPreview>),
+    Continue { operation_id: String, branch_name: String },
+    Skip { operation_id: String, branch_name: String },
+    Abort(String),
+    Restore(String),
+    Adopt(String),
+    Rename(Stack, String),
+    Create { name: String, trunk_branch: String, initial_branch: String },
+    Checkout(String),
+}
+
+impl StackPlan {
+    pub fn job(&self) -> &'static str {
+        match self {
+            Self::Preview(_) => copy::JOB_PREVIEWING_RESTACK,
+            Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
+            Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
+            Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
+            Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
+            Self::Restore(_) => copy::JOB_RESTORING_STACK,
+            Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
+            Self::Rename(..) => copy::JOB_RENAMING_STACK,
+            Self::Create { .. } => copy::JOB_CREATING_STACK,
+            Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
+        }
+    }
+
+    pub fn failure(&self) -> &'static str {
+        match self {
+            Self::Preview(_) => copy::STACK_PREVIEW_FAILED,
+            Self::Apply(..) => copy::STACK_APPLY_FAILED,
+            Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
+            Self::Skip { .. } => copy::STACK_SKIP_FAILED,
+            Self::Abort(_) => copy::STACK_ABORT_FAILED,
+            Self::Restore(_) => copy::STACK_RESTORE_FAILED,
+            Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
+            Self::Rename(..) => copy::STACK_RENAME_FAILED,
+            Self::Create { .. } => copy::STACK_CREATE_FAILED,
+            Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackOutcome {
+    Previewed(Box<StackPreview>),
+    Done,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackRefusal {
+    NoSelection,
+    NoPreview,
+    Rename,
+    Create,
+    NoPause,
+    UnknownRow,
+}
+
+impl StackRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::NoSelection => copy::STACK_REFUSAL_NO_SELECTION,
+            Self::NoPreview => copy::STACK_REFUSAL_NO_PREVIEW,
+            Self::Rename => copy::STACK_REFUSAL_RENAME,
+            Self::Create => copy::STACK_REFUSAL_CREATE,
+            Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
+            Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackEntry {
+    pub label: String,
+    pub detail: String,
+    pub actions: Vec<(StackAction, &'static str)>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StackSections {
+    pub heading: String,
+    pub stacks: Vec<StackEntry>,
+    pub branches: Vec<StackEntry>,
+    pub preview: Vec<StackEntry>,
+    pub operations: Vec<StackEntry>,
+    pub candidates: Vec<StackEntry>,
+    pub restore_points: Vec<StackEntry>,
+    pub can_preview: bool,
+    pub can_apply: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StackBody {
+    Loading,
+    Notice(&'static str),
+    Sections(Box<StackSections>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pending {
+    Abort(String),
+    Restore(String),
+}
+
+#[derive(Debug, Default)]
+pub struct StackModel {
+    open: bool,
+    loading: bool,
+    data: Option<StackPanelData>,
+    preview: Option<StackPreview>,
+    draft: String,
+    pending: Option<Pending>,
+}
+
+fn stack_title(stack: &Stack) -> String {
+    match &stack.display_name {
+        Some(name) => name.clone(),
+        None => copy::STACK_UNNAMED.to_owned(),
+    }
+}
+
+fn outcome_label(outcome: &StackNodeOutcome) -> &'static str {
+    match outcome {
+        StackNodeOutcome::InSync => copy::STACK_OUTCOME_IN_SYNC,
+        StackNodeOutcome::ParentMoved { .. } => copy::STACK_OUTCOME_PARENT_MOVED,
+        StackNodeOutcome::TipMovedExternally => copy::STACK_OUTCOME_TIP_MOVED,
+        StackNodeOutcome::ParentMovedAndTipMovedExternally { .. } => copy::STACK_OUTCOME_BOTH_MOVED,
+        StackNodeOutcome::ParentMerged { .. } => copy::STACK_OUTCOME_PARENT_MERGED,
+        StackNodeOutcome::Conflicted => copy::STACK_OUTCOME_CONFLICTED,
+        StackNodeOutcome::Orphaned => copy::STACK_OUTCOME_ORPHANED,
+        StackNodeOutcome::JoinBlocked { .. } => copy::STACK_OUTCOME_JOIN_BLOCKED,
+    }
+}
+
+fn verdict_label(verdict: StackNodePreviewVerdict) -> &'static str {
+    match verdict {
+        StackNodePreviewVerdict::Unchanged => copy::STACK_VERDICT_UNCHANGED,
+        StackNodePreviewVerdict::Clean => copy::STACK_VERDICT_CLEAN,
+        StackNodePreviewVerdict::AutoResolved => copy::STACK_VERDICT_AUTO_RESOLVED,
+        StackNodePreviewVerdict::NeedsResolution => copy::STACK_VERDICT_NEEDS_RESOLUTION,
+        StackNodePreviewVerdict::JoinTreeDiverged => copy::STACK_VERDICT_JOIN_DIVERGED,
+        StackNodePreviewVerdict::BlockedByUpstreamConflict => copy::STACK_VERDICT_BLOCKED,
+    }
+}
+
+fn unavailable_label(reason: StackBranchUnavailable) -> &'static str {
+    match reason {
+        StackBranchUnavailable::MissingBranch => copy::STACK_UNAVAILABLE_MISSING_BRANCH,
+        StackBranchUnavailable::MissingParent => copy::STACK_UNAVAILABLE_MISSING_PARENT,
+        StackBranchUnavailable::NoCommonAncestor => copy::STACK_UNAVAILABLE_NO_ANCESTOR,
+    }
+}
+
+fn pull_request_label(state: &PrQueryState) -> &'static str {
+    match state {
+        PrQueryState::Open => copy::STACK_PR_OPEN,
+        PrQueryState::Merged => copy::STACK_PR_MERGED,
+        PrQueryState::Closed => copy::STACK_PR_CLOSED,
+        PrQueryState::Locked => copy::STACK_PR_LOCKED,
+    }
+}
+
+fn review_label(decision: PrReviewDecision) -> &'static str {
+    match decision {
+        PrReviewDecision::Approved => copy::STACK_REVIEW_APPROVED,
+        PrReviewDecision::ChangesRequested => copy::STACK_REVIEW_CHANGES,
+        PrReviewDecision::ReviewRequired => copy::STACK_REVIEW_REQUIRED,
+    }
+}
+
+fn operation_state_label(state: &StackOperationState) -> &'static str {
+    match state {
+        StackOperationState::Planned => copy::STACK_OPERATION_PLANNED,
+        StackOperationState::Running => copy::STACK_OPERATION_RUNNING,
+        StackOperationState::Paused { .. } => copy::STACK_OPERATION_PAUSED,
+        StackOperationState::Completed => copy::STACK_OPERATION_COMPLETED,
+        StackOperationState::Aborted => copy::STACK_OPERATION_ABORTED,
+        StackOperationState::Failed { .. } => copy::STACK_OPERATION_FAILED,
+    }
+}
+
+fn operation_kind_label(kind: StackOperationKind) -> &'static str {
+    match kind {
+        StackOperationKind::Restack => copy::STACK_KIND_RESTACK,
+        StackOperationKind::Submit => copy::STACK_KIND_SUBMIT,
+        StackOperationKind::Import => copy::STACK_KIND_IMPORT,
+    }
+}
+
+fn pause_reason_label(reason: StackPauseReason) -> &'static str {
+    match reason {
+        StackPauseReason::Conflict => copy::STACK_PAUSE_CONFLICT,
+        StackPauseReason::JoinTreeDiverged => copy::STACK_PAUSE_JOIN,
+        StackPauseReason::Cancelled => copy::STACK_PAUSE_CANCELLED,
+    }
+}
+
+fn joined(parts: Vec<String>) -> String {
+    parts.join(copy::STACK_DETAIL_SEPARATOR)
+}
+
+fn branch_detail(
+    summary: Option<&StackBranchSummary>,
+    outcome: Option<&StackNodeOutcome>,
+) -> String {
+    let state = match outcome {
+        Some(outcome) => outcome_label(outcome),
+        None => copy::STACK_OUTCOME_UNKNOWN,
+    };
+    let mut parts = vec![state.to_owned()];
+    if let Some(summary) = summary {
+        parts.push(summary.parent_branch.clone());
+        parts.push(copy::stack_ahead_behind(summary.ahead, summary.behind));
+        parts.push(copy::stack_diffstat(
+            summary.files_changed,
+            summary.additions,
+            summary.deletions,
+        ));
+        if summary.checked_out {
+            parts.push(copy::STACK_CHECKED_OUT.to_owned());
+        }
+        if let Some(reason) = summary.unavailable {
+            parts.push(unavailable_label(reason).to_owned());
+        }
+        if let Some(request) = &summary.pull_request {
+            parts.push(pull_request_label(&request.state).to_owned());
+            parts.extend(request.review_decision.map(|decision| review_label(decision).to_owned()));
+            parts.extend(request.ci_status.clone());
+            if request.stale {
+                parts.push(copy::STACK_PR_STALE.to_owned());
+            }
+        }
+    }
+    joined(parts)
+}
+
+fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
+    let mut parts = vec![operation_state_label(&operation.state).to_owned()];
+    let mut actions = Vec::new();
+    match &operation.state {
+        StackOperationState::Paused { pauses } => {
+            for pause in pauses {
+                parts.push(format!("{} ({})", pause.branch_name, pause_reason_label(pause.reason)));
+            }
+            actions.push((StackAction::Continue(index), copy::STACK_ACTION_CONTINUE));
+            actions.push((StackAction::Skip(index), copy::STACK_ACTION_SKIP));
+            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT));
+        }
+        StackOperationState::Failed { detail } => parts.push(detail.clone()),
+        StackOperationState::Planned | StackOperationState::Running => {
+            actions.push((StackAction::Abort(index), copy::STACK_ACTION_ABORT));
+        }
+        StackOperationState::Completed | StackOperationState::Aborted => {}
+    }
+    StackEntry {
+        label: operation_kind_label(operation.kind).to_owned(),
+        detail: joined(parts),
+        actions,
+    }
+}
+
+fn first_paused_branch(operation: &StackOperation) -> Option<String> {
+    match &operation.state {
+        StackOperationState::Paused { pauses } => {
+            pauses.first().map(|pause| pause.branch_name.clone())
+        }
+        _ => None,
+    }
+}
+
+impl StackModel {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn open(&mut self) {
+        self.open = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.preview = None;
+        self.pending = None;
+    }
+
+    pub fn begin_load(&mut self) {
+        self.loading = true;
+    }
+
+    pub fn set_data(&mut self, data: StackPanelData) {
+        self.loading = false;
+        self.data = Some(data);
+    }
+
+    pub fn finish_failed_load(&mut self) {
+        self.loading = false;
+    }
+
+    pub fn selected_id(&self) -> Option<String> {
+        let selected = self.data.as_ref()?.selected.as_ref()?;
+        Some(selected.id.as_str().to_owned())
+    }
+
+    pub fn draft(&self) -> &str {
+        &self.draft
+    }
+
+    pub fn set_draft(&mut self, draft: String) {
+        self.draft = draft;
+    }
+
+    pub fn set_preview(&mut self, preview: StackPreview) {
+        self.preview = Some(preview);
+    }
+
+    pub fn clear_preview(&mut self) {
+        self.preview = None;
+    }
+
+    pub fn has_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    pub fn body(&self) -> StackBody {
+        let Some(data) = &self.data else {
+            return if self.loading {
+                StackBody::Loading
+            } else {
+                StackBody::Notice(copy::STACK_UNAVAILABLE)
+            };
+        };
+        if matches!(
+            data.listing.discovery_state,
+            shared_types::StackDiscoveryState::RepositoryUnavailable
+        ) {
+            return StackBody::Notice(copy::STACK_UNAVAILABLE);
+        }
+        let mut sections = StackSections {
+            stacks: self.stack_entries(data),
+            operations: data
+                .operations
+                .iter()
+                .enumerate()
+                .map(|(index, operation)| operation_entry(index, operation))
+                .collect(),
+            candidates: data
+                .listing
+                .candidates
+                .iter()
+                .enumerate()
+                .map(|(index, candidate)| StackEntry {
+                    label: copy::stack_candidate_label(
+                        &stack_title(&candidate.stack),
+                        candidate.stack.nodes.len(),
+                    ),
+                    detail: candidate.stack.trunk_branch.clone(),
+                    actions: vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)],
+                })
+                .collect(),
+            restore_points: data
+                .restore_points
+                .iter()
+                .enumerate()
+                .map(|(index, point)| StackEntry {
+                    label: point.operation_id.as_str().to_owned(),
+                    detail: match point.status {
+                        StackRestorePointStatus::Restorable => copy::STACK_RESTORE_AVAILABLE,
+                        StackRestorePointStatus::Refused { .. } => copy::STACK_RESTORE_UNAVAILABLE,
+                    }
+                    .to_owned(),
+                    actions: match point.status {
+                        StackRestorePointStatus::Restorable => {
+                            vec![(StackAction::Restore(index), copy::STACK_ACTION_RESTORE)]
+                        }
+                        StackRestorePointStatus::Refused { .. } => Vec::new(),
+                    },
+                })
+                .collect(),
+            ..StackSections::default()
+        };
+        if let Some(selected) = &data.selected {
+            sections.heading = stack_title(selected);
+            sections.branches = self.branch_entries(data, selected);
+            sections.can_preview = !selected.nodes.is_empty();
+            sections.can_apply = self.preview.is_some();
+        }
+        if let Some(preview) = &self.preview {
+            sections.preview = preview
+                .nodes
+                .iter()
+                .map(|node| StackEntry {
+                    label: node.branch_name.clone(),
+                    detail: verdict_label(node.verdict).to_owned(),
+                    actions: Vec::new(),
+                })
+                .collect();
+        }
+        let empty = sections.stacks.is_empty()
+            && sections.candidates.is_empty()
+            && sections.operations.is_empty();
+        if empty {
+            return StackBody::Notice(copy::STACK_NONE);
+        }
+        StackBody::Sections(Box::new(sections))
+    }
+
+    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackEntry> {
+        let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
+        data.listing
+            .stacks
+            .iter()
+            .enumerate()
+            .map(|(index, stack)| {
+                let current = selected == Some(stack.id.as_str());
+                StackEntry {
+                    label: if current {
+                        copy::marked(copy::STACK_SELECTED_MARK, &stack_title(stack))
+                    } else {
+                        stack_title(stack)
+                    },
+                    detail: joined(vec![
+                        format!("{} {}", copy::STACK_TRUNK, stack.trunk_branch),
+                        copy::stack_branch_count(stack.nodes.len()),
+                    ]),
+                    actions: if current {
+                        Vec::new()
+                    } else {
+                        vec![(StackAction::Select(index), copy::STACK_ACTION_SELECT)]
+                    },
+                }
+            })
+            .collect()
+    }
+
+    fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackEntry> {
+        selected
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                let summary =
+                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
+                let outcome = data
+                    .reconciliations
+                    .iter()
+                    .find(|row| row.branch_name == node.branch_name)
+                    .map(|row| &row.outcome);
+                let checked_out = summary.is_some_and(|summary| summary.checked_out);
+                StackEntry {
+                    label: node.branch_name.clone(),
+                    detail: branch_detail(summary, outcome),
+                    actions: if checked_out {
+                        Vec::new()
+                    } else {
+                        vec![(StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT)]
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn selection_for(&self, index: usize) -> Result<String, StackRefusal> {
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let stack = data.listing.stacks.get(index).ok_or(StackRefusal::UnknownRow)?;
+        Ok(stack.id.as_str().to_owned())
+    }
+
+    fn selected(&self) -> Result<&Stack, StackRefusal> {
+        self.data.as_ref().and_then(|data| data.selected.as_ref()).ok_or(StackRefusal::NoSelection)
+    }
+
+    fn operation(&self, index: usize) -> Result<&StackOperation, StackRefusal> {
+        self.data
+            .as_ref()
+            .and_then(|data| data.operations.get(index))
+            .ok_or(StackRefusal::UnknownRow)
+    }
+
+    pub fn confirmation(&self) -> Option<ManagementConfirmation> {
+        match self.pending.as_ref()? {
+            Pending::Abort(id) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_ABORT_TITLE,
+                warning: copy::STACK_CONFIRM_ABORT_WARNING,
+                confirm: copy::STACK_ACTION_ABORT,
+                subject: id.clone(),
+            }),
+            Pending::Restore(id) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_RESTORE_TITLE,
+                warning: copy::STACK_CONFIRM_RESTORE_WARNING,
+                confirm: copy::STACK_ACTION_RESTORE,
+                subject: id.clone(),
+            }),
+        }
+    }
+
+    pub fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    pub fn confirm(&mut self) -> Option<StackPlan> {
+        match self.pending.take()? {
+            Pending::Abort(id) => Some(StackPlan::Abort(id)),
+            Pending::Restore(id) => Some(StackPlan::Restore(id)),
+        }
+    }
+
+    pub fn request_abort(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let id = self.operation(index)?.id.as_str().to_owned();
+        self.pending = Some(Pending::Abort(id));
+        Ok(())
+    }
+
+    pub fn request_restore(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let id = self
+            .data
+            .as_ref()
+            .and_then(|data| data.restore_points.get(index))
+            .ok_or(StackRefusal::UnknownRow)?
+            .operation_id
+            .as_str()
+            .to_owned();
+        self.pending = Some(Pending::Restore(id));
+        Ok(())
+    }
+
+    pub fn preview_plan(&self) -> Result<StackPlan, StackRefusal> {
+        Ok(StackPlan::Preview(self.selected()?.clone()))
+    }
+
+    pub fn apply_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let preview = self.preview.clone().ok_or(StackRefusal::NoPreview)?;
+        Ok(StackPlan::Apply(self.selected()?.clone(), Box::new(preview)))
+    }
+
+    pub fn continue_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let operation = self.operation(index)?;
+        let branch_name = first_paused_branch(operation).ok_or(StackRefusal::NoPause)?;
+        Ok(StackPlan::Continue { operation_id: operation.id.as_str().to_owned(), branch_name })
+    }
+
+    pub fn skip_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let operation = self.operation(index)?;
+        let branch_name = first_paused_branch(operation).ok_or(StackRefusal::NoPause)?;
+        Ok(StackPlan::Skip { operation_id: operation.id.as_str().to_owned(), branch_name })
+    }
+
+    pub fn adopt_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let candidate = self
+            .data
+            .as_ref()
+            .and_then(|data| data.listing.candidates.get(index))
+            .ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned()))
+    }
+
+    pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let node = self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Checkout(node.branch_name.clone()))
+    }
+
+    pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?.clone();
+        let name = self.draft.trim();
+        if name.is_empty() || name.split_whitespace().count() != NAME_WORDS {
+            return Err(StackRefusal::Rename);
+        }
+        Ok(StackPlan::Rename(stack, name.to_owned()))
+    }
+
+    pub fn create_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let words: Vec<&str> = self.draft.split_whitespace().collect();
+        let [name, trunk, initial] = words.as_slice() else {
+            return Err(StackRefusal::Create);
+        };
+        Ok(StackPlan::Create {
+            name: (*name).to_owned(),
+            trunk_branch: (*trunk).to_owned(),
+            initial_branch: (*initial).to_owned(),
+        })
+    }
+}

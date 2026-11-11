@@ -110,6 +110,7 @@ pub struct RepositoryView {
     author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
+    remote_host: Option<String>,
     sidebar_width: f32,
     inspector: InspectorLayout,
     drag: Option<SplitDrag>,
@@ -144,6 +145,15 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
+        let remote_host = match remote_host_label(&path) {
+            Ok(label) => label,
+            Err(error) => {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
+                });
+                None
+            }
+        };
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -185,6 +195,7 @@ impl RepositoryView {
             author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
+            remote_host,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             inspector: InspectorLayout::default(),
             drag: None,
@@ -761,7 +772,7 @@ impl RepositoryView {
         });
         repository_toolbar_actions(
             matches!(self.state, RepositoryState::Ready(_)),
-            remote_host_label(&self.path),
+            self.remote_host.clone(),
             &handler,
         )
     }

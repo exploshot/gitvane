@@ -18,7 +18,6 @@ const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
 const BRANCH_START_POINT: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
-const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementTab {
@@ -588,7 +587,7 @@ pub fn stash_label(stash: &StashEntry) -> String {
 }
 
 fn join(parts: impl IntoIterator<Item = String>) -> String {
-    parts.into_iter().collect::<Vec<_>>().join(DETAIL_SEPARATOR)
+    parts.into_iter().collect::<Vec<_>>().join(copy::DETAIL_SEPARATOR)
 }
 
 fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
@@ -736,7 +735,7 @@ fn checkout_line(checkout: &SubmoduleCheckout) -> String {
         SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED.to_owned(),
         SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
         SubmoduleCheckout::Available { head, dirty, .. } => {
-            format!("{}{DETAIL_SEPARATOR}{}", head_line(head), dirty_line(dirty))
+            format!("{}{}{}", head_line(head), copy::DETAIL_SEPARATOR, dirty_line(dirty))
         }
     }
 }

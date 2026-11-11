@@ -438,7 +438,17 @@ fn remote_model(draft: &str) -> ManagementModel {
 #[test]
 fn branch_and_remote_tabs_are_listed_with_an_input() {
     let tabs = ManagementTab::ALL;
-    assert!(tabs.len() >= 6);
+    assert_eq!(
+        tabs,
+        [
+            ManagementTab::Worktrees,
+            ManagementTab::Stashes,
+            ManagementTab::Submodules,
+            ManagementTab::BranchHealth,
+            ManagementTab::Branches,
+            ManagementTab::Remotes,
+        ]
+    );
     for tab in [ManagementTab::Branches, ManagementTab::Remotes] {
         assert!(tabs.contains(&tab));
         assert!(tab.input().is_some());

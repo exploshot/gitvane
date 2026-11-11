@@ -18,6 +18,7 @@ type Planned<T> = std::result::Result<T, CommandRefusal>;
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
+const REASON_PATH_NOT_UTF8: &str = "path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {
@@ -102,14 +103,17 @@ impl ToolbarAction {
     }
 }
 
-pub fn remote_host_label(path: &Path) -> Option<String> {
-    let endpoint = parse_repository_endpoint(path.to_str()?).ok()?;
-    match endpoint {
+pub fn remote_host_label(path: &Path) -> Result<Option<String>> {
+    let text = path.to_str().ok_or_else(|| Error::RepositoryUriInvalid {
+        input: path.to_string_lossy().into_owned(),
+        reason: REASON_PATH_NOT_UTF8,
+    })?;
+    Ok(match parse_repository_endpoint(text)? {
         RepositoryEndpoint::Remote { host, port, path } => {
             Some(copy::remote_host(&host, port, &path))
         }
         RepositoryEndpoint::Local { .. } => None,
-    }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

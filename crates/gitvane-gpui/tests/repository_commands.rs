@@ -1,4 +1,5 @@
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandKind, CommandRefusal, CommandsModel, ToolbarAction, command_unavailable,
@@ -344,10 +345,12 @@ fn hook_rejected_push_has_its_own_failure_summary() {
 
 #[test]
 fn toolbar_actions_cover_refresh_and_settings_with_distinct_ids() {
+    assert_eq!(ToolbarAction::ALL, [ToolbarAction::Refresh, ToolbarAction::Settings]);
     let slugs: std::collections::BTreeSet<&str> =
         ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
-    assert_eq!(slugs.len(), ToolbarAction::ALL.len());
-    assert!(ToolbarAction::ALL.len() >= 2);
+    let expected: std::collections::BTreeSet<&str> =
+        [element_ids::SLUG_REFRESH, element_ids::SLUG_SETTINGS].into_iter().collect();
+    assert_eq!(slugs, expected);
     assert!(ToolbarAction::Refresh.requires_ready());
     assert!(!ToolbarAction::Settings.requires_ready());
     for action in ToolbarAction::ALL {
@@ -358,10 +361,16 @@ fn toolbar_actions_cover_refresh_and_settings_with_distinct_ids() {
 #[test]
 fn remote_host_label_names_the_host_and_path_only_for_remote_repositories() {
     let local = std::path::Path::new("/work/repo");
-    assert_eq!(remote_host_label(local), None);
+    assert_eq!(remote_host_label(local).unwrap(), None);
     let remote = std::path::Path::new("remote://build:2222/srv/repo");
-    let label = remote_host_label(remote).expect("remote label");
+    let label = remote_host_label(remote).unwrap().expect("remote label");
     assert!(label.contains("build"));
     assert!(label.contains("2222"));
     assert!(label.contains("/srv/repo"));
+}
+
+#[test]
+fn remote_host_label_refuses_an_unsupported_endpoint_scheme() {
+    let malformed = std::path::Path::new("ftp://build/srv/repo");
+    assert!(remote_host_label(malformed).is_err());
 }

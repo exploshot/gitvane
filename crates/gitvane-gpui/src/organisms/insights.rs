@@ -2,12 +2,12 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 use shared_types::repository_insights::ActivityGrouping;
 
-use crate::atoms::{action_button, action_click, muted_text, section_title, tab_pill, text_action};
+use crate::atoms::{action_click, muted_text, section_title, tab_pill, text_action};
 use crate::copy;
 use crate::element_ids::{
     INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_CLEAR_ID, INSIGHTS_CLOSE_ID,
     INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR,
-    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_OPEN_ID, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
+    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
     INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
     INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
 };
@@ -20,20 +20,6 @@ use crate::molecules::{
     punch_grid, stat_tile, volume_segments,
 };
 use crate::theme;
-
-pub fn insights_toolbar(open: bool, enabled: bool, on_action: &InsightsHandler) -> Div {
-    let label = if open {
-        copy::marked(copy::MARK_DONE, copy::INSIGHTS_OPEN)
-    } else {
-        copy::INSIGHTS_OPEN.to_owned()
-    };
-    div().child(action_button(
-        INSIGHTS_OPEN_ID,
-        label,
-        enabled,
-        action_click(on_action, InsightsAction::Open),
-    ))
-}
 
 fn chart_section(title: &'static str, selector: &'static str, chart: Div) -> Div {
     div()

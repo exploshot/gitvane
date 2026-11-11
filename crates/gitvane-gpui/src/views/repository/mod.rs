@@ -19,21 +19,22 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
-    edited_text, gutter_handle, icon_button, scrolled_rows, search_field, split_gutter,
-    split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    ClickHandler, IconButtonKind, IconName, SurfaceVariant, action_button, control_button,
+    edited_query, edited_text, gutter_handle, icon_button, scrolled_rows, search_field,
+    split_gutter, split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
-    CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
-    INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR,
+    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID,
+    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
+    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID,
+    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
+    KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REPO_PR_OPEN_ID, REPO_SETTINGS_OPEN_ID,
     REPOSITORY_BACK_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
     REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -44,37 +45,39 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
-    InspectionEffect, InspectionMode, IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
-    RepositorySettingsModel, RepositoryShortcut, RepositorySurface, RepositorySurfaces,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackAction, StackModel, ToolbarAction, ToolbarMenu, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView,
-    remote_host_label, repository_tab_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect, worktree_rows,
+    GraphModel, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsAction,
+    InsightsModel, InspectionEffect, InspectionMode, IssuesAction, IssuesModel, LineAnchor,
+    Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction,
+    MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel, ToolbarAction,
+    ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
+    WorktreeRowView, remote_host_label, repository_tab_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
-    centre_bar, centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
+    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
+    Switcher, centre_bar, centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
+    segmented_control, switcher_button,
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
     CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions, DetailIntent, DiffViewer,
     FileAction, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler,
     RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor,
-    ToggleSidebar, ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions,
-    WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, commit_rows_scope, diff_viewer,
-    discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
-    working_tree,
+    ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen,
+    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
+    diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
+    source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
 };
+use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
@@ -1265,11 +1268,26 @@ impl RepositoryView {
         let menu: MenuHandler = Rc::new(move |action: MenuAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.menu_action(action, cx))
         });
+        let remotes = match &self.state {
+            RepositoryState::Ready(data) => data
+                .remotes
+                .iter()
+                .map(|remote| remote.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
+            _ => String::new(),
+        };
+        let registry = cx.try_global::<ShortcutRegistry>().cloned();
         repository_toolbar_actions(
-            matches!(self.state, RepositoryState::Ready(_)),
-            self.remote_host.clone(),
-            compact,
-            self.toolbar_menu,
+            &ToolbarState {
+                ready: matches!(self.state, RepositoryState::Ready(_)),
+                compact,
+                running: self.commands.running(),
+                remote_host: self.remote_host.clone(),
+                remotes,
+                open_menu: self.toolbar_menu,
+                shortcuts: registry.as_ref(),
+            },
             &ToolbarHandlers { toolbar: &toolbar, command: &self.command_handler(cx), menu: &menu },
         )
     }
@@ -1969,62 +1987,155 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn show_history(&mut self, cx: &mut Context<Self>) {
+        self.close_panels();
+        cx.notify();
+    }
+
+    fn history_active(&self) -> bool {
+        !self.issues.is_open()
+            && !self.stack.is_open()
+            && !self.repository_pull_requests.is_open()
+            && !self.insights.is_open()
+            && self.settings.tab().is_none()
+    }
+
+    fn view_segments(&self, cx: &mut Context<Self>) -> Vec<Segment> {
+        let enabled = matches!(self.state, RepositoryState::Ready(_));
+        let stack_action =
+            if self.stack.is_open() { StackAction::Close } else { StackAction::Open };
+        vec![
+            Segment {
+                id: VIEW_HISTORY_ID.into(),
+                label: copy::VIEW_HISTORY,
+                active: self.history_active(),
+                enabled,
+                on_click: Box::new(
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.show_history(cx)),
+                ),
+            },
+            Segment {
+                id: REPO_PR_OPEN_ID.into(),
+                label: copy::REPO_PR_OPEN,
+                active: self.repository_pull_requests.is_open(),
+                enabled,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
+                })),
+            },
+            Segment {
+                id: STACK_TOGGLE_ID.into(),
+                label: copy::STACK_TOGGLE,
+                active: self.stack.is_open(),
+                enabled,
+                on_click: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.stack_action(stack_action, cx)
+                })),
+            },
+            Segment {
+                id: ISSUES_BUTTON_ID.into(),
+                label: copy::ISSUES_TITLE,
+                active: self.issues.is_open(),
+                enabled,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.issues_action(IssuesAction::Open, cx)
+                })),
+            },
+        ]
+    }
+
     fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
+        let enabled = matches!(self.state, RepositoryState::Ready(_));
+        let name = self.path.file_name().map_or_else(
+            || self.path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let repository = switcher_button(Switcher {
+            id: REPOSITORY_BACK_ID.into(),
+            glyph: None,
+            label: name.into(),
+            tooltip: self.path.display().to_string().into(),
+            accent: false,
+            enabled: true,
+            on_click: Box::new(
+                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
+            ),
+        });
         let branch = match &self.state {
             RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
             _ => None,
-        };
+        }
+        .map(|name| {
+            switcher_button(Switcher {
+                id: BRANCH_SWITCHER_ID.into(),
+                glyph: Some(IconName::GitBranch),
+                label: name.into(),
+                tooltip: copy::BRANCH_SWITCHER_TOOLTIP.into(),
+                accent: true,
+                enabled,
+                on_click: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
+                })),
+            })
+        });
         let start = div()
             .flex()
             .flex_shrink_1()
             .items_center()
             .gap(px(theme::TOOLBAR_GAP_PX))
             .min_w_0()
-            .child(div().debug_selector(|| REPOSITORY_BACK_ID.to_owned()).child(action_button(
-                REPOSITORY_BACK_ID,
-                copy::BACK_TO_DASHBOARD,
-                true,
-                cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
-            )))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .child(SharedString::from(self.path.display().to_string())),
-            )
-            .children(branch.map(|name| {
-                div()
-                    .font_family(theme::MONO_FONT_FAMILY)
-                    .text_sm()
-                    .text_color(rgb(theme::palette().teal))
-                    .child(SharedString::from(name))
-            }))
-            .child(toolbar_divider());
-        let centre = div()
-            .flex()
-            .flex_1()
-            .flex_wrap()
-            .items_center()
-            .justify_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
-            .min_w_0()
-            .child(self.insights_toolbar(cx))
-            .child(self.stack_toolbar(cx))
-            .child(self.issues_toolbar(cx))
-            .child(self.settings_toolbar(cx))
-            .child(self.pull_requests_toolbar(cx));
+            .child(repository)
+            .children(branch)
+            .child(toolbar_divider())
+            .child(segmented_control(self.view_segments(cx)))
+            .child(self.panel_buttons(enabled, cx));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
             .flex_wrap()
             .items_center()
+            .justify_between()
             .gap(px(theme::TOOLBAR_GAP_PX))
             .px(px(theme::TOOLBAR_PADDING_X_PX))
             .min_h(px(theme::TOOLBAR_HEIGHT_PX))
             .child(start)
-            .child(centre)
             .child(self.toolbar_actions(compact, cx))
+    }
+
+    fn panel_buttons(&self, enabled: bool, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::TOOLBAR_GAP_PX))
+            .child(
+                control_button(
+                    INSIGHTS_OPEN_ID,
+                    IconName::Gauge,
+                    Some(copy::INSIGHTS_OPEN.into()),
+                    copy::INSIGHTS_OPEN.into(),
+                    enabled,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.insights_action(InsightsAction::Open, cx)
+                    }),
+                )
+                .debug_selector(|| INSIGHTS_OPEN_ID.to_owned()),
+            )
+            .child(
+                control_button(
+                    REPO_SETTINGS_OPEN_ID,
+                    IconName::FolderGit2,
+                    Some(copy::REPO_SETTINGS_OPEN.into()),
+                    copy::REPO_SETTINGS_OPEN.into(),
+                    enabled,
+                    cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.settings_action(
+                            RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                            cx,
+                        )
+                    }),
+                )
+                .debug_selector(|| REPO_SETTINGS_OPEN_ID.to_owned()),
+            )
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {

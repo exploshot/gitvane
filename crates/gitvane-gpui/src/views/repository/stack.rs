@@ -12,7 +12,7 @@ use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
 use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
-use crate::organisms::{StackHandler, stack_panel, stack_toolbar};
+use crate::organisms::{StackHandler, stack_panel};
 
 impl RepositoryView {
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
@@ -151,11 +151,6 @@ impl RepositoryView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn stack_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        stack_toolbar(self.stack.is_open(), enabled, &self.stack_handler(cx))
     }
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

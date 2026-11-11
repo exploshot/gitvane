@@ -1,8 +1,15 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful,
+    Transformation, Window, div, percentage, px, rgb,
+};
 
 use crate::atoms::{IconName, IconSize, icon_sized, pressable, text_tooltip};
 use crate::theme;
+
+const SPINNER_ANIMATION: &str = "spinner";
 
 pub fn action_button(
     id: impl Into<ElementId>,
@@ -77,6 +84,7 @@ pub fn control_button(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
+    let id: ElementId = id.into();
     pressable(
         div()
             .flex()
@@ -86,12 +94,31 @@ pub fn control_button(
             .py(px(theme::CONTROL_BUTTON_PADDING_Y_PX))
             .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
             .text_sm()
-            .child(icon_sized(glyph, IconSize::Tiny, palette.text_secondary))
+            .child(control_glyph(&id, glyph))
             .children(label),
         id,
         enabled,
         on_click,
     )
     .tooltip(text_tooltip(tooltip))
-    .when(enabled, |button| button.hover(|hover| hover.bg(rgb(palette.surface_raised))))
+    .when(enabled, |button| {
+        button
+            .hover(|hover| hover.bg(rgb(palette.surface_raised)))
+            .active(|pressed| pressed.bg(rgb(palette.accent_bg)))
+    })
+}
+
+fn control_glyph(id: &ElementId, glyph: IconName) -> AnyElement {
+    let icon = icon_sized(glyph, IconSize::Tiny, theme::palette().text_secondary);
+    if glyph != IconName::LoaderCircle {
+        return icon.into_any_element();
+    }
+    icon.with_animation(
+        (id.clone(), SPINNER_ANIMATION),
+        Animation::new(Duration::from_millis(theme::SPINNER_PERIOD_MS)).repeat(),
+        |spinner, progress| {
+            spinner.with_transformation(Transformation::rotate(percentage(progress)))
+        },
+    )
+    .into_any_element()
 }

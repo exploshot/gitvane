@@ -14,7 +14,6 @@ use crate::messages::MessageSeverity;
 use crate::model::{RepositoryPullRequestsAction, sync_outcome};
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
-    repository_pull_requests_toolbar,
 };
 use crate::pull_requests::now_seconds;
 
@@ -147,11 +146,6 @@ impl RepositoryView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn pull_requests_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        repository_pull_requests_toolbar(enabled, &self.pull_requests_handler(cx))
     }
 
     pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Option<Div> {

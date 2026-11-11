@@ -16,7 +16,7 @@ use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::track;
 use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, epoch_day};
 use crate::molecules::InsightsHandler;
-use crate::organisms::{insights_panel, insights_toolbar};
+use crate::organisms::insights_panel;
 
 struct FieldSpec {
     id: &'static str,
@@ -122,11 +122,6 @@ impl RepositoryView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn insights_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        insights_toolbar(self.insights.is_open(), enabled, &self.insights_handler(cx))
     }
 
     pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

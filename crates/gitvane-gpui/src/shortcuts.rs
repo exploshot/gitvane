@@ -372,7 +372,14 @@ pub struct ShortcutRegistry {
     entries: Vec<ShortcutEntry>,
 }
 
+impl gpui::Global for ShortcutRegistry {}
+
 impl ShortcutRegistry {
+    pub fn chord_label(&self, id: &str) -> Option<SharedString> {
+        let entry = self.entries.iter().find(|entry| entry.id == id)?;
+        entry.chord.as_ref().map(|chord| chord.label(self.platform))
+    }
+
     pub fn defaults(platform: Platform) -> Self {
         let entries = SPECS
             .iter()

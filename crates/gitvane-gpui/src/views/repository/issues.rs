@@ -15,7 +15,7 @@ use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
-use crate::organisms::{IssuesHandler, issues_panel, issues_toolbar};
+use crate::organisms::{IssuesHandler, issues_panel};
 
 struct IssuesInput {
     id: &'static str,
@@ -188,11 +188,6 @@ impl RepositoryView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn issues_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        issues_toolbar(self.issues.is_open(), enabled, &self.issues_handler(cx))
     }
 
     pub(super) fn issues_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

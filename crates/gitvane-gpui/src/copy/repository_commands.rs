@@ -77,6 +77,10 @@ pub fn command_options_of(label: &str) -> String {
     format!("{label} options")
 }
 
+pub fn with_shortcut(label: &str, chord: &str) -> String {
+    format!("{label} ({chord})")
+}
+
 pub const TOOLBAR_COMMIT: &str = "Commit";
 pub const BRANCH_MENU: &str = "Branch actions";
 pub const NETWORK_MENU: &str = "Remote repository actions";
@@ -85,3 +89,5 @@ pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
 pub const MENU_COMPARE_WITH_CURRENT: &str = "Compare with current…";
 pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
+pub const VIEW_HISTORY: &str = "History";
+pub const BRANCH_SWITCHER_TOOLTIP: &str = "Switch branch";

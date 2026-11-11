@@ -174,7 +174,10 @@ impl AppShell {
             Ok(registry)
         });
         match rebound {
-            Ok(registry) => self.footer.update(cx, |footer, cx| footer.set_registry(registry, cx)),
+            Ok(registry) => {
+                cx.set_global(registry.clone());
+                self.footer.update(cx, |footer, cx| footer.set_registry(registry, cx))
+            }
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
         }
     }

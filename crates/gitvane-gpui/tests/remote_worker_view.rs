@@ -16,13 +16,14 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    COMMAND_PANEL_SELECTOR, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID,
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, OPERATIONS_BAR_SELECTOR,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
-    SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
-    command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id, toolbar_menu_item_id,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR,
+    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, OPERATIONS_BAR_SELECTOR,
+    REPO_PR_OPEN_ID, REPOSITORY_BACK_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR,
+    SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU,
+    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR, STACK_TOGGLE_ID,
+    VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
+    command_options_id, command_run_id, commit_row_selector, management_action_id,
+    management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -1107,4 +1108,62 @@ fn an_unavailable_host_state_renders_one_typed_note() {
         .map(|row| row.label.as_str())
         .collect();
     assert_eq!(labels, vec![copy::HOST_UNAVAILABLE]);
+}
+
+#[test]
+fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_right() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "toolbar actions", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
+    });
+    let ordered = [
+        REPOSITORY_BACK_ID.to_owned(),
+        BRANCH_SWITCHER_ID.to_owned(),
+        VIEW_HISTORY_ID.to_owned(),
+        REPO_PR_OPEN_ID.to_owned(),
+        STACK_TOGGLE_ID.to_owned(),
+        ISSUES_BUTTON_ID.to_owned(),
+        toolbar_action_id(SLUG_REFRESH).to_string(),
+        toolbar_action_id(SLUG_COMMIT).to_string(),
+        toolbar_action_id(SLUG_BRANCHES).to_string(),
+        toolbar_action_id(SLUG_BRANCH_MENU).to_string(),
+        command_run_id(CommandKind::Fetch.slug()).to_string(),
+        command_run_id(CommandKind::Pull.slug()).to_string(),
+        command_run_id(CommandKind::Push.slug()).to_string(),
+        toolbar_action_id(SLUG_SETTINGS).to_string(),
+    ];
+    assert_eq!(ordered.len(), 14);
+    let lefts: Vec<_> = ordered
+        .iter()
+        .map(|selector| support::bounds(window, selector.clone()).unwrap().left())
+        .collect();
+    for pair in lefts.windows(2) {
+        assert!(pair[0] < pair[1], "toolbar order {lefts:?}");
+    }
+    drop(mounted.view);
+}
+
+#[test]
+fn the_history_segment_is_active_until_another_view_opens_and_returns_on_click() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "view segments", |cx| {
+        support::bounds(cx, STACK_TOGGLE_ID.to_owned()).is_some()
+    });
+    click_support::click(window, STACK_TOGGLE_ID.to_owned());
+    wait_redrawn(window, "stack open", |cx| {
+        support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    click_support::click(window, VIEW_HISTORY_ID.to_owned());
+    wait_redrawn(window, "history shown", |cx| {
+        support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none()
+    });
+    drop(mounted.view);
 }

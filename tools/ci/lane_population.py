@@ -289,7 +289,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
     ('gitvane-gpui', 'remote_worker_panel', 8),
-    ('gitvane-gpui', 'remote_worker_view', 27),
+    ('gitvane-gpui', 'remote_worker_view', 29),
     ('gitvane-gpui', 'messages_tracing', 1),
 )
 TOOLS_CI_TEST_COUNT = 905
@@ -375,7 +375,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/working_tree': '28740de8b2b5b5aa4003505a1dbb3bb1867d74735bb129f094b0ee421c673e22',
     'gitvane-gpui/repository_commands': 'f4d5897fb58e0f57d9195d2d573962be6eb0f2d39f3e0793ea5ef90f6bfee0b6',
     'gitvane-gpui/messages_tracing': '6ac923bf43571caad7002b4d8b49ae70c0599744fb8ecff2693f44c5c4fbb86c',
-    'gitvane-gpui/remote_worker_view': 'fda708c85ae3e5b26e97b910ed70226d624ce473f27101c87fc3fe8940fb940c',
+    'gitvane-gpui/remote_worker_view': 'a48d108edfb5d07229bce8f5562d15f78530700f362e9a907361916de1920b9b',
     'gitvane-gpui/remote_workers': '226c0ca3545ee2859c5cc4ab04e04272524f3f720d10d37cfe1739b6832c98f1',
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',

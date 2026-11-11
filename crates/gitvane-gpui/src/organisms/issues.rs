@@ -1,32 +1,17 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
+use crate::atoms::{ActionHandler, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_BUTTON_ID, ISSUES_CLOSE_ID, ISSUES_LIST_ID, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR,
-    ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID, ISSUES_SORT_ID, ISSUES_STATE_ID, issue_action_id,
-    issue_row_id,
+    ISSUES_CLOSE_ID, ISSUES_LIST_ID, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_REFRESH_ID, ISSUES_SORT_ID, ISSUES_STATE_ID, issue_action_id, issue_row_id,
 };
 use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssuesAction, IssuesBody};
 use crate::molecules::{action_row, empty_state};
 use crate::theme;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
-
-pub fn issues_toolbar(active: bool, enabled: bool, on_action: &IssuesHandler) -> Div {
-    let label = if active {
-        copy::marked(copy::MARK_DONE, copy::ISSUES_TITLE)
-    } else {
-        copy::ISSUES_TITLE.to_owned()
-    };
-    div().child(action_button(
-        ISSUES_BUTTON_ID,
-        label,
-        enabled,
-        action_click(on_action, IssuesAction::Open),
-    ))
-}
 
 fn issue_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
     div().child(

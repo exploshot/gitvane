@@ -5,9 +5,8 @@ use crate::atoms::{ActionHandler, action_button, action_click, section_title, te
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, REPO_SETTINGS_BAR_SELECTOR, REPO_SETTINGS_CLOSE_ID,
-    REPO_SETTINGS_LIST_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_OPEN_ID,
-    REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id, repo_settings_row_id,
-    repo_settings_tab_id,
+    REPO_SETTINGS_LIST_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
+    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
 };
 use crate::model::{
     ManagementConfirmation, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsTab,
@@ -17,15 +16,6 @@ use crate::organisms::discard_confirmation;
 use crate::theme;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
-
-pub fn repository_settings_toolbar(enabled: bool, on_action: &RepositorySettingsHandler) -> Div {
-    div().child(action_button(
-        REPO_SETTINGS_OPEN_ID,
-        copy::REPO_SETTINGS_OPEN,
-        enabled,
-        action_click(on_action, RepositorySettingsAction::Select(RepositorySettingsTab::General)),
-    ))
-}
 
 fn tab_bar(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
     div()

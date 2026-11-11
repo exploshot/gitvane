@@ -62,8 +62,8 @@ pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAct
 pub use discard_confirmation::discard_confirmation;
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
-pub use insights::{insights_panel, insights_toolbar};
-pub use issues::{IssuesHandler, issues_panel, issues_toolbar};
+pub use insights::insights_panel;
+pub use issues::{IssuesHandler, issues_panel};
 pub use layer_build::layer_build;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
@@ -75,17 +75,14 @@ pub use operations::{
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{
-    CommandHandler, MenuHandler, ToolbarHandler, ToolbarHandlers, command_options_panel,
-    repository_toolbar_actions,
+    CommandHandler, MenuHandler, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    command_options_panel, repository_toolbar_actions,
 };
 pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
-    repository_pull_requests_toolbar,
 };
 pub use repository_row::{RepositoryRowHandlers, repository_row};
-pub use repository_settings::{
-    RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
-};
+pub use repository_settings::{RepositorySettingsHandler, repository_settings_panel};
 pub use repository_sidebar::{
     SelectRef, SidebarActions, SidebarFrame, ToggleSection, ToggleSidebar, repository_sidebar,
 };
@@ -98,7 +95,7 @@ pub use settings_tree::settings_tree;
 pub use shortcuts_modal::shortcuts_modal;
 pub use source_dialog::source_dialog;
 pub use source_editor::{SourceAction, SourceEditor, source_editor};
-pub use stack::{StackHandler, stack_panel, stack_toolbar};
+pub use stack::{StackHandler, stack_panel};
 pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar};
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabStrip, tab_strip};

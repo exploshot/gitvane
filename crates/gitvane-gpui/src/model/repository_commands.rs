@@ -14,6 +14,7 @@ use crate::copy;
 use crate::element_ids;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
+use crate::shortcuts;
 
 type Planned<T> = std::result::Result<T, CommandRefusal>;
 
@@ -37,6 +38,14 @@ impl CommandKind {
             Self::Fetch => "fetch",
             Self::Pull => "pull",
             Self::Push => "push",
+        }
+    }
+
+    pub fn shortcut_id(self) -> &'static str {
+        match self {
+            Self::Fetch => shortcuts::FETCH_REPOSITORY_ID,
+            Self::Pull => shortcuts::PULL_REPOSITORY_ID,
+            Self::Push => shortcuts::PUSH_REPOSITORY_ID,
         }
     }
 
@@ -100,6 +109,14 @@ impl ToolbarAction {
             Self::Commit => copy::TOOLBAR_COMMIT,
             Self::Branch => copy::MANAGE_BRANCHES,
             Self::Settings => copy::REPOSITORY_SETTINGS,
+        }
+    }
+
+    pub fn shortcut_id(self) -> Option<&'static str> {
+        match self {
+            Self::Refresh => Some(shortcuts::REFRESH_REPOSITORY_ID),
+            Self::Commit => Some(shortcuts::COMMIT_STAGED_ID),
+            Self::Branch | Self::Settings => None,
         }
     }
 
@@ -485,7 +502,7 @@ pub struct CommandsModel {
     options: Option<RepositoryCommandOptions>,
     draft: RepositoryCommandOptions,
     open: Option<CommandKind>,
-    busy: bool,
+    running: Option<CommandKind>,
 }
 
 impl CommandsModel {
@@ -506,11 +523,15 @@ impl CommandsModel {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.busy
+        self.running.is_some()
+    }
+
+    pub fn running(&self) -> Option<CommandKind> {
+        self.running
     }
 
     pub fn finish(&mut self) {
-        self.busy = false;
+        self.running = None;
     }
 
     pub fn close(&mut self) {
@@ -587,11 +608,11 @@ impl CommandsModel {
         remotes: &[RemoteEntry],
         branch: Option<&str>,
     ) -> Planned<CommandPlan> {
-        if self.busy {
+        if self.running.is_some() {
             return Err(CommandRefusal::Busy);
         }
         let plan = build_plan(kind, options, remotes, branch)?;
-        self.busy = true;
+        self.running = Some(kind);
         Ok(plan)
     }
 }

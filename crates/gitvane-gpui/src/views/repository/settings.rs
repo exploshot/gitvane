@@ -10,9 +10,7 @@ use crate::model::{
     ManagementTab, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
     RepositorySettingsModel, RepositorySettingsTab,
 };
-use crate::organisms::{
-    RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
-};
+use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
 
 fn stored<T>(
@@ -159,11 +157,6 @@ impl RepositoryView {
             }
         })
         .detach();
-    }
-
-    pub(super) fn settings_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        repository_settings_toolbar(enabled, &self.settings_handler(cx))
     }
 
     pub(super) fn settings_panel(&self, cx: &mut Context<Self>) -> Option<Div> {

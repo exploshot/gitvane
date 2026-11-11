@@ -7,7 +7,7 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_CLOSE_ID, REPO_PR_LIST_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_OPEN_ID, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
+    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalRowView, PullRequestRowView, RepositoryPullRequestsAction,
@@ -24,18 +24,6 @@ pub struct RepositoryPullRequestsView<'a> {
     pub syncing: bool,
     pub selected: Option<u64>,
     pub ci: Option<&'a CiInsightsBody>,
-}
-
-pub fn repository_pull_requests_toolbar(
-    enabled: bool,
-    on_action: &RepositoryPullRequestsHandler,
-) -> Div {
-    div().child(action_button(
-        REPO_PR_OPEN_ID,
-        copy::REPO_PR_OPEN,
-        enabled,
-        action_click(on_action, RepositoryPullRequestsAction::Open),
-    ))
 }
 
 fn scroll_list(rows: impl IntoIterator<Item = Div>) -> Div {

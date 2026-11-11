@@ -442,7 +442,7 @@ fn remote_host_label_refuses_an_unsupported_endpoint_scheme() {
 fn a_running_command_makes_the_toolbar_not_idle_for_every_kind() {
     use gitvane_gpui::atoms::FocusRing;
     use gitvane_gpui::organisms::ToolbarState;
-    let mut cx = gpui::TestAppContext::single();
+    let cx = gpui::TestAppContext::single();
     let focus = FocusRing::default();
     let idle_states = cx.update(|cx| {
         let state = |ready: bool, running: Option<CommandKind>| ToolbarState {

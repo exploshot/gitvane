@@ -159,3 +159,7 @@ path = "tests/context_menu.rs"
 [[test]]
 name = "repository_insights"
 path = "tests/repository_insights.rs"
+
+[[test]]
+name = "ci_insights"
+path = "tests/ci_insights.rs"

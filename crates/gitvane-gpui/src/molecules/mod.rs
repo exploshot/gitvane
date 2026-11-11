@@ -4,6 +4,7 @@ mod appearance_preview;
 mod attention_row;
 mod branch_chip;
 mod changed_file_row;
+mod ci_tables;
 mod code_search_hit;
 mod commit_header;
 mod commit_row;
@@ -53,6 +54,7 @@ pub use empty_state::empty_state;
 pub use graph_column_header::{ColumnDragStart, graph_column_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::hunk_header;
+pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use image_compare::image_compare;
 pub use insight_charts::{
     InsightsHandler, bar_chart, churn_segments, commit_lines, heat_calendar, punch_grid, stat_tile,

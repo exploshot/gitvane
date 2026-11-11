@@ -14,6 +14,7 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod ci_insights;
 mod insights;
 mod inspection;
 mod inspector;
@@ -52,6 +53,10 @@ pub use account_form::{
     sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use ci_insights::{
+    CiAction, CiBody, CiCheckRow, CiInsightsModel, CiPanelView, CiReadyView, CiSlowRow, CiTarget,
+    CiTrendBar,
+};
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};

@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, DashboardPullRequests};
@@ -8,11 +9,22 @@ use shared_errors::Result;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::ClickHandler;
+use crate::ci_insights::CiInsightsRuntime;
 use crate::copy;
+use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
-use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
-use crate::organisms::{PullRequestCardHandlers, pull_request_card};
+use crate::model::{
+    CiAction, CiInsightsModel, CiTarget, PullRequestCardState, PullRequestRowView, is_browsable,
+};
+use crate::organisms::{
+    CiInsightsHandler, PullRequestCardHandlers, ci_insights_panel, pull_request_card,
+};
 use crate::pull_requests::{PullRequestRuntime, now_seconds};
+
+struct CiAttachment {
+    runtime: Arc<CiInsightsRuntime>,
+    jobs: Entity<BackgroundJobs>,
+}
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
@@ -24,6 +36,8 @@ pub struct PullRequestPanel {
     syncing: bool,
     generation: u64,
     sweep_pending: bool,
+    ci_insights: CiInsightsModel,
+    ci_attachment: Option<CiAttachment>,
 }
 
 impl PullRequestPanel {
@@ -42,6 +56,8 @@ impl PullRequestPanel {
             syncing: false,
             generation: 0,
             sweep_pending: false,
+            ci_insights: CiInsightsModel::default(),
+            ci_attachment: None,
         };
         let restoring = runtime.restore();
         let initial_messages = messages.clone();
@@ -91,6 +107,77 @@ impl PullRequestPanel {
         })
         .detach();
         panel
+    }
+
+    pub fn with_ci_insights(
+        mut self,
+        runtime: Arc<CiInsightsRuntime>,
+        jobs: Entity<BackgroundJobs>,
+    ) -> Self {
+        self.ci_attachment = Some(CiAttachment { runtime, jobs });
+        self
+    }
+
+    fn open_ci_insights(&mut self, target: CiTarget, cx: &mut Context<Self>) {
+        let generation = self.ci_insights.open(target.clone());
+        self.load_ci_insights(generation, target, cx);
+    }
+
+    fn refresh_ci_insights(&mut self, cx: &mut Context<Self>) {
+        if self.ci_insights.is_loading() {
+            return;
+        }
+        if let Some((generation, target)) = self.ci_insights.refresh() {
+            self.load_ci_insights(generation, target, cx);
+        }
+    }
+
+    fn ci_action(&mut self, action: CiAction, cx: &mut Context<Self>) {
+        match action {
+            CiAction::Refresh => self.refresh_ci_insights(cx),
+            CiAction::Close => {
+                self.ci_insights.close();
+                cx.notify();
+            }
+        }
+    }
+
+    fn load_ci_insights(&mut self, generation: u64, target: CiTarget, cx: &mut Context<Self>) {
+        cx.notify();
+        let Some(attachment) = &self.ci_attachment else {
+            return;
+        };
+        let reading = attachment.runtime.collect(target);
+        let jobs = attachment.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CI, reading, cx).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| panel.finish_ci_insights(generation, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn finish_ci_insights(
+        &mut self,
+        generation: u64,
+        outcome: Result<shared_types::repository_insights::CiInsights>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(insights) => {
+                self.ci_insights.apply(generation, insights);
+            }
+            Err(error) => {
+                if self.ci_insights.fail(generation) {
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push(copy::CI_FAILED, Some(error.to_string()), cx)
+                    });
+                }
+            }
+        }
+        cx.notify();
     }
 
     fn rebuild(&mut self) {
@@ -234,11 +321,31 @@ impl Render for PullRequestPanel {
             let row = row.clone();
             Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| this.open_row(&row, cx)))
         };
+        let on_trends = |row: &PullRequestRowView| -> ClickHandler {
+            let target = row.ci_target.clone();
+            Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_ci_insights(target.clone(), cx)
+            }))
+        };
+        let ci_handler: CiInsightsHandler = {
+            let panel = cx.entity().downgrade();
+            Rc::new(move |action, cx| {
+                if let Some(panel) = panel.upgrade() {
+                    panel.update(cx, |panel, cx| panel.ci_action(action, cx));
+                }
+            })
+        };
         let handlers = PullRequestCardHandlers {
             on_filter: &on_filter,
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
             on_row: &on_row,
+            on_trends: self.ci_attachment.as_ref().map(|_| &on_trends as _),
         };
-        div().children(pull_request_card(&self.state, self.syncing, handlers))
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(pull_request_card(&self.state, self.syncing, handlers))
+            .children(self.ci_insights.view().map(|view| ci_insights_panel(&view, &ci_handler)))
     }
 }

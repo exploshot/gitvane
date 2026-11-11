@@ -1,4 +1,5 @@
 pub mod atoms;
+pub mod ci_insights;
 pub mod copy;
 pub mod element_ids;
 pub mod instrumentation;

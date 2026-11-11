@@ -839,3 +839,14 @@ pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }
 pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";
+pub const CI_PANEL_SELECTOR: &str = "ci-insights-panel";
+pub const CI_NOTICE_SELECTOR: &str = "ci-insights-notice";
+pub const CI_CHECKS_SELECTOR: &str = "ci-insights-checks";
+pub const CI_SLOWEST_SELECTOR: &str = "ci-insights-slowest";
+pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
+pub const CI_CLOSE_ID: &str = "ci-insights-close";
+const CI_TRENDS_PREFIX: &str = "ci-insights-open-";
+
+pub fn ci_trends_id(key: &str) -> SharedString {
+    SharedString::from(format!("{CI_TRENDS_PREFIX}{key}"))
+}

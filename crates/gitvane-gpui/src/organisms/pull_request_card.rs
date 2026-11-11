@@ -20,11 +20,13 @@ pub struct PullRequestCardHandlers<'a> {
     pub on_filter: &'a dyn Fn(DashboardPullRequestFilter) -> ClickHandler,
     pub on_sync: ClickHandler,
     pub on_row: &'a dyn Fn(&PullRequestRowView) -> ClickHandler,
+    pub on_trends: Option<&'a dyn Fn(&PullRequestRowView) -> ClickHandler>,
 }
 
 fn group(
     group: &PullRequestGroupView,
     on_row: &dyn Fn(&PullRequestRowView) -> ClickHandler,
+    on_trends: Option<&dyn Fn(&PullRequestRowView) -> ClickHandler>,
 ) -> Div {
     div()
         .flex()
@@ -41,7 +43,11 @@ fn group(
         .children(group.shows_empty_line.then(|| muted_text(copy::PR_GROUP_EMPTY)))
         .children(group.rows.iter().map(|row| {
             let handler = on_row(row);
-            pull_request_row(row, move |event, window, cx| handler(event, window, cx))
+            pull_request_row(
+                row,
+                move |event, window, cx| handler(event, window, cx),
+                on_trends.map(|on_trends| on_trends(row)),
+            )
         }))
 }
 
@@ -67,7 +73,7 @@ fn ready(view: &PullRequestCardView, handlers: &PullRequestCardHandlers<'_>) -> 
         .flex_col()
         .gap_3()
         .child(filter_tabs(view.filter, handlers.on_filter))
-        .children(view.groups.iter().map(|view| group(view, handlers.on_row)))
+        .children(view.groups.iter().map(|view| group(view, handlers.on_row, handlers.on_trends)))
 }
 
 pub fn pull_request_card(

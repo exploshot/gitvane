@@ -107,6 +107,11 @@ impl DashboardView {
         self
     }
 
+    pub fn with_jobs(mut self, jobs: Entity<BackgroundJobs>) -> Self {
+        self.jobs = jobs;
+        self
+    }
+
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self

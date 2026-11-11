@@ -1,4 +1,6 @@
-use shared_types::{BranchRef, RefKind};
+use std::path::Path;
+
+use shared_types::{BranchRef, RefKind, Worktree};
 
 use crate::copy;
 use crate::model::RefRowKind;
@@ -25,12 +27,21 @@ impl RefTone {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphRefAction {
+    Switch,
+    OpenWorktree,
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GraphRefView {
     pub id: String,
     pub name: String,
     pub kind: RefRowKind,
     pub tone: RefTone,
+    pub worktree: Option<String>,
+    pub action: GraphRefAction,
 }
 
 impl GraphRefView {
@@ -40,11 +51,35 @@ impl GraphRefView {
             RefKind::RemoteBranch => RefRowKind::RemoteBranch,
             RefKind::Tag => RefRowKind::Tag,
         };
+        let tone = RefTone::of(branch.kind, branch.is_head, branch.upstream.is_some());
+        let action = match tone {
+            RefTone::Head | RefTone::Remote | RefTone::Tag => GraphRefAction::None,
+            RefTone::Tracked | RefTone::Untracked => GraphRefAction::Switch,
+        };
         Self {
             id: branch.full_name.clone(),
             name: branch.name.clone(),
             kind,
-            tone: RefTone::of(branch.kind, branch.is_head, branch.upstream.is_some()),
+            tone,
+            worktree: None,
+            action,
+        }
+    }
+
+    pub fn occupy(&mut self, repository: &Path, worktrees: &[Worktree]) {
+        if self.kind != RefRowKind::LocalBranch {
+            return;
+        }
+        let current = self.current();
+        self.worktree = worktrees
+            .iter()
+            .find(|tree| {
+                tree.branch_name.as_deref() == Some(self.name.as_str())
+                    && (current || Path::new(&tree.path) != repository)
+            })
+            .map(|tree| tree.path.clone());
+        if !current && self.worktree.is_some() {
+            self.action = GraphRefAction::OpenWorktree;
         }
     }
 
@@ -66,10 +101,7 @@ pub fn short_ref_label(label: &str) -> String {
     if length <= theme::REF_LABEL_MAX_CHARS {
         return label.to_owned();
     }
-    let segment = match label.rsplit_once('/') {
-        Some((_, segment)) => segment,
-        None => label,
-    };
+    let segment = label.rsplit_once('/').map_or(label, |(_, segment)| segment);
     let ellipsis = copy::REF_LABEL_ELLIPSIS.chars().count();
     let room =
         theme::REF_LABEL_MAX_CHARS.saturating_sub(ellipsis + theme::REF_LABEL_MIN_PREFIX_CHARS);

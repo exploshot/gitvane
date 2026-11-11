@@ -1,12 +1,13 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
-use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, Signature};
+use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, Signature, Worktree};
 use workspace_runtime::graph_rows::{GraphRows, RowRail};
 
 use crate::copy;
@@ -128,6 +129,12 @@ impl GraphModel {
 
     pub fn is_empty(&self) -> bool {
         self.rows.nodes().is_empty()
+    }
+
+    pub fn set_worktrees(&mut self, repository: &Path, worktrees: &[Worktree]) {
+        for row in self.refs.values_mut().flatten() {
+            row.occupy(repository, worktrees);
+        }
     }
 
     pub fn set_refs(&mut self, branches: &[BranchRef]) {

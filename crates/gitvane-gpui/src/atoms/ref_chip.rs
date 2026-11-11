@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, FontWeight, SharedString, div, px, rgb, rgba};
 
 use crate::atoms::{IconName, IconSize, icon_sized};
+use crate::copy;
 use crate::model::{RefRowKind, RefTone};
 use crate::theme;
 
@@ -14,14 +15,6 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
         RefRowKind::Worktree => IconName::FolderTree,
         RefRowKind::Submodule | RefRowKind::Subtree => IconName::Folder,
         RefRowKind::HostNote => IconName::File,
-    }
-}
-
-pub fn tone_glyph(tone: RefTone) -> IconName {
-    match tone {
-        RefTone::Remote => IconName::Server,
-        RefTone::Tag => IconName::Tag,
-        RefTone::Head | RefTone::Tracked | RefTone::Untracked => IconName::GitBranch,
     }
 }
 
@@ -57,7 +50,8 @@ pub fn tone_colors(tone: RefTone) -> ChipColors {
     }
 }
 
-pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone) -> Div {
+pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone, kind: RefRowKind) -> Div {
+    let label: SharedString = label.into();
     let colors = tone_colors(tone);
     div()
         .flex()
@@ -75,8 +69,23 @@ pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone) -> Div {
         .text_size(px(theme::REF_CHIP_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))
-        .child(icon_sized(tone_glyph(tone), IconSize::Chip, colors.text))
-        .child(div().min_w_0().truncate().child(label.into()))
+        .child(icon_sized(ref_glyph(kind), IconSize::Chip, colors.text))
+        .child(label_parts(&label))
+}
+
+fn label_parts(label: &str) -> Div {
+    let parts = div().flex().min_w_0().overflow_hidden();
+    match label.split_once(copy::REF_LABEL_ELLIPSIS) {
+        Some((prefix, suffix)) => parts
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(SharedString::from(format!("{prefix}{}", copy::REF_LABEL_ELLIPSIS))),
+            )
+            .child(div().flex_none().child(SharedString::from(suffix.to_owned()))),
+        None => parts.child(div().min_w_0().truncate().child(SharedString::from(label.to_owned()))),
+    }
 }
 
 pub fn ref_count_pill(label: impl Into<SharedString>) -> Div {

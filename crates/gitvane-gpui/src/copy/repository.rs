@@ -117,6 +117,12 @@ pub const GRAPH_REF_MENU_READ_ONLY: &str = "No checkout from here";
 pub const GRAPH_REF_KIND_LOCAL: &str = "Local branch";
 pub const GRAPH_REF_KIND_REMOTE: &str = "Remote branch";
 pub const GRAPH_REF_KIND_TAG: &str = "Tag";
+pub const GRAPH_REF_MENU_SWITCH: &str = "Switch branch";
+pub const GRAPH_REF_MENU_OPEN_WORKTREE: &str = "Open worktree";
+
+pub fn graph_ref_worktree(path: &str) -> String {
+    format!("Checked out in {path}")
+}
 
 pub fn head_ref(name: &str) -> String {
     format!("HEAD \u{2192} {name}")

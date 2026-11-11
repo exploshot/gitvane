@@ -7,6 +7,7 @@ use crate::theme;
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
+pub type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App)>;
 pub type ActionHandler<A> = Rc<dyn Fn(A, &mut App)>;
 
 pub fn pressable(

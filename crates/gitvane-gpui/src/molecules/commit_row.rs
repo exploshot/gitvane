@@ -8,7 +8,7 @@ use gpui::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{
-    ClickHandler, MouseDownHandler, lane_canvas, pressable, ref_chip, ref_count_pill,
+    ClickHandler, HoverHandler, MouseDownHandler, lane_canvas, pressable, ref_chip, ref_count_pill,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -23,15 +23,22 @@ use crate::theme;
 pub struct CommitRowHandlers {
     pub select: ClickHandler,
     pub overflow: ClickHandler,
+    pub hover: HoverHandler,
     pub context: MouseDownHandler,
 }
 
 fn chip(sha: &str, row: &GraphRefView) -> Div {
     let selector = commit_ref_chip_selector(sha);
-    ref_chip(SharedString::from(row.chip_label()), row.tone).debug_selector(move || selector)
+    ref_chip(SharedString::from(row.chip_label()), row.tone, row.kind)
+        .debug_selector(move || selector)
 }
 
-fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Stateful<Div> {
+fn overflow_trigger(
+    sha: &str,
+    hidden: usize,
+    on_click: ClickHandler,
+    on_hover: HoverHandler,
+) -> Stateful<Div> {
     let selector = commit_overflow_selector(sha);
     pressable(
         ref_count_pill(SharedString::from(copy::ref_overflow(hidden)))
@@ -43,6 +50,7 @@ fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Statefu
             on_click(event, window, cx)
         },
     )
+    .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
 }
 
 fn text_cell(
@@ -80,7 +88,7 @@ pub fn commit_row(
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
     let overflow = (hidden > 0).then(|| {
         popover_host(
-            overflow_trigger(&view.sha, hidden, handlers.overflow),
+            overflow_trigger(&view.sha, hidden, handlers.overflow, handlers.hover),
             menu,
             Rc::new(Cell::new(Bounds::<Pixels>::default())),
             theme::GRAPH_MENU_WIDTH_PX,

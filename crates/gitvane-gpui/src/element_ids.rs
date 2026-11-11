@@ -349,6 +349,8 @@ pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
+const GRAPH_REF_ROW_PREFIX: &str = "graph-ref-row-";
+const GRAPH_REF_ACTION_PREFIX: &str = "graph-ref-action-";
 
 pub fn commit_row_selector(sha: &str) -> String {
     format!("{COMMIT_ROW_PREFIX}{sha}")
@@ -364,6 +366,22 @@ pub fn commit_overflow_selector(sha: &str) -> String {
 
 pub fn commit_overflow_id(sha: &str) -> SharedString {
     SharedString::from(commit_overflow_selector(sha))
+}
+
+pub fn graph_ref_row_selector(full_name: &str) -> String {
+    format!("{GRAPH_REF_ROW_PREFIX}{full_name}")
+}
+
+pub fn graph_ref_row_id(full_name: &str) -> SharedString {
+    SharedString::from(graph_ref_row_selector(full_name))
+}
+
+pub fn graph_ref_action_selector(full_name: &str) -> String {
+    format!("{GRAPH_REF_ACTION_PREFIX}{full_name}")
+}
+
+pub fn graph_ref_action_id(full_name: &str) -> SharedString {
+    SharedString::from(graph_ref_action_selector(full_name))
 }
 
 pub fn commit_ref_chip_selector(sha: &str) -> String {

@@ -10,8 +10,8 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileSummary, GraphPage, HistorySearchMode, ImageBlobRead,
-    RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead, WorkingFileSave,
+    CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
+    ImageBlobRead, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead, WorkingFileSave,
 };
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -34,18 +34,18 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task}
 use crate::model::{
     Before, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
-    ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout,
-    DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns,
-    GraphModel, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
-    InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementModel,
-    OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
+    ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel,
+    DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation,
+    GraphColumn, GraphColumns, GraphModel, HistoryPurgeModel, HunkAction as HunkKind,
+    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate,
+    ManagementModel, OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
     RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurfaces,
     SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
     SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections,
     unavailable_line, watch_start_effect,
 };
-use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
+use crate::molecules::{ColumnDragStart, ContextRequest, GapAction, empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
@@ -786,6 +786,56 @@ impl RepositoryView {
                 .messages
                 .update(cx, |messages, cx| messages.push(copy::DIFF_LOAD_FAILED, Some(detail), cx)),
             DiffEffect::Stale => {}
+        }
+        cx.notify();
+    }
+
+    fn context_intent(
+        &mut self,
+        file: usize,
+        gap: usize,
+        intent: ContextIntent,
+        cx: &mut Context<Self>,
+    ) {
+        match intent {
+            ContextIntent::Less => self.diff.less_context(file, gap),
+            ContextIntent::Expand(direction) => {
+                if let Some(load) = self.diff.begin_context(file, gap, direction) {
+                    self.load_context(load, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn less_all_context(&mut self, cx: &mut Context<Self>) {
+        self.diff.less_all_context();
+        cx.notify();
+    }
+
+    fn load_context(&mut self, load: ContextLoad, cx: &mut Context<Self>) {
+        let loading = self.runtime.diff_context(self.path.clone(), load.request.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CONTEXT, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_context(&load, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_context(
+        &mut self,
+        load: &ContextLoad,
+        outcome: Result<Vec<DiffLine>>,
+        cx: &mut Context<Self>,
+    ) {
+        if let DiffEffect::Failed(detail) = self.diff.apply_context(load, outcome) {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DIFF_CONTEXT_FAILED, Some(detail), cx)
+            });
         }
         cx.notify();
     }
@@ -1628,7 +1678,7 @@ impl RepositoryView {
                 div()
                     .font_family(theme::MONO_FONT_FAMILY)
                     .text_sm()
-                    .text_color(rgb(theme::TEAL))
+                    .text_color(rgb(theme::palette().teal))
                     .child(SharedString::from(name))
             }))
             .child(self.toolbar_actions(cx))
@@ -1828,6 +1878,16 @@ impl RepositoryView {
         let hunk_action = self.hunk_action(cx);
         let line_action = self.line_action(cx);
         let on_edit = self.edit_action(cx);
+        let on_context: GapAction = {
+            let entity = entity.clone();
+            Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
+                entity.update(cx, |view, cx| view.context_intent(file, gap, intent, cx));
+            })
+        };
+        let on_less_all: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.less_all_context(cx)))
+        };
         let diff = diff_viewer(
             &DiffViewer {
                 model: &self.diff,
@@ -1837,6 +1897,8 @@ impl RepositoryView {
                 focused: self.diff_focused,
                 on_focus: &on_focus,
                 on_edit: on_edit.as_ref(),
+                on_context: &on_context,
+                on_less_all: &on_less_all,
             },
             &on_layout,
         );
@@ -1907,7 +1969,7 @@ impl RepositoryView {
                     .py(px(theme::OPERATION_BANNER_PADDING_Y_PX))
                     .bg(rgb(theme::palette().surface_raised))
                     .text_sm()
-                    .text_color(rgb(theme::WARNING))
+                    .text_color(rgb(theme::palette().warning))
                     .child(operation.banner())
             }))
             .children(self.workers_panel(window, cx))
@@ -1988,7 +2050,8 @@ async fn follow(
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(self.state, RepositoryState::Ready(_)) {
-            let window = scrolled_rows(&self.graph_scroll, self.graph.len());
+            let window =
+                scrolled_rows(&self.graph_scroll, self.graph.len(), theme::COMMIT_ROW_HEIGHT_PX);
             if self.graph.wants_more(window.end, &self.graph_query) {
                 self.load_page(cx);
             }

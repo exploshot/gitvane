@@ -5,12 +5,14 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString};
 use shared_errors::Result;
 use shared_types::{
-    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
-    HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
+    HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 
 use crate::copy;
 use crate::model::LoadGate;
+use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps};
+use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::theme;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
@@ -73,11 +75,34 @@ pub struct DiffLineView {
     pub new_lineno: Option<u32>,
     pub origin: DiffLineOrigin,
     pub text: SharedString,
+    pub emphasis: Emphasis,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GapRow {
+    pub file: usize,
+    pub gap: usize,
+    pub count: u32,
+    pub allow_up: bool,
+    pub allow_down: bool,
+    pub loading: bool,
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ContextLoad {
+    pub generation: u64,
+    pub token: u64,
+    pub file: usize,
+    pub gap: usize,
+    pub direction: ContextDirection,
+    pub request: DiffContextRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiffRow {
     File(FileHeader),
+    Gap(GapRow),
     Hunk { file: usize, hunk: usize, header: SharedString },
     Unified(DiffLineView),
     Split { old: Option<DiffLineView>, new: Option<DiffLineView> },
@@ -193,8 +218,9 @@ fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
     [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
 }
 
-fn line_view(line: &DiffLine, anchor: Option<LineAnchor>) -> DiffLineView {
+fn line_view(line: &DiffLine, anchor: Option<LineAnchor>, emphasis: &Emphasis) -> DiffLineView {
     DiffLineView {
+        emphasis: emphasis.clone(),
         anchor,
         old_lineno: line.old_lineno,
         new_lineno: line.new_lineno,
@@ -228,11 +254,25 @@ fn anchors(file: usize, hunk: usize, body: &DiffHunk) -> Vec<Option<LineAnchor>>
         .collect()
 }
 
-fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk, anchors: &[Option<LineAnchor>]) {
+fn language(file: &DiffFile) -> Option<SyntaxLanguage> {
+    [&file.new_path, &file.old_path].into_iter().flatten().find_map(|path| syntax_language(path))
+}
+
+fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
+    let language = language(file);
+    word_emphasis(body).into_iter().map(|changed| Emphasis { language, changed }).collect()
+}
+
+fn push_split(
+    rows: &mut Vec<DiffRow>,
+    body: &DiffHunk,
+    anchors: &[Option<LineAnchor>],
+    emphases: &[Emphasis],
+) {
     let mut removed = Vec::new();
     let mut added = Vec::new();
-    for (entry, anchor) in body.lines.iter().zip(anchors) {
-        let view = line_view(entry, *anchor);
+    for ((entry, anchor), emphasis) in body.lines.iter().zip(anchors).zip(emphases) {
+        let view = line_view(entry, *anchor, emphasis);
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
@@ -245,7 +285,50 @@ fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk, anchors: &[Option<LineAn
     flush_pairs(rows, &mut removed, &mut added);
 }
 
-pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
+fn push_context(
+    rows: &mut Vec<DiffRow>,
+    lines: &[DiffLine],
+    emphasis: &Emphasis,
+    layout: DiffLayout,
+) {
+    rows.extend(lines.iter().map(|line| {
+        let view = line_view(line, None, emphasis);
+        match layout {
+            DiffLayout::Unified => DiffRow::Unified(view),
+            DiffLayout::Split => DiffRow::Split { old: Some(view.clone()), new: Some(view) },
+        }
+    }));
+}
+
+fn push_gap(
+    rows: &mut Vec<DiffRow>,
+    file: &DiffFile,
+    position: (usize, usize),
+    gap: &ContextGap,
+    layout: DiffLayout,
+) {
+    if !gap.visible() {
+        return;
+    }
+    let emphasis = Emphasis { language: language(file), changed: None };
+    push_context(rows, &gap.head, &emphasis, layout);
+    rows.push(DiffRow::Gap(GapRow {
+        file: position.0,
+        gap: position.1,
+        count: gap.count,
+        allow_up: gap.allow_up,
+        allow_down: gap.allow_down,
+        loading: gap.is_loading(),
+        expanded: gap.expanded(),
+    }));
+    push_context(rows, &gap.tail, &emphasis, layout);
+}
+
+pub fn flatten(
+    files: &[DiffFile],
+    contexts: &[Option<Vec<ContextGap>>],
+    layout: DiffLayout,
+) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file, entry) in files.iter().enumerate() {
         rows.push(DiffRow::File(FileHeader {
@@ -261,23 +344,31 @@ pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
         } else if entry.binary {
             rows.push(DiffRow::Binary);
         }
+        let gaps = contexts.get(file).and_then(Option::as_ref);
+        let push_gap_at = |rows: &mut Vec<DiffRow>, index: usize| {
+            if let Some(gap) = gaps.and_then(|gaps| gaps.get(index)) {
+                push_gap(rows, entry, (file, index), gap, layout);
+            }
+        };
         for (hunk, body) in entry.hunks.iter().enumerate() {
+            push_gap_at(&mut rows, hunk);
             rows.push(DiffRow::Hunk {
                 file,
                 hunk,
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
             let anchors = anchors(file, hunk, body);
+            let emphases = emphases(entry, body);
             match layout {
-                DiffLayout::Unified => rows.extend(
-                    body.lines
-                        .iter()
-                        .zip(&anchors)
-                        .map(|(line, anchor)| DiffRow::Unified(line_view(line, *anchor))),
-                ),
-                DiffLayout::Split => push_split(&mut rows, body, &anchors),
+                DiffLayout::Unified => {
+                    rows.extend(body.lines.iter().zip(&anchors).zip(&emphases).map(
+                        |((line, anchor), shown)| DiffRow::Unified(line_view(line, *anchor, shown)),
+                    ))
+                }
+                DiffLayout::Split => push_split(&mut rows, body, &anchors, &emphases),
             }
         }
+        push_gap_at(&mut rows, entry.hunks.len());
     }
     rows
 }
@@ -291,6 +382,8 @@ pub struct DiffModel {
     images: HashMap<String, ImagePreview>,
     subject: Option<String>,
     chosen: HashMap<(usize, usize), BTreeSet<u32>>,
+    contexts: Vec<Option<Vec<ContextGap>>>,
+    context_token: u64,
 }
 
 impl Default for DiffModel {
@@ -304,6 +397,8 @@ impl Default for DiffModel {
             images: HashMap::new(),
             subject: None,
             chosen: HashMap::new(),
+            contexts: Vec::new(),
+            context_token: 0,
         }
     }
 }
@@ -370,6 +465,7 @@ impl DiffModel {
         self.rows.clear();
         self.images.clear();
         self.chosen.clear();
+        self.contexts.clear();
         self.gate.begin()
     }
 
@@ -384,7 +480,8 @@ impl DiffModel {
                     .flat_map(blob_oids)
                     .map(|oid| (oid.clone(), ImagePreview::Notice(ImageNotice::Loading)))
                     .collect();
-                self.rows = flatten(&files, self.layout);
+                self.contexts = files.iter().map(initial_gaps).collect();
+                self.rows = flatten(&files, &self.contexts, self.layout);
                 self.files = files;
                 self.chosen.clear();
                 self.status = DiffStatus::Ready;
@@ -432,7 +529,74 @@ impl DiffModel {
 
     pub fn set_layout(&mut self, layout: DiffLayout) {
         self.layout = layout;
-        self.rows = flatten(&self.files, layout);
+        self.reflow();
+    }
+
+    fn reflow(&mut self) {
+        self.rows = flatten(&self.files, &self.contexts, self.layout);
+    }
+
+    fn gap_mut(&mut self, file: usize, gap: usize) -> Option<&mut ContextGap> {
+        self.contexts.get_mut(file)?.as_mut()?.get_mut(gap)
+    }
+
+    pub fn begin_context(
+        &mut self,
+        file: usize,
+        gap: usize,
+        direction: ContextDirection,
+    ) -> Option<ContextLoad> {
+        let context = self.files.get(file)?.context.clone()?;
+        let request = self.contexts.get(file)?.as_ref()?.get(gap)?.request(&context, direction)?;
+        self.context_token += 1;
+        let token = self.context_token;
+        self.gap_mut(file, gap)?.loading = Some(token);
+        self.reflow();
+        Some(ContextLoad { generation: self.gate.current(), token, file, gap, direction, request })
+    }
+
+    pub fn apply_context(
+        &mut self,
+        load: &ContextLoad,
+        outcome: Result<Vec<DiffLine>>,
+    ) -> DiffEffect {
+        if !self.gate.admits(load.generation) {
+            return DiffEffect::Stale;
+        }
+        let Some(gap) =
+            self.gap_mut(load.file, load.gap).filter(|gap| gap.loading == Some(load.token))
+        else {
+            return DiffEffect::Stale;
+        };
+        gap.loading = None;
+        let settled =
+            match outcome.and_then(|lines| gap.extend(&load.request, load.direction, lines)) {
+                Ok(()) => DiffEffect::Applied,
+                Err(error) => DiffEffect::Failed(error.to_string()),
+            };
+        self.reflow();
+        settled
+    }
+
+    pub fn less_context(&mut self, file: usize, gap: usize) {
+        let original = self
+            .files
+            .get(file)
+            .and_then(initial_gaps)
+            .and_then(|mut gaps| (gap < gaps.len()).then(|| gaps.swap_remove(gap)));
+        if let (Some(original), Some(slot)) = (original, self.gap_mut(file, gap)) {
+            *slot = original;
+            self.reflow();
+        }
+    }
+
+    pub fn less_all_context(&mut self) {
+        self.contexts = self.files.iter().map(initial_gaps).collect();
+        self.reflow();
+    }
+
+    pub fn has_expanded_context(&self) -> bool {
+        self.contexts.iter().flatten().flatten().any(ContextGap::expanded)
     }
 
     pub fn status(&self) -> DiffStatus {
@@ -457,6 +621,23 @@ impl DiffModel {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub fn pinned_header(&self, top: usize) -> Option<&SharedString> {
+        if matches!(self.rows.get(top)?, DiffRow::Hunk { .. }) {
+            return None;
+        }
+        for row in self.rows.get(..=top)?.iter().rev() {
+            match row {
+                DiffRow::Hunk { file, header, .. } => {
+                    let hunks = self.files.get(*file)?.hunks.len();
+                    return (hunks >= theme::DIFF_STICKY_MIN_HUNKS).then_some(header);
+                }
+                DiffRow::File(_) => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     pub fn locate_file(&self, title: &str) -> FileLocation {

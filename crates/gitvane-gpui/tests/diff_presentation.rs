@@ -1,0 +1,321 @@
+use std::rc::Rc;
+
+use gitvane_gpui::element_ids::{DIFF_PINNED_SELECTOR, diff_line_selector};
+use gitvane_gpui::model::{
+    DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
+    changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs, word_emphasis,
+};
+use gitvane_gpui::molecules::GapAction;
+use gitvane_gpui::organisms::{DiffViewer, FocusAction, LayoutAction, LineAction, diff_viewer};
+use gitvane_gpui::theme;
+use gpui::{
+    Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
+    VisualTestContext, Window, div, point, px,
+};
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
+};
+
+mod support;
+
+const VIEWPORT_PX: f32 = 400.0;
+const BODY_LINES: usize = 40;
+const PINNED_SCROLL_ROWS: f32 = 5.0;
+const LONG_LINE_BYTES: usize = 5000;
+const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 14] = [
+    ("src/a.rs", Some(SyntaxLanguage::Rust)),
+    ("a.ts", Some(SyntaxLanguage::JavaScript)),
+    ("a.mjs", Some(SyntaxLanguage::JavaScript)),
+    ("a.cjs", Some(SyntaxLanguage::JavaScript)),
+    ("a.js", Some(SyntaxLanguage::JavaScript)),
+    ("a.JSON", Some(SyntaxLanguage::Json)),
+    ("Cargo.toml", Some(SyntaxLanguage::Config)),
+    ("ci.yaml", Some(SyntaxLanguage::Config)),
+    ("ci.yml", Some(SyntaxLanguage::Config)),
+    ("Makefile", None),
+    ("notes.txt", None),
+    ("dir.rs/readme", None),
+    ("archive.tar.gz", None),
+    ("", None),
+];
+
+fn text_line(origin: DiffLineOrigin, number: u32, text: &str) -> DiffLine {
+    DiffLine {
+        origin,
+        old_lineno: Some(number),
+        new_lineno: Some(number),
+        content: format!("{text}\n"),
+        raw_content: Vec::new(),
+    }
+}
+
+fn hunk(selectable: bool, lines: Vec<DiffLine>) -> DiffHunk {
+    DiffHunk {
+        selection: selectable
+            .then(|| HunkSelection { id: "hunk".to_owned(), lines: HunkLineSelection::WholeHunk }),
+        header: "@@ -1,4 +1,4 @@".to_owned(),
+        old_start: 1,
+        old_lines: 4,
+        new_start: 1,
+        new_lines: 4,
+        lines,
+    }
+}
+
+fn file(path: &str, hunks: Vec<DiffHunk>) -> DiffFile {
+    DiffFile {
+        context: None,
+        context_unavailable_reason: None,
+        old_path: Some(path.to_owned()),
+        new_path: Some(path.to_owned()),
+        status: DiffFileStatus::Modified,
+        binary: false,
+        old_blob: None,
+        new_blob: None,
+        hunks,
+    }
+}
+
+fn body(selectable: bool) -> DiffHunk {
+    let lines = (0..BODY_LINES as u32)
+        .map(|number| text_line(DiffLineOrigin::Addition, number, "let value = 1;"))
+        .collect();
+    hunk(selectable, lines)
+}
+
+fn two_hunks() -> Vec<DiffFile> {
+    vec![file("a.rs", vec![body(true), body(true)])]
+}
+
+fn ready(files: Vec<DiffFile>) -> DiffModel {
+    let mut model = DiffModel::default();
+    let generation = model.begin("abc1234");
+    model.apply(generation, Ok(files));
+    model
+}
+
+fn kinds(text: &str, language: SyntaxLanguage) -> Vec<(SyntaxKind, String)> {
+    syntax_ranges(text, language)
+        .into_iter()
+        .map(|entry| (entry.kind, text[entry.range].to_owned()))
+        .collect()
+}
+
+#[test]
+fn the_language_follows_the_file_extension() {
+    let mut matched = 0;
+    for (path, expected) in EXTENSION_CASES {
+        assert_eq!(syntax_language(path), expected, "{path}");
+        matched += usize::from(expected.is_some());
+    }
+    assert_eq!(matched, EXTENSION_CASES.iter().filter(|(_, language)| language.is_some()).count());
+    assert!(matched >= 9);
+}
+
+#[test]
+fn rust_tokens_cover_keywords_numbers_and_trailing_comments() {
+    let found = kinds("let x = 42u8; // done", SyntaxLanguage::Rust);
+    assert_eq!(
+        found,
+        vec![
+            (SyntaxKind::Keyword, "let".to_owned()),
+            (SyntaxKind::Number, "42u8".to_owned()),
+            (SyntaxKind::Comment, "// done".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn strings_close_on_their_quote_and_unterminated_ones_drop_the_line() {
+    let found = kinds(r#"call("a\"b", 'c')"#, SyntaxLanguage::Rust);
+    assert_eq!(found.len(), 2);
+    assert!(found.iter().all(|(kind, _)| *kind == SyntaxKind::String));
+    assert_eq!(found[0].1, r#""a\"b""#);
+    assert!(kinds(r#"let s = "open"#, SyntaxLanguage::Rust).is_empty());
+}
+
+#[test]
+fn json_has_only_double_quoted_strings_and_literal_keywords() {
+    let found = kinds(r#"{"a": true, 'x'}"#, SyntaxLanguage::Json);
+    assert_eq!(
+        found,
+        vec![(SyntaxKind::String, r#""a""#.to_owned()), (SyntaxKind::Keyword, "true".to_owned()),]
+    );
+}
+
+#[test]
+fn config_comments_need_leading_whitespace() {
+    let commented = kinds("key = 1 # note", SyntaxLanguage::Config);
+    assert_eq!(commented.last(), Some(&(SyntaxKind::Comment, "# note".to_owned())));
+    assert_eq!(commented.len(), 2);
+    assert!(kinds("colour = a#b", SyntaxLanguage::Config).is_empty());
+}
+
+#[test]
+fn ambiguous_javascript_and_block_comments_drop_the_line() {
+    assert!(kinds("const a = b / c;", SyntaxLanguage::JavaScript).is_empty());
+    assert!(kinds("/* open", SyntaxLanguage::Rust).is_empty());
+    assert_eq!(kinds("const a = `t`;", SyntaxLanguage::JavaScript).len(), 2);
+}
+
+#[test]
+fn numbers_take_radix_fraction_exponent_and_suffix() {
+    for text in ["0xff_u32", "1.5e3", "0b101", "7_000"] {
+        let found = kinds(text, SyntaxLanguage::Rust);
+        assert_eq!(found, vec![(SyntaxKind::Number, text.to_owned())], "{text}");
+    }
+    assert!(kinds("12abc", SyntaxLanguage::Rust).is_empty());
+}
+
+#[test]
+fn an_oversized_line_gets_no_tokens() {
+    let long = "a".repeat(LONG_LINE_BYTES);
+    assert!(syntax_ranges(&long, SyntaxLanguage::Rust).is_empty());
+    assert_eq!(changed_word_ranges(&long, "b"), (None, None));
+}
+
+#[test]
+fn changed_words_span_the_differing_middle() {
+    let (before, after) = changed_word_ranges("let a = 1;", "let b = 1;");
+    assert_eq!(before, Some(4..5));
+    assert_eq!(after, Some(4..5));
+    assert_eq!(changed_word_ranges("same", "same"), (None, None));
+    let (before, after) = changed_word_ranges("x", "x + y");
+    assert_eq!(before, None);
+    assert_eq!(after, Some(1..5));
+}
+
+#[test]
+fn replacements_pair_by_position_inside_a_hunk() {
+    let lines = vec![
+        text_line(DiffLineOrigin::Context, 1, "keep"),
+        text_line(DiffLineOrigin::Deletion, 2, "let a = 1;"),
+        text_line(DiffLineOrigin::Deletion, 3, "gone"),
+        text_line(DiffLineOrigin::Addition, 2, "let b = 1;"),
+        text_line(DiffLineOrigin::Context, 4, "keep"),
+    ];
+    let emphasis = word_emphasis(&hunk(false, lines));
+    assert_eq!(emphasis, vec![None, Some(4..5), None, Some(4..5), None]);
+}
+
+#[test]
+fn runs_tile_the_text_and_carry_syntax_and_change() {
+    let emphasis = Emphasis { language: Some(SyntaxLanguage::Rust), changed: Some(4..5) };
+    let runs = text_runs("let a = 1;", &emphasis);
+    assert!(runs.len() >= 4, "{runs:?}");
+    assert_eq!(runs.first().map(|run| run.range.start), Some(0));
+    assert_eq!(runs.last().map(|run| run.range.end), Some(10));
+    assert!(runs.windows(2).all(|pair| pair[0].range.end == pair[1].range.start));
+    let keyword = |run: &&TextRun| run.syntax == Some(SyntaxKind::Keyword);
+    assert_eq!(runs.iter().filter(keyword).count(), 1);
+    assert_eq!(runs.iter().filter(|run| run.changed).count(), 1);
+    assert_eq!(text_runs("", &emphasis), Vec::new());
+}
+
+#[test]
+fn flattened_lines_carry_the_file_language_and_changed_range() {
+    let lines = vec![
+        text_line(DiffLineOrigin::Deletion, 1, "let a = 1;"),
+        text_line(DiffLineOrigin::Addition, 1, "let b = 1;"),
+    ];
+    let files = vec![file("a.rs", vec![hunk(false, lines)])];
+    for layout in [DiffLayout::Unified, DiffLayout::Split] {
+        let views: Vec<_> = flatten(&files, &[], layout)
+            .into_iter()
+            .flat_map(|row| match row {
+                DiffRow::Unified(view) => vec![view],
+                DiffRow::Split { old, new } => old.into_iter().chain(new).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(views.len(), 2);
+        for view in views {
+            assert_eq!(view.emphasis.language, Some(SyntaxLanguage::Rust));
+            assert_eq!(view.emphasis.changed, Some(4..5));
+        }
+    }
+}
+
+#[test]
+fn the_pinned_header_needs_two_hunks_and_a_body_row_on_top() {
+    let two = ready(two_hunks());
+    assert!(two.pinned_header(0).is_none(), "file row");
+    assert!(two.pinned_header(1).is_none(), "hunk row");
+    let pinned: Vec<_> = (0..two.len()).filter(|top| two.pinned_header(*top).is_some()).collect();
+    assert_eq!(pinned.len(), 2 * BODY_LINES);
+    assert!(pinned.iter().all(|top| *top > 1));
+    assert!(two.pinned_header(two.len()).is_none());
+    let one = ready(vec![file("a.rs", vec![body(true)])]);
+    assert!((0..one.len()).all(|top| one.pinned_header(top).is_none()));
+    assert!(one.len() > BODY_LINES);
+}
+
+struct DiffHost {
+    model: DiffModel,
+    scroll: ScrollHandle,
+    focus: FocusAction,
+    line: LineAction,
+    context: GapAction,
+}
+
+impl Render for DiffHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let props = DiffViewer {
+            model: &self.model,
+            scroll: &self.scroll,
+            hunk_action: None,
+            line_action: Some(&self.line),
+            focused: false,
+            on_focus: &self.focus,
+            on_edit: None,
+            on_context: &self.context,
+            on_less_all: &self.focus,
+        };
+        let layout: LayoutAction = Rc::new(|_, _| {});
+        div().h(px(VIEWPORT_PX)).flex().flex_col().child(diff_viewer(&props, &layout))
+    }
+}
+
+fn mount(cx: &mut TestAppContext, scrolled_rows: f32) -> &mut VisualTestContext {
+    let scroll = ScrollHandle::new();
+    scroll.set_offset(point(px(0.0), px(-scrolled_rows * theme::DIFF_ROW_HEIGHT_PX)));
+    let host = DiffHost {
+        model: ready(two_hunks()),
+        scroll,
+        focus: Rc::new(|_| {}),
+        line: Rc::new(|_, _| {}),
+        context: Rc::new(|_, _, _, _| {}),
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+
+fn first_line() -> String {
+    diff_line_selector(LineAnchor { file: 0, hunk: 0, index: 0 })
+}
+
+#[test]
+fn diff_rows_mount_at_the_vue_row_height() {
+    let mut cx = TestAppContext::single();
+    let window = mount(&mut cx, 0.0);
+    let found = support::bounds(window, first_line());
+    assert!(found.is_some(), "first diff line not mounted");
+    if let Some(found) = found {
+        assert_eq!(f32::from(found.size.height), theme::DIFF_ROW_HEIGHT_PX);
+    }
+}
+
+#[test]
+fn a_scrolled_diff_pins_the_hunk_header_and_a_top_diff_does_not() {
+    let mut cx = TestAppContext::single();
+    let top = mount(&mut cx, 0.0);
+    assert!(support::bounds(top, DIFF_PINNED_SELECTOR.to_owned()).is_none());
+    let mut cx = TestAppContext::single();
+    let scrolled = mount(&mut cx, PINNED_SCROLL_ROWS);
+    let pinned = support::bounds(scrolled, DIFF_PINNED_SELECTOR.to_owned());
+    assert!(pinned.is_some(), "pinned header missing");
+    if let Some(pinned) = pinned {
+        assert_eq!(f32::from(pinned.size.height), theme::DIFF_ROW_HEIGHT_PX);
+    }
+}

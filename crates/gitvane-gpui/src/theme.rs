@@ -5,15 +5,37 @@ use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
 
-const VIOLET: u32 = 0xad9cff;
 const BASE_REM_PX: f32 = 16.0;
 const PERCENT: f32 = 100.0;
+const PERCENT_INT: u32 = 100;
 const ROW_PADDING_COMPACT_PX: f32 = 8.0;
 const ROW_PADDING_COMFORTABLE_PX: f32 = 12.0;
 const ROW_PADDING_SPACIOUS_PX: f32 = 16.0;
 
+const ALPHA_MAX: u32 = 255;
+const ALPHA_ROUNDING: u32 = 50;
+const BYTE_BITS: u32 = 8;
+const BYTE_MASK: u32 = 0xff;
+
+pub const fn tint(rgb: u32, percent: u32) -> u32 {
+    (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT_INT)
+}
+
+pub fn composite(base: u32, overlay: u32) -> u32 {
+    let alpha = overlay & BYTE_MASK;
+    let source = overlay >> BYTE_BITS;
+    (0..3).fold(0, |color, channel| {
+        let shift = channel * BYTE_BITS;
+        let over = (source >> shift) & BYTE_MASK;
+        let under = (base >> shift) & BYTE_MASK;
+        let mixed = (over * alpha + under * (ALPHA_MAX - alpha) + ALPHA_MAX / 2) / ALPHA_MAX;
+        color | (mixed << shift)
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Palette {
+    pub is_dark: bool,
     pub background: u32,
     pub surface: u32,
     pub surface_raised: u32,
@@ -23,64 +45,148 @@ pub struct Palette {
     pub text_secondary: u32,
     pub panel_background: u32,
     pub panel_border: u32,
-    pub status_bar_border: u32,
+    pub success: u32,
+    pub danger: u32,
+    pub warning: u32,
+    pub blue: u32,
+    pub teal: u32,
+    pub pink: u32,
+    pub diff_surface: u32,
     pub diff_addition_bg: u32,
     pub diff_deletion_bg: u32,
     pub diff_hunk_bg: u32,
-    pub diff_selected_bg: u32,
+    pub diff_addition_text: u32,
+    pub diff_deletion_text: u32,
+    pub diff_hunk_text: u32,
+    pub ref_green: u32,
+    pub ref_green_edge: u32,
+    pub ref_teal: u32,
+    pub ref_teal_edge: u32,
+    pub ref_blue: u32,
+    pub ref_blue_edge: u32,
+    pub ref_pink: u32,
+    pub ref_pink_edge: u32,
+    pub ref_amber: u32,
+    pub ref_amber_edge: u32,
+    pub ref_accent: u32,
+    pub ref_accent_edge: u32,
+    pub branch_current: u32,
     pub accent: u32,
+    pub accent_bg: u32,
     pub row_padding_y_px: f32,
     pub font_size_px: f32,
     pub rem_size_px: f32,
 }
 
+#[derive(Debug, Clone, Copy)]
+struct AccentTone {
+    color: u32,
+    background: u32,
+}
+
+const REF_ACCENT_PERCENT: u32 = 16;
+const REF_ACCENT_EDGE_PERCENT: u32 = 35;
+const DARK_ACCENT_BG_PERCENT: u32 = 8;
+const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
+
+const DARK_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, true);
+
 const DARK: Palette = Palette {
-    background: 0x0f1115,
-    surface: 0x171a21,
-    surface_raised: 0x1e222b,
-    border: 0x2a2f3a,
+    is_dark: true,
+    background: 0x0b0d12,
+    surface: 0x171a22,
+    surface_raised: 0x1c2029,
+    border: 0x232733,
     text: 0xe6e8ee,
-    text_muted: 0x8b93a5,
+    text_muted: 0x8b95a5,
     text_secondary: 0x98a1b1,
     panel_background: 0x12141b,
     panel_border: 0x1a1e27,
-    status_bar_border: 0x232733,
-    diff_addition_bg: 0x14291d,
-    diff_deletion_bg: 0x2f171b,
-    diff_hunk_bg: 0x1b2030,
-    diff_selected_bg: 0x2b3a63,
-    accent: VIOLET,
+    success: 0x3fb950,
+    danger: 0xf85149,
+    warning: 0xd6a032,
+    blue: 0x4c8dff,
+    teal: 0x2dd4bf,
+    pink: 0xf472b6,
+    diff_surface: 0x0c0e14,
+    diff_addition_bg: tint(0x3fb950, 10),
+    diff_deletion_bg: tint(0xf85149, 10),
+    diff_hunk_bg: tint(0x4c8dff, 6),
+    diff_addition_text: 0x93d7a0,
+    diff_deletion_text: 0xf0a7a2,
+    diff_hunk_text: 0x5b8bd6,
+    ref_green: tint(0x3fb950, 14),
+    ref_green_edge: tint(0x3fb950, 30),
+    ref_teal: tint(0x2dd4bf, 16),
+    ref_teal_edge: tint(0x2dd4bf, 40),
+    ref_blue: tint(0x4c8dff, 14),
+    ref_blue_edge: tint(0x4c8dff, 35),
+    ref_pink: tint(0xf472b6, 14),
+    ref_pink_edge: tint(0xf472b6, 35),
+    ref_amber: tint(0xd6a032, 13),
+    ref_amber_edge: tint(0xd6a032, 30),
+    ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
+    ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
+    branch_current: tint(0x2dd4bf, 6),
+    accent: DARK_VIOLET.color,
+    accent_bg: DARK_VIOLET.background,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
     rem_size_px: BASE_REM_PX,
 };
 
 const LIGHT: Palette = Palette {
-    background: 0xf6f7f9,
-    surface: 0xffffff,
-    surface_raised: 0xeceef2,
-    border: 0xd5d9e0,
-    text: 0x1c2028,
-    text_muted: 0x5f6878,
-    text_secondary: 0x4a5262,
+    is_dark: false,
+    background: 0xf5f6f8,
+    surface: 0xf0f1f4,
+    surface_raised: 0xe8eaf0,
+    border: 0xd6d9e0,
+    text: 0x20232b,
+    text_muted: 0x515966,
+    text_secondary: 0x555d6b,
     panel_background: 0xffffff,
-    panel_border: 0xe1e4ea,
-    status_bar_border: 0xdfe2e8,
-    diff_addition_bg: 0xd7f0df,
-    diff_deletion_bg: 0xf8dadd,
-    diff_hunk_bg: 0xe3e8f4,
-    diff_selected_bg: 0xc6d4f5,
+    panel_border: 0xe3e5ea,
+    success: 0x218739,
+    danger: 0xc9362b,
+    warning: 0x9c6900,
+    blue: 0x2367c9,
+    teal: 0x087f73,
+    pink: 0xc13e83,
+    diff_surface: 0xffffff,
+    diff_addition_bg: tint(0x218739, 9),
+    diff_deletion_bg: tint(0xc9362b, 9),
+    diff_hunk_bg: tint(0x2367c9, 6),
+    diff_addition_text: 0x28763a,
+    diff_deletion_text: 0xa93630,
+    diff_hunk_text: 0x316db8,
+    ref_green: tint(0x218739, 12),
+    ref_green_edge: tint(0x218739, 28),
+    ref_teal: tint(0x087f73, 12),
+    ref_teal_edge: tint(0x087f73, 30),
+    ref_blue: tint(0x2367c9, 10),
+    ref_blue_edge: tint(0x2367c9, 30),
+    ref_pink: tint(0xc13e83, 10),
+    ref_pink_edge: tint(0xc13e83, 30),
+    ref_amber: tint(0x9c6900, 10),
+    ref_amber_edge: tint(0x9c6900, 28),
     ..DARK
 };
 
-fn accent_color(accent: AppearanceAccent) -> u32 {
-    match accent {
-        AppearanceAccent::Violet => VIOLET,
-        AppearanceAccent::Blue => BLUE,
-        AppearanceAccent::Teal => TEAL,
-        AppearanceAccent::Rose => 0xfb7185,
-        AppearanceAccent::Amber => 0xfbbf24,
-    }
+const fn accent_tone(accent: AppearanceAccent, dark: bool) -> AccentTone {
+    let percent = if dark { DARK_ACCENT_BG_PERCENT } else { LIGHT_ACCENT_BG_PERCENT };
+    let (color, background) = match (accent, dark) {
+        (AppearanceAccent::Violet, true) => (0xa99aff, 0xad9cff),
+        (AppearanceAccent::Blue, true) => (0x7cadff, 0x80b8ff),
+        (AppearanceAccent::Teal, true) => (0x4dd8c7, 0x67d5bd),
+        (AppearanceAccent::Rose, true) => (0xf38aaa, 0xffa3bc),
+        (AppearanceAccent::Amber, true) => (0xe5b84c, 0xecc56d),
+        (AppearanceAccent::Violet, false) => (0x6554d9, 0x5942bd),
+        (AppearanceAccent::Blue, false) => (0x2367c9, 0x1259ae),
+        (AppearanceAccent::Teal, false) => (0x0b705c, 0x0b705c),
+        (AppearanceAccent::Rose, false) => (0xa92f67, 0xaa355c),
+        (AppearanceAccent::Amber, false) => (0x815000, 0x815000),
+    };
+    AccentTone { color, background: tint(background, percent) }
 }
 
 const ACCENTS: [AppearanceAccent; 5] = [
@@ -102,7 +208,11 @@ fn accent_name(accent: AppearanceAccent) -> &'static str {
 }
 
 pub fn accent_swatch(option: &str) -> Option<u32> {
-    ACCENTS.into_iter().find(|accent| accent_name(*accent) == option).map(accent_color)
+    let dark = palette().is_dark;
+    ACCENTS
+        .into_iter()
+        .find(|accent| accent_name(*accent) == option)
+        .map(|accent| accent_tone(accent, dark).color)
 }
 
 fn row_padding(density: SurfaceDensity) -> f32 {
@@ -120,8 +230,12 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
         AppearanceTheme::System if system_dark => DARK,
         AppearanceTheme::System => LIGHT,
     };
+    let tone = accent_tone(appearance.accent, base.is_dark);
     Palette {
-        accent: accent_color(appearance.accent),
+        accent: tone.color,
+        accent_bg: tone.background,
+        ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
+        ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         row_padding_y_px: row_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
         rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT,
@@ -162,10 +276,6 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
     });
     cx.refresh_windows();
 }
-
-pub const WARNING: u32 = 0xe0a64a;
-pub const DANGER: u32 = 0xe5646e;
-pub const SUCCESS: u32 = 0x4fb477;
 
 pub const RAIL_WIDTH_PX: f32 = 56.0;
 pub const TITLEBAR_HEIGHT_PX: f32 = 52.0;
@@ -214,8 +324,6 @@ pub const STATUS_BAR_TEXT_PX: f32 = 11.5;
 pub const STATUS_BAR_SYNC_GAP_PX: f32 = 6.0;
 pub const STATUS_BAR_SYNC_TEXT_PX: f32 = 11.0;
 pub const PREVIEW_CARD_GAP_PX: f32 = 8.0;
-pub const TEAL: u32 = 0x2dd4bf;
-pub const BLUE: u32 = 0x4c8dff;
 pub const MESSAGE_POPOVER_WIDTH_PX: f32 = 512.0;
 pub const MESSAGE_POPOVER_GAP_PX: f32 = 4.0;
 pub const MONO_FONT_FAMILY: &str =
@@ -274,7 +382,18 @@ pub const REF_CHIP_LIMIT: usize = 3;
 pub const GRAPH_MENU_MAX_HEIGHT_PX: f32 = 240.0;
 pub const SHORT_SHA_LEN: usize = 7;
 pub const GRAPH_MENU_WIDTH_PX: f32 = 240.0;
-pub const DIFF_GUTTER_WIDTH_PX: f32 = 48.0;
+pub const DIFF_ROW_HEIGHT_PX: f32 = 24.0;
+pub const DIFF_FONT_PX: f32 = 12.0;
+pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
+pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;
+pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
+pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
+pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
+pub const DIFF_WORD_CHANGE_PERCENT: u32 = 22;
+pub const DIFF_WORD_CHANGE_UNDERLINE_PX: f32 = 1.0;
+pub const DIFF_STICKY_MIN_HUNKS: usize = 2;
+pub const DIFF_CONTEXT_LINES_PER_REQUEST: u32 = 20;
+pub const DIFF_CONTEXT_GAP_PX: f32 = 12.0;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
 pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;

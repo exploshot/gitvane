@@ -22,12 +22,12 @@ use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
-    BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity, DiffFile,
-    DiffFileStats, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict, MergeRecoveryToken,
-    RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings,
-    RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest,
+    BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
+    GraphPageRequest, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId,
+    JobProgress, MergeConflict, MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry,
+    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, SubmoduleInspection,
+    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -983,6 +983,17 @@ impl RepositoryRuntime {
                 .mutate(path, MutationOperation::SaveWorkingFile { request })
                 .await?
                 .into_save_working_file()
+        })
+    }
+
+    pub fn diff_context(
+        &self,
+        path: PathBuf,
+        request: DiffContextRequest,
+    ) -> RuntimeFuture<Vec<DiffLine>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::DiffContext { request }).await?.into_diff_context()
         })
     }
 

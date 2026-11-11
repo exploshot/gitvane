@@ -23,7 +23,7 @@ pub fn discard_confirmation(
         .p_3()
         .rounded_md()
         .border_1()
-        .border_color(rgb(theme::DANGER))
+        .border_color(rgb(theme::palette().danger))
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(title))
         .child(muted_text(SharedString::from(subject.to_owned())))

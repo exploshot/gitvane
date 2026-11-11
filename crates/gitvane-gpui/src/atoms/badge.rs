@@ -16,8 +16,8 @@ impl BadgeTone {
         match self {
             Self::Neutral => theme::palette().text_muted,
             Self::Accent => theme::palette().accent,
-            Self::Warning => theme::WARNING,
-            Self::Danger => theme::DANGER,
+            Self::Warning => theme::palette().warning,
+            Self::Danger => theme::palette().danger,
         }
     }
 }

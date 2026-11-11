@@ -109,7 +109,7 @@ fn file_row(
 fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
     let model = props.model;
     let items = model.items();
-    let window = scrolled_rows(props.scroll, items.len());
+    let window = scrolled_rows(props.scroll, items.len(), theme::COMMIT_ROW_HEIGHT_PX);
     let rows = items[window.clone()]
         .iter()
         .map(|item| match item {
@@ -119,9 +119,16 @@ fn list(props: &WorkingTree, actions: &WorkingActions) -> AnyElement {
             WorkingItem::File { index, row } => file_row(model, *index, row, actions),
         })
         .collect();
-    virtual_list(WORKING_LIST_ID, props.scroll, items.len(), window, rows)
-        .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
-        .into_any_element()
+    virtual_list(
+        WORKING_LIST_ID,
+        props.scroll,
+        items.len(),
+        window,
+        theme::COMMIT_ROW_HEIGHT_PX,
+        rows,
+    )
+    .debug_selector(|| WORKING_LIST_SELECTOR.to_owned())
+    .into_any_element()
 }
 
 pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &WorkingActions) -> Div {

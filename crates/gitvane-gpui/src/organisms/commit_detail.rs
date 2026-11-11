@@ -105,14 +105,14 @@ fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
         return notice(copy::DETAIL_NO_FILES, None);
     }
     let total = model.row_count();
-    let window = scrolled_rows(props.scroll, total);
+    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = model
         .visible_rows(window.clone())
         .into_iter()
         .enumerate()
         .map(|(offset, row)| detail_row(model, window.start + offset, row, actions))
         .collect();
-    virtual_list(DETAIL_LIST_ID, props.scroll, total, window, rows)
+    virtual_list(DETAIL_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
         .debug_selector(|| DETAIL_LIST_SELECTOR.to_owned())
         .into_any_element()
 }
@@ -134,7 +134,7 @@ fn inspection_list(
         ),
         InspectionStatus::Ready => {
             let total = inspection.len();
-            let window = scrolled_rows(scroll, total);
+            let window = scrolled_rows(scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
             let rows = inspection
                 .visible(window.clone())
                 .iter()
@@ -158,9 +158,16 @@ fn inspection_list(
                         .into_any_element()
                 })
                 .collect();
-            virtual_list(INSPECTION_LIST_ID, scroll, total, window, rows)
-                .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
-                .into_any_element()
+            virtual_list(
+                INSPECTION_LIST_ID,
+                scroll,
+                total,
+                window,
+                theme::COMMIT_ROW_HEIGHT_PX,
+                rows,
+            )
+            .debug_selector(|| INSPECTION_LIST_SELECTOR.to_owned())
+            .into_any_element()
         }
     }
 }

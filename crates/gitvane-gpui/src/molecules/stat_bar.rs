@@ -20,13 +20,19 @@ pub fn stat_bar(counts: LineCounts) -> Div {
         .items_center()
         .gap_2()
         .text_xs()
-        .child(muted_text(copy::stat_additions(counts.additions)).text_color(rgb(theme::SUCCESS)))
-        .child(muted_text(copy::stat_deletions(counts.deletions)).text_color(rgb(theme::DANGER)))
+        .child(
+            muted_text(copy::stat_additions(counts.additions))
+                .text_color(rgb(theme::palette().success)),
+        )
+        .child(
+            muted_text(copy::stat_deletions(counts.deletions))
+                .text_color(rgb(theme::palette().danger)),
+        )
         .child(
             div()
                 .flex()
                 .gap(px(theme::STAT_CELL_GAP_PX))
-                .children(cells(segments.additions, theme::SUCCESS))
-                .children(cells(segments.deletions, theme::DANGER)),
+                .children(cells(segments.additions, theme::palette().success))
+                .children(cells(segments.deletions, theme::palette().danger)),
         )
 }

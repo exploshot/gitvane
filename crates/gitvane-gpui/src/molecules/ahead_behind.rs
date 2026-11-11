@@ -12,8 +12,8 @@ fn counter(prefix: &str, count: u32, color: u32) -> Div {
 
 fn working_tree(changes: usize) -> Div {
     match changes {
-        0 => div().text_color(rgb(theme::SUCCESS)).child(copy::CLEAN_TREE),
-        count => div().text_color(rgb(theme::WARNING)).child(copy::change_count(count)),
+        0 => div().text_color(rgb(theme::palette().success)).child(copy::CLEAN_TREE),
+        count => div().text_color(rgb(theme::palette().warning)).child(copy::change_count(count)),
     }
 }
 
@@ -28,7 +28,9 @@ pub fn ahead_behind(branch: &FooterBranch) -> Div {
     if !branch.diverged() {
         return base.child(working_tree(branch.changes));
     }
-    base.children(branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::SUCCESS)))
-        .children(branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::BLUE)))
-        .children((branch.changes > 0).then(|| working_tree(branch.changes)))
+    base.children(
+        branch.ahead.map(|count| counter(copy::AHEAD_PREFIX, count, theme::palette().success)),
+    )
+    .children(branch.behind.map(|count| counter(copy::BEHIND_PREFIX, count, theme::palette().blue)))
+    .children((branch.changes > 0).then(|| working_tree(branch.changes)))
 }

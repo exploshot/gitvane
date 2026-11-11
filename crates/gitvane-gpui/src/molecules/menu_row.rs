@@ -17,7 +17,7 @@ pub fn menu_row(
     destructive: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
-    let color = if destructive { theme::DANGER } else { theme::palette().text };
+    let color = if destructive { theme::palette().danger } else { theme::palette().text };
     pressable(
         div().px_3().py_1().text_sm().text_color(rgb(color)).child(label.into()),
         id,

@@ -22,7 +22,7 @@ pub fn image_compare(before: Option<&ImagePreview>, after: Option<&ImagePreview>
         .flex()
         .gap_3()
         .w_full()
-        .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX))
+        .h(px(theme::DIFF_IMAGE_BLOCK_ROWS as f32 * theme::DIFF_ROW_HEIGHT_PX))
         .p(px(theme::DIFF_IMAGE_PADDING_PX))
         .bg(rgb(theme::palette().surface))
         .child(side(copy::IMAGE_BEFORE, before))

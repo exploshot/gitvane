@@ -95,8 +95,8 @@ fn failure() -> Error {
 #[test]
 fn unified_and_split_rows_map_the_same_hunk_differently() {
     let files = vec![file(vec![mixed_hunk()])];
-    let unified = flatten(&files, DiffLayout::Unified);
-    let split = flatten(&files, DiffLayout::Split);
+    let unified = flatten(&files, &[], DiffLayout::Unified);
+    let split = flatten(&files, &[], DiffLayout::Split);
     assert_eq!(unified.len(), 7, "file + hunk + 5 lines");
     assert_eq!(split.len(), 6, "file + hunk + context + 2 pairs + context");
     assert!(matches!(&unified[2], DiffRow::Unified(view) if view.text == "line 1"));
@@ -124,16 +124,16 @@ fn toggling_the_layout_rebuilds_rows_without_a_reload() {
 
 #[test]
 fn a_huge_diff_mounts_a_bounded_window() {
-    let bound = (VIEWPORT_PX / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize
+    let bound = (VIEWPORT_PX / theme::DIFF_ROW_HEIGHT_PX).ceil() as usize
         + 2 * theme::COMMIT_OVERSCAN_ROWS
         + 1;
     let lines = (0..HUGE_DIFF_LINES as u32).map(|n| line(DiffLineOrigin::Addition, n)).collect();
-    let rows = flatten(&[file(vec![hunk(lines)])], DiffLayout::Unified);
+    let rows = flatten(&[file(vec![hunk(lines)])], &[], DiffLayout::Unified);
     assert_eq!(rows.len(), HUGE_DIFF_LINES + 2);
     let mut checked = 0;
     let mut offset = 0.0;
-    while offset < rows.len() as f32 * theme::COMMIT_ROW_HEIGHT_PX {
-        let window = visible_rows(offset, VIEWPORT_PX, rows.len());
+    while offset < rows.len() as f32 * theme::DIFF_ROW_HEIGHT_PX {
+        let window = visible_rows(theme::DIFF_ROW_HEIGHT_PX, offset, VIEWPORT_PX, rows.len());
         assert!(window.len() <= bound, "window {window:?} exceeds {bound}");
         assert!(window.end <= rows.len());
         checked += 1;
@@ -337,10 +337,10 @@ fn anchors_of(rows: &[DiffRow]) -> Vec<LineAnchor> {
 #[test]
 fn only_changed_lines_of_selectable_hunks_carry_an_anchor() {
     let files = vec![file(vec![selectable_hunk(), mixed_hunk()])];
-    let unified = anchors_of(&flatten(&files, DiffLayout::Unified));
+    let unified = anchors_of(&flatten(&files, &[], DiffLayout::Unified));
     assert_eq!(unified.len(), 3, "three changed lines in the one selectable hunk");
     assert!(unified.iter().all(|anchor| anchor.hunk == 0));
-    let split = anchors_of(&flatten(&files, DiffLayout::Split));
+    let split = anchors_of(&flatten(&files, &[], DiffLayout::Split));
     assert_eq!(split.len(), unified.len());
 }
 

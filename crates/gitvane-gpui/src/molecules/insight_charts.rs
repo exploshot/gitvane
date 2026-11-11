@@ -35,7 +35,12 @@ pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &Insights
                             } else {
                                 theme::palette().border
                             }))
-                            .child(div().size_full().bg(rgb(theme::SUCCESS)).opacity(cell.opacity)),
+                            .child(
+                                div()
+                                    .size_full()
+                                    .bg(rgb(theme::palette().success))
+                                    .opacity(cell.opacity),
+                            ),
                         insights_day_id(cell.day),
                         cell.commits > 0,
                         action_click(on_action, InsightsAction::Pick(InsightsPick::Day(cell.day))),
@@ -124,7 +129,10 @@ pub fn volume_segments(bar: &BarCell) -> Vec<(f32, u32)> {
 }
 
 pub fn churn_segments(bar: &BarCell) -> Vec<(f32, u32)> {
-    vec![(bar.deletions_fraction, theme::DANGER), (bar.additions_fraction, theme::SUCCESS)]
+    vec![
+        (bar.deletions_fraction, theme::palette().danger),
+        (bar.additions_fraction, theme::palette().success),
+    ]
 }
 
 fn commit_row(line: &CommitLine) -> Div {
@@ -136,7 +144,7 @@ fn commit_row(line: &CommitLine) -> Div {
         .child(
             div()
                 .font_family(theme::MONO_FONT_FAMILY)
-                .text_color(rgb(theme::TEAL))
+                .text_color(rgb(theme::palette().teal))
                 .child(SharedString::from(line.sha.clone())),
         )
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(line.summary.clone())))
@@ -146,12 +154,12 @@ fn commit_row(line: &CommitLine) -> Div {
             copy::INSIGHTS_AUTHOR_SEPARATOR,
             line.date
         )))
-        .child(div().text_color(rgb(theme::SUCCESS)).child(format!(
+        .child(div().text_color(rgb(theme::palette().success)).child(format!(
             "{}{}",
             copy::INSIGHTS_LINES_ADDED_SIGN,
             line.additions
         )))
-        .child(div().text_color(rgb(theme::DANGER)).child(format!(
+        .child(div().text_color(rgb(theme::palette().danger)).child(format!(
             "{}{}",
             copy::INSIGHTS_LINES_DELETED_SIGN,
             line.deletions

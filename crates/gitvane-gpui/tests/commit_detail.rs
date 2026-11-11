@@ -191,7 +191,7 @@ fn file_window_stays_bounded_across_a_huge_file_list() {
     let mut checked = 0;
     let mut offset = 0.0;
     while offset < HUGE_FILES as f32 * theme::COMMIT_ROW_HEIGHT_PX {
-        let window = visible_rows(offset, VIEWPORT_PX, detail.len());
+        let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, offset, VIEWPORT_PX, detail.len());
         assert!(detail.visible_rows(window.clone()).len() <= bound);
         checked += 1;
         offset += theme::COMMIT_ROW_HEIGHT_PX * 997.0;

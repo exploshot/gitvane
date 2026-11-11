@@ -14,7 +14,7 @@ pub fn profile_writer_badge(state: ProfileWriterState) -> Stateful<Div> {
         .debug_selector(|| FOOTER_PROFILE_WRITER_SELECTOR.to_owned())
         .flex_none()
         .font_family(theme::MONO_FONT_FAMILY)
-        .when(unknown, |badge| badge.text_color(rgb(theme::WARNING)))
+        .when(unknown, |badge| badge.text_color(rgb(theme::palette().warning)))
         .tooltip(text_tooltip(copy::profile_writer_title(state)))
         .child(copy::profile_writer_label(state))
 }

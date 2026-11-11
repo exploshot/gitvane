@@ -11,6 +11,8 @@ mod coupling;
 mod dependency_insights;
 mod detail;
 mod diff;
+mod diff_context;
+mod diff_syntax;
 mod engine;
 mod file_tree;
 mod footer;
@@ -86,8 +88,14 @@ pub use detail::{
     StatCells, StatsTruncation, Unavailable,
 };
 pub use diff::{
-    DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
-    FileHeader, FileLocation, ImageNotice, ImagePreview, LineAnchor, flatten, image_preview,
+    ContextLoad, DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus,
+    DiscardTarget, FileHeader, FileLocation, GapRow, ImageNotice, ImagePreview, LineAnchor,
+    flatten, image_preview,
+};
+pub use diff_context::{ContextDirection, ContextGap, ContextIntent, initial_gaps};
+pub use diff_syntax::{
+    Emphasis, SyntaxKind, SyntaxLanguage, TextRun, changed_word_ranges, syntax_language,
+    syntax_ranges, text_runs, word_emphasis,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;

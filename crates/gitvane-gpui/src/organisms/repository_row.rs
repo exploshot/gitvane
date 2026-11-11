@@ -25,9 +25,9 @@ pub struct RepositoryRowHandlers {
 
 fn status_color(tone: StatusTone) -> u32 {
     match tone {
-        StatusTone::Clean => theme::SUCCESS,
-        StatusTone::Dirty | StatusTone::Stale => theme::WARNING,
-        StatusTone::Conflict | StatusTone::Unavailable => theme::DANGER,
+        StatusTone::Clean => theme::palette().success,
+        StatusTone::Dirty | StatusTone::Stale => theme::palette().warning,
+        StatusTone::Conflict | StatusTone::Unavailable => theme::palette().danger,
         StatusTone::Loading => theme::palette().text_muted,
     }
 }
@@ -38,7 +38,7 @@ fn unavailable_cell(message: &'static str, path: &str) -> Div {
         .truncate()
         .text_sm()
         .debug_selector(move || selector)
-        .text_color(rgb(theme::DANGER))
+        .text_color(rgb(theme::palette().danger))
         .child(message)
 }
 

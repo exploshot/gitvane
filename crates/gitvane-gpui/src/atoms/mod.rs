@@ -38,4 +38,4 @@ pub use tab_pill::tab_pill;
 pub use text_input::{edited_text, text_input};
 pub use toggle::toggle;
 pub use tooltip::text_tooltip;
-pub use virtual_list::{scrolled_rows, virtual_list, visible_rows};
+pub use virtual_list::{scrolled_rows, scrolled_top, virtual_list, visible_rows};

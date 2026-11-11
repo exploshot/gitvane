@@ -1,0 +1,48 @@
+pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
+pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
+pub const INSIGHTS_OPEN: &str = "Insights";
+pub const INSIGHTS_CLOSE: &str = "Close";
+pub const INSIGHTS_REFRESH: &str = "Refresh";
+pub const INSIGHTS_HEADING: &str = "Repository insights";
+pub const INSIGHTS_LOADING: &str = "Indexing repository history\u{2026}";
+pub const INSIGHTS_EMPTY: &str = "No commits in this range.";
+pub const INSIGHTS_UNAVAILABLE_REPOSITORY: &str = "Insights are unavailable for this repository.";
+pub const INSIGHTS_UNAVAILABLE_REMOTE: &str = "Insights are unavailable in a remote session.";
+pub const INSIGHTS_UNAVAILABLE_INDEX: &str = "The history index is unavailable.";
+pub const INSIGHTS_UNAVAILABLE_CACHE: &str = "The insights cache is unavailable.";
+pub const INSIGHTS_INCOMPLETE: &str = "History is still being indexed.";
+pub const INSIGHTS_RANGE_30: &str = "30d";
+pub const INSIGHTS_RANGE_90: &str = "90d";
+pub const INSIGHTS_RANGE_YEAR: &str = "1y";
+pub const INSIGHTS_RANGE_ALL: &str = "All";
+pub const INSIGHTS_GROUP_DAY: &str = "Day";
+pub const INSIGHTS_GROUP_WEEK: &str = "Week";
+pub const INSIGHTS_GROUP_MONTH: &str = "Month";
+pub const INSIGHTS_FROM_PLACEHOLDER: &str = "From YYYY-MM-DD";
+pub const INSIGHTS_THROUGH_PLACEHOLDER: &str = "Through YYYY-MM-DD";
+pub const INSIGHTS_TOTAL_COMMITS: &str = "Total commits";
+pub const INSIGHTS_TOTAL_ADDITIONS: &str = "Total additions";
+pub const INSIGHTS_TOTAL_DELETIONS: &str = "Total deletions";
+pub const INSIGHTS_ACTIVE_DAYS: &str = "Active days";
+pub const INSIGHTS_CALENDAR: &str = "Contribution calendar";
+pub const INSIGHTS_PUNCH_CARD: &str = "Commit times (UTC)";
+pub const INSIGHTS_VOLUME: &str = "Commit volume";
+pub const INSIGHTS_CHURN: &str = "Lines added and deleted";
+pub const INSIGHTS_LARGEST: &str = "Largest commits";
+pub const INSIGHTS_MATCHES: &str = "Matching commits";
+pub const INSIGHTS_SHOW_MORE: &str = "Show more";
+pub const INSIGHTS_LOAD_MORE: &str = "Load more";
+pub const INSIGHTS_CLEAR_SELECTION: &str = "Clear selection";
+pub const INSIGHTS_NO_MATCHES: &str = "No matching commits.";
+pub const INSIGHTS_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+pub const INSIGHTS_SELECTED_DAYS_MID: &str = " to ";
+pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
+pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
+pub const INSIGHTS_COMMITS_NOUN: &str = " commits";
+pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
+pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
+pub const INSIGHTS_AUTHOR_SEPARATOR: &str = " \u{b7} ";
+
+pub fn insights_progress(indexed: u64) -> String {
+    format!("{INSIGHTS_INCOMPLETE} ({indexed})")
+}

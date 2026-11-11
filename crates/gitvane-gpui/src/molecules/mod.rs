@@ -16,6 +16,7 @@ mod graph_column_header;
 mod hunk_actions;
 mod hunk_header;
 mod image_compare;
+mod insight_charts;
 mod inspection_row;
 mod managed_row;
 mod menu_row;
@@ -53,6 +54,10 @@ pub use graph_column_header::{ColumnDragStart, graph_column_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::hunk_header;
 pub use image_compare::image_compare;
+pub use insight_charts::{
+    InsightsHandler, bar_chart, churn_segments, commit_lines, heat_calendar, punch_grid, stat_tile,
+    volume_segments,
+};
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, menu_row};

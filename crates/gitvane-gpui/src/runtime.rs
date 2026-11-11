@@ -650,6 +650,27 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn activity(
+        &self,
+        path: PathBuf,
+        query: shared_types::repository_insights::ActivityQuery,
+    ) -> RuntimeFuture<shared_types::repository_insights::RepositoryActivity> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let status = session
+                .read(
+                    path.clone(),
+                    ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+                )
+                .await?
+                .into_commit_index_status()?;
+            session
+                .read(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
+                .await?
+                .into_repository_activity()
+        })
+    }
+
     pub fn mutate_all(
         &self,
         path: PathBuf,

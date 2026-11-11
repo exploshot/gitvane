@@ -14,6 +14,7 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod insights;
 mod inspection;
 mod inspector;
 mod layer_form;
@@ -78,6 +79,12 @@ pub use graph::{
     CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns};
+pub use insights::{
+    BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
+    InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
+    PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
+    parse_day, weekday_row,
+};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,

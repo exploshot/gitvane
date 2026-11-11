@@ -801,3 +801,41 @@ const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
 }
+pub const INSIGHTS_OPEN_ID: &str = "insights-open";
+pub const INSIGHTS_CLOSE_ID: &str = "insights-close";
+pub const INSIGHTS_REFRESH_ID: &str = "insights-refresh";
+pub const INSIGHTS_PANEL_SELECTOR: &str = "insights-panel";
+pub const INSIGHTS_NOTICE_SELECTOR: &str = "insights-notice";
+pub const INSIGHTS_STATS_SELECTOR: &str = "insights-stats";
+pub const INSIGHTS_CALENDAR_SELECTOR: &str = "insights-calendar";
+pub const INSIGHTS_PUNCH_SELECTOR: &str = "insights-punch-card";
+pub const INSIGHTS_VOLUME_SELECTOR: &str = "insights-volume";
+pub const INSIGHTS_CHURN_SELECTOR: &str = "insights-churn";
+pub const INSIGHTS_LARGEST_SELECTOR: &str = "insights-largest";
+pub const INSIGHTS_MATCHES_SELECTOR: &str = "insights-matches";
+pub const INSIGHTS_FROM_ID: &str = "insights-from";
+pub const INSIGHTS_THROUGH_ID: &str = "insights-through";
+pub const INSIGHTS_CLEAR_ID: &str = "insights-clear-selection";
+pub const INSIGHTS_SHOW_MORE_ID: &str = "insights-show-more";
+pub const INSIGHTS_LOAD_MORE_ID: &str = "insights-load-more";
+const INSIGHTS_RANGE_PREFIX: &str = "insights-range-";
+const INSIGHTS_GROUP_PREFIX: &str = "insights-group-";
+const INSIGHTS_DAY_PREFIX: &str = "insights-day-";
+const INSIGHTS_PUNCH_PREFIX: &str = "insights-punch-";
+const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
+pub fn insights_range_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{INSIGHTS_RANGE_PREFIX}{slug}"))
+}
+pub fn insights_group_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{INSIGHTS_GROUP_PREFIX}{slug}"))
+}
+pub fn insights_day_id(day: i64) -> SharedString {
+    SharedString::from(format!("{INSIGHTS_DAY_PREFIX}{day}"))
+}
+pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {
+    SharedString::from(format!("{INSIGHTS_PUNCH_PREFIX}{weekday}-{hour}"))
+}
+pub fn insights_period_id(start_day: i64) -> SharedString {
+    SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
+}
+pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";

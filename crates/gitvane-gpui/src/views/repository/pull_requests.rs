@@ -26,6 +26,7 @@ impl RepositoryView {
     ) {
         match action {
             RepositoryPullRequestsAction::Open | RepositoryPullRequestsAction::Refresh => {
+                self.close_panels();
                 self.repository_pull_requests.open();
                 self.load_repository_pull_requests(cx);
             }

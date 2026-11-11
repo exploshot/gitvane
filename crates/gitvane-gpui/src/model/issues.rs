@@ -64,7 +64,7 @@ impl IssueSort {
         match self {
             Self::Updated => copy::ISSUES_SORT_UPDATED,
             Self::Title => copy::ISSUES_SORT_TITLE,
-            Self::Id => copy::ISSUES_SORT_ID,
+            Self::Id => copy::ISSUES_SORT_LABEL,
         }
     }
 

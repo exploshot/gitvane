@@ -313,6 +313,7 @@ fn listed_model(truncated: bool) -> StackModel {
 fn commit_list_expands_per_branch_and_locates_commits() {
     let mut model = listed_model(true);
     let collapsed = sections(&model);
+    assert!(!collapsed.branches.is_empty());
     assert!(collapsed.branches.iter().all(|row| row.commits.is_empty()));
     assert!(
         collapsed.branches[1]

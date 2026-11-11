@@ -694,6 +694,47 @@ fn closing_surfaces_closes_commands_operations_management_and_history_purge() {
 }
 
 #[test]
+fn opening_the_pull_request_surface_closes_the_others_and_the_reverse() {
+    let mut commands = CommandsModel::default();
+    let mut operations = OperationsModel::default();
+    let mut management = ManagementModel::default();
+    let mut issues = IssuesModel::default();
+    let mut stack = StackModel::default();
+    let mut pull_requests = RepositoryPullRequestsModel::default();
+    let mut history_purge = HistoryPurgeModel::default();
+    issues.open();
+    stack.open();
+    history_purge.open();
+    let before = [issues.is_open(), stack.is_open(), history_purge.is_open()];
+    assert_eq!(before.iter().filter(|open| **open).count(), before.len());
+    close_surfaces(
+        &mut commands,
+        &mut operations,
+        &mut management,
+        &mut issues,
+        &mut stack,
+        &mut pull_requests,
+        &mut history_purge,
+    );
+    pull_requests.open();
+    let after = [issues.is_open(), stack.is_open(), history_purge.is_open()];
+    assert_eq!(after.iter().filter(|open| **open).count(), 0);
+    assert!(pull_requests.is_open());
+    close_surfaces(
+        &mut commands,
+        &mut operations,
+        &mut management,
+        &mut issues,
+        &mut stack,
+        &mut pull_requests,
+        &mut history_purge,
+    );
+    issues.open();
+    assert!(!pull_requests.is_open());
+    assert!(issues.is_open());
+}
+
+#[test]
 fn vanished_and_invalid_repositories_are_typed_unavailable_states() {
     let missing = Error::RepositoryNotFound { path: "/gone".into() };
     assert_eq!(unavailable_reason(&missing), Some(RepositoryUnavailableReason::Missing));

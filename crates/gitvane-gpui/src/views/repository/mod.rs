@@ -32,14 +32,14 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
-    ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
-    DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
+    Before, CommandAction, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField,
+    ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
     InspectionEffect, InspectionMode, InspectorLayout, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RepositoryData, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositoryShortcut,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitSide, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -884,6 +884,24 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    pub fn shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        match shortcut {
+            RepositoryShortcut::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
+            RepositoryShortcut::Commit => self.submit_commit(cx),
+            RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
+            RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
+        }
+    }
+
+    fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {
+        if let Some(plan) = self.working.move_selected(from) {
+            self.run_mutation(plan, false, cx);
+        }
     }
 
     fn hunk_action(&self, cx: &mut Context<Self>) -> Option<HunkAction> {

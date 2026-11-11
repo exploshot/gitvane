@@ -15,13 +15,12 @@ fn cells(count: usize, color: u32) -> impl Iterator<Item = Div> {
     })
 }
 
-pub fn stat_bar(counts: LineCounts) -> Div {
+fn stat_bar(counts: LineCounts) -> Div {
     let segments = counts.cells();
     let palette = theme::palette();
     div()
         .flex()
         .flex_none()
-        .ml_auto()
         .gap(px(theme::STAT_CELL_GAP_PX))
         .children(cells(segments.additions, palette.success))
         .children(cells(segments.deletions, palette.danger))

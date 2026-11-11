@@ -1,6 +1,10 @@
 use std::rc::Rc;
 
-use gitvane_gpui::element_ids::{DIFF_PINNED_SELECTOR, diff_line_selector};
+use gitvane_gpui::atoms::{line_background, line_bar, line_foreground};
+use gitvane_gpui::element_ids::{
+    DIFF_GUTTER_SELECTOR, DIFF_HUNK_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_PINNED_SELECTOR,
+    diff_line_selector,
+};
 use gitvane_gpui::model::{
     DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
     changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs, word_emphasis,
@@ -10,7 +14,7 @@ use gitvane_gpui::organisms::{DiffViewer, FocusAction, LayoutAction, LineAction,
 use gitvane_gpui::theme;
 use gpui::{
     Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
-    VisualTestContext, Window, div, point, px,
+    VisualTestContext, Window, div, point, px, rgb, transparent_black,
 };
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection, HunkSelection,
@@ -20,6 +24,7 @@ mod support;
 
 const VIEWPORT_PX: f32 = 400.0;
 const BODY_LINES: usize = 40;
+const GUTTERS_PER_LINE: f32 = 2.0;
 const PINNED_SCROLL_ROWS: f32 = 5.0;
 const LONG_LINE_BYTES: usize = 5000;
 const EXTENSION_CASES: [(&str, Option<SyntaxLanguage>); 14] = [
@@ -317,5 +322,57 @@ fn a_scrolled_diff_pins_the_hunk_header_and_a_top_diff_does_not() {
     assert!(pinned.is_some(), "pinned header missing");
     if let Some(pinned) = pinned {
         assert_eq!(f32::from(pinned.size.height), theme::DIFF_ROW_HEIGHT_PX);
+    }
+}
+
+#[test]
+fn line_tones_follow_the_origin_and_selection() {
+    let palette = theme::palette();
+    let origins = [Some(DiffLineOrigin::Addition), Some(DiffLineOrigin::Deletion)];
+    let backgrounds: Vec<u32> = origins.iter().map(|origin| line_background(*origin)).collect();
+    assert_eq!(
+        backgrounds,
+        vec![
+            theme::composite(palette.diff_surface, palette.diff_addition_bg),
+            theme::composite(palette.diff_surface, palette.diff_deletion_bg),
+        ]
+    );
+    assert_eq!(line_background(Some(DiffLineOrigin::Context)), palette.diff_surface);
+    assert_eq!(line_background(None), palette.diff_surface);
+    assert_eq!(line_foreground(origins[0]), palette.diff_addition_text);
+    assert_eq!(line_foreground(origins[1]), palette.diff_deletion_text);
+    assert_eq!(line_foreground(None), palette.text);
+    assert_eq!(line_bar(origins[0], false), rgb(palette.diff_addition_text).into());
+    assert_eq!(line_bar(origins[1], false), rgb(palette.diff_deletion_text).into());
+    assert_eq!(line_bar(None, false), transparent_black());
+    assert_eq!(line_bar(origins[0], true), rgb(palette.accent).into());
+    assert_eq!(line_bar(None, true), rgb(palette.accent).into());
+}
+
+#[test]
+fn line_cells_mount_with_the_vue_bar_gutter_and_marker_widths() {
+    let mut cx = TestAppContext::single();
+    let window = mount(&mut cx, 0.0);
+    let line = support::bounds(window, first_line());
+    let gutter = support::bounds(window, DIFF_GUTTER_SELECTOR.to_owned());
+    let marker = support::bounds(window, DIFF_MARKER_SELECTOR.to_owned());
+    let cells = [line, gutter, marker];
+    assert_eq!(cells.iter().flatten().count(), cells.len());
+    if let [Some(line), Some(gutter), Some(marker)] = cells {
+        let leading = theme::DIFF_BAR_WIDTH_PX + GUTTERS_PER_LINE * theme::DIFF_GUTTER_WIDTH_PX;
+        assert_eq!(f32::from(marker.origin.x - line.origin.x), leading);
+        assert_eq!(f32::from(gutter.size.width), theme::DIFF_GUTTER_WIDTH_PX);
+        assert_eq!(f32::from(marker.size.width), theme::DIFF_MARKER_WIDTH_PX);
+    }
+}
+
+#[test]
+fn hunk_header_rows_mount_at_the_vue_row_height() {
+    let mut cx = TestAppContext::single();
+    let window = mount(&mut cx, 0.0);
+    let found = support::bounds(window, DIFF_HUNK_SELECTOR.to_owned());
+    assert!(found.is_some(), "hunk header row not mounted");
+    if let Some(found) = found {
+        assert_eq!(f32::from(found.size.height), theme::DIFF_ROW_HEIGHT_PX);
     }
 }

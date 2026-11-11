@@ -73,6 +73,18 @@ name = "diff_viewer"
 path = "tests/diff_viewer.rs"
 
 [[test]]
+name = "diff_presentation"
+path = "tests/diff_presentation.rs"
+
+[[test]]
+name = "diff_context"
+path = "tests/diff_context.rs"
+
+[[test]]
+name = "changed_files"
+path = "tests/changed_files.rs"
+
+[[test]]
 name = "repository_pull_requests"
 path = "tests/repository_pull_requests.rs"
 

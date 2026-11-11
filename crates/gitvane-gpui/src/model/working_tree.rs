@@ -197,7 +197,7 @@ fn row(
         entry: FileEntry {
             title: SharedString::from(path_title(orig_path, &Some(path.to_owned()))),
             status,
-            stats: FileStats::Pending,
+            stats: FileStats::Absent,
         },
     }
 }

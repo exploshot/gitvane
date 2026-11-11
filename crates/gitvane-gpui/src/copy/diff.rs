@@ -30,13 +30,13 @@ pub const STATUS_LETTER_COPIED: &str = "C";
 pub const STATUS_LETTER_UNTRACKED: &str = "U";
 pub const STATUS_LETTER_CONFLICTED: &str = "!";
 pub const RENAME_ARROW: &str = " → ";
+pub const DIFF_MARKER_ADDITION: &str = "+";
+pub const DIFF_MARKER_DELETION: &str = "−";
+pub const DIFF_MARKER_CONTEXT: &str = " ";
 
 pub fn diff_summary(short: &str, files: usize) -> String {
     format!("{short} · {files} files")
 }
-pub const DIFF_MARKER_ADDITION: &str = "+";
-pub const DIFF_MARKER_DELETION: &str = "−";
-pub const DIFF_MARKER_CONTEXT: &str = " ";
 pub const DIFF_CONTEXT_ABOVE: &str = "Show context above";
 pub const DIFF_CONTEXT_BELOW: &str = "Show context below";
 pub const DIFF_CONTEXT_UNCHANGED: &str = "unchanged lines";
@@ -44,6 +44,7 @@ pub const DIFF_CONTEXT_ALL_SHOWN: &str = "All context shown";
 pub const DIFF_CONTEXT_LESS: &str = "Show less context";
 pub const DIFF_CONTEXT_INVALID: &str =
     "The context response does not match the requested source lines.";
+pub const DIFF_CONTEXT_REFUSED: &str = "That context cannot be expanded or reduced here.";
 pub const DIFF_CONTEXT_FAILED: &str = "Could not load context. Try again.";
 pub const JOB_LOADING_CONTEXT: &str = "Loading context";
 

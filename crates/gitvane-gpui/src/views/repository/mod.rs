@@ -847,13 +847,17 @@ impl RepositoryView {
         intent: ContextIntent,
         cx: &mut Context<Self>,
     ) {
-        match intent {
+        let refused = match intent {
             ContextIntent::Less => self.diff.less_context(file, gap),
-            ContextIntent::Expand(direction) => {
-                if let Some(load) = self.diff.begin_context(file, gap, direction) {
-                    self.load_context(load, cx);
-                }
-            }
+            ContextIntent::Expand(direction) => self
+                .diff
+                .begin_context(file, gap, direction)
+                .map(|load| self.load_context(load, cx)),
+        };
+        if let Err(error) = refused {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::DIFF_CONTEXT_FAILED, Some(error.to_string()), cx)
+            });
         }
         cx.notify();
     }

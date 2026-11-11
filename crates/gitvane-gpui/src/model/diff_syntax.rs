@@ -1,3 +1,4 @@
+use std::convert::identity;
 use std::ops::Range;
 
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -165,10 +166,7 @@ fn first_char(text: &str, at: usize) -> Option<char> {
 }
 
 fn digits_end(text: &str, from: usize, accepts: fn(char) -> bool) -> usize {
-    match text[from..].find(|character| !accepts(character)) {
-        Some(offset) => from + offset,
-        None => text.len(),
-    }
+    text[from..].find(|character| !accepts(character)).map_or(text.len(), |offset| from + offset)
 }
 
 fn is_decimal(character: char) -> bool {
@@ -228,13 +226,13 @@ fn number_end(text: &str, start: usize) -> Option<usize> {
     if !first_char(text, start)?.is_ascii_digit() {
         return None;
     }
-    let end = match radix_end(text, start) {
-        Some(end) => end,
-        None => {
+    let end = radix_end(text, start).map_or_else(
+        || {
             let whole = digits_end(text, start, is_decimal);
             exponent_end(text, fraction_end(text, whole))
-        }
-    };
+        },
+        identity,
+    );
     let end = end + suffix_len(text, end);
     at_boundary(text, end).then_some(end)
 }
@@ -393,18 +391,12 @@ pub fn word_emphasis(hunk: &DiffHunk) -> Vec<Option<Range<usize>>> {
             emphasis[start + pair] = before;
             emphasis[additions + pair] = after;
         }
-        while cursor < lines.len() && is_changed(lines[cursor].origin) {
-            cursor += 1;
-        }
     }
     emphasis
 }
 
 pub fn text_runs(text: &str, emphasis: &Emphasis) -> Vec<TextRun> {
-    let syntax = match emphasis.language {
-        Some(language) => syntax_ranges(text, language),
-        None => Vec::new(),
-    };
+    let syntax = emphasis.language.map_or_else(Vec::new, |language| syntax_ranges(text, language));
     let mut bounds = vec![0, text.len()];
     let ranges = syntax.iter().map(|entry| &entry.range).chain(emphasis.changed.as_ref());
     for range in ranges {

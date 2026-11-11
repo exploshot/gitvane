@@ -195,12 +195,14 @@ const fn spec(
 }
 
 static NO_ALIASES: [Chord; 0] = [];
-static ZOOM_IN_ALIASES: [Chord; 3] = [
+static ZOOM_IN_ALIASES: [Chord; 4] = [
     Chord::fixed(true, false, false, "+"),
     Chord::fixed(true, false, true, "="),
     Chord::fixed(true, false, true, "+"),
+    Chord::fixed(true, false, false, "add"),
 ];
 static PALETTE_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "k")];
+static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 
 static SPECS: [ShortcutSpec; 12] = [
@@ -236,7 +238,7 @@ static SPECS: [ShortcutSpec; 12] = [
         copy::SHORTCUT_GROUP_WORKSPACE,
         copy::SHORTCUT_ZOOM_OUT_LABEL,
         Chord::fixed(true, false, false, "-"),
-        &NO_ALIASES,
+        &ZOOM_OUT_ALIASES,
         None,
         action_of::<ZoomOut>,
     ),

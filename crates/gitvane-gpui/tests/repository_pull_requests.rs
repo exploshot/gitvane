@@ -246,6 +246,7 @@ fn ci_unavailable_reasons_have_distinct_copy() {
 
 #[test]
 fn non_positive_provider_numbers_are_rejected() {
+    let mut checked = 0;
     for number in REJECTED_NUMBERS {
         let mut loaded = linked(false, false);
         if let RepositoryPullRequests::Linked(linked) = &mut loaded {
@@ -255,8 +256,10 @@ fn non_positive_provider_numbers_are_rejected() {
         let generation = model.begin_load();
         assert!(model.apply_loaded(generation, &loaded, NOW).is_err());
         assert_eq!(model.body(), Some(&RepositoryPullRequestsBody::Loading));
+        checked += 1;
     }
-    assert!(!REJECTED_NUMBERS.is_empty());
+    assert!(checked > 0);
+    assert_eq!(checked, REJECTED_NUMBERS.len());
 }
 
 #[test]

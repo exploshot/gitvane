@@ -1,7 +1,7 @@
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, ImageNotice,
-    ImagePreview, LineAnchor, flatten, image_preview,
+    ImagePreview, LineAnchor, PaneHandle, PaneLayout, flatten, image_preview,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
@@ -354,4 +354,47 @@ fn toggled_lines_become_a_line_selection_and_clear_on_reload() {
     assert_eq!(model.chosen_count(0, 0), 0);
     model.apply(next, Ok(vec![file(vec![selectable_hunk()])]));
     assert!(!model.is_chosen(anchor(0, 2)));
+}
+
+#[test]
+fn dragging_the_diff_handle_up_grows_the_pane_within_its_bounds() {
+    let mut layout = PaneLayout::default();
+    let start = layout.diff_height();
+    layout.begin_drag(PaneHandle::Diff, 500.0);
+    assert!(layout.dragging(PaneHandle::Diff) && !layout.dragging(PaneHandle::Sidebar));
+    assert!(layout.drag_to(450.0, true));
+    assert_eq!(layout.diff_height(), start + 50.0);
+    layout.drag_to(-10_000.0, true);
+    assert_eq!(layout.diff_height(), theme::DIFF_MAX_HEIGHT_PX);
+    layout.drag_to(10_000.0, true);
+    assert_eq!(layout.diff_height(), theme::DIFF_MIN_HEIGHT_PX);
+    let sidebar = layout.sidebar_width();
+    assert_eq!(sidebar, theme::SIDEBAR_DEFAULT_WIDTH_PX, "the sidebar is untouched");
+    assert!(layout.drag_to(0.0, false), "a released button ends the drag");
+    assert!(!layout.dragging(PaneHandle::Diff));
+    assert!(!layout.drag_to(0.0, true));
+}
+
+#[test]
+fn dragging_the_sidebar_handle_resizes_width_and_leaves_the_diff_alone() {
+    let mut layout = PaneLayout::default();
+    layout.begin_drag(PaneHandle::Sidebar, 100.0);
+    layout.drag_to(140.0, true);
+    assert_eq!(layout.sidebar_width(), theme::SIDEBAR_DEFAULT_WIDTH_PX + 40.0);
+    assert_eq!(layout.diff_height(), theme::DIFF_DEFAULT_HEIGHT_PX);
+    assert!(layout.end_drag());
+    assert!(!layout.end_drag());
+}
+
+#[test]
+fn focusing_the_diff_toggles_and_cancels_a_running_drag() {
+    let mut layout = PaneLayout::default();
+    assert!(!layout.focused());
+    layout.begin_drag(PaneHandle::Diff, 10.0);
+    layout.toggle_focus();
+    assert!(layout.focused());
+    assert!(!layout.dragging(PaneHandle::Diff));
+    layout.toggle_focus();
+    assert!(!layout.focused());
+    assert_eq!(layout.diff_height(), theme::DIFF_DEFAULT_HEIGHT_PX);
 }

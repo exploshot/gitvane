@@ -37,7 +37,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, commit_graph};
 pub use consent_dialog::consent_dialog;
-pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, LineAction, diff_viewer};
+pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
 pub use layer_build::layer_build;

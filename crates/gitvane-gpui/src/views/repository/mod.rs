@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    App, AsyncApp, Axis, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px, rgb,
+    Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -21,8 +21,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
+    GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
     REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
     WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
@@ -40,10 +40,10 @@ use crate::model::{
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, LineAction,
-    SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
-    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
-    working_tree,
+    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
+    LineAction, SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -104,8 +104,7 @@ pub struct RepositoryView {
     description_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
-    sidebar_width: f32,
-    drag: Option<(f32, f32)>,
+    layout: PaneLayout,
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
@@ -176,8 +175,7 @@ impl RepositoryView {
             description_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
-            sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
-            drag: None,
+            layout: PaneLayout::default(),
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
@@ -1029,28 +1027,36 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn begin_drag(&mut self, pointer_x: f32, cx: &mut Context<Self>) {
-        self.drag = Some((pointer_x, self.sidebar_width));
+    fn begin_drag(&mut self, handle: PaneHandle, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let pointer = match handle {
+            PaneHandle::Sidebar => event.position.x,
+            PaneHandle::Diff => event.position.y,
+        };
+        self.layout.begin_drag(handle, f32::from(pointer));
         cx.notify();
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some((origin_x, origin_width)) = self.drag else {
-            return;
-        };
-        if event.pressed_button == Some(MouseButton::Left) {
-            self.sidebar_width = (origin_width + f32::from(event.position.x) - origin_x)
-                .clamp(theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX);
+        let pressed = event.pressed_button == Some(MouseButton::Left);
+        let pointer = if self.layout.dragging(PaneHandle::Sidebar) {
+            event.position.x
         } else {
-            self.drag = None;
+            event.position.y
+        };
+        if self.layout.drag_to(f32::from(pointer), pressed) {
+            cx.notify();
         }
-        cx.notify();
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.drag.take().is_some() {
+        if self.layout.end_drag() {
             cx.notify();
         }
+    }
+
+    fn toggle_focus(&mut self, cx: &mut Context<Self>) {
+        self.layout.toggle_focus();
+        cx.notify();
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
@@ -1161,6 +1167,10 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.set_layout(layout, cx));
             })
         };
+        let on_focus: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
+        };
         let hunk_action = self.hunk_action(cx);
         let line_action = self.line_action(cx);
         let diff = diff_viewer(
@@ -1169,6 +1179,8 @@ impl RepositoryView {
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
                 line_action: line_action.as_ref(),
+                focused: self.layout.focused(),
+                on_focus: &on_focus,
             },
             &on_layout,
         );
@@ -1199,12 +1211,28 @@ impl RepositoryView {
             &sections,
             self.selected.as_deref(),
             &on_select,
-            self.sidebar_width,
+            self.layout.sidebar_width(),
         );
-        let handle = split_handle(SPLIT_HANDLE_ID, self.drag.is_some()).on_mouse_down(
+        let handle = split_handle(
+            SPLIT_HANDLE_ID,
+            self.layout.dragging(PaneHandle::Sidebar),
+            Axis::Horizontal,
+        )
+        .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(f32::from(event.position.x), cx)
+                this.begin_drag(PaneHandle::Sidebar, event, cx)
+            }),
+        );
+        let diff_handle = split_handle(
+            DIFF_RESIZE_HANDLE_ID,
+            self.layout.dragging(PaneHandle::Diff),
+            Axis::Vertical,
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(PaneHandle::Diff, event, cx)
             }),
         );
         div()
@@ -1223,26 +1251,32 @@ impl RepositoryView {
                     .child(operation.banner())
             }))
             .children(self.workers_panel(window, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar)
-                    .child(handle)
-                    .child(workbench(history, diff, detail, status)),
-            )
+            .child(div().flex().flex_1().min_h_0().child(sidebar).child(handle).child(workbench(
+                history,
+                diff,
+                diff_handle,
+                detail,
+                status,
+                &self.layout,
+            )))
     }
 }
 
-fn workbench(history: Div, diff: Div, detail: Div, status: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(history)
-        .child(diff)
+fn workbench(
+    history: Div,
+    diff: Div,
+    diff_handle: Stateful<Div>,
+    detail: Div,
+    status: Div,
+    layout: &PaneLayout,
+) -> Div {
+    let body = div().flex().flex_col().flex_1().min_w_0();
+    if layout.focused() {
+        return body.child(diff);
+    }
+    body.child(history)
+        .child(diff_handle)
+        .child(diff.flex_none().h(px(layout.diff_height())))
         .child(div().flex().flex_none().child(detail).child(status))
 }
 

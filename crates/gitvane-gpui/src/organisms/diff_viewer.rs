@@ -7,7 +7,7 @@ use shared_types::DiffLineOrigin;
 use crate::atoms::{diff_line, muted_text, pressable, scrolled_rows, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
-    DIFF_EMPTY_SELECTOR, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LIST_ID,
+    DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LIST_ID,
     DIFF_LIST_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
@@ -17,6 +17,7 @@ use crate::molecules::{empty_state, hunk_header, image_compare};
 use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
+pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
 
@@ -25,6 +26,8 @@ pub struct DiffViewer<'a> {
     pub scroll: &'a ScrollHandle,
     pub hunk_action: Option<&'a HunkAction>,
     pub line_action: Option<&'a LineAction>,
+    pub focused: bool,
+    pub on_focus: &'a FocusAction,
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -120,9 +123,12 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     }
 }
 
-fn header(model: &DiffModel, on_layout: &LayoutAction) -> Div {
+fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
+    let model = props.model;
     let target = model.layout().other();
     let action = Rc::clone(on_layout);
+    let focus = Rc::clone(props.on_focus);
+    let focus_label = if props.focused { copy::DIFF_RESTORE } else { copy::DIFF_FOCUS };
     div()
         .debug_selector(|| DIFF_HEADER_SELECTOR.to_owned())
         .flex()
@@ -135,9 +141,15 @@ fn header(model: &DiffModel, on_layout: &LayoutAction) -> Div {
         .child(div().children(model.subject().map(|short| {
             muted_text(SharedString::from(copy::diff_summary(short, model.file_count())))
         })))
-        .child(text_action(DIFF_LAYOUT_TOGGLE_ID, target.label(), true, move |_, _, cx| {
-            action(target, cx)
-        }))
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(text_action(DIFF_LAYOUT_TOGGLE_ID, target.label(), true, move |_, _, cx| {
+                    action(target, cx)
+                }))
+                .child(text_action(DIFF_FOCUS_ID, focus_label, true, move |_, _, cx| focus(cx))),
+        )
 }
 
 pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
@@ -161,5 +173,5 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                 .into_any_element()
         }
     };
-    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(header(model, on_layout)).child(body)
+    div().flex().flex_col().flex_1().min_w_0().min_h_0().child(header(props, on_layout)).child(body)
 }

@@ -183,7 +183,7 @@ fn menu_split(
     )
 }
 
-fn remotes_label(names: String, compact: bool) -> Div {
+fn remotes_label(names: String, compact: bool) -> Stateful<Div> {
     let palette = theme::palette();
     let tip = SharedString::from(names.clone());
     div()
@@ -241,7 +241,12 @@ pub fn repository_toolbar_actions(state: &ToolbarState, handlers: &ToolbarHandle
         .children(network)
         .children(
             (!state.remotes.is_empty())
-                .then(|| [toolbar_divider(), remotes_label(state.remotes.clone(), state.compact)])
+                .then(|| {
+                    [
+                        toolbar_divider().into_any_element(),
+                        remotes_label(state.remotes.clone(), state.compact).into_any_element(),
+                    ]
+                })
                 .into_iter()
                 .flatten(),
         )

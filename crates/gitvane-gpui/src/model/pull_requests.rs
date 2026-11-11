@@ -67,6 +67,7 @@ pub struct PullRequestRowView {
     pub title: String,
     pub repository: String,
     pub number: u64,
+    pub reference: String,
     pub pills: Vec<PillView>,
     pub account: Option<String>,
     pub account_unavailable: bool,
@@ -98,7 +99,7 @@ pub enum PullRequestCardState {
     Ready(PullRequestCardView),
 }
 
-fn decision_pill(decision: PrReviewDecision) -> PillView {
+pub(super) fn decision_pill(decision: PrReviewDecision) -> PillView {
     let (label, tone) = match decision {
         PrReviewDecision::Approved => (copy::PR_APPROVED, BadgeTone::Neutral),
         PrReviewDecision::ChangesRequested => (copy::PR_CHANGES_REQUESTED, BadgeTone::Danger),
@@ -136,6 +137,7 @@ fn row_view(
         title: inbox.pull_request.title.clone(),
         repository: inbox.repository_full_path.clone(),
         number: row.number,
+        reference: format!("{} #{}", inbox.repository_full_path, row.number),
         pills: pills(row),
         account,
         account_unavailable,

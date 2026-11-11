@@ -801,3 +801,18 @@ const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
 }
+
+pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
+pub const REPO_PR_CLOSE_ID: &str = "repo-pr-close";
+pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
+pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
+pub const REPO_PR_LIST_ID: &str = "repo-pr-list";
+pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
+pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
+pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";
+pub const REPO_PR_ROW_PREFIX: &str = "repo-pr-";
+pub const CI_PANEL_SELECTOR: &str = "ci-insights";
+pub const CI_NOTICE_SELECTOR: &str = "ci-insights-notice";
+pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
+pub const CI_CHECK_SELECTOR: &str = "ci-insights-check";
+pub const CI_SLOW_SELECTOR: &str = "ci-insights-slow";

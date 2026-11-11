@@ -27,6 +27,7 @@ mod rebase;
 mod remote_workers;
 mod repository;
 mod repository_commands;
+mod repository_pull_requests;
 mod repository_settings;
 mod rows;
 mod settings;
@@ -119,6 +120,10 @@ pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     RepositoryShortcut, ToolbarAction, command_unavailable, default_remote_name, policy_label,
     remote_host_label, settle_command_failure,
+};
+pub use repository_pull_requests::{
+    CiCheckView, CiInsightsBody, CiReportView, CiSlowJobView, LinkedView,
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
 };
 pub use repository_settings::{
     RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,

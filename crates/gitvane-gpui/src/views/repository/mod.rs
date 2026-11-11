@@ -35,9 +35,7 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{
-    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
-};
+use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel,
@@ -53,8 +51,8 @@ use crate::model::{
     RepositoryShortcut, RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel,
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
     ToolbarAction, ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, remote_host_label, repository_tab_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    WorkingTreeModel, remote_host_label, repository_tab_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,

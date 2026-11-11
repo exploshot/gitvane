@@ -131,7 +131,7 @@ struct MessageOrigin {
     repository: Option<SharedString>,
 }
 
-type ToastHandler =Rc<dyn Fn(&mut Window, &mut App)>;
+type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct ToastAction {
@@ -375,11 +375,8 @@ impl MessageCentre {
     ) {
         let summary = summary.into();
         let details = detail.clone().map(SharedString::from);
-        let origin = MessageOrigin {
-            key: None,
-            source: copy::MESSAGE_SOURCE_OPERATION,
-            repository: None,
-        };
+        let origin =
+            MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
         let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
         let toast = Toast {
             entries: vec![id],

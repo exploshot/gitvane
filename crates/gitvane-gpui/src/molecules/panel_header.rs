@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div};
 use crate::atoms::section_title;
 use crate::theme;
 
-pub fn panel_header(title: impl Into<SharedString>) -> Div {
+pub fn untitled_panel_header() -> Div {
     div()
         .flex()
         .items_center()
@@ -12,5 +12,8 @@ pub fn panel_header(title: impl Into<SharedString>) -> Div {
         .gap_3()
         .px(gpui::px(theme::PANEL_PADDING_X_PX))
         .py_3()
-        .child(section_title(title))
+}
+
+pub fn panel_header(title: impl Into<SharedString>) -> Div {
+    untitled_panel_header().child(section_title(title))
 }

@@ -45,6 +45,10 @@ name = "command_palette"
 path = "tests/command_palette.rs"
 
 [[test]]
+name = "icons"
+path = "tests/icons.rs"
+
+[[test]]
 name = "times"
 path = "tests/times.rs"
 

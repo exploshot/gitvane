@@ -3,7 +3,7 @@ use gpui::{
     App, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div, px, rgb,
 };
 
-use crate::atoms::{IconName, icon, pressable, ref_glyph};
+use crate::atoms::{IconName, IconSize, icon_sized, pressable, ref_glyph};
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
 use crate::model::RefRowView;
@@ -43,7 +43,7 @@ pub fn ref_row(
         .text_sm()
         .on_mouse_down(MouseButton::Right, on_context)
         .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
-        .child(icon(ref_glyph(row.kind), label_color))
+        .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))
         .child(
             div()
                 .flex_1()
@@ -52,7 +52,9 @@ pub fn ref_row(
                 .text_color(rgb(label_color))
                 .child(SharedString::from(row.label.clone())),
         )
-        .when(row.current, |element| element.child(icon(IconName::Check, theme::palette().success)))
+        .when(row.current, |element| {
+            element.child(icon_sized(IconName::Check, IconSize::Nav, theme::palette().success))
+        })
         .when(row.ahead > 0, |element| {
             element.child(counter(copy::ahead(row.ahead), theme::palette().success))
         })

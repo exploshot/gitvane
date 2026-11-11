@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, Window, div};
 
-use crate::atoms::{BadgeTone, IconName, badge, icon, pressable};
+use crate::atoms::{BadgeTone, IconName, IconSize, badge, icon_sized, pressable};
 use crate::copy;
 use crate::element_ids::{
     FOOTER_MESSAGES_ID, FOOTER_MESSAGES_SELECTOR, FOOTER_WARNING_ICON_SELECTOR,
@@ -40,11 +40,9 @@ pub fn messages_trigger(
         pressable(div().flex().items_center().gap_1(), FOOTER_MESSAGES_ID, true, on_toggle)
             .debug_selector(|| FOOTER_MESSAGES_SELECTOR.to_owned())
             .track_focus(&props.focus)
-            .child(
-                div()
-                    .debug_selector(|| FOOTER_WARNING_ICON_SELECTOR.to_owned())
-                    .child(icon(IconName::TriangleAlert, theme::palette().text_muted)),
-            )
+            .child(div().debug_selector(|| FOOTER_WARNING_ICON_SELECTOR.to_owned()).child(
+                icon_sized(IconName::TriangleAlert, IconSize::Tiny, theme::palette().text_muted),
+            ))
             .child(copy::MESSAGES_TRIGGER)
             .children(props.unread.into_iter().filter(|(_, count)| *count > 0).map(
                 |(severity, count)| {

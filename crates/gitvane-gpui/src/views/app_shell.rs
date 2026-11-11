@@ -409,7 +409,7 @@ impl Render for AppShell {
                     ),
             )
         });
-        let palette = self.palette_open.then(|| {
+        let palette_overlay = self.palette_open.then(|| {
             let shell = cx.entity();
             let on_pick: PickHandler = Rc::new(move |id, window, cx| {
                 shell.update(cx, |shell, cx| shell.run_command(id, window, cx))
@@ -504,6 +504,6 @@ impl Render for AppShell {
             .child(self.messages.clone())
             .child(self.footer.clone())
             .children(modal)
-            .children(palette)
+            .children(palette_overlay)
     }
 }

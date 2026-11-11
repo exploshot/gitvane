@@ -329,7 +329,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/dashboard_flow': '6c3249eb1ff692053139ad5ea11aafe4fbdd31cb2d686798b62cb5c0d7622b49',
     'gitvane-gpui/footer_parity': '60d0c8528bfd4d46b571c4c11a0a0a475554f77d5bf5fb97b8d68adc5ef59f58',
     'gitvane-gpui/command_palette': '948fe9443e79977e4f7ca309b86d5cda5b62d7f2ffbb7a4aa56c5c0ef2a7965a',
-    'gitvane-gpui/shortcuts': '059969a4be096e6d9ae6dac2b0fe947647d7bc91d2a84538f47a4de79f8c24be',
+    'gitvane-gpui/shortcuts': 'd07c937b36f81d2a5eb379c184afa9fdc6ca90869787bee340b0d5560c027f67',
     'gitvane-gpui/status_footer': '0a8d4fa05a18194d669943cff6633682c9d86af8ed0c23a8c59a185f034627c2',
     'gitvane-gpui/recent_display': '0b3a3a1aefb23e9770994a19b2c9909e5f1dfb00bd19e20607a71fcde49d3ced',
     'gitvane-gpui/times': '28dca4c4225cbb23f4ecf7e970ed10af8b704f64a90a8042fa6821fbf8c1b4ba',
@@ -350,7 +350,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
     'gitvane-gpui/management': 'f7a78c665645c603c9099e83945390fae58723fd8f1ea522668c50802714a197',
     'gitvane-gpui/stack_panel': '46285ee97f86d69dba4f8060847ae34b7b1ade165841c94899f3fec4540eda63',
-    'gitvane-gpui/context_menu': '696a407a8c9e526c08ad281e76ff2f20e09b9062358cd51d3a1e5d78a6f18bac',
+    'gitvane-gpui/context_menu': '4e777f3765dd53225e78e3947d5b70a6819abc5eed48bc95c7b90478245447a6',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
 }
 MACOS_NAME_DIGESTS = {

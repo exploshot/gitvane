@@ -1,4 +1,3 @@
-use std::convert::identity;
 use std::ops::Range;
 
 use shared_types::{DiffHunk, DiffLineOrigin};
@@ -226,13 +225,13 @@ fn number_end(text: &str, start: usize) -> Option<usize> {
     if !first_char(text, start)?.is_ascii_digit() {
         return None;
     }
-    let end = radix_end(text, start).map_or_else(
-        || {
+    let end = match radix_end(text, start) {
+        Some(end) => end,
+        None => {
             let whole = digits_end(text, start, is_decimal);
             exponent_end(text, fraction_end(text, whole))
-        },
-        identity,
-    );
+        }
+    };
     let end = end + suffix_len(text, end);
     at_boundary(text, end).then_some(end)
 }

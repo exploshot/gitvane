@@ -13,14 +13,21 @@ pub fn visible_rows(offset_px: f32, viewport_px: f32, total: usize) -> Range<usi
     start..end
 }
 
-pub fn scrolled_rows(handle: &ScrollHandle, total: usize) -> Range<usize> {
+fn viewport_px(handle: &ScrollHandle) -> f32 {
     let measured = f32::from(handle.bounds().size.height);
-    let viewport = if measured > 0.0 {
+    if measured > 0.0 {
         measured
     } else {
         theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX
-    };
-    visible_rows(-f32::from(handle.offset().y), viewport, total)
+    }
+}
+
+pub fn viewport_rows(handle: &ScrollHandle) -> usize {
+    (viewport_px(handle) / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize
+}
+
+pub fn scrolled_rows(handle: &ScrollHandle, total: usize) -> Range<usize> {
+    visible_rows(-f32::from(handle.offset().y), viewport_px(handle), total)
 }
 
 fn spacer(rows: usize) -> Div {

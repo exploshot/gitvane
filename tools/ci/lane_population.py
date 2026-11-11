@@ -259,7 +259,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_model', 40),
     ('gitvane-gpui', 'repository_pull_requests', 8),
     ('gitvane-core', 'repository_pull_requests', 4),
-    ('gitvane-gpui', 'commit_graph', 33),
+    ('gitvane-gpui', 'commit_graph', 40),
     ('gitvane-gpui', 'diff_viewer', 24),
     ('gitvane-gpui', 'commit_detail', 17),
     ('gitvane-gpui', 'managed_settings', 40),
@@ -402,6 +402,13 @@ REQUIRED_TEST_NAMES = {
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'a_query_removes_non_matching_rows_and_keeps_one_rail_per_row',
+        'a_query_matches_the_names_of_the_refs_on_a_commit',
+        'the_filtered_position_of_a_commit_is_its_rank_among_the_matches',
+        'the_centre_tabs_are_commits_then_working_changes',
+        'clicking_a_centre_tab_reports_that_tab',
+        'a_completed_search_without_matches_shows_the_empty_state_with_no_rows',
+        'a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state',
         'dark_palette_matches_the_vue_tokens',
         'accent_options_match_the_vue_palette_per_theme',
         'semantic_colours_follow_the_theme',

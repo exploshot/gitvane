@@ -1,0 +1,69 @@
+use gpui::prelude::*;
+use gpui::{AnyElement, App, ClickEvent, Div, ElementId, SharedString, Window, div, px, rgb};
+
+use crate::atoms::{compact_tab, pressable};
+use crate::element_ids::CENTRE_BAR_SELECTOR;
+use crate::theme;
+
+pub struct CentreTabView {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub count: Option<usize>,
+    pub selected: bool,
+}
+
+pub fn centre_tab(
+    tab: &CentreTabView,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let id: ElementId = tab.id.into();
+    let selector = tab.id;
+    let label = div().child(SharedString::from(tab.label));
+    let count = tab.count.map(|count| {
+        div()
+            .text_color(rgb(theme::palette().text_muted))
+            .child(SharedString::from(count.to_string()))
+    });
+    pressable(
+        compact_tab(div().debug_selector(move || selector.to_owned()), tab.selected)
+            .child(label)
+            .children(count),
+        id,
+        true,
+        on_click,
+    )
+}
+
+pub fn centre_bar(tabs: Vec<AnyElement>, actions: Vec<AnyElement>) -> Div {
+    let palette = theme::palette();
+    div()
+        .debug_selector(|| CENTRE_BAR_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(theme::CENTRE_BAR_GAP_PX))
+        .flex_none()
+        .p(px(theme::CENTRE_BAR_PADDING_PX))
+        .border_b_1()
+        .border_color(rgb(palette.border))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(theme::CENTRE_TABS_PADDING_PX))
+                .p(px(theme::CENTRE_TABS_PADDING_PX))
+                .border_1()
+                .border_color(rgb(palette.border))
+                .rounded(px(theme::CENTRE_TABS_RADIUS_PX))
+                .bg(rgb(palette.background))
+                .children(tabs),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(theme::CENTRE_BAR_GAP_PX))
+                .min_w_0()
+                .children(actions),
+        )
+}

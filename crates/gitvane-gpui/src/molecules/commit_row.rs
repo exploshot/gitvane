@@ -77,7 +77,6 @@ pub fn commit_row(
         .when(member && !selected, |element| {
             element.border_l_2().border_color(rgb(theme::palette().accent))
         })
-        .when(!view.matched, |element| element.opacity(theme::DISABLED_OPACITY))
         .child(lane_canvas(rail))
         .children(shown)
         .children(overflow)

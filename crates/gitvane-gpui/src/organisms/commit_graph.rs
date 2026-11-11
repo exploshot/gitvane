@@ -4,14 +4,15 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{muted_text, ref_chip, scrolled_rows, virtual_list};
+use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
-    GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
+    GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{CommitRowView, CommitSelection, GraphColumns, GraphModel, SelectionGesture};
 use crate::molecules::{
     ColumnDragStart, CommitRowHandlers, ContextRequest, commit_row, empty_state,
-    graph_column_header, uncommitted_row,
+    graph_column_header, searched_empty_state, uncommitted_row,
 };
 use crate::theme;
 
@@ -56,7 +57,7 @@ fn list(
     on_menu: &CommitAction,
     on_context: &ContextRequest,
 ) -> Stateful<Div> {
-    let total = props.model.len();
+    let total = props.model.match_count(props.query);
     let window = scrolled_rows(props.scroll, total);
     let rows = props
         .model
@@ -100,7 +101,6 @@ fn list(
 }
 
 pub fn commit_graph(
-    search: Div,
     props: &CommitGraph,
     on_select: &CommitSelect,
     on_menu: &CommitAction,
@@ -116,7 +116,9 @@ pub fn commit_graph(
             Box::new(move |_, _, cx| open(cx)),
         )
     });
-    let body = if props.model.is_empty() {
+    let body = if props.model.is_filtered_out(props.query) {
+        searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()
+    } else if props.model.is_empty() {
         empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
             .p_3()
             .into_any_element()
@@ -129,7 +131,6 @@ pub fn commit_graph(
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(div().p_2().debug_selector(|| GRAPH_SEARCH_SELECTOR.to_owned()).child(search))
         .child(graph_column_header(props.columns, on_column))
         .children(working)
         .child(body)

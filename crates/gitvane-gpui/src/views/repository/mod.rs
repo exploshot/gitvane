@@ -39,10 +39,10 @@ use crate::model::{
     GraphModel, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
     InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementModel,
     OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px, sidebar_sections,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurfaces,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections,
     unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
@@ -438,16 +438,17 @@ impl RepositoryView {
     }
 
     fn close_panels(&mut self) {
-        close_surfaces(
-            &mut self.commands,
-            &mut self.operations,
-            &mut self.management,
-            &mut self.issues,
-            &mut self.stack,
-            &mut self.repository_pull_requests,
-            &mut self.history_purge,
-            &mut self.insights,
-        );
+        RepositorySurfaces {
+            commands: &mut self.commands,
+            operations: &mut self.operations,
+            management: &mut self.management,
+            issues: &mut self.issues,
+            stack: &mut self.stack,
+            pull_requests: &mut self.repository_pull_requests,
+            history_purge: &mut self.history_purge,
+            insights: &mut self.insights,
+        }
+        .close();
         self.settings.close();
     }
 

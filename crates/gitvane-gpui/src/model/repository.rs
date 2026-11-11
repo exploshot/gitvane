@@ -478,24 +478,28 @@ pub fn unavailable_reason(error: &Error) -> Option<RepositoryUnavailableReason> 
     }
 }
 
-pub fn close_surfaces(
-    commands: &mut CommandsModel,
-    operations: &mut OperationsModel,
-    management: &mut ManagementModel,
-    issues: &mut IssuesModel,
-    stack: &mut StackModel,
-    pull_requests: &mut RepositoryPullRequestsModel,
-    history_purge: &mut HistoryPurgeModel,
-    insights: &mut InsightsModel,
-) {
-    commands.close();
-    operations.close_all();
-    management.close();
-    issues.close();
-    stack.close();
-    pull_requests.close();
-    history_purge.close();
-    insights.close();
+pub struct RepositorySurfaces<'a> {
+    pub commands: &'a mut CommandsModel,
+    pub operations: &'a mut OperationsModel,
+    pub management: &'a mut ManagementModel,
+    pub issues: &'a mut IssuesModel,
+    pub stack: &'a mut StackModel,
+    pub pull_requests: &'a mut RepositoryPullRequestsModel,
+    pub history_purge: &'a mut HistoryPurgeModel,
+    pub insights: &'a mut InsightsModel,
+}
+
+impl RepositorySurfaces<'_> {
+    pub fn close(self) {
+        self.commands.close();
+        self.operations.close_all();
+        self.management.close();
+        self.issues.close();
+        self.stack.close();
+        self.pull_requests.close();
+        self.history_purge.close();
+        self.insights.close();
+    }
 }
 
 #[derive(Debug, Default)]

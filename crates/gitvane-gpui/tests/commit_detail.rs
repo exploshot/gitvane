@@ -1,18 +1,24 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use gitvane_gpui::atoms::visible_rows;
+use gitvane_gpui::element_ids::{DETAIL_MERGE_NOTE_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR};
 use gitvane_gpui::model::times::relative_long;
 use gitvane_gpui::model::{
     CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
     GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
 };
+use gitvane_gpui::molecules::{CommitHeaderProps, HashAction, commit_header};
 use gitvane_gpui::{copy, theme};
+use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, GraphLayoutRow, GraphPage,
     RepositoryUnavailableReason, Signature,
 };
+
+mod support;
 
 const HUGE_FILES: usize = 100_000;
 const VIEWPORT_PX: f32 = 220.0;
@@ -495,4 +501,42 @@ fn a_changed_file_without_a_usable_path_fails_the_detail_instead_of_borrowing_a_
         assert_eq!(detail.status(), DetailStatus::Failed);
         assert!(detail.is_empty());
     }
+}
+
+struct HeaderHost {
+    header: CommitHeader,
+}
+
+impl Render for HeaderHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let action: HashAction = Rc::new(|_, _| {});
+        commit_header(&CommitHeaderProps {
+            header: &self.header,
+            copied: None,
+            on_reveal: &action,
+            on_copy: &action,
+        })
+    }
+}
+
+fn mount_header(cx: &mut TestAppContext, header: CommitHeader) -> &mut VisualTestContext {
+    let (_, window) = cx.add_window_view(move |_, _| HeaderHost { header });
+    support::redraw(window);
+    window
+}
+
+#[test]
+fn the_root_note_shows_only_for_a_commit_without_parents() {
+    let graph = graph();
+    let notes: Vec<(bool, bool)> = (0..COMMITS)
+        .map(|index| {
+            let mut cx = TestAppContext::single();
+            let window = mount_header(&mut cx, header(&graph, index));
+            let root = support::bounds(window, DETAIL_ROOT_NOTE_SELECTOR.to_owned());
+            let merge = support::bounds(window, DETAIL_MERGE_NOTE_SELECTOR.to_owned());
+            (root.is_some(), merge.is_some())
+        })
+        .collect();
+    assert_eq!(notes.len(), graph.len());
+    assert_eq!(notes, [(false, true), (false, false), (true, false)]);
 }

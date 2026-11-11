@@ -70,7 +70,12 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
                     div()
                         .flex()
                         .items_center()
-                        .child(lane_canvas(row.rail.clone(), theme::GRAPH_RAIL_WIDTH_PX, 0, None))
+                        .child(lane_canvas(
+                            row.rail.clone(),
+                            theme::GRAPH_RAIL_WIDTH_PX,
+                            index,
+                            None,
+                        ))
                         .child(div().flex_1().min_w_0().child(action_row(
                             stack_branch_id(index),
                             &row.label,

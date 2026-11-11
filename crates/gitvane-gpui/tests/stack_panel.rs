@@ -369,3 +369,28 @@ fn lane_rails_fork_a_second_lane_for_sibling_branches() {
     assert!(rows.iter().any(|row| row.rail.node_lane == BRANCH_LANE));
     assert!(rows[0].rail.segments.iter().any(|segment| segment.from_lane != segment.to_lane));
 }
+
+#[test]
+fn stack_rails_name_their_own_display_row_for_both_ends() {
+    let mut panel = data(Vec::new());
+    let mut forked = stack();
+    forked.nodes.push(node(THIRD_BRANCH));
+    forked.edges = vec![edge(SECOND_BRANCH, FIRST_BRANCH), edge(THIRD_BRANCH, FIRST_BRANCH)];
+    panel.selected = Some(forked);
+    panel.summaries.push(summary(THIRD_BRANCH, false));
+    let mut model = StackModel::default();
+    model.open();
+    model.set_data(panel);
+    let rows = sections(&model).branches;
+    let segments: Vec<(usize, &workspace_runtime::graph_rows::RailSegment)> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(row, entry)| entry.rail.segments.iter().map(move |segment| (row, segment)))
+        .collect();
+    assert!(segments.len() >= rows.len());
+    assert!(segments.iter().all(|(row, segment)| {
+        segment.child_row == *row
+            && segment.parent_row == *row
+            && segment.parent_lane == segment.to_lane
+    }));
+}

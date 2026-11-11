@@ -27,6 +27,7 @@ mod insights;
 mod inspection;
 mod inspector;
 mod issues;
+mod lane_geometry;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -132,6 +133,10 @@ pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
     IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
     failure_detail,
+};
+pub use lane_geometry::{
+    Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
+    lane_x, level_y, node_shape, overflows, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};

@@ -19,6 +19,9 @@ use gitvane_gpui::model::{
     GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect,
     PageRequest, RefTone, SelectionGesture, rail_width, row_scroll_offset_px, short_ref_label,
 };
+use gitvane_gpui::model::{
+    Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
+};
 use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
 };
@@ -40,7 +43,7 @@ use shared_types::{
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature, Worktree,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
-use workspace_runtime::graph_rows::{GraphRows, RailLevel};
+use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 mod click_support;
@@ -1357,10 +1360,149 @@ fn the_model_builds_a_hover_for_a_loaded_commit_only() {
 fn a_dimmed_graph_still_draws_every_visible_row() {
     let model = loaded(6);
     let hover = model.hover_for(&sha(2), Instant::now());
-    assert!(hover.is_some());
+    assert!(hover.as_ref().is_some_and(|hover| hover.dimmed_count() > 0));
     let mut cx = TestAppContext::single();
     let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
     assert!(present(window, GRAPH_LIST_SELECTOR));
+    let expected = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, 0.0, VIEWPORT_PX, 6).len();
     let drawn = (0..6).filter(|index| present(window, &commit_row_selector(&sha(*index)))).count();
-    assert!(drawn > 0);
+    assert_eq!(expected, 6);
+    assert_eq!(drawn, expected);
+}
+
+const EDGE_EPSILON: f32 = 0.01;
+const EDGE_ROWS: usize = 4;
+
+fn edge_rails(child_lane: usize, parent_lane: usize) -> Vec<RowRail> {
+    let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, false);
+    chain.layout[0].lane = child_lane;
+    chain.layout[0].edges = vec![GraphLayoutEdge {
+        parent_sha: sha(EDGE_ROWS - 1),
+        parent_lane,
+        parent_row: EDGE_ROWS - 1,
+    }];
+    let mut rows = GraphRows::default();
+    rows.append(chain, HUGE_HISTORY).unwrap();
+    rows.rails(0..EDGE_ROWS)
+}
+
+fn child_segment(rail: &RowRail) -> RailSegment {
+    let own: Vec<RailSegment> =
+        rail.segments.iter().copied().filter(|segment| segment.child_row == 0).collect();
+    assert_eq!(own.len(), 1);
+    own[0]
+}
+
+#[test]
+fn a_lane_changing_edge_is_one_continuous_curve_across_every_row_it_spans() {
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
+    let rails = edge_rails(1, 0);
+    let rows: Vec<Vec<(f32, f32)>> = rails
+        .iter()
+        .enumerate()
+        .map(|(row, rail)| edge_points(&child_segment(rail), row, height))
+        .collect();
+    assert_eq!(rows.len(), EDGE_ROWS);
+    assert_eq!(rows[0][0], (lane_x(1), height * 0.5));
+    let last = rows[EDGE_ROWS - 1].last().unwrap();
+    assert!(
+        (last.0 - lane_x(0)).abs() < EDGE_EPSILON && (last.1 - height * 0.5).abs() < EDGE_EPSILON
+    );
+    for (row, points) in rows.iter().enumerate() {
+        assert_eq!(points.len(), theme::GRAPH_CURVE_STEPS + 1);
+        assert!(
+            points.iter().all(|point| point.1 >= -EDGE_EPSILON && point.1 <= height + EDGE_EPSILON)
+        );
+        assert!(points.windows(2).all(|pair| pair[1].0 <= pair[0].0 + EDGE_EPSILON));
+        if let Some(next) = rows.get(row + 1) {
+            let (exit, entry) = (points.last().unwrap(), next[0]);
+            assert!((exit.0 - entry.0).abs() < EDGE_EPSILON);
+            assert!((exit.1 - height - entry.1).abs() < EDGE_EPSILON);
+        }
+    }
+    let middle = &rows[1];
+    assert!(middle[0].0 < lane_x(1) && middle[0].0 > lane_x(0));
+}
+
+#[test]
+fn a_same_lane_edge_stays_a_vertical_slice_per_row() {
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
+    let rails = edge_rails(0, 0);
+    assert_eq!(rails.len(), EDGE_ROWS);
+    let slices: Vec<Vec<(f32, f32)>> = rails
+        .iter()
+        .enumerate()
+        .flat_map(|(row, rail)| rail.segments.iter().map(move |segment| (row, segment)))
+        .map(|(row, segment)| edge_points(segment, row, height))
+        .collect();
+    assert!(slices.len() >= EDGE_ROWS);
+    assert!(slices.iter().all(|points| points.len() == 2));
+    assert!(slices.iter().all(|points| points[0].0 == lane_x(0) && points[1].0 == lane_x(0)));
+}
+
+#[test]
+fn the_curve_samples_the_requested_window_of_a_two_pixel_bezier() {
+    let (from, to) = ((15.0, 0.0), (5.0, 28.0));
+    let whole = bezier(from, to, (0.0, 1.0));
+    assert_eq!(whole.len(), theme::GRAPH_CURVE_STEPS + 1);
+    assert_eq!(whole[0], from);
+    let end = whole.last().unwrap();
+    assert!((end.0 - to.0).abs() < EDGE_EPSILON && (end.1 - to.1).abs() < EDGE_EPSILON);
+    let half = bezier(from, to, (0.0, 0.5));
+    let centre = half.last().unwrap();
+    assert!((centre.0 - (from.0 + to.0) * 0.5).abs() < EDGE_EPSILON);
+}
+
+#[test]
+fn edges_past_the_visible_lanes_dash_with_the_overflow_pattern() {
+    let height = theme::COMMIT_ROW_HEIGHT_PX;
+    let [on, off] = theme::GRAPH_OVERFLOW_DASH_PX;
+    let visible = edge_rails(theme::GRAPH_VISIBLE_LANES - 1, theme::GRAPH_VISIBLE_LANES - 1);
+    let past = edge_rails(theme::GRAPH_VISIBLE_LANES, theme::GRAPH_VISIBLE_LANES);
+    let solid = child_segment(&visible[0]);
+    let dashed = child_segment(&past[0]);
+    assert_eq!(edge_dash(&solid), None);
+    assert_eq!(edge_dash(&dashed), Some([on, off]));
+    let solid_spans = edge_spans(&solid, 0, height);
+    assert_eq!(solid_spans.len(), 1);
+    let lit: f32 =
+        edge_spans(&dashed, 0, height).iter().map(|(a, b)| (b.0 - a.0).hypot(b.1 - a.1)).sum();
+    let drawn = height * 0.5;
+    let expected = (drawn / (on + off)).floor() * on + (drawn % (on + off)).min(on);
+    assert!((lit - expected).abs() < EDGE_EPSILON);
+    assert!(edge_spans(&dashed, 0, height).len() > 1);
+}
+
+#[test]
+fn nodes_past_the_visible_lanes_are_diamonds_and_visible_ones_circles() {
+    let circles: Vec<usize> = (0..theme::GRAPH_VISIBLE_LANES * 2)
+        .filter(|lane| node_shape(*lane) == NodeShape::Circle)
+        .collect();
+    let diamonds: Vec<usize> = (0..theme::GRAPH_VISIBLE_LANES * 2)
+        .filter(|lane| node_shape(*lane) == NodeShape::Diamond)
+        .collect();
+    assert_eq!(circles.len(), theme::GRAPH_VISIBLE_LANES);
+    assert_eq!(diamonds.len(), theme::GRAPH_VISIBLE_LANES);
+    assert!(diamonds.iter().all(|lane| overflows(*lane)));
+    assert_eq!(lane_x(40), lane_x(theme::GRAPH_VISIBLE_LANES));
+}
+
+#[test]
+fn dimming_fades_edges_and_nodes_only_for_dimmed_rows() {
+    let start = Instant::now();
+    let hover = GraphHover::new(sha(0), HashSet::from([2]), start);
+    let done = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS);
+    let rails = edge_rails(0, 0);
+    let touching = rails[0].segments[0];
+    let across = RailSegment { child_row: 0, parent_row: 2, ..touching };
+    let apart = RailSegment { child_row: 0, parent_row: 1, ..touching };
+    let dimmed_row = Dimming::new(Some(hover.clone()), 2, done);
+    let clear_row = Dimming::new(Some(hover.clone()), 0, done);
+    assert_eq!(dimmed_row.node(), theme::GRAPH_HOVER_DIM_OPACITY);
+    assert_eq!(clear_row.node(), 1.0);
+    assert_eq!(clear_row.edge(&across), theme::GRAPH_HOVER_DIM_OPACITY);
+    assert_eq!(clear_row.edge(&apart), 1.0);
+    assert!(!clear_row.fading());
+    assert!(Dimming::new(Some(hover), 2, start).fading());
+    assert_eq!(Dimming::new(None, 2, done).node(), 1.0);
 }

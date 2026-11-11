@@ -1,5 +1,7 @@
 mod account_form;
 mod attention;
+mod code_search;
+mod commit_selection;
 mod composer;
 mod conflicts;
 mod detail;
@@ -9,6 +11,7 @@ mod file_tree;
 mod footer;
 mod form_focus;
 mod graph;
+mod graph_columns;
 mod inspection;
 mod inspector;
 mod layer_form;
@@ -45,6 +48,8 @@ pub use account_form::{
     sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
+pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
     ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine, PaneText,
@@ -62,6 +67,7 @@ pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use graph_columns::{GraphColumn, GraphColumns};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,

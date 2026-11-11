@@ -3,13 +3,18 @@ use std::process::Command;
 use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
-use gitvane_gpui::model::{GraphModel, GraphStatus, PageEffect, PageRequest};
+use gitvane_gpui::copy;
+use gitvane_gpui::model::{
+    CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
+    GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
+};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
+    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, HistorySearchHit,
+    HistorySearchMode, HistorySearchOutcome, Signature,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
@@ -85,6 +90,76 @@ fn linked_pair(first_lane: usize, parent_row: usize) -> GraphPage {
     pair.layout[0].edges = vec![GraphLayoutEdge { parent_sha: sha(1), parent_lane: 0, parent_row }];
     pair.layout[1].edges = Vec::new();
     pair
+}
+
+fn outcome(hits: usize, truncated: bool) -> HistorySearchOutcome {
+    HistorySearchOutcome {
+        hits: (0..hits)
+            .map(|index| HistorySearchHit { sha: sha(index), summary: format!("commit {index}") })
+            .collect(),
+        examined: 10,
+        truncated,
+    }
+}
+
+#[test]
+fn a_blank_pattern_never_starts_a_code_search() {
+    let mut search = CodeSearchModel::default();
+    assert!(!search.can_search());
+    assert!(search.begin().is_none());
+    search.edit("   ".to_owned());
+    assert!(search.begin().is_none());
+    assert_eq!(search.status(), CodeSearchStatus::Idle);
+    search.edit(" needle ".to_owned());
+    search.set_mode(HistorySearchMode::ChangedLines);
+    let (_, request) = search.begin().unwrap();
+    assert_eq!(request.pattern, "needle");
+    assert_eq!(request.mode, HistorySearchMode::ChangedLines);
+    assert_eq!(search.status(), CodeSearchStatus::Searching);
+    assert!(search.begin().is_none());
+}
+
+#[test]
+fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
+    let cases = [
+        (outcome(0, false), CodeSearchStatus::Empty, 0),
+        (outcome(3, false), CodeSearchStatus::Found, 3),
+        (outcome(3, true), CodeSearchStatus::Truncated, 3),
+    ];
+    let population = cases.len();
+    let mut mapped = 0;
+    for (found, status, hits) in cases {
+        let mut search = CodeSearchModel::default();
+        search.edit("needle".to_owned());
+        let (generation, _) = search.begin().unwrap();
+        assert_eq!(search.apply(generation, Ok(found)), CodeSearchEffect::Applied);
+        assert_eq!((search.status(), search.hits().len()), (status, hits));
+        mapped += 1;
+    }
+    assert_eq!(mapped, population);
+    assert!(mapped >= 3);
+    let mut search = CodeSearchModel::default();
+    search.edit("needle".to_owned());
+    let (first, _) = search.begin().unwrap();
+    search.apply(first, Ok(outcome(1, false)));
+    let (second, _) = search.begin().unwrap();
+    assert_eq!(search.apply(first, Ok(outcome(5, false))), CodeSearchEffect::Stale);
+    assert!(search.hits().is_empty());
+    let failure = Error::Validation { reason: "broken".to_owned() };
+    assert!(matches!(search.apply(second, Err(failure)), CodeSearchEffect::Failed(_)));
+    assert_eq!(search.status(), CodeSearchStatus::Failed);
+}
+
+#[test]
+fn a_pattern_over_the_byte_bound_is_refused() {
+    let mut search = CodeSearchModel::default();
+    search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES));
+    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
+    search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES + 1));
+    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
+    assert!(!search.is_open());
+    search.toggle();
+    assert!(search.is_open());
 }
 
 fn expired() -> Error {
@@ -327,6 +402,123 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
+}
+
+fn loaded(count: usize) -> GraphModel {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, count, false)));
+    model
+}
+
+#[test]
+fn modifiers_map_to_selection_gestures() {
+    let cases = [
+        ((false, false), SelectionGesture::Replace),
+        ((true, false), SelectionGesture::Range),
+        ((false, true), SelectionGesture::Toggle),
+        ((true, true), SelectionGesture::Range),
+    ];
+    let mut checked = 0;
+    for ((shift, toggle), expected) in cases {
+        assert_eq!(SelectionGesture::of(shift, toggle), expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn toggling_commits_builds_a_pair_to_compare() {
+    let mut selection = CommitSelection::default();
+    selection.replace(&sha(1));
+    assert!(selection.compare_endpoints().is_none());
+    selection.toggle(&sha(4));
+    assert_eq!(selection.len(), 2);
+    assert_eq!(selection.compare_endpoints(), Some((sha(1).as_str(), sha(4).as_str())));
+    selection.toggle(&sha(4));
+    assert_eq!(selection.len(), 1);
+    assert!(selection.compare_endpoints().is_none());
+    selection.toggle(&sha(1));
+    assert!(selection.is_empty());
+    assert!(selection.end().is_none());
+}
+
+#[test]
+fn a_range_selects_every_commit_between_the_anchor_and_the_target() {
+    let model = loaded(10);
+    let range = model.range(&sha(6), &sha(3)).unwrap();
+    assert_eq!(range, (3..=6).map(sha).collect::<Vec<_>>());
+    assert!(model.range(&sha(3), &sha(99)).is_none());
+    let mut selection = CommitSelection::default();
+    selection.replace(&sha(6));
+    selection.select_range(range.clone(), &sha(3));
+    assert!(range.iter().all(|member| selection.contains(member)));
+    assert!(!selection.contains(&sha(7)));
+    assert_eq!(selection.compare_endpoints(), Some((sha(6).as_str(), sha(3).as_str())));
+}
+
+#[test]
+fn dragging_a_column_handle_left_widens_it_within_its_bounds() {
+    let mut columns = GraphColumns::default();
+    let start = columns.width(GraphColumn::Author);
+    columns.begin(GraphColumn::Author, 500.0);
+    assert_eq!(columns.dragging(), Some(GraphColumn::Author));
+    columns.drag_to(450.0);
+    assert_eq!(columns.width(GraphColumn::Author), start + 50.0);
+    columns.drag_to(-10_000.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MAX_PX);
+    columns.drag_to(10_000.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+    columns.end();
+    assert!(columns.dragging().is_none());
+    columns.drag_to(0.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+}
+
+#[test]
+fn every_metadata_column_resizes_independently() {
+    let mut columns = GraphColumns::default();
+    let before: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+    columns.begin(GraphColumn::Sha, 100.0);
+    columns.drag_to(60.0);
+    columns.end();
+    let after: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+    assert_eq!(before.len(), 3);
+    let changed: Vec<usize> =
+        (0..before.len()).filter(|index| before[*index] != after[*index]).collect();
+    assert_eq!(changed, vec![1]);
+}
+
+#[test]
+fn an_active_query_keeps_paging_until_the_history_is_searched() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let rows = theme::COMMIT_PREFETCH_ROWS + PAGE_ROWS;
+    model.apply(generation, Ok(page(SNAPSHOT, 0, rows, true)));
+    let far_from_the_end = 0;
+    assert!(!model.wants_more(far_from_the_end, ""));
+    assert!(!model.wants_more(far_from_the_end, "   "));
+    assert!(model.wants_more(far_from_the_end, "commit 7"));
+    issue(&mut model);
+    assert!(!model.wants_more(far_from_the_end, "commit 7"));
+}
+
+#[test]
+fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    assert_eq!(model.match_count("commit 7"), 1);
+    assert_eq!(model.match_count("commit 1"), 11);
+    assert_eq!(model.status_line(""), GraphStatus::Limited.line());
+    assert_eq!(model.status_line("commit 7"), copy::history_search_status(1, false));
+    let next = issue(&mut model);
+    model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
+    assert_eq!(model.match_count("commit 7"), 11);
+    assert_eq!(model.status_line("commit 7"), copy::history_search_status(11, true));
 }
 
 struct Fixture {

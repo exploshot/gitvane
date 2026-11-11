@@ -8,19 +8,27 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
     GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
-use crate::model::{CommitRowView, GraphModel};
-use crate::molecules::{CommitRowHandlers, commit_row, empty_state};
+use crate::model::{CommitRowView, CommitSelection, GraphColumns, GraphModel, SelectionGesture};
+use crate::molecules::{
+    ColumnDragStart, CommitRowHandlers, commit_row, empty_state, graph_column_header,
+    uncommitted_row,
+};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
-pub type CommitSelect = Rc<dyn Fn(&str, &[String], &mut App)>;
+pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
+pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
     pub query: &'a str,
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
+    pub members: &'a CommitSelection,
+    pub columns: &'a GraphColumns,
     pub menu: Option<&'a str>,
+    pub uncommitted: usize,
+    pub uncommitted_selected: bool,
 }
 
 fn ref_menu(row: &CommitRowView) -> AnyElement {
@@ -59,9 +67,18 @@ fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -
                 &view,
                 rail,
                 props.selected == Some(view.sha.as_str()),
+                props.members.contains(&view.sha),
+                props.columns,
                 menu,
                 CommitRowHandlers {
-                    select: Box::new(move |_, _, cx| select(&select_sha, &select_parents, cx)),
+                    select: Box::new(move |event, _, cx| {
+                        let modifiers = event.modifiers();
+                        let gesture = SelectionGesture::of(
+                            modifiers.shift,
+                            modifiers.control || modifiers.platform,
+                        );
+                        select(&select_sha, &select_parents, gesture, cx)
+                    }),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
                 },
             )
@@ -77,7 +94,17 @@ pub fn commit_graph(
     props: &CommitGraph,
     on_select: &CommitSelect,
     on_menu: &CommitAction,
+    on_uncommitted: &UncommittedSelect,
+    on_column: &ColumnDragStart,
 ) -> Div {
+    let open = Rc::clone(on_uncommitted);
+    let working = (props.uncommitted > 0).then(|| {
+        uncommitted_row(
+            props.uncommitted,
+            props.uncommitted_selected,
+            Box::new(move |_, _, cx| open(cx)),
+        )
+    });
     let body = if props.model.is_empty() {
         empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
             .p_3()
@@ -92,12 +119,14 @@ pub fn commit_graph(
         .min_w_0()
         .min_h_0()
         .child(div().p_2().debug_selector(|| GRAPH_SEARCH_SELECTOR.to_owned()).child(search))
+        .child(graph_column_header(props.columns, on_column))
+        .children(working)
         .child(body)
         .child(
             div()
                 .debug_selector(|| GRAPH_STATUS_SELECTOR.to_owned())
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .py_1()
-                .child(muted_text(props.model.status().line())),
+                .child(muted_text(props.model.status_line(props.query))),
         )
 }

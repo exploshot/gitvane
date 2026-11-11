@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -66,8 +67,16 @@ pub struct PageRequest {
     pub limit: u32,
 }
 
+#[derive(Debug)]
+struct MatchCount {
+    query: String,
+    len: usize,
+    count: usize,
+}
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
+    match_count: RefCell<Option<MatchCount>>,
     rows: GraphRows,
     dates: Vec<String>,
     refs: HashMap<String, Vec<RefRowView>>,
@@ -182,6 +191,7 @@ impl GraphModel {
             return PageEffect::Stale;
         }
         self.loading = false;
+        self.match_count.take();
         let appended = outcome.and_then(|page| {
             let dates = page
                 .nodes
@@ -224,11 +234,34 @@ impl GraphModel {
         }
     }
 
-    pub fn wants_more(&self, window_end: usize) -> bool {
-        !self.loading
-            && !self.failed
-            && !self.exhausted()
-            && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
+    pub fn wants_more(&self, window_end: usize, query: &str) -> bool {
+        let near_end = window_end + theme::COMMIT_PREFETCH_ROWS >= self.len();
+        !self.loading && !self.failed && !self.exhausted() && (near_end || !query.trim().is_empty())
+    }
+
+    pub fn match_count(&self, query: &str) -> usize {
+        let query = query.trim().to_lowercase();
+        let len = self.len();
+        let mut cached = self.match_count.borrow_mut();
+        if let Some(entry) =
+            cached.as_ref().filter(|entry| entry.len == len && entry.query == query)
+        {
+            return entry.count;
+        }
+        let count = self.rows.nodes().iter().filter(|node| matches_query(node, &query)).count();
+        *cached = Some(MatchCount { query, len, count });
+        count
+    }
+
+    pub fn status_line(&self, query: &str) -> String {
+        if query.trim().is_empty() {
+            self.status().line().to_owned()
+        } else {
+            copy::history_search_status(
+                self.match_count(query),
+                self.status() == GraphStatus::Complete,
+            )
+        }
     }
 
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
@@ -238,6 +271,16 @@ impl GraphModel {
             .zip(&self.dates)
             .find(|(node, _)| node.sha == sha)
             .map(|(node, date)| (node, date.as_str()))
+    }
+
+    pub fn index_of(&self, sha: &str) -> Option<usize> {
+        self.rows.nodes().iter().position(|node| node.sha == sha)
+    }
+
+    pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {
+        let (first, second) = (self.index_of(from)?, self.index_of(to)?);
+        let (start, end) = (first.min(second), first.max(second));
+        Some(self.rows.nodes()[start..=end].iter().map(|node| node.sha.clone()).collect())
     }
 
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {

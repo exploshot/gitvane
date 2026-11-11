@@ -9,10 +9,11 @@ use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
-    DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
-    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositoryStatus, SubmoduleInspection, SubmoduleListing, SubtreeListing, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest, Worktree,
+    DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
+    HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
+    RebaseRecoveryEntry, RepositoryCommandOptions, RepositoryStatus, SubmoduleInspection,
+    SubmoduleListing, SubtreeListing, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -343,6 +344,33 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let target = commit_diff_target(&sha, &parents);
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn compare_diff(
+        &self,
+        path: PathBuf,
+        old_sha: String,
+        new_sha: String,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn history_search(
+        &self,
+        path: PathBuf,
+        request: HistorySearchRequest,
+    ) -> RuntimeFuture<HistorySearchOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(path, ReadOperation::HistorySearch { request })
+                .await?
+                .into_history_search()
         })
     }
 

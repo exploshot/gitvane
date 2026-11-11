@@ -8,7 +8,7 @@ use workspace_runtime::graph_rows::RowRail;
 use crate::atoms::{ClickHandler, lane_canvas, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{commit_overflow_id, commit_row_id, commit_row_selector};
-use crate::model::{CommitRowView, RefRowView};
+use crate::model::{CommitRowView, GraphColumn, GraphColumns, RefRowView};
 use crate::molecules::{fixed_column, popover_host};
 use crate::theme;
 
@@ -47,6 +47,8 @@ pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
     selected: bool,
+    member: bool,
+    columns: &GraphColumns,
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
@@ -69,20 +71,26 @@ pub fn commit_row(
         .size_full()
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
-        .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
+        .when(selected || member, |element| element.bg(rgb(theme::palette().surface_raised)))
+        .when(member && !selected, |element| {
+            element.border_l_2().border_color(rgb(theme::palette().accent))
+        })
         .when(!view.matched, |element| element.opacity(theme::DISABLED_OPACITY))
         .child(lane_canvas(rail))
         .children(shown)
         .children(overflow)
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.summary.clone())))
-        .child(text_cell(theme::COMMIT_AUTHOR_WIDTH_PX, SharedString::from(view.author.clone())))
+        .child(text_cell(
+            columns.width(GraphColumn::Author),
+            SharedString::from(view.author.clone()),
+        ))
         .child(
-            fixed_column(theme::COMMIT_SHA_WIDTH_PX)
+            fixed_column(columns.width(GraphColumn::Sha))
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_color(rgb(theme::palette().text_muted))
                 .child(SharedString::from(view.short.clone())),
         )
-        .child(text_cell(theme::COMMIT_DATE_WIDTH_PX, SharedString::from(view.date.clone())));
+        .child(text_cell(columns.width(GraphColumn::Date), SharedString::from(view.date.clone())));
     let select = handlers.select;
     pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
         select(event, window, cx)

@@ -354,8 +354,18 @@ impl DiffModel {
     }
 
     pub fn begin(&mut self, subject: &str) -> u64 {
-        self.status = DiffStatus::Loading;
+        let generation = self.clear(DiffStatus::Loading);
         self.subject = Some(subject.to_owned());
+        generation
+    }
+
+    pub fn reset(&mut self) {
+        self.clear(DiffStatus::Idle);
+    }
+
+    fn clear(&mut self, status: DiffStatus) -> u64 {
+        self.status = status;
+        self.subject = None;
         self.files.clear();
         self.rows.clear();
         self.images.clear();

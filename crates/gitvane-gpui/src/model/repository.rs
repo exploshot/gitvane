@@ -491,7 +491,7 @@ impl LoadGate {
             return LoadEffect::Stale;
         }
         match outcome {
-            Ok(data) => LoadEffect::Ready(data),
+            Ok(data) => LoadEffect::Ready(Box::new(data)),
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) => LoadEffect::Unavailable(reason),
                 None => LoadEffect::Failed(error.to_string()),
@@ -503,7 +503,7 @@ impl LoadGate {
 #[derive(Debug)]
 pub enum LoadEffect {
     Stale,
-    Ready(RepositoryData),
+    Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
     Failed(String),
 }

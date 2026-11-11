@@ -71,7 +71,7 @@ mod workers;
 enum RepositoryState {
     Loading,
     Remote,
-    Ready(RepositoryData),
+    Ready(Box<RepositoryData>),
     Unavailable(RepositoryUnavailableReason),
     Failed,
 }

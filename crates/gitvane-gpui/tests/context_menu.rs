@@ -240,7 +240,7 @@ fn tags_are_created_from_refs_and_commits_and_deleted_by_name() {
             if request.tag_name == "v2" && request.target_oid == FEATURE_OID
     ));
     let tag = ContextTarget::Tag("v1".to_owned());
-    let deleted = effect(&tag, ContextCommand::Delete, None).expect("delete tag");
+    let deleted = effect(&tag, ContextCommand::DeleteTag, None).expect("delete tag");
     assert!(matches!(
         plan_operation(deleted),
         MutationOperation::DeleteTag { name } if name == "v1"

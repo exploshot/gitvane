@@ -26,7 +26,8 @@ impl RepositoryView {
         let target = match &self.state {
             RepositoryState::Ready(data) => data.context_target(id),
             _ => None,
-        };
+        }
+        .ok_or(copy::REFUSAL_TARGET_CHANGED);
         self.open_context_menu(target, position, cx);
     }
 
@@ -36,33 +37,31 @@ impl RepositoryView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let target = self.graph.detail(sha).map(|(node, _)| ContextTarget::Commit {
-            sha: sha.to_owned(),
-            parents: node.parents.len(),
-        });
+        let target = self
+            .graph
+            .detail(sha)
+            .map(|(node, _)| ContextTarget::Commit {
+                sha: sha.to_owned(),
+                parents: node.parents.len(),
+            })
+            .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
         self.open_context_menu(target, position, cx);
     }
 
     fn open_context_menu(
         &mut self,
-        target: Option<ContextTarget>,
+        target: Result<ContextTarget, &'static str>,
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
         match target {
-            Some(target) => {
+            Ok(target) => {
                 self.graph_menu = None;
                 self.context.open(target);
                 self.context_position = position;
             }
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REFUSAL_TARGET_CHANGED,
-                    None,
-                    None,
-                    cx,
-                )
+            Err(refusal) => self.messages.update(cx, |messages, cx| {
+                messages.push_severity(MessageSeverity::Warning, refusal, None, None, cx)
             }),
         }
         cx.notify();

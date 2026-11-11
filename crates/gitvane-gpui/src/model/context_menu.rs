@@ -8,6 +8,7 @@ use workspace_runtime::mutations::MutationOperation;
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
 use crate::copy;
+use crate::element_ids as ids;
 
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
@@ -30,6 +31,7 @@ pub enum ContextCommand {
     Rebase,
     Rename,
     Delete,
+    DeleteTag,
     SetUpstream,
     Push,
     Pull,
@@ -53,6 +55,7 @@ impl ContextCommand {
             Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
             Self::Rename => copy::MENU_RENAME_BRANCH,
             Self::Delete => copy::MENU_DELETE_BRANCH,
+            Self::DeleteTag => copy::MENU_DELETE_TAG,
             Self::SetUpstream => copy::MENU_SET_UPSTREAM,
             Self::Push => copy::MENU_PUSH,
             Self::Pull => copy::MENU_PULL,
@@ -70,29 +73,30 @@ impl ContextCommand {
 
     pub fn slug(self) -> &'static str {
         match self {
-            Self::Checkout => "checkout",
-            Self::CheckoutCommit => "checkout-commit",
-            Self::Merge => "merge",
-            Self::Rebase => "rebase",
-            Self::Rename => "rename",
-            Self::Delete => "delete",
-            Self::SetUpstream => "set-upstream",
-            Self::Push => "push",
-            Self::Pull => "pull",
-            Self::CreateTag => "create-tag",
-            Self::CreateBranch => "create-branch",
-            Self::CopyName => "copy-name",
-            Self::CopySha => "copy-sha",
-            Self::Revert => "revert",
-            Self::ResetSoft => "reset-soft",
-            Self::ResetMixed => "reset-mixed",
-            Self::ResetHard => "reset-hard",
-            Self::PopStash => "pop-stash",
+            Self::Checkout => ids::CONTEXT_SLUG_CHECKOUT,
+            Self::CheckoutCommit => ids::CONTEXT_SLUG_CHECKOUT_COMMIT,
+            Self::Merge => ids::CONTEXT_SLUG_MERGE,
+            Self::Rebase => ids::CONTEXT_SLUG_REBASE,
+            Self::Rename => ids::CONTEXT_SLUG_RENAME,
+            Self::Delete => ids::CONTEXT_SLUG_DELETE,
+            Self::DeleteTag => ids::CONTEXT_SLUG_DELETE_TAG,
+            Self::SetUpstream => ids::CONTEXT_SLUG_SET_UPSTREAM,
+            Self::Push => ids::CONTEXT_SLUG_PUSH,
+            Self::Pull => ids::CONTEXT_SLUG_PULL,
+            Self::CreateTag => ids::CONTEXT_SLUG_CREATE_TAG,
+            Self::CreateBranch => ids::CONTEXT_SLUG_CREATE_BRANCH,
+            Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
+            Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
+            Self::Revert => ids::CONTEXT_SLUG_REVERT,
+            Self::ResetSoft => ids::CONTEXT_SLUG_RESET_SOFT,
+            Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
+            Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
+            Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
         }
     }
 
     pub fn destructive(self) -> bool {
-        matches!(self, Self::Delete | Self::ResetHard)
+        matches!(self, Self::Delete | Self::DeleteTag | Self::ResetHard)
     }
 
     pub fn prompt_label(self) -> Option<&'static str> {
@@ -105,13 +109,13 @@ impl ContextCommand {
         }
     }
 
-    fn job(self) -> (&'static str, &'static str) {
-        match self {
+    fn job(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
             Self::Checkout | Self::CheckoutCommit => {
                 (copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)
             }
             Self::Rename => (copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED),
-            Self::Delete => (copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED),
+            Self::Delete | Self::DeleteTag => (copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED),
             Self::SetUpstream => (copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED),
             Self::CreateTag => (copy::JOB_CONTEXT_TAG, copy::TAG_FAILED),
             Self::CreateBranch => (copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED),
@@ -122,9 +126,9 @@ impl ContextCommand {
             Self::PopStash => (copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED),
             Self::Merge => (copy::JOB_MERGING, copy::MERGE_FAILED),
             Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => {
-                (copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)
+                return None;
             }
-        }
+        })
     }
 }
 
@@ -167,7 +171,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Remote(_) => {
             vec![item(C::Checkout, true), item(C::CreateTag, true), item(C::CopyName, true)]
         }
-        ContextTarget::Tag(_) => vec![item(C::Delete, true), item(C::CopyName, true)],
+        ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
         ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
@@ -185,9 +189,19 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
     }
 }
 
-fn plan(command: ContextCommand, operation: MutationOperation) -> ContextEffect {
-    let (job, failure) = command.job();
-    ContextEffect::Plan(OperationPlan { operations: vec![operation], job, failure })
+fn operation_plan(
+    command: ContextCommand,
+    operation: MutationOperation,
+) -> Result<OperationPlan, OperationRefusal> {
+    let (job, failure) = command.job().ok_or(OperationRefusal::ActionUnsupported)?;
+    Ok(OperationPlan { operations: vec![operation], job, failure })
+}
+
+fn plan(
+    command: ContextCommand,
+    operation: MutationOperation,
+) -> Result<ContextEffect, OperationRefusal> {
+    operation_plan(command, operation).map(ContextEffect::Plan)
 }
 
 fn reset(
@@ -197,7 +211,7 @@ fn reset(
     mode: ResetMode,
 ) -> Result<ContextEffect, OperationRefusal> {
     let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
-    Ok(plan(
+    plan(
         command,
         MutationOperation::ResetBranch {
             request: ResetRequest {
@@ -207,7 +221,7 @@ fn reset(
                 mode,
             },
         },
-    ))
+    )
 }
 
 pub fn effect(
@@ -217,19 +231,19 @@ pub fn effect(
 ) -> Result<ContextEffect, OperationRefusal> {
     use ContextCommand as C;
     match (target, command) {
-        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::Checkout) => Ok(plan(
+        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::Checkout) => plan(
             command,
             MutationOperation::Checkout {
                 request: CheckoutRequest { target: branch.name.clone() },
             },
-        )),
+        ),
         (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::CopyName) => {
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
-            Ok(plan(
+            plan(
                 command,
                 MutationOperation::StartMerge {
                     revision: branch.name.clone(),
@@ -237,7 +251,7 @@ pub fn effect(
                     message: None,
                     cleanup: false,
                 },
-            ))
+            )
         }
         (ContextTarget::Branch(branch), C::Rebase) => {
             let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
@@ -246,7 +260,7 @@ pub fn effect(
                 head: head.target_sha.clone(),
             })
         }
-        (ContextTarget::Branch(branch), C::Delete) => Ok(plan(
+        (ContextTarget::Branch(branch), C::Delete) => plan(
             command,
             MutationOperation::DeleteBranch {
                 request: BranchDeleteRequest {
@@ -255,13 +269,13 @@ pub fn effect(
                     expected_tip_oid: Some(branch.target_sha.clone()),
                 },
             },
-        )),
+        ),
         (ContextTarget::Branch(_), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
         (ContextTarget::Branch(_), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
-        (ContextTarget::Tag(name), C::Delete) => {
-            Ok(plan(command, MutationOperation::DeleteTag { name: name.clone() }))
+        (ContextTarget::Tag(name), C::DeleteTag) => {
+            plan(command, MutationOperation::DeleteTag { name: name.clone() })
         }
-        (ContextTarget::Stash(entry), C::PopStash) => Ok(plan(
+        (ContextTarget::Stash(entry), C::PopStash) => plan(
             command,
             MutationOperation::PopStash {
                 request: StashPopRequest {
@@ -270,16 +284,16 @@ pub fn effect(
                     reinstate_index: false,
                 },
             },
-        )),
+        ),
         (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
-            Ok(plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() }))
+            plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }
         (ContextTarget::Commit { sha, .. }, C::CopySha) => Ok(ContextEffect::Copy(sha.clone())),
         (ContextTarget::Commit { sha, parents }, C::Revert) => {
             if *parents == ROOT_PARENT_COUNT {
                 return Err(OperationRefusal::RootCommit);
             }
-            Ok(plan(
+            plan(
                 command,
                 MutationOperation::RevertCommit {
                     request: RevertRequest {
@@ -288,7 +302,7 @@ pub fn effect(
                             .then_some(FIRST_MAINLINE_PARENT),
                     },
                 },
-            ))
+            )
         }
         (ContextTarget::Commit { sha, .. }, C::ResetSoft) => {
             reset(command, sha, head, ResetMode::Soft)
@@ -344,8 +358,7 @@ pub fn submit(
         },
         _ => return Err(OperationRefusal::ActionUnsupported),
     };
-    let (job, failure) = command.job();
-    Ok(OperationPlan { operations: vec![operation], job, failure })
+    operation_plan(command, operation)
 }
 
 #[derive(Debug, Clone)]
@@ -369,9 +382,10 @@ pub struct ContextMenu {
 fn initial_text(target: &ContextTarget, command: ContextCommand) -> String {
     match (target, command) {
         (ContextTarget::Branch(branch), ContextCommand::Rename) => branch.name.clone(),
-        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => {
-            branch.upstream.clone().unwrap_or_default()
-        }
+        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => match &branch.upstream {
+            Some(upstream) => upstream.clone(),
+            None => String::new(),
+        },
         _ => String::new(),
     }
 }

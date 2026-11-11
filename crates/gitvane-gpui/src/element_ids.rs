@@ -690,6 +690,25 @@ pub const CONTEXT_PROMPT_ID: &str = "context-menu-prompt";
 pub const CONTEXT_PROMPT_SELECTOR: &str = "context-menu-prompt";
 pub const CONTEXT_PROMPT_SUBMIT_ID: &str = "context-menu-submit";
 pub const CONTEXT_PROMPT_CANCEL_ID: &str = "context-menu-cancel";
+pub const CONTEXT_SLUG_CHECKOUT: &str = "checkout";
+pub const CONTEXT_SLUG_CHECKOUT_COMMIT: &str = "checkout-commit";
+pub const CONTEXT_SLUG_MERGE: &str = "merge";
+pub const CONTEXT_SLUG_REBASE: &str = "rebase";
+pub const CONTEXT_SLUG_RENAME: &str = "rename";
+pub const CONTEXT_SLUG_DELETE: &str = "delete";
+pub const CONTEXT_SLUG_DELETE_TAG: &str = "delete-tag";
+pub const CONTEXT_SLUG_SET_UPSTREAM: &str = "set-upstream";
+pub const CONTEXT_SLUG_PUSH: &str = "push";
+pub const CONTEXT_SLUG_PULL: &str = "pull";
+pub const CONTEXT_SLUG_CREATE_TAG: &str = "create-tag";
+pub const CONTEXT_SLUG_CREATE_BRANCH: &str = "create-branch";
+pub const CONTEXT_SLUG_COPY_NAME: &str = "copy-name";
+pub const CONTEXT_SLUG_COPY_SHA: &str = "copy-sha";
+pub const CONTEXT_SLUG_REVERT: &str = "revert";
+pub const CONTEXT_SLUG_RESET_SOFT: &str = "reset-soft";
+pub const CONTEXT_SLUG_RESET_MIXED: &str = "reset-mixed";
+pub const CONTEXT_SLUG_RESET_HARD: &str = "reset-hard";
+pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))

@@ -5,22 +5,27 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
-    SharedString, Window, deferred, div, px, rgb,
+    AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
 };
 
 use crate::atoms::ActionHandler;
 use crate::copy;
+use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
-    repository_tab_label, shell_entries,
+    CommandKind, CommitDrafts, RepositoryShortcut, RepositoryTarget, SettingsDestination,
+    ShellNavigation, ShellPage, repository_tab_label, shell_entries,
 };
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
-use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
+use crate::shortcuts::{
+    CommitStaged, FetchRepository, OpenShortcuts, Platform, PullRepository, PushRepository,
+    RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected, ZoomIn, ZoomOut,
+    ZoomReset,
+};
 use crate::theme;
 use crate::views::{
     DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
@@ -28,7 +33,7 @@ use crate::views::{
 };
 use shared_errors::Error;
 use store::SqlStore;
-use workspace_runtime::operational_settings::app_settings;
+use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
 
 struct OpenRepository {
     view: Entity<RepositoryView>,
@@ -47,6 +52,7 @@ pub struct AppShell {
     navigation: ShellNavigation,
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
+    store: Option<Arc<SqlStore>>,
 }
 
 impl AppShell {
@@ -84,6 +90,7 @@ impl AppShell {
             navigation: ShellNavigation::new(),
             settings: None,
             focus_settings: false,
+            store: None,
         }
     }
 
@@ -105,6 +112,7 @@ impl AppShell {
         let messages = self.messages.clone();
         let jobs = self.dashboard.read(cx).jobs().clone();
         let applied_store = Arc::clone(&store);
+        let store_handle = Arc::clone(&store);
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
@@ -120,6 +128,7 @@ impl AppShell {
         })
         .detach();
         self.settings = Some(settings);
+        self.store = Some(store_handle);
         self
     }
 
@@ -141,6 +150,26 @@ impl AppShell {
             Ok(registry) => self.footer.update(cx, |footer, cx| footer.set_registry(registry, cx)),
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
         }
+    }
+
+    fn zoom(&mut self, zoom: InterfaceZoom, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
+            return;
+        };
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        let saving = Arc::clone(&store);
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let write = cx.background_spawn(async move { zoom_interface(&saving, zoom) });
+            let outcome = track(&jobs, &messages, copy::JOB_SAVING_SETTING, write, cx).await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| match outcome {
+                    Ok(_) => shell.apply_settings(&store, cx),
+                    Err(error) => shell.report(copy::SETTINGS_WRITE_FAILED, error, cx),
+                });
+            }
+        })
+        .detach();
     }
 
     fn report(&self, summary: &'static str, error: Error, cx: &mut Context<Self>) {
@@ -224,6 +253,15 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
     }
 
+    fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+        if self.navigation.page() == ShellPage::Settings {
+            return;
+        }
+        if let Some(repository) = &self.repository {
+            repository.view.update(cx, |view, cx| view.shortcut(shortcut, cx));
+        }
+    }
+
     pub fn footer(&self) -> &Entity<StatusFooter> {
         &self.footer
     }
@@ -303,6 +341,29 @@ impl Render for AppShell {
                 cx.listener(|this, _: &RefreshRepositories, _, cx| {
                     this.dashboard.read(cx).refresh()
                 }),
+            )
+            .on_action(cx.listener(|this, _: &FetchRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Fetch), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PullRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Pull), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PushRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Push), cx)
+            }))
+            .on_action(cx.listener(|this, _: &CommitStaged, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Commit, cx)
+            }))
+            .on_action(cx.listener(|this, _: &StageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Stage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Unstage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom(InterfaceZoom::In, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom(InterfaceZoom::Out, cx)))
+            .on_action(
+                cx.listener(|this, _: &ZoomReset, _, cx| this.zoom(InterfaceZoom::Reset, cx)),
             )
             .flex()
             .flex_col()

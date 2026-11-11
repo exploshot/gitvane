@@ -16,9 +16,9 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    ChromeAction, ChromeMenu, CommandKind, CommandPalette, CommitDrafts, PaletteStep,
-    RepositoryShortcut, RepositoryTarget, SettingsDestination, ShellHistory, ShellNavigation,
-    ShellPage, repository_tab_label, shell_entries,
+    ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteStep, RepositoryShortcut,
+    RepositoryTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    repository_tab_label, shell_entries,
 };
 use crate::organisms::{
     PickHandler, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip,
@@ -55,7 +55,7 @@ pub struct AppShell {
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
     history: ShellHistory,
-    chrome_menu: Option<ChromeMenu>,
+    tab_menu_open: bool,
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
     store: Option<Arc<SqlStore>>,
@@ -99,7 +99,7 @@ impl AppShell {
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
             history: ShellHistory::new(ShellPage::Dashboard),
-            chrome_menu: None,
+            tab_menu_open: false,
             settings: None,
             focus_settings: false,
             store: None,
@@ -240,7 +240,7 @@ impl AppShell {
     }
 
     fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
-        let menu = self.chrome_menu.take();
+        let was_open = std::mem::take(&mut self.tab_menu_open);
         match action {
             ChromeAction::Select(page) => self.select_page(page, cx),
             ChromeAction::CloseRepository => self.close_repository(cx),
@@ -249,9 +249,8 @@ impl AppShell {
             ChromeAction::OpenRepository => {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
-            ChromeAction::Toggle(toggled) => {
-                self.chrome_menu = (menu != Some(toggled)).then_some(toggled)
-            }
+            ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
+            ChromeAction::DismissTabMenu => {}
         }
         cx.notify();
     }
@@ -537,7 +536,7 @@ impl Render for AppShell {
                     repository_label: self.repository.as_ref().map(|open| open.label.clone()),
                     can_go_back: self.history.can_go_back(),
                     can_go_forward: self.history.can_go_forward(),
-                    menu: self.chrome_menu,
+                    tab_menu_open: self.tab_menu_open,
                 },
                 &on_chrome,
             ))

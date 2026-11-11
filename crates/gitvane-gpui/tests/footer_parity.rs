@@ -6,10 +6,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
-    SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_CLONE_ID,
-    SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID, STATUS_BAR_SELECTOR, TAB_CLOSE_ID,
-    TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, job_row_selector, shortcut_row_selector,
+    SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_OPEN_ID,
+    STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID,
+    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, job_row_selector, shortcut_row_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
@@ -104,7 +103,7 @@ fn runtime(tokio: &Runtime) -> DashboardRuntime {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
-    let parts = shell_support::mount_shell(cx, runtime, Rc::new(|_| {}));
+    let parts = shell_support::mount_shell(cx, runtime, Rc::new(|_| {}), None);
     Mounted {
         dashboard: parts.dashboard,
         messages: parts.messages,
@@ -519,8 +518,8 @@ fn opening_settings_without_an_attached_view_reports_to_the_message_centre() {
     assert_eq!(summaries, vec![copy::SETTINGS_UNAVAILABLE.to_owned()]);
 }
 
-const CHROME_CONTROLS: [&str; 6] =
-    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, TAB_MENU_ID, SOURCE_OPEN_ID, SOURCE_MENU_ID];
+const CHROME_CONTROLS: [&str; 5] =
+    [NAV_BACK_ID, NAV_FORWARD_ID, TAB_NEW_ID, TAB_MENU_ID, SOURCE_OPEN_ID];
 
 #[test]
 fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
@@ -555,20 +554,15 @@ fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
 }
 
 #[test]
-fn the_open_split_menu_toggles_and_offers_remote_and_clone() {
+fn the_overflow_menu_closes_on_an_outside_click() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, runtime(&tokio));
     mounted.redraw();
-    let entries = [SOURCE_REMOTE_ID, SOURCE_CLONE_ID];
-    let listed = |mounted: &mut Mounted| {
-        entries.iter().filter(|id| mounted.present((**id).to_owned())).count()
-    };
-    assert_eq!(listed(&mut mounted), 0);
-    mounted.click(SOURCE_MENU_ID);
+    mounted.click(TAB_MENU_ID);
     mounted.redraw();
-    assert_eq!(listed(&mut mounted), entries.len());
-    mounted.click(SOURCE_MENU_ID);
+    assert!(mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
+    mounted.click(STATUS_BAR_SELECTOR);
     mounted.redraw();
-    assert_eq!(listed(&mut mounted), 0);
+    assert!(!mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
 }

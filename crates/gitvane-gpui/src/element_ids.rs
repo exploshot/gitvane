@@ -62,9 +62,6 @@ pub const TAB_LOCAL_SELECTOR: &str = "tab-local";
 pub const NAV_BACK_ID: &str = "nav-back";
 pub const NAV_FORWARD_ID: &str = "nav-forward";
 pub const SOURCE_OPEN_ID: &str = "source-open";
-pub const SOURCE_MENU_ID: &str = "source-menu";
-pub const SOURCE_REMOTE_ID: &str = "source-remote";
-pub const SOURCE_CLONE_ID: &str = "source-clone";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const ROW_CELL_PREFIX: &str = "row-cell-";

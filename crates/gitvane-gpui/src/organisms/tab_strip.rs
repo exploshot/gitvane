@@ -1,14 +1,15 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{ActionHandler, IconName, action_click, icon, icon_button, pressable};
 use crate::copy;
 use crate::element_ids::{
-    NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID,
-    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID,
-    TAB_REPOSITORY_ID,
+    NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_OPEN_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID,
+    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TAB_REPOSITORY_ID,
 };
-use crate::model::{ChromeAction, ChromeMenu, ShellEntry, ShellEntryKind};
+use crate::model::{ChromeAction, ShellEntry, ShellEntryKind};
 use crate::molecules::{WorkspaceTab, dropdown_host, dropdown_panel, menu_row, workspace_tab};
 use crate::theme;
 
@@ -17,7 +18,7 @@ pub struct TabStrip<'a> {
     pub repository_label: Option<SharedString>,
     pub can_go_back: bool,
     pub can_go_forward: bool,
-    pub menu: Option<ChromeMenu>,
+    pub tab_menu_open: bool,
 }
 
 struct Tab {
@@ -60,12 +61,14 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
+            copy::NAV_BACK,
             props.can_go_back,
             action_click(on_action, ChromeAction::Back),
         ))
         .child(icon_button(
             NAV_FORWARD_ID,
             IconName::ChevronRight,
+            copy::NAV_FORWARD,
             props.can_go_forward,
             action_click(on_action, ChromeAction::Forward),
         ))
@@ -84,86 +87,42 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
             ))
         }))
     });
+    let dismiss = Rc::clone(on_action);
     dropdown_host(
         icon_button(
             TAB_MENU_ID,
             IconName::Ellipsis,
+            copy::TAB_MENU,
             true,
-            action_click(on_action, ChromeAction::Toggle(ChromeMenu::Tabs)),
+            action_click(on_action, ChromeAction::ToggleTabMenu),
         ),
         panel,
         theme::TAB_MENU_WIDTH_PX,
-        false,
+        move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
     )
 }
 
-fn source_group(open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
+fn open_button(on_action: &ActionHandler<ChromeAction>) -> Stateful<Div> {
     let palette = theme::palette();
-    let panel = open.then(|| {
-        dropdown_panel([
-            div().debug_selector(|| SOURCE_REMOTE_ID.to_owned()).child(menu_row(
-                SOURCE_REMOTE_ID,
-                copy::SOURCE_REMOTE,
-                false,
-                false,
-                |_, _, _| {},
-            )),
-            div().debug_selector(|| SOURCE_CLONE_ID.to_owned()).child(menu_row(
-                SOURCE_CLONE_ID,
-                copy::SOURCE_CLONE,
-                false,
-                false,
-                |_, _, _| {},
-            )),
-        ])
-    });
-    let chevron = dropdown_host(
-        pressable(
-            div()
-                .flex()
-                .items_center()
-                .justify_center()
-                .h_full()
-                .w(px(theme::SPLIT_CHEVRON_WIDTH_PX))
-                .border_l_1()
-                .border_color(rgb(palette.border))
-                .child(icon(IconName::ChevronDown, palette.text_secondary)),
-            SOURCE_MENU_ID,
-            true,
-            action_click(on_action, ChromeAction::Toggle(ChromeMenu::Source)),
-        )
-        .debug_selector(|| SOURCE_MENU_ID.to_owned()),
-        panel,
-        theme::SOURCE_MENU_WIDTH_PX,
+    pressable(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .h(px(theme::CHROME_BUTTON_PX))
+            .rounded(px(theme::CHROME_RADIUS_PX))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.surface_raised))
+            .text_sm()
+            .child(icon(IconName::Folder, palette.text_secondary))
+            .child(copy::SOURCE_OPEN),
+        SOURCE_OPEN_ID,
         true,
+        action_click(on_action, ChromeAction::OpenRepository),
     )
-    .h_full();
-    div()
-        .flex()
-        .flex_none()
-        .items_stretch()
-        .h(px(theme::CHROME_BUTTON_PX))
-        .rounded(px(theme::CHROME_RADIUS_PX))
-        .border_1()
-        .border_color(rgb(palette.border))
-        .bg(rgb(palette.surface_raised))
-        .child(
-            pressable(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .text_sm()
-                    .child(icon(IconName::Folder, palette.text_secondary))
-                    .child(copy::SOURCE_OPEN),
-                SOURCE_OPEN_ID,
-                true,
-                action_click(on_action, ChromeAction::OpenRepository),
-            )
-            .debug_selector(|| SOURCE_OPEN_ID.to_owned()),
-        )
-        .child(chevron)
+    .debug_selector(|| SOURCE_OPEN_ID.to_owned())
 }
 
 pub fn tab_strip(props: TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div {
@@ -196,13 +155,14 @@ pub fn tab_strip(props: TabStrip, on_action: &ActionHandler<ChromeAction>) -> Di
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
         .child(navigation(&props, on_action))
-        .child(overflow(&tabs, props.menu == Some(ChromeMenu::Tabs), on_action))
+        .child(overflow(&tabs, props.tab_menu_open, on_action))
         .child(strip)
         .child(icon_button(
             TAB_NEW_ID,
             IconName::Plus,
+            copy::TAB_NEW,
             true,
             action_click(on_action, ChromeAction::OpenRepository),
         ))
-        .child(source_group(props.menu == Some(ChromeMenu::Source), on_action))
+        .child(open_button(on_action))
 }

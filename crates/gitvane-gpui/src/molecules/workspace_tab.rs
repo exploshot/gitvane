@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, Hsla, SharedString, Window, div, px, rgb, transparent_black};
 
-use crate::atoms::{BadgeTone, IconName, badge, icon, pressable};
+use crate::atoms::{BadgeTone, IconName, badge, icon, pressable, text_tooltip};
 use crate::copy;
 use crate::element_ids::{TAB_CLOSE_ID, TAB_LOCAL_SELECTOR};
 use crate::theme;
@@ -23,6 +23,7 @@ pub fn workspace_tab(
 ) -> Div {
     let palette = theme::palette();
     let id = props.id;
+    let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
     let color = if props.current { palette.text } else { palette.text_secondary };
     let member = pressable(
         div()
@@ -68,9 +69,7 @@ pub fn workspace_tab(
                     .debug_selector(|| TAB_LOCAL_SELECTOR.to_owned())
                     .child(badge(copy::TAB_LOCAL, BadgeTone::Neutral)),
             )
-        })
-        .when(props.repository, |tab| {
-            tab.child(
+            .child(
                 pressable(
                     div()
                         .flex()
@@ -80,13 +79,18 @@ pub fn workspace_tab(
                         .size(px(theme::TAB_CLOSE_PX))
                         .mr_1()
                         .rounded(px(theme::CHROME_RADIUS_PX))
-                        .opacity(if props.current { 1. } else { 0. })
+                        .opacity(if props.current {
+                            theme::TAB_CLOSE_VISIBLE_OPACITY
+                        } else {
+                            theme::TAB_CLOSE_HIDDEN_OPACITY
+                        })
                         .child(icon(IconName::X, color)),
                     TAB_CLOSE_ID,
                     true,
                     on_close,
                 )
-                .group_hover(GROUP, |hover| hover.opacity(1.))
+                .group_hover(GROUP, |hover| hover.opacity(theme::TAB_CLOSE_VISIBLE_OPACITY))
+                .tooltip(text_tooltip(close_label))
                 .debug_selector(|| TAB_CLOSE_ID.to_owned()),
             )
         })

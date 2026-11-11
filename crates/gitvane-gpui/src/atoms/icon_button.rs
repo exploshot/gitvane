@@ -1,12 +1,13 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon, pressable};
+use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::theme;
 
 pub fn icon_button(
     id: &'static str,
     name: IconName,
+    label: impl Into<SharedString>,
     enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -24,5 +25,6 @@ pub fn icon_button(
         on_click,
     )
     .debug_selector(move || id.to_owned())
+    .tooltip(text_tooltip(label))
     .when(enabled, |button| button.hover(|hover| hover.bg(rgb(theme::palette().surface_raised))))
 }

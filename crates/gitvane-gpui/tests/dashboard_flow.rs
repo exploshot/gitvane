@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,8 +17,10 @@ use gitvane_gpui::element_ids::{
     CONSENT_DECLINE_SELECTOR, DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR,
     FOOTER_BRANCH_SELECTOR, FOOTER_MESSAGES_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     FOOTER_SYNC_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
-    MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR,
-    REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR,
+    MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
+    RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR, SCOPE_CLEAR_SELECTOR,
+    SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR,
+    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID,
     attention_action_selector, column_label_selector, consent_detail_selector,
     footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
     message_entry_selector, message_time_selector, repository_action_selector,
@@ -27,11 +29,13 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageSeverity};
-use gitvane_gpui::model::{AttentionState, RowBody};
+use gitvane_gpui::model::{AttentionState, RowBody, ShellPage, shell_entries};
 use gitvane_gpui::organisms::consent_dialog;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::remote::RemoteRuntime;
-use gitvane_gpui::runtime::{DashboardRuntime, OpenFuture, RepositoryActions, RuntimeFuture};
+use gitvane_gpui::runtime::{
+    DashboardRuntime, OpenFuture, RepositoryActions, RepositoryRuntime, RuntimeFuture,
+};
 use gitvane_gpui::theme::{self, TOAST_ERROR_DURATION, TOAST_SUCCESS_DURATION};
 use gitvane_gpui::views::{
     AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel,
@@ -42,7 +46,9 @@ use gpui::{
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
-use shared_types::recent_repositories::{RecentRemoteRepository, RecentRepositoryEntry};
+use shared_types::recent_repositories::{
+    RecentRemoteRepository, RecentRepositoryEntry, RecentRepositoryProfile,
+};
 use shared_types::remote_consent::{
     RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
@@ -57,6 +63,7 @@ use workspace_runtime::dashboard::{
 use workspace_runtime::dashboard_actions::{AttentionActionKind, RecentAction};
 use workspace_runtime::dashboard_filter::{EmptyReason, RecentScope};
 use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReopener};
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::dashboard_view::ViewFilter;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
 
@@ -309,12 +316,35 @@ struct Mounted<'a> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'a> {
+    mount_with_repository(cx, runtime, None)
+}
+
+fn repository_runtime(fixture: &Fixture, data_directory: &Path) -> RepositoryRuntime {
+    let database = Arc::new(store::open_app_sql_store(data_directory).expect("app store"));
+    let session = fixture
+        ._tokio
+        .block_on(async {
+            DashboardSession::open(
+                database,
+                RecentRepositoryProfile::Development,
+                Arc::new(UnsupportedRemoteReopener),
+            )
+        })
+        .expect("dashboard session");
+    RepositoryRuntime::new(fixture._tokio.handle().clone(), Arc::new(session))
+}
+
+fn mount_with_repository<'a>(
+    cx: &'a mut TestAppContext,
+    runtime: DashboardRuntime,
+    repository: Option<RepositoryRuntime>,
+) -> Mounted<'a> {
     let executor = cx.executor();
     executor.allow_parking();
     let startup_events = Rc::new(RefCell::new(Vec::new()));
     let sink_events = Rc::clone(&startup_events);
     let sink: StartupSink = Rc::new(move |elapsed| sink_events.borrow_mut().push(elapsed));
-    let parts = shell_support::mount_shell(cx, runtime, sink);
+    let parts = shell_support::mount_shell(cx, runtime, sink, repository);
     Mounted {
         shell: parts.shell,
         dashboard: parts.dashboard,
@@ -339,6 +369,16 @@ impl Mounted<'_> {
             std::thread::sleep(POLL_INTERVAL);
         }
         panic!("timed out waiting for {description}");
+    }
+
+    fn open_repository_tab(&mut self, fixture: &Fixture) {
+        fixture.runtime.activate();
+        self.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+        fixture.actions.fail_open.store(false, Ordering::SeqCst);
+        self.click(repository_action_selector(PRESENT, RecentAction::Open));
+        self.wait_until("repository tab", |mounted| {
+            mounted.bounds(TAB_REPOSITORY_ID.to_owned()).is_some()
+        });
     }
 
     fn rows_loaded(&mut self) -> bool {
@@ -1539,4 +1579,91 @@ fn fact_refresh_success_dismisses_the_accounts_earlier_failures() {
         !summaries.iter().any(|summary| summary == copy::PR_SYNC_FAILED)
     });
     assert!(!cleared.contains(&copy::PR_SYNC_FAILED.to_owned()), "{cleared:?}");
+}
+
+#[test]
+fn the_repository_tab_shows_the_local_badge_and_a_close_control() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let runtime = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    assert!(mounted.bounds(TAB_LOCAL_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(TAB_CLOSE_ID.to_owned()).is_none());
+    mounted.open_repository_tab(&fixture);
+    assert!(mounted.bounds(TAB_LOCAL_SELECTOR.to_owned()).is_some());
+    assert!(mounted.bounds(TAB_CLOSE_ID.to_owned()).is_some());
+    assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
+}
+
+#[test]
+fn clicking_the_close_control_closes_the_repository_tab() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let runtime = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    mounted.open_repository_tab(&fixture);
+    mounted.click(TAB_CLOSE_ID.to_owned());
+    mounted.wait_until("repository tab closed", |mounted| {
+        mounted.bounds(TAB_REPOSITORY_ID.to_owned()).is_none()
+    });
+    assert!(mounted.bounds(TAB_CLOSE_ID.to_owned()).is_none());
+    assert!(mounted.bounds(TAB_LOCAL_SELECTOR.to_owned()).is_none());
+    assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
+    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn the_repository_tab_menu_lists_every_tab() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let runtime = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    mounted.open_repository_tab(&fixture);
+    let rows = [TAB_MENU_DASHBOARD_ID, TAB_MENU_REPOSITORY_ID];
+    let listed = |mounted: &mut Mounted| {
+        rows.iter().filter(|id| mounted.bounds((**id).to_owned()).is_some()).count()
+    };
+    assert_eq!(listed(&mut mounted), 0);
+    mounted.click(TAB_MENU_ID.to_owned());
+    mounted.redraw();
+    let expected = shell_entries(ShellPage::Workspace, true).len();
+    assert_eq!(expected, rows.len());
+    assert_eq!(listed(&mut mounted), expected);
+    mounted.click(TAB_MENU_DASHBOARD_ID.to_owned());
+    mounted.redraw();
+    assert_eq!(listed(&mut mounted), 0);
+    assert!(mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some());
+}
+
+#[test]
+fn navigation_buttons_step_through_the_visited_pages() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let runtime = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    fixture.runtime.activate();
+    mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
+    let on_dashboard = |mounted: &mut Mounted| {
+        mounted.redraw();
+        mounted.bounds(RECENTS_HEADER_SELECTOR.to_owned()).is_some()
+    };
+    mounted.click(NAV_BACK_ID.to_owned());
+    mounted.click(NAV_FORWARD_ID.to_owned());
+    assert!(on_dashboard(&mut mounted));
+    mounted.open_repository_tab(&fixture);
+    assert!(!on_dashboard(&mut mounted));
+    mounted.click(NAV_FORWARD_ID.to_owned());
+    assert!(!on_dashboard(&mut mounted));
+    mounted.click(NAV_BACK_ID.to_owned());
+    assert!(on_dashboard(&mut mounted));
+    mounted.click(NAV_BACK_ID.to_owned());
+    assert!(on_dashboard(&mut mounted));
+    mounted.click(NAV_FORWARD_ID.to_owned());
+    assert!(!on_dashboard(&mut mounted));
 }

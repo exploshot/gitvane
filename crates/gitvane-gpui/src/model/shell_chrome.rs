@@ -1,19 +1,14 @@
 use super::settings::ShellPage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChromeMenu {
-    Tabs,
-    Source,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeAction {
     Select(ShellPage),
     CloseRepository,
     Back,
     Forward,
     OpenRepository,
-    Toggle(ChromeMenu),
+    ToggleTabMenu,
+    DismissTabMenu,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

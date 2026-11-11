@@ -313,7 +313,7 @@ fn surface_variants_carry_distinct_tokens() {
 #[test]
 fn status_pill_tones_have_distinct_text_colours_in_both_themes() {
     for theme_kind in [AppearanceTheme::Dark, AppearanceTheme::Light] {
-        let mut cx = TestAppContext::single();
+        let cx = TestAppContext::single();
         cx.update(|cx| apply(&appearance(theme_kind, AppearanceAccent::Violet), cx));
         let palette = gitvane_gpui::theme::palette();
         let expected = [

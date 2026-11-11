@@ -262,6 +262,7 @@ impl RepositoryView {
         if let Some(reason) = mutation_unavailable_reason(error) {
             self.operations.close_all();
             self.management.close();
+            self.history_purge.close();
             self.stack.close();
             self.issues.close();
             self.state = RepositoryState::Unavailable(reason);

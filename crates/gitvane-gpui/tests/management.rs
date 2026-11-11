@@ -2,17 +2,19 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    Listing, ManagementAction, ManagementBody, ManagementModel, ManagementRefusal, ManagementTab,
-    mutation_unavailable_reason, remove_worktree_plan,
+    HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
+    ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
+    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
-    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
-    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
-    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
-    WorktreeUnavailableReason,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, HistorySizeOutcome,
+    HistorySizeReport, LargeHistoryBlob, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport,
+    RefScope, RemoteEntry, RepositoryUnavailableReason, SecretPattern, StashEntry,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
+    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -639,4 +641,268 @@ fn a_failed_listing_read_shows_its_tab_unavailable_without_blocking_the_others()
         model.open(tab);
         assert!(matches!(model.body(&[]), ManagementBody::Notice(line) if line == notice));
     }
+}
+
+const PURGE_REPOSITORY: &str = "/work/secrets-repo";
+const PURGE_FINGERPRINT: &str = "plan-1";
+const PURGE_BLOB_PATHS: [&str; 3] = [".env", "dump.sql", "big.bin"];
+
+fn purge_model(paths: &str) -> HistoryPurgeModel {
+    let mut model = HistoryPurgeModel::default();
+    model.open();
+    model.set_text(PurgeField::Paths, paths.to_owned());
+    model
+}
+
+fn purge_report(fingerprint: Option<&str>) -> PurgeReport {
+    PurgeReport {
+        purge_id: "purge-1".to_owned(),
+        plan_fingerprint: fingerprint.map(str::to_owned),
+        commits_scanned: 10,
+        commits_rewritten: 4,
+        commits_dropped: 1,
+        blobs_removed: 2,
+        blobs_redacted: 0,
+        refs_updated: Vec::new(),
+        signatures_dropped: 0,
+        remotes_containing: Vec::new(),
+    }
+}
+
+fn purge_blob(path: &str) -> LargeHistoryBlob {
+    LargeHistoryBlob {
+        path: path.to_owned(),
+        oid: "a".repeat(40),
+        size_bytes: 1024,
+        first_commit: "b".repeat(40),
+        last_commit: "c".repeat(40),
+        at_head: false,
+        retained_at_head: false,
+    }
+}
+
+fn purge_manifest(id: &str) -> PurgeManifest {
+    PurgeManifest {
+        purge_id: id.to_owned(),
+        refs: Vec::new(),
+        request: HistoryPurgeModel::default().request(true),
+        timestamp_unix_seconds: 0,
+        signed_commit_count: 0,
+    }
+}
+
+fn previewed(paths: &str) -> HistoryPurgeModel {
+    let mut model = purge_model(paths);
+    model.start_preview().expect("preview request");
+    model.finish_preview(purge_report(Some(PURGE_FINGERPRINT)));
+    model
+}
+
+#[test]
+fn purge_request_classifies_paths_secrets_refs_and_flags() {
+    let mut model = purge_model(".env\n  secrets/  \n**/*.pem\n\n");
+    model.set_text(PurgeField::Secrets, "hunter2\n".to_owned());
+    let request = model.request(true);
+    assert_eq!(request.paths.len(), 3);
+    assert_eq!(request.paths[0], PathMatcher::Exact { path: b".env".to_vec() });
+    assert_eq!(request.paths[1], PathMatcher::Directory { path: b"secrets".to_vec() });
+    assert_eq!(request.paths[2], PathMatcher::Glob { pattern: b"**/*.pem".to_vec() });
+    assert_eq!(request.replace_text, vec![SecretPattern::Literal { bytes: b"hunter2".to_vec() }]);
+    assert_eq!(request.refs, RefScope::All);
+    assert_eq!(request.prune_empty, PruneEmpty::Drop);
+    assert!(request.dry_run);
+    assert!(request.expected_plan_fingerprint.is_none());
+    model.toggle_all_refs();
+    model.set_text(PurgeField::Refs, "refs/heads/main\nrefs/tags/v1\n".to_owned());
+    model.toggle_keep_empty();
+    model.toggle_gitignore();
+    let request = model.request(false);
+    assert_eq!(
+        request.refs,
+        RefScope::Explicit { refs: vec!["refs/heads/main".to_owned(), "refs/tags/v1".to_owned()] }
+    );
+    assert_eq!(request.prune_empty, PruneEmpty::Keep);
+    assert!(request.add_to_gitignore);
+    assert!(!request.dry_run);
+}
+
+#[test]
+fn purge_preview_refuses_missing_input_refs_and_a_second_run() {
+    let mut empty = HistoryPurgeModel::default();
+    assert_eq!(empty.start_preview().unwrap_err(), PurgeRefusal::NoInput);
+    let mut no_refs = purge_model(".env");
+    no_refs.toggle_all_refs();
+    assert_eq!(no_refs.start_preview().unwrap_err(), PurgeRefusal::NoRefs);
+    assert_eq!(no_refs.start_size_audit().unwrap_err(), PurgeRefusal::NoRefs);
+    let mut busy = purge_model(".env");
+    assert!(busy.start_preview().is_ok());
+    assert!(busy.busy());
+    assert_eq!(busy.start_preview().unwrap_err(), PurgeRefusal::Busy);
+    busy.fail();
+    assert!(!busy.busy());
+    let refusals = [
+        PurgeRefusal::NoName,
+        PurgeRefusal::NoInput,
+        PurgeRefusal::NoRefs,
+        PurgeRefusal::Busy,
+        PurgeRefusal::NotPreviewed,
+        PurgeRefusal::NameMismatch,
+        PurgeRefusal::NotConfirmed,
+        PurgeRefusal::NoPurge,
+    ];
+    let lines: std::collections::BTreeSet<&str> =
+        refusals.iter().map(|refusal| refusal.line()).collect();
+    assert_eq!(lines.len(), refusals.len());
+}
+
+#[test]
+fn purge_run_needs_a_preview_and_the_typed_repository_name() {
+    let repository = Path::new(PURGE_REPOSITORY);
+    assert_eq!(repository_name(repository), Some("secrets-repo"));
+    let mut unpreviewed = purge_model(".env");
+    assert_eq!(unpreviewed.start_run(repository).unwrap_err(), PurgeRefusal::NotPreviewed);
+    let mut model = previewed(".env");
+    assert_eq!(model.step(), PurgeStep::Preview);
+    assert!(!model.can_run(repository));
+    assert_eq!(model.start_run(repository).unwrap_err(), PurgeRefusal::NameMismatch);
+    model.set_text(PurgeField::Confirm, "other".to_owned());
+    assert!(!model.can_run(repository));
+    model.set_text(PurgeField::Confirm, " secrets-repo ".to_owned());
+    assert!(model.can_run(repository));
+    let request = model.start_run(repository).expect("confirmed run");
+    assert!(!request.dry_run);
+    assert_eq!(request.expected_plan_fingerprint.as_deref(), Some(PURGE_FINGERPRINT));
+    assert_eq!(model.start_run(repository).unwrap_err(), PurgeRefusal::Busy);
+    model.finish_run(purge_report(None));
+    assert_eq!(model.step(), PurgeStep::Result);
+    assert_eq!(model.result().map(|report| report.purge_id.as_str()), Some("purge-1"));
+    assert!(model.preview().is_none());
+}
+
+#[test]
+fn purge_preview_without_a_fingerprint_cannot_run() {
+    let repository = Path::new(PURGE_REPOSITORY);
+    let mut model = purge_model(".env");
+    model.start_preview().expect("preview request");
+    model.finish_preview(purge_report(None));
+    model.set_text(PurgeField::Confirm, "secrets-repo".to_owned());
+    assert!(!model.can_run(repository));
+    assert_eq!(model.start_run(repository).unwrap_err(), PurgeRefusal::NotPreviewed);
+}
+
+#[test]
+fn purge_going_back_discards_the_preview_and_unlocks_editing() {
+    let mut model = previewed(".env");
+    model.set_text(PurgeField::Paths, "changed".to_owned());
+    assert_eq!(model.text(PurgeField::Paths), ".env");
+    model.back();
+    assert_eq!(model.step(), PurgeStep::Select);
+    assert!(model.preview().is_none());
+    model.set_text(PurgeField::Paths, "changed".to_owned());
+    assert_eq!(model.text(PurgeField::Paths), "changed");
+    model.set_text(PurgeField::Confirm, "ignored".to_owned());
+    assert!(model.text(PurgeField::Confirm).is_empty());
+}
+
+#[test]
+fn purge_size_audit_selection_appends_unique_paths_only() {
+    let mut model = purge_model(".env\n");
+    assert_eq!(model.start_size_audit().expect("audit scope"), RefScope::All);
+    assert_eq!(model.start_size_audit().unwrap_err(), PurgeRefusal::Busy);
+    assert_eq!(model.size(), &SizeAudit::Loading);
+    let blobs: Vec<LargeHistoryBlob> =
+        PURGE_BLOB_PATHS.iter().map(|path| purge_blob(path)).collect();
+    assert_eq!(blobs.len(), PURGE_BLOB_PATHS.len());
+    model.set_size(HistorySizeOutcome::Ready(HistorySizeReport {
+        schema_version: 2,
+        snapshot: "snap".to_owned(),
+        blobs,
+        estimated_reclaimable_bytes: 3072,
+    }));
+    model.toggle_blob(0);
+    model.toggle_blob(1);
+    model.toggle_blob(PURGE_BLOB_PATHS.len());
+    assert_eq!(model.selected_blob_count(), 2);
+    model.toggle_blob(0);
+    model.toggle_blob(0);
+    assert!(model.blob_selected(0));
+    model.apply_blobs();
+    assert_eq!(model.text(PurgeField::Paths), ".env\ndump.sql\n");
+    assert_eq!(model.selected_blob_count(), 0);
+}
+
+#[test]
+fn purge_unavailable_size_audit_is_a_typed_state() {
+    let mut model = purge_model(".env");
+    model.start_size_audit().expect("audit scope");
+    model.set_size(HistorySizeOutcome::Unavailable {
+        reason: shared_types::HistorySizeUnavailable::ScanLimit,
+    });
+    assert_eq!(model.size(), &SizeAudit::Unavailable);
+    model.toggle_blob(0);
+    assert_eq!(model.selected_blob_count(), 0);
+    model.start_size_audit().expect("audit again");
+    model.fail_size_audit();
+    assert_eq!(model.size(), &SizeAudit::Idle);
+}
+
+#[test]
+fn purge_finalize_needs_confirmation_and_a_known_purge() {
+    let mut model = purge_model(".env");
+    assert_eq!(model.start_undo(PurgeTarget::Previous(0)).unwrap_err(), PurgeRefusal::NoPurge);
+    assert_eq!(model.start_finalize(PurgeTarget::Result).unwrap_err(), PurgeRefusal::NotConfirmed);
+    model.set_previous(vec![purge_manifest("older"), purge_manifest("oldest")]);
+    assert_eq!(model.previous().map(<[PurgeManifest]>::len), Some(2));
+    model.toggle_finalize_confirmed();
+    assert_eq!(model.start_finalize(PurgeTarget::Result).unwrap_err(), PurgeRefusal::NoPurge);
+    assert_eq!(model.start_finalize(PurgeTarget::Previous(2)).unwrap_err(), PurgeRefusal::NoPurge);
+    assert_eq!(model.start_finalize(PurgeTarget::Previous(1)).expect("finalize"), "oldest");
+    assert_eq!(model.start_undo(PurgeTarget::Previous(0)).unwrap_err(), PurgeRefusal::Busy);
+    model.finish_housekeeping();
+    assert!(!model.busy());
+    assert!(!model.finalize_confirmed());
+    assert!(model.previous().is_none());
+}
+
+#[test]
+fn purge_undo_targets_the_result_or_a_listed_purge() {
+    let mut model = previewed(".env");
+    model.set_text(PurgeField::Confirm, "secrets-repo".to_owned());
+    model.start_run(Path::new(PURGE_REPOSITORY)).expect("run");
+    model.finish_run(purge_report(None));
+    assert_eq!(model.start_undo(PurgeTarget::Result).expect("undo result"), "purge-1");
+    model.fail();
+    model.set_previous(vec![purge_manifest("listed")]);
+    assert_eq!(model.start_undo(PurgeTarget::Previous(0)).expect("undo listed"), "listed");
+}
+
+#[test]
+fn purge_closing_resets_unless_a_purge_is_running() {
+    let mut idle = previewed(".env");
+    idle.close();
+    assert!(!idle.is_open());
+    assert!(idle.text(PurgeField::Paths).is_empty());
+    assert_eq!(idle.step(), PurgeStep::Select);
+    let mut running = purge_model(".env");
+    running.start_preview().expect("preview request");
+    running.close();
+    assert!(!running.is_open());
+    assert!(running.busy());
+    assert_eq!(running.text(PurgeField::Paths), ".env");
+}
+
+#[test]
+fn purge_job_ids_differ_per_background_job() {
+    let first = purge_job_id(1);
+    let second = purge_job_id(2);
+    assert_ne!(first, second);
+    assert_eq!(first.sequence, second.sequence);
+    assert!(first.query_key.ends_with('1'));
+}
+
+#[test]
+fn purge_multiline_fields_are_everything_but_the_confirmation() {
+    let fields = [PurgeField::Paths, PurgeField::Refs, PurgeField::Secrets, PurgeField::Confirm];
+    let multiline: Vec<bool> = fields.iter().map(|field| field.multiline()).collect();
+    assert_eq!(multiline, vec![true, true, true, false]);
 }

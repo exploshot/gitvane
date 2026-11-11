@@ -36,13 +36,13 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
     ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
-    HunkAction as HunkKind, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, LoadEffect,
-    LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    HistoryPurgeModel, HunkAction as HunkKind, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, PurgeAction,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -68,6 +68,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod context_menu;
 mod coupling;
+mod history_purge;
 mod issues;
 mod management;
 mod operations;
@@ -146,6 +147,8 @@ pub struct RepositoryView {
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
+    history_purge: HistoryPurgeModel,
+    history_purge_focus: FocusHandle,
     stack: StackModel,
     stack_focus: FocusHandle,
     stack_trunk_focus: FocusHandle,
@@ -254,6 +257,8 @@ impl RepositoryView {
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
+            history_purge: HistoryPurgeModel::default(),
+            history_purge_focus: cx.focus_handle(),
             stack: StackModel::default(),
             stack_focus: cx.focus_handle(),
             stack_trunk_focus: cx.focus_handle(),
@@ -425,6 +430,7 @@ impl RepositoryView {
             &mut self.issues,
             &mut self.stack,
             &mut self.repository_pull_requests,
+            &mut self.history_purge,
         );
         self.settings.close();
     }
@@ -972,6 +978,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
         }
     }
@@ -2000,6 +2007,7 @@ impl Render for RepositoryView {
             .children(self.settings_panel(cx))
             .children(self.pull_requests_panel(cx))
             .children(self.management_panel(window, cx))
+            .children(self.history_purge_panel(cx))
             .children(self.stack_panel(window, cx))
             .children(self.issues_panel(window, cx))
             .child(body)

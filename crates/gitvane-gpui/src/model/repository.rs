@@ -6,7 +6,7 @@ use shared_types::{
 
 use crate::copy;
 use crate::model::{
-    CommandsModel, ContextTarget, IssuesModel, ManagementModel, OperationsModel,
+    CommandsModel, ContextTarget, HistoryPurgeModel, IssuesModel, ManagementModel, OperationsModel,
     RepositoryPullRequestsModel, StackModel,
 };
 
@@ -479,6 +479,7 @@ pub fn close_surfaces(
     issues: &mut IssuesModel,
     stack: &mut StackModel,
     pull_requests: &mut RepositoryPullRequestsModel,
+    history_purge: &mut HistoryPurgeModel,
 ) {
     commands.close();
     operations.close_all();
@@ -486,6 +487,7 @@ pub fn close_surfaces(
     issues.close();
     stack.close();
     pull_requests.close();
+    history_purge.close();
 }
 
 #[derive(Debug, Default)]

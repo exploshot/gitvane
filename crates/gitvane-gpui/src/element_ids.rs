@@ -290,7 +290,14 @@ pub fn ref_row_id(id: &str) -> SharedString {
 }
 
 pub const GRAPH_SEARCH_ID: &str = "graph-search";
-pub const GRAPH_SEARCH_SELECTOR: &str = "graph-search";
+pub const CENTRE_BAR_SELECTOR: &str = "centre-bar";
+pub const CENTRE_TAB_COMMITS_ID: &str = "centre-tab-commits";
+pub const CENTRE_TAB_CHANGES_ID: &str = "centre-tab-changes";
+pub const HISTORY_ACTIONS_ID: &str = "history-actions";
+pub const HISTORY_ACTIONS_SELECTOR: &str = "history-actions";
+pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
+pub const HISTORY_COMPARE_ID: &str = "history-compare";
+pub const GRAPH_NO_MATCHES_SELECTOR: &str = "graph-no-matches";
 pub const GRAPH_LIST_ID: &str = "graph-list";
 pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
 pub const GRAPH_STATUS_SELECTOR: &str = "graph-status";

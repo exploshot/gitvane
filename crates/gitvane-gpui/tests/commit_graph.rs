@@ -1,30 +1,48 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{
+    CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
+};
 use gitvane_gpui::model::{
-    CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
+    CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
     GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
     row_scroll_offset_px,
 };
+use gitvane_gpui::molecules::{
+    CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
+};
+use gitvane_gpui::organisms::{
+    CommitAction, CommitGraph, CommitSelect, UncommittedSelect, commit_graph,
+};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
+use gpui::{
+    AppContext, Context, IntoElement, ParentElement, Render, ScrollHandle, TestAppContext,
+    VisualTestContext, Window, div,
+};
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, HistorySearchHit,
-    HistorySearchMode, HistorySearchOutcome, Signature,
+    BranchRef, CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage,
+    HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+mod support;
+
 const HUGE_HISTORY: usize = 100_000;
 const SNAPSHOT: &str = "snapshot";
 const PAGE_ROWS: usize = 50;
+const VIEWPORT_ROWS: usize = 10;
 const VIEWPORT_PX: f32 = 900.0;
 const RESTART_LIMIT: usize = 4;
 const NULL_DEVICE: &str = "/dev/null";
@@ -396,10 +414,11 @@ fn visible_rows_pair_each_commit_with_its_rail() {
     assert_eq!(visible.len(), window.len());
     let indices: Vec<usize> = visible.iter().map(|(row, _)| row.index).collect();
     assert_eq!(indices, window.collect::<Vec<_>>());
-    assert!(visible.iter().all(|(row, _)| !row.date.is_empty() && row.matched));
+    assert!(visible.iter().all(|(row, _)| !row.date.is_empty()));
     assert!(model.visible(PAGE_ROWS..PAGE_ROWS + 10, "").is_empty());
     let narrowed = model.visible(0..PAGE_ROWS, "commit 7");
-    assert_eq!(narrowed.iter().filter(|(row, _)| row.matched).count(), 1);
+    assert_eq!(narrowed.len(), model.match_count("commit 7"));
+    assert_eq!(narrowed.len(), 1);
 }
 
 #[test]
@@ -521,14 +540,14 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
     let mut model = GraphModel::default();
     let generation = model.begin_reload();
     issue(&mut model);
-    let rows = theme::COMMIT_PREFETCH_ROWS + PAGE_ROWS;
+    let rows = theme::COMMIT_PREFETCH_VIEWPORTS * VIEWPORT_ROWS + PAGE_ROWS;
     model.apply(generation, Ok(page(SNAPSHOT, 0, rows, true)));
     let far_from_the_end = 0;
-    assert!(!model.wants_more(far_from_the_end, ""));
-    assert!(!model.wants_more(far_from_the_end, "   "));
-    assert!(model.wants_more(far_from_the_end, "commit 7"));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, ""));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "   "));
+    assert!(model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7"));
     issue(&mut model);
-    assert!(!model.wants_more(far_from_the_end, "commit 7"));
+    assert!(!model.wants_more(far_from_the_end, VIEWPORT_ROWS, "commit 7"));
 }
 
 #[test]
@@ -786,4 +805,170 @@ fn the_limit_notice_appears_only_when_the_node_bound_is_reached() {
     assert_eq!(full.len(), bound);
     assert_eq!(full.status(), GraphStatus::Limited);
     assert!(full.request().unwrap().is_none());
+}
+fn branch(name: &str, target: usize) -> BranchRef {
+    BranchRef {
+        name: name.to_owned(),
+        full_name: format!("refs/heads/{name}"),
+        kind: RefKind::LocalBranch,
+        remote_name: None,
+        target_sha: sha(target),
+        is_head: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    }
+}
+#[test]
+fn a_query_removes_non_matching_rows_and_keeps_one_rail_per_row() {
+    let model = loaded(PAGE_ROWS);
+    let shown = model.visible(0..PAGE_ROWS, "commit 4");
+    let expected = model.match_count("commit 4");
+    assert_eq!(expected, 11);
+    assert_eq!(shown.len(), expected);
+    assert!(shown.iter().all(|(row, _)| row.summary.to_lowercase().contains("commit 4")));
+    let windowed = model.visible(2..5, "commit 4");
+    assert_eq!(windowed.len(), 3);
+    assert_eq!(windowed[0].0.index, shown[2].0.index);
+}
+#[test]
+fn a_query_matches_the_names_of_the_refs_on_a_commit() {
+    let mut model = loaded(PAGE_ROWS);
+    assert_eq!(model.match_count("release"), 0);
+    model.set_refs(&[branch("Release-1", 9), branch("release-2", 30)]);
+    let shown = model.visible(0..PAGE_ROWS, "RELEASE");
+    let indices: Vec<usize> = shown.iter().map(|(row, _)| row.index).collect();
+    assert_eq!(indices, vec![9, 30]);
+    assert_eq!(model.match_count("release"), indices.len());
+}
+#[test]
+fn the_filtered_position_of_a_commit_is_its_rank_among_the_matches() {
+    let model = loaded(PAGE_ROWS);
+    assert_eq!(model.display_index(&sha(7), ""), Some(7));
+    assert_eq!(model.display_index(&sha(7), "commit 7"), Some(0));
+    assert_eq!(model.display_index(&sha(8), "commit 7"), None);
+    assert_eq!(model.display_index(&sha(45), "commit 4"), Some(6));
+}
+#[test]
+fn the_centre_tabs_are_commits_then_working_changes() {
+    assert_eq!(CentreTab::ALL, [CentreTab::Commits, CentreTab::Changes]);
+    assert_eq!(CentreTab::default(), CentreTab::Commits);
+    let labels: Vec<&str> = CentreTab::ALL.iter().map(|tab| tab.label()).collect();
+    assert_eq!(labels, vec![copy::CENTRE_TAB_COMMITS, copy::CENTRE_TAB_CHANGES]);
+    assert_ne!(CentreTab::Commits.id(), CentreTab::Changes.id());
+}
+struct BarHost {
+    selected: CentreTab,
+    clicks: Rc<RefCell<Vec<CentreTab>>>,
+}
+impl Render for BarHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let tabs = CentreTab::ALL
+            .into_iter()
+            .map(|tab| {
+                let clicks = Rc::clone(&self.clicks);
+                let view = CentreTabView {
+                    id: tab.id(),
+                    label: tab.label(),
+                    count: (tab == CentreTab::Changes).then_some(3),
+                    selected: self.selected == tab,
+                };
+                centre_tab(&view, move |_, _, _| clicks.borrow_mut().push(tab)).into_any_element()
+            })
+            .collect();
+        div().child(centre_bar(tabs, Vec::new()))
+    }
+}
+#[test]
+fn clicking_a_centre_tab_reports_that_tab() {
+    let mut cx = TestAppContext::single();
+    let clicks: Rc<RefCell<Vec<CentreTab>>> = Rc::default();
+    let host = BarHost { selected: CentreTab::Commits, clicks: Rc::clone(&clicks) };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, CENTRE_BAR_SELECTOR.to_owned()).is_some());
+    let mut present = 0;
+    for tab in CentreTab::ALL {
+        assert!(support::bounds(window, tab.id().to_owned()).is_some());
+        present += 1;
+        support::click(window, tab.id().to_owned());
+    }
+    assert_eq!(present, CentreTab::ALL.len());
+    assert_eq!(*clicks.borrow(), CentreTab::ALL.to_vec());
+}
+struct GraphHost {
+    model: GraphModel,
+    query: &'static str,
+    scroll: ScrollHandle,
+    members: CommitSelection,
+    columns: GraphColumns,
+}
+impl Render for GraphHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let select: CommitSelect = Rc::new(|_, _, _, _| {});
+        let menu: CommitAction = Rc::new(|_, _| {});
+        let uncommitted: UncommittedSelect = Rc::new(|_| {});
+        let column: ColumnDragStart = Rc::new(|_, _, _| {});
+        let context: ContextRequest = Rc::new(|_, _, _| {});
+        let props = CommitGraph {
+            model: &self.model,
+            query: self.query,
+            scroll: &self.scroll,
+            selected: None,
+            members: &self.members,
+            columns: &self.columns,
+            menu: None,
+            uncommitted: 0,
+            uncommitted_selected: false,
+        };
+        div().size_full().child(commit_graph(
+            &props,
+            &select,
+            &menu,
+            &uncommitted,
+            &column,
+            &context,
+        ))
+    }
+}
+fn mount_graph(
+    cx: &mut TestAppContext,
+    model: GraphModel,
+    query: &'static str,
+) -> &mut VisualTestContext {
+    let host = GraphHost {
+        model,
+        query,
+        scroll: ScrollHandle::new(),
+        members: CommitSelection::default(),
+        columns: GraphColumns::default(),
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+fn present(window: &mut VisualTestContext, selector: &str) -> bool {
+    support::bounds(window, selector.to_owned()).is_some()
+}
+#[test]
+fn a_completed_search_without_matches_shows_the_empty_state_with_no_rows() {
+    let mut cx = TestAppContext::single();
+    let window = mount_graph(&mut cx, loaded(PAGE_ROWS), "no-such-commit");
+    assert!(present(window, GRAPH_NO_MATCHES_SELECTOR));
+    assert!(!present(window, GRAPH_LIST_SELECTOR));
+    assert!(present(window, GRAPH_STATUS_SELECTOR));
+}
+#[test]
+fn a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state() {
+    let mut partial = GraphModel::default();
+    let generation = partial.begin_reload();
+    issue(&mut partial);
+    partial.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    let mut cx = TestAppContext::single();
+    let window = mount_graph(&mut cx, partial, "no-such-commit");
+    assert!(!present(window, GRAPH_NO_MATCHES_SELECTOR));
+    let mut other = TestAppContext::single();
+    let matching = mount_graph(&mut other, loaded(PAGE_ROWS), "commit 7");
+    assert!(!present(matching, GRAPH_NO_MATCHES_SELECTOR));
+    assert!(present(matching, GRAPH_LIST_SELECTOR));
 }

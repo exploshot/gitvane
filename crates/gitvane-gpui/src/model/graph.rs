@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 
 use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
@@ -31,7 +32,6 @@ pub struct CommitRowView {
     pub author: String,
     pub date: String,
     pub refs: Vec<RefRowView>,
-    pub matched: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,7 +75,7 @@ pub struct PageRequest {
 struct MatchCount {
     query: String,
     len: usize,
-    count: usize,
+    indices: Rc<[usize]>,
 }
 
 #[derive(Debug, Default)]
@@ -119,13 +119,6 @@ fn commit_date(signature: &Signature) -> Result<String> {
     timestamp_label(signature.timestamp, signature.offset_minutes)
 }
 
-fn matches_query(node: &CommitNode, query: &str) -> bool {
-    query.is_empty()
-        || node.summary.to_lowercase().contains(query)
-        || node.author.name.to_lowercase().contains(query)
-        || node.sha.starts_with(query)
-}
-
 fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
     match error {
         Error::GraphCursorExpired { .. } | Error::GraphCursorRejected { .. }
@@ -158,6 +151,7 @@ impl GraphModel {
         for branch in branches {
             self.refs.entry(branch.target_sha.clone()).or_default().push(ref_row_view(branch));
         }
+        self.match_count.take();
     }
 
     pub fn begin_reload(&mut self) -> u64 {
@@ -240,23 +234,58 @@ impl GraphModel {
         }
     }
 
-    pub fn wants_more(&self, window_end: usize, query: &str) -> bool {
-        let near_end = window_end + theme::COMMIT_PREFETCH_ROWS >= self.len();
+    pub fn wants_more(&self, window_end: usize, viewport_rows: usize, query: &str) -> bool {
+        let near_end = window_end + theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows >= self.len();
         !self.loading && !self.failed && !self.exhausted() && (near_end || !query.trim().is_empty())
     }
 
-    pub fn match_count(&self, query: &str) -> usize {
+    fn matches_query(&self, node: &CommitNode, query: &str) -> bool {
+        node.summary.to_lowercase().contains(query)
+            || node.author.name.to_lowercase().contains(query)
+            || node.sha.to_lowercase().contains(query)
+            || self
+                .refs
+                .get(&node.sha)
+                .is_some_and(|refs| refs.iter().any(|row| row.label.to_lowercase().contains(query)))
+    }
+
+    fn matching(&self, query: &str) -> Rc<[usize]> {
         let query = query.trim().to_lowercase();
         let len = self.len();
         let mut cached = self.match_count.borrow_mut();
         if let Some(entry) =
             cached.as_ref().filter(|entry| entry.len == len && entry.query == query)
         {
-            return entry.count;
+            return Rc::clone(&entry.indices);
         }
-        let count = self.rows.nodes().iter().filter(|node| matches_query(node, &query)).count();
-        *cached = Some(MatchCount { query, len, count });
-        count
+        let indices: Rc<[usize]> = self
+            .rows
+            .nodes()
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| self.matches_query(node, &query))
+            .map(|(index, _)| index)
+            .collect();
+        *cached = Some(MatchCount { query, len, indices: Rc::clone(&indices) });
+        indices
+    }
+
+    pub fn match_count(&self, query: &str) -> usize {
+        if query.trim().is_empty() { self.len() } else { self.matching(query).len() }
+    }
+
+    pub fn display_index(&self, sha: &str, query: &str) -> Option<usize> {
+        let index = self.index_of(sha)?;
+        if query.trim().is_empty() {
+            return Some(index);
+        }
+        self.matching(query).binary_search(&index).ok()
+    }
+
+    pub fn is_filtered_out(&self, query: &str) -> bool {
+        !query.trim().is_empty()
+            && self.status() == GraphStatus::Complete
+            && self.match_count(query) == 0
     }
 
     pub fn status_line(&self, query: &str) -> String {
@@ -298,23 +327,28 @@ impl GraphModel {
     }
 
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
-        let query = query.trim().to_lowercase();
         let nodes = self.rows.nodes();
-        let end = window.end.min(nodes.len());
-        let start = window.start.min(end);
-        let rails = self.rows.rails(start..end);
-        nodes
-            .iter()
-            .zip(&self.dates)
-            .enumerate()
-            .skip(start)
-            .take(end - start)
+        let filtered = !query.trim().is_empty();
+        let shown: Vec<usize> = if filtered {
+            let matching = self.matching(query);
+            let end = window.end.min(matching.len());
+            matching[window.start.min(end)..end].to_vec()
+        } else {
+            let end = window.end.min(nodes.len());
+            (window.start.min(end)..end).collect()
+        };
+        let rails = match (shown.first(), shown.last()) {
+            (Some(first), Some(last)) if !filtered => self.rows.rails(*first..*last + 1),
+            _ => shown.iter().flat_map(|index| self.rows.rails(*index..*index + 1)).collect(),
+        };
+        shown
+            .into_iter()
             .zip(rails)
-            .map(|((index, (node, date)), rail)| (self.row_view(index, node, date, &query), rail))
+            .map(|(index, rail)| (self.row_view(index, &nodes[index], &self.dates[index]), rail))
             .collect()
     }
 
-    fn row_view(&self, index: usize, node: &CommitNode, date: &str, query: &str) -> CommitRowView {
+    fn row_view(&self, index: usize, node: &CommitNode, date: &str) -> CommitRowView {
         CommitRowView {
             index,
             sha: node.sha.clone(),
@@ -324,7 +358,6 @@ impl GraphModel {
             author: node.author.name.clone(),
             date: date.to_owned(),
             refs: self.refs.get(&node.sha).into_iter().flatten().cloned().collect(),
-            matched: matches_query(node, query),
         }
     }
 }

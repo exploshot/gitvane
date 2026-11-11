@@ -357,7 +357,31 @@ pub const COMMIT_ROW_HEIGHT_PX: f32 = 28.0;
 pub const COMMIT_OVERSCAN_ROWS: usize = 8;
 pub const COMMIT_INITIAL_VIEWPORT_ROWS: usize = 40;
 pub const COMMIT_MIN_VISIBLE_ROWS: usize = 12;
-pub const COMMIT_PREFETCH_ROWS: usize = 200;
+pub const COMMIT_PREFETCH_VIEWPORTS: usize = 3;
+
+pub const CENTRE_TAB_HEIGHT_PX: f32 = 24.0;
+
+pub const CENTRE_TAB_PADDING_X_PX: f32 = 8.0;
+
+pub const CENTRE_TAB_GAP_PX: f32 = 4.0;
+
+pub const CENTRE_TABS_PADDING_PX: f32 = 2.0;
+
+pub const CENTRE_TABS_RADIUS_PX: f32 = 8.0;
+
+pub const CENTRE_TAB_RADIUS_PX: f32 = 6.0;
+
+pub const CENTRE_TAB_TEXT_PX: f32 = 11.0;
+
+pub const CENTRE_BAR_GAP_PX: f32 = 8.0;
+
+pub const CENTRE_BAR_PADDING_PX: f32 = 8.0;
+
+pub const CENTRE_SEARCH_WIDTH_PX: f32 = 180.0;
+
+pub const HISTORY_MENU_WIDTH_PX: f32 = 210.0;
+
+pub const ICON_BUTTON_PADDING_PX: f32 = 4.0;
 pub const GRAPH_LANE_WIDTH_PX: f32 = 10.0;
 pub const GRAPH_VISIBLE_LANES: usize = 12;
 pub const GRAPH_RAIL_WIDTH_PX: f32 = GRAPH_LANE_WIDTH_PX * (GRAPH_VISIBLE_LANES as f32 + 1.0);
@@ -402,7 +426,6 @@ pub const INSPECTOR_MIN_WIDTH_PX: f32 = 230.0;
 pub const INSPECTOR_MAX_WIDTH_PX: f32 = 520.0;
 pub const PANE_RAIL_WIDTH_PX: f32 = 44.0;
 pub const DETAIL_TREE_INDENT_PX: f32 = 12.0;
-pub const WORKING_COLUMN_HEIGHT_PX: f32 = 400.0;
 pub const COMPOSER_SUMMARY_MIN_HEIGHT_PX: f32 = 28.0;
 pub const COMPOSER_DESCRIPTION_MIN_HEIGHT_PX: f32 = 56.0;
 pub const SOURCE_EDITOR_MIN_HEIGHT_PX: f32 = 120.0;

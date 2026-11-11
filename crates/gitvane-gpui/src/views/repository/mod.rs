@@ -16,14 +16,15 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, action_button, edited_query, edited_text, scrolled_rows, search_field,
-    split_handle, text_input,
+    ClickHandler, IconName, action_button, edited_query, edited_text, icon_button, scrolled_rows,
+    search_field, split_handle, text_input, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
     CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    GRAPH_SEARCH_ID, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR,
+    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_ACTIONS_SELECTOR, HISTORY_COMPARE_ID,
+    HISTORY_PURGE_MENU_ID, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR,
     REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
     REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
     SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
@@ -32,20 +33,23 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    Before, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel, CommitDrafts,
-    CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
-    ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel,
-    DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation,
-    GraphColumn, GraphColumns, GraphModel, HistoryPurgeModel, HunkAction as HunkKind,
-    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurfaces,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    Before, CentreTab, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel,
+    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
+    ComposerRefusal, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel,
+    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
+    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HistoryPurgeModel,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, PurgeAction,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsModel,
+    RepositoryShortcut, RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
-use crate::molecules::{ColumnDragStart, ContextRequest, GapAction, empty_state, hunk_actions};
+use crate::molecules::{
+    CentreTabView, ColumnDragStart, ContextRequest, GapAction, centre_bar, centre_tab,
+    dropdown_host, empty_state, hunk_actions, menu_row,
+};
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
@@ -116,6 +120,8 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
     graph_menu: Option<String>,
+    centre_tab: CentreTab,
+    history_menu_open: bool,
     context: ContextMenu,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
@@ -231,6 +237,8 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
             graph_menu: None,
+            centre_tab: CentreTab::default(),
+            history_menu_open: false,
             context: ContextMenu::default(),
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
@@ -498,19 +506,39 @@ impl RepositoryView {
         let Some(sha) = data.ref_target(id).map(str::to_owned) else {
             return;
         };
-        let Some((row, parents)) = self.graph.locate(&sha) else {
+        let Some((_, parents)) = self.graph.locate(&sha) else {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::REF_COMMIT_NOT_LOADED, Some(id.to_owned()), cx)
             });
             return;
         };
         if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
-            self.scroll_graph_to_row(row);
+            self.scroll_graph_to_sha(&sha);
         }
     }
 
-    fn scroll_graph_to_row(&mut self, row: usize) {
-        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
+    fn scroll_graph_to_sha(&mut self, sha: &str) {
+        if let Some(row) = self.graph.display_index(sha, &self.graph_query) {
+            self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
+        }
+    }
+
+    fn set_centre_tab(&mut self, tab: CentreTab, cx: &mut Context<Self>) {
+        self.centre_tab = tab;
+        self.history_menu_open = false;
+        cx.notify();
+    }
+
+    fn toggle_history_menu(&mut self, cx: &mut Context<Self>) {
+        self.history_menu_open = !self.history_menu_open;
+        cx.notify();
+    }
+
+    fn compare_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some((old, new)) = self.compare_order() {
+            self.load_compare(old, new, cx);
+            cx.notify();
+        }
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -1426,10 +1454,82 @@ impl RepositoryView {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .h(px(theme::WORKING_COLUMN_HEIGHT_PX))
+            .min_h_0()
             .child(tree)
             .children(confirmation)
             .child(composer)
+    }
+
+    fn centre_bar(
+        &self,
+        code_toggle: Stateful<Div>,
+        search: Stateful<Div>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let tabs = CentreTab::ALL
+            .into_iter()
+            .map(|tab| {
+                let view = CentreTabView {
+                    id: tab.id(),
+                    label: tab.label(),
+                    count: (tab == CentreTab::Changes).then(|| self.working.change_count()),
+                    selected: self.centre_tab == tab,
+                };
+                centre_tab(
+                    &view,
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.set_centre_tab(tab, cx)),
+                )
+                .into_any_element()
+            })
+            .collect();
+        if self.centre_tab != CentreTab::Commits {
+            return centre_bar(tabs, Vec::new());
+        }
+        let purge = menu_row(
+            HISTORY_PURGE_MENU_ID,
+            copy::HISTORY_PURGE_ACTION,
+            true,
+            true,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.history_menu_open = false;
+                this.purge_action(PurgeAction::Open, cx);
+            }),
+        );
+        let panel = self.history_menu_open.then(|| {
+            div()
+                .py_1()
+                .bg(rgb(theme::palette().surface_raised))
+                .border_1()
+                .border_color(rgb(theme::palette().border))
+                .rounded_md()
+                .child(purge)
+                .into_any_element()
+        });
+        let menu = dropdown_host(
+            div().debug_selector(|| HISTORY_ACTIONS_SELECTOR.to_owned()).child(icon_button(
+                HISTORY_ACTIONS_ID,
+                IconName::Ellipsis,
+                self.history_menu_open,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx)),
+            )),
+            panel,
+            theme::HISTORY_MENU_WIDTH_PX,
+        );
+        let compare = self.compare_order().map(|_| {
+            action_button(
+                HISTORY_COMPARE_ID,
+                copy::COMPARE_ACTION,
+                true,
+                cx.listener(|this, _: &ClickEvent, _, cx| this.compare_selected(cx)),
+            )
+            .into_any_element()
+        });
+        let actions = [code_toggle.into_any_element(), menu.into_any_element()]
+            .into_iter()
+            .chain(compare)
+            .chain([search.into_any_element()])
+            .collect();
+        centre_bar(tabs, actions)
     }
 
     fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
@@ -1495,12 +1595,12 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let Some((index, parents)) = self.graph.locate(sha) else {
+        let Some((_, parents)) = self.graph.locate(sha) else {
             self.messages
                 .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
             return;
         };
-        self.scroll_graph_to_row(index);
+        self.scroll_graph_to_sha(sha);
         self.select_commit(sha, parents, SelectionGesture::Replace, cx);
     }
 
@@ -1746,6 +1846,7 @@ impl RepositoryView {
             copy::HISTORY_SEARCH_PLACEHOLDER,
             focused,
         )
+        .w(px(theme::CENTRE_SEARCH_WIDTH_PX))
         .track_focus(&self.graph_focus)
         .on_mouse_down(
             MouseButton::Left,
@@ -1832,10 +1933,10 @@ impl RepositoryView {
             .code_search
             .is_open()
             .then(|| code_search_panel(div().child(code_input), &self.code_search, &code_handlers));
-        let toggle = action_button(
+        let toggle = icon_button(
             CODE_SEARCH_TOGGLE_ID,
-            copy::CODE_SEARCH_TOGGLE,
-            true,
+            IconName::Search,
+            self.code_search.is_open(),
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.code_search.toggle();
                 cx.notify();
@@ -1854,7 +1955,6 @@ impl RepositoryView {
             })
         };
         let history = commit_graph(
-            div().flex().items_center().gap_2().child(div().flex_1().child(search)).child(toggle),
             &CommitGraph {
                 model: &self.graph,
                 query: &self.graph_query,
@@ -1880,6 +1980,7 @@ impl RepositoryView {
             .min_h_0()
             .children(code_panel)
             .child(history);
+        let bar = self.centre_bar(toggle, search, cx);
         let on_layout: LayoutAction = {
             let entity = entity.clone();
             Rc::new(move |layout: DiffLayout, cx: &mut App| {
@@ -1956,7 +2057,11 @@ impl RepositoryView {
             },
             &DetailActions { on_file, on_intent },
         );
-        let status = self.status_column(window, cx);
+        let body = match self.centre_tab {
+            CentreTab::Commits => history
+                .min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
+            CentreTab::Changes => self.status_column(window, cx).min_h_0().overflow_hidden(),
+        };
         let sections = sidebar_sections(data, &self.filter);
         let sidebar = repository_sidebar(
             filter,
@@ -1997,10 +2102,10 @@ impl RepositoryView {
                     .child(sidebar)
                     .children(handle)
                     .child(workbench(
-                        history,
+                        bar,
+                        body,
                         diff,
                         diff_handle,
-                        status,
                         self.diff_focused,
                         self.diff_height,
                     ))
@@ -2011,23 +2116,18 @@ impl RepositoryView {
 }
 
 fn workbench(
-    history: Div,
+    bar: Div,
+    body: Div,
     diff: Div,
     diff_handle: Stateful<Div>,
-    status: Div,
     focused: bool,
     diff_height: f32,
 ) -> Div {
-    let body = div().flex().flex_col().flex_1().min_w_0();
+    let column = div().flex().flex_col().flex_1().min_w_0();
     if focused {
-        return body.child(diff);
+        return column.child(diff);
     }
-    body.child(
-        history.min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),
-    )
-    .child(diff_handle)
-    .child(diff.flex_none().h(px(diff_height)))
-    .child(status.min_h_0().overflow_hidden())
+    column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(diff_height)))
 }
 
 async fn follow(
@@ -2067,7 +2167,8 @@ impl Render for RepositoryView {
         if matches!(self.state, RepositoryState::Ready(_)) {
             let window =
                 scrolled_rows(&self.graph_scroll, self.graph.len(), theme::COMMIT_ROW_HEIGHT_PX);
-            if self.graph.wants_more(window.end, &self.graph_query) {
+            let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+            if self.graph.wants_more(window.end, viewport, &self.graph_query) {
                 self.load_page(cx);
             }
         }

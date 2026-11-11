@@ -60,6 +60,11 @@ pub const REPOSITORY_WATCH_FAILED: &str = "Repository changes are no longer trac
 pub const REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
 pub const JOB_LOADING_HISTORY: &str = "Loading commit history";
 pub const HISTORY_LOAD_FAILED: &str = "Could not load the commit history";
+pub const CENTRE_TAB_COMMITS: &str = "Commits";
+pub const CENTRE_TAB_CHANGES: &str = "Working changes";
+pub const HISTORY_ACTIONS: &str = "History actions";
+pub const COMPARE_ACTION: &str = "Compare";
+pub const HISTORY_NO_MATCHES: &str = "No matches";
 pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_LOADING: &str = "Loading commits…";
 pub const HISTORY_EMPTY: &str = "No commits yet";
@@ -78,7 +83,6 @@ pub fn history_search_status(matches: usize, complete: bool) -> String {
     let scope = if complete { HISTORY_SEARCH_COMPLETE } else { HISTORY_SEARCH_PARTIAL };
     format!("{matches} {scope}")
 }
-pub const CODE_SEARCH_TOGGLE: &str = "Code search";
 pub const CODE_SEARCH_PLACEHOLDER: &str = "String or regex";
 pub const CODE_SEARCH_RUN: &str = "Search";
 pub const CODE_SEARCH_MODE_STRING: &str = "String (-S)";

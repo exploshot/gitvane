@@ -1,5 +1,6 @@
 mod account_form;
 mod attention;
+mod centre_tab;
 mod ci_insights;
 mod code_search;
 mod command_palette;
@@ -63,6 +64,7 @@ pub use account_form::{
     sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use centre_tab::CentreTab;
 pub use ci_insights::{
     CiCheckRow, CiInsightsBody, CiReadyView, CiSlowRow, CiTrendBar, ci_attempts, ci_percent,
     ci_seconds,

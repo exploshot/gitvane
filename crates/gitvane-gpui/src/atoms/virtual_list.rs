@@ -17,11 +17,17 @@ pub fn scrolled_top(handle: &ScrollHandle, row_px: f32) -> usize {
     (-f32::from(handle.offset().y).min(0.0) / row_px) as usize
 }
 
-pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<usize> {
+fn viewport_px(handle: &ScrollHandle, row_px: f32) -> f32 {
     let measured = f32::from(handle.bounds().size.height);
-    let viewport =
-        if measured > 0.0 { measured } else { theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * row_px };
-    visible_rows(row_px, -f32::from(handle.offset().y), viewport, total)
+    if measured > 0.0 { measured } else { theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * row_px }
+}
+
+pub fn viewport_rows(handle: &ScrollHandle, row_px: f32) -> usize {
+    (viewport_px(handle, row_px) / row_px).ceil() as usize
+}
+
+pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<usize> {
+    visible_rows(row_px, -f32::from(handle.offset().y), viewport_px(handle, row_px), total)
 }
 
 fn spacer(rows: usize, row_px: f32) -> Div {

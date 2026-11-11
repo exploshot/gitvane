@@ -221,6 +221,10 @@ impl DashboardSession {
         Arc::clone(&self.store)
     }
 
+    pub fn repository_scope(&self) -> Arc<RepositoryScope> {
+        Arc::clone(&self.scope)
+    }
+
     pub fn stack_identity(&self, path: &Path) -> Result<PathBuf> {
         Ok(self.scope.admit(path)?.common().to_path_buf())
     }

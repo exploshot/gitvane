@@ -17,6 +17,7 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate, RemoteCloneRequest};
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
 use workspace_runtime::dashboard_actions::{
@@ -32,11 +33,11 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch};
 use crate::remote::RemoteRuntime;
-use crate::runtime::DashboardRuntime;
+use crate::runtime::{CloneUpdates, DashboardRuntime};
 use crate::theme;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
@@ -291,6 +292,21 @@ impl DashboardView {
         .detach();
     }
 
+    pub fn clone_repository(&mut self, request: RemoteCloneRequest, cx: &mut Context<Self>) {
+        let started = self.runtime.start_clone(request);
+        let runtime = self.runtime.clone();
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
+            Ok((_, updates)) => {
+                let outcome = follow_clone(&jobs, &messages, updates, cx).await;
+                finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
+            }
+            Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
+        })
+        .detach();
+    }
+
     fn open_row(&mut self, path: String, source: RowFailureSource, cx: &mut Context<Self>) {
         let opening = self.runtime.open_repository(PathBuf::from(&path));
         let runtime = self.runtime.clone();
@@ -492,6 +508,60 @@ fn undo_action(
             });
         }
     })
+}
+
+async fn follow_clone(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    mut updates: CloneUpdates,
+    cx: &mut AsyncApp,
+) -> Option<CloneCompletion> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CLONING, cx));
+    let completion = loop {
+        match updates.recv().await {
+            Some(CloneJobUpdate::Progress(progress)) => {
+                let reported = jobs.update(cx, |jobs, cx| {
+                    jobs.report(id, progress.completed_units, progress.total_units, cx)
+                });
+                if let Err(error) = reported {
+                    deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+                }
+            }
+            Some(CloneJobUpdate::Finished(completion)) => break Some(completion),
+            None => break None,
+        }
+    };
+    let outcome = match &completion {
+        Some(CloneCompletion::Succeeded { .. }) => JobOutcome::Finished,
+        Some(CloneCompletion::Cancelled) => JobOutcome::Cancelled,
+        Some(CloneCompletion::Failed { .. }) | None => JobOutcome::Failed,
+    };
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
+    completion
+}
+
+async fn finish_clone(
+    view: &WeakEntity<DashboardView>,
+    runtime: &DashboardRuntime,
+    messages: &Entity<MessageCentre>,
+    jobs: &Entity<BackgroundJobs>,
+    completion: Option<CloneCompletion>,
+    cx: &mut AsyncApp,
+) {
+    match completion {
+        Some(CloneCompletion::Succeeded { destination, .. }) => {
+            let path = PathBuf::from(destination.as_str());
+            open_and_report(view, runtime, messages, jobs, path, cx).await;
+        }
+        Some(CloneCompletion::Cancelled) => {}
+        Some(CloneCompletion::Failed { failure, detail }) => {
+            let detail = detail.map(|text| text.as_str().to_owned());
+            Notice::reopen(copy::clone_failure(failure), detail).deliver(messages, cx);
+        }
+        None => Notice::reopen(copy::CLONE_PROGRESS_LOST, None).deliver(messages, cx),
+    }
 }
 
 async fn open_and_report(

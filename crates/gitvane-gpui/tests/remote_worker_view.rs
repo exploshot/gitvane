@@ -78,6 +78,7 @@ struct Faults {
     origin: bool,
     profiles: bool,
     probe: bool,
+    summary: bool,
 }
 fn fault() -> Error {
     Error::RemoteConnection { message: FAULT_MESSAGE.to_owned() }
@@ -276,13 +277,18 @@ fn fixture_with(faults: Faults) -> Fixture {
         store::DurableGrantee::Gui,
     ));
     let probes = Arc::new(Mutex::new(Vec::new()));
-    let remote = Arc::new(RemoteRuntime::with_reopener(
+    let remote = RemoteRuntime::with_reopener(
         tokio.handle().clone(),
         consent,
         reopener,
         scripted_probe(Arc::clone(&probes), faults.probe),
         None,
-    ));
+    );
+    let remote = Arc::new(if faults.summary {
+        remote.with_host_summary(Arc::new(|_| Err(fault())))
+    } else {
+        remote
+    });
     let dashboard = Arc::new(
         tokio
             .block_on(async {
@@ -854,6 +860,7 @@ fn a_failed_worker_listing_reports_to_the_message_centre() {
         posted.iter().all(|detail| detail.as_deref().is_some_and(|d| d.contains(FAULT_MESSAGE)))
     );
     assert!(entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED).is_empty());
+    assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));
     drop(mounted.view);
 }
 #[test]
@@ -870,8 +877,30 @@ fn a_missing_session_is_a_typed_no_session_state_not_a_failure() {
     drop(mounted.view);
 }
 #[test]
+fn a_failed_host_summary_keeps_the_section_typed_unavailable() {
+    let fixture = fixture_with(Faults { summary: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::HOST_SUMMARY_FAILED);
+    let state = mounted.view.read_with(window, |view, _| view.host().clone());
+    assert!(matches!(state, RemoteHostState::Unavailable));
+    let section = state.section().unwrap();
+    let rows = &section.groups[0].rows;
+    assert!(!rows.is_empty());
+    assert_eq!(
+        rows.iter().map(|row| row.label.as_str()).collect::<Vec<_>>(),
+        vec![copy::HOST_UNAVAILABLE]
+    );
+    assert_eq!(
+        entries_for(&mounted, window, copy::HOST_SUMMARY_FAILED),
+        vec![Some(FAULT_MESSAGE.to_owned())]
+    );
+    assert!(fixture.probes.lock().unwrap().is_empty());
+    drop(mounted.view);
+}
+#[test]
 fn an_unavailable_host_state_renders_one_typed_note() {
-    let state = RemoteHostState::Unavailable(fault());
+    let state = RemoteHostState::Unavailable;
     assert!(state.ready().is_none());
     let section = state.section().unwrap();
     let labels: Vec<&str> = section

@@ -357,7 +357,7 @@ impl SessionRemoteReopener {
             location.user.clone(),
             wire_port(location.port),
         )
-        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
+        .map_err(Error::RemoteHostSpecs)?;
         Ok(RemoteHostSummary {
             daemon_version: live.session.daemon_version(),
             repositories: live.session.endpoints().len(),

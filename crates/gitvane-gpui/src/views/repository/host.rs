@@ -40,7 +40,7 @@ impl RepositoryView {
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::HOST_SUMMARY_FAILED, Some(error.to_string()), cx)
                 });
-                self.host = RemoteHostState::Unavailable(error);
+                self.host = RemoteHostState::Unavailable;
             }
         }
     }

@@ -154,5 +154,5 @@ fn unusable(reason: &'static str) -> Error {
     Error::HostTrustUnusable { reason }
 }
 fn io(operation: &'static str, source: std::io::Error) -> Error {
-    Error::Io { operation, source }
+    Error::Io { operation, source: std::sync::Arc::new(source) }
 }

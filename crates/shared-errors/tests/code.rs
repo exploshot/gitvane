@@ -5,7 +5,7 @@ use shared_errors::{
     AgentRunError, BranchIntegrationRejection, DispatchPhase, ERROR_CODES, Error, ErrorClass,
     FlowRejection, HistoryIndexRetry, JobCancellationCause, MultiplanRejection,
     PullRequestStartRejection, RemoteCloneRefusal, ReviewRepositoryRejection,
-    SettingsEditRejection, TransportCause,
+    SettingsEditRejection, SshHostSpecsError, TransportCause,
 };
 
 const EXPECTED_CLASS_COUNT: usize = 9;
@@ -476,6 +476,11 @@ fn representative_variants_carry_their_code_and_class() {
         (
             Error::RemoteConnection { message: "consent missing".into() },
             "remote_connect",
+            ErrorClass::Transport,
+        ),
+        (
+            Error::RemoteHostSpecs(SshHostSpecsError::HostUnreachable),
+            "remote_host_specs",
             ErrorClass::Transport,
         ),
         (Error::RepositoryScopeBusy, "repository_scope_busy", ErrorClass::Busy),

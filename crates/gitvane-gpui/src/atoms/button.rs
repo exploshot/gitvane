@@ -26,6 +26,34 @@ pub fn action_button(
     )
 }
 
+pub fn compact_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    pressable(
+        div()
+            .flex()
+            .items_center()
+            .min_h(px(theme::COMPACT_BUTTON_MIN_HEIGHT_PX))
+            .px(px(theme::COMPACT_BUTTON_PADDING_X_PX))
+            .py(px(theme::COMPACT_BUTTON_PADDING_Y_PX))
+            .rounded(px(theme::COMPACT_BUTTON_RADIUS_PX))
+            .border_1()
+            .border_color(rgb(palette.border))
+            .bg(rgb(palette.surface_raised))
+            .text_size(px(theme::COMPACT_BUTTON_TEXT_PX))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .text_color(rgb(palette.text_secondary))
+            .child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+}
+
 pub fn text_action(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

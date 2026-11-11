@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div};
+use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{IconName, icon, muted_text};
+use crate::atoms::{IconName, IconSize, icon, icon_sized, muted_text};
 use crate::theme;
 
 pub fn empty_state(
@@ -28,5 +28,20 @@ pub fn searched_empty_state(line: &'static str, selector: &'static str) -> Div {
         .justify_center()
         .gap_2()
         .child(icon(IconName::Search, theme::palette().text_muted))
+        .child(div().child(SharedString::from(line)))
+}
+
+pub fn icon_empty_state(name: IconName, line: &'static str, selector: &'static str) -> Div {
+    let palette = theme::palette();
+    div()
+        .debug_selector(move || selector.to_owned())
+        .flex()
+        .items_start()
+        .gap(px(theme::MESSAGE_EMPTY_GAP_PX))
+        .px(px(theme::MESSAGE_EMPTY_PADDING_X_PX))
+        .py(px(theme::MESSAGE_EMPTY_PADDING_Y_PX))
+        .text_size(px(theme::MESSAGE_EMPTY_TEXT_PX))
+        .text_color(rgb(palette.text_secondary))
+        .child(icon_sized(name, IconSize::Row, palette.text_muted))
         .child(div().child(SharedString::from(line)))
 }

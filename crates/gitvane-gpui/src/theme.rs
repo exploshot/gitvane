@@ -77,6 +77,9 @@ pub struct Palette {
     pub ref_amber_edge: u32,
     pub ref_accent: u32,
     pub ref_accent_edge: u32,
+    pub passed_bg: u32,
+    pub running_bg: u32,
+    pub failed_bg: u32,
     pub branch_current: u32,
     pub accent: u32,
     pub accent_bg: u32,
@@ -94,6 +97,8 @@ struct AccentTone {
 const ISLAND_BACKGROUND_PERCENT: u32 = 94;
 const REF_ACCENT_PERCENT: u32 = 16;
 const REF_ACCENT_EDGE_PERCENT: u32 = 35;
+const PILL_TINT_PERCENT: u32 = 12;
+const LIGHT_FAILED_TINT_PERCENT: u32 = 10;
 const DARK_ACCENT_BG_PERCENT: u32 = 8;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
 
@@ -138,6 +143,9 @@ const DARK: Palette = Palette {
     ref_amber_edge: tint(0xd6a032, 30),
     ref_accent: tint(DARK_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(DARK_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
+    passed_bg: tint(0x3fb950, PILL_TINT_PERCENT),
+    running_bg: tint(0xd6a032, PILL_TINT_PERCENT),
+    failed_bg: tint(0xf85149, PILL_TINT_PERCENT),
     branch_current: tint(0x2dd4bf, 6),
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
@@ -184,6 +192,9 @@ const LIGHT: Palette = Palette {
     ref_amber_edge: tint(0x9c6900, 28),
     ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
     ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
+    passed_bg: tint(0x218739, PILL_TINT_PERCENT),
+    running_bg: tint(0x9c6900, PILL_TINT_PERCENT),
+    failed_bg: tint(0xc9362b, LIGHT_FAILED_TINT_PERCENT),
     branch_current: tint(0x087f73, 6),
     accent: LIGHT_VIOLET.color,
     accent_bg: LIGHT_VIOLET.background,
@@ -342,7 +353,33 @@ pub const TOAST_QUEUE_LIMIT: usize = 20;
 pub const TOAST_VISIBLE_LIMIT: usize = 3;
 pub const MESSAGE_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 pub const MESSAGE_LIMIT: usize = 100;
-pub const MESSAGE_LIST_MAX_HEIGHT_PX: f32 = 240.0;
+pub const MESSAGE_PANEL_PADDING_PX: f32 = 8.0;
+pub const MESSAGE_VIEWPORT_MARGIN_PX: f32 = 12.0;
+pub const MESSAGE_HEADER_PADDING_X_PX: f32 = 4.0;
+pub const MESSAGE_HEADER_PADDING_BOTTOM_PX: f32 = 6.0;
+pub const MESSAGE_LIST_GAP_PX: f32 = 2.0;
+pub const MESSAGE_ROW_RADIUS_PX: f32 = 4.0;
+pub const MESSAGE_ROW_PADDING_X_PX: f32 = 4.0;
+pub const MESSAGE_ROW_PADDING_Y_PX: f32 = 6.0;
+pub const MESSAGE_ROW_GAP_PX: f32 = 4.0;
+pub const MESSAGE_ROW_HEAD_GAP_PX: f32 = 6.0;
+pub const MESSAGE_TEXT_PX: f32 = 12.0;
+pub const MESSAGE_META_TEXT_PX: f32 = 11.0;
+pub const MESSAGE_DISMISS_PX: f32 = 24.0;
+pub const MESSAGE_DISMISS_RADIUS_PX: f32 = 4.0;
+pub const MESSAGE_EMPTY_PADDING_Y_PX: f32 = 12.0;
+pub const MESSAGE_EMPTY_PADDING_X_PX: f32 = 14.0;
+pub const MESSAGE_EMPTY_GAP_PX: f32 = 12.0;
+pub const MESSAGE_EMPTY_TEXT_PX: f32 = 13.0;
+pub const COMPACT_BUTTON_MIN_HEIGHT_PX: f32 = 30.0;
+pub const COMPACT_BUTTON_PADDING_X_PX: f32 = 12.0;
+pub const COMPACT_BUTTON_PADDING_Y_PX: f32 = 4.0;
+pub const COMPACT_BUTTON_RADIUS_PX: f32 = 8.0;
+pub const COMPACT_BUTTON_TEXT_PX: f32 = 12.5;
+pub const STATUS_PILL_HEIGHT_PX: f32 = 19.0;
+pub const STATUS_PILL_PADDING_X_PX: f32 = 7.0;
+pub const STATUS_PILL_TEXT_PX: f32 = 10.5;
+pub const STATUS_PILL_RADIUS_PX: f32 = 20.0;
 pub const DISABLED_OPACITY: f32 = 0.4;
 pub const COLUMN_MIN_WIDTH_PX: f32 = 392.0;
 pub const STATUS_DOT_PX: f32 = 8.0;

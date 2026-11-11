@@ -45,6 +45,7 @@ pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
 pub const STATUS_BAR_SELECTOR: &str = "status-bar";
 pub const MESSAGE_LIST_ID: &str = "message-list";
 pub const MESSAGE_LIST_SELECTOR: &str = "message-list";
+pub const MESSAGE_EMPTY_SELECTOR: &str = "message-empty";
 pub const MESSAGE_CLEAR_ID: &str = "message-clear";
 pub const MESSAGE_CLEAR_SELECTOR: &str = "message-clear";
 pub const MESSAGE_DISMISS_ID: &str = "message-dismiss";

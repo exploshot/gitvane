@@ -19,7 +19,7 @@ impl From<MessageSeverity> for BadgeTone {
         match severity {
             MessageSeverity::Error => Self::Danger,
             MessageSeverity::Warning => Self::Warning,
-            MessageSeverity::Info => Self::Accent,
+            MessageSeverity::Info => Self::Info,
         }
     }
 }

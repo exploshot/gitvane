@@ -46,6 +46,29 @@ pub enum MessageKind {
     CouplingWarning,
 }
 
+impl MessageKind {
+    pub fn source(self) -> &'static str {
+        match self {
+            Self::SyncFailed
+            | Self::TargetListingFailed
+            | Self::RepositoryTagsFailed
+            | Self::RepositoryWorktreesFailed
+            | Self::RepositorySubmodulesFailed
+            | Self::RepositorySubtreesFailed
+            | Self::RemoteWorkerProfilesFailed
+            | Self::RemoteWorkerAcknowledgeFailed
+            | Self::CouplingWarning => copy::MESSAGE_SOURCE_OPERATION,
+            Self::ProfileWriterRefreshFailed
+            | Self::ProfileWriterTransition
+            | Self::CopyUnavailable
+            | Self::ToastUnavailable
+            | Self::WindowBoundsSaveFailed
+            | Self::SettingsInvalid
+            | Self::SettingsFailed => copy::MESSAGE_SOURCE_APPLICATION,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageKey {
     pub group: String,
@@ -89,6 +112,15 @@ pub struct Message {
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
     pub action: Option<ToastAction>,
+}
+
+impl Message {
+    pub fn source(&self) -> &'static str {
+        match &self.key {
+            Some(key) => key.kind.source(),
+            None => copy::MESSAGE_SOURCE_OPERATION,
+        }
+    }
 }
 
 type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;

@@ -291,18 +291,26 @@ impl Render for StatusFooter {
         let rows = group_messages(centre.entries(), theme::MESSAGE_GROUP_WINDOW);
         let unread = MessageSeverity::ALL
             .map(|severity| (severity, unread_rows(&rows, watermark, severity)));
+        let panel_max_height = f32::from(self.messages_popover.trigger_bounds.get().top())
+            - theme::MESSAGE_POPOVER_GAP_PX
+            - theme::MESSAGE_VIEWPORT_MARGIN_PX;
         let panel = messages_open.then(|| {
-            message_list(&rows, &self.messages, &self.messages_popover.panel_focus)
-                .track_focus(&self.messages_popover.panel_focus)
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    this.messages_popover.close_on_escape(event, window, cx);
-                    cx.notify();
-                }))
-                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.messages_popover.close_on_outside(event);
-                    cx.notify();
-                }))
-                .into_any_element()
+            message_list(
+                &rows,
+                &self.messages,
+                &self.messages_popover.panel_focus,
+                panel_max_height.max(0.0),
+            )
+            .track_focus(&self.messages_popover.panel_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.messages_popover.close_on_escape(event, window, cx);
+                cx.notify();
+            }))
+            .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                this.messages_popover.close_on_outside(event);
+                cx.notify();
+            }))
+            .into_any_element()
         });
         let trigger = MessagesTrigger {
             unread,

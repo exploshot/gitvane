@@ -1,4 +1,4 @@
-use gitvane_gpui::atoms::{SurfaceStyle, SurfaceVariant, surface_style};
+use gitvane_gpui::atoms::{BadgeTone, SurfaceStyle, SurfaceVariant, surface_style};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, Platform, ShortcutRegistry};
 use gitvane_gpui::theme::{apply, resolve};
 use gpui::TestAppContext;
@@ -293,5 +293,25 @@ fn surface_variants_carry_distinct_tokens() {
         let actual = [SurfaceVariant::Standard, SurfaceVariant::Island, SurfaceVariant::Menu]
             .map(surface_style);
         assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn status_pill_tones_have_distinct_text_colours_in_both_themes() {
+    const TONES: [BadgeTone; 6] = [
+        BadgeTone::Neutral,
+        BadgeTone::Accent,
+        BadgeTone::Success,
+        BadgeTone::Warning,
+        BadgeTone::Danger,
+        BadgeTone::Info,
+    ];
+    for theme_kind in [AppearanceTheme::Dark, AppearanceTheme::Light] {
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| apply(&appearance(theme_kind, AppearanceAccent::Violet), cx));
+        let colours: std::collections::BTreeSet<u32> =
+            TONES.iter().map(|tone| tone.color()).collect();
+        assert!(!colours.is_empty());
+        assert_eq!(colours.len(), TONES.len());
     }
 }

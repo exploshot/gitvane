@@ -18,9 +18,8 @@ use crate::element_ids;
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
-const BRANCH_START_POINT: &str = "HEAD";
+const HEAD_START_POINT: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
-const SUBTREE_DEFAULT_REF: &str = "HEAD";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementTab {
@@ -198,6 +197,7 @@ pub struct ManagementModel {
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     remotes: Vec<RemoteEntry>,
+    default_start: Option<String>,
     pending: Option<Pending>,
 }
 
@@ -229,6 +229,17 @@ impl ManagementModel {
             subtrees: self.subtrees.take(),
             ..Self::default()
         };
+    }
+
+    pub fn set_default_start(&mut self, start: Option<String>) {
+        self.default_start = start;
+    }
+
+    fn start_point<'a>(&'a self, explicit: Option<&'a str>) -> &'a str {
+        match explicit.or(self.default_start.as_deref()) {
+            Some(start) => start,
+            None => HEAD_START_POINT,
+        }
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
@@ -387,16 +398,18 @@ impl ManagementModel {
     }
 
     pub fn create_branch(&self) -> Result<ManagementPlan, ManagementRefusal> {
-        let name = self.draft.trim();
-        if name.is_empty() {
+        let mut words = self.draft.split_whitespace();
+        let Some(name) = words.next() else {
             return Err(ManagementRefusal::EmptyName);
+        };
+        let explicit = words.next();
+        if words.next().is_some() {
+            return Err(ManagementRefusal::InvalidName);
         }
+        let start_point = self.start_point(explicit).to_owned();
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {
-                request: BranchCreateRequest {
-                    branch_name: name.to_owned(),
-                    start_point: BRANCH_START_POINT.to_owned(),
-                },
+                request: BranchCreateRequest { branch_name: name.to_owned(), start_point },
             },
             job: copy::JOB_CREATING_BRANCH,
             failure: copy::BRANCH_CREATE_FAILED,
@@ -533,7 +546,7 @@ impl ManagementModel {
                 request: SubtreePullRequest {
                     prefix: entry.prefix.clone(),
                     remote_url,
-                    git_ref: SUBTREE_DEFAULT_REF.to_owned(),
+                    git_ref: HEAD_START_POINT.to_owned(),
                     squash: false,
                     configured_remote: None,
                 },

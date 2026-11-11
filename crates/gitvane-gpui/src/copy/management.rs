@@ -8,7 +8,7 @@ pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_CLOSE: &str = "Close";
 
 pub const BRANCH_CREATE: &str = "Create branch";
-pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
+pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name [start point]";
 pub const BRANCH_CREATE_HINT: &str =
     "Creates a branch at the current commit; the checkout stays where it is.";
 pub const JOB_CREATING_BRANCH: &str = "Creating branch";
@@ -36,7 +36,7 @@ pub fn remove_remote_subject(name: &str) -> String {
 }
 
 pub const WORKTREE_ADD: &str = "Add worktree";
-pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";
+pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name [start point]";
 pub const WORKTREE_REMOVE: &str = "Remove";
 pub const WORKTREE_REMOVE_REGISTRATION: &str = "Remove registration";
 pub const WORKTREE_LOCKED: &str = "Locked";

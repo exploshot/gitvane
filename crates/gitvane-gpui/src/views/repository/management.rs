@@ -24,6 +24,7 @@ impl RepositoryView {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
                 }
+                self.management.set_default_start(self.graph_selected.clone());
                 self.settings.close();
                 self.stack.close();
                 self.management.open(tab);

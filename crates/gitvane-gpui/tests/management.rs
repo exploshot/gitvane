@@ -545,6 +545,28 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
 
 #[test]
 
+fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head() {
+    let start_of = |model: &ManagementModel| {
+        let plan = model.create_branch().expect("plan");
+        let MutationOperation::CreateBranch { request } = plan.operation else {
+            panic!("expected create branch");
+        };
+        request.start_point
+    };
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Branches);
+    model.set_draft("topic".to_owned());
+    assert_eq!(start_of(&model), "HEAD");
+    model.set_default_start(Some("abc123".to_owned()));
+    assert_eq!(start_of(&model), "abc123");
+    model.set_draft("topic v1.0".to_owned());
+    assert_eq!(start_of(&model), "v1.0");
+    model.set_draft("topic v1.0 extra".to_owned());
+    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::InvalidName);
+}
+
+#[test]
+
 fn add_remote_needs_exactly_a_name_and_a_url() {
     for draft in ["", "origin", "origin https://host/a.git extra"] {
         assert_eq!(

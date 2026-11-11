@@ -194,10 +194,26 @@ fn local_branches_list_the_current_branch_first() {
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0].label, "main");
     assert!(rows[0].current);
-    assert_eq!(rows[0].ahead, 2);
+    assert_eq!(rows[0].ahead, 0);
     assert_eq!(rows[1].label, "alpha");
     assert_eq!(rows[2].label, "zeta");
     assert!(rows.iter().all(|row| row.kind == RefRowKind::LocalBranch));
+}
+
+#[test]
+fn local_divergence_counts_show_only_with_an_upstream() {
+    let mut tracked = data();
+    let head = tracked.branches.iter_mut().find(|branch| branch.is_head).unwrap();
+    head.upstream = Some("origin/main".to_owned());
+    head.behind = 1;
+    let untracked = sidebar_sections(&data(), "");
+    let tracked = sidebar_sections(&tracked, "");
+    let untracked_rows = &untracked[0].groups[0].rows;
+    let tracked_rows = &tracked[0].groups[0].rows;
+    assert_eq!(untracked_rows.len(), LOCAL_BRANCH_COUNT);
+    assert_eq!(tracked_rows.len(), LOCAL_BRANCH_COUNT);
+    assert!(untracked_rows.iter().all(|row| row.ahead == 0 && row.behind == 0));
+    assert_eq!((tracked_rows[0].ahead, tracked_rows[0].behind), (2, 1));
 }
 
 #[test]

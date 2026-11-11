@@ -258,13 +258,15 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
 }
 
 fn branch_row(branch: &BranchRef, label: String, kind: RefRowKind, prefix: &str) -> RefRowView {
+    let (ahead, behind) =
+        if branch.upstream.is_some() { (branch.ahead, branch.behind) } else { (0, 0) };
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
         kind,
         label,
         current: branch.is_head,
-        ahead: branch.ahead,
-        behind: branch.behind,
+        ahead,
+        behind,
     }
 }
 

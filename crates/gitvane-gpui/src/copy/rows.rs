@@ -54,6 +54,14 @@ pub fn behind(count: u32) -> String {
     format!("{count} behind")
 }
 
+pub fn ahead_arrow(count: u32) -> String {
+    format!("{}{count}", super::AHEAD_PREFIX)
+}
+
+pub fn behind_arrow(count: u32) -> String {
+    format!("{}{count}", super::BEHIND_PREFIX)
+}
+
 pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const COLUMN_CHANGES: &str = "Changes";

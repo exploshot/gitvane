@@ -25,6 +25,10 @@ name = "dashboard_flow"
 path = "tests/dashboard_flow.rs"
 
 [[test]]
+name = "ref_row"
+path = "tests/ref_row.rs"
+
+[[test]]
 name = "summary_model"
 path = "tests/summary_model.rs"
 

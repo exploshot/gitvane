@@ -93,7 +93,8 @@ fn a_failed_load_leaves_no_banner() {
 fn every_status_has_its_own_headline() {
     let statuses: Vec<Option<DependencyInsightStatus>> =
         DEPENDENCY_INSIGHT_STATUSES.into_iter().map(Some).chain([None]).collect();
-    assert!(statuses.len() > MIN_STATUSES);
+    let count = statuses.len();
+    assert!(count > MIN_STATUSES);
     let mut headlines = Vec::new();
     for status in statuses {
         let mut model = scoped();
@@ -104,10 +105,10 @@ fn every_status_has_its_own_headline() {
         assert_eq!(view.rows.len(), 1);
         headlines.push(view.rows[0].status);
     }
-    assert_eq!(headlines.len(), statuses.len());
+    assert_eq!(headlines.len(), count);
     headlines.sort_unstable();
     headlines.dedup();
-    assert_eq!(headlines.len(), statuses.len());
+    assert_eq!(headlines.len(), count);
 }
 
 #[test]

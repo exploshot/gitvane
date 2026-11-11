@@ -13,6 +13,7 @@ const BUSY_DAY: i64 = TODAY - 3;
 const PUNCH_CELLS: usize = 7 * 24;
 const LARGEST_COMMITS: usize = 14;
 const MATCHED_COMMITS: usize = 3;
+const DAYS_AFTER_PICK: i64 = 100;
 
 fn commit(index: usize) -> ActivityCommit {
     ActivityCommit {
@@ -128,13 +129,16 @@ fn picking_a_month_bar_selects_through_the_month_end() {
     assert!(january_first.is_some());
     let start = january_first.unwrap_or_default();
     model.pick(InsightsPick::Period(start));
-    let selection = model.query(start + 400).selection;
+    let selection = model.query(start + DAYS_AFTER_PICK).selection;
     let selection = selection.expect("selection");
     assert_eq!(selection.from_day, start);
     assert_eq!(day_label(selection.through_day).as_deref(), Some("2026-01-31"));
     assert_eq!(selection.limit, 200);
     model.load_more_matches();
-    assert_eq!(model.query(start + 400).selection.map(|picked| picked.limit), Some(400));
+    assert_eq!(
+        model.query(start + DAYS_AFTER_PICK).selection.map(|picked| picked.limit),
+        Some(400)
+    );
 }
 
 #[test]

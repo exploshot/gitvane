@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use gitvane_core::issue_intake::{IssueIntake, IssueListing};
+use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderAccount;
@@ -272,9 +272,9 @@ impl RepositoryRuntime {
             .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
     }
 
-    pub fn issue_listing(&self, path: PathBuf, offset: u32) -> RuntimeFuture<IssueListing> {
+    pub fn issue_listing(&self, path: PathBuf, cursor: IssueCursor) -> RuntimeFuture<IssueListing> {
         let issues = self.issue_intake();
-        run_on(&self.handle, async move { issues?.list(repository_text(&path)?, offset).await })
+        run_on(&self.handle, async move { issues?.list(repository_text(&path)?, &cursor).await })
     }
 
     pub fn open_issue(

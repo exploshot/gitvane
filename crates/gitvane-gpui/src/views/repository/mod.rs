@@ -145,6 +145,7 @@ pub struct RepositoryView {
     management: ManagementModel,
     issues: IssuesModel,
     issues_focus: FocusHandle,
+    issues_prefix_focus: FocusHandle,
     settings: RepositorySettingsModel,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
@@ -246,6 +247,7 @@ impl RepositoryView {
             management: ManagementModel::default(),
             issues: IssuesModel::default(),
             issues_focus: cx.focus_handle(),
+            issues_prefix_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
@@ -396,10 +398,18 @@ impl RepositoryView {
             .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
-    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
-        close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
+    fn close_panels(&mut self) {
+        close_surfaces(
+            &mut self.commands,
+            &mut self.operations,
+            &mut self.management,
+            &mut self.issues,
+        );
         self.settings.close();
-        self.issues.close();
+    }
+
+    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+        self.close_panels();
         self.working.mark_unavailable(reason);
     }
 

@@ -1,10 +1,14 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
-use gitvane_core::issue_intake::{IssueListing, work_branch_name};
+use gitvane_core::issue_intake::{IssueCursor, IssueListing, key_prefix, work_branch_name};
 use shared_errors::Result;
-use shared_types::{BranchCreateRequest, TrackerIssuePreview, TrackerStateCategory};
+use shared_types::{
+    BranchCreateRequest, TrackerIssueListFailure, TrackerIssuePreview, TrackerStateCategory,
+};
 use workspace_runtime::mutations::MutationOperation;
 
+use super::LoadGate;
 use crate::copy;
 
 const BRANCH_START_POINT: &str = "HEAD";
@@ -98,6 +102,7 @@ pub enum IssuesBody {
     Loading,
     Notice(&'static str),
     Rows(Vec<IssueRow>),
+    Unlinked(Vec<IssueRow>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,14 +111,50 @@ pub struct IssueTarget {
     pub issue_id: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum LoadStatus {
+    #[default]
+    Idle,
+    Loading,
+    Failed,
+}
+
 #[derive(Debug, Default)]
 pub struct IssuesModel {
     open: bool,
     draft: String,
+    prefix: String,
     state: IssueStateFilter,
     sort: IssueSort,
-    loading: bool,
+    status: LoadStatus,
+    loads: LoadGate,
     listing: Option<IssueListing>,
+}
+
+fn failure_line(failure: &TrackerIssueListFailure) -> String {
+    match failure {
+        TrackerIssueListFailure::SignInRequired => copy::ISSUES_FAILURE_SIGN_IN.to_owned(),
+        TrackerIssueListFailure::PermissionDenied => copy::ISSUES_FAILURE_PERMISSION.to_owned(),
+        TrackerIssueListFailure::Network => copy::ISSUES_FAILURE_NETWORK.to_owned(),
+        TrackerIssueListFailure::RateLimited { retry_after_seconds } => {
+            copy::issues_failure_rate_limited(*retry_after_seconds)
+        }
+        TrackerIssueListFailure::InvalidResponse => {
+            copy::ISSUES_FAILURE_INVALID_RESPONSE.to_owned()
+        }
+        TrackerIssueListFailure::InvalidResponseField { field_path } => {
+            copy::issues_failure_field(field_path)
+        }
+        TrackerIssueListFailure::ConnectionUnavailable => {
+            copy::ISSUES_FAILURE_CONNECTION.to_owned()
+        }
+    }
+}
+
+pub fn failure_detail(failures: &[TrackerIssueListFailure]) -> Option<String> {
+    let lines: BTreeSet<String> = failures.iter().map(failure_line).collect();
+    (!lines.is_empty())
+        .then(|| lines.into_iter().collect::<Vec<_>>().join(copy::ISSUES_FAILURE_SEPARATOR))
 }
 
 fn detail(issue: &TrackerIssuePreview) -> String {
@@ -135,12 +176,13 @@ impl IssuesModel {
 
     pub fn open(&mut self) {
         self.open = true;
-        self.loading = true;
+        self.status = LoadStatus::Loading;
     }
 
     pub fn close(&mut self) {
         self.open = false;
-        self.loading = false;
+        self.status = LoadStatus::Idle;
+        self.loads.begin();
     }
 
     pub fn draft(&self) -> &str {
@@ -149,6 +191,22 @@ impl IssuesModel {
 
     pub fn set_draft(&mut self, draft: String) {
         self.draft = draft;
+    }
+
+    pub fn prefix(&self) -> &str {
+        &self.prefix
+    }
+
+    pub fn set_prefix(&mut self, prefix: String) {
+        self.prefix = prefix;
+    }
+
+    pub fn clear_prefix(&mut self) {
+        self.prefix.clear();
+    }
+
+    pub fn linked(&self) -> bool {
+        self.listing.as_ref().is_some_and(|listing| listing.linked)
     }
 
     pub fn state(&self) -> IssueStateFilter {
@@ -167,28 +225,43 @@ impl IssuesModel {
         self.sort = self.sort.next();
     }
 
-    pub fn begin_load(&mut self) {
-        self.loading = true;
+    pub fn begin_refresh(&mut self) -> u64 {
+        self.status = LoadStatus::Loading;
+        self.loads.begin()
     }
 
-    pub fn apply_failed(&mut self) {
-        self.loading = false;
+    pub fn begin_more(&mut self) -> Option<(u64, IssueCursor)> {
+        let cursor = self.listing.as_ref().map(|listing| listing.cursor.clone())?;
+        (self.status != LoadStatus::Loading && !cursor.is_empty())
+            .then(|| (self.loads.begin(), cursor))
     }
 
-    pub fn next_offset(&self) -> Option<u32> {
-        self.listing.as_ref().and_then(|listing| listing.next_offset)
+    pub fn has_more(&self) -> bool {
+        self.listing.as_ref().is_some_and(|listing| !listing.cursor.is_empty())
     }
 
-    pub fn apply(&mut self, mut incoming: IssueListing, appended: bool) {
-        self.loading = false;
+    pub fn apply_failed(&mut self, generation: u64) -> bool {
+        let admitted = self.loads.admits(generation);
+        if admitted {
+            self.status = LoadStatus::Failed;
+        }
+        admitted
+    }
+
+    pub fn apply(&mut self, generation: u64, mut incoming: IssueListing, appended: bool) -> bool {
+        if !self.loads.admits(generation) {
+            return false;
+        }
+        self.status = LoadStatus::Idle;
         if let (true, Some(current)) = (appended, self.listing.as_mut()) {
             current.issues.append(&mut incoming.issues);
-            current.next_offset = incoming.next_offset;
+            current.cursor = incoming.cursor;
             current.stale = current.stale || incoming.stale;
             current.failures.append(&mut incoming.failures);
         } else {
             self.listing = Some(incoming);
         }
+        true
     }
 
     pub fn visible(&self) -> Vec<&TrackerIssuePreview> {
@@ -215,17 +288,17 @@ impl IssuesModel {
     }
 
     pub fn body(&self) -> IssuesBody {
-        let Some(listing) = &self.listing else {
-            return IssuesBody::Loading;
-        };
-        if self.loading {
+        if self.status == LoadStatus::Loading {
             return IssuesBody::Loading;
         }
+        let Some(listing) = &self.listing else {
+            return IssuesBody::Notice(copy::ISSUES_LOAD_FAILED);
+        };
         if listing.connections.is_empty() {
             return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);
         }
         if !listing.linked {
-            return IssuesBody::Rows(
+            return IssuesBody::Unlinked(
                 listing
                     .connections
                     .iter()
@@ -277,16 +350,8 @@ impl IssuesModel {
         }))
     }
 
-    pub fn link_target(&self, index: usize) -> Option<(String, String)> {
+    pub fn link_target(&self, index: usize) -> Option<Result<(String, String)>> {
         let connection = self.listing.as_ref()?.connections.get(index)?;
-        Some((connection.connection_id.clone(), self.draft.trim().to_owned()))
-    }
-
-    pub fn stale(&self) -> bool {
-        self.listing.iter().any(|listing| listing.stale)
-    }
-
-    pub fn failures(&self) -> usize {
-        self.listing.iter().map(|listing| listing.failures.len()).sum()
+        Some(key_prefix(&self.prefix).map(|prefix| (connection.connection_id.clone(), prefix)))
     }
 }

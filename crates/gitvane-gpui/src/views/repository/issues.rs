@@ -1,38 +1,44 @@
 use std::rc::Rc;
 
+use gitvane_core::issue_intake::{IssueCursor, IssueListing};
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
+    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
+    WeakEntity, Window,
 };
 use workspace_runtime::mutations::MutationOperation;
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
-use crate::element_ids::ISSUES_INPUT_ID;
+use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::IssuesAction;
+use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{IssuesHandler, issues_panel, issues_toolbar};
+
+struct IssuesInput {
+    id: &'static str,
+    placeholder: &'static str,
+    focus: FocusHandle,
+    read: fn(&IssuesModel) -> &str,
+    write: fn(&mut IssuesModel, String),
+}
 
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         match action {
             IssuesAction::Open if self.issues.is_open() => self.issues.close(),
             IssuesAction::Open => {
-                self.management.close();
-                self.settings.close();
+                self.close_panels();
                 self.issues.open();
-                self.load_issues(0, cx);
+                self.refresh_issues(cx);
             }
             IssuesAction::Close => self.issues.close(),
-            IssuesAction::Refresh => {
-                self.issues.begin_load();
-                self.load_issues(0, cx);
-            }
+            IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::LoadMore => {
-                if let Some(offset) = self.issues.next_offset() {
-                    self.load_issues(offset, cx);
+                if let Some((generation, cursor)) = self.issues.begin_more() {
+                    self.load_issues(generation, cursor, cx);
                 }
             }
             IssuesAction::CycleState => self.issues.cycle_state(),
@@ -60,8 +66,8 @@ impl RepositoryView {
                 }
                 None => {}
             },
-            IssuesAction::Link(index) => {
-                if let Some((connection_id, prefix)) = self.issues.link_target(index) {
+            IssuesAction::Link(index) => match self.issues.link_target(index) {
+                Some(Ok((connection_id, prefix))) => {
                     let linking =
                         self.runtime.link_issues(self.path.clone(), connection_id, prefix);
                     self.spawn_issue_write(
@@ -72,13 +78,23 @@ impl RepositoryView {
                         cx,
                     );
                 }
-            }
+                Some(Err(error)) => {
+                    self.report_operation_error(copy::ISSUES_LINK_FAILED, &error, cx)
+                }
+                None => {}
+            },
         }
         cx.notify();
     }
 
-    fn load_issues(&mut self, offset: u32, cx: &mut Context<Self>) {
-        let reading = self.runtime.issue_listing(self.path.clone(), offset);
+    fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+        let generation = self.issues.begin_refresh();
+        self.load_issues(generation, IssueCursor::new(), cx);
+    }
+
+    fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
+        let appended = !cursor.is_empty();
+        let reading = self.runtime.issue_listing(self.path.clone(), cursor);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -86,35 +102,11 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(listing) => {
-                            if listing.stale {
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        copy::ISSUES_STALE,
-                                        None,
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                            if !listing.failures.is_empty() {
-                                let detail = format!("{:?}", listing.failures);
-                                view.messages.update(cx, |messages, cx| {
-                                    messages.push_severity(
-                                        MessageSeverity::Warning,
-                                        copy::ISSUES_LIST_FAILURE,
-                                        Some(detail),
-                                        None,
-                                        cx,
-                                    )
-                                });
-                            }
-                            view.issues.apply(listing, offset > 0);
-                        }
+                        Ok(listing) => view.apply_issues(generation, listing, appended, cx),
                         Err(error) => {
-                            view.issues.apply_failed();
-                            view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
+                            if view.issues.apply_failed(generation) {
+                                view.report_operation_error(copy::ISSUES_LOAD_FAILED, &error, cx);
+                            }
                         }
                     }
                     cx.notify();
@@ -122,6 +114,32 @@ impl RepositoryView {
             }
         })
         .detach();
+    }
+
+    fn apply_issues(
+        &mut self,
+        generation: u64,
+        listing: IssueListing,
+        appended: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let stale = listing.stale;
+        let detail = failure_detail(&listing.failures);
+        if !self.issues.apply(generation, listing, appended) {
+            return;
+        }
+        if stale {
+            self.warn_issues(copy::ISSUES_STALE, None, cx);
+        }
+        if detail.is_some() {
+            self.warn_issues(copy::ISSUES_LIST_FAILURE, detail, cx);
+        }
+    }
+
+    fn warn_issues(&self, line: &'static str, detail: Option<String>, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, line, detail, None, cx)
+        });
     }
 
     fn spawn_issue_write(
@@ -141,8 +159,8 @@ impl RepositoryView {
                     Ok(()) => {
                         if let Some(line) = done {
                             view.announce(line, cx);
-                            view.issues.begin_load();
-                            view.load_issues(0, cx);
+                            view.issues.clear_prefix();
+                            view.refresh_issues(cx);
                         }
                     }
                     Err(error) => view.report_operation_error(failure, &error, cx),
@@ -182,30 +200,63 @@ impl RepositoryView {
         if !self.issues.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
             return None;
         }
-        let focused = self.issues_focus.is_focused(window);
-        let input =
-            search_field(ISSUES_INPUT_ID, self.issues.draft(), copy::ISSUES_PLACEHOLDER, focused)
-                .track_focus(&self.issues_focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.issues_focus, cx)
-                    }),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if let Some(draft) = edited_query(this.issues.draft(), &event.keystroke) {
-                        this.issues.set_draft(draft);
-                        cx.notify();
-                    }
-                }));
+        let body = self.issues.body();
+        let input = if matches!(body, IssuesBody::Unlinked(_)) {
+            self.issues_input(
+                window,
+                cx,
+                IssuesInput {
+                    id: ISSUES_PREFIX_INPUT_ID,
+                    placeholder: copy::ISSUES_PREFIX_PLACEHOLDER,
+                    focus: self.issues_prefix_focus.clone(),
+                    read: IssuesModel::prefix,
+                    write: IssuesModel::set_prefix,
+                },
+            )
+        } else {
+            self.issues_input(
+                window,
+                cx,
+                IssuesInput {
+                    id: ISSUES_INPUT_ID,
+                    placeholder: copy::ISSUES_PLACEHOLDER,
+                    focus: self.issues_focus.clone(),
+                    read: IssuesModel::draft,
+                    write: IssuesModel::set_draft,
+                },
+            )
+        };
         Some(issues_panel(
-            &self.issues.body(),
+            &body,
             self.issues.state(),
             self.issues.sort(),
             input,
-            self.issues.next_offset().is_some(),
+            self.issues.has_more(),
             &self.issues_handler(cx),
         ))
+    }
+
+    fn issues_input(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        input: IssuesInput,
+    ) -> Stateful<Div> {
+        let IssuesInput { id, placeholder, focus, read, write } = input;
+        let focused = focus.is_focused(window);
+        let target = focus.clone();
+        search_field(id, read(&self.issues), placeholder, focused)
+            .track_focus(&focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if let Some(value) = edited_query(read(&this.issues), &event.keystroke) {
+                    write(&mut this.issues, value);
+                    cx.notify();
+                }
+            }))
     }
 
     fn issues_handler(&self, cx: &mut Context<Self>) -> IssuesHandler {

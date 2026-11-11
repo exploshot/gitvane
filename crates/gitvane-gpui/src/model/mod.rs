@@ -86,6 +86,7 @@ pub use inspection::{
 pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
     IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
+    failure_detail,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};

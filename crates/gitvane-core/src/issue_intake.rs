@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 use shared_types::{
     RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
-    TrackerIssuePreview,
+    TrackerIssuePreview, TrackerProjectLookupFailure,
 };
 
 use crate::issue_trackers::{
@@ -21,6 +22,9 @@ const INVALID_PREFIX: &str = "issue prefix is not a tracker key prefix";
 const STORAGE_TASK_FAILED: &str = "issue intake storage task failed";
 const OPEN_FAILED: &str = "could not open the issue in the browser";
 
+pub type IssueSource = (String, String);
+pub type IssueCursor = BTreeMap<IssueSource, u32>;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueListing {
     pub issues: Vec<TrackerIssuePreview>,
@@ -28,7 +32,7 @@ pub struct IssueListing {
     pub linked: bool,
     pub failures: Vec<TrackerIssueListFailure>,
     pub stale: bool,
-    pub next_offset: Option<u32>,
+    pub cursor: IssueCursor,
 }
 
 pub struct IssueIntake {
@@ -47,6 +51,15 @@ fn valid_key_prefix(prefix: &str) -> bool {
 fn valid_key_number(number: &str) -> bool {
     number.chars().all(|character| character.is_ascii_digit())
         && number.chars().next().is_some_and(|first| first != '0')
+}
+
+pub fn key_prefix(input: &str) -> Result<String> {
+    let prefix = input.trim().to_ascii_uppercase();
+    if valid_key_prefix(&prefix) {
+        Ok(prefix)
+    } else {
+        Err(Error::Validation { reason: INVALID_PREFIX.to_owned() })
+    }
 }
 
 pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
@@ -77,12 +90,30 @@ async fn bindings(
         .map_err(|_| Error::Validation { reason: STORAGE_TASK_FAILED.to_owned() })?
 }
 
+fn sources(
+    configured: &[RepositoryTrackerBinding],
+    cursor: &IssueCursor,
+) -> Vec<(IssueSource, u32)> {
+    if cursor.is_empty() {
+        return configured
+            .iter()
+            .flat_map(|binding| {
+                binding
+                    .prefixes
+                    .iter()
+                    .map(|prefix| ((binding.connection_id.clone(), prefix.clone()), 0))
+            })
+            .collect();
+    }
+    cursor.iter().map(|(source, offset)| (source.clone(), *offset)).collect()
+}
+
 impl IssueIntake {
     pub fn new(store: Arc<store::SqlStore>) -> Self {
         Self { service: TrackerService::new(Arc::clone(&store)), store }
     }
 
-    pub async fn list(&self, repo_path: &str, offset: u32) -> Result<IssueListing> {
+    pub async fn list(&self, repo_path: &str, cursor: &IssueCursor) -> Result<IssueListing> {
         let connections = list_connections_impl(&self.service).await?;
         let configured = bindings(Arc::clone(&self.store), repo_path.to_owned()).await?;
         let mut listing = IssueListing {
@@ -91,21 +122,20 @@ impl IssueIntake {
             linked: !configured.is_empty(),
             failures: Vec::new(),
             stale: false,
-            next_offset: None,
+            cursor: IssueCursor::new(),
         };
-        for binding in &configured {
-            for prefix in &binding.prefixes {
-                let outcome = list_open_admitted(
-                    &self.service,
-                    repo_path.to_owned(),
-                    binding.connection_id.clone(),
-                    prefix.clone(),
-                    offset,
-                    bindings,
-                )
-                .await?;
-                listing.absorb(outcome);
-            }
+        for ((connection_id, prefix), offset) in sources(&configured, cursor) {
+            let held = configured.clone();
+            let outcome = list_open_admitted(
+                &self.service,
+                repo_path.to_owned(),
+                connection_id.clone(),
+                prefix.clone(),
+                offset,
+                move |_, _| async move { Ok::<_, Error>(held) },
+            )
+            .await?;
+            listing.absorb((connection_id, prefix), outcome);
         }
         Ok(listing)
     }
@@ -127,13 +157,11 @@ impl IssueIntake {
     }
 
     pub async fn link(&self, repo_path: &str, connection_id: &str, prefix: &str) -> Result<()> {
-        if !valid_key_prefix(prefix) {
-            return Err(Error::Validation { reason: INVALID_PREFIX.to_owned() });
-        }
+        let prefix = key_prefix(prefix)?;
         let binding = RepositoryTrackerBinding {
             repository_path: repo_path.to_owned(),
             connection_id: connection_id.to_owned(),
-            prefixes: vec![prefix.to_owned()],
+            prefixes: vec![prefix],
         };
         let store = Arc::clone(&self.store);
         tokio::task::spawn_blocking(move || put_binding_impl(&store, &binding))
@@ -143,32 +171,40 @@ impl IssueIntake {
 }
 
 impl IssueListing {
-    fn absorb(&mut self, outcome: TrackerIssueListOutcome) {
+    fn absorb(&mut self, source: IssueSource, outcome: TrackerIssueListOutcome) {
         match outcome {
             TrackerIssueListOutcome::Fresh { issues, lookup_failures, next_offset, .. } => {
-                self.take_page(issues, next_offset);
-                self.failures.extend(lookup_failures.into_iter().map(|failure| failure.reason));
+                self.take_page(source, issues, next_offset);
+                self.take_lookup_failures(lookup_failures);
             }
-            TrackerIssueListOutcome::Stale {
-                issues, lookup_failures, next_offset, reason, ..
-            } => {
+            TrackerIssueListOutcome::Stale { issues, lookup_failures, next_offset, .. } => {
                 self.stale = true;
-                self.take_page(issues, next_offset);
-                self.failures.push(reason);
-                self.failures.extend(lookup_failures.into_iter().map(|failure| failure.reason));
+                self.take_page(source, issues, next_offset);
+                self.take_lookup_failures(lookup_failures);
             }
             TrackerIssueListOutcome::Unavailable { reason, lookup_failures } => {
                 self.failures.push(reason);
-                self.failures.extend(lookup_failures.into_iter().map(|failure| failure.reason));
+                self.take_lookup_failures(lookup_failures);
             }
             TrackerIssueListOutcome::MissingMapping { lookup_failures } => {
-                self.failures.extend(lookup_failures.into_iter().map(|failure| failure.reason));
+                self.take_lookup_failures(lookup_failures);
             }
         }
     }
 
-    fn take_page(&mut self, issues: Vec<TrackerIssuePreview>, next_offset: Option<u32>) {
+    fn take_lookup_failures(&mut self, failures: Vec<TrackerProjectLookupFailure>) {
+        self.failures.extend(failures.into_iter().map(|failure| failure.reason));
+    }
+
+    fn take_page(
+        &mut self,
+        source: IssueSource,
+        issues: Vec<TrackerIssuePreview>,
+        next_offset: Option<u32>,
+    ) {
         self.issues.extend(issues);
-        self.next_offset = self.next_offset.max(next_offset);
+        if let Some(offset) = next_offset {
+            self.cursor.insert(source, offset);
+        }
     }
 }

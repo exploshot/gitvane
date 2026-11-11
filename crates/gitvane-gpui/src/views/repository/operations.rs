@@ -214,6 +214,7 @@ impl RepositoryView {
             OperationAction::Integrate => match context.integration_refs() {
                 Ok(refs) => {
                     let (source, target) = (refs.source.to_owned(), refs.target.to_owned());
+                    self.close_panels();
                     self.spawn_preview(source, target, cx);
                 }
                 Err(refusal) => self.refuse_operation(refusal, cx),
@@ -227,7 +228,10 @@ impl RepositoryView {
                 self.run_plan(Some(plan), cx);
             }
             OperationAction::Rebase => match context.rebase_bounds() {
-                Ok((upstream, head)) => self.spawn_rebase_build(upstream, head, cx),
+                Ok((upstream, head)) => {
+                    self.close_panels();
+                    self.spawn_rebase_build(upstream, head, cx)
+                }
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
             _ => {

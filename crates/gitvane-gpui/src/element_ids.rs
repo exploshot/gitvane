@@ -672,6 +672,7 @@ pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
 pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
+pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
 pub const ISSUES_CLOSE_ID: &str = "issues-close";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_STATE_ID: &str = "issues-state";

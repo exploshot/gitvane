@@ -9,6 +9,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
+use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
     GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
@@ -414,7 +415,7 @@ fn visible_rows_pair_each_commit_with_its_rail() {
     assert_eq!(visible.len(), window.len());
     let indices: Vec<usize> = visible.iter().map(|(row, _)| row.index).collect();
     assert_eq!(indices, window.collect::<Vec<_>>());
-    assert!(visible.iter().all(|(row, _)| !row.date.is_empty()));
+    assert!(visible.iter().all(|(row, _)| row.timestamp == signature().timestamp));
     assert!(model.visible(PAGE_ROWS..PAGE_ROWS + 10, "").is_empty());
     let narrowed = model.visible(0..PAGE_ROWS, "commit 7");
     assert_eq!(narrowed.len(), model.match_count("commit 7"));
@@ -504,35 +505,106 @@ fn a_range_selects_every_commit_between_the_anchor_and_the_target() {
 }
 
 #[test]
-fn dragging_a_column_handle_left_widens_it_within_its_bounds() {
+fn the_columns_run_branch_graph_message_author_when_sha() {
+    let labels: Vec<&str> = GraphColumn::ALL.iter().map(|column| column.label()).collect();
+    assert_eq!(labels, vec!["Branch / tag", "Graph", "Commit message", "Author", "When", "SHA"]);
+    let columns = GraphColumns::default();
+    let widths: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+    assert_eq!(widths, vec![180.0, theme::GRAPH_RAIL_WIDTH_PX, 360.0, 112.0, 64.0, 74.0]);
+    assert!(columns.fills(GraphColumn::Message));
+    assert!(!columns.fills(GraphColumn::Author));
+}
+
+#[test]
+fn dragging_a_column_handle_right_widens_it_within_its_bounds() {
     let mut columns = GraphColumns::default();
     let start = columns.width(GraphColumn::Author);
     columns.begin(GraphColumn::Author, 500.0);
     assert_eq!(columns.dragging(), Some(GraphColumn::Author));
-    columns.drag_to(450.0);
+    columns.drag_to(550.0);
     assert_eq!(columns.width(GraphColumn::Author), start + 50.0);
-    columns.drag_to(-10_000.0);
-    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MAX_PX);
     columns.drag_to(10_000.0);
-    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+    assert_eq!(columns.width(GraphColumn::Author), GraphColumn::Author.maximum());
+    columns.drag_to(-10_000.0);
+    assert_eq!(columns.width(GraphColumn::Author), GraphColumn::Author.minimum());
     columns.end();
     assert!(columns.dragging().is_none());
     columns.drag_to(0.0);
-    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+    assert_eq!(columns.width(GraphColumn::Author), GraphColumn::Author.minimum());
 }
 
 #[test]
-fn every_metadata_column_resizes_independently() {
+fn every_column_resizes_independently() {
+    for target in GraphColumn::ALL {
+        let mut columns = GraphColumns::default();
+        let before: Vec<f32> =
+            GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+        columns.begin(target, 100.0);
+        columns.drag_to(80.0);
+        columns.end();
+        let after: Vec<f32> =
+            GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+        assert_eq!(before.len(), theme::GRAPH_COLUMN_COUNT);
+        let changed: Vec<usize> =
+            (0..before.len()).filter(|index| before[*index] != after[*index]).collect();
+        assert_eq!(changed, vec![target as usize], "{target:?}");
+    }
+}
+
+#[test]
+fn dragging_the_message_column_stops_it_filling_the_pane() {
     let mut columns = GraphColumns::default();
-    let before: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
-    columns.begin(GraphColumn::Sha, 100.0);
-    columns.drag_to(60.0);
+    columns.set_available(1400.0);
+    let filled = columns.width(GraphColumn::Message);
+    assert!(columns.fills(GraphColumn::Message));
+    assert!(filled > theme::GRAPH_MESSAGE_DEFAULT_PX);
+    columns.begin(GraphColumn::Message, 600.0);
+    columns.drag_to(640.0);
     columns.end();
-    let after: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
-    assert_eq!(before.len(), 3);
-    let changed: Vec<usize> =
-        (0..before.len()).filter(|index| before[*index] != after[*index]).collect();
-    assert_eq!(changed, vec![1]);
+    assert!(!columns.fills(GraphColumn::Message));
+    assert_eq!(columns.width(GraphColumn::Message), filled + 40.0);
+}
+
+#[test]
+fn a_narrow_pane_collapses_sha_then_when_then_author() {
+    let mut columns = GraphColumns::default();
+    let order = [GraphColumn::Sha, GraphColumn::When, GraphColumn::Author];
+    let minima = theme::GRAPH_COLUMN_MIN_PX;
+    let base: f32 = minima[0] + minima[1] + theme::GRAPH_MESSAGE_DEFAULT_PX;
+    let collapsed = |columns: &GraphColumns| -> Vec<bool> {
+        order.iter().map(|column| columns.width(*column) == 0.0).collect()
+    };
+    columns.set_available(base + minima[3] + minima[4] + minima[5]);
+    assert_eq!(collapsed(&columns), vec![false, false, false]);
+    columns.set_available(base + minima[3] + minima[4] + minima[5] - 1.0);
+    assert_eq!(collapsed(&columns), vec![true, false, false]);
+    columns.set_available(base + minima[3] + minima[4] - 1.0);
+    assert_eq!(collapsed(&columns), vec![true, true, false]);
+    columns.set_available(base + minima[3] - 1.0);
+    assert_eq!(collapsed(&columns), vec![true, true, true]);
+    assert!(GraphColumn::ALL.iter().any(|column| columns.width(*column) > 0.0));
+}
+
+#[test]
+fn the_when_column_is_a_relative_short_age() {
+    let now = 1_700_000_000;
+    let ages = [
+        (0, "now"),
+        (44, "now"),
+        (45, "45s ago"),
+        (59, "59s ago"),
+        (60, "1m ago"),
+        (3_599, "59m ago"),
+        (3_600, "1h ago"),
+        (86_399, "23h ago"),
+        (86_400, "1d ago"),
+        (3 * 86_400, "3d ago"),
+    ];
+    assert_eq!(ages.len(), 10);
+    for (elapsed, label) in ages {
+        assert_eq!(relative_short(now - elapsed, now), label, "{elapsed}");
+    }
+    assert_eq!(relative_short(now + 500, now), "now");
 }
 
 #[test]

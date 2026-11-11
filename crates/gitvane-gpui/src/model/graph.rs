@@ -30,7 +30,7 @@ pub struct CommitRowView {
     pub short: String,
     pub summary: String,
     pub author: String,
-    pub date: String,
+    pub timestamp: i64,
     pub refs: Vec<RefRowView>,
 }
 
@@ -344,11 +344,11 @@ impl GraphModel {
         shown
             .into_iter()
             .zip(rails)
-            .map(|(index, rail)| (self.row_view(index, &nodes[index], &self.dates[index]), rail))
+            .map(|(index, rail)| (self.row_view(index, &nodes[index]), rail))
             .collect()
     }
 
-    fn row_view(&self, index: usize, node: &CommitNode, date: &str) -> CommitRowView {
+    fn row_view(&self, index: usize, node: &CommitNode) -> CommitRowView {
         CommitRowView {
             index,
             sha: node.sha.clone(),
@@ -356,7 +356,7 @@ impl GraphModel {
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: node.summary.clone(),
             author: node.author.name.clone(),
-            date: date.to_owned(),
+            timestamp: node.author.timestamp,
             refs: self.refs.get(&node.sha).into_iter().flatten().cloned().collect(),
         }
     }

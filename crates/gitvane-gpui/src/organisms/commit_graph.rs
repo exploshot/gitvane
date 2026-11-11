@@ -11,7 +11,7 @@ use crate::element_ids::{
 };
 use crate::model::{CommitRowView, CommitSelection, GraphColumns, GraphModel, SelectionGesture};
 use crate::molecules::{
-    ColumnDragStart, CommitRowHandlers, ContextRequest, commit_row, empty_state,
+    ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, commit_row, empty_state,
     graph_column_header, searched_empty_state, uncommitted_row,
 };
 use crate::theme;
@@ -27,6 +27,7 @@ pub struct CommitGraph<'a> {
     pub selected: Option<&'a str>,
     pub members: &'a CommitSelection,
     pub columns: &'a GraphColumns,
+    pub now: i64,
     pub menu: Option<&'a str>,
     pub uncommitted: usize,
     pub uncommitted_selected: bool,
@@ -71,8 +72,11 @@ fn list(
             commit_row(
                 &view,
                 rail,
-                props.selected == Some(view.sha.as_str()),
-                props.members.contains(&view.sha),
+                CommitRowState {
+                    selected: props.selected == Some(view.sha.as_str()),
+                    member: props.members.contains(&view.sha),
+                    now: props.now,
+                },
                 props.columns,
                 menu,
                 CommitRowHandlers {

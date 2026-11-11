@@ -441,16 +441,20 @@ pub const GRAPH_LANE_COLORS: [u32; 12] = [
     0x60a5fa, 0xf472b6, 0x34d399, 0xfbbf24, 0xa78bfa, 0xf87171, 0x22d3ee, 0xfb923c, 0x818cf8,
     0xa3e635, 0xe879f9, 0x2dd4bf,
 ];
-pub const COMMIT_AUTHOR_WIDTH_PX: f32 = 140.0;
-pub const COMMIT_SHA_WIDTH_PX: f32 = 64.0;
-pub const COMMIT_DATE_WIDTH_PX: f32 = 120.0;
-pub const GRAPH_AUTHOR_MIN_PX: f32 = 80.0;
-pub const GRAPH_AUTHOR_MAX_PX: f32 = 400.0;
-pub const GRAPH_SHA_MIN_PX: f32 = 56.0;
-pub const GRAPH_SHA_MAX_PX: f32 = 400.0;
-pub const GRAPH_DATE_MIN_PX: f32 = 48.0;
-pub const GRAPH_DATE_MAX_PX: f32 = 200.0;
-pub const GRAPH_HEADER_HEIGHT_PX: f32 = 22.0;
+pub const GRAPH_COLUMN_COUNT: usize = 6;
+pub const GRAPH_MESSAGE_DEFAULT_PX: f32 = 360.0;
+pub const GRAPH_COLUMN_DEFAULT_PX: [f32; GRAPH_COLUMN_COUNT] =
+    [180.0, GRAPH_RAIL_WIDTH_PX, GRAPH_MESSAGE_DEFAULT_PX, 112.0, 64.0, 74.0];
+pub const GRAPH_COLUMN_MIN_PX: [f32; GRAPH_COLUMN_COUNT] = [140.0, 48.0, 180.0, 80.0, 48.0, 56.0];
+pub const GRAPH_COLUMN_MAX_PX: [f32; GRAPH_COLUMN_COUNT] =
+    [600.0, GRAPH_RAIL_WIDTH_PX, 1600.0, 400.0, 200.0, 400.0];
+pub const GRAPH_HEADER_HEIGHT_PX: f32 = 28.0;
+pub const GRAPH_CELL_PADDING_X_PX: f32 = 8.0;
+pub const GRAPH_HEADER_TEXT_PX: f32 = 11.0;
+pub const GRAPH_AUTHOR_TEXT_PX: f32 = 11.0;
+pub const GRAPH_WHEN_TEXT_PX: f32 = 11.0;
+pub const GRAPH_SHA_TEXT_PX: f32 = 10.5;
+pub const GRAPH_MESSAGE_TEXT_PX: f32 = 13.0;
 pub const CODE_SEARCH_MAX_PATTERN_BYTES: usize = 4096;
 pub const CODE_SEARCH_PANEL_MAX_HEIGHT_PX: f32 = 220.0;
 pub const REF_CHIP_LIMIT: usize = 3;

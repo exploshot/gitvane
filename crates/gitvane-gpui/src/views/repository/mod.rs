@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
@@ -33,6 +34,7 @@ use crate::element_ids::{
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel,
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
@@ -1954,6 +1956,11 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
             })
         };
+        self.graph_columns.set_available(
+            f32::from(window.viewport_size().width)
+                - self.sidebar.rendered_width()
+                - self.inspector.rendered_width(),
+        );
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -1962,6 +1969,7 @@ impl RepositoryView {
                 selected: self.graph_selected.as_deref(),
                 members: &self.graph_members,
                 columns: &self.graph_columns,
+                now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
                 uncommitted: self.working.change_count(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),

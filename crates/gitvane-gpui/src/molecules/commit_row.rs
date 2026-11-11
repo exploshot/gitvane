@@ -2,14 +2,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Bounds, Div, MouseButton, Pixels, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, Bounds, Div, FontWeight, MouseButton, Pixels, SharedString, Stateful, div, px, rgb,
+};
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{ClickHandler, MouseDownHandler, lane_canvas, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{commit_overflow_id, commit_row_id, commit_row_selector};
+use crate::model::times::relative_short;
 use crate::model::{CommitRowView, GraphColumn, GraphColumns, RefRowView};
-use crate::molecules::{fixed_column, popover_host};
+use crate::molecules::{graph_cell, popover_host};
 use crate::theme;
 
 pub struct CommitRowHandlers {
@@ -40,19 +43,36 @@ fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Statefu
     .child(SharedString::from(copy::ref_overflow(hidden)))
 }
 
-fn text_cell(width: f32, text: impl Into<SharedString>) -> Div {
-    fixed_column(width).truncate().text_color(rgb(theme::palette().text_muted)).child(text.into())
+fn text_cell(
+    columns: &GraphColumns,
+    column: GraphColumn,
+    size: f32,
+    color: u32,
+    text: impl Into<SharedString>,
+) -> Div {
+    graph_cell(columns, column, true)
+        .truncate()
+        .text_size(px(size))
+        .text_color(rgb(color))
+        .child(text.into())
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CommitRowState {
+    pub selected: bool,
+    pub member: bool,
+    pub now: i64,
 }
 
 pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
-    selected: bool,
-    member: bool,
+    state: CommitRowState,
     columns: &GraphColumns,
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
+    let CommitRowState { selected, member, now } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(chip);
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -64,34 +84,63 @@ pub fn commit_row(
             theme::GRAPH_MENU_WIDTH_PX,
         )
     });
+    let palette = theme::palette();
+    let message_weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
+    let sha_color = if selected { palette.accent } else { palette.text_muted };
     let base = div()
         .debug_selector(move || selector)
         .flex()
         .items_center()
-        .gap_2()
         .size_full()
-        .pr(px(theme::PANEL_PADDING_X_PX))
-        .text_sm()
         .on_mouse_down(MouseButton::Right, handlers.context)
-        .when(selected || member, |element| element.bg(rgb(theme::palette().surface_raised)))
-        .when(member && !selected, |element| {
-            element.border_l_2().border_color(rgb(theme::palette().accent))
-        })
-        .child(lane_canvas(rail))
-        .children(shown)
-        .children(overflow)
-        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(view.summary.clone())))
+        .when(selected || member, |element| element.bg(rgb(palette.surface_raised)))
+        .when(member && !selected, |element| element.border_l_2().border_color(rgb(palette.accent)))
+        .child(
+            graph_cell(columns, GraphColumn::Refs, true)
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(
+                    div().flex().items_center().gap_1().min_w_0().overflow_hidden().children(shown),
+                )
+                .children(overflow),
+        )
+        .child(
+            graph_cell(columns, GraphColumn::Graph, false)
+                .overflow_hidden()
+                .child(lane_canvas(rail, columns.width(GraphColumn::Graph))),
+        )
+        .child(
+            graph_cell(columns, GraphColumn::Message, true)
+                .truncate()
+                .text_size(px(theme::GRAPH_MESSAGE_TEXT_PX))
+                .font_weight(message_weight)
+                .child(SharedString::from(view.summary.clone())),
+        )
         .child(text_cell(
-            columns.width(GraphColumn::Author),
+            columns,
+            GraphColumn::Author,
+            theme::GRAPH_AUTHOR_TEXT_PX,
+            palette.text_secondary,
             SharedString::from(view.author.clone()),
         ))
+        .child(text_cell(
+            columns,
+            GraphColumn::When,
+            theme::GRAPH_WHEN_TEXT_PX,
+            palette.text_muted,
+            SharedString::from(relative_short(view.timestamp, now)),
+        ))
         .child(
-            fixed_column(columns.width(GraphColumn::Sha))
-                .font_family(theme::MONO_FONT_FAMILY)
-                .text_color(rgb(theme::palette().text_muted))
-                .child(SharedString::from(view.short.clone())),
-        )
-        .child(text_cell(columns.width(GraphColumn::Date), SharedString::from(view.date.clone())));
+            text_cell(
+                columns,
+                GraphColumn::Sha,
+                theme::GRAPH_SHA_TEXT_PX,
+                sha_color,
+                SharedString::from(view.short.clone()),
+            )
+            .font_family(theme::MONO_FONT_FAMILY),
+        );
     let select = handlers.select;
     pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
         select(event, window, cx)

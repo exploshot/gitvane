@@ -52,7 +52,7 @@ pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::HashAction;
 pub use commit_header::{CommitHeaderProps, commit_header};
-pub use commit_row::{CommitRowHandlers, commit_row};
+pub use commit_row::{CommitRowHandlers, CommitRowState, commit_row};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
 pub use derivation_editor::derivation_editor;
@@ -79,7 +79,9 @@ pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
 pub use ref_row::ref_row;
-pub use row_columns::{column_labels, fixed_column, main_columns, name_column, row_cells};
+pub use row_columns::{
+    column_labels, fixed_column, graph_cell, main_columns, name_column, row_cells,
+};
 pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };

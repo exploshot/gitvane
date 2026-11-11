@@ -66,16 +66,20 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
             div()
                 .flex()
                 .flex_col()
-                .child(div().flex().items_center().child(lane_canvas(row.rail.clone())).child(
-                    div().flex_1().min_w_0().child(action_row(
-                        stack_branch_id(index),
-                        &row.label,
-                        &row.detail,
-                        &row.actions,
-                        |label| stack_branch_action_id(index, label),
-                        on_action,
-                    )),
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .child(lane_canvas(row.rail.clone(), theme::GRAPH_RAIL_WIDTH_PX))
+                        .child(div().flex_1().min_w_0().child(action_row(
+                            stack_branch_id(index),
+                            &row.label,
+                            &row.detail,
+                            &row.actions,
+                            |label| stack_branch_action_id(index, label),
+                            on_action,
+                        ))),
+                )
                 .children(row.commits.iter().enumerate().map(|(position, commit)| {
                     div()
                         .flex()

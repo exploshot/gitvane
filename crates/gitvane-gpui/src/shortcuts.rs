@@ -15,7 +15,10 @@ actions!(
         PushRepository,
         CommitStaged,
         StageSelected,
-        UnstageSelected
+        UnstageSelected,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset
     ]
 );
 
@@ -27,6 +30,9 @@ pub const PUSH_REPOSITORY_ID: &str = "repo-push";
 pub const COMMIT_STAGED_ID: &str = "repo-commit";
 pub const STAGE_SELECTED_ID: &str = "repo-stage-selected";
 pub const UNSTAGE_SELECTED_ID: &str = "repo-unstage-selected";
+pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
+pub const ZOOM_OUT_ID: &str = "workspace-zoom-out";
+pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
 
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
@@ -182,7 +188,7 @@ const fn spec(
     ShortcutSpec { id, group, label, default, context, action }
 }
 
-static SPECS: [ShortcutSpec; 8] = [
+static SPECS: [ShortcutSpec; 11] = [
     spec(
         OPEN_SHORTCUTS_ID,
         copy::SHORTCUT_GROUP_WORKSPACE,
@@ -190,6 +196,30 @@ static SPECS: [ShortcutSpec; 8] = [
         Chord::fixed(true, false, false, "/"),
         None,
         action_of::<OpenShortcuts>,
+    ),
+    spec(
+        ZOOM_IN_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_IN_LABEL,
+        Chord::fixed(true, false, false, "="),
+        None,
+        action_of::<ZoomIn>,
+    ),
+    spec(
+        ZOOM_OUT_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_OUT_LABEL,
+        Chord::fixed(true, false, false, "-"),
+        None,
+        action_of::<ZoomOut>,
+    ),
+    spec(
+        ZOOM_RESET_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_ZOOM_RESET_LABEL,
+        Chord::fixed(true, false, false, "0"),
+        None,
+        action_of::<ZoomReset>,
     ),
     spec(
         STAGE_SELECTED_ID,

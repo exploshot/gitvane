@@ -16,3 +16,6 @@ pub const SHORTCUT_COMMIT_LABEL: &str = "Commit the staged changes";
 pub const SHORTCUT_FETCH_LABEL: &str = "Fetch from a remote";
 pub const SHORTCUT_PULL_LABEL: &str = "Pull the current branch";
 pub const SHORTCUT_PUSH_LABEL: &str = "Push the current branch";
+pub const SHORTCUT_ZOOM_IN_LABEL: &str = "Zoom in";
+pub const SHORTCUT_ZOOM_OUT_LABEL: &str = "Zoom out";
+pub const SHORTCUT_ZOOM_RESET_LABEL: &str = "Reset interface zoom";

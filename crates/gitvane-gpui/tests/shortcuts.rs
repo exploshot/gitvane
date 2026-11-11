@@ -1,7 +1,7 @@
 use gitvane_gpui::shortcuts::{
     COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID,
     PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry,
-    UNSTAGE_SELECTED_ID,
+    UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -169,4 +169,23 @@ fn plain_key_actions_are_scoped_outside_text_fields() {
         .collect();
     assert_eq!(scoped, [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID]);
     assert!(registry.entries().iter().filter(|entry| entry.context.is_none()).count() >= 5);
+}
+
+#[test]
+fn zoom_actions_are_workspace_chords_without_a_context() {
+    let expected = [(ZOOM_IN_ID, "⌘="), (ZOOM_OUT_ID, "⌘-"), (ZOOM_RESET_ID, "⌘0")];
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let workspace = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.group == "Workspace" && entry.id != OPEN_SHORTCUTS_ID)
+        .count();
+    assert_eq!(workspace, expected.len());
+    for (id, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        assert!(entry.is_some_and(|entry| entry.context.is_none()), "{id}");
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
+    }
 }

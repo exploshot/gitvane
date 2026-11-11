@@ -1,5 +1,11 @@
+use shared_types::durable::{
+    DEFAULT_INTERFACE_SCALE_PERCENT, INTERFACE_SCALE_STEP_PERCENT, MAX_INTERFACE_SCALE_PERCENT,
+    MIN_INTERFACE_SCALE_PERCENT,
+};
 use shared_types::{AppSettings, AppearanceAccent, BranchIntegrationDefault, ContentWidth};
-use workspace_runtime::operational_settings::{app_settings, save_app_settings};
+use workspace_runtime::operational_settings::{
+    InterfaceZoom, app_settings, save_app_settings, zoom_interface,
+};
 
 #[tokio::test]
 async fn settings_round_trip_and_invalid_review_order_does_not_overwrite_saved_data() {
@@ -84,4 +90,30 @@ fn invalid_performance_and_keyboard_settings_are_not_persisted() {
     settings.keyboard.bindings.insert("unknown-binding".to_owned(), "Mod+KeyF".to_owned());
     assert!(save_app_settings(&store, &settings).is_err());
     assert_eq!(app_settings(&store).expect("defaults"), AppSettings::default());
+}
+
+#[test]
+fn zoom_steps_the_saved_scale_within_its_bounds_and_resets() {
+    let root = tempfile::tempdir().expect("data directory");
+    let store = store::open_app_sql_store(root.path()).expect("store");
+    let scale = |zoom| zoom_interface(&store, zoom).expect("zoom").appearance.scale_percent;
+    assert_eq!(
+        scale(InterfaceZoom::In),
+        DEFAULT_INTERFACE_SCALE_PERCENT + INTERFACE_SCALE_STEP_PERCENT
+    );
+    assert_eq!(
+        app_settings(&store).expect("persisted").appearance.scale_percent,
+        DEFAULT_INTERFACE_SCALE_PERCENT + INTERFACE_SCALE_STEP_PERCENT
+    );
+    let ins = (MAX_INTERFACE_SCALE_PERCENT - DEFAULT_INTERFACE_SCALE_PERCENT)
+        / INTERFACE_SCALE_STEP_PERCENT;
+    assert!(ins > 1);
+    let top = (0..=ins).map(|_| scale(InterfaceZoom::In)).last();
+    assert_eq!(top, Some(MAX_INTERFACE_SCALE_PERCENT));
+    assert_eq!(scale(InterfaceZoom::Reset), DEFAULT_INTERFACE_SCALE_PERCENT);
+    let outs = (DEFAULT_INTERFACE_SCALE_PERCENT - MIN_INTERFACE_SCALE_PERCENT)
+        / INTERFACE_SCALE_STEP_PERCENT;
+    assert!(outs > 1);
+    let bottom = (0..=outs).map(|_| scale(InterfaceZoom::Out)).last();
+    assert_eq!(bottom, Some(MIN_INTERFACE_SCALE_PERCENT));
 }

@@ -392,9 +392,10 @@ impl RepositoryView {
             });
             return;
         };
-        self.graph_scroll
-            .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
-        self.select_commit(&sha, parents, cx);
+        if self.select_commit(&sha, parents, cx) {
+            self.graph_scroll
+                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
+        }
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -407,9 +408,9 @@ impl RepositoryView {
         self.detail.reset();
     }
 
-    fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
+    fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) -> bool {
         if !self.release_source(cx) {
-            return;
+            return false;
         }
         self.working_side = None;
         self.pending_file = None;
@@ -419,6 +420,7 @@ impl RepositoryView {
         self.load_diff(sha, parents, cx);
         self.load_detail(sha, cx);
         cx.notify();
+        true
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -529,7 +531,7 @@ impl RepositoryView {
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
-                    self.select_commit(&sha, parents, cx)
+                    self.select_commit(&sha, parents, cx);
                 }
                 None => {
                     self.detail.inspection_mut().mark_outside_window();

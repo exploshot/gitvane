@@ -261,7 +261,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_commands', 20),
     ('gitvane-gpui', 'file_inspection', 11),
     ('gitvane-gpui', 'operations', 41),
-    ('gitvane-gpui', 'management', 22),
+    ('gitvane-gpui', 'management', 23),
     ('gitvane-gpui', 'appearance_palette', 4),
     ('gitvane-gpui', 'settings_numbers', 3),
     ('gitvane-gpui', 'settings_editors', 14),
@@ -341,7 +341,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
     'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
-    'gitvane-gpui/management': 'd1cb24f17848902d7e42ff364d4911611a46c3f955f127a5bb5aff142c8b4b30',
+    'gitvane-gpui/management': '963674a5288a2638c7cf97265166d46b1dc2732231c1ae8d73b2830e65ecc6b0',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '96766a9f66a6e482699355876fe99a77f1ee6898d942ad074d46eccaae5f2cb9',

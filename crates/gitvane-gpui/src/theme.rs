@@ -237,9 +237,7 @@ pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;
 pub const SIDEBAR_MAX_WIDTH_PX: f32 = 520.0;
 pub const SPLIT_HANDLE_WIDTH_PX: f32 = 4.0;
 pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
-
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
-
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;
 pub const REF_ROW_HEIGHT_PX: f32 = 26.0;
 pub const REF_ROW_INDENT_PX: f32 = 12.0;
@@ -272,6 +270,7 @@ pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;
 pub const INSPECTOR_MIN_WIDTH_PX: f32 = 230.0;
 pub const INSPECTOR_MAX_WIDTH_PX: f32 = 520.0;
 pub const PANE_RAIL_WIDTH_PX: f32 = 44.0;
+
 pub const DETAIL_TREE_INDENT_PX: f32 = 12.0;
 pub const WORKING_COLUMN_HEIGHT_PX: f32 = 400.0;
 pub const COMPOSER_SUMMARY_MIN_HEIGHT_PX: f32 = 28.0;

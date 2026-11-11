@@ -221,8 +221,13 @@ impl ManagementModel {
     }
 
     pub fn close(&mut self) {
-        let remotes = std::mem::take(&mut self.remotes);
-        *self = Self { remotes, ..Self::default() };
+        *self = Self {
+            remotes: std::mem::take(&mut self.remotes),
+            worktrees: self.worktrees.take(),
+            submodules: self.submodules.take(),
+            subtrees: self.subtrees.take(),
+            ..Self::default()
+        };
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {

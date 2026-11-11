@@ -7,11 +7,12 @@ use gitvane_gpui::model::{
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
-    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchHygieneVerdict, RemoteEntry, RepositoryUnavailableReason, StashEntry,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
-    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
+    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
+    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -585,4 +586,27 @@ fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
     model.close();
     model.open(ManagementTab::Remotes);
     assert_eq!(rows(model.body(&[])).len(), 2);
+}
+
+#[test]
+fn closing_the_panel_keeps_the_seeded_listings_for_the_next_open() {
+    let mut worktrees = ManagementModel::default();
+    worktrees.set_worktrees(vec![worktree("/work/a", false, false, false)]);
+    let mut submodules = submodule_model(SubmodulePresence::Missing);
+    let mut subtrees = subtree_model(None, true);
+    let cases = [
+        (&mut worktrees, ManagementTab::Worktrees),
+        (&mut submodules, ManagementTab::Submodules),
+        (&mut subtrees, ManagementTab::Subtrees),
+    ];
+    let populated = cases.len();
+    let mut kept = 0;
+    for (model, tab) in cases {
+        model.close();
+        model.open(tab);
+        if !rows(model.body(&[])).is_empty() {
+            kept += 1;
+        }
+    }
+    assert_eq!(kept, populated);
 }

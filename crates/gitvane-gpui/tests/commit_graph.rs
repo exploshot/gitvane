@@ -8,18 +8,21 @@ use std::sync::Arc;
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
-    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector,
+    CENTRE_BAR_SELECTOR, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
+    COMMIT_CARD_STATUS_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR,
+    GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR, commit_card_copy_selector,
+    commit_card_ref_selector, commit_overflow_selector, commit_ref_chip_selector,
     graph_ref_action_selector, graph_ref_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
-    CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
-    GraphColumns, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
-    RefTone, SelectionGesture, row_scroll_offset_px, short_ref_label,
+    CardKey, CardMove, CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitCard,
+    CommitCardView, CommitSelection, GraphColumn, GraphColumns, GraphModel, GraphRefAction,
+    GraphRefView, GraphStatus, PageEffect, PageRequest, RefTone, SelectionGesture, cursor_target,
+    row_scroll_offset_px, scroll_into_view, short_ref_label,
 };
 use gitvane_gpui::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
+    CentreTabView, ColumnDragStart, ContextRequest, HashAction, centre_bar, centre_tab,
 };
 use gitvane_gpui::organisms::{
     CommitAction, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
@@ -981,6 +984,8 @@ struct GraphHost {
     members: CommitSelection,
     columns: GraphColumns,
     acts: Rc<RefCell<Vec<String>>>,
+    card: Option<CommitCardView>,
+    pinned: bool,
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -992,6 +997,9 @@ impl Render for GraphHost {
         let hover: RefHover = Rc::new(|_, _, _| {});
         let acts = Rc::clone(&self.acts);
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
+        let copied = Rc::clone(&self.acts);
+        let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
+        let on_card: RefHover = Rc::new(|_, _, _| {});
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -1001,6 +1009,10 @@ impl Render for GraphHost {
             columns: &self.columns,
             now: 0,
             menu: self.menu.as_deref(),
+            card: self.card.as_ref(),
+            card_pinned: self.pinned,
+            card_copied: false,
+            cursor: None,
             uncommitted: None,
             uncommitted_selected: false,
         };
@@ -1013,6 +1025,8 @@ impl Render for GraphHost {
                 on_column: &column,
                 on_context: &context,
                 on_hover: &hover,
+                on_card: &on_card,
+                on_copy: &on_copy,
                 on_act: &act,
             },
         ))
@@ -1048,6 +1062,8 @@ fn mount_recording<'a>(
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
         columns: GraphColumns::default(),
+        card: None,
+        pinned: false,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
@@ -1246,4 +1262,200 @@ fn clicking_a_ref_menu_button_reports_that_ref() {
         click_support::click(window, graph_ref_action_selector(name));
     }
     assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned(), "refs/heads/wt".to_owned()]);
+}
+
+fn card_for(model: &GraphModel, index: usize) -> CommitCardView {
+    let target = sha(index);
+    let (node, date) = model.detail(&target).unwrap();
+    CommitCardView::new(node, date, model.refs_for(&target), 1_700_000_000 + 7_200)
+}
+fn mount_card<'a>(
+    cx: &'a mut TestAppContext,
+    model: GraphModel,
+    card: Option<CommitCardView>,
+    pinned: bool,
+    acts: Rc<RefCell<Vec<String>>>,
+) -> &'a mut VisualTestContext {
+    let host = GraphHost {
+        acts,
+        model,
+        menu: None,
+        query: "",
+        scroll: ScrollHandle::new(),
+        members: CommitSelection::default(),
+        columns: GraphColumns::default(),
+        card,
+        pinned,
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+fn key(text: &str) -> Option<CardKey> {
+    CardKey::of(&gpui::Keystroke::parse(text).unwrap())
+}
+#[test]
+fn arrows_home_end_enter_and_alt_down_map_to_card_keys() {
+    let cases = [
+        ("down", Some(CardKey::Move(CardMove::Next))),
+        ("up", Some(CardKey::Move(CardMove::Previous))),
+        ("home", Some(CardKey::Move(CardMove::First))),
+        ("end", Some(CardKey::Move(CardMove::Last))),
+        ("enter", Some(CardKey::Select)),
+        ("alt-down", Some(CardKey::Open)),
+        ("escape", Some(CardKey::Dismiss)),
+        ("alt-up", None),
+        ("a", None),
+    ];
+    assert_eq!(cases.len(), 9);
+    for (text, expected) in cases {
+        assert_eq!(key(text), expected, "{text}");
+    }
+}
+#[test]
+fn the_cursor_moves_one_row_and_clamps_at_both_ends() {
+    let cases = [
+        (CardMove::Next, Some(2), 5, Some(3)),
+        (CardMove::Next, Some(4), 5, Some(4)),
+        (CardMove::Next, None, 5, Some(0)),
+        (CardMove::Previous, Some(2), 5, Some(1)),
+        (CardMove::Previous, Some(0), 5, Some(0)),
+        (CardMove::First, Some(3), 5, Some(0)),
+        (CardMove::Last, Some(1), 5, Some(4)),
+        (CardMove::Last, None, 0, None),
+        (CardMove::Next, Some(0), 0, None),
+    ];
+    assert_eq!(cases.len(), 9);
+    for (movement, current, total, expected) in cases {
+        assert_eq!(cursor_target(movement, current, total), expected, "{movement:?} {current:?}");
+    }
+}
+#[test]
+fn scrolling_a_row_into_view_moves_the_minimum_distance() {
+    let row = theme::COMMIT_ROW_HEIGHT_PX;
+    let viewport = row * 10.0;
+    assert_eq!(scroll_into_view(3, row, viewport, 0.0), 0.0);
+    assert_eq!(scroll_into_view(10, row, viewport, 0.0), row);
+    assert_eq!(scroll_into_view(2, row, viewport, row * 5.0), row * 2.0);
+    assert_eq!(scroll_into_view(0, row, row / 2.0, 0.0), 0.0);
+}
+#[test]
+fn the_display_rank_maps_back_to_the_commit_under_a_query() {
+    let model = loaded(PAGE_ROWS);
+    assert_eq!(model.sha_at(7, ""), Some(sha(7).as_str()));
+    assert_eq!(model.sha_at(PAGE_ROWS, ""), None);
+    let query = "commit 4";
+    let matches = model.match_count(query);
+    assert!(matches >= 2);
+    for rank in 0..matches {
+        let found = model.sha_at(rank, query).unwrap();
+        assert_eq!(model.display_index(found, query), Some(rank));
+    }
+    assert_eq!(model.sha_at(matches, query), None);
+}
+#[test]
+fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {
+    let mut card = CommitCard::default();
+    let first = card.hover("a", true).unwrap();
+    assert_eq!(first.delay_ms, theme::COMMIT_CARD_OPEN_DELAY_MS);
+    assert!(first.show);
+    assert!(card.hover("a", false).is_none());
+    assert!(card.settle(first, "a".to_owned()).is_none());
+    assert!(card.open().is_none());
+    let second = card.hover("a", true).unwrap();
+    let pin = card.settle(second, "a".to_owned()).unwrap();
+    assert_eq!(card.open(), Some("a"));
+    assert!(!card.pinned());
+    assert!(card.pin(pin));
+    assert!(card.pinned());
+}
+#[test]
+fn leaving_closes_after_the_delay_unless_the_card_is_pinned_or_re_entered() {
+    let mut card = CommitCard::default();
+    let open = card.hover("a", true).unwrap();
+    let pin = card.settle(open, "a".to_owned()).unwrap();
+    assert!(card.hover("a", true).is_none());
+    let close = card.hover("a", false).unwrap();
+    assert_eq!(close.delay_ms, theme::COMMIT_CARD_CLOSE_DELAY_MS);
+    assert!(!close.show);
+    assert!(card.hover("a", true).is_none());
+    assert!(card.settle(close, "a".to_owned()).is_none());
+    assert_eq!(card.open(), Some("a"));
+    assert!(card.pin(pin));
+    assert!(card.hover("a", false).is_none());
+    assert_eq!(card.open(), Some("a"));
+    assert!(card.dismiss());
+    assert!(card.open().is_none() && !card.pinned());
+    assert!(!card.dismiss());
+}
+#[test]
+fn a_dismissed_card_never_pins_from_an_earlier_open() {
+    let mut card = CommitCard::default();
+    let timer = card.hover("a", true).unwrap();
+    let pin = card.settle(timer, "a".to_owned()).unwrap();
+    card.dismiss();
+    assert!(!card.pin(pin));
+    card.open_pinned("b".to_owned());
+    assert_eq!((card.open(), card.pinned()), (Some("b"), true));
+}
+#[test]
+fn the_card_lists_the_commit_identity_date_parents_and_refs() {
+    let refs = [
+        ref_of("heads/main", RefKind::LocalBranch, true, true, 3),
+        ref_of("tags/v1", RefKind::Tag, false, false, 3),
+    ];
+    let model = model_with_refs(&refs);
+    let view = card_for(&model, 3);
+    assert_eq!(view.parents, vec![sha(4)]);
+    assert_eq!(view.refs.len(), refs.len());
+    assert_eq!(view.initials.as_ref(), "A");
+    assert!(view.when.contains(copy::COMMIT_CARD_DATE_SEPARATOR));
+    assert!(view.body.is_none());
+}
+#[test]
+fn the_mounted_card_is_380_wide_and_copies_the_sha_a_parent_and_a_ref() {
+    let refs = [ref_of("heads/main", RefKind::LocalBranch, true, true, 3)];
+    let model = model_with_refs(&refs);
+    let view = card_for(&model, 3);
+    let id = view.refs[0].id.clone();
+    let copies = Rc::new(RefCell::new(Vec::new()));
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, model, Some(view), false, Rc::clone(&copies));
+    let root = support::bounds(window, COMMIT_CARD_ROOT_SELECTOR.to_owned()).unwrap();
+    let expected = theme::COMMIT_CARD_WIDTH_PX - 2.0 * theme::PANEL_BORDER_PX;
+    assert!((f32::from(root.size.width) - expected).abs() < 1.0);
+    assert!(!present(window, COMMIT_CARD_PIN_SELECTOR));
+    let targets = [
+        commit_card_copy_selector(&sha(3)),
+        commit_card_copy_selector(&sha(4)),
+        commit_card_ref_selector(&id),
+    ];
+    for selector in &targets {
+        assert!(present(window, selector), "{selector}");
+        click_support::click(window, selector.clone());
+    }
+    assert_eq!(*copies.borrow(), vec![sha(3), sha(4), id]);
+}
+#[test]
+fn a_pinned_card_shows_the_pin_and_a_root_commit_has_no_parent_copy() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let mut root = page(SNAPSHOT, 0, 1, false);
+    root.nodes[0].parents.clear();
+    model.apply(generation, Ok(root));
+    let view = card_for(&model, 0);
+    assert!(view.parents.is_empty());
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, model, Some(view), true, Rc::default());
+    assert!(present(window, COMMIT_CARD_PIN_SELECTOR));
+    assert!(present(window, &commit_card_copy_selector(&sha(0))));
+    assert!(!present(window, &commit_card_copy_selector(&sha(1))));
+    assert!(!present(window, COMMIT_CARD_STATUS_SELECTOR));
+}
+#[test]
+fn without_an_open_card_nothing_is_floated() {
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default());
+    assert!(!present(window, COMMIT_CARD_ROOT_SELECTOR));
 }

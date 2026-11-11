@@ -71,6 +71,7 @@ fn text_cell(
 pub struct CommitRowState {
     pub selected: bool,
     pub member: bool,
+    pub cursor: bool,
     pub now: i64,
 }
 
@@ -82,7 +83,7 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { selected, member, now } = state;
+    let CommitRowState { selected, member, cursor, now } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -104,6 +105,7 @@ pub fn commit_row(
         .size_full()
         .on_mouse_down(MouseButton::Right, handlers.context)
         .when(selected || member, |element| element.bg(rgb(palette.surface_raised)))
+        .when(cursor, |element| element.border_1().border_color(rgb(palette.accent)))
         .when(member && !selected, |element| element.border_l_2().border_color(rgb(palette.accent)))
         .child(
             graph_cell(columns, GraphColumn::Refs, true)

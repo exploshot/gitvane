@@ -1,0 +1,106 @@
+use std::time::Duration;
+
+use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
+
+use super::RepositoryView;
+use crate::model::times::epoch_seconds;
+use crate::model::{
+    CardKey, CardTimer, CommitCardView, SelectionGesture, cursor_target, scroll_into_view,
+};
+use crate::theme;
+
+impl RepositoryView {
+    pub(super) fn commit_card_view(&self) -> Option<CommitCardView> {
+        let sha = self.card.open()?;
+        let (node, date) = self.graph.detail(sha)?;
+        let now = epoch_seconds(std::time::SystemTime::now());
+        Some(CommitCardView::new(node, date, self.graph.refs_for(sha), now))
+    }
+
+    pub(super) fn hover_commit_card(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
+        let Some(timer) = self.card.hover(sha, entered) else {
+            return;
+        };
+        self.spawn_card_timer(timer, sha.to_owned(), cx);
+    }
+
+    fn spawn_card_timer(&mut self, timer: CardTimer, sha: String, cx: &mut Context<Self>) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor().timer(Duration::from_millis(timer.delay_ms)).await;
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            let pin = view.update(cx, |view, cx| {
+                let pin = view.card.settle(timer, sha);
+                cx.notify();
+                pin
+            });
+            let Some(generation) = pin else {
+                return;
+            };
+            cx.background_executor()
+                .timer(Duration::from_millis(theme::COMMIT_CARD_PIN_AFTER_MS))
+                .await;
+            view.update(cx, |view, cx| {
+                if view.card.pin(generation) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn dismiss_commit_card(&mut self, cx: &mut Context<Self>) {
+        if self.card.dismiss() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn copy_card_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        self.card.mark_copied();
+        cx.notify();
+    }
+
+    fn cursor_index(&self) -> Option<usize> {
+        let sha = self.card.cursor().or(self.graph_selected.as_deref())?;
+        self.graph.display_index(sha, &self.graph_query)
+    }
+
+    pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(key) = CardKey::of(&event.keystroke) else {
+            return;
+        };
+        let current = self.cursor_index();
+        let focused = current.and_then(|index| self.graph.sha_at(index, &self.graph_query));
+        let focused = focused.map(str::to_owned);
+        match (key, focused) {
+            (CardKey::Dismiss, _) => self.dismiss_commit_card(cx),
+            (CardKey::Open, Some(sha)) => {
+                self.card.open_pinned(sha);
+                cx.notify();
+            }
+            (CardKey::Select, Some(sha)) => {
+                if let Some((_, parents)) = self.graph.locate(&sha) {
+                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx);
+                }
+            }
+            (CardKey::Move(movement), _) => {
+                let total = self.graph.match_count(&self.graph_query);
+                let Some(target) = cursor_target(movement, current, total) else {
+                    return;
+                };
+                let sha = self.graph.sha_at(target, &self.graph_query).map(str::to_owned);
+                self.card.dismiss();
+                self.card.set_cursor(sha);
+                let viewport = f32::from(self.graph_scroll.bounds().size.height);
+                let offset = -f32::from(self.graph_scroll.offset().y);
+                let target_offset =
+                    scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
+                self.graph_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-target_offset)));
+                cx.notify();
+            }
+            (CardKey::Open | CardKey::Select, None) => {}
+        }
+    }
+}

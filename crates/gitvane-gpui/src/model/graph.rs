@@ -307,6 +307,16 @@ impl GraphModel {
             .map(|(node, date)| (node, date.as_str()))
     }
 
+    pub fn sha_at(&self, display: usize, query: &str) -> Option<&str> {
+        let index =
+            if query.trim().is_empty() { display } else { *self.matching(query).get(display)? };
+        self.rows.nodes().get(index).map(|node| node.sha.as_str())
+    }
+
+    pub fn refs_for(&self, sha: &str) -> Vec<GraphRefView> {
+        self.refs.get(sha).into_iter().flatten().cloned().collect()
+    }
+
     pub fn index_of(&self, sha: &str) -> Option<usize> {
         self.rows.nodes().iter().position(|node| node.sha == sha)
     }

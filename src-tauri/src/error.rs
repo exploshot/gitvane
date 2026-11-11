@@ -621,6 +621,7 @@ define_ipc_error_codes! {
     shared_errors::Error::RemoteSessionUnavailable => RemoteSessionUnavailable,
     shared_errors::Error::OAuthSessionUnavailable => Transport,
     shared_errors::Error::RemoteConnection { .. } => RemoteConnect,
+    shared_errors::Error::RemoteHostSpecs(_) => RemoteConnect,
     shared_errors::Error::RemoteCall { .. } => RemoteProtocol,
     shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol,
     shared_errors::Error::RemoteProtocolVersionMismatch { .. } => RemoteProtocolVersionMismatch,

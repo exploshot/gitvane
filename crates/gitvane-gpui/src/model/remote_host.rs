@@ -1,4 +1,3 @@
-use shared_errors::Error;
 use shared_types::remote_host_specs::RemoteHostSpecs;
 
 use super::{Listing, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind};
@@ -16,11 +15,10 @@ pub struct RemoteHostView {
     pub specs: Option<Listing<RemoteHostSpecs>>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub enum RemoteHostState {
-    #[default]
     NoSession,
-    Unavailable(Error),
+    Unavailable,
     Ready(RemoteHostView),
 }
 
@@ -28,14 +26,14 @@ impl RemoteHostState {
     pub fn ready(&self) -> Option<&RemoteHostView> {
         match self {
             Self::Ready(host) => Some(host),
-            Self::NoSession | Self::Unavailable(_) => None,
+            Self::NoSession | Self::Unavailable => None,
         }
     }
 
     pub fn section(&self) -> Option<RefSection> {
         match self {
             Self::NoSession => None,
-            Self::Unavailable(_) => Some(host_section(vec![note(
+            Self::Unavailable => Some(host_section(vec![note(
                 UNAVAILABLE_ROW_ID,
                 copy::HOST_UNAVAILABLE.to_owned(),
             )])),

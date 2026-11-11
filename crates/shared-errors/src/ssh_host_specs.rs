@@ -1,9 +1,9 @@
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum SshHostSpecsError {
     #[error("invalid remote host specs request field: {field}")]
     InvalidRequest { field: &'static str },
     #[error("remote host specs probe operation {operation} failed: {source}")]
-    Io { operation: &'static str, source: std::io::Error },
+    Io { operation: &'static str, source: std::sync::Arc<std::io::Error> },
     #[error("the remote host could not be reached")]
     HostUnreachable,
     #[error("authentication with the remote host failed")]

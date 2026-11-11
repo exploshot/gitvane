@@ -435,6 +435,7 @@ define_error_codes! {
     Error::AgentLeaseOwnerStale => "agent_lease_owner_stale", Unavailable,
     Error::OAuthSessionUnavailable => "oauth_session_unavailable", Transport,
     Error::RemoteConnection { .. } => "remote_connect", Transport,
+    Error::RemoteHostSpecs(_) => "remote_host_specs", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,
     Error::RemoteProtocolVersionMismatch { .. } => "remote_protocol_version_mismatch", Conflict,
     Error::RemoteWatchRetriesExhausted { .. } => "remote_watch_retries_exhausted", Transport,

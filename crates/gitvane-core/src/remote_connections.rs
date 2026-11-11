@@ -625,7 +625,7 @@ where
             }
             other => SshHostSpecsError::Io {
                 operation: RESOLVE_KNOWN_HOSTS,
-                source: std::io::Error::other(other.to_string()),
+                source: std::sync::Arc::new(std::io::Error::other(other.to_string())),
             },
         })
     })?;

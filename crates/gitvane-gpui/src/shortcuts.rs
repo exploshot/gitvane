@@ -38,6 +38,7 @@ pub const ZOOM_IN_ID: &str = "workspace-zoom-in";
 pub const ZOOM_OUT_ID: &str = "workspace-zoom-out";
 pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
 
+pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 

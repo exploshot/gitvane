@@ -24,9 +24,9 @@ use crate::organisms::{PickHandler, command_palette, icon_rail, shortcuts_modal,
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform, PullRepository,
-    PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected, TEXT_FIELD_CONTEXT,
-    UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform,
+    PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected,
+    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -507,6 +507,7 @@ impl Render for AppShell {
         });
         div()
             .relative()
+            .key_context(APP_SHELL_CONTEXT)
             .track_focus(&self.root_focus)
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.toggle_palette(window, cx)

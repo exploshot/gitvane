@@ -231,7 +231,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
     ('gitvane-core', 'issue_intake', 4),
     ('gitvane-core', 'remote_integrations', 2),
-    ('gitvane-core', 'remote_reopen', 16),
+    ('gitvane-core', 'remote_reopen', 17),
     ('gitvane-core', 'remote_session_workers', 3),
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
@@ -246,7 +246,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'review_analysis', 15),
     ('review-analysis', 'ordering', 76),
     ('agents', 'conflict_delivery', 11),
-    ('gitvane-gpui', 'dashboard_flow', 54),
+    ('gitvane-gpui', 'dashboard_flow', 56),
     ('gitvane-gpui', 'footer_parity', 29),
     ('gitvane-gpui', 'status_footer', 7),
     ('gitvane-gpui', 'shortcuts', 15),
@@ -311,7 +311,7 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1824)
 EXPECTED_NAME_DIGESTS = {
-    'gitvane-core/remote_reopen': 'c1e29060091eac238f81005efb1d9a810eb3f54cccf342927814814705e454f4',
+    'gitvane-core/remote_reopen': 'f45de0aef527b6fc485f9dfafb3608e514f85369af2e01cad31a4e1ccd726f04',
     'gitvane-core/remote_session_workers': '6e0b581e3348136aa2cfa2b54cd72fff32fe7fe5c2a7a46055f792f38bd642b7',
     'gitvane-gpui/settings_numbers': '50d723431a86cda1ff2c52eeab37588e1fe870d77f95889473bec45ff7051f74',
     'gitvane-gpui/settings_editors': 'bb3e80b05f508f8a6798227eb6ab0eeb40b30fde065cfa6a4e0f42b581f56728',
@@ -347,7 +347,7 @@ EXPECTED_NAME_DIGESTS = {
     'workspace-runtime+lease-test-support': '01ec4d125924bfe4e5c8d5383a31134268e07deda1d828aca4b6feb1efcdcffe',
     'review-analysis/ordering': 'c61db2883734efc8e5ee8f6a188efcc43efda3dd967524f68830b6888f5881b4',
     'agents/conflict_delivery': '3ff798f3579c3ab55eb297edce6cb5e6ae7e221c50e67a6bc7086310b75925c8',
-    'gitvane-gpui/dashboard_flow': '88c01640182cfc6549c613aae87ab3afd6d61c0ed0c5631e270045eb34ddaf86',
+    'gitvane-gpui/dashboard_flow': '9b429b7985d5f50f55eec8aa90d4cc824c5d3a3bbfbc3a0176107bb53e3922e3',
     'gitvane-gpui/footer_parity': '81151dda4badf9740e897b28d885c47b7258c40f9248b26ff8999e5ee53d018e',
     'gitvane-gpui/command_palette': '96e19a63e7234b72107f83dacda5412e42beb73212d476f95b3b06411e14df4c',
     'gitvane-gpui/surface_exclusivity': '6c7513665e81d09592f7f5146d4352ce4dfb46d270dd4295c980addd80b9d7d3',

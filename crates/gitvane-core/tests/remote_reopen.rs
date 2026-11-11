@@ -753,3 +753,24 @@ async fn staged_connector_without_a_grant_refuses_before_staging() {
         .collect();
     assert!(staged.is_empty(), "staging ran before consent: {staged:?}");
 }
+
+#[tokio::test]
+async fn location_reports_the_live_session_location_and_misses_typed() {
+    let connector = FakeConnector::open(Probe::ChangeToken);
+    let (reopener, reopen) = reopen_over(&connector);
+    assert!(matches!(
+        reopener.location(&session_endpoint(0)),
+        Err(Error::RemoteSessionUnavailable)
+    ));
+    assert_eq!(
+        reopen.reopen(RECENT).await,
+        ReopenOutcome::Reopened { endpoint: session_endpoint(0) }
+    );
+    let location = reopener.location(&session_endpoint(0)).unwrap();
+    assert_eq!(location, location_of(RECENT));
+    assert_eq!(location.host, HOST);
+    assert!(matches!(
+        reopener.location(&session_endpoint(1)),
+        Err(Error::RemoteSessionUnavailable)
+    ));
+}

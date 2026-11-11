@@ -345,6 +345,15 @@ impl SessionRemoteReopener {
             .map(|live| Arc::clone(&live.session)))
     }
 
+    pub fn location(&self, endpoint: &str) -> Result<RemoteRecentLocation> {
+        self.state()?
+            .sessions
+            .iter()
+            .find(|(_, live)| live.endpoint == endpoint)
+            .map(|(location, _)| location.clone())
+            .ok_or(Error::RemoteSessionUnavailable)
+    }
+
     pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {
         let state = self.state()?;
         let (location, live) = state

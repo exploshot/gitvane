@@ -1680,7 +1680,9 @@ fn navigation_buttons_step_through_the_visited_pages() {
 const REMOTE_PATH: &str = "remote://1-a-0/grant";
 const LOCAL_PATH: &str = "/repositories/project";
 const SCHEME_UPPER_PATH: &str = "REMOTE://1-a-0/grant";
-const REMOTE_HOST: &str = "1-a-0";
+const REMOTE_HOST: &str = "build-host";
+const SHORT_HOST: &str = "a";
+const LONG_HOST: &str = "build-host.example.internal";
 const EMPTY_HOST_PATH: &str = "remote:///grant";
 const UNSUPPORTED_SCHEME_PATH: &str = "ftp://host/grant";
 const TAB_LABEL: &str = "project";
@@ -1746,19 +1748,50 @@ fn a_tab_without_a_status_shows_no_pills_and_no_close_control() {
     assert_eq!(pills_present(window), [false, false, false]);
 }
 
+fn resolver(host: &'static str) -> impl FnOnce(&str) -> shared_errors::Result<String> {
+    move |_| Ok(host.to_owned())
+}
+
+fn missing_session(_: &str) -> shared_errors::Result<String> {
+    Err(Error::RemoteSessionUnavailable)
+}
+
 #[test]
 fn the_tab_status_is_derived_from_the_repository_path() {
-    assert_eq!(TabStatus::for_path(Path::new(LOCAL_PATH)), TabStatus::Local);
+    assert_eq!(TabStatus::for_path(Path::new(LOCAL_PATH), missing_session), TabStatus::Local);
     for path in [REMOTE_PATH, SCHEME_UPPER_PATH] {
         assert_eq!(
-            TabStatus::for_path(Path::new(path)),
+            TabStatus::for_path(Path::new(path), resolver(REMOTE_HOST)),
             TabStatus::Remote { host: REMOTE_HOST.to_owned() },
             "{path}"
         );
     }
     for path in [EMPTY_HOST_PATH, UNSUPPORTED_SCHEME_PATH] {
-        assert_eq!(TabStatus::for_path(Path::new(path)), TabStatus::Unresolved, "{path}");
+        assert_eq!(
+            TabStatus::for_path(Path::new(path), resolver(REMOTE_HOST)),
+            TabStatus::Unresolved,
+            "{path}"
+        );
     }
+}
+
+#[test]
+fn a_remote_tab_without_a_live_session_is_unresolved() {
+    assert_eq!(TabStatus::for_path(Path::new(REMOTE_PATH), missing_session), TabStatus::Unresolved);
+}
+
+fn chip_width(host: &str) -> f32 {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, Some(TabStatus::Remote { host: host.to_owned() }));
+    let bounds = support::bounds(window, TAB_REMOTE_HOST_SELECTOR.to_owned());
+    f32::from(bounds.expect("host chip").size.width)
+}
+
+#[test]
+fn the_remote_chip_width_follows_the_host_text() {
+    let widths = [chip_width(SHORT_HOST), chip_width(LONG_HOST)];
+    assert!(widths[0] > 0.0);
+    assert!(widths[0] < widths[1], "{widths:?}");
 }
 
 struct ControlsHost {

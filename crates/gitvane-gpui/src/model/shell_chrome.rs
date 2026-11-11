@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use shared_errors::Result;
 use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
 
 use super::settings::ShellPage;
@@ -30,11 +31,17 @@ pub enum TabStatus {
 }
 
 impl TabStatus {
-    pub fn for_path(path: &Path) -> Self {
-        match path.to_str().map(parse_repository_endpoint) {
-            Some(Ok(RepositoryEndpoint::Local { .. })) => Self::Local,
-            Some(Ok(RepositoryEndpoint::Remote { host, .. })) => Self::Remote { host },
-            Some(Err(_)) | None => Self::Unresolved,
+    pub fn for_path(path: &Path, host_of: impl FnOnce(&str) -> Result<String>) -> Self {
+        let Some(text) = path.to_str() else {
+            return Self::Unresolved;
+        };
+        match parse_repository_endpoint(text) {
+            Ok(RepositoryEndpoint::Local { .. }) => Self::Local,
+            Ok(RepositoryEndpoint::Remote { .. }) => match host_of(text) {
+                Ok(host) => Self::Remote { host },
+                Err(_) => Self::Unresolved,
+            },
+            Err(_) => Self::Unresolved,
         }
     }
 }

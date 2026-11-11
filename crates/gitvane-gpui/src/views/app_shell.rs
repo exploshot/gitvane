@@ -476,6 +476,7 @@ impl Render for AppShell {
             let shell = cx.entity();
             Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
         };
+        let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
         let on_window: WindowControlHandler =
             Rc::new(|action, window, _| perform_window_control(action, window));
         let entries = shell_entries(self.navigation.page(), self.repository.is_some());
@@ -601,7 +602,10 @@ impl Render for AppShell {
                     entries: &entries,
                     repository: self.repository.as_ref().map(|open| RepositoryTab {
                         label: open.label.clone(),
-                        status: TabStatus::for_path(&open.path),
+                        status: TabStatus::for_path(&open.path, |endpoint| match &remote {
+                            Some(remote) => remote.host_name(endpoint),
+                            None => Err(Error::RemoteSessionUnavailable),
+                        }),
                     }),
                     maximized: window.is_maximized(),
                     can_go_back: self.history.can_go_back(),

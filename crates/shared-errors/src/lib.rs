@@ -404,7 +404,7 @@ pub enum Error {
     #[error("{message}")]
     RemoteConnection { message: String },
     #[error("remote host specs request refused: {0}")]
-    RemoteHostSpecs(#[from] SshHostSpecsError),
+    RemoteHostSpecs(SshHostSpecsError),
     #[error("{message}")]
     RemoteCall { code: &'static str, class: code::ErrorClass, message: String },
     #[error("remote protocol refused: {reason}")]

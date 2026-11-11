@@ -57,9 +57,7 @@ pub fn ssh_host_specs_probe() -> HostSpecsProbe {
             remote_host_specs_impl(&request, discover_ssh_binary).await.map_err(|failure| {
                 match failure {
                     SshProbeFailure::Setup(error) => error,
-                    SshProbeFailure::Probe(error) => {
-                        Error::RemoteConnection { message: error.to_string() }
-                    }
+                    SshProbeFailure::Probe(error) => Error::RemoteHostSpecs(error),
                 }
             })
         })

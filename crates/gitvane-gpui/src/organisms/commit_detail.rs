@@ -17,7 +17,7 @@ use crate::model::{
 };
 use crate::molecules::{
     InspectionRowHandlers, changed_file_row, commit_header, directory_row, empty_state,
-    inspection_row, panel_header,
+    inspection_row, panel_header, untitled_panel_header,
 };
 use crate::theme;
 
@@ -262,7 +262,7 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
         .h_full()
         .w(px(layout.rendered_width()));
     if layout.is_collapsed() {
-        return panel.child(panel_header("").child(toggle));
+        return panel.child(untitled_panel_header().child(toggle));
     }
     panel
         .child(panel_header(copy::DETAIL_TITLE).child(toggle))

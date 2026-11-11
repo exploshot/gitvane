@@ -2,11 +2,11 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use gpui::SharedString;
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::{CommitNode, DiffFileStats, DiffFileSummary, RepositoryUnavailableReason};
 
 use super::diff::{path_title, status_label};
-use super::file_tree::{DetailRow, tree_rows};
+use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
@@ -152,7 +152,7 @@ pub struct DetailModel {
     status: DetailStatus,
     header: Option<CommitHeader>,
     files: Vec<FileEntry>,
-    paths: Vec<Option<String>>,
+    paths: Vec<TreePath>,
     selected: Option<usize>,
     truncation: Option<StatsTruncation>,
     inspection: InspectionModel,
@@ -169,8 +169,13 @@ fn entry(file: &DiffFileSummary) -> FileEntry {
     }
 }
 
-fn file_path(file: &DiffFileSummary) -> Option<String> {
-    file.new_path.clone().or_else(|| file.old_path.clone())
+fn file_path(file: &DiffFileSummary) -> Result<TreePath> {
+    let path = file
+        .new_path
+        .as_deref()
+        .or(file.old_path.as_deref())
+        .ok_or_else(|| Error::Validation { reason: copy::DETAIL_PATH_MISSING.to_owned() })?;
+    TreePath::parse(path)
 }
 
 impl DetailModel {
@@ -216,8 +221,16 @@ impl DetailModel {
         }
         match outcome {
             Ok(files) => {
+                let paths: Result<Vec<TreePath>> = files.iter().map(file_path).collect();
+                let paths = match paths {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        self.status = DetailStatus::Failed;
+                        return DetailEffect::Failed(error.to_string());
+                    }
+                };
                 self.files = files.iter().map(entry).collect();
-                self.paths = files.iter().map(file_path).collect();
+                self.paths = paths;
                 self.status = DetailStatus::Ready;
                 self.rebuild_rows();
                 DetailEffect::Applied
@@ -262,7 +275,7 @@ impl DetailModel {
                     })
                     .collect();
                 for (file, path) in self.files.iter_mut().zip(&self.paths) {
-                    if let Some(stat) = path.as_deref().and_then(|path| by_path.get(path)) {
+                    if let Some(stat) = by_path.get(path.as_str()) {
                         file.stats = *stat;
                     }
                 }
@@ -283,7 +296,7 @@ impl DetailModel {
     }
 
     pub fn selected_path(&self) -> Option<&str> {
-        self.paths.get(self.selected?)?.as_deref()
+        self.paths.get(self.selected?).map(TreePath::as_str)
     }
 
     pub fn truncation(&self) -> Option<StatsTruncation> {
@@ -345,11 +358,7 @@ impl DetailModel {
     }
 
     fn rebuild_rows(&mut self) {
-        self.rows = if self.tree {
-            tree_rows(&self.files, &self.paths, &self.collapsed)
-        } else {
-            Vec::new()
-        };
+        self.rows = if self.tree { tree_rows(&self.paths, &self.collapsed) } else { Vec::new() };
     }
 
     pub fn row_count(&self) -> usize {
@@ -371,11 +380,5 @@ impl DetailModel {
                 label: file.title.clone(),
             })
             .collect()
-    }
-
-    pub fn visible(&self, window: Range<usize>) -> &[FileEntry] {
-        let end = window.end.min(self.files.len());
-        let start = window.start.min(end);
-        &self.files[start..end]
     }
 }

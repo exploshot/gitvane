@@ -9,8 +9,8 @@ use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, RepositoryUnavailableReason, StashEntry,
-    SubmoduleEntry, SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleHead, SubmoduleInspection, SubmodulePresence,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
+    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
     Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
@@ -23,7 +23,6 @@ const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
-const LIFECYCLE_ACTIONS: usize = 5;
 const INSPECTED_ACTIONS: usize = 6;
 
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
@@ -343,7 +342,34 @@ fn submodule_init_is_offered_only_for_uninitialised_checkouts() {
     };
     assert!(has_init(&missing[0]));
     assert!(!has_init(&present[0]));
-    assert_eq!(present[0].actions.len(), LIFECYCLE_ACTIONS - 1);
+}
+
+#[test]
+fn submodule_lifecycle_actions_follow_what_the_engine_accepts() {
+    let offered = |presence: SubmodulePresence| -> Vec<ManagementAction> {
+        let listed = rows(submodule_model(presence).body(&[]));
+        assert_eq!(listed.len(), 1);
+        listed[0].actions.iter().map(|action| action.0).collect()
+    };
+    assert_eq!(
+        offered(SubmodulePresence::Missing),
+        [
+            ManagementAction::InspectSubmodule(0),
+            ManagementAction::InitSubmodule(0),
+            ManagementAction::RemoveSubmodule(0)
+        ]
+    );
+    assert_eq!(offered(SubmodulePresence::Empty), offered(SubmodulePresence::Missing));
+    assert_eq!(
+        offered(SubmodulePresence::Present),
+        [
+            ManagementAction::InspectSubmodule(0),
+            ManagementAction::SyncSubmoduleUrl(0),
+            ManagementAction::UpdateSubmodule(0),
+            ManagementAction::RemoveSubmodule(0)
+        ]
+    );
+    assert_eq!(offered(SubmodulePresence::NotARepository), [ManagementAction::InspectSubmodule(0)]);
 }
 
 #[test]
@@ -387,10 +413,7 @@ fn submodule_removal_needs_confirmation() {
     let mut model = submodule_model(SubmodulePresence::Present);
     assert!(model.confirmation(&[]).is_none());
     model.request_submodule_removal(0);
-    assert_eq!(
-        model.confirmation(&[]).map(|text| text.title),
-        Some(copy::REMOVE_SUBMODULE_TITLE)
-    );
+    assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_SUBMODULE_TITLE));
     model.cancel();
     assert!(model.confirm(&[]).is_none());
     model.request_submodule_removal(0);

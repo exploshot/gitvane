@@ -48,7 +48,7 @@ pub use inspection_row::{InspectionRowHandlers, inspection_row};
 pub use managed_row::managed_row;
 pub use messages_trigger::{MessagesTrigger, messages_trigger};
 pub use option_row::{muted_row, option_row, recovery_row};
-pub use panel_header::panel_header;
+pub use panel_header::{panel_header, untitled_panel_header};
 pub use popover::popover_host;
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_row::pull_request_row;

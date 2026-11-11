@@ -345,35 +345,54 @@ impl ManagementModel {
     }
 
     pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
-        let (index, job, failure) = match action {
+        match action {
             ManagementAction::InitSubmodule(index) => {
-                (index, copy::JOB_INITIALISING_SUBMODULE, copy::SUBMODULE_INIT_FAILED)
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::InitSubmodule { submodule_path },
+                    job: copy::JOB_INITIALISING_SUBMODULE,
+                    failure: copy::SUBMODULE_INIT_FAILED,
+                })
             }
             ManagementAction::SyncSubmoduleUrl(index) => {
-                (index, copy::JOB_SYNCING_SUBMODULE_URL, copy::SUBMODULE_SYNC_URL_FAILED)
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::SyncSubmoduleUrl { submodule_path },
+                    job: copy::JOB_SYNCING_SUBMODULE_URL,
+                    failure: copy::SUBMODULE_SYNC_URL_FAILED,
+                })
             }
             ManagementAction::UpdateSubmodule(index) => {
-                (index, copy::JOB_UPDATING_SUBMODULE, copy::SUBMODULE_UPDATE_FAILED)
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::UpdateSubmoduleToRecordedCommit {
+                        submodule_path,
+                    },
+                    job: copy::JOB_UPDATING_SUBMODULE,
+                    failure: copy::SUBMODULE_UPDATE_FAILED,
+                })
             }
             ManagementAction::RemoveSubmodule(index) => {
-                (index, copy::JOB_REMOVING_SUBMODULE, copy::SUBMODULE_REMOVE_FAILED)
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::RemoveSubmodule { submodule_path },
+                    job: copy::JOB_REMOVING_SUBMODULE,
+                    failure: copy::SUBMODULE_REMOVE_FAILED,
+                })
             }
-            _ => return None,
-        };
-        let submodule_path = self.submodule_path(index)?;
-        let operation = match action {
-            ManagementAction::InitSubmodule(_) => {
-                MutationOperation::InitSubmodule { submodule_path }
-            }
-            ManagementAction::SyncSubmoduleUrl(_) => {
-                MutationOperation::SyncSubmoduleUrl { submodule_path }
-            }
-            ManagementAction::UpdateSubmodule(_) => {
-                MutationOperation::UpdateSubmoduleToRecordedCommit { submodule_path }
-            }
-            _ => MutationOperation::RemoveSubmodule { submodule_path },
-        };
-        Some(ManagementPlan { operation, job, failure })
+            ManagementAction::Open(_)
+            | ManagementAction::Close
+            | ManagementAction::AddWorktree
+            | ManagementAction::SaveStash
+            | ManagementAction::RemoveWorktree(_)
+            | ManagementAction::ApplyStash(_)
+            | ManagementAction::DropStash(_)
+            | ManagementAction::RemoveBranch(_)
+            | ManagementAction::InspectSubmodule(_)
+            | ManagementAction::OpenSubmodule(_)
+            | ManagementAction::Confirm
+            | ManagementAction::Cancel => None,
+        }
     }
 
     pub fn submodule_workdir(&self, index: usize) -> Option<String> {
@@ -610,10 +629,13 @@ fn submodule_row(
     let checkout = inspected.map(|inspected| checkout_line(&inspected.checkout));
     let openable = inspected
         .is_some_and(|inspected| matches!(inspected.checkout, SubmoduleCheckout::Available { .. }));
-    let uninitialised = matches!(
-        entry.presence,
-        SubmodulePresence::Missing | SubmodulePresence::Empty | SubmodulePresence::NotARepository
-    );
+    let (uninitialised, present, removable) = match entry.presence {
+        SubmodulePresence::Missing | SubmodulePresence::Empty => (true, false, true),
+        SubmodulePresence::Present => (false, true, true),
+        SubmodulePresence::NotARepository | SubmodulePresence::Refused { .. } => {
+            (false, false, false)
+        }
+    };
     ManagementRow {
         label: entry.path.clone(),
         detail: join(
@@ -625,9 +647,10 @@ fn submodule_row(
         actions: [
             Some((ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)),
             uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
-            Some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
-            Some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
-            Some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
+            present
+                .then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
+            present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
+            removable.then_some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
             openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
         ]
         .into_iter()

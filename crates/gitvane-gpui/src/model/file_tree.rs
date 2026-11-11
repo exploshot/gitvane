@@ -1,8 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use gpui::SharedString;
+use shared_errors::{Error, Result};
 
-use super::detail::FileEntry;
+use crate::copy;
 
 const PATH_SEPARATOR: &str = "/";
 
@@ -10,6 +11,31 @@ const PATH_SEPARATOR: &str = "/";
 pub enum DetailRow {
     File { index: usize, depth: usize, label: SharedString },
     Directory { path: String, label: SharedString, depth: usize, files: usize, collapsed: bool },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePath {
+    full: String,
+    directories: Vec<String>,
+    name: String,
+}
+
+impl TreePath {
+    pub fn parse(path: &str) -> Result<Self> {
+        let mut segments: Vec<String> = path
+            .split(PATH_SEPARATOR)
+            .filter(|segment| !segment.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let name = segments
+            .pop()
+            .ok_or_else(|| Error::Validation { reason: copy::DETAIL_PATH_MISSING.to_owned() })?;
+        Ok(Self { full: path.to_owned(), directories: segments, name })
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.full
+    }
 }
 
 #[derive(Default)]
@@ -78,24 +104,11 @@ fn emit(
     }));
 }
 
-pub fn tree_rows(
-    files: &[FileEntry],
-    paths: &[Option<String>],
-    collapsed: &HashSet<String>,
-) -> Vec<DetailRow> {
+pub fn tree_rows(paths: &[TreePath], collapsed: &HashSet<String>) -> Vec<DetailRow> {
     let mut root = Node::default();
-    for (index, (file, path)) in files.iter().zip(paths).enumerate() {
-        match path {
-            Some(path) => {
-                let mut segments: Vec<&str> =
-                    path.split(PATH_SEPARATOR).filter(|segment| !segment.is_empty()).collect();
-                match segments.pop() {
-                    Some(name) => insert(&mut root, &segments, name.to_owned(), index),
-                    None => insert(&mut root, &[], file.title.to_string(), index),
-                }
-            }
-            None => insert(&mut root, &[], file.title.to_string(), index),
-        }
+    for (index, path) in paths.iter().enumerate() {
+        let segments: Vec<&str> = path.directories.iter().map(String::as_str).collect();
+        insert(&mut root, &segments, path.name.clone(), index);
     }
     let mut rows = Vec::new();
     emit(&root, "", 0, collapsed, &mut rows);

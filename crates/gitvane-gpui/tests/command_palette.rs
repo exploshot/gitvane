@@ -12,9 +12,10 @@ use gitvane_gpui::shortcuts::{
     ShortcutRegistry, UnstageSelected,
 };
 use gitvane_gpui::views::AppShell;
-use gpui::{Action, Entity, Keystroke, TestAppContext, VisualTestContext};
+use gpui::{Entity, Keystroke, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
+mod idle_support;
 mod shell_support;
 mod support;
 
@@ -105,11 +106,8 @@ struct Mounted<'a> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
-    let parts = shell_support::mount_shell(
-        cx,
-        shell_support::idle_runtime(tokio),
-        std::rc::Rc::new(|_| {}),
-    );
+    let parts =
+        shell_support::mount_shell(cx, idle_support::idle_runtime(tokio), std::rc::Rc::new(|_| {}));
     let registry = ShortcutRegistry::defaults(Platform::current());
     let chords = registry
         .keystrokes()
@@ -118,8 +116,8 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
         .map(|(_, keystroke)| keystroke)
         .collect();
     parts.cx.update(|_, cx| registry.bind(cx).expect("bind defaults"));
-    let mut mounted =
-        Mounted { shell: parts.shell, messages: parts.messages, cx: parts.cx, chords };
+    drop(parts.dashboard);
+    let mounted = Mounted { shell: parts.shell, messages: parts.messages, cx: parts.cx, chords };
     support::redraw(mounted.cx);
     mounted
 }

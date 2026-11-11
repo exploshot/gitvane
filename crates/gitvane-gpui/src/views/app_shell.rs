@@ -293,13 +293,13 @@ impl AppShell {
 
     pub fn palette_entries(&self, cx: &App) -> Vec<PaletteEntry> {
         let dashboard = self.dashboard.read(cx);
-        let pull_requests =
-            dashboard.pull_request_panel().map(|panel| panel.read(cx).rows()).unwrap_or_default();
-        let refs = self
-            .repository
-            .as_ref()
-            .map(|open| open.view.read(cx).palette_refs())
-            .unwrap_or_default();
+        let pull_requests: Vec<_> = dashboard
+            .pull_request_panel()
+            .into_iter()
+            .flat_map(|panel| panel.read(cx).rows())
+            .collect();
+        let refs: Vec<_> =
+            self.repository.iter().flat_map(|open| open.view.read(cx).palette_refs()).collect();
         palette_entries(
             &PaletteSources {
                 registry: self.footer.read(cx).registry(),

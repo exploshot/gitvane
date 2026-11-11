@@ -1,5 +1,6 @@
 mod account_form;
 mod attention;
+mod commit_selection;
 mod composer;
 mod conflicts;
 mod detail;
@@ -41,6 +42,7 @@ pub use account_form::{
     sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
     ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine, PaneText,

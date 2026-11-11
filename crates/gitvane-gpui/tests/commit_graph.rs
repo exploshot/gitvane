@@ -3,7 +3,9 @@ use std::process::Command;
 use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
-use gitvane_gpui::model::{GraphModel, GraphStatus, PageEffect, PageRequest};
+use gitvane_gpui::model::{
+    CommitSelection, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
+};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
@@ -327,6 +329,60 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
     assert_eq!(visible.len(), 3);
     let parents: Vec<Vec<String>> = visible.into_iter().map(|(row, _)| row.parents).collect();
     assert_eq!(parents, vec![Vec::new(), vec![sha(2), sha(9)], vec![sha(3)]]);
+}
+
+fn loaded(count: usize) -> GraphModel {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, count, false)));
+    model
+}
+
+#[test]
+fn modifiers_map_to_selection_gestures() {
+    let cases = [
+        ((false, false), SelectionGesture::Replace),
+        ((true, false), SelectionGesture::Range),
+        ((false, true), SelectionGesture::Toggle),
+        ((true, true), SelectionGesture::Range),
+    ];
+    let mut checked = 0;
+    for ((shift, toggle), expected) in cases {
+        assert_eq!(SelectionGesture::of(shift, toggle), expected);
+        checked += 1;
+    }
+    assert_eq!(checked, cases.len());
+}
+
+#[test]
+fn toggling_commits_builds_a_pair_to_compare() {
+    let mut selection = CommitSelection::default();
+    selection.replace(&sha(1));
+    assert!(selection.compare_endpoints().is_none());
+    selection.toggle(&sha(4));
+    assert_eq!(selection.len(), 2);
+    assert_eq!(selection.compare_endpoints(), Some((sha(1).as_str(), sha(4).as_str())));
+    selection.toggle(&sha(4));
+    assert_eq!(selection.len(), 1);
+    assert!(selection.compare_endpoints().is_none());
+    selection.toggle(&sha(1));
+    assert!(selection.is_empty());
+    assert!(selection.end().is_none());
+}
+
+#[test]
+fn a_range_selects_every_commit_between_the_anchor_and_the_target() {
+    let model = loaded(10);
+    let range = model.range(&sha(6), &sha(3)).unwrap();
+    assert_eq!(range, (3..=6).map(sha).collect::<Vec<_>>());
+    assert!(model.range(&sha(3), &sha(99)).is_none());
+    let mut selection = CommitSelection::default();
+    selection.replace(&sha(6));
+    selection.select_range(range.clone(), &sha(3));
+    assert!(range.iter().all(|member| selection.contains(member)));
+    assert!(!selection.contains(&sha(7)));
+    assert_eq!(selection.compare_endpoints(), Some((sha(6).as_str(), sha(3).as_str())));
 }
 
 struct Fixture {

@@ -8,12 +8,12 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
     GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
-use crate::model::{CommitRowView, GraphModel};
+use crate::model::{CommitRowView, CommitSelection, GraphModel, SelectionGesture};
 use crate::molecules::{CommitRowHandlers, commit_row, empty_state, uncommitted_row};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
-pub type CommitSelect = Rc<dyn Fn(&str, &[String], &mut App)>;
+pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
 
 pub struct CommitGraph<'a> {
@@ -21,6 +21,7 @@ pub struct CommitGraph<'a> {
     pub query: &'a str,
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
+    pub members: &'a CommitSelection,
     pub menu: Option<&'a str>,
     pub uncommitted: usize,
     pub uncommitted_selected: bool,
@@ -62,9 +63,17 @@ fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -
                 &view,
                 rail,
                 props.selected == Some(view.sha.as_str()),
+                props.members.contains(&view.sha),
                 menu,
                 CommitRowHandlers {
-                    select: Box::new(move |_, _, cx| select(&select_sha, &select_parents, cx)),
+                    select: Box::new(move |event, _, cx| {
+                        let modifiers = event.modifiers();
+                        let gesture = SelectionGesture::of(
+                            modifiers.shift,
+                            modifiers.control || modifiers.platform,
+                        );
+                        select(&select_sha, &select_parents, gesture, cx)
+                    }),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
                 },
             )

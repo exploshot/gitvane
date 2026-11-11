@@ -47,6 +47,7 @@ pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
     selected: bool,
+    member: bool,
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
@@ -69,7 +70,10 @@ pub fn commit_row(
         .size_full()
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
-        .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
+        .when(selected || member, |element| element.bg(rgb(theme::palette().surface_raised)))
+        .when(member && !selected, |element| {
+            element.border_l_2().border_color(rgb(theme::palette().accent))
+        })
         .when(!view.matched, |element| element.opacity(theme::DISABLED_OPACITY))
         .child(lane_canvas(rail))
         .children(shown)

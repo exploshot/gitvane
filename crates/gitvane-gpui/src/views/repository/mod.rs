@@ -30,12 +30,13 @@ use crate::element_ids::{
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
-    ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
-    FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
-    RepositoryData, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
+    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
+    ComposerField, ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect,
+    DiffLayout, DiffModel, DiscardTarget, FileInspection, FileLocation, GraphModel,
+    HunkAction as HunkKind, InspectionEffect, InspectionMode, LoadEffect, LoadGate,
+    ManagementModel, OperationsModel, PageEffect, RepositoryData, SelectionGesture,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
+    close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -85,6 +86,7 @@ pub struct RepositoryView {
     graph_query: String,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
+    graph_members: CommitSelection,
     graph_menu: Option<String>,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
@@ -157,6 +159,7 @@ impl RepositoryView {
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
             graph_selected: None,
+            graph_members: CommitSelection::default(),
             graph_menu: None,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
@@ -344,18 +347,65 @@ impl RepositoryView {
 
     fn clear_selection(&mut self) {
         self.graph_selected = None;
+        self.graph_members.clear();
         self.detail.reset();
     }
 
-    fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
+    fn select_commit(
+        &mut self,
+        sha: &str,
+        parents: Vec<String>,
+        gesture: SelectionGesture,
+        cx: &mut Context<Self>,
+    ) {
         self.working_side = None;
         self.pending_file = None;
         self.pending_discard = None;
-        self.graph_selected = Some(sha.to_owned());
         self.graph_menu = None;
-        self.load_diff(sha, parents, cx);
-        self.load_detail(sha, cx);
+        match gesture {
+            SelectionGesture::Replace => self.graph_members.replace(sha),
+            SelectionGesture::Toggle => self.graph_members.toggle(sha),
+            SelectionGesture::Range => {
+                let range =
+                    self.graph_members.anchor().and_then(|anchor| self.graph.range(anchor, sha));
+                match range {
+                    Some(shas) => self.graph_members.select_range(shas, sha),
+                    None => self.graph_members.replace(sha),
+                }
+            }
+        }
+        self.graph_selected = self.graph_members.end().map(str::to_owned);
+        let Some(end) = self.graph_selected.clone() else {
+            self.detail.reset();
+            cx.notify();
+            return;
+        };
+        match self.compare_order() {
+            Some((old, new)) => self.load_compare(old, new, cx),
+            None if end == sha => self.load_diff(sha, parents, cx),
+            None => {
+                let end_parents = self.graph.detail(&end).map(|(node, _)| node.parents.clone());
+                if let Some(end_parents) = end_parents {
+                    self.load_diff(&end, end_parents, cx);
+                }
+            }
+        }
+        self.load_detail(&end, cx);
         cx.notify();
+    }
+
+    fn compare_order(&self) -> Option<(String, String)> {
+        let (anchor, end) = self.graph_members.compare_endpoints()?;
+        let (anchor_index, end_index) = (self.graph.index_of(anchor)?, self.graph.index_of(end)?);
+        let (old, new) = if anchor_index > end_index { (anchor, end) } else { (end, anchor) };
+        Some((old.to_owned(), new.to_owned()))
+    }
+
+    fn load_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
+        let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
+        let subject = copy::compare_subject(&short(&old), &short(&new));
+        let loading = self.runtime.compare_diff(self.path.clone(), old, new);
+        self.load_diff_with(&subject, loading, cx);
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -466,7 +516,7 @@ impl RepositoryView {
             DetailIntent::Navigate(sha) => match self.graph.detail(&sha) {
                 Some((node, _)) => {
                     let parents = node.parents.clone();
-                    self.select_commit(&sha, parents, cx)
+                    self.select_commit(&sha, parents, SelectionGesture::Replace, cx)
                 }
                 None => {
                     self.detail.inspection_mut().mark_outside_window();
@@ -504,9 +554,18 @@ impl RepositoryView {
 
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
-        let generation = self.diff.begin(&short);
-        self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
+        self.load_diff_with(&short, loading, cx);
+    }
+
+    fn load_diff_with(
+        &mut self,
+        subject: &str,
+        loading: RuntimeFuture<Vec<DiffFile>>,
+        cx: &mut Context<Self>,
+    ) {
+        let generation = self.diff.begin(subject);
+        self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -642,6 +701,7 @@ impl RepositoryView {
         let side = row.group;
         self.pending_file = Some(row.entry.title.clone());
         self.graph_selected = None;
+        self.graph_members.clear();
         self.detail.reset();
         self.load_working_diff(side, cx);
         cx.notify();
@@ -1108,9 +1168,13 @@ impl RepositoryView {
         }));
         let on_commit: CommitSelect = {
             let entity = entity.clone();
-            Rc::new(move |sha: &str, parents: &[String], cx: &mut App| {
-                entity.update(cx, |view, cx| view.select_commit(sha, parents.to_vec(), cx));
-            })
+            Rc::new(
+                move |sha: &str, parents: &[String], gesture: SelectionGesture, cx: &mut App| {
+                    entity.update(cx, |view, cx| {
+                        view.select_commit(sha, parents.to_vec(), gesture, cx)
+                    });
+                },
+            )
         };
         let on_menu: CommitAction = {
             let entity = entity.clone();
@@ -1131,6 +1195,7 @@ impl RepositoryView {
                 query: &self.graph_query,
                 scroll: &self.graph_scroll,
                 selected: self.graph_selected.as_deref(),
+                members: &self.graph_members,
                 menu: self.graph_menu.as_deref(),
                 uncommitted: self.working.change_count(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),

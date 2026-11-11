@@ -345,6 +345,19 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn compare_diff(
+        &self,
+        path: PathBuf,
+        old_sha: String,
+        new_sha: String,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
     pub fn commit_files(
         &self,
         path: PathBuf,

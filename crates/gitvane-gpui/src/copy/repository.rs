@@ -25,6 +25,10 @@ pub const HISTORY_COMPLETE: &str = "All commits loaded";
 pub const HISTORY_LIMITED: &str = "Commit limit reached; older history is not shown";
 pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 
+pub fn compare_subject(old: &str, new: &str) -> String {
+    format!("{old}..{new}")
+}
+
 pub const UNCOMMITTED_CHANGES: &str = "Uncommitted changes";
 
 pub fn uncommitted_count(count: usize) -> String {

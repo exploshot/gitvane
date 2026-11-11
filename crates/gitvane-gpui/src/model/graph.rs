@@ -240,6 +240,16 @@ impl GraphModel {
             .map(|(node, date)| (node, date.as_str()))
     }
 
+    pub fn index_of(&self, sha: &str) -> Option<usize> {
+        self.rows.nodes().iter().position(|node| node.sha == sha)
+    }
+
+    pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {
+        let (first, second) = (self.index_of(from)?, self.index_of(to)?);
+        let (start, end) = (first.min(second), first.max(second));
+        Some(self.rows.nodes()[start..=end].iter().map(|node| node.sha.clone()).collect())
+    }
+
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
         let query = query.trim().to_lowercase();
         let nodes = self.rows.nodes();

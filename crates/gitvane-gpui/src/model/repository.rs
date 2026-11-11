@@ -6,8 +6,8 @@ use shared_types::{
 
 use crate::copy;
 use crate::model::{
-    CommandsModel, ContextTarget, HistoryPurgeModel, InsightsModel, IssuesModel, ManagementModel, OperationsModel,
-    RepositoryPullRequestsModel, StackModel,
+    CommandsModel, ContextTarget, HistoryPurgeModel, InsightsModel, IssuesModel, ManagementModel,
+    OperationsModel, RepositoryPullRequestsModel, StackModel,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";

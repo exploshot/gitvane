@@ -2,12 +2,12 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HistoryPurgeModel,
-    HunkState, InsightsModel, IntegrationDialog, IssuesModel, Listing, ManagementModel, ManagementTab,
-    OperationAction, OperationContext, OperationKind, OperationOutcome, OperationRefusal,
-    OperationsModel, PaneText, RebaseDraft, RepositoryData, RepositoryPullRequestsModel,
-    StackModel, StepMove, classify_results, close_surfaces, finish_plan, integration_slug,
-    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
-    submit_plan, unavailable_reason, undo_offer,
+    HunkState, InsightsModel, IntegrationDialog, IssuesModel, Listing, ManagementModel,
+    ManagementTab, OperationAction, OperationContext, OperationKind, OperationOutcome,
+    OperationRefusal, OperationsModel, PaneText, RebaseDraft, RepositoryData,
+    RepositoryPullRequestsModel, StackModel, StepMove, classify_results, close_surfaces,
+    finish_plan, integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{

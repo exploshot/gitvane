@@ -1,8 +1,6 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{CiInsightsBody, CiReadyView, ci_attempts, ci_percent, ci_seconds};
-use shared_types::{
-    CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiSlowJob,
-};
+use shared_types::{CiCheckTrend, CiDurationPoint, CiInsights, CiInsightsReport, CiSlowJob};
 
 const BRANCH: &str = "feature";
 const OBSERVED_ATTEMPTS: u32 = 9;

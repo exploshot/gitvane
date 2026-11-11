@@ -43,6 +43,7 @@ pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
 pub use changed_file_row::changed_file_row;
+pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_header::commit_header;
 pub use commit_row::{CommitRowHandlers, commit_row};
@@ -54,7 +55,6 @@ pub use empty_state::empty_state;
 pub use graph_column_header::{ColumnDragStart, graph_column_header};
 pub use hunk_actions::hunk_actions;
 pub use hunk_header::hunk_header;
-pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use image_compare::image_compare;
 pub use insight_charts::{
     InsightsHandler, bar_chart, churn_segments, commit_lines, heat_calendar, punch_grid, stat_tile,

@@ -17,8 +17,8 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
-mod insights;
 mod history_purge;
+mod insights;
 mod inspection;
 mod inspector;
 mod issues;
@@ -96,15 +96,15 @@ pub use graph::{
     CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns};
+pub use history_purge::{
+    HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
+    purge_job_id, repository_name,
+};
 pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
     InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
     PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
     parse_day, weekday_row,
-};
-pub use history_purge::{
-    HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
-    purge_job_id, repository_name,
 };
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
@@ -157,9 +157,8 @@ pub use repository_commands::{
     remote_host_label, settle_command_failure,
 };
 pub use repository_pull_requests::{
-    LinkedView, LocalRowView,
-    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositoryPullRequestsModel,
-    SyncOutcome, sync_outcome,
+    LinkedView, LocalRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
+    RepositoryPullRequestsModel, SyncOutcome, sync_outcome,
 };
 pub use repository_settings::{
     RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,

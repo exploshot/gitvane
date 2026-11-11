@@ -39,11 +39,11 @@ use crate::model::{
     GraphModel, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
     InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementModel,
     OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsModel,
-    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
-    SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px, sidebar_sections,
+    unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -70,9 +70,9 @@ mod commands;
 mod context_menu;
 mod coupling;
 mod dependencies;
-mod insights;
 mod history_purge;
 mod host;
+mod insights;
 mod issues;
 mod management;
 mod operations;

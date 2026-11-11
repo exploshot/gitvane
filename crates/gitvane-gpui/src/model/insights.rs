@@ -489,7 +489,11 @@ impl InsightsModel {
         }
     }
 
-    fn calendar_grid(&self, calendar: &[ActivityDay], today: i64) -> Vec<Vec<Option<CalendarCell>>> {
+    fn calendar_grid(
+        &self,
+        calendar: &[ActivityDay],
+        today: i64,
+    ) -> Vec<Vec<Option<CalendarCell>>> {
         let (_, through) = self.bounds(today);
         let start = through - (CALENDAR_DAYS - 1);
         let peak_day = calendar.iter().map(|day| day.commits).fold(0, u64::max);
@@ -586,7 +590,8 @@ impl InsightsModel {
 }
 
 fn stat_tiles(calendar: &[ActivityDay], commits: u64, lines_complete: bool) -> Vec<StatTile> {
-    let mut stats = vec![StatTile { label: copy::INSIGHTS_TOTAL_COMMITS, value: commits.to_string() }];
+    let mut stats =
+        vec![StatTile { label: copy::INSIGHTS_TOTAL_COMMITS, value: commits.to_string() }];
     if lines_complete {
         stats.push(StatTile {
             label: copy::INSIGHTS_TOTAL_ADDITIONS,

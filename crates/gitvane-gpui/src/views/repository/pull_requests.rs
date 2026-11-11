@@ -132,14 +132,7 @@ impl RepositoryView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(
-                &jobs,
-                &messages,
-                copy::JOB_LOADING_CI_INSIGHTS,
-                loading,
-                cx,
-            )
-            .await;
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_CI_INSIGHTS, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {

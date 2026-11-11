@@ -8,8 +8,11 @@ use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
     GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
-use crate::model::{CommitRowView, CommitSelection, GraphModel, SelectionGesture};
-use crate::molecules::{CommitRowHandlers, commit_row, empty_state, uncommitted_row};
+use crate::model::{CommitRowView, CommitSelection, GraphColumns, GraphModel, SelectionGesture};
+use crate::molecules::{
+    ColumnDragStart, CommitRowHandlers, commit_row, empty_state, graph_column_header,
+    uncommitted_row,
+};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
@@ -22,6 +25,7 @@ pub struct CommitGraph<'a> {
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
     pub members: &'a CommitSelection,
+    pub columns: &'a GraphColumns,
     pub menu: Option<&'a str>,
     pub uncommitted: usize,
     pub uncommitted_selected: bool,
@@ -64,6 +68,7 @@ fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -
                 rail,
                 props.selected == Some(view.sha.as_str()),
                 props.members.contains(&view.sha),
+                props.columns,
                 menu,
                 CommitRowHandlers {
                     select: Box::new(move |event, _, cx| {
@@ -90,6 +95,7 @@ pub fn commit_graph(
     on_select: &CommitSelect,
     on_menu: &CommitAction,
     on_uncommitted: &UncommittedSelect,
+    on_column: &ColumnDragStart,
 ) -> Div {
     let open = Rc::clone(on_uncommitted);
     let working = (props.uncommitted > 0).then(|| {
@@ -113,6 +119,7 @@ pub fn commit_graph(
         .min_w_0()
         .min_h_0()
         .child(div().p_2().debug_selector(|| GRAPH_SEARCH_SELECTOR.to_owned()).child(search))
+        .child(graph_column_header(props.columns, on_column))
         .children(working)
         .child(body)
         .child(

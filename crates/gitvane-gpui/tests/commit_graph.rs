@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    CommitSelection, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
+    CommitSelection, GraphColumn, GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest,
+    SelectionGesture,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -383,6 +384,38 @@ fn a_range_selects_every_commit_between_the_anchor_and_the_target() {
     assert!(range.iter().all(|member| selection.contains(member)));
     assert!(!selection.contains(&sha(7)));
     assert_eq!(selection.compare_endpoints(), Some((sha(6).as_str(), sha(3).as_str())));
+}
+
+#[test]
+fn dragging_a_column_handle_left_widens_it_within_its_bounds() {
+    let mut columns = GraphColumns::default();
+    let start = columns.width(GraphColumn::Author);
+    columns.begin(GraphColumn::Author, 500.0);
+    assert_eq!(columns.dragging(), Some(GraphColumn::Author));
+    columns.drag_to(450.0);
+    assert_eq!(columns.width(GraphColumn::Author), start + 50.0);
+    columns.drag_to(-10_000.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MAX_PX);
+    columns.drag_to(10_000.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+    columns.end();
+    assert!(columns.dragging().is_none());
+    columns.drag_to(0.0);
+    assert_eq!(columns.width(GraphColumn::Author), theme::GRAPH_AUTHOR_MIN_PX);
+}
+
+#[test]
+fn every_metadata_column_resizes_independently() {
+    let mut columns = GraphColumns::default();
+    let before: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+    columns.begin(GraphColumn::Sha, 100.0);
+    columns.drag_to(60.0);
+    columns.end();
+    let after: Vec<f32> = GraphColumn::ALL.iter().map(|column| columns.width(*column)).collect();
+    assert_eq!(before.len(), 3);
+    let changed: Vec<usize> =
+        (0..before.len()).filter(|index| before[*index] != after[*index]).collect();
+    assert_eq!(changed, vec![1]);
 }
 
 struct Fixture {

@@ -270,6 +270,17 @@ pub const GRAPH_STATUS_SELECTOR: &str = "graph-status";
 pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
 pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
 pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
+pub const GRAPH_HEADER_SELECTOR: &str = "graph-column-header";
+const GRAPH_COLUMN_HANDLE_PREFIX: &str = "graph-column-handle-";
+
+pub fn graph_column_handle_selector(label: &str) -> String {
+    format!("{GRAPH_COLUMN_HANDLE_PREFIX}{label}")
+}
+
+pub fn graph_column_handle_id(label: &str) -> SharedString {
+    SharedString::from(graph_column_handle_selector(label))
+}
+
 pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
 pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";

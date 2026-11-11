@@ -32,13 +32,13 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task}
 use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
     ComposerField, ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect,
-    DiffLayout, DiffModel, DiscardTarget, FileInspection, FileLocation, GraphModel,
-    HunkAction as HunkKind, InspectionEffect, InspectionMode, LoadEffect, LoadGate,
+    DiffLayout, DiffModel, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns,
+    GraphModel, HunkAction as HunkKind, InspectionEffect, InspectionMode, LoadEffect, LoadGate,
     ManagementModel, OperationsModel, PageEffect, RepositoryData, SelectionGesture,
     WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
     close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
 };
-use crate::molecules::{empty_state, hunk_actions};
+use crate::molecules::{ColumnDragStart, empty_state, hunk_actions};
 use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
     DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
@@ -87,6 +87,7 @@ pub struct RepositoryView {
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_members: CommitSelection,
+    graph_columns: GraphColumns,
     graph_menu: Option<String>,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
@@ -160,6 +161,7 @@ impl RepositoryView {
             graph_focus: cx.focus_handle(),
             graph_selected: None,
             graph_members: CommitSelection::default(),
+            graph_columns: GraphColumns::default(),
             graph_menu: None,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
@@ -1069,7 +1071,21 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
+        self.graph_columns.begin(column, pointer_x);
+        cx.notify();
+    }
+
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.graph_columns.dragging().is_some() {
+            if event.pressed_button == Some(MouseButton::Left) {
+                self.graph_columns.drag_to(f32::from(event.position.x));
+            } else {
+                self.graph_columns.end();
+            }
+            cx.notify();
+            return;
+        }
         let Some((origin_x, origin_width)) = self.drag else {
             return;
         };
@@ -1083,6 +1099,7 @@ impl RepositoryView {
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
+        self.graph_columns.end();
         if self.drag.take().is_some() {
             cx.notify();
         }
@@ -1188,6 +1205,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.select_working(0, cx));
             })
         };
+        let on_column: ColumnDragStart = {
+            let entity = entity.clone();
+            Rc::new(move |column: GraphColumn, pointer_x: f32, cx: &mut App| {
+                entity.update(cx, |view, cx| view.begin_column_drag(column, pointer_x, cx));
+            })
+        };
         let history = commit_graph(
             div().child(search),
             &CommitGraph {
@@ -1196,6 +1219,7 @@ impl RepositoryView {
                 scroll: &self.graph_scroll,
                 selected: self.graph_selected.as_deref(),
                 members: &self.graph_members,
+                columns: &self.graph_columns,
                 menu: self.graph_menu.as_deref(),
                 uncommitted: self.working.change_count(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
@@ -1203,6 +1227,7 @@ impl RepositoryView {
             &on_commit,
             &on_menu,
             &on_uncommitted,
+            &on_column,
         );
         let on_layout: LayoutAction = {
             let entity = entity.clone();

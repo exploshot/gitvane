@@ -29,6 +29,10 @@ pub fn compare_subject(old: &str, new: &str) -> String {
     format!("{old}..{new}")
 }
 
+pub const GRAPH_COLUMN_MESSAGE: &str = "Message";
+pub const GRAPH_COLUMN_AUTHOR: &str = "Author";
+pub const GRAPH_COLUMN_SHA: &str = "SHA";
+pub const GRAPH_COLUMN_DATE: &str = "Date";
 pub const UNCOMMITTED_CHANGES: &str = "Uncommitted changes";
 
 pub fn uncommitted_count(count: usize) -> String {

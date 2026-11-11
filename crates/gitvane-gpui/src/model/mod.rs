@@ -9,6 +9,7 @@ mod engine;
 mod footer;
 mod form_focus;
 mod graph;
+mod graph_columns;
 mod inspection;
 mod layer_form;
 mod live_effect;
@@ -59,6 +60,7 @@ pub use diff::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use graph_columns::{GraphColumn, GraphColumns};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,

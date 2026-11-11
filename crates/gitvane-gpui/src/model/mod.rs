@@ -25,6 +25,7 @@ mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod remote_host;
 mod remote_workers;
 mod repository;
 mod repository_commands;
@@ -113,6 +114,7 @@ pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,
 };
+pub use remote_host::{RemoteHostView, remote_host_section};
 pub use repository::{
     Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
     RefSectionKind, RepositoryData, WatchStartEffect, close_surfaces, mutation_unavailable_reason,

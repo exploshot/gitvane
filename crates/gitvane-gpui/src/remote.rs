@@ -6,13 +6,14 @@ use std::time::Duration;
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
 use gitvane_core::live_jobs::connection_failure;
 use gitvane_core::remote_connections::{
-    ReleaseTransportInputs, consented_release_transport, load_packaged_daemon_catalog,
+    ReleaseTransportInputs, SshProbeFailure, consented_release_transport, discover_ssh_binary,
+    load_packaged_daemon_catalog, remote_host_specs_impl,
 };
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
 };
 use gitvane_core::remote_reopen::{
-    RemoteSession, SessionRemoteReopener, consent_target_for_recent, launch_session_worker,
+    RemoteHostSummary, RemoteSession, SessionRemoteReopener, consent_target_for_recent, launch_session_worker,
     list_session_worker_profiles, session_worktree_blocked,
 };
 use gitvane_core::remote_workers::{
@@ -20,6 +21,7 @@ use gitvane_core::remote_workers::{
     RemoteWorkerSubscription, SendOutput,
 };
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentList, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
     ResourceBundleStatus,
@@ -110,6 +112,23 @@ impl RemoteRuntime {
 
     fn session(&self, endpoint: &str) -> Result<Arc<dyn RemoteSession>> {
         self.reopener.session(endpoint)?.ok_or(Error::RemoteSessionUnavailable)
+    }
+
+    pub fn host_summary(&self, endpoint: &str) -> Result<RemoteHostSummary> {
+        self.reopener.host_summary(endpoint)
+    }
+
+    pub fn host_specs(&self, request: RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> {
+        run_on(&self.handle, async move {
+            remote_host_specs_impl(&request, discover_ssh_binary).await.map_err(
+                |failure| match failure {
+                    SshProbeFailure::Setup(error) => error,
+                    SshProbeFailure::Probe(error) => {
+                        Error::RemoteConnection { message: error.to_string() }
+                    }
+                },
+            )
+        })
     }
 
     pub fn worker_origin(&self, endpoint: &str) -> Result<RemoteWorkerOrigin> {

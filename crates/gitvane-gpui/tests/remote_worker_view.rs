@@ -16,12 +16,12 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    WORKER_PANEL_SELECTOR, toolbar_action_id,
+    REPOSITORY_SIDEBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::CommitDrafts;
+use gitvane_gpui::model::{CommitDrafts, RemoteHostView, remote_host_section};
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
@@ -57,6 +57,7 @@ const LEASE: &str = "0123456789abcdef0123456789abcdef";
 const OUTPUT_TEXT: &str = "worker output";
 const TYPED_INPUT: &str = "go";
 const END_REASON: &str = "worker host went away";
+const HOST_ROW_COUNT: usize = 3;
 const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
@@ -114,9 +115,15 @@ fn no_leases() -> RepositoryResult {
     })
 }
 
+const DAEMON_VERSION: &str = "test-daemon";
+
 impl RemoteSession for ScriptedSession {
     fn endpoints(&self) -> Vec<String> {
         vec![ENDPOINT.to_owned()]
+    }
+
+    fn daemon_version(&self) -> String {
+        DAEMON_VERSION.to_owned()
     }
 
     fn request(&self, _endpoint: String, operation: RepositoryOperation) -> RequestFuture<'_> {
@@ -420,6 +427,25 @@ fn a_remote_endpoint_renders_the_workers_panel_without_a_load_failure() {
     assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
     let shown = summaries(&mounted, window);
     assert!(!shown.iter().any(|summary| summary == copy::REPOSITORY_LOAD_FAILED));
+    drop(mounted.view);
+}
+
+#[test]
+fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    let host = RemoteHostView { daemon_version: String::new(), repositories: 0, specs: None };
+    let rows: Vec<String> = remote_host_section(&host).groups[0]
+        .rows
+        .iter()
+        .map(|row| ref_row_selector(&row.id))
+        .collect();
+    assert_eq!(rows.len(), HOST_ROW_COUNT);
+    wait_redrawn(window, "remote host rows", |cx| {
+        support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
+            && rows.iter().all(|row| support::bounds(cx, row.clone()).is_some())
+    });
     drop(mounted.view);
 }
 

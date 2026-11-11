@@ -1,5 +1,7 @@
 use gitvane_gpui::shortcuts::{
-    Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, ShortcutRegistry,
+    COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID,
+    PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry,
+    UNSTAGE_SELECTED_ID, ZOOM_IN_ID, ZOOM_OUT_ID, ZOOM_RESET_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -131,4 +133,103 @@ fn sections_group_filter_and_drop_empty_groups() {
     let by_group = registry.sections("workspace");
     assert!(by_group.iter().any(|(_, rows)| rows.iter().any(|row| row.id == OPEN_SHORTCUTS_ID)));
     assert!(registry.sections("no such shortcut").is_empty());
+}
+
+#[test]
+fn repository_actions_carry_the_vue_default_chords() {
+    let expected = [
+        (FETCH_REPOSITORY_ID, "⌘⇧F"),
+        (PULL_REPOSITORY_ID, "⌘⇧L"),
+        (PUSH_REPOSITORY_ID, "⌘⌥P"),
+        (COMMIT_STAGED_ID, "⌘Enter"),
+        (STAGE_SELECTED_ID, "+"),
+        (UNSTAGE_SELECTED_ID, "-"),
+        (REFRESH_REPOSITORY_ID, "⌘R"),
+    ];
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let repo_actions =
+        registry.entries().iter().filter(|entry| entry.group == "Repo actions").count();
+    assert_eq!(repo_actions, expected.len());
+    for (id, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
+    }
+}
+
+#[test]
+fn plain_key_actions_are_scoped_outside_text_fields() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let scoped: Vec<&str> = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.context.is_some())
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(scoped, [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID]);
+    assert!(registry.entries().iter().filter(|entry| entry.context.is_none()).count() >= 5);
+}
+
+#[test]
+fn zoom_actions_are_workspace_chords_without_a_context() {
+    let expected = [(ZOOM_IN_ID, "⌘="), (ZOOM_OUT_ID, "⌘-"), (ZOOM_RESET_ID, "⌘0")];
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let workspace = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.group == "Workspace" && entry.id != OPEN_SHORTCUTS_ID)
+        .count();
+    assert_eq!(workspace, expected.len());
+    for (id, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        assert!(entry.is_some_and(|entry| entry.context.is_none()), "{id}");
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
+    }
+}
+
+const VUE_CHORDS: [(&str, &str); 14] = [
+    (OPEN_SHORTCUTS_ID, "cmd-/"),
+    (ZOOM_IN_ID, "cmd-="),
+    (ZOOM_IN_ID, "cmd-+"),
+    (ZOOM_IN_ID, "cmd-shift-="),
+    (ZOOM_IN_ID, "cmd-shift-+"),
+    (ZOOM_OUT_ID, "cmd--"),
+    (ZOOM_RESET_ID, "cmd-0"),
+    (STAGE_SELECTED_ID, "+"),
+    (STAGE_SELECTED_ID, "="),
+    (UNSTAGE_SELECTED_ID, "-"),
+    (COMMIT_STAGED_ID, "cmd-enter"),
+    (FETCH_REPOSITORY_ID, "cmd-shift-f"),
+    (PULL_REPOSITORY_ID, "cmd-shift-l"),
+    (PUSH_REPOSITORY_ID, "cmd-alt-p"),
+];
+
+#[test]
+fn every_vue_chord_is_bound_to_its_action() {
+    let bound = ShortcutRegistry::defaults(Platform::Mac).keystrokes();
+    assert!(bound.len() >= VUE_CHORDS.len());
+    for (id, keystroke) in VUE_CHORDS {
+        assert!(
+            bound.iter().any(|(bound_id, bound_keystroke)| {
+                *bound_id == id && bound_keystroke == keystroke
+            }),
+            "{id} should bind {keystroke}"
+        );
+    }
+}
+
+#[test]
+fn a_rebound_action_drops_its_alias_chords() {
+    let saved = settings(&[(ZOOM_IN_ID, "Mod+KeyJ")]);
+    let registry = ShortcutRegistry::with_overrides(Platform::Mac, &saved).expect("registry");
+    let zoom_in = registry
+        .keystrokes()
+        .into_iter()
+        .filter(|(id, _)| *id == ZOOM_IN_ID)
+        .map(|(_, keystroke)| keystroke)
+        .collect::<Vec<_>>();
+    assert_eq!(zoom_in, ["cmd-j"]);
 }

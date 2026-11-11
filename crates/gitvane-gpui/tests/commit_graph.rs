@@ -1444,6 +1444,7 @@ const EDGE_ROWS: usize = 4;
 fn edge_rails(child_lane: usize, parent_lane: usize) -> Vec<RowRail> {
     let mut chain = page(SNAPSHOT, 0, EDGE_ROWS, false);
     chain.layout[0].lane = child_lane;
+    chain.nodes[0].parents = vec![sha(EDGE_ROWS - 1)];
     chain.layout[0].edges = vec![GraphLayoutEdge {
         parent_sha: sha(EDGE_ROWS - 1),
         parent_lane,

@@ -1830,6 +1830,7 @@ impl RepositoryView {
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_3()
             .px(px(theme::PANEL_PADDING_X_PX))

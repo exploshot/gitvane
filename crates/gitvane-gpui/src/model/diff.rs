@@ -443,6 +443,10 @@ impl DiffModel {
         self.subject.as_deref()
     }
 
+    pub fn new_paths(&self) -> Vec<String> {
+        self.files.iter().filter_map(|file| file.new_path.clone()).collect()
+    }
+
     pub fn file_count(&self) -> usize {
         self.files.len()
     }

@@ -1,11 +1,13 @@
 mod account_form;
 mod attention;
+mod ci_insights;
 mod code_search;
 mod commit_selection;
 mod composer;
 mod conflicts;
 mod context_menu;
 mod coupling;
+mod dependency_insights;
 mod detail;
 mod diff;
 mod engine;
@@ -14,7 +16,6 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
-mod ci_insights;
 mod insights;
 mod inspection;
 mod inspector;
@@ -69,6 +70,9 @@ pub use context_menu::{
     items, submit,
 };
 pub use coupling::{CouplingNotice, coupling_notices};
+pub use dependency_insights::{
+    DependencyBannerView, DependencyInsightsModel, DependencyLoad, DependencyRowView,
+};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, Unavailable,

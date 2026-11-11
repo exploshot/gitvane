@@ -850,3 +850,9 @@ const CI_TRENDS_PREFIX: &str = "ci-insights-open-";
 pub fn ci_trends_id(key: &str) -> SharedString {
     SharedString::from(format!("{CI_TRENDS_PREFIX}{key}"))
 }
+pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
+const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
+
+pub fn dependency_row_selector(path: &str) -> String {
+    format!("{DEPENDENCY_ROW_PREFIX}{path}")
+}

@@ -163,3 +163,7 @@ path = "tests/repository_insights.rs"
 [[test]]
 name = "ci_insights"
 path = "tests/ci_insights.rs"
+
+[[test]]
+name = "dependency_insights"
+path = "tests/dependency_insights.rs"

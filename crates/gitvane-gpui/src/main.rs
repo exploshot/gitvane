@@ -110,7 +110,8 @@ fn main() {
     };
     let settings_store = Arc::clone(&store);
     let repository_runtime = RepositoryRuntime::new(handle.clone(), Arc::clone(&session))
-        .with_remote(Arc::clone(&remote));
+        .with_remote(Arc::clone(&remote))
+        .with_dependency_insights(Arc::clone(&store), data_dir.clone());
     let managed_backend = match ManagedBackend::new(
         handle.clone(),
         Arc::clone(&store),

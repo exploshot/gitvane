@@ -8,7 +8,7 @@ use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::{
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DependencyAnalysisScope, DependencyComparison,
     DependencyInsight, DependencyInsightReport, DependencyInsightSelector,
-    DependencyInsightSettings, Ecosystem, PackageSource,
+    DependencyInsightSettings, DependencyInsightStatus, Ecosystem, PackageSource,
 };
 
 const INVALID_REPOSITORY: &str = "repository identity is not UTF-8";
@@ -19,8 +19,81 @@ const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 const OID_HEX_LENGTH: usize = 40;
 const MIN_OID_PREFIX_LENGTH: usize = 4;
 pub const MAX_ONLINE_SCAN_ROWS: usize = 1024;
+pub const DEPENDENCY_SOURCE_FILES: [&str; 4] =
+    ["package.json", "Cargo.toml", "pnpm-lock.yaml", "Cargo.lock"];
+const STATUS_PRIORITY: [DependencyInsightStatus; 7] = [
+    DependencyInsightStatus::Failed,
+    DependencyInsightStatus::Vulnerable,
+    DependencyInsightStatus::Stale,
+    DependencyInsightStatus::Offline,
+    DependencyInsightStatus::Unsupported,
+    DependencyInsightStatus::Unknown,
+    DependencyInsightStatus::Clear,
+];
+const DIFF_SELECTION_ID: &str = "gitvane-diff";
+const DIFF_GENERATION: u32 = 1;
 const INVALID_VISIBLE_SELECTION: &str =
     "online scan requires distinct dependencies visible in the diff";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFileSummary {
+    pub path: String,
+    pub status: Option<DependencyInsightStatus>,
+    pub dependencies: usize,
+    pub advisories: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDiffSummary {
+    pub online: bool,
+    pub files: Vec<DependencyFileSummary>,
+}
+
+pub fn is_dependency_source(path: &str) -> bool {
+    DEPENDENCY_SOURCE_FILES.iter().any(|name| {
+        path == *name || path.strip_suffix(name).is_some_and(|rest| rest.ends_with('/'))
+    })
+}
+
+pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileSummary {
+    let own: Vec<&DependencyInsight> = head
+        .iter()
+        .filter(|insight| {
+            insight.identity.manifest_path == path
+                || insight.resolved.as_ref().is_some_and(|resolved| resolved.lockfile_path == path)
+        })
+        .collect();
+    DependencyFileSummary {
+        path: path.to_owned(),
+        status: STATUS_PRIORITY
+            .into_iter()
+            .find(|status| own.iter().any(|insight| insight.status == *status)),
+        dependencies: own.len(),
+        advisories: own.iter().map(|insight| insight.findings.len()).sum(),
+    }
+}
+
+pub fn diff_summary(
+    repo_path: &Path,
+    head_revision: &str,
+    base_revision: Option<&str>,
+    paths: &[String],
+    directory: &Path,
+    settings: &DependencyInsightSettings,
+) -> Result<DependencyDiffSummary> {
+    let scope = DependencyAnalysisScope {
+        selection_id: DIFF_SELECTION_ID.to_owned(),
+        generation: DIFF_GENERATION,
+        head_revision: head_revision.to_owned(),
+        base_revision: base_revision.map(str::to_owned),
+        ecosystems: settings.enabled_ecosystems.clone(),
+    };
+    let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
+    Ok(DependencyDiffSummary {
+        online: !settings.offline_only && settings.online_scan_enabled,
+        files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
+    })
+}
 
 fn invalid(detail: &str) -> Error {
     Error::DependencyInsights {

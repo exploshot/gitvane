@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderAccount;
@@ -38,6 +39,8 @@ use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
+const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
@@ -194,6 +197,12 @@ pub struct RepositoryRuntime {
     handle: Handle,
     session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
+    dependencies: Option<Arc<DependencySource>>,
+}
+
+struct DependencySource {
+    store: Arc<store::SqlStore>,
+    directory: PathBuf,
 }
 
 pub enum WatchMessage {
@@ -244,7 +253,16 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None }
+        Self { handle, session, remote: None, dependencies: None }
+    }
+
+    pub fn with_dependency_insights(
+        mut self,
+        store: Arc<store::SqlStore>,
+        directory: PathBuf,
+    ) -> Self {
+        self.dependencies = Some(Arc::new(DependencySource { store, directory }));
+        self
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
@@ -647,6 +665,25 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::Coupling { paths: paths.clone() })
                 .await?
                 .coupling_report(&paths)
+        })
+    }
+
+    pub fn dependency_summary(
+        &self,
+        path: PathBuf,
+        head: String,
+        base: Option<String>,
+        paths: Vec<String>,
+    ) -> RuntimeFuture<DependencyDiffSummary> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            run_blocking(DEPENDENCY_OPERATION, move || {
+                let settings = configured_settings(&source.store)?;
+                diff_summary(&path, &head, base.as_deref(), &paths, &source.directory, &settings)
+            })
+            .await
         })
     }
 

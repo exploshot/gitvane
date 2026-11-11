@@ -1,16 +1,17 @@
 mod account_connect;
 mod attention_panel;
 mod background_jobs;
+mod ci_insights;
 mod code_search;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
 mod consent_dialog;
 mod context_menu;
+mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;
 mod icon_rail;
-mod ci_insights;
 mod insights;
 mod layer_build;
 mod management;
@@ -37,6 +38,7 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use ci_insights::{CiInsightsHandler, ci_insights_panel};
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
@@ -45,10 +47,10 @@ pub use commit_detail::{
 pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, UncommittedSelect, commit_graph};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
+pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;
-pub use ci_insights::{CiInsightsHandler, ci_insights_panel};
 pub use insights::{insights_panel, insights_toolbar};
 pub use layer_build::layer_build;
 pub use management::{ManagementHandler, management_panel, management_toolbar};

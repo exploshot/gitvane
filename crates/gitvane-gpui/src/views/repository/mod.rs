@@ -34,10 +34,10 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task}
 use crate::model::{
     Before, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
-    ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
-    DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, LineAnchor,
-    LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
+    ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout,
+    DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns,
+    GraphModel, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
+    LineAnchor, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
     RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
     SourcePhase, SplitDrag, SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect,
     WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
@@ -67,6 +67,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod context_menu;
 mod coupling;
+mod dependencies;
 mod insights;
 mod management;
 mod operations;
@@ -144,6 +145,7 @@ pub struct RepositoryView {
     operations: OperationsModel,
     management: ManagementModel,
     insights: InsightsModel,
+    dependencies: DependencyInsightsModel,
     insights_from_focus: FocusHandle,
     insights_through_focus: FocusHandle,
     settings: RepositorySettingsModel,
@@ -246,6 +248,7 @@ impl RepositoryView {
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
             insights: InsightsModel::default(),
+            dependencies: DependencyInsightsModel::default(),
             insights_from_focus: cx.focus_handle(),
             insights_through_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
@@ -501,6 +504,7 @@ impl RepositoryView {
         let Some(end) = self.graph_selected.clone() else {
             self.detail.reset();
             self.diff.reset();
+            self.dependencies.clear();
             cx.notify();
             return false;
         };
@@ -529,6 +533,7 @@ impl RepositoryView {
     fn load_compare(&mut self, old: String, new: String, cx: &mut Context<Self>) {
         let short = |sha: &str| sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         let subject = copy::compare_subject(&short(&old), &short(&new));
+        self.dependencies.clear();
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, cx);
     }
@@ -691,6 +696,7 @@ impl RepositoryView {
 
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
+        self.dependencies.set_commit(sha, &parents);
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         self.load_diff_with(&short, loading, cx);
     }
@@ -723,6 +729,7 @@ impl RepositoryView {
         match self.diff.apply(generation, outcome) {
             DiffEffect::Applied => {
                 self.scroll_to_pending_file(cx);
+                self.load_dependencies(cx);
                 self.load_images(generation, cx)
             }
             DiffEffect::Failed(detail) => self
@@ -853,6 +860,7 @@ impl RepositoryView {
         self.working_side = Some(side);
         self.pending_discard = None;
         self.source.close_unless_dirty();
+        self.dependencies.clear();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.path.clone(), side.diff_target());
@@ -1849,6 +1857,7 @@ impl RepositoryView {
                     .child(operation.banner())
             }))
             .children(self.workers_panel(window, cx))
+            .children(self.dependency_banner())
             .child(
                 div()
                     .flex()

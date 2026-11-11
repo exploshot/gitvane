@@ -980,7 +980,7 @@ pub struct CheckoutOutcome {
     pub refusal_reason: Option<CheckoutRefusalReason>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 #[serde(deny_unknown_fields)]
 pub struct BranchCreateRequest {

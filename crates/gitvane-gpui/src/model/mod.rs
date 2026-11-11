@@ -103,8 +103,8 @@ pub use repository::{
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
-    ToolbarAction, command_unavailable, default_remote_name, policy_label, remote_host_label,
-    settle_command_failure,
+    RepositoryShortcut, ToolbarAction, command_unavailable, default_remote_name, policy_label,
+    remote_host_label, settle_command_failure,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{

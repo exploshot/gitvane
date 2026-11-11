@@ -1,3 +1,6 @@
+use std::collections::HashSet;
+
+use gitvane_gpui::atoms::{IconName, ref_glyph};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::ref_row_selector;
 use gitvane_gpui::model::{RefRowKind, RefRowView};
@@ -67,8 +70,26 @@ fn rows_are_vue_height_and_inset_in_both_indent_modes() {
 
 #[test]
 fn selected_rows_fill_with_the_accent_background() {
-    assert_eq!(ref_row_fill(true), Some(theme::palette().accent_bg));
-    assert_eq!(ref_row_fill(false), None);
+    let rows = rows();
+    let (current, other): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.current);
+    assert!(!current.is_empty() && !other.is_empty());
+    let accent = Some(theme::palette().accent_bg);
+    for row in &rows {
+        assert_eq!(ref_row_fill(row, true), accent);
+    }
+    for row in current {
+        assert_eq!(ref_row_fill(row, false), accent);
+    }
+    for row in other {
+        assert_eq!(ref_row_fill(row, false), None);
+    }
+}
+
+#[test]
+fn ref_kinds_have_distinct_glyphs() {
+    let glyphs: HashSet<IconName> = KINDS.into_iter().map(ref_glyph).collect();
+    assert_eq!(glyphs.len(), KINDS.len());
+    assert!(glyphs.len() >= 3);
 }
 
 #[test]

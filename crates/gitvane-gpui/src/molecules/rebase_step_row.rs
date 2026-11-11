@@ -53,7 +53,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .flex()
                 .items_center()
                 .gap_3()
-                .h(gpui::px(theme::REF_ROW_HEIGHT_PX))
+                .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
                 .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).child(text_action(
                     rebase_step_id(row.index),
                     row.label,

@@ -469,6 +469,7 @@ pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;
 pub const REF_ROW_HEIGHT_PX: f32 = 28.0;
+pub const REBASE_STEP_ROW_HEIGHT_PX: f32 = 26.0;
 pub const REF_ROW_INDENT_PX: f32 = 14.0;
 pub const REF_ROW_INSET_PX: f32 = 4.0;
 pub const REF_ROW_PADDING_X_PX: f32 = 8.0;

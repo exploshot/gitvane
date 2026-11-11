@@ -258,13 +258,14 @@ pub(super) fn matches_query(label: &str, query: &str) -> bool {
 }
 
 fn branch_row(branch: &BranchRef, label: String, kind: RefRowKind, prefix: &str) -> RefRowView {
+    let tracked = u32::from(branch.upstream.is_some());
     RefRowView {
         id: format!("{prefix}{}", branch.full_name),
         kind,
         label,
         current: branch.is_head,
-        ahead: branch.ahead,
-        behind: branch.behind,
+        ahead: tracked * branch.ahead,
+        behind: tracked * branch.behind,
     }
 }
 

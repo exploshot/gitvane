@@ -14,6 +14,10 @@ fn counter(text: String, color: u32) -> Div {
     div().flex_none().child(SharedString::from(text)).text_color(rgb(color))
 }
 
+fn diverged(row: &RefRowView) -> bool {
+    row.ahead > 0 || row.behind > 0
+}
+
 fn counters(row: &RefRowView) -> Div {
     let palette = theme::palette();
     div()
@@ -23,16 +27,15 @@ fn counters(row: &RefRowView) -> Div {
         .gap(px(theme::REF_ROW_COUNTER_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
-        .when(row.ahead > 0, |element| {
-            element.child(counter(copy::ahead_arrow(row.ahead), palette.success))
-        })
-        .when(row.behind > 0, |element| {
-            element.child(counter(copy::behind_arrow(row.behind), palette.blue))
+        .when(diverged(row), |element| {
+            element
+                .child(counter(copy::ahead_arrow(row.ahead), palette.success))
+                .child(counter(copy::behind_arrow(row.behind), palette.blue))
         })
 }
 
-pub fn ref_row_fill(selected: bool) -> Option<u32> {
-    selected.then(|| theme::palette().accent_bg)
+pub fn ref_row_fill(row: &RefRowView, selected: bool) -> Option<u32> {
+    (selected || row.current).then(|| theme::palette().accent_bg)
 }
 
 pub fn ref_row(
@@ -50,7 +53,7 @@ pub fn ref_row(
         theme::REF_ROW_PADDING_X_PX
     };
     let label_color = if row.current { palette.text } else { palette.text_muted };
-    let hover_fill = ref_row_fill(selected).unwrap_or(palette.surface);
+    let hover_fill = ref_row_fill(row, selected).unwrap_or(palette.surface);
     let base = div()
         .debug_selector(move || selector.clone())
         .relative()
@@ -65,7 +68,7 @@ pub fn ref_row(
         .text_size(px(theme::REF_ROW_TEXT_PX))
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
-        .when_some(ref_row_fill(selected), |element, fill| element.bg(rgb(fill)))
+        .when_some(ref_row_fill(row, selected), |element, fill| element.bg(rgb(fill)))
         .when(row.current, |element| {
             element.child(
                 div()

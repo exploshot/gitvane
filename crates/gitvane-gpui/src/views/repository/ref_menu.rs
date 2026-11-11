@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{AsyncApp, Context, WeakEntity};
 
@@ -10,6 +10,32 @@ use crate::model::{ContextCommand, ContextTarget, GraphRefAction, GraphRefView, 
 use crate::theme;
 
 impl RepositoryView {
+    pub(super) fn hover_commit(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
+        self.graph_hover_epoch += 1;
+        let epoch = self.graph_hover_epoch;
+        if self.graph_hover.take().is_some() {
+            cx.notify();
+        }
+        if !entered {
+            return;
+        }
+        let sha = sha.to_owned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            cx.background_executor()
+                .timer(Duration::from_millis(theme::GRAPH_HOVER_DELAY_MS))
+                .await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if view.graph_hover_epoch == epoch {
+                        view.graph_hover = view.graph.hover_for(&sha, Instant::now());
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn toggle_menu(&mut self, sha: &str, cx: &mut Context<Self>) {
         self.graph_menu_epoch += 1;
         let close = self.graph_menu.as_deref() == Some(sha) && self.graph_menu_pinned;

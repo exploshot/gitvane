@@ -11,7 +11,8 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    CommitRowView, CommitSelection, GraphColumns, GraphModel, GraphRefView, SelectionGesture,
+    CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel, GraphRefView,
+    SelectionGesture,
 };
 use crate::molecules::{
     ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, commit_row, empty_state,
@@ -21,6 +22,7 @@ use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
+pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type RefAct = Rc<dyn Fn(&GraphRefView, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
@@ -34,6 +36,7 @@ pub struct CommitGraph<'a> {
     pub columns: &'a GraphColumns,
     pub now: i64,
     pub menu: Option<&'a str>,
+    pub hover: Option<&'a GraphHover>,
     pub uncommitted: Option<usize>,
     pub uncommitted_selected: bool,
 }
@@ -46,6 +49,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_context: &'a ContextRequest,
     pub on_hover: &'a RefHover,
     pub on_act: &'a RefAct,
+    pub on_focus: &'a CommitFocus,
 }
 
 fn ref_menu(row: &CommitRowView, handlers: &CommitGraphHandlers) -> AnyElement {
@@ -82,13 +86,20 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
             let overflow = Rc::clone(handlers.on_menu);
             let request = Rc::clone(handlers.on_context);
             let hover = Rc::clone(handlers.on_hover);
-            let (select_sha, overflow_sha, context_sha, hover_sha) =
-                (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
+            let focus = Rc::clone(handlers.on_focus);
+            let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) = (
+                view.sha.clone(),
+                view.sha.clone(),
+                view.sha.clone(),
+                view.sha.clone(),
+                view.sha.clone(),
+            );
             let select_parents = view.parents.clone();
             commit_row(
                 &view,
                 rail,
                 CommitRowState {
+                    hover: props.hover,
                     selected: props.selected == Some(view.sha.as_str()),
                     member: props.members.contains(&view.sha),
                     now: props.now,
@@ -106,6 +117,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
                     }),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
                     hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
+                    focus: Box::new(move |hovered, _, cx| focus(&focus_sha, *hovered, cx)),
                     context: Box::new(move |event, _, cx| {
                         request(&context_sha, event.position, cx)
                     }),

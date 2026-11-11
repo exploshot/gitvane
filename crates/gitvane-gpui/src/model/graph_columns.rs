@@ -47,6 +47,11 @@ impl GraphColumn {
     }
 }
 
+pub fn rail_width(lanes: usize) -> f32 {
+    let rendered = lanes.min(theme::GRAPH_VISIBLE_LANES + 1);
+    (rendered as f32 * theme::GRAPH_LANE_WIDTH_PX).max(theme::GRAPH_RAIL_MIN_PX)
+}
+
 fn total(widths: &Widths) -> f32 {
     widths.iter().sum()
 }
@@ -63,6 +68,7 @@ pub struct GraphColumns {
     requested: Widths,
     available: f32,
     message_resized: bool,
+    rail_resized: bool,
     drag: Option<ColumnDrag>,
 }
 
@@ -72,6 +78,7 @@ impl Default for GraphColumns {
             requested: theme::GRAPH_COLUMN_DEFAULT_PX,
             available: 0.0,
             message_resized: false,
+            rail_resized: false,
             drag: None,
         }
     }
@@ -80,6 +87,12 @@ impl Default for GraphColumns {
 impl GraphColumns {
     pub fn set_available(&mut self, width: f32) {
         self.available = width.max(0.0);
+    }
+
+    pub fn set_lane_count(&mut self, lanes: usize) {
+        if !self.rail_resized {
+            self.requested[GraphColumn::Graph as usize] = rail_width(lanes);
+        }
     }
 
     fn effective(&self) -> Widths {
@@ -143,6 +156,7 @@ impl GraphColumns {
         self.requested[column as usize] = (drag.origin_width + pointer_x - drag.origin_x)
             .clamp(column.minimum(), column.maximum());
         self.message_resized |= column == GraphColumn::Message;
+        self.rail_resized |= column == GraphColumn::Graph;
     }
 
     pub fn end(&mut self) {

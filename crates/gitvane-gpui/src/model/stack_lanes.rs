@@ -30,13 +30,21 @@ fn flip(level: RailLevel) -> RailLevel {
     }
 }
 
-fn segment(from_lane: usize, to_lane: usize, from: RailLevel, to: RailLevel) -> RailSegment {
+fn segment(
+    row: usize,
+    (from_lane, to_lane): (usize, usize),
+    from: RailLevel,
+    to: RailLevel,
+) -> RailSegment {
     RailSegment {
         from_lane,
         to_lane,
         from: flip(from),
         to: flip(to),
         color_lane: from_lane.max(to_lane),
+        child_row: row,
+        parent_row: row,
+        parent_lane: to_lane,
     }
 }
 
@@ -44,7 +52,8 @@ pub fn stack_rails(stack: &Stack) -> Vec<(usize, RowRail)> {
     let order = preorder(stack);
     let mut waiting: Vec<Option<usize>> = Vec::new();
     let mut rows: Vec<(usize, RowRail)> = Vec::with_capacity(order.len());
-    for &index in order.iter().rev() {
+    for (position, &index) in order.iter().rev().enumerate() {
+        let row = order.len() - 1 - position;
         let arrivals: Vec<usize> = waiting
             .iter()
             .enumerate()
@@ -65,18 +74,28 @@ pub fn stack_rails(stack: &Stack) -> Vec<(usize, RowRail)> {
             .iter()
             .enumerate()
             .filter(|(_, slot)| slot.is_some_and(|waited| waited != index))
-            .map(|(lane, _)| segment(lane, lane, RailLevel::Top, RailLevel::Bottom))
+            .map(|(lane, _)| segment(row, (lane, lane), RailLevel::Top, RailLevel::Bottom))
             .collect();
         for &lane in &arrivals {
-            segments.push(segment(lane, lane, RailLevel::Top, RailLevel::Center));
+            segments.push(segment(row, (lane, lane), RailLevel::Top, RailLevel::Center));
             if lane != node_lane {
-                segments.push(segment(lane, node_lane, RailLevel::Center, RailLevel::Center));
+                segments.push(segment(
+                    row,
+                    (lane, node_lane),
+                    RailLevel::Center,
+                    RailLevel::Center,
+                ));
             }
             waiting[lane] = None;
         }
         if let Some(parent) = primary_parent(stack, index) {
             waiting[node_lane] = Some(parent);
-            segments.push(segment(node_lane, node_lane, RailLevel::Center, RailLevel::Bottom));
+            segments.push(segment(
+                row,
+                (node_lane, node_lane),
+                RailLevel::Center,
+                RailLevel::Bottom,
+            ));
         }
         rows.push((index, RowRail { node_lane, segments }));
     }

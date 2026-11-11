@@ -1,64 +1,106 @@
-use gpui::prelude::*;
-use gpui::{Bounds, Canvas, Pixels, Window, canvas, fill, point, px, rgb, size};
-use workspace_runtime::graph_rows::{RailLevel, RailSegment, RowRail};
+use std::time::Instant;
 
+use gpui::prelude::*;
+use gpui::{Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, point, px, rgb, size};
+use workspace_runtime::graph_rows::{RailSegment, RowRail};
+
+use crate::model::{
+    Dimming, GraphHover, NodeShape, Vertex, edge_spans, lane_color, lane_x, node_shape,
+};
 use crate::theme;
 
 const HALF: f32 = 0.5;
 const DIAMETER_PER_RADIUS: f32 = 2.0;
+const SOLID_FILL: (f32, f32) = (0.0, 1.0);
 
-fn lane_x(origin: f32, lane: usize) -> f32 {
-    origin + (lane.min(theme::GRAPH_VISIBLE_LANES) as f32 + HALF) * theme::GRAPH_LANE_WIDTH_PX
+fn pixel_point((x, y): Vertex) -> Point<Pixels> {
+    point(px(x), px(y))
 }
 
-fn level_y(origin: f32, height: f32, level: RailLevel) -> f32 {
-    match level {
-        RailLevel::Top => origin,
-        RailLevel::Center => origin + height * HALF,
-        RailLevel::Bottom => origin + height,
+fn solid() -> (Point<f32>, Point<f32>, Point<f32>) {
+    let (s, t) = SOLID_FILL;
+    (point(s, t), point(s, t), point(s, t))
+}
+
+fn stroke(a: Vertex, b: Vertex) -> Option<Path<Pixels>> {
+    let half = theme::GRAPH_EDGE_WIDTH_PX * HALF;
+    let length = (b.0 - a.0).hypot(b.1 - a.1);
+    if length <= 0.0 {
+        return None;
+    }
+    let normal = (-(b.1 - a.1) / length * half, (b.0 - a.0) / length * half);
+    let corner = |vertex: Vertex, sign: f32| {
+        pixel_point((vertex.0 + normal.0 * sign, vertex.1 + normal.1 * sign))
+    };
+    let mut path = Path::new(pixel_point(a));
+    path.push_triangle((corner(a, 1.0), corner(a, -1.0), corner(b, 1.0)), solid());
+    path.push_triangle((corner(a, -1.0), corner(b, -1.0), corner(b, 1.0)), solid());
+    Some(path)
+}
+
+fn diamond(center: Vertex, radius: f32) -> Path<Pixels> {
+    let top = pixel_point((center.0, center.1 - radius));
+    let right = pixel_point((center.0 + radius, center.1));
+    let bottom = pixel_point((center.0, center.1 + radius));
+    let left = pixel_point((center.0 - radius, center.1));
+    let mut path = Path::new(top);
+    path.push_triangle((top, right, bottom), solid());
+    path.push_triangle((top, bottom, left), solid());
+    path
+}
+
+fn tinted(lane: usize, opacity: f32) -> Hsla {
+    Hsla::from(rgb(lane_color(lane))).opacity(opacity)
+}
+
+fn translated(origin: Bounds<Pixels>, (x, y): Vertex) -> Vertex {
+    (f32::from(origin.origin.x) + x, f32::from(origin.origin.y) + y)
+}
+
+fn paint_segment(
+    segment: &RailSegment,
+    row: usize,
+    opacity: f32,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let height = f32::from(area.size.height);
+    for (a, b) in edge_spans(segment, row, height) {
+        if let Some(path) = stroke(translated(area, a), translated(area, b)) {
+            window.paint_path(path, tinted(segment.color_lane, opacity));
+        }
     }
 }
 
-fn lane_color(lane: usize) -> u32 {
-    theme::GRAPH_LANE_COLORS[lane % theme::GRAPH_LANE_COLORS.len()]
-}
-
-fn paint_segment(segment: &RailSegment, area: Bounds<Pixels>, window: &mut Window) {
-    let half = theme::GRAPH_EDGE_WIDTH_PX * HALF;
-    let origin_x = f32::from(area.origin.x);
-    let origin_y = f32::from(area.origin.y);
-    let height = f32::from(area.size.height);
-    let (x0, x1) = (lane_x(origin_x, segment.from_lane), lane_x(origin_x, segment.to_lane));
-    let (y0, y1) = (level_y(origin_y, height, segment.from), level_y(origin_y, height, segment.to));
-    let bounds = Bounds::new(
-        point(px(x0.min(x1) - half), px(y0.min(y1) - half)),
-        size(
-            px((x1 - x0).abs() + theme::GRAPH_EDGE_WIDTH_PX),
-            px((y1 - y0).abs() + theme::GRAPH_EDGE_WIDTH_PX),
-        ),
-    );
-    window.paint_quad(fill(bounds, rgb(lane_color(segment.color_lane))));
-}
-
-fn paint_node(lane: usize, area: Bounds<Pixels>, window: &mut Window) {
+fn paint_node(lane: usize, opacity: f32, area: Bounds<Pixels>, window: &mut Window) {
     let radius = theme::GRAPH_NODE_RADIUS_PX;
-    let center_x = lane_x(f32::from(area.origin.x), lane);
-    let center_y = f32::from(area.origin.y) + f32::from(area.size.height) * HALF;
-    let bounds = Bounds::new(
-        point(px(center_x - radius), px(center_y - radius)),
-        size(px(DIAMETER_PER_RADIUS * radius), px(DIAMETER_PER_RADIUS * radius)),
-    );
-    window.paint_quad(fill(bounds, rgb(lane_color(lane))).corner_radii(px(radius)));
+    let height = f32::from(area.size.height);
+    let center = translated(area, (lane_x(lane), height * HALF));
+    let color = tinted(lane, opacity);
+    match node_shape(lane) {
+        NodeShape::Diamond => window.paint_path(diamond(center, radius), color),
+        NodeShape::Circle => {
+            let bounds = Bounds::new(
+                point(px(center.0 - radius), px(center.1 - radius)),
+                size(px(DIAMETER_PER_RADIUS * radius), px(DIAMETER_PER_RADIUS * radius)),
+            );
+            window.paint_quad(fill(bounds, color).corner_radii(px(radius)));
+        }
+    }
 }
 
-pub fn lane_canvas(rail: RowRail, width: f32) -> Canvas<()> {
+pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHover>) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |area, (), window, _| {
+            let dimming = Dimming::new(hover.clone(), row, Instant::now());
             for segment in &rail.segments {
-                paint_segment(segment, area, window);
+                paint_segment(segment, row, dimming.edge(segment), area, window);
             }
-            paint_node(rail.node_lane, area, window);
+            paint_node(rail.node_lane, dimming.node(), area, window);
+            if dimming.fading() {
+                window.request_animation_frame();
+            }
         },
     )
     .flex_none()

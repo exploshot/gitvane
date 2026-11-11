@@ -20,12 +20,14 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod graph_hover;
 mod graph_refs;
 mod history_purge;
 mod insights;
 mod inspection;
 mod inspector;
 mod issues;
+mod lane_geometry;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -110,7 +112,8 @@ pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
     CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
-pub use graph_columns::{GraphColumn, GraphColumns};
+pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
+pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
@@ -130,6 +133,10 @@ pub use inspector::{SplitDrag, SplitLayout, SplitSide};
 pub use issues::{
     IssueRow, IssueSort, IssueStateFilter, IssueTarget, IssuesAction, IssuesBody, IssuesModel,
     failure_detail,
+};
+pub use lane_geometry::{
+    Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
+    lane_x, level_y, node_shape, overflows, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};

@@ -4,14 +4,17 @@ use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, div, px, rgb};
 use shared_types::DiffLineOrigin;
 
-use crate::atoms::{diff_line, muted_text, pressable, scrolled_rows, text_action, virtual_list};
+use crate::atoms::{
+    diff_line, muted_text, pressable, scrolled_rows, scrolled_top, text_action, virtual_list,
+};
 use crate::copy;
 use crate::element_ids::{
     DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, diff_line_id, diff_line_selector,
+    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_PINNED_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImagePreview, LineAnchor,
+    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, ImagePreview,
+    LineAnchor,
 };
 use crate::molecules::{empty_state, hunk_header, image_compare};
 use crate::theme;
@@ -46,13 +49,27 @@ fn file_row(file: &FileHeader) -> Div {
         .child(muted_text(file.status))
 }
 
+fn pinned_header(text: SharedString) -> Div {
+    div()
+        .debug_selector(|| DIFF_PINNED_SELECTOR.to_owned())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(theme::DIFF_ROW_HEIGHT_PX))
+        .flex()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(hunk_header(text, None))
+}
+
 fn image_slice(slice: usize, before: Option<&ImagePreview>, after: Option<&ImagePreview>) -> Div {
     div().relative().flex_1().h_full().overflow_hidden().child(
         div()
             .absolute()
             .left_0()
             .right_0()
-            .top(px(-(slice as f32) * theme::COMMIT_ROW_HEIGHT_PX))
+            .top(px(-(slice as f32) * theme::DIFF_ROW_HEIGHT_PX))
             .child(image_compare(before, after)),
     )
 }
@@ -76,7 +93,7 @@ fn line(view: &DiffLineView, old: bool, model: &DiffModel, props: &DiffViewer) -
         other => Some(other),
     };
     let chosen = view.anchor.is_some_and(|anchor| model.is_chosen(anchor));
-    selectable(diff_line(&[number], origin, chosen, view.text.clone()), view, props)
+    selectable(diff_line(&[number], origin, chosen, view.text.clone(), &view.emphasis), view, props)
 }
 
 fn side(
@@ -87,7 +104,8 @@ fn side(
 ) -> AnyElement {
     match view {
         Some(view) => line(view, old, model, props),
-        None => diff_line(&[None], None, false, SharedString::default()).into_any_element(),
+        None => diff_line(&[None], None, false, SharedString::default(), &Emphasis::default())
+            .into_any_element(),
     }
 }
 
@@ -104,7 +122,7 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
             let origin = Some(body.origin);
             let text = body.text.clone();
             let numbers = [body.old_lineno, body.new_lineno];
-            selectable(diff_line(&numbers, origin, chosen, text), body, props)
+            selectable(diff_line(&numbers, origin, chosen, text, &body.emphasis), body, props)
         }
         DiffRow::Split { old, new } => div()
             .flex()
@@ -174,11 +192,28 @@ pub fn diff_viewer(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
         Some(line) => empty_state(line, None, DIFF_EMPTY_SELECTOR).p_3().into_any_element(),
         None => {
             let total = model.len();
-            let window = scrolled_rows(props.scroll, total);
+            let window = scrolled_rows(props.scroll, total, theme::DIFF_ROW_HEIGHT_PX);
             let rows =
                 model.visible(window.clone()).iter().map(|view| row(model, view, props)).collect();
-            virtual_list(DIFF_LIST_ID, props.scroll, total, window, rows)
-                .debug_selector(|| DIFF_LIST_SELECTOR.to_owned())
+            let pinned = model.pinned_header(scrolled_top(props.scroll, theme::DIFF_ROW_HEIGHT_PX));
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    virtual_list(
+                        DIFF_LIST_ID,
+                        props.scroll,
+                        total,
+                        window,
+                        theme::DIFF_ROW_HEIGHT_PX,
+                        rows,
+                    )
+                    .debug_selector(|| DIFF_LIST_SELECTOR.to_owned()),
+                )
+                .children(pinned.map(|header| pinned_header(header.clone())))
                 .into_any_element()
         }
     };

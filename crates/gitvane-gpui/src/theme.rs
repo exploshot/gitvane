@@ -17,7 +17,7 @@ const ALPHA_ROUNDING: u32 = 50;
 const BYTE_BITS: u32 = 8;
 const BYTE_MASK: u32 = 0xff;
 
-const fn tint(rgb: u32, percent: u32) -> u32 {
+pub const fn tint(rgb: u32, percent: u32) -> u32 {
     (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT_INT)
 }
 
@@ -58,7 +58,6 @@ pub struct Palette {
     pub diff_addition_text: u32,
     pub diff_deletion_text: u32,
     pub diff_hunk_text: u32,
-    pub diff_selected_bg: u32,
     pub ref_green: u32,
     pub ref_green_edge: u32,
     pub ref_teal: u32,
@@ -116,7 +115,6 @@ const DARK: Palette = Palette {
     diff_addition_text: 0x93d7a0,
     diff_deletion_text: 0xf0a7a2,
     diff_hunk_text: 0x5b8bd6,
-    diff_selected_bg: 0x2b3a63,
     ref_green: tint(0x3fb950, 14),
     ref_green_edge: tint(0x3fb950, 30),
     ref_teal: tint(0x2dd4bf, 16),
@@ -161,7 +159,6 @@ const LIGHT: Palette = Palette {
     diff_addition_text: 0x28763a,
     diff_deletion_text: 0xa93630,
     diff_hunk_text: 0x316db8,
-    diff_selected_bg: 0xc6d4f5,
     ref_green: tint(0x218739, 12),
     ref_green_edge: tint(0x218739, 28),
     ref_teal: tint(0x087f73, 12),
@@ -384,7 +381,16 @@ pub const REF_CHIP_LIMIT: usize = 3;
 pub const GRAPH_MENU_MAX_HEIGHT_PX: f32 = 240.0;
 pub const SHORT_SHA_LEN: usize = 7;
 pub const GRAPH_MENU_WIDTH_PX: f32 = 240.0;
-pub const DIFF_GUTTER_WIDTH_PX: f32 = 48.0;
+pub const DIFF_ROW_HEIGHT_PX: f32 = 24.0;
+pub const DIFF_FONT_PX: f32 = 12.0;
+pub const DIFF_GUTTER_WIDTH_PX: f32 = 56.0;
+pub const DIFF_GUTTER_PADDING_PX: f32 = 6.0;
+pub const DIFF_MARKER_WIDTH_PX: f32 = 20.0;
+pub const DIFF_BAR_WIDTH_PX: f32 = 2.0;
+pub const DIFF_HEADER_PADDING_X_PX: f32 = 12.0;
+pub const DIFF_WORD_CHANGE_PERCENT: u32 = 22;
+pub const DIFF_WORD_CHANGE_UNDERLINE_PX: f32 = 1.0;
+pub const DIFF_STICKY_MIN_HUNKS: usize = 2;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
 pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;

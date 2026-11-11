@@ -5,26 +5,27 @@ use gpui::{AnyElement, Div, ElementId, ScrollHandle, Stateful, div, px};
 
 use crate::theme;
 
-pub fn visible_rows(offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
-    let first = (offset_px.max(0.0) / theme::COMMIT_ROW_HEIGHT_PX) as usize;
-    let shown = (viewport_px / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize;
+pub fn visible_rows(row_px: f32, offset_px: f32, viewport_px: f32, total: usize) -> Range<usize> {
+    let first = (offset_px.max(0.0) / row_px) as usize;
+    let shown = (viewport_px / row_px).ceil() as usize;
     let start = first.saturating_sub(theme::COMMIT_OVERSCAN_ROWS).min(total);
     let end = (first + shown + theme::COMMIT_OVERSCAN_ROWS).min(total);
     start..end
 }
 
-pub fn scrolled_rows(handle: &ScrollHandle, total: usize) -> Range<usize> {
-    let measured = f32::from(handle.bounds().size.height);
-    let viewport = if measured > 0.0 {
-        measured
-    } else {
-        theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX
-    };
-    visible_rows(-f32::from(handle.offset().y), viewport, total)
+pub fn scrolled_top(handle: &ScrollHandle, row_px: f32) -> usize {
+    (-f32::from(handle.offset().y).min(0.0) / row_px) as usize
 }
 
-fn spacer(rows: usize) -> Div {
-    div().flex_none().h(px(rows as f32 * theme::COMMIT_ROW_HEIGHT_PX))
+pub fn scrolled_rows(handle: &ScrollHandle, total: usize, row_px: f32) -> Range<usize> {
+    let measured = f32::from(handle.bounds().size.height);
+    let viewport =
+        if measured > 0.0 { measured } else { theme::COMMIT_INITIAL_VIEWPORT_ROWS as f32 * row_px };
+    visible_rows(row_px, -f32::from(handle.offset().y), viewport, total)
+}
+
+fn spacer(rows: usize, row_px: f32) -> Div {
+    div().flex_none().h(px(rows as f32 * row_px))
 }
 
 pub fn virtual_list(
@@ -32,6 +33,7 @@ pub fn virtual_list(
     handle: &ScrollHandle,
     total: usize,
     window: Range<usize>,
+    row_px: f32,
     rows: Vec<AnyElement>,
 ) -> Stateful<Div> {
     div()
@@ -42,10 +44,7 @@ pub fn virtual_list(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(spacer(window.start))
-        .children(
-            rows.into_iter()
-                .map(|row| div().flex_none().h(px(theme::COMMIT_ROW_HEIGHT_PX)).child(row)),
-        )
-        .child(spacer(total.saturating_sub(window.end)))
+        .child(spacer(window.start, row_px))
+        .children(rows.into_iter().map(|row| div().flex_none().h(px(row_px)).child(row)))
+        .child(spacer(total.saturating_sub(window.end), row_px))
 }

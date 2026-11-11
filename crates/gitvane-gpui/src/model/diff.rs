@@ -11,6 +11,7 @@ use shared_types::{
 
 use crate::copy;
 use crate::model::LoadGate;
+use crate::model::diff_syntax::{Emphasis, syntax_language, word_emphasis};
 use crate::theme;
 
 const IMAGE_EXTENSIONS: [&str; 8] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"];
@@ -73,6 +74,7 @@ pub struct DiffLineView {
     pub new_lineno: Option<u32>,
     pub origin: DiffLineOrigin,
     pub text: SharedString,
+    pub emphasis: Emphasis,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,8 +195,9 @@ fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
     [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
 }
 
-fn line_view(line: &DiffLine, anchor: Option<LineAnchor>) -> DiffLineView {
+fn line_view(line: &DiffLine, anchor: Option<LineAnchor>, emphasis: &Emphasis) -> DiffLineView {
     DiffLineView {
+        emphasis: emphasis.clone(),
         anchor,
         old_lineno: line.old_lineno,
         new_lineno: line.new_lineno,
@@ -228,11 +231,24 @@ fn anchors(file: usize, hunk: usize, body: &DiffHunk) -> Vec<Option<LineAnchor>>
         .collect()
 }
 
-fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk, anchors: &[Option<LineAnchor>]) {
+fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
+    let language = [&file.new_path, &file.old_path]
+        .into_iter()
+        .flatten()
+        .find_map(|path| syntax_language(path));
+    word_emphasis(body).into_iter().map(|changed| Emphasis { language, changed }).collect()
+}
+
+fn push_split(
+    rows: &mut Vec<DiffRow>,
+    body: &DiffHunk,
+    anchors: &[Option<LineAnchor>],
+    emphases: &[Emphasis],
+) {
     let mut removed = Vec::new();
     let mut added = Vec::new();
-    for (entry, anchor) in body.lines.iter().zip(anchors) {
-        let view = line_view(entry, *anchor);
+    for ((entry, anchor), emphasis) in body.lines.iter().zip(anchors).zip(emphases) {
+        let view = line_view(entry, *anchor, emphasis);
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
@@ -268,14 +284,14 @@ pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
             let anchors = anchors(file, hunk, body);
+            let emphases = emphases(entry, body);
             match layout {
-                DiffLayout::Unified => rows.extend(
-                    body.lines
-                        .iter()
-                        .zip(&anchors)
-                        .map(|(line, anchor)| DiffRow::Unified(line_view(line, *anchor))),
-                ),
-                DiffLayout::Split => push_split(&mut rows, body, &anchors),
+                DiffLayout::Unified => {
+                    rows.extend(body.lines.iter().zip(&anchors).zip(&emphases).map(
+                        |((line, anchor), shown)| DiffRow::Unified(line_view(line, *anchor, shown)),
+                    ))
+                }
+                DiffLayout::Split => push_split(&mut rows, body, &anchors, &emphases),
             }
         }
     }
@@ -457,6 +473,23 @@ impl DiffModel {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub fn pinned_header(&self, top: usize) -> Option<&SharedString> {
+        if matches!(self.rows.get(top)?, DiffRow::Hunk { .. }) {
+            return None;
+        }
+        for row in self.rows.get(..=top)?.iter().rev() {
+            match row {
+                DiffRow::Hunk { file, header, .. } => {
+                    let hunks = self.files.get(*file)?.hunks.len();
+                    return (hunks >= theme::DIFF_STICKY_MIN_HUNKS).then_some(header);
+                }
+                DiffRow::File(_) => return None,
+                _ => {}
+            }
+        }
+        None
     }
 
     pub fn locate_file(&self, title: &str) -> FileLocation {

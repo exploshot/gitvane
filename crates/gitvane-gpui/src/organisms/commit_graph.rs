@@ -57,7 +57,7 @@ fn list(
     on_context: &ContextRequest,
 ) -> Stateful<Div> {
     let total = props.model.len();
-    let window = scrolled_rows(props.scroll, total);
+    let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = props
         .model
         .visible(window.clone(), props.query)
@@ -95,7 +95,7 @@ fn list(
             .into_any_element()
         })
         .collect();
-    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, rows)
+    virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
         .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
 }
 

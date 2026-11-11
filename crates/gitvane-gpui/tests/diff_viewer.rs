@@ -124,7 +124,7 @@ fn toggling_the_layout_rebuilds_rows_without_a_reload() {
 
 #[test]
 fn a_huge_diff_mounts_a_bounded_window() {
-    let bound = (VIEWPORT_PX / theme::COMMIT_ROW_HEIGHT_PX).ceil() as usize
+    let bound = (VIEWPORT_PX / theme::DIFF_ROW_HEIGHT_PX).ceil() as usize
         + 2 * theme::COMMIT_OVERSCAN_ROWS
         + 1;
     let lines = (0..HUGE_DIFF_LINES as u32).map(|n| line(DiffLineOrigin::Addition, n)).collect();
@@ -132,8 +132,8 @@ fn a_huge_diff_mounts_a_bounded_window() {
     assert_eq!(rows.len(), HUGE_DIFF_LINES + 2);
     let mut checked = 0;
     let mut offset = 0.0;
-    while offset < rows.len() as f32 * theme::COMMIT_ROW_HEIGHT_PX {
-        let window = visible_rows(offset, VIEWPORT_PX, rows.len());
+    while offset < rows.len() as f32 * theme::DIFF_ROW_HEIGHT_PX {
+        let window = visible_rows(theme::DIFF_ROW_HEIGHT_PX, offset, VIEWPORT_PX, rows.len());
         assert!(window.len() <= bound, "window {window:?} exceeds {bound}");
         assert!(window.end <= rows.len());
         checked += 1;

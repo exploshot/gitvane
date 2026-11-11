@@ -27,3 +27,6 @@ pub const RENAME_ARROW: &str = " → ";
 pub fn diff_summary(short: &str, files: usize) -> String {
     format!("{short} · {files} files")
 }
+pub const DIFF_MARKER_ADDITION: &str = "+";
+pub const DIFF_MARKER_DELETION: &str = "−";
+pub const DIFF_MARKER_CONTEXT: &str = " ";

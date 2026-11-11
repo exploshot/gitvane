@@ -1,7 +1,14 @@
+use std::ops::Range;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{
+    Div, HighlightStyle, Hsla, SharedString, StyledText, UnderlineStyle, div, px, rgb, rgba,
+    transparent_black,
+};
 use shared_types::DiffLineOrigin;
 
+use crate::copy;
+use crate::model::{Emphasis, SyntaxKind, text_runs};
 use crate::theme;
 
 fn background(origin: Option<DiffLineOrigin>) -> u32 {
@@ -17,8 +24,12 @@ fn background(origin: Option<DiffLineOrigin>) -> u32 {
     }
 }
 
-fn selected_background() -> u32 {
-    theme::palette().diff_selected_bg
+fn change_color(origin: Option<DiffLineOrigin>) -> Option<u32> {
+    match origin {
+        Some(DiffLineOrigin::Addition) => Some(theme::palette().diff_addition_text),
+        Some(DiffLineOrigin::Deletion) => Some(theme::palette().diff_deletion_text),
+        Some(DiffLineOrigin::Context) | None => None,
+    }
 }
 
 fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
@@ -29,13 +40,68 @@ fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
     }
 }
 
+fn bar(origin: Option<DiffLineOrigin>, selected: bool) -> Hsla {
+    match (selected, change_color(origin)) {
+        (true, _) => rgb(theme::palette().accent).into(),
+        (false, Some(color)) => rgb(color).into(),
+        (false, None) => transparent_black(),
+    }
+}
+
+fn marker(origin: Option<DiffLineOrigin>) -> &'static str {
+    match origin {
+        Some(DiffLineOrigin::Addition) => copy::DIFF_MARKER_ADDITION,
+        Some(DiffLineOrigin::Deletion) => copy::DIFF_MARKER_DELETION,
+        Some(DiffLineOrigin::Context) | None => copy::DIFF_MARKER_CONTEXT,
+    }
+}
+
+fn syntax_color(kind: SyntaxKind) -> u32 {
+    let palette = theme::palette();
+    match kind {
+        SyntaxKind::Keyword => palette.accent,
+        SyntaxKind::String => palette.teal,
+        SyntaxKind::Number => palette.warning,
+        SyntaxKind::Comment => palette.text_muted,
+    }
+}
+
+fn highlights(
+    text: &str,
+    origin: Option<DiffLineOrigin>,
+    emphasis: &Emphasis,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let changed = change_color(origin);
+    text_runs(text, emphasis)
+        .into_iter()
+        .filter_map(|run| {
+            let marked = changed.filter(|_| run.changed);
+            (run.syntax.is_some() || marked.is_some()).then(|| {
+                let style = HighlightStyle {
+                    color: run.syntax.map(|kind| rgb(syntax_color(kind)).into()),
+                    background_color: marked.map(|color| {
+                        rgba(theme::tint(color, theme::DIFF_WORD_CHANGE_PERCENT)).into()
+                    }),
+                    underline: marked.map(|color| UnderlineStyle {
+                        thickness: px(theme::DIFF_WORD_CHANGE_UNDERLINE_PX),
+                        color: Some(rgb(color).into()),
+                        wavy: false,
+                    }),
+                    ..HighlightStyle::default()
+                };
+                (run.range, style)
+            })
+        })
+        .collect()
+}
+
 fn gutter(number: Option<u32>) -> Div {
     div()
         .w(px(theme::DIFF_GUTTER_WIDTH_PX))
         .flex_none()
         .flex()
         .justify_end()
-        .pr_2()
+        .px(px(theme::DIFF_GUTTER_PADDING_PX))
         .text_color(rgb(theme::palette().text_muted))
         .children(number.map(|number| SharedString::from(number.to_string())))
 }
@@ -45,7 +111,9 @@ pub fn diff_line(
     origin: Option<DiffLineOrigin>,
     selected: bool,
     text: SharedString,
+    emphasis: &Emphasis,
 ) -> Div {
+    let marks = highlights(&text, origin, emphasis);
     div()
         .flex()
         .flex_1()
@@ -55,9 +123,19 @@ pub fn diff_line(
         .overflow_hidden()
         .whitespace_nowrap()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_sm()
+        .text_size(px(theme::DIFF_FONT_PX))
         .bg(rgb(background(origin)))
-        .when(selected, |line| line.bg(rgb(selected_background())))
+        .border_l(px(theme::DIFF_BAR_WIDTH_PX))
+        .border_color(bar(origin, selected))
+        .text_color(rgb(foreground(origin)))
         .children(numbers.iter().copied().map(gutter))
-        .child(div().flex_1().min_w_0().text_color(rgb(foreground(origin))).child(text))
+        .child(
+            div()
+                .w(px(theme::DIFF_MARKER_WIDTH_PX))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .child(marker(origin)),
+        )
+        .child(div().flex_1().min_w_0().child(StyledText::new(text).with_highlights(marks)))
 }

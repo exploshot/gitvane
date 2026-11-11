@@ -347,6 +347,7 @@ pub const DIFF_LIST_SELECTOR: &str = "diff-list";
 pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
 pub const DIFF_LAYOUT_TOGGLE_ID: &str = "diff-layout-toggle";
 pub const DIFF_HEADER_SELECTOR: &str = "diff-header";
+pub const DIFF_PINNED_SELECTOR: &str = "diff-pinned";
 pub const DETAIL_LIST_ID: &str = "detail-list";
 pub const DETAIL_LIST_SELECTOR: &str = "detail-list";
 pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";

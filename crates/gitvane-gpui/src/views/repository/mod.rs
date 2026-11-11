@@ -1983,7 +1983,8 @@ async fn follow(
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(self.state, RepositoryState::Ready(_)) {
-            let window = scrolled_rows(&self.graph_scroll, self.graph.len());
+            let window =
+                scrolled_rows(&self.graph_scroll, self.graph.len(), theme::COMMIT_ROW_HEIGHT_PX);
             if self.graph.wants_more(window.end, &self.graph_query) {
                 self.load_page(cx);
             }

@@ -3,7 +3,7 @@ use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{diff_line, muted_text, section_title};
 use crate::copy;
-use crate::model::PaneText;
+use crate::model::{Emphasis, PaneText};
 use crate::theme;
 
 pub fn conflict_editor_pane(id: SharedString, title: &'static str, field: Stateful<Div>) -> Div {
@@ -26,6 +26,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
                         Some(line.origin),
                         false,
                         SharedString::from(line.text.clone()),
+                        &Emphasis::default(),
                     ))
                 }))
                 .children((omitted > 0).then(|| {

@@ -175,7 +175,7 @@ fn mounted_rows_stay_bounded_across_a_hundred_thousand_rows() {
     let mut checked = 0;
     let mut offset = 0.0;
     while offset < HUGE_HISTORY as f32 * theme::COMMIT_ROW_HEIGHT_PX {
-        let window = visible_rows(offset, VIEWPORT_PX, HUGE_HISTORY);
+        let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, offset, VIEWPORT_PX, HUGE_HISTORY);
         assert!(window.len() <= bound, "window {window:?} exceeds {bound}");
         assert!(window.end <= HUGE_HISTORY);
         checked += 1;
@@ -186,11 +186,14 @@ fn mounted_rows_stay_bounded_across_a_hundred_thousand_rows() {
 
 #[test]
 fn window_clamps_at_both_ends_of_the_list() {
-    assert_eq!(visible_rows(-500.0, VIEWPORT_PX, HUGE_HISTORY).start, 0);
+    assert_eq!(
+        visible_rows(theme::COMMIT_ROW_HEIGHT_PX, -500.0, VIEWPORT_PX, HUGE_HISTORY).start,
+        0
+    );
     let past_end = HUGE_HISTORY as f32 * theme::COMMIT_ROW_HEIGHT_PX * 2.0;
-    let window = visible_rows(past_end, VIEWPORT_PX, HUGE_HISTORY);
+    let window = visible_rows(theme::COMMIT_ROW_HEIGHT_PX, past_end, VIEWPORT_PX, HUGE_HISTORY);
     assert_eq!((window.start, window.end), (HUGE_HISTORY, HUGE_HISTORY));
-    assert!(visible_rows(0.0, VIEWPORT_PX, 3).len() == 3);
+    assert!(visible_rows(theme::COMMIT_ROW_HEIGHT_PX, 0.0, VIEWPORT_PX, 3).len() == 3);
 }
 
 #[test]

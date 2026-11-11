@@ -19,7 +19,7 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 use crate::atoms::{
     ClickHandler, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
     edited_text, gutter_handle, icon_button, scrolled_rows, search_field, split_gutter,
-    split_handle, surface, text_input, viewport_rows,
+    split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1108,12 +1108,14 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
-            ToolbarAction::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            ToolbarAction::Branch => {
+                self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
+            }
             ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
         }
     }
 
-    fn toolbar_actions(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let handler: ToolbarHandler = Rc::new(move |action: ToolbarAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.toolbar_action(action, cx))
@@ -1121,7 +1123,9 @@ impl RepositoryView {
         repository_toolbar_actions(
             matches!(self.state, RepositoryState::Ready(_)),
             self.remote_host.clone(),
+            compact,
             &handler,
+            &self.command_handler(cx),
         )
     }
 
@@ -1822,26 +1826,30 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+    fn toolbar(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let branch = match &self.state {
             RepositoryState::Ready(data) => data.current_branch().map(str::to_owned),
             _ => None,
         };
-        surface(SurfaceVariant::Island)
-            .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
-            .flex_row()
-            .flex_wrap()
+        let start = div()
+            .flex()
+            .flex_shrink()
             .items_center()
-            .gap_3()
-            .px(px(theme::PANEL_PADDING_X_PX))
-            .py_2()
+            .gap(px(theme::TOOLBAR_GAP_PX))
+            .min_w_0()
             .child(div().debug_selector(|| REPOSITORY_BACK_ID.to_owned()).child(action_button(
                 REPOSITORY_BACK_ID,
                 copy::BACK_TO_DASHBOARD,
                 true,
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(RepositoryEvent::Closed)),
             )))
-            .child(div().text_sm().child(SharedString::from(self.path.display().to_string())))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .child(SharedString::from(self.path.display().to_string())),
+            )
             .children(branch.map(|name| {
                 div()
                     .font_family(theme::MONO_FONT_FAMILY)
@@ -1849,15 +1857,31 @@ impl RepositoryView {
                     .text_color(rgb(theme::palette().teal))
                     .child(SharedString::from(name))
             }))
-            .child(self.toolbar_actions(cx))
-            .child(self.command_toolbar(cx))
-            .child(self.operations_toolbar(cx))
-            .child(self.management_toolbar(cx))
+            .child(toolbar_divider());
+        let centre = div()
+            .flex()
+            .flex_1()
+            .flex_wrap()
+            .items_center()
+            .justify_center()
+            .gap(px(theme::TOOLBAR_GAP_PX))
+            .min_w_0()
             .child(self.insights_toolbar(cx))
             .child(self.stack_toolbar(cx))
             .child(self.issues_toolbar(cx))
             .child(self.settings_toolbar(cx))
-            .child(self.pull_requests_toolbar(cx))
+            .child(self.pull_requests_toolbar(cx));
+        surface(SurfaceVariant::Island)
+            .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(theme::TOOLBAR_GAP_PX))
+            .px(px(theme::TOOLBAR_PADDING_X_PX))
+            .min_h(px(theme::TOOLBAR_HEIGHT_PX))
+            .child(start)
+            .child(centre)
+            .child(self.toolbar_actions(compact, cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -2235,6 +2259,7 @@ impl Render for RepositoryView {
                 self.load_page(cx);
             }
         }
+        let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         let body = match &self.state {
             RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_LOADING,
@@ -2271,7 +2296,9 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .child(self.toolbar(cx))
+            .child(self.toolbar(compact, cx))
+            .child(self.operations_toolbar(cx))
+            .children(self.management_toolbar(cx))
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))

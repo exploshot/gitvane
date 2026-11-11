@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, div, px, rgb};
+use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_button, action_click, badge, muted_text, text_action,
+    ActionHandler, BadgeTone, IconName, action_button, action_click, badge, control_button,
+    muted_text, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,61 +15,100 @@ use crate::element_ids::{
     command_options_id, command_run_id, toolbar_action_id,
 };
 use crate::model::{CommandAction, CommandKind, ToolbarAction, default_remote_name, policy_label};
-use crate::molecules::{muted_row, option_row};
+use crate::molecules::{muted_row, option_row, split_button};
 use crate::theme;
 
 pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
 
 pub type ToolbarHandler = ActionHandler<ToolbarAction>;
 
+fn toolbar_glyph(action: ToolbarAction) -> IconName {
+    match action {
+        ToolbarAction::Refresh => IconName::RefreshCw,
+        ToolbarAction::Branch => IconName::GitBranch,
+        ToolbarAction::Settings => IconName::Settings,
+    }
+}
+
+fn command_glyph(kind: CommandKind) -> IconName {
+    match kind {
+        CommandKind::Fetch => IconName::RefreshCw,
+        CommandKind::Pull => IconName::Download,
+        CommandKind::Push => IconName::Upload,
+    }
+}
+
+fn toolbar_button(
+    action: ToolbarAction,
+    ready: bool,
+    compact: bool,
+    on_action: &ToolbarHandler,
+) -> Stateful<Div> {
+    let id = toolbar_action_id(action.slug());
+    let label = action.label();
+    control_button(
+        id.clone(),
+        toolbar_glyph(action),
+        action.labelled(compact).then(|| SharedString::from(label)),
+        SharedString::from(label),
+        ready || !action.requires_ready(),
+        action_click(on_action, action),
+    )
+    .debug_selector(move || id.to_string())
+}
+
+fn command_button(
+    kind: CommandKind,
+    enabled: bool,
+    compact: bool,
+    on_action: &CommandHandler,
+) -> Div {
+    let run_id = command_run_id(kind.slug());
+    let options_id = command_options_id(kind.slug());
+    let label = kind.label();
+    split_button(
+        control_button(
+            run_id.clone(),
+            command_glyph(kind),
+            (!compact).then(|| SharedString::from(label)),
+            SharedString::from(label),
+            enabled,
+            action_click(on_action, CommandAction::Run(kind)),
+        )
+        .debug_selector(move || run_id.to_string()),
+        control_button(
+            options_id.clone(),
+            IconName::ChevronDown,
+            None,
+            SharedString::from(copy::command_options_of(label)),
+            enabled,
+            action_click(on_action, CommandAction::Options(kind)),
+        )
+        .debug_selector(move || options_id.to_string()),
+    )
+}
+
 pub fn repository_toolbar_actions(
     ready: bool,
     remote_host: Option<String>,
-    on_action: &ToolbarHandler,
+    compact: bool,
+    on_toolbar: &ToolbarHandler,
+    on_command: &CommandHandler,
 ) -> Div {
     div()
         .flex()
+        .flex_none()
         .items_center()
-        .gap_1()
+        .gap(px(theme::TOOLBAR_GAP_PX))
         .children(remote_host.map(|label| {
             div()
                 .debug_selector(|| REMOTE_HOST_SELECTOR.to_owned())
                 .child(badge(label, BadgeTone::Accent))
         }))
-        .children(ToolbarAction::ALL.map(|action| {
-            div().debug_selector(|| toolbar_action_id(action.slug()).to_string()).child(
-                action_button(
-                    toolbar_action_id(action.slug()),
-                    action.label(),
-                    ready || !action.requires_ready(),
-                    action_click(on_action, action),
-                ),
-            )
-        }))
-}
-
-pub fn command_toolbar(enabled: bool, on_action: &CommandHandler) -> Div {
-    div().flex().items_center().gap_1().children(CommandKind::ALL.map(|kind| {
-        div()
-            .flex()
-            .items_center()
-            .child(div().debug_selector(|| command_run_id(kind.slug()).to_string()).child(
-                action_button(
-                    command_run_id(kind.slug()),
-                    kind.label(),
-                    enabled,
-                    action_click(on_action, CommandAction::Run(kind)),
-                ),
-            ))
-            .child(div().debug_selector(|| command_options_id(kind.slug()).to_string()).child(
-                text_action(
-                    command_options_id(kind.slug()),
-                    copy::COMMAND_OPTIONS_CHEVRON,
-                    enabled,
-                    action_click(on_action, CommandAction::Options(kind)),
-                ),
-            ))
-    }))
+        .child(toolbar_button(ToolbarAction::Refresh, ready, compact, on_toolbar))
+        .child(toolbar_button(ToolbarAction::Branch, ready, compact, on_toolbar))
+        .children(CommandKind::ALL.map(|kind| command_button(kind, ready, compact, on_command)))
+        .child(toolbar_button(ToolbarAction::Settings, ready, compact, on_toolbar))
 }
 
 fn yes_no(value: bool) -> &'static str {
@@ -138,6 +178,7 @@ pub fn command_options_panel(
         .flex()
         .flex_col()
         .gap_2()
+        .w(px(theme::COMMAND_PANEL_WIDTH_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
         .border_b_1()

@@ -16,20 +16,23 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCHES, SLUG_REFRESH,
-    SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    WORKER_PANEL_SELECTOR, commit_row_selector, management_action_id, management_tab_id,
-    ref_row_selector, toolbar_action_id,
+    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    OPERATIONS_BAR_SELECTOR, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR,
+    SLUG_BRANCHES, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR,
+    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
+    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
+    toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{CommitDrafts, Listing, RemoteHostState, remote_host_section};
+use gitvane_gpui::model::{
+    CommandKind, CommitDrafts, Listing, RemoteHostState, remote_host_section,
+};
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::remote_connect::RemoteConnectIntent;
@@ -664,6 +667,45 @@ fn the_settings_action_emits_the_settings_event() {
     drop(mounted.view);
 }
 
+#[test]
+fn the_toolbar_island_holds_icon_split_buttons_and_no_operations_or_management_bars() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "toolbar actions", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some()
+    });
+    let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
+    let selectors: Vec<String> = CommandKind::ALL
+        .iter()
+        .flat_map(|kind| [command_run_id(kind.slug()), command_options_id(kind.slug())])
+        .map(|id| id.to_string())
+        .collect();
+    assert_eq!(selectors.len(), CommandKind::ALL.len() * 2);
+    for selector in selectors {
+        let button = support::bounds(window, selector.clone()).unwrap();
+        assert!(toolbar.contains(&button.center()), "{selector} sits inside the island");
+    }
+    assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
+    assert!(toolbar.size.height >= px(theme::TOOLBAR_HEIGHT_PX));
+    drop(mounted.view);
+}
+
+#[test]
+fn the_branch_button_opens_the_management_tab_strip() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "toolbar actions", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_BRANCHES).to_string()).is_some()
+    });
+    assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
+    open_management_tab(window, SLUG_BRANCHES);
+    assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_some());
+    drop(mounted.view);
+}
+
 const SUBTREE_SPLIT: &str = "abababababababababababababababababababab";
 const SUBTREE_PREFIX: &str = "vendor/tool";
 const FIXTURE_IDENTITY: [&str; 4] =
@@ -685,6 +727,10 @@ fn commit_subtree_without_remote(repository: &Path) {
     assert!(status.success());
 }
 fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
+    wait_redrawn(window, "management panel from the branch button", |cx| {
+        click_support::click(cx, toolbar_action_id(SLUG_BRANCHES).to_string());
+        support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
+    });
     wait_redrawn(window, "management tab", |cx| {
         support::bounds(cx, management_tab_id(slug).to_string()).is_some()
     });

@@ -59,3 +59,11 @@ pub fn surface(variant: SurfaceVariant) -> Div {
         SurfaceVariant::Menu => base.shadow_lg(),
     }
 }
+
+pub fn toolbar_divider() -> Div {
+    div()
+        .flex_none()
+        .w(px(theme::PANEL_BORDER_PX))
+        .h(px(theme::TOOLBAR_DIVIDER_HEIGHT_PX))
+        .bg(rgb(theme::palette().border))
+}

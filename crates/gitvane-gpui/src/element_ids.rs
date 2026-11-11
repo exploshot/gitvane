@@ -559,7 +559,6 @@ pub fn command_options_id(slug: &str) -> SharedString {
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
 pub const SLUG_SETTINGS: &str = "settings";
-pub const SLUG_HISTORY_PURGE: &str = "history-purge";
 const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
 
 pub fn toolbar_action_id(slug: &str) -> SharedString {

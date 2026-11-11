@@ -37,6 +37,7 @@ mod ref_row;
 mod row_columns;
 mod settings_row_frame;
 mod shortcut_editor;
+mod split_button;
 mod stat_bar;
 mod summary_tab;
 mod uncommitted_row;
@@ -87,6 +88,7 @@ pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
+pub use split_button::split_button;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use uncommitted_row::uncommitted_row;

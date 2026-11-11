@@ -1,7 +1,6 @@
 pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
 pub const COMMAND_PUSH: &str = "Push";
-pub const COMMAND_OPTIONS_CHEVRON: &str = "▾";
 pub const COMMAND_CLOSE: &str = "Close";
 pub const COMMAND_RUN_FETCH: &str = "Fetch now";
 pub const COMMAND_RUN_PULL: &str = "Pull now";
@@ -72,4 +71,8 @@ pub fn push_ignored_hook(path: &str) -> String {
 
 pub fn command_value(label: &str, value: &str) -> String {
     format!("{label}: {value}")
+}
+
+pub fn command_options_of(label: &str) -> String {
+    format!("{label} options")
 }

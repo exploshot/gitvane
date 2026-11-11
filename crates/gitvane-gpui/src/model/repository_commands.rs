@@ -75,17 +75,17 @@ impl CommandKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarAction {
     Refresh,
-    HistoryPurge,
+    Branch,
     Settings,
 }
 
 impl ToolbarAction {
-    pub const ALL: [Self; 3] = [Self::Refresh, Self::HistoryPurge, Self::Settings];
+    pub const ALL: [Self; 3] = [Self::Refresh, Self::Branch, Self::Settings];
 
     pub fn slug(self) -> &'static str {
         match self {
             Self::Refresh => element_ids::SLUG_REFRESH,
-            Self::HistoryPurge => element_ids::SLUG_HISTORY_PURGE,
+            Self::Branch => element_ids::SLUG_BRANCHES,
             Self::Settings => element_ids::SLUG_SETTINGS,
         }
     }
@@ -93,14 +93,22 @@ impl ToolbarAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Refresh => copy::REPOSITORY_REFRESH,
-            Self::HistoryPurge => copy::HISTORY_PURGE_ACTION,
+            Self::Branch => copy::MANAGE_BRANCHES,
             Self::Settings => copy::REPOSITORY_SETTINGS,
         }
     }
 
     pub fn requires_ready(self) -> bool {
         match self {
-            Self::Refresh | Self::HistoryPurge => true,
+            Self::Refresh | Self::Branch => true,
+            Self::Settings => false,
+        }
+    }
+
+    pub fn labelled(self, compact: bool) -> bool {
+        match self {
+            Self::Refresh => !compact,
+            Self::Branch => true,
             Self::Settings => false,
         }
     }

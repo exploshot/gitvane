@@ -344,25 +344,34 @@ fn hook_rejected_push_has_its_own_failure_summary() {
 }
 
 #[test]
-fn toolbar_actions_cover_refresh_history_purge_and_settings_with_distinct_ids() {
+fn toolbar_actions_cover_refresh_branch_and_settings_with_distinct_ids() {
     assert_eq!(
         ToolbarAction::ALL,
-        [ToolbarAction::Refresh, ToolbarAction::HistoryPurge, ToolbarAction::Settings]
+        [ToolbarAction::Refresh, ToolbarAction::Branch, ToolbarAction::Settings]
     );
     let slugs: std::collections::BTreeSet<&str> =
         ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
     let expected: std::collections::BTreeSet<&str> =
-        [element_ids::SLUG_REFRESH, element_ids::SLUG_HISTORY_PURGE, element_ids::SLUG_SETTINGS]
+        [element_ids::SLUG_REFRESH, element_ids::SLUG_BRANCHES, element_ids::SLUG_SETTINGS]
             .into_iter()
             .collect();
     assert_eq!(slugs.len(), ToolbarAction::ALL.len());
     assert_eq!(slugs, expected);
     assert!(ToolbarAction::Refresh.requires_ready());
-    assert!(ToolbarAction::HistoryPurge.requires_ready());
+    assert!(ToolbarAction::Branch.requires_ready());
     assert!(!ToolbarAction::Settings.requires_ready());
     for action in ToolbarAction::ALL {
         assert!(!action.label().is_empty());
     }
+}
+
+#[test]
+fn compact_toolbar_drops_the_refresh_label_and_keeps_the_branch_label() {
+    assert!(ToolbarAction::Refresh.labelled(false));
+    assert!(!ToolbarAction::Refresh.labelled(true));
+    assert!(ToolbarAction::Branch.labelled(true));
+    assert!(!ToolbarAction::Settings.labelled(false));
+    assert!(!ToolbarAction::Settings.labelled(true));
 }
 
 #[test]

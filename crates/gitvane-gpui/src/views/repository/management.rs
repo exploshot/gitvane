@@ -222,9 +222,10 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn management_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let active = self.management.tab()?;
         let enabled = matches!(self.state, RepositoryState::Ready(_));
-        management_toolbar(self.management.tab(), enabled, &self.management_handler(cx))
+        Some(management_toolbar(Some(active), enabled, &self.management_handler(cx)))
     }
 
     pub(super) fn management_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {

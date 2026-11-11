@@ -24,7 +24,7 @@ mod virtual_list;
 
 pub use avatar::avatar;
 pub use badge::{BadgeTone, badge};
-pub use button::{action_button, text_action};
+pub use button::{action_button, control_button, text_action};
 pub use diff_line::{diff_line, line_background, line_bar, line_foreground};
 pub use icon::{IconAssets, IconName, IconSize, icon, icon_sized};
 pub use icon_button::{IconButtonKind, icon_button};
@@ -39,7 +39,7 @@ pub use split_handle::{gutter_handle, split_gutter, split_handle};
 pub use status_code::status_code;
 pub use status_dot::status_dot;
 pub use stepper::stepper;
-pub use surface::{SurfaceStyle, SurfaceVariant, surface, surface_style};
+pub use surface::{SurfaceStyle, SurfaceVariant, surface, surface_style, toolbar_divider};
 pub use tab_pill::{compact_tab, tab_pill};
 pub use text_input::{edited_text, text_input};
 pub use toggle::toggle;

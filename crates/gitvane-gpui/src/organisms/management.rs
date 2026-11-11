@@ -97,12 +97,12 @@ pub fn management_panel(
         )
         .children(input.map(|(spec, field)| {
             div().flex().items_center().gap_2().child(div().flex_1().child(field)).child(
-                action_button(
+                div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).child(action_button(
                     MANAGEMENT_SUBMIT_ID,
                     spec.submit_label,
                     true,
                     action_click(on_action, spec.submit),
-                ),
+                )),
             )
         }))
         .children(confirmation.map(|text| {

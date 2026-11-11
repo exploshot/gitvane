@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,8 +16,9 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS,
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector,
+    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCHES, SLUG_REFRESH, SLUG_SETTINGS,
+    SLUG_SUBTREES,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
     toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
@@ -652,6 +653,130 @@ fn the_settings_action_emits_the_settings_event() {
     support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
     window.run_until_parked();
     assert!(emitted.get());
+    drop(mounted.view);
+}
+
+const SUBTREE_SPLIT: &str = "abababababababababababababababababababab";
+const SUBTREE_PREFIX: &str = "vendor/tool";
+const FIXTURE_IDENTITY: [&str; 4] =
+    ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test"];
+fn commit_subtree_without_remote(repository: &Path) {
+    let message = format!(
+        "Add '{SUBTREE_PREFIX}/' from commit '{SUBTREE_SPLIT}'\n\n\
+         git-subtree-dir: {SUBTREE_PREFIX}\n\
+         git-subtree-split: {SUBTREE_SPLIT}\n"
+    );
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(FIXTURE_IDENTITY)
+        .args(["commit", "--allow-empty", "-m"])
+        .arg(&message)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
+    wait_redrawn(window, "management tab", |cx| {
+        support::bounds(cx, management_tab_id(slug).to_string()).is_some()
+    });
+    wait_redrawn(window, "management panel", |cx| {
+        support::click(cx, management_tab_id(slug).to_string());
+        support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
+    });
+}
+fn mount_local<'a>(
+    fixture: &LocalFixture,
+    cx: &'a mut TestAppContext,
+) -> (Mounted, &'a mut VisualTestContext) {
+    mount_path_in_window(cx, fixture.runtime.clone(), fixture.repository.path().to_path_buf())
+}
+fn wait_for_summary(mounted: &Mounted, window: &mut VisualTestContext, line: &str) {
+    wait_redrawn(window, line, |cx| summaries(mounted, cx).iter().any(|summary| summary == line));
+}
+#[test]
+fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_SUBTREES);
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_for_summary(&mounted, window, copy::REFUSAL_SUBTREE_SPEC);
+    drop(mounted.view);
+}
+#[test]
+fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
+    let fixture = local_fixture();
+    commit_subtree_without_remote(fixture.repository.path());
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_SUBTREES);
+    let pull = management_action_id(0, copy::SUBTREE_PULL).to_string();
+    wait_redrawn(window, "subtree pull row", |cx| support::bounds(cx, pull.clone()).is_some());
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, pull);
+    wait_for_summary(&mounted, window, copy::REFUSAL_NO_SUBTREE_REMOTE);
+    drop(mounted.view);
+}
+#[test]
+fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_BRANCHES);
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_for_summary(&mounted, window, copy::REFUSAL_NAME_EMPTY);
+    drop(mounted.view);
+}
+const BRANCH_TOPIC: &str = "topic";
+const FIXTURE_COMMIT_COUNT: usize = 2;
+fn commit_empty(repository: &Path, message: &str) -> String {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(FIXTURE_IDENTITY)
+        .args(["commit", "--allow-empty", "-m", message])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    git_stdout(repository, &["rev-parse", "HEAD"])
+}
+fn git_stdout(repository: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(repository).args(args).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+#[test]
+fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
+    let fixture = local_fixture();
+    let first = commit_empty(fixture.repository.path(), "first");
+    let second = commit_empty(fixture.repository.path(), "second");
+    let commits = git_stdout(fixture.repository.path(), &["rev-list", "--count", "HEAD"]);
+    assert_eq!(commits.parse::<usize>().unwrap(), FIXTURE_COMMIT_COUNT);
+    assert_ne!(first, second);
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_redrawn(window, "graph rows", |cx| {
+        support::bounds(cx, commit_row_selector(&first)).is_some()
+            && support::bounds(cx, commit_row_selector(&second)).is_some()
+    });
+    support::click(window, commit_row_selector(&first));
+    open_management_tab(window, SLUG_BRANCHES);
+    support::click(window, MANAGEMENT_INPUT_ID.to_owned());
+    window.simulate_input(BRANCH_TOPIC);
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_redrawn(window, "created branch", |_| {
+        Command::new("git")
+            .arg("-C")
+            .arg(fixture.repository.path())
+            .args(["rev-parse", "--verify", "--quiet", BRANCH_TOPIC])
+            .status()
+            .unwrap()
+            .success()
+    });
+    assert_eq!(git_stdout(fixture.repository.path(), &["rev-parse", BRANCH_TOPIC]), first);
     drop(mounted.view);
 }
 

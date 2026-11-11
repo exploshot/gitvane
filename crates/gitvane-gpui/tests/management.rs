@@ -2,9 +2,10 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
-    ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
-    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
+    BranchStart, HEAD_START_POINT, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
+    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
+    PurgeTarget, SizeAudit, mutation_unavailable_reason, purge_job_id, remove_worktree_plan,
+    repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -498,14 +499,32 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
 #[test]
 fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
     let mut model = subtree_model(None, true);
-    model.set_draft(format!("{SUBTREE_REMOTE} v2 --squash"));
+    model.set_draft(format!("{SUBTREE_PREFIX} {SUBTREE_REMOTE} v2 --squash"));
     assert!(matches!(
         model.subtree_pull_plan(0).map(|plan| plan.operation),
         Ok(MutationOperation::PullSubtree { request })
             if request.remote_url == SUBTREE_REMOTE && request.git_ref == "v2" && request.squash
     ));
-    model.set_draft("a b c".to_owned());
+    model.set_draft(format!("{SUBTREE_PREFIX} a b c"));
     assert!(matches!(model.subtree_pull_plan(0), Err(ManagementRefusal::SubtreeSpec)));
+}
+
+#[test]
+fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
+    let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
+    for draft in [format!("vendor/other {SUBTREE_REMOTE} v2 --squash"), "--squash".to_owned()] {
+        model.set_draft(draft.clone());
+        assert!(
+            matches!(
+                model.subtree_pull_plan(0).map(|plan| plan.operation),
+                Ok(MutationOperation::PullSubtree { request })
+                    if request.remote_url == SUBTREE_REMOTE
+                        && request.git_ref == "HEAD"
+                        && !request.squash
+            ),
+            "{draft}"
+        );
+    }
 }
 
 #[test]
@@ -583,9 +602,9 @@ fn branch_and_remote_tabs_are_listed_with_an_input() {
 fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
-    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::EmptyName);
+    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::EmptyName);
     model.set_draft("  feature/login  ".to_owned());
-    let plan = model.create_branch().expect("plan");
+    let plan = model.create_branch(BranchStart::Head).expect("plan");
     let MutationOperation::CreateBranch { request } = plan.operation else {
         panic!("expected create branch");
     };
@@ -600,9 +619,9 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
 
 #[test]
 
-fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head() {
-    let start_of = |model: &ManagementModel| {
-        let plan = model.create_branch().expect("plan");
+fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
+    let start_of = |model: &ManagementModel, start: BranchStart| {
+        let plan = model.create_branch(start).expect("plan");
         let MutationOperation::CreateBranch { request } = plan.operation else {
             panic!("expected create branch");
         };
@@ -611,13 +630,13 @@ fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head(
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
     model.set_draft("topic".to_owned());
-    assert_eq!(start_of(&model), "HEAD");
-    model.set_default_start(Some("abc123".to_owned()));
-    assert_eq!(start_of(&model), "abc123");
+    assert_eq!(start_of(&model, BranchStart::Head), HEAD_START_POINT);
+    assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "abc123");
+    assert_eq!(start_of(&model, BranchStart::Commit("def456".to_owned())), "def456");
     model.set_draft("topic v1.0".to_owned());
-    assert_eq!(start_of(&model), "v1.0");
+    assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "v1.0");
     model.set_draft("topic v1.0 extra".to_owned());
-    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::InvalidName);
+    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::InvalidName);
 }
 
 #[test]

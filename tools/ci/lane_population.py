@@ -278,7 +278,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'operations', 42),
     ('gitvane-gpui', 'stack_panel', 12),
     ('gitvane-gpui', 'issue_intake', 10),
-    ('gitvane-gpui', 'management', 40),
+    ('gitvane-gpui', 'management', 41),
     ('gitvane-gpui', 'context_menu', 12),
     ('gitvane-gpui', 'repository_settings', 11),
     ('gitvane-gpui', 'appearance_palette', 10),
@@ -286,7 +286,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
     ('gitvane-gpui', 'remote_worker_panel', 8),
-    ('gitvane-gpui', 'remote_worker_view', 16),
+    ('gitvane-gpui', 'remote_worker_view', 19),
     ('gitvane-gpui', 'messages_tracing', 1),
 )
 TOOLS_CI_TEST_COUNT = 905
@@ -369,7 +369,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/working_tree': '54fc6758ef75d6204bc9975ebcfcc88bf876feb036980ae56956a5db11a9d1d3',
     'gitvane-gpui/repository_commands': 'b3fd98bd80bb49deab13494755bbb915f7c2bdbeb92d49d9aef95cc255887985',
     'gitvane-gpui/messages_tracing': '6ac923bf43571caad7002b4d8b49ae70c0599744fb8ecff2693f44c5c4fbb86c',
-    'gitvane-gpui/remote_worker_view': '33848b0179ad739e3ac1f254d60e2bc7536ccf71564ec4c1176c00d5d09fac99',
+    'gitvane-gpui/remote_worker_view': '674b3a70d713b8f91a5d52e5f823c5ece8b5d6ec9cd1804e2bfd6d2e51358205',
     'gitvane-gpui/remote_workers': '226c0ca3545ee2859c5cc4ab04e04272524f3f720d10d37cfe1739b6832c98f1',
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
@@ -379,7 +379,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/stack_panel': '53f0ef330e11816f9e0770d4631154b5d6a5355b4f9b72ab302eff04588884b5',
     'gitvane-gpui/issue_intake': 'f45c790cdaeb89f80a80a247fe800b0bd46f07d46ab988ebc86b8b456c33fb80',
     'gitvane-gpui/operations': 'aa4042645441998db6db672e978dd862a5e33e661c97bfdf285115f0cd717c2e',
-    'gitvane-gpui/management': 'c871669c3c50e4e20556237c628182431856adc24f20f00037762e9ac897afee',
+    'gitvane-gpui/management': '45c983bd99bd5dfcea9166d62e9c1aba111951b22dfe79aaff758e17175e54dd',
     'gitvane-gpui/context_menu': '4e777f3765dd53225e78e3947d5b70a6819abc5eed48bc95c7b90478245447a6',
     'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
 }

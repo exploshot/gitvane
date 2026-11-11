@@ -22,11 +22,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
-    COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR,
-    REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, INSPECTOR_SPLIT_HANDLE_ID,
+    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
+    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -34,10 +34,10 @@ use crate::model::{
     Before, CommandAction, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField,
     ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
-    InspectionEffect, InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel,
-    PageEffect, RepositoryData, RepositoryShortcut, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    InspectionEffect, InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel,
+    OperationsModel, PageEffect, RepositoryData, RepositoryShortcut, SplitDrag, SplitSide,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
+    close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -70,6 +70,7 @@ enum RepositoryState {
 
 pub enum RepositoryEvent {
     Closed,
+    Open(PathBuf),
 }
 
 pub struct RepositoryView {
@@ -109,7 +110,8 @@ pub struct RepositoryView {
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     sidebar_width: f32,
-    drag: Option<(f32, f32)>,
+    inspector: InspectorLayout,
+    drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
@@ -183,6 +185,7 @@ impl RepositoryView {
             conflict_focus: cx.focus_handle(),
             identity: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
+            inspector: InspectorLayout::default(),
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -481,6 +484,18 @@ impl RepositoryView {
             },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)
+            }
+            DetailIntent::ToggleInspector => {
+                self.inspector.toggle();
+                cx.notify();
+            }
+            DetailIntent::ToggleTree => {
+                self.detail.toggle_tree();
+                cx.notify();
+            }
+            DetailIntent::ToggleDirectory(path) => {
+                self.detail.toggle_directory(&path);
+                cx.notify();
             }
         }
     }
@@ -1070,18 +1085,40 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn begin_drag(&mut self, pointer_x: f32, cx: &mut Context<Self>) {
-        self.drag = Some((pointer_x, self.sidebar_width));
+    fn split_handle(
+        &self,
+        id: &'static str,
+        side: SplitSide,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active = self.drag.is_some_and(|drag| drag.side() == side);
+        split_handle(id, active).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(side, f32::from(event.position.x), cx)
+            }),
+        )
+    }
+
+    fn begin_drag(&mut self, side: SplitSide, pointer_x: f32, cx: &mut Context<Self>) {
+        let width = match side {
+            SplitSide::Sidebar => self.sidebar_width,
+            SplitSide::Inspector => self.inspector.width(),
+        };
+        self.drag = Some(SplitDrag::begin(side, pointer_x, width));
         cx.notify();
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some((origin_x, origin_width)) = self.drag else {
+        let Some(drag) = self.drag else {
             return;
         };
         if event.pressed_button == Some(MouseButton::Left) {
-            self.sidebar_width = (origin_width + f32::from(event.position.x) - origin_x)
-                .clamp(theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX);
+            let width = drag.width_at(f32::from(event.position.x));
+            match drag.side() {
+                SplitSide::Sidebar => self.sidebar_width = width,
+                SplitSide::Inspector => self.inspector.set_width(width),
+            }
         } else {
             self.drag = None;
         }
@@ -1228,6 +1265,7 @@ impl RepositoryView {
                 model: &self.detail,
                 scroll: &self.detail_scroll,
                 inspection_scroll: &self.inspection_scroll,
+                layout: &self.inspector,
             },
             &DetailActions { on_file, on_intent },
         );
@@ -1240,12 +1278,9 @@ impl RepositoryView {
             &on_select,
             self.sidebar_width,
         );
-        let handle = split_handle(SPLIT_HANDLE_ID, self.drag.is_some()).on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(f32::from(event.position.x), cx)
-            }),
-        );
+        let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let inspector_handle = (!self.inspector.is_collapsed())
+            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
             .flex()
             .flex_col()
@@ -1269,20 +1304,15 @@ impl RepositoryView {
                     .min_h_0()
                     .child(sidebar)
                     .child(handle)
-                    .child(workbench(history, diff, detail, status)),
+                    .child(workbench(history, diff, status))
+                    .children(inspector_handle)
+                    .child(detail),
             )
     }
 }
 
-fn workbench(history: Div, diff: Div, detail: Div, status: Div) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_w_0()
-        .child(history)
-        .child(diff)
-        .child(div().flex().flex_none().child(detail).child(status))
+fn workbench(history: Div, diff: Div, status: Div) -> Div {
+    div().flex().flex_col().flex_1().min_w_0().child(history).child(diff).child(status)
 }
 
 async fn follow(

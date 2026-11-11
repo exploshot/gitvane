@@ -84,6 +84,11 @@ pub enum ManagementAction {
     DropStash(usize),
     RemoveBranch(usize),
     InspectSubmodule(usize),
+    InitSubmodule(usize),
+    SyncSubmoduleUrl(usize),
+    UpdateSubmodule(usize),
+    RemoveSubmodule(usize),
+    OpenSubmodule(usize),
     Confirm,
     Cancel,
 }
@@ -139,6 +144,7 @@ enum Pending {
     RemoveWorktree(usize),
     DropStash(usize),
     RemoveBranch(usize),
+    RemoveSubmodule(usize),
 }
 
 #[derive(Debug, Default)]
@@ -208,6 +214,10 @@ impl ManagementModel {
         self.pending = Some(Pending::DropStash(index));
     }
 
+    pub fn request_submodule_removal(&mut self, index: usize) {
+        self.pending = Some(Pending::RemoveSubmodule(index));
+    }
+
     pub fn request_branch_removal(&mut self, index: usize) {
         self.pending = Some(Pending::RemoveBranch(index));
     }
@@ -236,6 +246,12 @@ impl ManagementModel {
                     subject: copy::drop_subject(&stash_label(stash)),
                 })
             }
+            Pending::RemoveSubmodule(index) => Some(ManagementConfirmation {
+                title: copy::REMOVE_SUBMODULE_TITLE,
+                warning: copy::REMOVE_SUBMODULE_WARNING,
+                confirm: copy::SUBMODULE_REMOVE,
+                subject: copy::remove_submodule_subject(&self.submodule_path(index)?),
+            }),
             Pending::RemoveBranch(index) => {
                 let report = self.hygiene.as_ref()?;
                 let row = report.health.as_ref()?.rows.get(index)?;
@@ -257,6 +273,9 @@ impl ManagementModel {
             }
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
             Pending::RemoveBranch(index) => self.branch_removal_plan(index),
+            Pending::RemoveSubmodule(index) => {
+                self.submodule_plan(ManagementAction::RemoveSubmodule(index))
+            }
         }
     }
 
@@ -323,6 +342,67 @@ impl ManagementModel {
             job: copy::JOB_APPLYING_STASH,
             failure: copy::STASH_APPLY_FAILED,
         })
+    }
+
+    pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
+        match action {
+            ManagementAction::InitSubmodule(index) => {
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::InitSubmodule { submodule_path },
+                    job: copy::JOB_INITIALISING_SUBMODULE,
+                    failure: copy::SUBMODULE_INIT_FAILED,
+                })
+            }
+            ManagementAction::SyncSubmoduleUrl(index) => {
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::SyncSubmoduleUrl { submodule_path },
+                    job: copy::JOB_SYNCING_SUBMODULE_URL,
+                    failure: copy::SUBMODULE_SYNC_URL_FAILED,
+                })
+            }
+            ManagementAction::UpdateSubmodule(index) => {
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::UpdateSubmoduleToRecordedCommit {
+                        submodule_path,
+                    },
+                    job: copy::JOB_UPDATING_SUBMODULE,
+                    failure: copy::SUBMODULE_UPDATE_FAILED,
+                })
+            }
+            ManagementAction::RemoveSubmodule(index) => {
+                let submodule_path = self.submodule_path(index)?;
+                Some(ManagementPlan {
+                    operation: MutationOperation::RemoveSubmodule { submodule_path },
+                    job: copy::JOB_REMOVING_SUBMODULE,
+                    failure: copy::SUBMODULE_REMOVE_FAILED,
+                })
+            }
+            ManagementAction::Open(_)
+            | ManagementAction::Close
+            | ManagementAction::AddWorktree
+            | ManagementAction::SaveStash
+            | ManagementAction::RemoveWorktree(_)
+            | ManagementAction::ApplyStash(_)
+            | ManagementAction::DropStash(_)
+            | ManagementAction::RemoveBranch(_)
+            | ManagementAction::InspectSubmodule(_)
+            | ManagementAction::OpenSubmodule(_)
+            | ManagementAction::Confirm
+            | ManagementAction::Cancel => None,
+        }
+    }
+
+    pub fn submodule_workdir(&self, index: usize) -> Option<String> {
+        let path = self.submodule_path(index)?;
+        let inspection =
+            self.inspection.as_ref().filter(|inspected| inspected.entry.path == path)?;
+        match &inspection.checkout {
+            SubmoduleCheckout::Available { workdir_path, .. } => Some(workdir_path.clone()),
+            _ => None,
+        }
     }
 
     pub fn submodule_path(&self, index: usize) -> Option<String> {
@@ -547,6 +627,15 @@ fn submodule_row(
     };
     let inspected = inspection.filter(|inspected| inspected.entry.path == entry.path);
     let checkout = inspected.map(|inspected| checkout_line(&inspected.checkout));
+    let openable = inspected
+        .is_some_and(|inspected| matches!(inspected.checkout, SubmoduleCheckout::Available { .. }));
+    let (uninitialised, present, removable) = match entry.presence {
+        SubmodulePresence::Missing | SubmodulePresence::Empty => (true, false, true),
+        SubmodulePresence::Present => (false, true, true),
+        SubmodulePresence::NotARepository | SubmodulePresence::Refused { .. } => {
+            (false, false, false)
+        }
+    };
     ManagementRow {
         label: entry.path.clone(),
         detail: join(
@@ -555,7 +644,18 @@ fn submodule_row(
                 .chain(index_pin_line(&entry.index_pin))
                 .chain(checkout),
         ),
-        actions: vec![(ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)],
+        actions: [
+            Some((ManagementAction::InspectSubmodule(index), copy::SUBMODULE_INSPECT)),
+            uninitialised.then_some((ManagementAction::InitSubmodule(index), copy::SUBMODULE_INIT)),
+            present
+                .then_some((ManagementAction::SyncSubmoduleUrl(index), copy::SUBMODULE_SYNC_URL)),
+            present.then_some((ManagementAction::UpdateSubmodule(index), copy::SUBMODULE_UPDATE)),
+            removable.then_some((ManagementAction::RemoveSubmodule(index), copy::SUBMODULE_REMOVE)),
+            openable.then_some((ManagementAction::OpenSubmodule(index), copy::SUBMODULE_OPEN)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
     }
 }
 

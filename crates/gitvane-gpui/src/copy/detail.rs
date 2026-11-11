@@ -9,6 +9,7 @@ pub const DETAIL_OUTSIDE_WINDOW: &str = "Commit outside the loaded history";
 pub const DETAIL_OUTSIDE_WINDOW_LINE: &str =
     "This commit is older than the loaded graph window. Load more history to open it.";
 pub const DETAIL_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
+pub const DETAIL_PATH_MISSING: &str = "A changed file has no path";
 pub const DETAIL_NO_FILES: &str = "This commit has no changed files";
 pub const DETAIL_ROOT_COMMIT: &str = "Root commit";
 pub const DETAIL_MERGE_COMMIT: &str = "Merge commit";
@@ -29,6 +30,12 @@ pub fn detail_files(count: usize) -> String {
 pub const DETAIL_HISTORY: &str = "History";
 pub const DETAIL_BLAME: &str = "Blame";
 pub const DETAIL_BACK: &str = "Back to files";
+pub const INSPECTOR_COLLAPSE: &str = "»";
+pub const INSPECTOR_EXPAND: &str = "«";
+pub const DETAIL_VIEW_TREE: &str = "Tree";
+pub const DETAIL_VIEW_LIST: &str = "List";
+pub const DETAIL_DIRECTORY_COLLAPSED: &str = "▸";
+pub const DETAIL_DIRECTORY_EXPANDED: &str = "▾";
 pub const DETAIL_STATS_FAILED: &str = "Could not load the line counts";
 pub const INSPECTION_LOADING: &str = "Loading…";
 pub const INSPECTION_FAILED: &str = "Could not load the file inspection";

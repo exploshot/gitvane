@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
-    CommitHeader, DetailEffect, DetailModel, DetailStatus, DiffModel, FileLocation, GraphModel,
-    Unavailable,
+    CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
+    GraphModel, InspectorLayout, SplitDrag, SplitSide, Unavailable,
 };
 use gitvane_gpui::{copy, theme};
 use shared_errors::Error;
@@ -109,8 +109,9 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
     assert_eq!(shown.body.as_ref().map(|body| body.as_ref()), Some("why"));
     assert!(shown.lineage().contains(copy::DETAIL_MERGE_COMMIT));
     assert_eq!(detail.len(), 2);
-    assert_eq!(detail.visible(0..2)[1].title.as_ref(), "old.rs → new.rs");
-    assert_eq!(detail.visible(0..2)[1].status, "Renamed");
+    let renamed = detail.file(1).unwrap();
+    assert_eq!(renamed.title.as_ref(), "old.rs → new.rs");
+    assert_eq!(renamed.status, "Renamed");
 }
 
 #[test]
@@ -191,12 +192,12 @@ fn file_window_stays_bounded_across_a_huge_file_list() {
     let mut offset = 0.0;
     while offset < HUGE_FILES as f32 * theme::COMMIT_ROW_HEIGHT_PX {
         let window = visible_rows(offset, VIEWPORT_PX, detail.len());
-        assert!(detail.visible(window.clone()).len() <= bound);
+        assert!(detail.visible_rows(window.clone()).len() <= bound);
         checked += 1;
         offset += theme::COMMIT_ROW_HEIGHT_PX * 997.0;
     }
     assert!(checked >= HUGE_FILES / 997);
-    assert_eq!(detail.visible(HUGE_FILES - 1..HUGE_FILES + 50).len(), 1);
+    assert_eq!(detail.visible_rows(HUGE_FILES - 1..HUGE_FILES + 50).len(), 1);
 }
 
 #[test]
@@ -261,4 +262,134 @@ fn reset_returns_the_detail_to_idle_and_drops_in_flight_loads() {
 #[test]
 fn separator_joins_the_signature() {
     assert_eq!(copy::detail_signature("Ada", "today"), format!("Ada{}today", copy::SEPARATOR));
+}
+
+const TREE_PATHS: [&str; 5] =
+    ["src/a/x.rs", "src/a/y.rs", "src/b/z.rs", "README.md", "deep/er/f.rs"];
+const TREE_ROWS: usize = 9;
+const SRC_DESCENDANTS: usize = 5;
+const DRAG_ORIGIN_X: f32 = 500.0;
+const DRAG_DELTA: f32 = 40.0;
+const DRAG_OVERSHOOT: f32 = 10_000.0;
+
+fn tree_detail() -> DetailModel {
+    let graph = graph();
+    let mut detail = DetailModel::default();
+    let generation = detail.begin(header(&graph, 0));
+    let files = TREE_PATHS.iter().map(|path| summary(path, DiffFileStatus::Modified)).collect();
+    detail.apply(generation, Ok(files));
+    detail
+}
+
+fn labels(detail: &DetailModel) -> Vec<String> {
+    detail
+        .visible_rows(0..detail.row_count())
+        .into_iter()
+        .map(|row| match row {
+            DetailRow::File { label, depth, .. } => format!("{depth}:{label}"),
+            DetailRow::Directory { label, depth, collapsed, .. } => {
+                format!("{depth}:{label}/{}", if collapsed { "closed" } else { "open" })
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn list_mode_rows_are_the_flat_files() {
+    let mut detail = tree_detail();
+    assert!(!detail.is_tree());
+    assert_eq!(detail.row_count(), TREE_PATHS.len());
+    let rows = detail.visible_rows(0..detail.row_count());
+    assert_eq!(rows.len(), TREE_PATHS.len());
+    assert!(rows.iter().all(|row| matches!(row, DetailRow::File { depth: 0, .. })));
+    detail.toggle_tree();
+    detail.toggle_tree();
+    assert_eq!(detail.row_count(), TREE_PATHS.len());
+}
+
+#[test]
+fn tree_mode_nests_files_under_directories_and_folds_single_chains() {
+    let mut detail = tree_detail();
+    detail.toggle_tree();
+    assert!(detail.is_tree());
+    let shown = labels(&detail);
+    assert_eq!(detail.row_count(), TREE_ROWS);
+    assert_eq!(shown.len(), TREE_ROWS);
+    assert_eq!(
+        shown,
+        [
+            "0:deep/er/open",
+            "1:f.rs",
+            "0:src/open",
+            "1:a/open",
+            "2:x.rs",
+            "2:y.rs",
+            "1:b/open",
+            "2:z.rs",
+            "0:README.md",
+        ]
+    );
+}
+
+#[test]
+fn collapsing_a_directory_hides_its_descendants() {
+    let mut detail = tree_detail();
+    detail.toggle_tree();
+    detail.toggle_directory("src");
+    let shown = labels(&detail);
+    assert_eq!(shown.len(), TREE_ROWS - SRC_DESCENDANTS);
+    assert!(shown.contains(&"0:src/closed".to_owned()));
+    detail.toggle_directory("src");
+    assert_eq!(detail.row_count(), TREE_ROWS);
+}
+
+#[test]
+fn inspector_toggle_swaps_between_width_and_rail() {
+    let mut layout = InspectorLayout::default();
+    assert!(!layout.is_collapsed());
+    let expanded = layout.rendered_width();
+    layout.toggle();
+    assert!(layout.is_collapsed());
+    assert!(layout.rendered_width() < expanded);
+    layout.toggle();
+    assert_eq!(layout.rendered_width(), expanded);
+}
+
+#[test]
+fn inspector_drag_grows_leftwards_and_clamps() {
+    let origin = InspectorLayout::default().width();
+    let drag = SplitDrag::begin(SplitSide::Inspector, DRAG_ORIGIN_X, origin);
+    assert_eq!(drag.width_at(DRAG_ORIGIN_X - DRAG_DELTA), origin + DRAG_DELTA);
+    assert!(drag.width_at(DRAG_ORIGIN_X + DRAG_OVERSHOOT) < origin);
+    assert!(drag.width_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT) > origin);
+    let mut layout = InspectorLayout::default();
+    layout.set_width(drag.width_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT));
+    assert!(layout.width() > origin);
+    let sidebar = SplitDrag::begin(SplitSide::Sidebar, DRAG_ORIGIN_X, origin);
+    assert_eq!(sidebar.width_at(DRAG_ORIGIN_X + DRAG_DELTA), origin + DRAG_DELTA);
+}
+
+#[test]
+fn a_changed_file_without_a_usable_path_fails_the_detail_instead_of_borrowing_a_title() {
+    let pathless = |old_path: Option<&str>, new_path: Option<&str>| DiffFileSummary {
+        old_path: old_path.map(str::to_owned),
+        new_path: new_path.map(str::to_owned),
+        status: DiffFileStatus::Modified,
+        identity: None,
+    };
+    let cases = [pathless(None, None), pathless(None, Some("")), pathless(Some("/"), None)];
+    assert_eq!(cases.len(), 3);
+    for case in cases {
+        let graph = graph();
+        let mut detail = DetailModel::default();
+        let generation = detail.begin(header(&graph, 0));
+        let effect =
+            detail.apply(generation, Ok(vec![summary("ok.rs", DiffFileStatus::Added), case]));
+        assert!(matches!(
+            effect,
+            DetailEffect::Failed(message) if message.contains(copy::DETAIL_PATH_MISSING)
+        ));
+        assert_eq!(detail.status(), DetailStatus::Failed);
+        assert!(detail.is_empty());
+    }
 }

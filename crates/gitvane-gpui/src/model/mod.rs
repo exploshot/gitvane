@@ -5,10 +5,12 @@ mod conflicts;
 mod detail;
 mod diff;
 mod engine;
+mod file_tree;
 mod footer;
 mod form_focus;
 mod graph;
 mod inspection;
+mod inspector;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -55,12 +57,14 @@ pub use diff::{
     FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
+pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
+pub use inspector::{InspectorLayout, SplitDrag, SplitSide};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{

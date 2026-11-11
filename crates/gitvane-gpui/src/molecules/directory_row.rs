@@ -1,0 +1,34 @@
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px};
+
+use crate::atoms::{muted_text, pressable};
+use crate::copy;
+use crate::theme;
+
+pub fn directory_row(
+    id: impl Into<ElementId>,
+    label: SharedString,
+    depth: usize,
+    files: usize,
+    collapsed: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let marker =
+        if collapsed { copy::DETAIL_DIRECTORY_COLLAPSED } else { copy::DETAIL_DIRECTORY_EXPANDED };
+    pressable(
+        div()
+            .flex()
+            .size_full()
+            .items_center()
+            .gap_2()
+            .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
+            .pr(px(theme::PANEL_PADDING_X_PX))
+            .text_sm()
+            .child(muted_text(marker))
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(muted_text(SharedString::from(files.to_string()))),
+        id,
+        true,
+        on_click,
+    )
+}

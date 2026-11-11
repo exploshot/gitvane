@@ -248,6 +248,9 @@ pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
 pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
+pub const INSPECTOR_SPLIT_HANDLE_ID: &str = "inspector-split-handle";
+pub const INSPECTOR_TOGGLE_ID: &str = "inspector-toggle";
+pub const INSPECTOR_SELECTOR: &str = "inspector";
 pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
@@ -306,6 +309,16 @@ pub fn detail_file_id(index: usize) -> SharedString {
 pub const DETAIL_HISTORY_ID: &str = "detail-history";
 pub const DETAIL_BLAME_ID: &str = "detail-blame";
 pub const DETAIL_BACK_ID: &str = "detail-back";
+pub const DETAIL_VIEW_TOGGLE_ID: &str = "detail-view-toggle";
+const DETAIL_DIRECTORY_PREFIX: &str = "detail-directory-";
+
+pub fn detail_directory_selector(row: usize) -> String {
+    format!("{DETAIL_DIRECTORY_PREFIX}{row}")
+}
+
+pub fn detail_directory_id(row: usize) -> SharedString {
+    SharedString::from(detail_directory_selector(row))
+}
 pub const INSPECTION_LIST_ID: &str = "inspection-list";
 pub const INSPECTION_LIST_SELECTOR: &str = "inspection-list";
 const INSPECTION_ROW_PREFIX: &str = "inspection-row-";

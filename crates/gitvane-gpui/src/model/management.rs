@@ -5,8 +5,8 @@ use shared_types::{
     BranchHygieneReport, BranchRemovalRequest, RemoteEntry, StashApplyRequest, StashDropRequest,
     StashEntry, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree,
-    WorktreeUnavailableReason,
+    SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -18,9 +18,10 @@ use crate::element_ids;
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
-const BRANCH_START_POINT: &str = "HEAD";
-const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
+const HEAD_START_POINT: &str = "HEAD";
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
+const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
+const SUBTREE_SQUASH_FLAG: &str = "--squash";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementTab {
@@ -90,7 +91,12 @@ impl ManagementTab {
                 submit_label: copy::REMOTE_ADD,
                 submit: ManagementAction::AddRemote,
             }),
-            Self::Submodules | Self::Subtrees | Self::BranchHealth => None,
+            Self::Subtrees => Some(ManagementInput {
+                placeholder: copy::SUBTREE_ADD_PLACEHOLDER,
+                submit_label: copy::SUBTREE_ADD,
+                submit: ManagementAction::AddSubtree,
+            }),
+            Self::Submodules | Self::BranchHealth => None,
         }
     }
 }
@@ -123,6 +129,7 @@ pub enum ManagementAction {
     RemoveSubmodule(usize),
     OpenSubmodule(usize),
     PullSubtree(usize),
+    AddSubtree,
     Confirm,
     Cancel,
 }
@@ -147,6 +154,8 @@ pub enum ManagementRefusal {
     InvalidName,
     NoParent,
     NoSubtreeRemote,
+    SubtreeIndex,
+    SubtreeSpec,
     RemoteSpec,
     RemoteName,
 }
@@ -158,6 +167,8 @@ impl ManagementRefusal {
             Self::InvalidName => copy::REFUSAL_NAME_INVALID,
             Self::NoParent => copy::REFUSAL_NO_PARENT,
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
+            Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
+            Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
         }
@@ -188,6 +199,15 @@ enum Pending {
     RemoveRemote(usize),
 }
 
+#[derive(Debug)]
+struct DefaultStart(String);
+
+impl Default for DefaultStart {
+    fn default() -> Self {
+        Self(HEAD_START_POINT.to_owned())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ManagementModel {
     tab: Option<ManagementTab>,
@@ -198,6 +218,7 @@ pub struct ManagementModel {
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     remotes: Vec<RemoteEntry>,
+    default_start: DefaultStart,
     pending: Option<Pending>,
 }
 
@@ -229,6 +250,13 @@ impl ManagementModel {
             subtrees: self.subtrees.take(),
             ..Self::default()
         };
+    }
+
+    pub fn set_default_start(&mut self, start: Option<String>) {
+        self.default_start = DefaultStart::default();
+        if let Some(start) = start {
+            self.default_start = DefaultStart(start);
+        }
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
@@ -387,16 +415,21 @@ impl ManagementModel {
     }
 
     pub fn create_branch(&self) -> Result<ManagementPlan, ManagementRefusal> {
-        let name = self.draft.trim();
-        if name.is_empty() {
+        let mut words = self.draft.split_whitespace();
+        let Some(name) = words.next() else {
             return Err(ManagementRefusal::EmptyName);
+        };
+        let explicit = words.next();
+        if words.next().is_some() {
+            return Err(ManagementRefusal::InvalidName);
+        }
+        let mut start_point = self.default_start.0.clone();
+        if let Some(explicit) = explicit {
+            start_point = explicit.to_owned();
         }
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {
-                request: BranchCreateRequest {
-                    branch_name: name.to_owned(),
-                    start_point: BRANCH_START_POINT.to_owned(),
-                },
+                request: BranchCreateRequest { branch_name: name.to_owned(), start_point },
             },
             job: copy::JOB_CREATING_BRANCH,
             failure: copy::BRANCH_CREATE_FAILED,
@@ -511,6 +544,7 @@ impl ManagementModel {
             | ManagementAction::InspectSubmodule(_)
             | ManagementAction::OpenSubmodule(_)
             | ManagementAction::PullSubtree(_)
+            | ManagementAction::AddSubtree
             | ManagementAction::Confirm
             | ManagementAction::Cancel => None,
         }
@@ -522,24 +556,55 @@ impl ManagementModel {
             .as_ref()
             .and_then(Listing::listed)
             .and_then(|listing| listing.entries.get(index))
-            .ok_or(ManagementRefusal::NoSubtreeRemote)?;
-        let remote_url = entry
-            .remote_hint
-            .clone()
-            .filter(|hint| !hint.is_empty())
-            .ok_or(ManagementRefusal::NoSubtreeRemote)?;
+            .ok_or(ManagementRefusal::SubtreeIndex)?;
+        let (words, squash) = subtree_words(&self.draft);
+        let (remote_url, git_ref) = match words.as_slice() {
+            [] => (
+                entry
+                    .remote_hint
+                    .clone()
+                    .filter(|hint| !hint.is_empty())
+                    .ok_or(ManagementRefusal::NoSubtreeRemote)?,
+                SUBTREE_DEFAULT_REF,
+            ),
+            [url] => ((*url).to_owned(), SUBTREE_DEFAULT_REF),
+            [url, git_ref] => ((*url).to_owned(), *git_ref),
+            _ => return Err(ManagementRefusal::SubtreeSpec),
+        };
         Ok(ManagementPlan {
             operation: MutationOperation::PullSubtree {
                 request: SubtreePullRequest {
                     prefix: entry.prefix.clone(),
                     remote_url,
-                    git_ref: SUBTREE_DEFAULT_REF.to_owned(),
-                    squash: false,
+                    git_ref: git_ref.to_owned(),
+                    squash,
                     configured_remote: None,
                 },
             },
             job: copy::JOB_PULLING_SUBTREE,
             failure: copy::SUBTREE_PULL_FAILED,
+        })
+    }
+
+    pub fn add_subtree(&self) -> Result<ManagementPlan, ManagementRefusal> {
+        let (words, squash) = subtree_words(&self.draft);
+        let (prefix, remote_url, git_ref) = match words.as_slice() {
+            [prefix, url] => (*prefix, *url, SUBTREE_DEFAULT_REF),
+            [prefix, url, git_ref] => (*prefix, *url, *git_ref),
+            _ => return Err(ManagementRefusal::SubtreeSpec),
+        };
+        Ok(ManagementPlan {
+            operation: MutationOperation::AddSubtree {
+                request: SubtreeAddRequest {
+                    prefix: prefix.to_owned(),
+                    remote_url: remote_url.to_owned(),
+                    git_ref: git_ref.to_owned(),
+                    squash,
+                    configured_remote: None,
+                },
+            },
+            job: copy::JOB_ADDING_SUBTREE,
+            failure: copy::SUBTREE_ADD_FAILED,
         })
     }
 
@@ -635,6 +700,12 @@ impl ManagementModel {
 fn rows_or(rows: impl Iterator<Item = ManagementRow>, empty: &'static str) -> ManagementBody {
     let rows: Vec<ManagementRow> = rows.collect();
     if rows.is_empty() { ManagementBody::Notice(empty) } else { ManagementBody::Rows(rows) }
+}
+
+fn subtree_words(draft: &str) -> (Vec<&str>, bool) {
+    let (flags, words): (Vec<&str>, Vec<&str>) =
+        draft.split_whitespace().partition(|word| *word == SUBTREE_SQUASH_FLAG);
+    (words, !flags.is_empty())
 }
 
 fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {

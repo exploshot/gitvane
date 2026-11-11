@@ -41,6 +41,10 @@ name = "shortcuts"
 path = "tests/shortcuts.rs"
 
 [[test]]
+name = "command_palette"
+path = "tests/command_palette.rs"
+
+[[test]]
 name = "times"
 path = "tests/times.rs"
 

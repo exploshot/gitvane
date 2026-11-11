@@ -1,6 +1,7 @@
 mod account_form;
 mod attention;
 mod code_search;
+mod command_palette;
 mod commit_selection;
 mod composer;
 mod conflicts;
@@ -58,6 +59,7 @@ pub use account_form::{
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
+pub use command_palette::{CommandPalette, PaletteStep};
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{

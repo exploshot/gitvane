@@ -6,7 +6,9 @@ mod branch_chip;
 mod changed_file_row;
 mod ci_tables;
 mod code_search_hit;
+mod commit_hash;
 mod commit_header;
+mod commit_identity;
 mod commit_row;
 mod conflict_pane;
 mod context_gap;
@@ -46,7 +48,8 @@ pub use branch_chip::branch_chip;
 pub use changed_file_row::changed_file_row;
 pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
-pub use commit_header::commit_header;
+pub use commit_hash::HashAction;
+pub use commit_header::{CommitHeaderProps, commit_header};
 pub use commit_row::{CommitRowHandlers, commit_row};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
 pub use context_gap::{GapAction, context_gap};
@@ -79,6 +82,6 @@ pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
-pub use stat_bar::stat_bar;
+pub use stat_bar::{stat_bar, stat_summary};
 pub use summary_tab::summary_tab;
 pub use uncommitted_row::uncommitted_row;

@@ -353,6 +353,18 @@ pub const DETAIL_LIST_ID: &str = "detail-list";
 pub const DETAIL_LIST_SELECTOR: &str = "detail-list";
 pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";
 pub const DETAIL_HEADER_SELECTOR: &str = "detail-header";
+pub const DETAIL_COMMIT_ROW_SELECTOR: &str = "detail-commit-row";
+pub const DETAIL_PARENT_ROW_SELECTOR: &str = "detail-parent-row";
+pub const DETAIL_ROOT_NOTE_SELECTOR: &str = "detail-root-note";
+pub const DETAIL_MERGE_NOTE_SELECTOR: &str = "detail-merge-note";
+pub const DETAIL_HASH_COPIED_SELECTOR: &str = "detail-hash-copied";
+pub const DETAIL_IDENTITY_SELECTOR: &str = "detail-identity";
+pub const DETAIL_BODY_SELECTOR: &str = "detail-body";
+pub const DETAIL_FILES_EYEBROW_SELECTOR: &str = "detail-files-eyebrow";
+pub const DETAIL_SUMMARY_SELECTOR: &str = "detail-summary";
+pub const DETAIL_TOOLBAR_SELECTOR: &str = "detail-toolbar";
+const DETAIL_HASH_REVEAL_PREFIX: &str = "detail-hash-reveal-";
+const DETAIL_HASH_COPY_PREFIX: &str = "detail-hash-copy-";
 const DETAIL_FILE_PREFIX: &str = "detail-file-";
 
 pub fn detail_file_selector(index: usize) -> String {
@@ -1023,4 +1035,12 @@ pub fn purge_finalize_id(target: &str) -> SharedString {
 }
 pub fn purge_previous_slug(index: usize) -> String {
     format!("{PURGE_PREVIOUS_PREFIX}{index}")
+}
+
+pub fn detail_hash_reveal_selector(sha: &str) -> String {
+    format!("{DETAIL_HASH_REVEAL_PREFIX}{sha}")
+}
+
+pub fn detail_hash_copy_selector(sha: &str) -> String {
+    format!("{DETAIL_HASH_COPY_PREFIX}{sha}")
 }

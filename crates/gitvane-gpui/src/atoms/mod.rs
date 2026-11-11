@@ -1,3 +1,4 @@
+mod avatar;
 mod badge;
 mod button;
 mod diff_line;
@@ -11,6 +12,7 @@ mod rail_item;
 mod ref_chip;
 mod search_field;
 mod split_handle;
+mod status_code;
 mod status_dot;
 mod stepper;
 mod tab_pill;
@@ -19,6 +21,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
+pub use avatar::avatar;
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
 pub use diff_line::diff_line;
@@ -32,6 +35,7 @@ pub use rail_item::rail_item;
 pub use ref_chip::{ref_chip, ref_glyph};
 pub use search_field::{edited_query, placeholder_field, search_field, typed_query};
 pub use split_handle::split_handle;
+pub use status_code::status_code;
 pub use status_dot::status_dot;
 pub use stepper::stepper;
 pub use tab_pill::tab_pill;

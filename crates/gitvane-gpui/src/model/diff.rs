@@ -9,6 +9,7 @@ use shared_types::{
     HunkLineSelection, HunkSelection, ImageBlobRead,
 };
 
+use super::detail::StatusCode;
 use crate::copy;
 use crate::model::LoadGate;
 use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps};
@@ -168,13 +169,7 @@ pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
 }
 
 pub(super) fn status_label(status: DiffFileStatus) -> &'static str {
-    match status {
-        DiffFileStatus::Added => copy::STATUS_ADDED,
-        DiffFileStatus::Modified => copy::STATUS_MODIFIED,
-        DiffFileStatus::Deleted => copy::STATUS_DELETED,
-        DiffFileStatus::Renamed => copy::STATUS_RENAMED,
-        DiffFileStatus::Copied => copy::STATUS_COPIED,
-    }
+    StatusCode::from(status).label()
 }
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {

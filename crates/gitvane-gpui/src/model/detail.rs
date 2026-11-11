@@ -3,27 +3,46 @@ use std::ops::Range;
 
 use gpui::SharedString;
 use shared_errors::{Error, Result};
-use shared_types::{CommitNode, DiffFileStats, DiffFileSummary, RepositoryUnavailableReason};
+use shared_types::{
+    CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, RepositoryUnavailableReason,
+};
 
-use super::diff::{path_title, status_label};
+use super::diff::path_title;
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
+use super::times::relative_long;
 use crate::copy;
 use crate::theme;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const INITIALS_LENGTH: usize = 2;
+
+#[derive(Debug, Clone)]
 pub struct CommitHeader {
+    pub sha: String,
     pub short: String,
     pub summary: SharedString,
     pub body: Option<SharedString>,
-    pub signature: SharedString,
+    pub author: SharedString,
+    pub initials: SharedString,
+    pub committed: SharedString,
     pub parents: Vec<String>,
 }
 
+fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let letters: String = match words.as_slice() {
+        [] => copy::ANONYMOUS_INITIALS.to_owned(),
+        [only] => only.chars().take(INITIALS_LENGTH).collect(),
+        [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
+
 impl CommitHeader {
-    pub fn new(node: &CommitNode, date: &str) -> Self {
+    pub fn new(node: &CommitNode, now_seconds: i64) -> Self {
         Self {
+            sha: node.sha.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: SharedString::from(node.summary.clone()),
             body: node
@@ -32,30 +51,18 @@ impl CommitHeader {
                 .map(str::trim)
                 .filter(|body| !body.is_empty())
                 .map(|body| SharedString::from(body.to_owned())),
-            signature: SharedString::from(copy::detail_signature(&node.author.name, date)),
-            parents: node
-                .parents
-                .iter()
-                .map(|parent| parent.chars().take(theme::SHORT_SHA_LEN).collect())
-                .collect(),
-        }
-    }
-
-    pub fn lineage(&self) -> SharedString {
-        match self.parents.len() {
-            0 => SharedString::from(copy::DETAIL_ROOT_COMMIT),
-            1 => SharedString::from(copy::detail_parents(&self.parents)),
-            _ => SharedString::from(format!(
-                "{}{}{}",
-                copy::DETAIL_MERGE_COMMIT,
-                copy::SEPARATOR,
-                copy::detail_parents(&self.parents)
-            )),
+            author: SharedString::from(node.author.name.clone()),
+            initials: SharedString::from(initials(&node.author.name)),
+            committed: SharedString::from(copy::detail_committed(&relative_long(
+                now_seconds,
+                node.author.timestamp,
+            ))),
+            parents: node.parents.clone(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LineCounts {
     pub additions: u32,
     pub deletions: u32,
@@ -87,7 +94,57 @@ pub enum FileStats {
     #[default]
     Pending,
     Ready(LineCounts),
+    Binary,
     Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusCode {
+    Added,
+    Modified,
+    Deleted,
+    Renamed,
+    Copied,
+    Untracked,
+    Conflicted,
+}
+
+impl StatusCode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Added => copy::STATUS_ADDED,
+            Self::Modified => copy::STATUS_MODIFIED,
+            Self::Deleted => copy::STATUS_DELETED,
+            Self::Renamed => copy::STATUS_RENAMED,
+            Self::Copied => copy::STATUS_COPIED,
+            Self::Untracked => copy::STATUS_UNTRACKED,
+            Self::Conflicted => copy::STATUS_CONFLICTED,
+        }
+    }
+
+    pub fn letter(self) -> &'static str {
+        match self {
+            Self::Added => copy::STATUS_LETTER_ADDED,
+            Self::Modified => copy::STATUS_LETTER_MODIFIED,
+            Self::Deleted => copy::STATUS_LETTER_DELETED,
+            Self::Renamed => copy::STATUS_LETTER_RENAMED,
+            Self::Copied => copy::STATUS_LETTER_COPIED,
+            Self::Untracked => copy::STATUS_LETTER_UNTRACKED,
+            Self::Conflicted => copy::STATUS_LETTER_CONFLICTED,
+        }
+    }
+}
+
+impl From<DiffFileStatus> for StatusCode {
+    fn from(status: DiffFileStatus) -> Self {
+        match status {
+            DiffFileStatus::Added => Self::Added,
+            DiffFileStatus::Modified => Self::Modified,
+            DiffFileStatus::Deleted => Self::Deleted,
+            DiffFileStatus::Renamed => Self::Renamed,
+            DiffFileStatus::Copied => Self::Copied,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,7 +156,7 @@ pub struct StatsTruncation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileEntry {
     pub title: SharedString,
-    pub status: &'static str,
+    pub status: StatusCode,
     pub stats: FileStats,
 }
 
@@ -151,6 +208,8 @@ pub struct DetailModel {
     gate: LoadGate,
     status: DetailStatus,
     header: Option<CommitHeader>,
+    missing: Option<String>,
+    copied: Option<String>,
     files: Vec<FileEntry>,
     paths: Vec<TreePath>,
     selected: Option<usize>,
@@ -164,7 +223,7 @@ pub struct DetailModel {
 fn entry(file: &DiffFileSummary) -> FileEntry {
     FileEntry {
         title: SharedString::from(path_title(&file.old_path, &file.new_path)),
-        status: status_label(file.status),
+        status: StatusCode::from(file.status),
         stats: FileStats::Pending,
     }
 }
@@ -182,12 +241,27 @@ impl DetailModel {
     pub fn begin(&mut self, header: CommitHeader) -> u64 {
         self.status = DetailStatus::Loading;
         self.header = Some(header);
+        self.missing = None;
+        self.copied = None;
         self.clear_files();
         self.gate.begin()
     }
 
-    pub fn mark_commit_missing(&mut self) {
+    pub fn mark_commit_missing(&mut self, sha: &str) {
         self.clear(DetailStatus::Unavailable(Unavailable::Commit));
+        self.missing = Some(sha.to_owned());
+    }
+
+    pub fn missing_sha(&self) -> Option<&str> {
+        self.missing.as_deref()
+    }
+
+    pub fn mark_copied(&mut self, sha: &str) {
+        self.copied = Some(sha.to_owned());
+    }
+
+    pub fn copied(&self) -> Option<&str> {
+        self.copied.as_deref()
     }
 
     pub fn reset(&mut self) {
@@ -198,6 +272,8 @@ impl DetailModel {
         self.gate.begin();
         self.status = status;
         self.header = None;
+        self.missing = None;
+        self.copied = None;
         self.clear_files();
     }
 
@@ -261,6 +337,9 @@ impl DetailModel {
                 let by_path: HashMap<&str, FileStats> = stats
                     .iter()
                     .filter_map(|stat| match stat {
+                        DiffFileStats::Ready { path, binary: true, .. } => {
+                            Some((path.as_str(), FileStats::Binary))
+                        }
                         DiffFileStats::Ready { path, additions, deletions, .. } => Some((
                             path.as_str(),
                             FileStats::Ready(LineCounts {
@@ -325,6 +404,17 @@ impl DetailModel {
 
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    pub fn totals(&self) -> Option<LineCounts> {
+        self.files.iter().try_fold(LineCounts::default(), |sum, file| match file.stats {
+            FileStats::Ready(counts) => Some(LineCounts {
+                additions: sum.additions.saturating_add(counts.additions),
+                deletions: sum.deletions.saturating_add(counts.deletions),
+            }),
+            FileStats::Binary => Some(sum),
+            FileStats::Pending | FileStats::Unavailable => None,
+        })
     }
 
     pub fn selected(&self) -> Option<usize> {

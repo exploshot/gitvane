@@ -22,6 +22,13 @@ pub const STATUS_MODIFIED: &str = "Modified";
 pub const STATUS_DELETED: &str = "Deleted";
 pub const STATUS_RENAMED: &str = "Renamed";
 pub const STATUS_COPIED: &str = "Copied";
+pub const STATUS_LETTER_ADDED: &str = "A";
+pub const STATUS_LETTER_MODIFIED: &str = "M";
+pub const STATUS_LETTER_DELETED: &str = "D";
+pub const STATUS_LETTER_RENAMED: &str = "R";
+pub const STATUS_LETTER_COPIED: &str = "C";
+pub const STATUS_LETTER_UNTRACKED: &str = "U";
+pub const STATUS_LETTER_CONFLICTED: &str = "!";
 pub const RENAME_ARROW: &str = " → ";
 
 pub fn diff_summary(short: &str, files: usize) -> String {

@@ -5,10 +5,31 @@ use workspace_runtime::settings_document::BindingEdit;
 
 use crate::copy;
 
-actions!(gitvane, [OpenShortcuts, RefreshRepositories]);
+actions!(
+    gitvane,
+    [
+        OpenShortcuts,
+        RefreshRepositories,
+        FetchRepository,
+        PullRepository,
+        PushRepository,
+        CommitStaged,
+        StageSelected,
+        UnstageSelected
+    ]
+);
 
 pub const OPEN_SHORTCUTS_ID: &str = "workspace-open-shortcuts";
 pub const REFRESH_REPOSITORY_ID: &str = "repo-refresh";
+pub const FETCH_REPOSITORY_ID: &str = "repo-fetch";
+pub const PULL_REPOSITORY_ID: &str = "repo-pull";
+pub const PUSH_REPOSITORY_ID: &str = "repo-push";
+pub const COMMIT_STAGED_ID: &str = "repo-commit";
+pub const STAGE_SELECTED_ID: &str = "repo-stage-selected";
+pub const UNSTAGE_SELECTED_ID: &str = "repo-unstage-selected";
+
+pub const TEXT_FIELD_CONTEXT: &str = "TextField";
+const OUTSIDE_TEXT_FIELD: &str = "!TextField";
 
 const MAC_PRIMARY_KEYSTROKE: &str = "cmd-";
 const OTHER_PRIMARY_KEYSTROKE: &str = "ctrl-";
@@ -142,32 +163,90 @@ struct ShortcutSpec {
     group: &'static str,
     label: &'static str,
     default: Chord,
+    context: Option<&'static str>,
     action: fn() -> Box<dyn Action>,
 }
 
-fn open_shortcuts_action() -> Box<dyn Action> {
-    Box::new(OpenShortcuts)
+fn action_of<A: Action + Default>() -> Box<dyn Action> {
+    Box::new(A::default())
 }
 
-fn refresh_repositories_action() -> Box<dyn Action> {
-    Box::new(RefreshRepositories)
+const fn spec(
+    id: &'static str,
+    group: &'static str,
+    label: &'static str,
+    default: Chord,
+    context: Option<&'static str>,
+    action: fn() -> Box<dyn Action>,
+) -> ShortcutSpec {
+    ShortcutSpec { id, group, label, default, context, action }
 }
 
-static SPECS: [ShortcutSpec; 2] = [
-    ShortcutSpec {
-        id: OPEN_SHORTCUTS_ID,
-        group: copy::SHORTCUT_GROUP_WORKSPACE,
-        label: copy::SHORTCUT_OPEN_LABEL,
-        default: Chord::fixed(true, false, false, "/"),
-        action: open_shortcuts_action,
-    },
-    ShortcutSpec {
-        id: REFRESH_REPOSITORY_ID,
-        group: copy::SHORTCUT_GROUP_REPO_ACTIONS,
-        label: copy::SHORTCUT_REFRESH_LABEL,
-        default: Chord::fixed(true, false, false, "r"),
-        action: refresh_repositories_action,
-    },
+static SPECS: [ShortcutSpec; 8] = [
+    spec(
+        OPEN_SHORTCUTS_ID,
+        copy::SHORTCUT_GROUP_WORKSPACE,
+        copy::SHORTCUT_OPEN_LABEL,
+        Chord::fixed(true, false, false, "/"),
+        None,
+        action_of::<OpenShortcuts>,
+    ),
+    spec(
+        STAGE_SELECTED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_STAGE_LABEL,
+        Chord::fixed(false, false, false, "+"),
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<StageSelected>,
+    ),
+    spec(
+        UNSTAGE_SELECTED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_UNSTAGE_LABEL,
+        Chord::fixed(false, false, false, "-"),
+        Some(OUTSIDE_TEXT_FIELD),
+        action_of::<UnstageSelected>,
+    ),
+    spec(
+        COMMIT_STAGED_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_COMMIT_LABEL,
+        Chord::fixed(true, false, false, "enter"),
+        None,
+        action_of::<CommitStaged>,
+    ),
+    spec(
+        FETCH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_FETCH_LABEL,
+        Chord::fixed(true, false, true, "f"),
+        None,
+        action_of::<FetchRepository>,
+    ),
+    spec(
+        PULL_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_PULL_LABEL,
+        Chord::fixed(true, false, true, "l"),
+        None,
+        action_of::<PullRepository>,
+    ),
+    spec(
+        PUSH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_PUSH_LABEL,
+        Chord::fixed(true, true, false, "p"),
+        None,
+        action_of::<PushRepository>,
+    ),
+    spec(
+        REFRESH_REPOSITORY_ID,
+        copy::SHORTCUT_GROUP_REPO_ACTIONS,
+        copy::SHORTCUT_REFRESH_LABEL,
+        Chord::fixed(true, false, false, "r"),
+        None,
+        action_of::<RefreshRepositories>,
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +263,7 @@ pub struct ShortcutEntry {
     pub label: &'static str,
     pub chord: Option<Chord>,
     pub changed: bool,
+    pub context: Option<&'static str>,
     action: fn() -> Box<dyn Action>,
 }
 
@@ -195,6 +275,7 @@ impl ShortcutEntry {
             label: spec.label,
             chord,
             changed,
+            context: spec.context,
             action: spec.action,
         }
     }
@@ -318,7 +399,7 @@ impl ShortcutRegistry {
             .filter_map(|entry| entry.chord.as_ref().map(|chord| (entry, chord)))
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
-                KeyBinding::load(&keystroke, (entry.action)(), None, false, None, cx)
+                KeyBinding::load(&keystroke, (entry.action)(), entry.context, false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
             .collect()

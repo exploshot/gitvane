@@ -69,6 +69,14 @@ impl CommandKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositoryShortcut {
+    Run(CommandKind),
+    Commit,
+    Stage,
+    Unstage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAction {
     Run(CommandKind),
     Options(CommandKind),

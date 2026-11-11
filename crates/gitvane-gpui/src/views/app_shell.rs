@@ -14,12 +14,16 @@ use crate::copy;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
+    CommandKind, CommitDrafts, RepositoryShortcut, RepositoryTarget, SettingsDestination,
+    ShellNavigation, ShellPage,
 };
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
-use crate::shortcuts::{OpenShortcuts, Platform, RefreshRepositories, ShortcutRegistry};
+use crate::shortcuts::{
+    CommitStaged, FetchRepository, OpenShortcuts, Platform, PullRepository, PushRepository,
+    RefreshRepositories, ShortcutRegistry, StageSelected, UnstageSelected,
+};
 use crate::theme;
 use crate::views::{
     DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
@@ -209,6 +213,15 @@ impl AppShell {
         self.footer.update(cx, |footer, cx| footer.watch_profile_writer(cx));
     }
 
+    fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
+        if self.navigation.page() == ShellPage::Settings {
+            return;
+        }
+        if let Some(repository) = &self.repository {
+            repository.update(cx, |view, cx| view.shortcut(shortcut, cx));
+        }
+    }
+
     pub fn footer(&self) -> &Entity<StatusFooter> {
         &self.footer
     }
@@ -285,6 +298,24 @@ impl Render for AppShell {
                     this.dashboard.read(cx).refresh()
                 }),
             )
+            .on_action(cx.listener(|this, _: &FetchRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Fetch), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PullRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Pull), cx)
+            }))
+            .on_action(cx.listener(|this, _: &PushRepository, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Run(CommandKind::Push), cx)
+            }))
+            .on_action(cx.listener(|this, _: &CommitStaged, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Commit, cx)
+            }))
+            .on_action(cx.listener(|this, _: &StageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Stage, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelected, _, cx| {
+                this.repository_shortcut(RepositoryShortcut::Unstage, cx)
+            }))
             .flex()
             .flex_col()
             .size_full()

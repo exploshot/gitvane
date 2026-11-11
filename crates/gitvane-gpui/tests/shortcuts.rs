@@ -1,5 +1,7 @@
 use gitvane_gpui::shortcuts::{
-    Chord, OPEN_SHORTCUTS_ID, Platform, REFRESH_REPOSITORY_ID, ShortcutRegistry,
+    COMMIT_STAGED_ID, Chord, FETCH_REPOSITORY_ID, OPEN_SHORTCUTS_ID, PULL_REPOSITORY_ID,
+    PUSH_REPOSITORY_ID, Platform, REFRESH_REPOSITORY_ID, STAGE_SELECTED_ID, ShortcutRegistry,
+    UNSTAGE_SELECTED_ID,
 };
 use shared_types::durable::KeyboardSettings;
 
@@ -131,4 +133,40 @@ fn sections_group_filter_and_drop_empty_groups() {
     let by_group = registry.sections("workspace");
     assert!(by_group.iter().any(|(_, rows)| rows.iter().any(|row| row.id == OPEN_SHORTCUTS_ID)));
     assert!(registry.sections("no such shortcut").is_empty());
+}
+
+#[test]
+fn repository_actions_carry_the_vue_default_chords() {
+    let expected = [
+        (FETCH_REPOSITORY_ID, "⌘⇧F"),
+        (PULL_REPOSITORY_ID, "⌘⇧L"),
+        (PUSH_REPOSITORY_ID, "⌘⌥P"),
+        (COMMIT_STAGED_ID, "⌘Enter"),
+        (STAGE_SELECTED_ID, "+"),
+        (UNSTAGE_SELECTED_ID, "-"),
+        (REFRESH_REPOSITORY_ID, "⌘R"),
+    ];
+    let registry = ShortcutRegistry::defaults(Platform::Mac);
+    let repo_actions =
+        registry.entries().iter().filter(|entry| entry.group == "Repo actions").count();
+    assert_eq!(repo_actions, expected.len());
+    for (id, label) in expected {
+        let entry = registry.entries().iter().find(|entry| entry.id == id);
+        let shown =
+            entry.and_then(|entry| entry.chord.as_ref()).map(|chord| chord.label(Platform::Mac));
+        assert_eq!(shown.as_deref(), Some(label), "{id}");
+    }
+}
+
+#[test]
+fn plain_key_actions_are_scoped_outside_text_fields() {
+    let registry = ShortcutRegistry::defaults(Platform::Other);
+    let scoped: Vec<&str> = registry
+        .entries()
+        .iter()
+        .filter(|entry| entry.context.is_some())
+        .map(|entry| entry.id)
+        .collect();
+    assert_eq!(scoped, [STAGE_SELECTED_ID, UNSTAGE_SELECTED_ID]);
+    assert!(registry.entries().iter().filter(|entry| entry.context.is_none()).count() >= 5);
 }

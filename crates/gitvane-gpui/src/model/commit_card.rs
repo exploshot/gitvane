@@ -25,14 +25,17 @@ pub enum CardKey {
 
 impl CardKey {
     pub fn of(keystroke: &Keystroke) -> Option<Self> {
-        match (keystroke.key.as_str(), keystroke.modifiers.alt) {
-            ("down", true) => Some(Self::Open),
-            ("down", false) => Some(Self::Move(CardMove::Next)),
-            ("up", false) => Some(Self::Move(CardMove::Previous)),
-            ("home", false) => Some(Self::Move(CardMove::First)),
-            ("end", false) => Some(Self::Move(CardMove::Last)),
-            ("enter", false) => Some(Self::Select),
-            ("escape", false) => Some(Self::Dismiss),
+        let modifiers = &keystroke.modifiers;
+        let held = modifiers.control || modifiers.shift || modifiers.platform;
+        match (keystroke.key.as_str(), modifiers.alt, held) {
+            (_, _, true) => None,
+            ("down", true, _) => Some(Self::Open),
+            ("down", false, _) => Some(Self::Move(CardMove::Next)),
+            ("up", false, _) => Some(Self::Move(CardMove::Previous)),
+            ("home", false, _) => Some(Self::Move(CardMove::First)),
+            ("end", false, _) => Some(Self::Move(CardMove::Last)),
+            ("enter", false, _) => Some(Self::Select),
+            ("escape", false, _) => Some(Self::Dismiss),
             _ => None,
         }
     }
@@ -50,6 +53,9 @@ pub fn cursor_target(movement: CardMove, current: Option<usize>, total: usize) -
 }
 
 pub fn scroll_into_view(index: usize, row_px: f32, viewport_px: f32, offset_px: f32) -> f32 {
+    if viewport_px <= 0.0 {
+        return offset_px;
+    }
     let top = index as f32 * row_px;
     let bottom = top + row_px;
     if top < offset_px {

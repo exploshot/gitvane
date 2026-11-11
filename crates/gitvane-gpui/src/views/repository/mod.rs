@@ -65,8 +65,8 @@ use crate::organisms::{
     SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
     ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions, WorkingGroupAction,
     WorkingRowAction, WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph,
-    diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
-    source_editor, working_tree,
+    commit_rows_scope, diff_viewer, discard_confirmation, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -2153,13 +2153,7 @@ impl RepositoryView {
                 on_act: &on_ref_act,
             },
         );
-        let history = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .track_focus(&self.rows_focus)
+        let rows = commit_rows_scope(history, &self.rows_focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| {
@@ -2169,9 +2163,9 @@ impl RepositoryView {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll_wheel(
                 cx.listener(|this, _: &ScrollWheelEvent, _, cx| this.dismiss_commit_card(cx)),
-            )
-            .children(code_panel)
-            .child(history);
+            );
+        let history =
+            div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
         let bar = self.centre_bar(toggle, search, cx);
         let on_layout: LayoutAction = {
             let entity = entity.clone();

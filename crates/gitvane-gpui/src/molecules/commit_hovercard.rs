@@ -5,8 +5,7 @@ use crate::atoms::{HoverHandler, IconName, avatar, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
     COMMIT_CARD_BODY_ID, COMMIT_CARD_ID, COMMIT_CARD_PIN_SELECTOR, COMMIT_CARD_ROOT_SELECTOR,
-    COMMIT_CARD_SELECTOR, COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector,
-    commit_card_ref_selector,
+    COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
 use crate::molecules::HashAction;
@@ -112,7 +111,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     let header = div()
         .flex()
         .items_start()
-        .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX * 2.0))
+        .gap(px(theme::COMMIT_CARD_IDENTITY_GAP_PX))
         .px(px(theme::COMMIT_CARD_HEADER_PADDING_X_PX))
         .py(px(theme::COMMIT_CARD_HEADER_PADDING_Y_PX))
         .border_b_1()
@@ -143,7 +142,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         div()
             .flex()
             .items_center()
-            .gap(px(theme::COMMIT_CARD_FIELD_GAP_PX * 1.5))
+            .gap(px(theme::COMMIT_CARD_IDENTITY_ROW_GAP_PX))
             .child(avatar(card.initials.clone(), theme::COMMIT_CARD_AVATAR_PX))
             .child(person(&card.author, &card.author_email)),
     );
@@ -176,7 +175,7 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .children(status);
     div()
         .id(COMMIT_CARD_ID)
-        .debug_selector(|| COMMIT_CARD_SELECTOR.to_owned())
+        .debug_selector(|| COMMIT_CARD_ID.to_owned())
         .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
         .child(
             div()

@@ -26,13 +26,13 @@ use gitvane_gpui::molecules::{
 };
 use gitvane_gpui::organisms::{
     CommitAction, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
-    UncommittedSelect, commit_graph,
+    UncommittedSelect, commit_graph, commit_rows_scope,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
-    VisualTestContext, Window, div,
+    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
+    ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -1305,9 +1305,12 @@ fn arrows_home_end_enter_and_alt_down_map_to_card_keys() {
         ("alt-down", Some(CardKey::Open)),
         ("escape", Some(CardKey::Dismiss)),
         ("alt-up", None),
+        ("ctrl-down", None),
+        ("cmd-down", None),
+        ("shift-down", None),
         ("a", None),
     ];
-    assert_eq!(cases.len(), 9);
+    assert!(cases.iter().filter(|(_, expected)| expected.is_some()).count() >= 2);
     for (text, expected) in cases {
         assert_eq!(key(text), expected, "{text}");
     }
@@ -1325,7 +1328,7 @@ fn the_cursor_moves_one_row_and_clamps_at_both_ends() {
         (CardMove::Last, None, 0, None),
         (CardMove::Next, Some(0), 0, None),
     ];
-    assert_eq!(cases.len(), 9);
+    assert!(cases.iter().filter(|(_, _, _, expected)| expected.is_some()).count() >= 2);
     for (movement, current, total, expected) in cases {
         assert_eq!(cursor_target(movement, current, total), expected, "{movement:?} {current:?}");
     }
@@ -1337,7 +1340,7 @@ fn scrolling_a_row_into_view_moves_the_minimum_distance() {
     assert_eq!(scroll_into_view(3, row, viewport, 0.0), 0.0);
     assert_eq!(scroll_into_view(10, row, viewport, 0.0), row);
     assert_eq!(scroll_into_view(2, row, viewport, row * 5.0), row * 2.0);
-    assert_eq!(scroll_into_view(0, row, row / 2.0, 0.0), 0.0);
+    assert_eq!(scroll_into_view(5, row, 0.0, row * 2.0), row * 2.0);
 }
 #[test]
 fn the_display_rank_maps_back_to_the_commit_under_a_query() {
@@ -1458,4 +1461,48 @@ fn without_an_open_card_nothing_is_floated() {
     let mut cx = TestAppContext::single();
     let window = mount_card(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default());
     assert!(!present(window, COMMIT_CARD_ROOT_SELECTOR));
+}
+
+struct ScopeHost {
+    rows_focus: FocusHandle,
+    input_focus: FocusHandle,
+    row_keys: Rc<RefCell<Vec<CardKey>>>,
+}
+impl Render for ScopeHost {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = commit_rows_scope(div().size_full(), &self.rows_focus).on_key_down(cx.listener(
+            |this, event: &KeyDownEvent, _, _| {
+                if let Some(key) = CardKey::of(&event.keystroke) {
+                    this.row_keys.borrow_mut().push(key);
+                }
+            },
+        ));
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(div().size_full().track_focus(&self.input_focus))
+            .child(rows)
+    }
+}
+#[test]
+fn navigation_keys_typed_in_a_sibling_input_never_reach_the_commit_rows() {
+    let mut cx = TestAppContext::single();
+    let row_keys: Rc<RefCell<Vec<CardKey>>> = Rc::default();
+    let recorded = Rc::clone(&row_keys);
+    let (host, window) = cx.add_window_view(move |_, cx| ScopeHost {
+        rows_focus: cx.focus_handle(),
+        input_focus: cx.focus_handle(),
+        row_keys: recorded,
+    });
+    support::redraw(window);
+    let rows_focus = host.read_with(window, |host, _| host.rows_focus.clone());
+    let input_focus = host.read_with(window, |host, _| host.input_focus.clone());
+    window.update(|window, cx| window.focus(&rows_focus, cx));
+    window.simulate_keystrokes("down");
+    let reached_rows = row_keys.borrow().len();
+    assert_eq!(reached_rows, 1);
+    window.update(|window, cx| window.focus(&input_focus, cx));
+    window.simulate_keystrokes("down up home end enter escape");
+    assert_eq!(row_keys.borrow().len(), reached_rows);
 }

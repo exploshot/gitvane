@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, Stateful, div, px};
+use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, Stateful, div, px};
 
 use crate::atoms::ClickHandler;
 use crate::atoms::{muted_text, scrolled_rows, virtual_list};
@@ -20,6 +20,10 @@ use crate::molecules::{
     ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::theme;
+
+pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
+    div().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
+}
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;

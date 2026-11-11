@@ -52,7 +52,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{
     CommitAction, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
-    UncommittedSelect, commit_graph,
+    UncommittedSelect, commit_graph, commit_rows_scope,
 };
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};

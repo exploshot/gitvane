@@ -97,6 +97,5 @@ pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";
 pub const NO_REMOTES: &str = "No remotes";
-pub const REMOTES_SEPARATOR: &str = ", ";
 pub const NO_RECENT_REPOSITORIES: &str = "No recent repositories";
 pub const NO_BRANCHES: &str = "No branches";

@@ -185,7 +185,7 @@ pub use repository::{
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     MenuAction, MenuChoice, MenuItem, RepositoryShortcut, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    command_unavailable, default_remote_name, policy_label, remote_host_label,
+    ToolbarReadiness, command_unavailable, default_remote_name, policy_label, remote_host_label,
     settle_command_failure,
 };
 pub use repository_pull_requests::{

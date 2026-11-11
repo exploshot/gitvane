@@ -440,6 +440,7 @@ pub const ISLAND_GAP_PX: f32 = 10.0;
 pub const ISLAND_RADIUS_PX: f32 = 10.0;
 pub const TOOLBAR_HEIGHT_PX: f32 = 32.0;
 pub const TOOLBAR_GAP_PX: f32 = 8.0;
+pub const TOOLBAR_TEXT_PX: f32 = 13.0;
 pub const TOOLBAR_PADDING_X_PX: f32 = 8.0;
 pub const TOOLBAR_DIVIDER_HEIGHT_PX: f32 = 18.0;
 pub const TOOLBAR_COMPACT_BELOW_PX: f32 = 1400.0;

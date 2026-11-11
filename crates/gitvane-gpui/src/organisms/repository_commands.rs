@@ -15,11 +15,11 @@ use crate::element_ids::{
     command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, ToolbarAction, ToolbarMenu, default_remote_name,
-    policy_label,
+    CommandAction, CommandKind, MenuAction, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    default_remote_name, policy_label,
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, menu_row, muted_row, option_row, split_button,
+    DropdownAlign, dropdown_host, ghost_split, menu_row, muted_row, option_row,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -31,21 +31,16 @@ pub type ToolbarHandler = ActionHandler<ToolbarAction>;
 pub type MenuHandler = ActionHandler<MenuAction>;
 
 pub struct ToolbarState<'a> {
-    pub ready: bool,
+    pub readiness: ToolbarReadiness,
     pub compact: bool,
-    pub running: Option<CommandKind>,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
-    pub shortcuts: Option<&'a ShortcutRegistry>,
+    pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
     pub cx: &'a App,
 }
 
 impl ToolbarState<'_> {
-    pub fn idle(&self) -> bool {
-        self.ready && self.running.is_none()
-    }
-
     fn focusable(&self, button: Stateful<Div>, id: &SharedString) -> Stateful<Div> {
         self.focus.wrap(button, id, self.cx)
     }
@@ -75,10 +70,7 @@ fn command_glyph(kind: CommandKind) -> IconName {
 }
 
 fn tooltip(label: &str, shortcut_id: Option<&str>, state: &ToolbarState) -> SharedString {
-    match shortcut_id
-        .zip(state.shortcuts)
-        .and_then(|(shortcut_id, registry)| registry.chord_label(shortcut_id))
-    {
+    match shortcut_id.and_then(|shortcut_id| state.shortcuts.chord_label(shortcut_id)) {
         Some(chord) => copy::with_shortcut(label, &chord).into(),
         None => SharedString::from(label.to_owned()),
     }
@@ -96,7 +88,7 @@ fn toolbar_button(
         toolbar_glyph(action),
         action.labelled(state.compact).then(|| SharedString::from(label)),
         tooltip(label, action.shortcut_id(), state),
-        state.idle() || !action.requires_ready(),
+        action.enabled(state.readiness),
         action_click(on_action, action),
     )
     .debug_selector({
@@ -113,14 +105,17 @@ fn command_run_button(
 ) -> Stateful<Div> {
     let run_id = command_run_id(kind.slug());
     let label = kind.label();
-    let glyph =
-        if state.running == Some(kind) { IconName::LoaderCircle } else { command_glyph(kind) };
+    let glyph = if state.readiness.running == Some(kind) {
+        IconName::LoaderCircle
+    } else {
+        command_glyph(kind)
+    };
     let button = control_button(
         run_id.clone(),
         glyph,
         Some(SharedString::from(label)),
         tooltip(label, Some(kind.shortcut_id()), state),
-        state.idle(),
+        state.readiness.idle(),
         action_click(on_action, CommandAction::Run(kind)),
     )
     .debug_selector({
@@ -137,14 +132,14 @@ fn command_button(kind: CommandKind, state: &ToolbarState, on_action: &CommandHa
         IconName::ChevronDown,
         None,
         SharedString::from(copy::command_options_of(kind.label())),
-        state.idle(),
+        state.readiness.idle(),
         action_click(on_action, CommandAction::Options(kind)),
     )
     .debug_selector({
         let id = options_id.clone();
         move || id.to_string()
     });
-    split_button(command_run_button(kind, state, on_action), state.focusable(options, &options_id))
+    ghost_split(command_run_button(kind, state, on_action), state.focusable(options, &options_id))
 }
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
@@ -182,7 +177,7 @@ fn menu_split(
         IconName::ChevronDown,
         None,
         SharedString::from(menu.label()),
-        state.idle(),
+        menu.enabled(state.readiness),
         action_click(on_menu, MenuAction::Toggle(menu)),
     )
     .debug_selector({
@@ -193,7 +188,7 @@ fn menu_split(
     let panel = (state.open_menu == Some(menu)).then(|| menu_panel(menu, on_menu));
     let dismiss = Rc::clone(on_menu);
     dropdown_host(
-        split_button(primary, chevron),
+        ghost_split(primary, chevron),
         panel,
         theme::TOOLBAR_MENU_WIDTH_PX,
         DropdownAlign::Start,

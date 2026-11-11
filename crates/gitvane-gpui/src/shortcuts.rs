@@ -21,7 +21,9 @@ actions!(
         UnstageSelected,
         ZoomIn,
         ZoomOut,
-        ZoomReset
+        ZoomReset,
+        FocusNext,
+        FocusPrev
     ]
 );
 
@@ -40,7 +42,11 @@ pub const ZOOM_RESET_ID: &str = "workspace-zoom-reset";
 
 pub const APP_SHELL_CONTEXT: &str = "AppShell";
 pub const TEXT_FIELD_CONTEXT: &str = "TextField";
+pub const REPOSITORY_CONTEXT: &str = "RepositoryView";
 const OUTSIDE_TEXT_FIELD: &str = "!TextField";
+const FOCUS_TRAVERSAL_CONTEXT: &str = "RepositoryView && !TextField";
+const FOCUS_NEXT_KEYSTROKE: &str = "tab";
+const FOCUS_PREV_KEYSTROKE: &str = "shift-tab";
 
 const MAC_PRIMARY_KEYSTROKE: &str = "cmd-";
 const OTHER_PRIMARY_KEYSTROKE: &str = "ctrl-";
@@ -73,6 +79,12 @@ pub struct Chord {
     pub alt: bool,
     pub shift: bool,
     pub key: SharedString,
+}
+
+fn parse_context(source: &str) -> Result<Rc<KeyBindingContextPredicate>> {
+    KeyBindingContextPredicate::parse(source)
+        .map(Rc::new)
+        .map_err(|error| Error::Validation { reason: error.to_string() })
 }
 
 fn invalid_chord() -> Error {
@@ -491,21 +503,26 @@ impl ShortcutRegistry {
     }
 
     pub fn bindings(&self, cx: &App) -> Result<Vec<KeyBinding>> {
-        self.bound_chords()
+        let mut bindings = self
+            .bound_chords()
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
-                let context = entry
-                    .context
-                    .map(|source| {
-                        KeyBindingContextPredicate::parse(source)
-                            .map(Rc::new)
-                            .map_err(|error| Error::Validation { reason: error.to_string() })
-                    })
-                    .transpose()?;
+                let context = entry.context.map(parse_context).transpose()?;
                 KeyBinding::load(&keystroke, (entry.action)(), context, false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        for (keystroke, action) in [
+            (FOCUS_NEXT_KEYSTROKE, Box::new(FocusNext) as Box<dyn Action>),
+            (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev)),
+        ] {
+            let context = parse_context(FOCUS_TRAVERSAL_CONTEXT)?;
+            bindings.push(
+                KeyBinding::load(keystroke, action, Some(context), false, None, cx)
+                    .map_err(|error| Error::Validation { reason: error.to_string() })?,
+            );
+        }
+        Ok(bindings)
     }
 
     pub fn bind(&self, cx: &mut App) -> Result<()> {

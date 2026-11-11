@@ -3,6 +3,10 @@ use gpui::{Div, Stateful, div, px, rgb};
 
 use crate::theme;
 
+pub fn ghost_split(primary: Stateful<Div>, chevron: Stateful<Div>) -> Div {
+    div().flex().items_center().child(primary).child(chevron)
+}
+
 pub fn split_button(primary: Stateful<Div>, chevron: Stateful<Div>) -> Div {
     let border = rgb(theme::palette().border);
     div()

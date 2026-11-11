@@ -17,6 +17,26 @@ pub fn tab_pill<E: Styled>(element: E, selected: bool) -> E {
         .bg(rgb(if selected { theme::palette().surface_raised } else { theme::palette().surface }))
 }
 
+pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
+    let palette = theme::palette();
+    let (background, text) = if selected {
+        (Some(palette.surface_raised), palette.text)
+    } else {
+        (None, palette.text_muted)
+    };
+    element
+        .flex()
+        .items_center()
+        .gap(px(theme::CENTRE_TAB_GAP_PX))
+        .h(px(theme::CENTRE_TAB_HEIGHT_PX))
+        .px(px(theme::CENTRE_TAB_PADDING_X_PX))
+        .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+        .text_size(px(theme::TOOLBAR_TEXT_PX))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(text))
+        .when_some(background, |element, fill| element.bg(rgb(fill)))
+}
+
 pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
     let palette = theme::palette();
     let (background, text, weight) = if selected {

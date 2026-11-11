@@ -16,26 +16,29 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, ISSUES_BUTTON_ID, MANAGEMENT_BAR_SELECTOR,
-    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, OPERATIONS_BAR_SELECTOR,
-    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES, SLUG_COMMIT, SLUG_MENU_COMPARE,
-    SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, STACK_PANEL_SELECTOR,
-    STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    WORKER_PANEL_SELECTOR, command_options_id, command_run_id, commit_row_selector,
-    management_action_id, management_tab_id, ref_row_selector, segment_selected_selector,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
+    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR,
+    REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
+    SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
+    STACK_PANEL_SELECTOR, STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, VIEW_HISTORY_ID,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
+    command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
     toolbar_action_id, toolbar_menu_item_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CommandKind, CommitDrafts, Listing, RemoteHostState, ToolbarMenu, remote_host_section,
+    CommandKind, CommitDrafts, Listing, RemoteHostState, RowBody, RowView, StatusTone,
+    ToolbarAction, ToolbarMenu, remote_host_section,
 };
 use gitvane_gpui::molecules::switcher_item_id;
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
+use gitvane_gpui::shortcuts::{Platform, ShortcutRegistry};
 use gitvane_gpui::theme;
-use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
+use gitvane_gpui::views::{RepositoryEvent, RepositoryHeader, RepositoryView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, px};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -52,6 +55,7 @@ use shared_types::remote_workers::{
     WorkerProfileLabel, WorkerProfileList, WorkerTaskId,
 };
 use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_actions::{RecentAction, RecentActions};
 use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
@@ -325,8 +329,17 @@ fn mount(cx: &mut TestAppContext, runtime: RepositoryRuntime) -> Mounted {
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
+    install_shortcuts(cx);
     let view = cx.new(|cx| {
-        RepositoryView::new(runtime, ENDPOINT.into(), shared_messages, shared_jobs, drafts, cx)
+        RepositoryView::new(
+            runtime,
+            ENDPOINT.into(),
+            header(Vec::new()),
+            shared_messages,
+            shared_jobs,
+            drafts,
+            cx,
+        )
     });
     Mounted { view, messages, jobs }
 }
@@ -460,13 +473,59 @@ fn mount_path_in_window(
     runtime: RepositoryRuntime,
     path: PathBuf,
 ) -> (Mounted, &mut VisualTestContext) {
+    mount_with_recents(cx, runtime, path, Vec::new())
+}
+
+fn install_shortcuts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let registry = ShortcutRegistry::defaults(Platform::current());
+        registry.bind(cx).unwrap();
+        cx.set_global(registry);
+    });
+}
+
+fn header(recents: Vec<RowView>) -> RepositoryHeader {
+    RepositoryHeader { label: "repository".into(), recents }
+}
+
+fn recent_row(path: &str, title: &str) -> RowView {
+    RowView {
+        path: path.to_owned(),
+        title: title.to_owned(),
+        display_path: path.to_owned(),
+        status: StatusTone::Clean,
+        body: RowBody::Loading,
+        actions: RecentActions {
+            primary: RecentAction::Open,
+            secondary: [RecentAction::Remove],
+            current: false,
+        },
+        failure: None,
+    }
+}
+
+fn mount_with_recents(
+    cx: &mut TestAppContext,
+    runtime: RepositoryRuntime,
+    path: PathBuf,
+    recents: Vec<RowView>,
+) -> (Mounted, &mut VisualTestContext) {
     cx.executor().allow_parking();
+    install_shortcuts(cx);
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
     let (view, window) = cx.add_window_view(|_, cx| {
-        RepositoryView::new(runtime, path, shared_messages, shared_jobs, drafts, cx)
+        RepositoryView::new(
+            runtime,
+            path,
+            header(recents),
+            shared_messages,
+            shared_jobs,
+            drafts,
+            cx,
+        )
     });
     (Mounted { view, messages, jobs }, window)
 }
@@ -650,24 +709,20 @@ fn the_refresh_action_requests_a_repository_reload() {
 }
 
 #[test]
-fn the_settings_action_emits_the_settings_event() {
-    let fixture = fixture();
+fn the_gear_opens_repository_settings_and_no_second_settings_control_exists() {
+    let fixture = local_fixture();
     let mut cx = TestAppContext::single();
-    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
     wait_redrawn(window, "settings action", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
-    let emitted = Rc::new(Cell::new(false));
-    let seen = Rc::clone(&emitted);
-    let _subscription = window.update(|_, cx| {
-        cx.subscribe(&mounted.view, move |_, event: &RepositoryEvent, _| {
-            seen.set(matches!(event, RepositoryEvent::Settings));
-        })
-    });
-    assert!(!emitted.get());
+    assert!(support::bounds(window, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).is_none());
     click_support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
-    window.run_until_parked();
-    assert!(emitted.get());
+    wait_redrawn(window, "repository settings panel", |cx| {
+        support::bounds(cx, REPO_SETTINGS_PANEL_SELECTOR.to_owned()).is_some()
+    });
     drop(mounted.view);
 }
 
@@ -897,6 +952,19 @@ fn mount_local<'a>(
 ) -> (Mounted, &'a mut VisualTestContext) {
     mount_path_in_window(cx, fixture.runtime.clone(), fixture.repository.path().to_path_buf())
 }
+
+fn mount_local_with_recents<'a>(
+    fixture: &LocalFixture,
+    cx: &'a mut TestAppContext,
+    recents: Vec<RowView>,
+) -> (Mounted, &'a mut VisualTestContext) {
+    mount_with_recents(
+        cx,
+        fixture.runtime.clone(),
+        fixture.repository.path().to_path_buf(),
+        recents,
+    )
+}
 fn wait_for_summary(mounted: &Mounted, window: &mut VisualTestContext, line: &str) {
     wait_redrawn(window, line, |cx| summaries(mounted, cx).iter().any(|summary| summary == line));
 }
@@ -1122,7 +1190,8 @@ fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_ri
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
-    let segments = [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID];
+    let segments =
+        [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID, INSIGHTS_OPEN_ID];
     let panel_actions = [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU];
     let ordered: Vec<String> = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID]
         .into_iter()
@@ -1134,6 +1203,7 @@ fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_ri
         .collect();
     let expected = 2 + segments.len() + panel_actions.len() + CommandKind::ALL.len() + 2;
     assert_eq!(ordered.len(), expected);
+    assert!(ordered.len() >= 2 + 5 + ToolbarAction::ALL.len() + CommandKind::ALL.len());
     let present = ordered
         .iter()
         .filter(|selector| support::bounds(window, (*selector).clone()).is_some())
@@ -1150,7 +1220,7 @@ fn the_toolbar_orders_switchers_segments_actions_network_and_settings_left_to_ri
 }
 
 #[test]
-fn the_history_segment_is_active_until_another_view_opens_and_returns_on_click() {
+fn the_history_view_returns_on_click_after_another_view_opens() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -1159,25 +1229,30 @@ fn the_history_segment_is_active_until_another_view_opens_and_returns_on_click()
     wait_redrawn(window, "view segments", |cx| {
         support::bounds(cx, STACK_TOGGLE_ID.to_owned()).is_some()
     });
-    let selected = |cx: &mut VisualTestContext| {
-        support::bounds(cx, segment_selected_selector(VIEW_HISTORY_ID)).is_some()
-    };
-    assert!(selected(window));
+    let history_shown =
+        |cx: &mut VisualTestContext| support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none();
+    assert!(history_shown(window));
     click_support::click(window, STACK_TOGGLE_ID.to_owned());
     wait_redrawn(window, "stack open", |cx| {
         support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_some()
     });
-    assert!(!selected(window));
+    assert!(!history_shown(window));
     click_support::click(window, VIEW_HISTORY_ID.to_owned());
     wait_redrawn(window, "history shown", |cx| {
         support::bounds(cx, STACK_PANEL_SELECTOR.to_owned()).is_none()
     });
-    assert!(selected(window));
+    assert!(history_shown(window));
     drop(mounted.view);
 }
 
+const TAB_PRESSES: usize = 48;
+
+fn focused_id(window: &mut VisualTestContext) -> Option<gpui::FocusId> {
+    window.update(|window, cx| window.focused(cx).map(|handle| handle.id))
+}
+
 #[test]
-fn every_toolbar_control_owns_a_focus_handle() {
+fn tab_and_shift_tab_walk_every_toolbar_control() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -1186,24 +1261,26 @@ fn every_toolbar_control_owns_a_focus_handle() {
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
     });
-    let focusable: Vec<String> = mounted
-        .view
-        .read_with(window, |view, _| view.toolbar_focus().ids())
-        .into_iter()
-        .map(|id| id.to_string())
-        .collect();
-    let required =
-        [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID, VIEW_HISTORY_ID];
-    let required_actions = [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_SETTINGS];
-    let controls: Vec<String> = required
-        .into_iter()
-        .map(str::to_owned)
-        .chain(required_actions.into_iter().map(|slug| toolbar_action_id(slug).to_string()))
-        .collect();
-    assert!(focusable.len() >= controls.len());
-    for control in &controls {
-        assert!(focusable.contains(control), "no focus handle for {control}");
+    let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
+    window.simulate_click(toolbar.origin + gpui::point(px(1.0), px(1.0)), gpui::Modifiers::none());
+    let required_stops = 3 + 1 + ToolbarAction::ALL.len();
+    let mut visited = Vec::new();
+    for _ in 0..TAB_PRESSES {
+        window.simulate_keystrokes("tab");
+        let focused = focused_id(window);
+        assert!(focused.is_some());
+        visited.extend(focused);
     }
+    visited.sort();
+    visited.dedup();
+    assert!(visited.len() >= required_stops, "tab stops {}", visited.len());
+    window.simulate_keystrokes("tab");
+    let forward = focused_id(window);
+    window.simulate_keystrokes("tab");
+    let after = focused_id(window);
+    assert_ne!(forward, after);
+    window.simulate_keystrokes("shift-tab");
+    assert_eq!(focused_id(window), forward);
     drop(mounted.view);
 }
 
@@ -1211,21 +1288,26 @@ fn every_toolbar_control_owns_a_focus_handle() {
 fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
-    let (mounted, window) = mount_local(&fixture, &mut cx);
+    let other = PathBuf::from("/recent/other-repository");
+    let current = fixture.repository.path().to_path_buf();
+    let recents = vec![
+        recent_row(&other.to_string_lossy(), "other-repository"),
+        recent_row(&current.to_string_lossy(), "current-repository"),
+    ];
+    let (mounted, window) = mount_local_with_recents(&fixture, &mut cx, recents);
     wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
-    let other = PathBuf::from("/recent/other-repository");
-    let listed = vec![other.to_string_lossy().into_owned()];
-    mounted.view.update(window, |view, _| {
-        view.set_recents(move |_| listed.clone());
-    });
-    let opened: Rc<RefCell<Vec<PathBuf>>> = Rc::default();
-    let seen = Rc::clone(&opened);
+    let events: Rc<RefCell<Vec<String>>> = Rc::default();
+    let seen = Rc::clone(&events);
     let _subscription = window.update(|_, cx| {
         cx.subscribe(&mounted.view, move |_, event: &RepositoryEvent, _| {
-            if let RepositoryEvent::Open(path) = event {
-                seen.borrow_mut().push(path.clone());
-            }
+            let entry = match event {
+                RepositoryEvent::OpenRecent(path) => format!("recent:{path}"),
+                RepositoryEvent::PickRepository => "pick".to_owned(),
+                RepositoryEvent::Closed => "closed".to_owned(),
+                RepositoryEvent::Open(path) => format!("open:{}", path.display()),
+            };
+            seen.borrow_mut().push(entry);
         })
     });
     let recent_item = switcher_item_id(&REPOSITORY_SWITCHER_ID.into(), 0).to_string();
@@ -1234,15 +1316,40 @@ fn the_repository_switcher_lists_recents_and_opens_the_chosen_one() {
     wait_redrawn(window, "repository switcher open", |cx| {
         support::bounds(cx, recent_item.clone()).is_some()
     });
+    assert!(support::bounds(window, REPOSITORY_OPEN_ID.to_owned()).is_some());
+    assert!(support::bounds(window, REPOSITORY_DASHBOARD_ID.to_owned()).is_some());
+    assert!(support::bounds(window, SWITCHER_EMPTY_SELECTOR.to_owned()).is_none());
     click_support::click(window, recent_item.clone());
     window.run_until_parked();
-    assert_eq!(opened.borrow().as_slice(), [other]);
+    assert_eq!(events.borrow().as_slice(), [format!("recent:{}", other.display())]);
     assert!(support::bounds(window, recent_item).is_none());
+    click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
+    wait_redrawn(window, "repository switcher reopened", |cx| {
+        support::bounds(cx, REPOSITORY_OPEN_ID.to_owned()).is_some()
+    });
+    click_support::click(window, REPOSITORY_OPEN_ID.to_owned());
+    window.run_until_parked();
+    assert_eq!(events.borrow().last().map(String::as_str), Some("pick"));
     drop(mounted.view);
 }
 
 #[test]
-fn the_branch_switcher_is_present_before_any_branch_exists() {
+fn the_repository_switcher_shows_its_empty_state_without_recents() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    click_support::click(window, REPOSITORY_SWITCHER_ID.to_owned());
+    wait_redrawn(window, "empty repository switcher", |cx| {
+        support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, REPOSITORY_OPEN_ID.to_owned()).is_some());
+    drop(mounted.view);
+}
+
+#[test]
+fn the_branch_switcher_shows_the_empty_state_before_any_branch() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
@@ -1250,6 +1357,10 @@ fn the_branch_switcher_is_present_before_any_branch_exists() {
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
     wait_redrawn(window, "branch switcher", |cx| {
         support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some()
+    });
+    click_support::click(window, BRANCH_SWITCHER_ID.to_owned());
+    wait_redrawn(window, "empty branch switcher", |cx| {
+        support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some()
     });
     drop(mounted.view);
 }

@@ -301,11 +301,11 @@ pub fn shortcut_group_selector(group: &str) -> String {
 }
 
 pub const REPOSITORY_VIEW_SELECTOR: &str = "repository-view";
-pub fn segment_selected_selector(id: &str) -> String {
-    format!("{id}-selected")
-}
 
 pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
+pub const REPOSITORY_OPEN_ID: &str = "repository-switcher-open";
+pub const REPOSITORY_DASHBOARD_ID: &str = "repository-switcher-dashboard";
+pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";
 pub const BRANCH_SWITCHER_ID: &str = "branch-switcher";
 pub const VIEW_HISTORY_ID: &str = "view-history";
 pub const REMOTES_SWITCHER_ID: &str = "toolbar-remotes";
@@ -895,7 +895,6 @@ pub const REPO_SETTINGS_BAR_SELECTOR: &str = "repo-settings-bar";
 pub const REPO_SETTINGS_LIST_ID: &str = "repo-settings-list";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
-pub const REPO_SETTINGS_OPEN_ID: &str = "repo-settings-open";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
 pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
 pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";

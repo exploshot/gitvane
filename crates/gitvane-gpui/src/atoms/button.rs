@@ -93,7 +93,7 @@ pub fn control_button(
                 .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
                 .py(px(theme::CONTROL_BUTTON_PADDING_Y_PX))
                 .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
-                .text_sm()
+                .text_size(px(theme::TOOLBAR_TEXT_PX))
                 .child(control_glyph(&id, glyph))
                 .children(label),
             id,

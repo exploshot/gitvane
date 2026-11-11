@@ -8,6 +8,6 @@ pub use app_shell::AppShell;
 pub use dashboard::{
     ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView, PullRequestPanel,
 };
-pub use repository::{RepositoryEvent, RepositoryView};
+pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use settings::{SettingsApplied, SettingsClosed, SettingsView};
 pub use status_footer::StatusFooter;

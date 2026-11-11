@@ -120,10 +120,11 @@ impl ToolbarAction {
         }
     }
 
-    pub fn requires_ready(self) -> bool {
+    pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
         match self {
-            Self::Refresh | Self::Commit | Self::Branch => true,
-            Self::Settings => false,
+            Self::Refresh => readiness.ready,
+            Self::Commit | Self::Branch => readiness.idle(),
+            Self::Settings => true,
         }
     }
 
@@ -140,6 +141,27 @@ impl ToolbarAction {
 pub enum ToolbarMenu {
     Branch,
     Network,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToolbarReadiness {
+    pub ready: bool,
+    pub running: Option<CommandKind>,
+}
+
+impl ToolbarReadiness {
+    pub fn idle(self) -> bool {
+        self.ready && self.running.is_none()
+    }
+}
+
+impl ToolbarMenu {
+    pub fn enabled(self, readiness: ToolbarReadiness) -> bool {
+        match self {
+            Self::Branch => readiness.ready,
+            Self::Network => readiness.idle(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

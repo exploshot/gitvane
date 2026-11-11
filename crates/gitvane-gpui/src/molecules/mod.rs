@@ -101,12 +101,12 @@ pub use settings_row_frame::{
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::sidebar_header;
-pub use split_button::split_button;
+pub use split_button::{ghost_split, split_button};
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use switcher::{
-    Segment, Switcher, SwitcherChoice, SwitcherPanel, segmented_control, switcher_button,
-    switcher_dropdown, switcher_item_id,
+    Segment, Switcher, SwitcherChoice, SwitcherPanel, choice_row, segmented_control,
+    switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::{UncommittedRowHandlers, uncommitted_row};

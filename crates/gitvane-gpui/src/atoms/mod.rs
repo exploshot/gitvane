@@ -45,7 +45,7 @@ pub use status_code::status_code;
 pub use status_dot::status_dot;
 pub use stepper::stepper;
 pub use surface::{SurfaceStyle, SurfaceVariant, surface, surface_style, toolbar_divider};
-pub use tab_pill::{compact_tab, tab_pill};
+pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
 pub use text_input::{edited_text, text_input};
 pub use toggle::toggle;
 pub use tooltip::text_tooltip;

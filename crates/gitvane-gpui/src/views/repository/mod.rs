@@ -31,11 +31,12 @@ use crate::element_ids::{
     DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPO_SETTINGS_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR,
-    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
-    SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -52,16 +53,17 @@ use crate::model::{
     MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
     RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, WorktreeRowView, remote_host_label, repository_tab_label,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label,
     row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
-    Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, dropdown_host, empty_state,
-    hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
+    Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
+    empty_state, hunk_actions, menu_row, ref_menu_row, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
@@ -78,7 +80,7 @@ use crate::pull_requests::now_seconds;
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
 };
-use crate::shortcuts::ShortcutRegistry;
+use crate::shortcuts::{FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry};
 use crate::theme;
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
@@ -112,12 +114,16 @@ enum RepositoryState {
     Failed,
 }
 
-type RecentSource = Rc<dyn Fn(&App) -> Vec<String>>;
+pub struct RepositoryHeader {
+    pub label: SharedString,
+    pub recents: Vec<RowView>,
+}
 
 pub enum RepositoryEvent {
     Closed,
-    Settings,
     Open(PathBuf),
+    OpenRecent(String),
+    PickRepository,
 }
 
 pub struct RepositoryView {
@@ -152,8 +158,9 @@ pub struct RepositoryView {
     toolbar_menu: Option<ToolbarMenu>,
     switcher_menu: Option<SwitcherMenu>,
     toolbar_focus: FocusRing,
-    repository_label: Option<SharedString>,
-    recents: RecentSource,
+    repository_label: SharedString,
+    recents: Vec<RowView>,
+    root_focus: FocusHandle,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
@@ -231,6 +238,7 @@ impl RepositoryView {
     pub fn new(
         runtime: RepositoryRuntime,
         path: PathBuf,
+        header: RepositoryHeader,
         messages: Entity<MessageCentre>,
         jobs: Entity<BackgroundJobs>,
         drafts: Rc<RefCell<CommitDrafts>>,
@@ -242,15 +250,6 @@ impl RepositoryView {
             Err(error) => {
                 messages.update(cx, |messages, cx| {
                     messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
-                });
-                None
-            }
-        };
-        let repository_label = match repository_tab_label(&path) {
-            Ok(label) => Some(SharedString::from(label)),
-            Err(error) => {
-                messages.update(cx, |messages, cx| {
-                    messages.push(copy::REPOSITORY_LABEL_FAILED, Some(error.to_string()), cx)
                 });
                 None
             }
@@ -292,8 +291,9 @@ impl RepositoryView {
             toolbar_menu: None,
             switcher_menu: None,
             toolbar_focus: FocusRing::default(),
-            repository_label,
-            recents: Rc::new(|_: &App| Vec::new()),
+            repository_label: header.label,
+            recents: header.recents,
+            root_focus: cx.focus_handle(),
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -370,18 +370,6 @@ impl RepositoryView {
         view
     }
 
-    fn repository_label(&self, cx: &mut Context<Self>) -> Option<SharedString> {
-        match repository_tab_label(&self.path) {
-            Ok(label) => Some(label.into()),
-            Err(error) => {
-                self.messages.update(cx, |messages, cx| {
-                    messages.push(copy::REPOSITORY_LABEL_FAILED, Some(error.to_string()), cx)
-                });
-                None
-            }
-        }
-    }
-
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
@@ -431,7 +419,7 @@ impl RepositoryView {
                         data.subtrees.failure(),
                     ),
                 ];
-                let repository = self.repository_label(cx);
+                let repository = Some(self.repository_label.clone());
                 self.messages.update(cx, |messages, cx| {
                     for (group, kind, summary, failure) in listings {
                         match failure {
@@ -1254,13 +1242,17 @@ impl RepositoryView {
             ToolbarAction::Branch => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
-            ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
+            ToolbarAction::Settings => self.settings_action(
+                RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                cx,
+            ),
         }
     }
 
     fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
         match action {
             MenuAction::Toggle(menu) => {
+                self.switcher_menu = None;
                 self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
             }
             MenuAction::Dismiss => self.toolbar_menu = None,
@@ -1292,95 +1284,114 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub fn toolbar_focus(&self) -> &FocusRing {
-        &self.toolbar_focus
-    }
-
-    pub fn set_recents(&mut self, recents: impl Fn(&App) -> Vec<String> + 'static) {
-        self.recents = Rc::new(recents);
-    }
-
     fn switcher_trigger(
         &self,
         menu: SwitcherMenu,
         switcher: Switcher,
         panel: Option<SwitcherPanel>,
         align: DropdownAlign,
+        width_px: f32,
         cx: &mut Context<Self>,
     ) -> Div {
-        let trigger_id = switcher.id.clone();
-        let focus = self.toolbar_focus.handle(&trigger_id, cx);
+        let focus = self.toolbar_focus.handle(&switcher.id, cx);
         let on_click = Box::new(
             cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_switcher(menu, cx)),
         );
         switcher_dropdown(
-            &trigger_id,
             switcher_button(switcher, &focus, on_click),
             panel,
             align,
+            width_px,
             cx.listener(|this, _, _, cx| this.dismiss_switcher(cx)),
         )
     }
 
-    fn choice(
-        label: impl Into<SharedString>,
-        current: bool,
+    fn switcher_click(
         cx: &mut Context<Self>,
         pick: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> SwitcherChoice {
-        SwitcherChoice {
-            label: label.into(),
-            current,
-            on_click: Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.switcher_menu = None;
-                pick(this, cx);
-                cx.notify();
-            })),
-        }
+    ) -> ClickHandler {
+        Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.switcher_menu = None;
+            pick(this, cx);
+            cx.notify();
+        }))
+    }
+
+    fn footer_row(id: &'static str, label: &'static str, on_click: ClickHandler) -> AnyElement {
+        div()
+            .debug_selector(|| id.to_owned())
+            .child(menu_row(id, label, true, false, on_click))
+            .into_any_element()
     }
 
     fn repository_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
-        let current = self.path.to_string_lossy().into_owned();
-        let paths = (self.recents)(cx);
-        let mut choices: Vec<SwitcherChoice> = paths
-            .into_iter()
-            .map(|path| {
-                let is_current = path == current;
-                let target = PathBuf::from(&path);
-                Self::choice(path, is_current, cx, move |_, cx| {
-                    if !is_current {
-                        cx.emit(RepositoryEvent::Open(target.clone()));
-                    }
+        let current = self.path.to_string_lossy();
+        let trigger: SharedString = REPOSITORY_SWITCHER_ID.into();
+        let rows = self
+            .recents
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let is_current = row.path == current;
+                let path = row.path.clone();
+                choice_row(SwitcherChoice {
+                    id: switcher_item_id(&trigger, index),
+                    title: row.title.clone().into(),
+                    detail: Some(row.display_path.clone().into()),
+                    current: is_current,
+                    on_click: Self::switcher_click(cx, move |_, cx| {
+                        if !is_current {
+                            cx.emit(RepositoryEvent::OpenRecent(path.clone()))
+                        }
+                    }),
                 })
             })
             .collect();
-        choices.push(Self::choice(copy::BACK_TO_DASHBOARD, false, cx, |_, cx| {
-            cx.emit(RepositoryEvent::Closed)
-        }));
-        SwitcherPanel { choices, empty: copy::NO_RECENT_REPOSITORIES }
+        SwitcherPanel {
+            rows,
+            empty: copy::NO_RECENT_REPOSITORIES,
+            footer: vec![
+                Self::footer_row(
+                    REPOSITORY_OPEN_ID,
+                    copy::OPEN_REPOSITORY,
+                    Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::PickRepository)),
+                ),
+                Self::footer_row(
+                    REPOSITORY_DASHBOARD_ID,
+                    copy::BACK_TO_DASHBOARD,
+                    Self::switcher_click(cx, |_, cx| cx.emit(RepositoryEvent::Closed)),
+                ),
+            ],
+        }
     }
 
     fn branch_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
-        let branches: Vec<(String, String, bool)> = match &self.state {
-            RepositoryState::Ready(data) => data
-                .branches
-                .iter()
-                .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
-                .map(|branch| (branch.name.clone(), branch.full_name.clone(), branch.is_head))
-                .collect(),
+        let rows = match &self.state {
+            RepositoryState::Ready(data) => {
+                let worktrees = match &data.worktrees {
+                    Listing::Listed(worktrees) => worktrees.as_slice(),
+                    _ => &[],
+                };
+                data.branches
+                    .iter()
+                    .filter(|branch| {
+                        matches!(branch.kind, RefKind::LocalBranch | RefKind::RemoteBranch)
+                    })
+                    .map(|branch| {
+                        let mut entry = GraphRefView::of(branch);
+                        entry.occupy(&self.path, worktrees);
+                        let target = entry.clone();
+                        ref_menu_row(
+                            &entry,
+                            Self::switcher_click(cx, move |this, cx| this.ref_action(&target, cx)),
+                        )
+                        .into_any_element()
+                    })
+                    .collect()
+            }
             _ => Vec::new(),
         };
-        SwitcherPanel {
-            choices: branches
-                .into_iter()
-                .map(|(name, full_name, is_head)| {
-                    Self::choice(name, is_head, cx, move |this, cx| {
-                        this.switch_to_ref(&full_name, cx)
-                    })
-                })
-                .collect(),
-            empty: copy::NO_BRANCHES,
-        }
+        SwitcherPanel { rows, empty: copy::NO_BRANCHES, footer: Vec::new() }
     }
 
     fn remote_names(&self) -> Vec<String> {
@@ -1393,25 +1404,39 @@ impl RepositoryView {
     }
 
     fn remotes_panel(&self, names: Vec<String>, cx: &mut Context<Self>) -> SwitcherPanel {
-        SwitcherPanel {
-            choices: names
-                .into_iter()
-                .map(|name| {
-                    Self::choice(name, false, cx, |this, cx| {
-                        this.settings_action(
-                            RepositorySettingsAction::Select(RepositorySettingsTab::General),
-                            cx,
-                        )
-                    })
+        let trigger: SharedString = REMOTES_SWITCHER_ID.into();
+        let open_settings = |cx: &mut Context<Self>| {
+            Self::switcher_click(cx, |this, cx| {
+                this.settings_action(
+                    RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                    cx,
+                )
+            })
+        };
+        let labels: Vec<SharedString> = if names.is_empty() {
+            vec![copy::NO_REMOTES.into()]
+        } else {
+            names.into_iter().map(SharedString::from).collect()
+        };
+        let rows = labels
+            .into_iter()
+            .enumerate()
+            .map(|(index, title)| {
+                choice_row(SwitcherChoice {
+                    id: switcher_item_id(&trigger, index),
+                    title,
+                    detail: None,
+                    current: false,
+                    on_click: open_settings(cx),
                 })
-                .collect(),
-            empty: copy::NO_REMOTES,
-        }
+            })
+            .collect();
+        SwitcherPanel { rows, empty: copy::NO_REMOTES, footer: Vec::new() }
     }
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
         let names = self.remote_names();
-        let label = (!compact && !names.is_empty()).then(|| names.join(copy::REMOTES_SEPARATOR));
+        let label = (!compact && !names.is_empty()).then(|| names.len().to_string());
         let panel =
             self.switcher_open(SwitcherMenu::Remotes).then(|| self.remotes_panel(names, cx));
         let id: SharedString = REMOTES_SWITCHER_ID.into();
@@ -1427,6 +1452,7 @@ impl RepositoryView {
             },
             panel,
             DropdownAlign::End,
+            theme::TOOLBAR_MENU_WIDTH_PX,
             cx,
         )
         .into_any_element()
@@ -1448,12 +1474,14 @@ impl RepositoryView {
         let app: &App = cx;
         repository_toolbar_actions(
             &ToolbarState {
-                ready: matches!(self.state, RepositoryState::Ready(_)),
+                readiness: ToolbarReadiness {
+                    ready: matches!(self.state, RepositoryState::Ready(_)),
+                    running: self.commands.running(),
+                },
                 compact,
-                running: self.commands.running(),
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
-                shortcuts: app.try_global::<ShortcutRegistry>(),
+                shortcuts: app.global::<ShortcutRegistry>(),
                 focus: &self.toolbar_focus,
                 cx: app,
             },
@@ -2225,13 +2253,14 @@ impl RepositoryView {
             Switcher {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
-                label: self.repository_label.clone(),
+                label: Some(self.repository_label.clone()),
                 tooltip: copy::REPOSITORY_SWITCHER_TOOLTIP.into(),
                 accent: false,
                 enabled: true,
             },
             repository_panel,
             DropdownAlign::Start,
+            theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
         let branch_label = match &self.state {
@@ -2254,6 +2283,7 @@ impl RepositoryView {
             },
             branch_panel,
             DropdownAlign::Start,
+            theme::GRAPH_MENU_WIDTH_PX,
             cx,
         );
         let start = div()
@@ -2298,30 +2328,13 @@ impl RepositoryView {
         let insights = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
             this.insights_action(InsightsAction::Open, cx)
         }));
-        let settings = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.settings_action(
-                RepositorySettingsAction::Select(RepositorySettingsTab::General),
-                cx,
-            )
-        }));
-        div()
-            .flex()
-            .items_center()
-            .gap(px(theme::TOOLBAR_GAP_PX))
-            .child(self.panel_button(
-                INSIGHTS_OPEN_ID,
-                IconName::Gauge,
-                copy::INSIGHTS_OPEN,
-                insights,
-                cx,
-            ))
-            .child(self.panel_button(
-                REPO_SETTINGS_OPEN_ID,
-                IconName::FolderGit2,
-                copy::REPO_SETTINGS_OPEN,
-                settings,
-                cx,
-            ))
+        div().flex().items_center().child(self.panel_button(
+            INSIGHTS_OPEN_ID,
+            IconName::Gauge,
+            copy::INSIGHTS_OPEN,
+            insights,
+            cx,
+        ))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -2808,6 +2821,10 @@ impl Render for RepositoryView {
         };
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
+            .key_context(REPOSITORY_CONTEXT)
+            .track_focus(&self.root_focus)
+            .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
+            .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .size_full()
             .flex()
             .flex_col()

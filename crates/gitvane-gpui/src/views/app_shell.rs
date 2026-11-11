@@ -35,8 +35,8 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryView, SettingsApplied,
-    SettingsClosed, SettingsView, StatusFooter,
+    DashboardEvent, DashboardView, RepositoryEvent, RepositoryHeader, RepositoryView,
+    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use store::SqlStore;
@@ -176,7 +176,10 @@ impl AppShell {
         match rebound {
             Ok(registry) => {
                 cx.set_global(registry);
-                self.footer.update(cx, |_, cx| cx.notify())
+                self.footer.update(cx, |_, cx| cx.notify());
+                if let Some(open) = &self.repository {
+                    open.view.update(cx, |_, cx| cx.notify())
+                }
             }
             Err(error) => self.report(copy::SHORTCUTS_BINDINGS_REJECTED, error, cx),
         }
@@ -398,18 +401,25 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
-        let view =
-            cx.new(|cx| RepositoryView::new(runtime, path.clone(), messages, jobs, drafts, cx));
+        let header = RepositoryHeader {
+            label: label.clone(),
+            recents: self.dashboard.read(cx).model().rows.clone(),
+        };
+        let view = cx.new(|cx| {
+            RepositoryView::new(runtime, path.clone(), header, messages, jobs, drafts, cx)
+        });
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_repository(cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
-            RepositoryEvent::Settings => this.open_settings(SettingsDestination::Repository, cx),
+            RepositoryEvent::OpenRecent(path) => {
+                let path = path.clone();
+                this.dashboard.update(cx, |dashboard, cx| dashboard.open_recent(path, cx))
+            }
+            RepositoryEvent::PickRepository => {
+                this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
+            }
         })
         .detach();
-        let dashboard = self.dashboard.clone();
-        view.update(cx, |view, _| {
-            view.set_recents(move |cx: &App| dashboard.read(cx).recent_paths())
-        });
         self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);
         self.show_page(cx);

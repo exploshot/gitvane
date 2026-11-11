@@ -62,10 +62,6 @@ impl FocusRing {
             .clone()
     }
 
-    pub fn ids(&self) -> Vec<SharedString> {
-        self.handles.borrow().keys().cloned().collect()
-    }
-
     pub fn wrap(&self, button: Stateful<Div>, id: &SharedString, cx: &App) -> Stateful<Div> {
         focus_ring(button, &self.handle(id, cx))
     }

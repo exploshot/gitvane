@@ -135,10 +135,6 @@ impl DashboardView {
         row.summary().map(FooterBranch::from_summary)
     }
 
-    pub fn recent_paths(&self) -> Vec<String> {
-        self.snapshot.rows.iter().map(|row| row.path().to_owned()).collect()
-    }
-
     pub fn footer_unavailable(&self) -> bool {
         let current = self.filter.current.as_deref();
         self.snapshot
@@ -464,14 +460,29 @@ impl DashboardView {
                 self.open_row(path, RowFailureSource::Attention, cx)
             }
             AttentionActionKind::Reopen => {
-                let Some(row) = self.snapshot.row(&path) else {
-                    self.report(copy::ATTENTION_ROW_MISSING, Some(path), cx);
-                    return;
-                };
-                let action = recent_actions(row, None).primary;
-                self.run_row_action(action, path, RowFailureSource::Attention, cx)
+                self.run_primary_action(path, None, RowFailureSource::Attention, cx)
             }
         }
+    }
+
+    pub fn open_recent(&mut self, path: String, cx: &mut Context<Self>) {
+        let current = self.filter.current.clone();
+        self.run_primary_action(path, current, RowFailureSource::Open, cx)
+    }
+
+    fn run_primary_action(
+        &mut self,
+        path: String,
+        current: Option<PathBuf>,
+        source: RowFailureSource,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.snapshot.row(&path) else {
+            self.report(copy::ATTENTION_ROW_MISSING, Some(path), cx);
+            return;
+        };
+        let action = recent_actions(row, current.as_deref()).primary;
+        self.run_row_action(action, path, source, cx)
     }
 }
 

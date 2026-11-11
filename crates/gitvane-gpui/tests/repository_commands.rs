@@ -3,7 +3,7 @@ use gitvane_gpui::element_ids;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, ToolbarAction,
-    ToolbarMenu, command_unavailable, default_remote_name, remote_host_label,
+    ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name, remote_host_label,
     settle_command_failure,
 };
 use shared_errors::Error;
@@ -367,10 +367,6 @@ fn toolbar_actions_cover_refresh_commit_branch_and_settings_with_distinct_ids() 
     .collect();
     assert_eq!(slugs.len(), ToolbarAction::ALL.len());
     assert_eq!(slugs, expected);
-    assert!(ToolbarAction::Refresh.requires_ready());
-    assert!(ToolbarAction::Commit.requires_ready());
-    assert!(ToolbarAction::Branch.requires_ready());
-    assert!(!ToolbarAction::Settings.requires_ready());
     for action in ToolbarAction::ALL {
         assert!(!action.label().is_empty());
     }
@@ -439,28 +435,27 @@ fn remote_host_label_refuses_an_unsupported_endpoint_scheme() {
 }
 
 #[test]
-fn a_running_command_makes_the_toolbar_not_idle_for_every_kind() {
-    use gitvane_gpui::atoms::FocusRing;
-    use gitvane_gpui::organisms::ToolbarState;
-    let cx = gpui::TestAppContext::single();
-    let focus = FocusRing::default();
-    let idle_states = cx.update(|cx| {
-        let state = |ready: bool, running: Option<CommandKind>| ToolbarState {
-            ready,
-            compact: false,
-            running,
-            remote_host: None,
-            open_menu: None,
-            shortcuts: None,
-            focus: &focus,
-            cx,
-        };
-        let mut states = vec![(state(true, None).idle(), true), (state(false, None).idle(), false)];
-        states.extend(CommandKind::ALL.map(|kind| (state(true, Some(kind)).idle(), false)));
-        states
-    });
-    assert_eq!(idle_states.len(), 2 + CommandKind::ALL.len());
-    for (observed, expected) in idle_states {
-        assert_eq!(observed, expected);
+fn toolbar_enablement_follows_readiness_and_the_running_command() {
+    let ready = ToolbarReadiness { ready: true, running: None };
+    let loading = ToolbarReadiness { ready: false, running: None };
+    assert!(ToolbarAction::Refresh.enabled(ready));
+    assert!(!ToolbarAction::Refresh.enabled(loading));
+    assert!(ToolbarAction::Settings.enabled(loading));
+    assert!(ToolbarMenu::Branch.enabled(ready));
+    assert!(!ToolbarMenu::Branch.enabled(loading));
+    assert!(!CommandKind::ALL.is_empty());
+    let running: Vec<ToolbarReadiness> = CommandKind::ALL
+        .into_iter()
+        .map(|kind| ToolbarReadiness { ready: true, running: Some(kind) })
+        .collect();
+    assert_eq!(running.len(), CommandKind::ALL.len());
+    for readiness in running {
+        assert!(ToolbarAction::Refresh.enabled(readiness));
+        assert!(ToolbarMenu::Branch.enabled(readiness));
+        assert!(!ToolbarAction::Commit.enabled(readiness));
+        assert!(!ToolbarAction::Branch.enabled(readiness));
+        assert!(!ToolbarMenu::Network.enabled(readiness));
     }
+    assert!(ToolbarAction::Commit.enabled(ready));
+    assert!(ToolbarMenu::Network.enabled(ready));
 }

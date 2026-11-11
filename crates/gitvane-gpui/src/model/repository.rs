@@ -152,6 +152,15 @@ impl RepositoryData {
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
     }
 
+    pub fn ref_target(&self, id: &str) -> Option<&str> {
+        let full_name =
+            id.strip_prefix(BRANCH_ID_PREFIX).or_else(|| id.strip_prefix(REMOTE_ID_PREFIX))?;
+        self.branches
+            .iter()
+            .find(|branch| branch.full_name == full_name)
+            .map(|branch| branch.target_sha.as_str())
+    }
+
     pub fn head_branch(&self) -> Option<&BranchRef> {
         self.branches
             .iter()

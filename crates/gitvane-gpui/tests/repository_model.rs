@@ -434,3 +434,23 @@ fn sidebar_collapse_shows_the_rail_and_expand_restores_the_dragged_width() {
     assert!(!layout.is_collapsed());
     assert_eq!(layout.rendered_width(), dragged);
 }
+
+#[test]
+fn ref_selection_resolves_the_commit_the_graph_must_focus() {
+    let mut fixture = data();
+    fixture.branches[1].target_sha = "a".repeat(40);
+    fixture.branches[3].target_sha = "b".repeat(40);
+    let rows: Vec<_> = sidebar_sections(&fixture, "")
+        .into_iter()
+        .flat_map(|section| section.groups)
+        .flat_map(|group| group.rows)
+        .filter(|row| matches!(row.kind, RefRowKind::LocalBranch | RefRowKind::RemoteBranch))
+        .collect();
+    assert_eq!(rows.len(), 5);
+    let targets: Vec<Option<&str>> = rows.iter().map(|row| fixture.ref_target(&row.id)).collect();
+    assert!(targets.iter().all(Option::is_some));
+    assert!(targets.contains(&Some("a".repeat(40).as_str())));
+    assert!(targets.contains(&Some("b".repeat(40).as_str())));
+    assert_eq!(fixture.ref_target("tag:v1"), None);
+    assert_eq!(fixture.ref_target("branch:refs/missing"), None);
+}

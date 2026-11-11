@@ -348,7 +348,26 @@ impl RepositoryView {
 
     fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
+        self.focus_graph_on_ref(id, cx);
         cx.notify();
+    }
+
+    fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
+        let RepositoryState::Ready(data) = &self.state else {
+            return;
+        };
+        let Some(sha) = data.ref_target(id).map(str::to_owned) else {
+            return;
+        };
+        let Some((row, parents)) = self.graph.locate(&sha) else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REF_COMMIT_NOT_LOADED, Some(id.to_owned()), cx)
+            });
+            return;
+        };
+        self.graph_scroll
+            .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
+        self.select_commit(&sha, parents, cx);
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {

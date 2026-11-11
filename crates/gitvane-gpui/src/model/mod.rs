@@ -72,7 +72,9 @@ pub use diff::{
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
-pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
+pub use graph::{
+    CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
+};
 pub use graph_columns::{GraphColumn, GraphColumns};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,

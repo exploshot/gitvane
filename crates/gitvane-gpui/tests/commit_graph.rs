@@ -7,6 +7,7 @@ use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
     GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
+    row_scroll_offset_px,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -242,6 +243,16 @@ fn locate_returns_the_row_and_parents_of_a_loaded_commit_only() {
     let target = PAGE_ROWS - 3;
     assert_eq!(model.locate(&sha(target)), Some((target, vec![sha(target + 1)])));
     assert_eq!(model.locate(&sha(PAGE_ROWS)), None);
+}
+
+#[test]
+fn the_scroll_offset_of_a_row_is_its_index_times_the_row_height() {
+    let rows = [0usize, 1, 7, PAGE_ROWS];
+    assert_eq!(rows.len(), 4);
+    for row in rows {
+        assert_eq!(row_scroll_offset_px(row), row as f32 * theme::COMMIT_ROW_HEIGHT_PX);
+    }
+    assert!(row_scroll_offset_px(2) > row_scroll_offset_px(1));
 }
 
 #[test]

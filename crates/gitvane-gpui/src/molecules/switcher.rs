@@ -106,6 +106,10 @@ pub fn switcher_button(
     focus_ring(button, focus)
 }
 
+pub fn switcher_item_id(trigger_id: &SharedString, index: usize) -> SharedString {
+    SharedString::from(format!("{trigger_id}-item-{index}"))
+}
+
 pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let palette = theme::palette();
     let SwitcherChoice { id, title, detail, current, on_click } = choice;

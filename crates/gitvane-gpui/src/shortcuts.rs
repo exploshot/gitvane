@@ -514,7 +514,7 @@ impl ShortcutRegistry {
             .collect::<Result<Vec<_>>>()?;
         for (keystroke, action) in [
             (FOCUS_NEXT_KEYSTROKE, Box::new(FocusNext) as Box<dyn Action>),
-            (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev)),
+            (FOCUS_PREV_KEYSTROKE, Box::new(FocusPrev) as Box<dyn Action>),
         ] {
             let context = parse_context(FOCUS_TRAVERSAL_CONTEXT)?;
             bindings.push(

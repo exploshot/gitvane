@@ -24,7 +24,7 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
     } else {
         (None, palette.text_muted)
     };
-    element
+    let element = element
         .flex()
         .items_center()
         .gap(px(theme::CENTRE_TAB_GAP_PX))
@@ -33,8 +33,11 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
         .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
         .text_size(px(theme::TOOLBAR_TEXT_PX))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(text))
-        .when_some(background, |element, fill| element.bg(rgb(fill)))
+        .text_color(rgb(text));
+    match background {
+        Some(fill) => element.bg(rgb(fill)),
+        None => element,
+    }
 }
 
 pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {

@@ -50,7 +50,7 @@ impl RepositoryView {
         match outcome {
             Ok(report) => {
                 let group = self.coupling_group();
-                let repository = self.repository_label(cx);
+                let repository = Some(self.repository_label.clone());
                 self.messages.update(cx, |messages, cx| {
                     for notice in coupling_notices(paths, &report) {
                         let key = MessageKey {

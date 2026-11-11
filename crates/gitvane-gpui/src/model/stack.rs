@@ -7,7 +7,7 @@ use shared_types::{
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::copy;
-use crate::model::{LoadGate, ManagementConfirmation, stack_rails};
+use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -570,7 +570,7 @@ impl StackModel {
                         .iter()
                         .enumerate()
                         .map(|(position, commit)| StackCommitLine {
-                            short_oid: commit.oid.chars().take(copy::STACK_SHORT_OID_LEN).collect(),
+                            short_oid: short_oid(&commit.oid),
                             subject: commit.subject.clone(),
                             action: StackAction::HistoryCommit(index, position),
                         })

@@ -56,8 +56,7 @@ impl RepositoryView {
             self.refuse_purge(PurgeRefusal::NoName, cx);
             return;
         }
-        self.management.close();
-        self.settings.close();
+        self.close_panels();
         self.history_purge.open();
     }
 

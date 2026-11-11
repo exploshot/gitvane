@@ -23,6 +23,7 @@ mod rebase;
 mod remote_workers;
 mod repository;
 mod repository_commands;
+mod repository_settings;
 mod rows;
 mod settings;
 mod summary;
@@ -104,6 +105,10 @@ pub use repository::{
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
     command_unavailable, default_remote_name, policy_label, settle_command_failure,
+};
+pub use repository_settings::{
+    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{

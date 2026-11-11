@@ -17,6 +17,7 @@ mod pull_request_card;
 mod remote_worker_panel;
 mod repository_commands;
 mod repository_row;
+mod repository_settings;
 mod repository_sidebar;
 mod setting_row;
 mod settings_live_effect;
@@ -52,6 +53,9 @@ pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{CommandHandler, command_options_panel, command_toolbar};
 pub use repository_row::{MouseDownHandler, RepositoryRowHandlers, repository_row};
+pub use repository_settings::{
+    RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
+};
 pub use repository_sidebar::{SelectRef, repository_sidebar};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,

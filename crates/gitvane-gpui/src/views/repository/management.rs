@@ -21,6 +21,7 @@ impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
         match action {
             ManagementAction::Open(tab) => {
+                self.settings.close();
                 self.management.open(tab);
                 self.load_management(tab, cx);
             }
@@ -88,7 +89,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
+    pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
             ManagementTab::Stashes => {}
             ManagementTab::Worktrees => {

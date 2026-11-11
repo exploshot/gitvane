@@ -1,9 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, Stateful, div, px, rgb};
 
-use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
-};
+use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_LIST_ID,
@@ -11,10 +9,9 @@ use crate::element_ids::{
     management_action_id, management_row_id, management_tab_id,
 };
 use crate::model::{
-    ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementRow,
-    ManagementTab,
+    ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
 };
-use crate::molecules::{empty_state, name_column};
+use crate::molecules::{action_row, empty_state};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -45,25 +42,6 @@ pub fn management_toolbar(
         }))
 }
 
-fn row(index: usize, row: &ManagementRow, on_action: &ManagementHandler) -> Div {
-    div()
-        .debug_selector(move || management_row_id(index))
-        .flex()
-        .items_center()
-        .gap_3()
-        .text_sm()
-        .child(name_column().truncate().child(SharedString::from(row.label.clone())))
-        .child(div().flex_1().min_w_0().truncate().child(muted_text(row.detail.clone())))
-        .children(row.actions.iter().map(|(action, label)| {
-            text_action(
-                management_action_id(index, label),
-                *label,
-                true,
-                action_click(on_action, *action),
-            )
-        }))
-}
-
 pub fn management_panel(
     tab: ManagementTab,
     body: &ManagementBody,
@@ -86,9 +64,16 @@ pub fn management_panel(
                 .gap_1()
                 .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
                 .overflow_y_scroll()
-                .children(
-                    rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action)),
-                ),
+                .children(rows.iter().enumerate().map(|(index, entry)| {
+                    action_row(
+                        management_row_id(index),
+                        &entry.label,
+                        &entry.detail,
+                        &entry.actions,
+                        |label| management_action_id(index, label),
+                        on_action,
+                    )
+                })),
         ),
     };
     div()

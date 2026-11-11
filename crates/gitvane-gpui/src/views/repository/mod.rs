@@ -35,9 +35,9 @@ use crate::model::{
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
     FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
     InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel, OperationsModel,
-    PageEffect, RepositoryData, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    PageEffect, RepositoryData, RepositorySettingsModel, SplitDrag, SplitSide, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
@@ -58,6 +58,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod management;
 mod operations;
+mod settings;
 mod workers;
 
 enum RepositoryState {
@@ -115,6 +116,7 @@ pub struct RepositoryView {
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
+    settings: RepositorySettingsModel,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
     stop: Option<WatchStop>,
@@ -190,6 +192,7 @@ impl RepositoryView {
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
+            settings: RepositorySettingsModel::default(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
@@ -316,6 +319,7 @@ impl RepositoryView {
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
+        self.settings.close();
         self.working.mark_unavailable(reason);
     }
 
@@ -1143,6 +1147,7 @@ impl RepositoryView {
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))
+            .child(self.settings_toolbar(cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1377,6 +1382,7 @@ impl Render for RepositoryView {
             .child(self.toolbar(cx))
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))
+            .children(self.settings_panel(cx))
             .children(self.management_panel(window, cx))
             .child(body)
     }

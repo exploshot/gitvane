@@ -11,6 +11,8 @@ pub enum ComposerField {
     #[default]
     Summary,
     Description,
+    AuthorName,
+    AuthorEmail,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +20,7 @@ pub enum ComposerRefusal {
     EmptyMessage,
     NothingStaged,
     IdentityMissing,
+    AuthorIncomplete,
     AmendHeadUnknown,
     AmendHeadChanged,
     Busy,
@@ -35,6 +38,9 @@ pub struct ComposerModel {
     description: String,
     amend: bool,
     amend_head: Option<String>,
+    author_editing: bool,
+    author_name: String,
+    author_email: String,
     field: ComposerField,
 }
 
@@ -59,6 +65,8 @@ impl ComposerModel {
         match self.field {
             ComposerField::Summary => &self.summary,
             ComposerField::Description => &self.description,
+            ComposerField::AuthorName => &self.author_name,
+            ComposerField::AuthorEmail => &self.author_email,
         }
     }
 
@@ -66,7 +74,52 @@ impl ComposerModel {
         match self.field {
             ComposerField::Summary => self.summary = text,
             ComposerField::Description => self.description = text,
+            ComposerField::AuthorName => self.author_name = text,
+            ComposerField::AuthorEmail => self.author_email = text,
         }
+    }
+
+    pub fn author_editing(&self) -> bool {
+        self.author_editing
+    }
+
+    pub fn author_name(&self) -> &str {
+        &self.author_name
+    }
+
+    pub fn author_email(&self) -> &str {
+        &self.author_email
+    }
+
+    pub fn toggle_author(&mut self, identity: Option<&CommitIdentity>) {
+        self.author_editing = !self.author_editing;
+        self.clear_author();
+        if self.author_editing {
+            if let Some(identity) = identity {
+                self.author_name = identity.name.clone();
+                self.author_email = identity.email.clone();
+            }
+            self.field = ComposerField::AuthorName;
+        } else if self.field != ComposerField::Description {
+            self.field = ComposerField::Summary;
+        }
+    }
+
+    fn clear_author(&mut self) {
+        self.author_name.clear();
+        self.author_email.clear();
+    }
+
+    fn author(&self, identity: Option<&CommitIdentity>) -> Result<CommitIdentity, ComposerRefusal> {
+        if !self.author_editing {
+            return identity.cloned().ok_or(ComposerRefusal::IdentityMissing);
+        }
+        let name = self.author_name.trim();
+        let email = self.author_email.trim();
+        if name.is_empty() || email.is_empty() {
+            return Err(ComposerRefusal::AuthorIncomplete);
+        }
+        Ok(CommitIdentity { name: name.to_owned(), email: email.to_owned() })
     }
 
     pub fn amend(&self) -> bool {
@@ -101,7 +154,7 @@ impl ComposerModel {
         if !self.amend && staged == 0 {
             return Err(ComposerRefusal::NothingStaged);
         }
-        let identity = identity.ok_or(ComposerRefusal::IdentityMissing)?;
+        let identity = self.author(identity)?;
         if self.amend {
             let head = head.ok_or(ComposerRefusal::AmendHeadUnknown)?;
             if self.amend_head.as_deref() != Some(head) {
@@ -132,11 +185,16 @@ impl ComposerModel {
         self.description.clear();
         self.amend = false;
         self.amend_head = None;
+        self.author_editing = false;
+        self.clear_author();
         self.field = ComposerField::Summary;
     }
 
     fn is_blank(&self) -> bool {
-        self.summary.is_empty() && self.description.is_empty() && !self.amend
+        self.summary.is_empty()
+            && self.description.is_empty()
+            && !self.amend
+            && !self.author_editing
     }
 
     fn draft(&self) -> Self {

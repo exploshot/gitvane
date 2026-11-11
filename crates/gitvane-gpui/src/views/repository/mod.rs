@@ -21,11 +21,12 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR,
+    REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
+    REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID,
+    SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -39,9 +40,9 @@ use crate::model::{
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
-    CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
+    AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
+    DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
+    SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
     commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
     working_tree,
 };
@@ -102,6 +103,8 @@ pub struct RepositoryView {
     summary_focus: FocusHandle,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
+    author_name_focus: FocusHandle,
+    author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
     sidebar_width: f32,
@@ -174,6 +177,8 @@ impl RepositoryView {
             summary_focus: cx.focus_handle(),
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
+            author_name_focus: cx.focus_handle(),
+            author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
@@ -790,6 +795,14 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn toggle_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.toggle_author(self.identity.as_ref());
+        if self.composer.author_editing() {
+            window.focus(&self.author_name_focus, cx);
+        }
+        cx.notify();
+    }
+
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
         let now = chrono::Local::now();
         let moment = CommitMoment {
@@ -803,6 +816,7 @@ impl RepositoryView {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
                     ComposerRefusal::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
                     ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
+                    ComposerRefusal::AuthorIncomplete => copy::COMPOSER_AUTHOR_INCOMPLETE,
                     ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
                     ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
                     ComposerRefusal::Busy => copy::COMPOSER_BUSY,
@@ -878,6 +892,22 @@ impl RepositoryView {
                 self.description_focus.clone(),
                 theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
                 true,
+            ),
+            ComposerField::AuthorName => (
+                COMPOSER_AUTHOR_NAME_ID,
+                self.composer.author_name(),
+                copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
+                self.author_name_focus.clone(),
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
+            ),
+            ComposerField::AuthorEmail => (
+                COMPOSER_AUTHOR_EMAIL_ID,
+                self.composer.author_email(),
+                copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
+                self.author_email_focus.clone(),
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
             ),
         };
         let focused = handle.is_focused(window);
@@ -972,12 +1002,29 @@ impl RepositoryView {
         });
         let summary = self.composer_field(ComposerField::Summary, window, cx);
         let description = self.composer_field(ComposerField::Description, window, cx);
+        let author = AuthorFields {
+            name: self.composer_field(ComposerField::AuthorName, window, cx),
+            email: self.composer_field(ComposerField::AuthorEmail, window, cx),
+        };
+        let identity = self.identity.as_ref().map(|identity| {
+            SharedString::from(copy::identity_line(&identity.name, &identity.email))
+        });
+        let toggle_author = entity.clone();
         let amend = entity.clone();
         let commit = entity;
         let composer = commit_composer(
             summary,
             description,
-            &CommitComposer { amend: self.composer.amend(), committing: self.working.committing() },
+            author,
+            &CommitComposer {
+                amend: self.composer.amend(),
+                committing: self.working.committing(),
+                author_editing: self.composer.author_editing(),
+                identity,
+            },
+            Box::new(move |_, window, cx| {
+                toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
+            }),
             Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
             Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
         );

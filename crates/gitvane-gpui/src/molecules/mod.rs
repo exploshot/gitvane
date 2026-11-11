@@ -47,7 +47,7 @@ pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;
 pub use branch_chip::branch_chip;
 pub use centre_bar::{CentreTabView, centre_bar, centre_tab};
-pub use changed_file_row::changed_file_row;
+pub use changed_file_row::{changed_file_row, file_row_fill, file_stat_cells};
 pub use ci_tables::{ci_check_table, ci_slow_table};
 pub use code_search_hit::code_search_hit;
 pub use commit_hash::HashAction;
@@ -86,6 +86,6 @@ pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
-pub use stat_bar::{stat_bar, stat_summary};
+pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use uncommitted_row::uncommitted_row;

@@ -3,28 +3,46 @@ use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, 
 
 use crate::atoms::{pressable, status_code};
 use crate::copy;
+use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
 use crate::theme;
 
-fn meta(text: impl Into<SharedString>, color: u32) -> gpui::Div {
+fn meta(text: String, color: u32) -> gpui::Div {
     div()
         .flex_none()
         .text_size(px(theme::FILE_META_TEXT_PX))
         .text_color(rgb(color))
-        .child(text.into())
+        .child(SharedString::from(text))
 }
 
-fn counts(stats: FileStats) -> Vec<gpui::Div> {
+pub fn file_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
     let palette = theme::palette();
     match stats {
-        FileStats::Pending => vec![meta(copy::STATS_PENDING, palette.text_muted)],
-        FileStats::Unavailable => vec![meta(copy::STATS_UNAVAILABLE, palette.text_muted)],
-        FileStats::Binary => vec![meta(copy::STATS_BINARY, palette.text_muted)],
+        FileStats::Absent => Vec::new(),
+        FileStats::Pending => vec![(copy::STATS_PENDING.to_owned(), palette.text_muted)],
+        FileStats::Unavailable => vec![(copy::STATS_UNAVAILABLE.to_owned(), palette.text_muted)],
+        FileStats::Binary => vec![(copy::STATS_BINARY.to_owned(), palette.text_muted)],
         FileStats::Ready(counts) => vec![
-            meta(copy::stat_additions(counts.additions), palette.success),
-            meta(copy::stat_deletions(counts.deletions), palette.danger),
+            (copy::stat_additions(counts.additions), palette.success),
+            (copy::stat_deletions(counts.deletions), palette.danger),
         ],
     }
+}
+
+pub fn file_row_fill(selected: bool) -> Option<u32> {
+    selected.then(|| theme::palette().accent_bg)
+}
+
+fn stats_cell(stats: FileStats) -> Option<gpui::Div> {
+    let cells = file_stat_cells(stats);
+    (!cells.is_empty()).then(|| {
+        div()
+            .debug_selector(|| CHANGED_FILE_STATS_SELECTOR.to_owned())
+            .flex()
+            .flex_none()
+            .gap(px(theme::FILE_ROW_GAP_PX))
+            .children(cells.into_iter().map(|(text, color)| meta(text, color)))
+    })
 }
 
 pub fn changed_file_row(
@@ -44,10 +62,14 @@ pub fn changed_file_row(
             .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::PANEL_PADDING_X_PX))
             .text_size(px(theme::FILE_ROW_TEXT_PX))
-            .when(selected, |row| row.bg(rgba(theme::palette().accent_bg)))
-            .child(status_code(file.status))
+            .when_some(file_row_fill(selected), |row, fill| row.bg(rgba(fill)))
+            .child(
+                div()
+                    .debug_selector(|| CHANGED_FILE_STATUS_SELECTOR.to_owned())
+                    .child(status_code(file.status)),
+            )
             .child(div().flex_1().min_w_0().truncate().child(label))
-            .children(counts(file.stats)),
+            .children(stats_cell(file.stats)),
         id,
         true,
         on_click,

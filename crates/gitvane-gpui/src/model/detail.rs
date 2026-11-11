@@ -96,6 +96,7 @@ pub enum FileStats {
     Ready(LineCounts),
     Binary,
     Unavailable,
+    Absent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -413,7 +414,7 @@ impl DetailModel {
                 deletions: sum.deletions.saturating_add(counts.deletions),
             }),
             FileStats::Binary => Some(sum),
-            FileStats::Pending | FileStats::Unavailable => None,
+            FileStats::Pending | FileStats::Unavailable | FileStats::Absent => None,
         })
     }
 

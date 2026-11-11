@@ -3,23 +3,27 @@ use std::rc::Rc;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    DETAIL_FILES_EYEBROW_SELECTOR, DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR,
-    detail_file_selector,
+    CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR,
+    DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR, detail_file_selector,
 };
 use gitvane_gpui::model::{
-    CommitHeader, DetailEffect, DetailModel, FileStats, LineCounts, SplitLayout, SplitSide,
-    StatusCode,
+    CommitHeader, DetailEffect, DetailModel, FileEntry, FileStats, LineCounts, SplitLayout,
+    SplitSide, StatusCode,
 };
+use gitvane_gpui::molecules::{changed_file_row, file_row_fill, file_stat_cells};
 use gitvane_gpui::organisms::{CommitDetail, DetailActions, commit_detail};
 use gitvane_gpui::theme;
+use gpui::prelude::*;
 use gpui::{
-    AppContext, Context, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext,
-    Window,
+    AppContext, Context, IntoElement, Render, ScrollHandle, SharedString, TestAppContext,
+    VisualTestContext, Window, div, px,
 };
 use shared_types::{CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, Signature};
 
 mod support;
 
+const ROW_WIDTH_PX: f32 = 400.0;
+const ROW_HEIGHT_PX: f32 = 24.0;
 const TIMESTAMP: i64 = 1_700_000_000;
 const REVISION: &str = "1000000000000000000000000000000000000000";
 const ALL_STATUSES: [StatusCode; 7] = [
@@ -210,9 +214,83 @@ fn summary_row_is_absent_for_a_commit_without_files() {
     assert!(support::bounds(window, DETAIL_SUMMARY_SELECTOR.to_owned()).is_none());
 }
 
+struct RowHost {
+    entry: FileEntry,
+    selected: bool,
+}
+
+impl Render for RowHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(ROW_WIDTH_PX)).h(px(ROW_HEIGHT_PX)).child(changed_file_row(
+            "row",
+            self.entry.title.clone(),
+            0,
+            &self.entry,
+            self.selected,
+            |_, _, _| {},
+        ))
+    }
+}
+
+fn mount_row(cx: &mut TestAppContext, stats: FileStats, selected: bool) -> &mut VisualTestContext {
+    let host = RowHost {
+        entry: FileEntry { title: SharedString::from("a.rs"), status: StatusCode::Modified, stats },
+        selected,
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    window
+}
+
 #[test]
-fn stat_bar_cells_match_the_vue_geometry() {
-    assert_eq!(theme::STAT_BAR_CELLS, 5);
-    assert_eq!((theme::STAT_CELL_WIDTH_PX, theme::STAT_CELL_HEIGHT_PX), (11.0, 8.0));
-    assert_eq!(theme::STATUS_CODE_WIDTH_PX, 15.0);
+fn rows_render_a_status_cell_and_a_stats_cell_per_stat_state() {
+    let counts = LineCounts { additions: 7, deletions: 3 };
+    let states =
+        [FileStats::Pending, FileStats::Ready(counts), FileStats::Binary, FileStats::Unavailable];
+    let mut rendered = 0;
+    for stats in states {
+        let mut cx = TestAppContext::single();
+        let window = mount_row(&mut cx, stats, false);
+        assert!(support::bounds(window, CHANGED_FILE_STATUS_SELECTOR.to_owned()).is_some());
+        assert!(support::bounds(window, CHANGED_FILE_STATS_SELECTOR.to_owned()).is_some());
+        rendered += 1;
+    }
+    assert_eq!(rendered, states.len());
+}
+
+#[test]
+fn rows_without_stats_render_no_stats_cell() {
+    let mut cx = TestAppContext::single();
+    let window = mount_row(&mut cx, FileStats::Absent, false);
+    assert!(support::bounds(window, CHANGED_FILE_STATUS_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, CHANGED_FILE_STATS_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn stat_cells_carry_the_vue_text_and_tones() {
+    let palette = theme::palette();
+    let counts = LineCounts { additions: 7, deletions: 3 };
+    assert_eq!(
+        file_stat_cells(FileStats::Ready(counts)),
+        vec![(copy::stat_additions(7), palette.success), (copy::stat_deletions(3), palette.danger),]
+    );
+    assert_eq!(
+        file_stat_cells(FileStats::Binary),
+        vec![(copy::STATS_BINARY.to_owned(), palette.text_muted)]
+    );
+    assert_eq!(
+        file_stat_cells(FileStats::Pending),
+        vec![(copy::STATS_PENDING.to_owned(), palette.text_muted)]
+    );
+    assert_eq!(
+        file_stat_cells(FileStats::Unavailable),
+        vec![(copy::STATS_UNAVAILABLE.to_owned(), palette.text_muted)]
+    );
+    assert!(file_stat_cells(FileStats::Absent).is_empty());
+}
+
+#[test]
+fn selected_rows_fill_with_the_accent_background() {
+    assert_eq!(file_row_fill(true), Some(theme::palette().accent_bg));
+    assert_eq!(file_row_fill(false), None);
 }

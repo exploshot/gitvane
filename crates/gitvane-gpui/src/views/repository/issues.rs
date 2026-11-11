@@ -28,7 +28,6 @@ struct IssuesInput {
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         match action {
-            IssuesAction::Open if self.issues.is_open() => self.issues.close(),
             IssuesAction::Open => {
                 self.close_panels();
                 self.issues.open();

@@ -483,3 +483,62 @@ fn move_selected_stages_only_from_the_unstaged_group_and_unstages_only_from_stag
     assert_eq!(paths(&unstage), [(false, "b.rs".to_owned())]);
     assert!(model.move_selected(WorkingGroup::Unstaged).is_none());
 }
+
+fn author_composer() -> ComposerModel {
+    let mut composer = composer_with_summary();
+    composer.toggle_author(Some(&identity()));
+    composer
+}
+
+fn author_of(operation: MutationOperation) -> (String, String) {
+    match operation {
+        MutationOperation::CreateCommit { request } => (request.author.name, request.author.email),
+        other => panic!("unexpected operation {other:?}"),
+    }
+}
+
+#[test]
+fn author_override_prefills_from_the_identity_and_commits_the_edited_author() {
+    let mut composer = author_composer();
+    assert!(composer.author_editing());
+    assert_eq!(composer.author_name(), "Ada");
+    assert_eq!(composer.author_email(), "ada@example.com");
+    composer.focus(ComposerField::AuthorName);
+    composer.set_active_text(" Grace ".to_owned());
+    composer.focus(ComposerField::AuthorEmail);
+    composer.set_active_text("grace@example.com".to_owned());
+    let operation = composer.submit(1, Some(&identity()), Some(HEAD), MOMENT).expect("operation");
+    assert_eq!(author_of(operation), ("Grace".to_owned(), "grace@example.com".to_owned()));
+}
+
+#[test]
+fn author_override_refuses_a_blank_field_and_replaces_a_missing_identity() {
+    let mut composer = author_composer();
+    composer.focus(ComposerField::AuthorEmail);
+    composer.set_active_text("  ".to_owned());
+    assert_eq!(
+        composer.submit(1, Some(&identity()), Some(HEAD), MOMENT).err(),
+        Some(ComposerRefusal::AuthorIncomplete)
+    );
+    composer.set_active_text("ada@example.com".to_owned());
+    let operation = composer.submit(1, None, Some(HEAD), MOMENT).expect("operation");
+    assert_eq!(author_of(operation).0, "Ada");
+}
+
+#[test]
+fn author_override_toggles_off_resets_and_survives_a_draft() {
+    let mut composer = author_composer();
+    let mut drafts = CommitDrafts::default();
+    let path = std::path::PathBuf::from("/repo");
+    drafts.keep(path.clone(), &composer);
+    let restored = drafts.take(&path).expect("draft kept for an open author override");
+    assert!(restored.author_editing());
+    composer.toggle_author(Some(&identity()));
+    assert!(!composer.author_editing());
+    assert!(composer.author_name().is_empty());
+    let operation = composer.submit(1, Some(&identity()), Some(HEAD), MOMENT).expect("operation");
+    assert_eq!(author_of(operation).0, "Ada");
+    let mut editing = author_composer();
+    editing.reset();
+    assert!(!editing.author_editing());
+}

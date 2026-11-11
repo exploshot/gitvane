@@ -19,6 +19,7 @@ pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
 const HEAD_START_POINT: &str = "HEAD";
+const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +188,15 @@ enum Pending {
     RemoveRemote(usize),
 }
 
+#[derive(Debug)]
+struct DefaultStart(String);
+
+impl Default for DefaultStart {
+    fn default() -> Self {
+        Self(HEAD_START_POINT.to_owned())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ManagementModel {
     tab: Option<ManagementTab>,
@@ -197,7 +207,7 @@ pub struct ManagementModel {
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     remotes: Vec<RemoteEntry>,
-    default_start: Option<String>,
+    default_start: DefaultStart,
     pending: Option<Pending>,
 }
 
@@ -232,13 +242,9 @@ impl ManagementModel {
     }
 
     pub fn set_default_start(&mut self, start: Option<String>) {
-        self.default_start = start;
-    }
-
-    fn start_point<'a>(&'a self, explicit: Option<&'a str>) -> &'a str {
-        match explicit.or(self.default_start.as_deref()) {
-            Some(start) => start,
-            None => HEAD_START_POINT,
+        self.default_start = DefaultStart::default();
+        if let Some(start) = start {
+            self.default_start = DefaultStart(start);
         }
     }
 
@@ -406,7 +412,10 @@ impl ManagementModel {
         if words.next().is_some() {
             return Err(ManagementRefusal::InvalidName);
         }
-        let start_point = self.start_point(explicit).to_owned();
+        let mut start_point = self.default_start.0.clone();
+        if let Some(explicit) = explicit {
+            start_point = explicit.to_owned();
+        }
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {
                 request: BranchCreateRequest { branch_name: name.to_owned(), start_point },
@@ -546,7 +555,7 @@ impl ManagementModel {
                 request: SubtreePullRequest {
                     prefix: entry.prefix.clone(),
                     remote_url,
-                    git_ref: HEAD_START_POINT.to_owned(),
+                    git_ref: SUBTREE_DEFAULT_REF.to_owned(),
                     squash: false,
                     configured_remote: None,
                 },

@@ -176,8 +176,9 @@ pub fn repository_toolbar_actions(
         ]
     } else {
         CommandKind::ALL
+            .into_iter()
             .map(|kind| command_button(kind, ready, handlers.command).into_any_element())
-            .to_vec()
+            .collect()
     };
     div()
         .flex()

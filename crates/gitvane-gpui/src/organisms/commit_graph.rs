@@ -34,7 +34,7 @@ pub struct CommitGraph<'a> {
     pub columns: &'a GraphColumns,
     pub now: i64,
     pub menu: Option<&'a str>,
-    pub uncommitted: usize,
+    pub uncommitted: Option<usize>,
     pub uncommitted_selected: bool,
 }
 
@@ -127,12 +127,8 @@ pub fn commit_graph(
     on_act: &RefAct,
 ) -> Div {
     let open = Rc::clone(on_uncommitted);
-    let working = (props.uncommitted > 0).then(|| {
-        uncommitted_row(
-            props.uncommitted,
-            props.uncommitted_selected,
-            Box::new(move |_, _, cx| open(cx)),
-        )
+    let working = props.uncommitted.filter(|count| *count > 0).map(|count| {
+        uncommitted_row(count, props.uncommitted_selected, Box::new(move |_, _, cx| open(cx)))
     });
     let body = if props.model.is_filtered_out(props.query) {
         searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()

@@ -449,10 +449,6 @@ impl WorkingTreeModel {
         self.rows.iter().filter(|row| row.group == WorkingGroup::Staged).count()
     }
 
-    pub fn change_count(&self) -> usize {
-        self.rows.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.source.is_empty()
     }

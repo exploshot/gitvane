@@ -3,7 +3,6 @@ pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
 pub const MENU_MERGE_INTO_CURRENT: &str = "Merge into current";
 pub const MENU_REBASE_CURRENT_ONTO: &str = "Rebase current onto";
 pub const MENU_RENAME_BRANCH: &str = "Rename branch";
-pub const MENU_DELETE_BRANCH: &str = "Delete branch";
 pub const MENU_DELETE_TAG: &str = "Delete tag";
 pub const MENU_SET_UPSTREAM: &str = "Set upstream";
 pub const MENU_PUSH: &str = "Push";

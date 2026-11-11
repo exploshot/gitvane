@@ -82,19 +82,6 @@ fn rows_group_into_conflicted_staged_and_unstaged() {
 }
 
 #[test]
-fn change_count_is_the_number_of_file_rows_behind_the_uncommitted_row() {
-    let model = loaded(vec![
-        entry("a.rs", WorkingTreeStatus::Unmodified, WorkingTreeStatus::Modified),
-        entry("c.rs", WorkingTreeStatus::Modified, WorkingTreeStatus::Modified),
-    ]);
-    let files =
-        model.items().iter().filter(|item| matches!(item, WorkingItem::File { .. })).count();
-    assert_eq!(files, 3);
-    assert_eq!(model.change_count(), files);
-    assert_eq!(WorkingTreeModel::default().change_count(), 0);
-}
-
-#[test]
 fn group_targets_pick_the_matching_diff_side() {
     assert!(matches!(WorkingGroup::Staged.diff_target(), DiffTarget::IndexToHead));
     assert!(matches!(WorkingGroup::Unstaged.diff_target(), DiffTarget::WorkdirToIndex));

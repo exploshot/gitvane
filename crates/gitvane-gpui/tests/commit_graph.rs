@@ -1000,7 +1000,7 @@ impl Render for GraphHost {
             columns: &self.columns,
             now: 0,
             menu: self.menu.as_deref(),
-            uncommitted: 0,
+            uncommitted: None,
             uncommitted_selected: false,
         };
         div().size_full().child(commit_graph(

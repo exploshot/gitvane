@@ -1593,7 +1593,11 @@ impl RepositoryView {
                 let view = CentreTabView {
                     id: tab.id(),
                     label: tab.label(),
-                    count: (tab == CentreTab::Changes).then(|| self.working.change_count()),
+                    count: if tab == CentreTab::Changes {
+                        self.working.change_count()
+                    } else {
+                        None
+                    },
                     selected: self.centre_tab == tab,
                 };
                 centre_tab(
@@ -1889,7 +1893,7 @@ impl RepositoryView {
         };
         let start = div()
             .flex()
-            .flex_shrink()
+            .flex_shrink_1()
             .items_center()
             .gap(px(theme::TOOLBAR_GAP_PX))
             .min_w_0()

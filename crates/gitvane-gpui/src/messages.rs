@@ -2,9 +2,9 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
-    WeakEntity, Window, div, px,
+    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, WeakEntity, Window, div, px,
 };
 
 use crate::atoms::text_action;
@@ -521,7 +521,7 @@ impl MessageCentre {
         toast: Toast,
         details_max_height_px: f32,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let id = toast.id;
         let action = toast.action.map(|action| {
             let handler = action.handler.clone();
@@ -554,6 +554,7 @@ impl MessageCentre {
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
             this.set_hovered(id, *hovered, cx);
         }))
+        .into_any_element()
     }
 }
 

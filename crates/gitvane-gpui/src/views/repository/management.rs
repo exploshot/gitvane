@@ -12,7 +12,8 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementModel, ManagementPlan, ManagementTab,
+    DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementModel, ManagementPlan,
+    ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
 use crate::runtime::RuntimeFuture;
@@ -24,7 +25,6 @@ impl RepositoryView {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
                 }
-                self.management.set_default_start(self.graph_selected.clone());
                 self.close_panels();
                 self.management.open(tab);
                 self.load_management(tab, cx);
@@ -37,10 +37,13 @@ impl RepositoryView {
                 Ok(plan) => self.spawn_management_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
-            ManagementAction::CreateBranch => match self.management.create_branch() {
-                Ok(plan) => self.spawn_management_plan(plan, cx),
-                Err(refusal) => self.refuse_management(refusal.line(), cx),
-            },
+            ManagementAction::CreateBranch => {
+                self.management.set_default_start(self.branch_start());
+                match self.management.create_branch() {
+                    Ok(plan) => self.spawn_management_plan(plan, cx),
+                    Err(refusal) => self.refuse_management(refusal.line(), cx),
+                }
+            }
             ManagementAction::AddRemote => match self.management.add_remote() {
                 Ok(plan) => self.spawn_management_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -155,6 +158,13 @@ impl RepositoryView {
                     }
                 }
             }
+        }
+    }
+
+    fn branch_start(&self) -> String {
+        match &self.graph_selected {
+            Some(oid) => oid.clone(),
+            None => HEAD_START_POINT.to_owned(),
         }
     }
 

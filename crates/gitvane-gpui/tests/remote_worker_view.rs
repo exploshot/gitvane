@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -16,8 +16,10 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    REPOSITORY_SIDEBAR_SELECTOR, SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, ref_row_selector, toolbar_action_id,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES,
+    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
+    WORKER_PANEL_SELECTOR, management_action_id, management_tab_id, ref_row_selector,
+    toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -632,6 +634,87 @@ fn the_settings_action_emits_the_settings_event() {
     support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
     window.run_until_parked();
     assert!(emitted.get());
+    drop(mounted.view);
+}
+
+const SUBTREE_SPLIT: &str = "abababababababababababababababababababab";
+const SUBTREE_PREFIX: &str = "vendor/tool";
+const FIXTURE_IDENTITY: [&str; 4] =
+    ["-c", "user.name=fixture", "-c", "user.email=fixture@example.test"];
+
+fn commit_subtree_without_remote(repository: &Path) {
+    let message = format!(
+        "Add '{SUBTREE_PREFIX}/' from commit '{SUBTREE_SPLIT}'\n\n\
+         git-subtree-dir: {SUBTREE_PREFIX}\n\
+         git-subtree-split: {SUBTREE_SPLIT}\n"
+    );
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(FIXTURE_IDENTITY)
+        .args(["commit", "--allow-empty", "-m", &message])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
+    wait_redrawn(window, "management tab", |cx| {
+        support::bounds(cx, management_tab_id(slug).to_string()).is_some()
+    });
+    wait_redrawn(window, "management panel", |cx| {
+        support::click(cx, management_tab_id(slug).to_string());
+        support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
+    });
+}
+
+fn mount_local(
+    fixture: &LocalFixture,
+    cx: &mut TestAppContext,
+) -> (Mounted, &mut VisualTestContext) {
+    mount_path_in_window(cx, fixture.runtime.clone(), fixture.repository.path().to_path_buf())
+}
+
+fn wait_for_summary(mounted: &Mounted, window: &mut VisualTestContext, line: &str) {
+    wait_redrawn(window, line, |cx| summaries(mounted, cx).iter().any(|summary| summary == line));
+}
+
+#[test]
+fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_SUBTREES);
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_for_summary(&mounted, window, copy::REFUSAL_SUBTREE_SPEC);
+    drop(mounted.view);
+}
+
+#[test]
+fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
+    let fixture = local_fixture();
+    commit_subtree_without_remote(fixture.repository.path());
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_SUBTREES);
+    let pull = management_action_id(0, copy::SUBTREE_PULL).to_string();
+    wait_redrawn(window, "subtree pull row", |cx| support::bounds(cx, pull.clone()).is_some());
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, pull);
+    wait_for_summary(&mounted, window, copy::REFUSAL_NO_SUBTREE_REMOTE);
+    drop(mounted.view);
+}
+
+#[test]
+fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    open_management_tab(window, SLUG_BRANCHES);
+    assert!(summaries(&mounted, window).is_empty());
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_for_summary(&mounted, window, copy::REFUSAL_NAME_EMPTY);
     drop(mounted.view);
 }
 

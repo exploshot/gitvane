@@ -2,9 +2,10 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    HistoryPurgeModel, Listing, ManagementAction, ManagementBody, ManagementModel,
-    ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
-    mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
+    HEAD_START_POINT, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
+    ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
+    PurgeTarget, SizeAudit, mutation_unavailable_reason, purge_job_id, remove_worktree_plan,
+    repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::history_purge::{
@@ -498,14 +499,32 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
 #[test]
 fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
     let mut model = subtree_model(None, true);
-    model.set_draft(format!("{SUBTREE_REMOTE} v2 --squash"));
+    model.set_draft(format!("{SUBTREE_PREFIX} {SUBTREE_REMOTE} v2 --squash"));
     assert!(matches!(
         model.subtree_pull_plan(0).map(|plan| plan.operation),
         Ok(MutationOperation::PullSubtree { request })
             if request.remote_url == SUBTREE_REMOTE && request.git_ref == "v2" && request.squash
     ));
-    model.set_draft("a b c".to_owned());
+    model.set_draft(format!("{SUBTREE_PREFIX} a b c"));
     assert!(matches!(model.subtree_pull_plan(0), Err(ManagementRefusal::SubtreeSpec)));
+}
+
+#[test]
+fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
+    let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
+    for draft in [format!("vendor/other {SUBTREE_REMOTE} v2 --squash"), "--squash".to_owned()] {
+        model.set_draft(draft.clone());
+        assert!(
+            matches!(
+                model.subtree_pull_plan(0).map(|plan| plan.operation),
+                Ok(MutationOperation::PullSubtree { request })
+                    if request.remote_url == SUBTREE_REMOTE
+                        && request.git_ref == "HEAD"
+                        && !request.squash
+            ),
+            "{draft}"
+        );
+    }
 }
 
 #[test]
@@ -612,8 +631,13 @@ fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head(
     model.open(ManagementTab::Branches);
     model.set_draft("topic".to_owned());
     assert_eq!(start_of(&model), "HEAD");
-    model.set_default_start(Some("abc123".to_owned()));
+    model.set_default_start("abc123".to_owned());
     assert_eq!(start_of(&model), "abc123");
+    model.set_default_start("def456".to_owned());
+    assert_eq!(start_of(&model), "def456");
+    model.set_default_start(HEAD_START_POINT.to_owned());
+    assert_eq!(start_of(&model), HEAD_START_POINT);
+    model.set_default_start("abc123".to_owned());
     model.set_draft("topic v1.0".to_owned());
     assert_eq!(start_of(&model), "v1.0");
     model.set_draft("topic v1.0 extra".to_owned());

@@ -18,7 +18,7 @@ use crate::element_ids;
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
-const HEAD_START_POINT: &str = "HEAD";
+pub const HEAD_START_POINT: &str = "HEAD";
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const SUBTREE_SQUASH_FLAG: &str = "--squash";
@@ -252,11 +252,8 @@ impl ManagementModel {
         };
     }
 
-    pub fn set_default_start(&mut self, start: Option<String>) {
-        self.default_start = DefaultStart::default();
-        if let Some(start) = start {
-            self.default_start = DefaultStart(start);
-        }
+    pub fn set_default_start(&mut self, start: String) {
+        self.default_start = DefaultStart(start);
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
@@ -416,17 +413,12 @@ impl ManagementModel {
 
     pub fn create_branch(&self) -> Result<ManagementPlan, ManagementRefusal> {
         let mut words = self.draft.split_whitespace();
-        let Some(name) = words.next() else {
-            return Err(ManagementRefusal::EmptyName);
+        let (name, start_point) = match (words.next(), words.next(), words.next()) {
+            (None, _, _) => return Err(ManagementRefusal::EmptyName),
+            (Some(name), None, None) => (name, self.default_start.0.clone()),
+            (Some(name), Some(start), None) => (name, start.to_owned()),
+            _ => return Err(ManagementRefusal::InvalidName),
         };
-        let explicit = words.next();
-        if words.next().is_some() {
-            return Err(ManagementRefusal::InvalidName);
-        }
-        let mut start_point = self.default_start.0.clone();
-        if let Some(explicit) = explicit {
-            start_point = explicit.to_owned();
-        }
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {
                 request: BranchCreateRequest { branch_name: name.to_owned(), start_point },
@@ -557,8 +549,12 @@ impl ManagementModel {
             .and_then(Listing::listed)
             .and_then(|listing| listing.entries.get(index))
             .ok_or(ManagementRefusal::SubtreeIndex)?;
-        let (words, squash) = subtree_words(&self.draft);
-        let (remote_url, git_ref) = match words.as_slice() {
+        let (words, drafted_squash) = subtree_words(&self.draft);
+        let (overrides, squash) = match words.split_first() {
+            Some((prefix, rest)) if *prefix == entry.prefix => (rest, drafted_squash),
+            _ => (&[][..], false),
+        };
+        let (remote_url, git_ref) = match overrides {
             [] => (
                 entry
                     .remote_hint

@@ -21,7 +21,7 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{CommitDrafts, remote_host_section};
+use gitvane_gpui::model::{CommitDrafts, Listing, RemoteHostState, remote_host_section};
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
@@ -64,10 +64,23 @@ const HOST_PORT: u16 = 2222;
 const HOST_CPUS: u32 = 8;
 const HOST_MEMORY_BYTES: u64 = 16 << 30;
 const HOST_KERNEL: &str = "Linux 6.8";
+const FAULT_MESSAGE: &str = "scripted fault";
+const OTHER_SESSION_ENDPOINT: &str =
+    "remote://20-fixture-session-0001-fixture-incarnation-0001/fixture-grant-0001";
 const POLL_ATTEMPTS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+#[derive(Clone, Copy, Default)]
+struct Faults {
+    origin: bool,
+    profiles: bool,
+    probe: bool,
+}
+fn fault() -> Error {
+    Error::RemoteConnection { message: FAULT_MESSAGE.to_owned() }
+}
 struct ScriptedSession {
+    faults: Faults,
     owner: Mutex<OutputOwner>,
     profile_requests: AtomicUsize,
     lease_requests: AtomicUsize,
@@ -144,7 +157,7 @@ impl RemoteSession for ScriptedSession {
             }
             RepositoryOperation::WorkerControl(_) => {
                 self.profile_requests.fetch_add(1, Ordering::SeqCst);
-                Ok(success(profiles()))
+                if self.faults.profiles { Err(fault()) } else { Ok(success(profiles())) }
             }
             RepositoryOperation::LeaseControl(_) => {
                 self.lease_requests.fetch_add(1, Ordering::SeqCst);
@@ -160,6 +173,9 @@ impl RemoteSession for ScriptedSession {
     }
 
     fn worker_origin(&self, _endpoint: &str) -> Result<RemoteWorkerOrigin> {
+        if self.faults.origin {
+            return Err(fault());
+        }
         Ok(origin())
     }
 
@@ -214,25 +230,31 @@ struct ProbeRecord {
 
 type ProbeLog = Arc<Mutex<Vec<ProbeRecord>>>;
 
-fn scripted_probe(probes: ProbeLog) -> HostSpecsProbe {
+fn scripted_probe(probes: ProbeLog, fails: bool) -> HostSpecsProbe {
     Arc::new(move |request: RemoteHostSpecsRequest| {
         probes.lock().unwrap().push(ProbeRecord {
             host: request.host().to_owned(),
             user: request.user().map(str::to_owned),
             port: request.port(),
         });
-        Box::pin(async {
+        Box::pin(async move {
+            if fails {
+                return Err(fault());
+            }
             RemoteHostSpecs::new(HOST_CPUS, HOST_MEMORY_BYTES, HOST_KERNEL.to_owned())
                 .map_err(|error| Error::RemoteConnection { message: error.to_string() })
         })
     })
 }
-
 fn fixture() -> Fixture {
+    fixture_with(Faults::default())
+}
+fn fixture_with(faults: Faults) -> Fixture {
     let tokio = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
     let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let session = Arc::new(ScriptedSession {
+        faults,
         owner: Mutex::new(OutputOwner::default()),
         profile_requests: AtomicUsize::new(0),
         lease_requests: AtomicUsize::new(0),
@@ -255,7 +277,7 @@ fn fixture() -> Fixture {
         tokio.handle().clone(),
         consent,
         reopener,
-        scripted_probe(Arc::clone(&probes)),
+        scripted_probe(Arc::clone(&probes), faults.probe),
         None,
     ));
     let dashboard = Arc::new(
@@ -472,9 +494,11 @@ fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
     wait_redrawn(window, "host specs loaded", |cx| {
-        mounted.view.read_with(cx, |view, _| view.host().is_some_and(|host| host.specs.is_some()))
+        mounted
+            .view
+            .read_with(cx, |view, _| view.host().ready().is_some_and(|host| host.specs.is_some()))
     });
-    let host = mounted.view.read_with(window, |view, _| view.host().cloned()).unwrap();
+    let host = mounted.view.read_with(window, |view, _| view.host().ready().cloned()).unwrap();
     let section = remote_host_section(&host);
     let rows = &section.groups[0].rows;
     assert!(!rows.is_empty());
@@ -628,4 +652,88 @@ fn an_unreadable_remote_host_label_pushes_the_failure_message() {
     });
     assert_eq!(failures, 1);
     drop(mounted.view);
+}
+fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<Option<String>> {
+    mounted.messages.read_with(cx, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .filter(|entry| entry.summary.as_ref() == summary)
+            .map(|entry| entry.detail.as_deref().map(str::to_owned))
+            .collect()
+    })
+}
+fn wait_for_entry(mounted: &Mounted, window: &mut VisualTestContext, summary: &str) {
+    wait_redrawn(window, summary, |cx| !entries_for(mounted, cx, summary).is_empty());
+}
+#[test]
+fn a_failed_specs_probe_reports_and_marks_the_specs_unavailable() {
+    let fixture = fixture_with(Faults { probe: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::HOST_SPECS_LOAD_FAILED);
+    let host = mounted.view.read_with(window, |view, _| view.host().ready().cloned()).unwrap();
+    assert!(matches!(host.specs, Some(Listing::Unavailable(_))));
+    let section = remote_host_section(&host);
+    let rows = &section.groups[0].rows;
+    assert!(!rows.is_empty());
+    assert_eq!(rows.last().map(|row| row.label.as_str()), Some(copy::HOST_SPECS_UNAVAILABLE));
+    assert_eq!(fixture.probes.lock().unwrap().len(), 1);
+    let posted = entries_for(&mounted, window, copy::HOST_SPECS_LOAD_FAILED);
+    assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    drop(mounted.view);
+}
+#[test]
+fn a_failed_worker_session_open_reports_and_renders_no_panel() {
+    let fixture = fixture_with(Faults { origin: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    let posted = entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
+    assert_eq!(fixture.session.profile_requests.load(Ordering::SeqCst), 0);
+    assert!(support::bounds(window, WORKER_PANEL_SELECTOR.to_owned()).is_none());
+    assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));
+    drop(mounted.view);
+}
+#[test]
+fn a_failed_worker_listing_reports_to_the_message_centre() {
+    let fixture = fixture_with(Faults { profiles: true, ..Faults::default() });
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_for_entry(&mounted, window, copy::WORKER_PROFILES_FAILED);
+    assert!(fixture.session.profile_requests.load(Ordering::SeqCst) > 0);
+    let posted = entries_for(&mounted, window, copy::WORKER_PROFILES_FAILED);
+    assert_eq!(posted.len(), 1);
+    assert!(
+        posted.iter().all(|detail| detail.as_deref().is_some_and(|d| d.contains(FAULT_MESSAGE)))
+    );
+    assert!(entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED).is_empty());
+    drop(mounted.view);
+}
+#[test]
+fn a_missing_session_is_a_typed_no_session_state_not_a_failure() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) =
+        mount_path_in_window(&mut cx, fixture.runtime.clone(), OTHER_SESSION_ENDPOINT.into());
+    wait_for_entry(&mounted, window, copy::WORKER_CONNECT_FAILED);
+    let state = mounted.view.read_with(window, |view, _| view.host().clone());
+    assert!(matches!(state, RemoteHostState::NoSession));
+    assert!(state.section().is_none());
+    assert!(entries_for(&mounted, window, copy::HOST_SUMMARY_FAILED).is_empty());
+    drop(mounted.view);
+}
+#[test]
+fn an_unavailable_host_state_renders_one_typed_note() {
+    let state = RemoteHostState::Unavailable(fault());
+    assert!(state.ready().is_none());
+    let section = state.section().unwrap();
+    let labels: Vec<&str> = section
+        .groups
+        .iter()
+        .flat_map(|group| group.rows.iter())
+        .map(|row| row.label.as_str())
+        .collect();
+    assert_eq!(labels, vec![copy::HOST_UNAVAILABLE]);
 }

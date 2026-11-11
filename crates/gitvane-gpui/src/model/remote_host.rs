@@ -1,3 +1,4 @@
+use shared_errors::Error;
 use shared_types::remote_host_specs::RemoteHostSpecs;
 
 use super::{Listing, RefGroup, RefRowKind, RefRowView, RefSection, RefSectionKind};
@@ -6,12 +7,45 @@ use crate::copy;
 const DAEMON_ROW_ID: &str = "remote-host:daemon";
 const REPOSITORIES_ROW_ID: &str = "remote-host:repositories";
 const SPECS_ROW_ID: &str = "remote-host:specs";
+const UNAVAILABLE_ROW_ID: &str = "remote-host:unavailable";
 
 #[derive(Debug, Clone)]
 pub struct RemoteHostView {
     pub daemon_version: String,
     pub repositories: usize,
     pub specs: Option<Listing<RemoteHostSpecs>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub enum RemoteHostState {
+    #[default]
+    NoSession,
+    Unavailable(Error),
+    Ready(RemoteHostView),
+}
+
+impl RemoteHostState {
+    pub fn ready(&self) -> Option<&RemoteHostView> {
+        match self {
+            Self::Ready(host) => Some(host),
+            Self::NoSession | Self::Unavailable(_) => None,
+        }
+    }
+
+    pub fn section(&self) -> Option<RefSection> {
+        match self {
+            Self::NoSession => None,
+            Self::Unavailable(_) => Some(host_section(vec![note(
+                UNAVAILABLE_ROW_ID,
+                copy::HOST_UNAVAILABLE.to_owned(),
+            )])),
+            Self::Ready(host) => Some(remote_host_section(host)),
+        }
+    }
+}
+
+fn host_section(rows: Vec<RefRowView>) -> RefSection {
+    RefSection { kind: RefSectionKind::RemoteHost, groups: vec![RefGroup { heading: None, rows }] }
 }
 
 fn note(id: &str, label: String) -> RefRowView {
@@ -36,15 +70,9 @@ fn specs_label(specs: Option<&Listing<RemoteHostSpecs>>) -> String {
 }
 
 pub fn remote_host_section(host: &RemoteHostView) -> RefSection {
-    RefSection {
-        kind: RefSectionKind::RemoteHost,
-        groups: vec![RefGroup {
-            heading: None,
-            rows: vec![
-                note(DAEMON_ROW_ID, copy::host_daemon(&host.daemon_version)),
-                note(REPOSITORIES_ROW_ID, copy::host_repositories(host.repositories)),
-                note(SPECS_ROW_ID, specs_label(host.specs.as_ref())),
-            ],
-        }],
-    }
+    host_section(vec![
+        note(DAEMON_ROW_ID, copy::host_daemon(&host.daemon_version)),
+        note(REPOSITORIES_ROW_ID, copy::host_repositories(host.repositories)),
+        note(SPECS_ROW_ID, specs_label(host.specs.as_ref())),
+    ])
 }

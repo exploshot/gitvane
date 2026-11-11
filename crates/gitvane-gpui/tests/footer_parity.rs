@@ -507,7 +507,8 @@ const TOAST_DETAIL: &str = "technical detail";
 const HOVER_AWAY_SECONDS: u64 = 1;
 
 fn push_distinct(mounted: &mut Mounted, count: usize) {
-    for index in 0..count {
+    let first = mounted.message_count();
+    for index in first..first + count {
         mounted.messages.update(&mut *mounted.cx, |messages, cx| {
             messages.push(format!("{OTHER_TOAST} {index}"), None, cx)
         });

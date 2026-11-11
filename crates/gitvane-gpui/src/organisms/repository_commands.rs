@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
@@ -12,19 +12,33 @@ use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
     COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
-    command_options_id, command_run_id, toolbar_action_id,
+    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
-use crate::model::{CommandAction, CommandKind, ToolbarAction, default_remote_name, policy_label};
-use crate::molecules::{muted_row, option_row, split_button};
+use crate::model::{
+    CommandAction, CommandKind, MenuAction, ToolbarAction, ToolbarMenu, default_remote_name,
+    policy_label,
+};
+use crate::molecules::{
+    DropdownAlign, dropdown_host, menu_row, muted_row, option_row, split_button,
+};
 use crate::theme;
 
 pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
 
 pub type ToolbarHandler = ActionHandler<ToolbarAction>;
 
+pub type MenuHandler = ActionHandler<MenuAction>;
+
+pub struct ToolbarHandlers<'a> {
+    pub toolbar: &'a ToolbarHandler,
+    pub command: &'a CommandHandler,
+    pub menu: &'a MenuHandler,
+}
+
 fn toolbar_glyph(action: ToolbarAction) -> IconName {
     match action {
         ToolbarAction::Refresh => IconName::RefreshCw,
+        ToolbarAction::Commit => IconName::Check,
         ToolbarAction::Branch => IconName::GitBranch,
         ToolbarAction::Settings => IconName::Settings,
     }
@@ -57,30 +71,33 @@ fn toolbar_button(
     .debug_selector(move || id.to_string())
 }
 
-fn command_button(
+fn command_run_button(
     kind: CommandKind,
     enabled: bool,
-    compact: bool,
     on_action: &CommandHandler,
-) -> Div {
+) -> Stateful<Div> {
     let run_id = command_run_id(kind.slug());
-    let options_id = command_options_id(kind.slug());
     let label = kind.label();
+    control_button(
+        run_id.clone(),
+        command_glyph(kind),
+        Some(SharedString::from(label)),
+        SharedString::from(label),
+        enabled,
+        action_click(on_action, CommandAction::Run(kind)),
+    )
+    .debug_selector(move || run_id.to_string())
+}
+
+fn command_button(kind: CommandKind, enabled: bool, on_action: &CommandHandler) -> Div {
+    let options_id = command_options_id(kind.slug());
     split_button(
-        control_button(
-            run_id.clone(),
-            command_glyph(kind),
-            (!compact).then(|| SharedString::from(label)),
-            SharedString::from(label),
-            enabled,
-            action_click(on_action, CommandAction::Run(kind)),
-        )
-        .debug_selector(move || run_id.to_string()),
+        command_run_button(kind, enabled, on_action),
         control_button(
             options_id.clone(),
             IconName::ChevronDown,
             None,
-            SharedString::from(copy::command_options_of(label)),
+            SharedString::from(copy::command_options_of(kind.label())),
             enabled,
             action_click(on_action, CommandAction::Options(kind)),
         )
@@ -88,13 +105,80 @@ fn command_button(
     )
 }
 
+fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .p(px(theme::MENU_PADDING_PX))
+        .children(menu.items().into_iter().map(|item| {
+            let id = toolbar_menu_item_id(&item.slug);
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || id.to_string()
+                })
+                .child(menu_row(
+                    id,
+                    item.label,
+                    true,
+                    item.destructive,
+                    action_click(on_menu, MenuAction::Pick(item.choice)),
+                ))
+        }))
+        .into_any_element()
+}
+
+fn menu_split(
+    menu: ToolbarMenu,
+    primary: Stateful<Div>,
+    ready: bool,
+    open: Option<ToolbarMenu>,
+    on_menu: &MenuHandler,
+) -> Div {
+    let id = toolbar_action_id(menu.slug());
+    let chevron = control_button(
+        id.clone(),
+        IconName::ChevronDown,
+        None,
+        SharedString::from(menu.label()),
+        ready,
+        action_click(on_menu, MenuAction::Toggle(menu)),
+    )
+    .debug_selector(move || id.to_string());
+    let panel = (open == Some(menu)).then(|| menu_panel(menu, on_menu));
+    let dismiss = Rc::clone(on_menu);
+    dropdown_host(
+        split_button(primary, chevron),
+        panel,
+        theme::TOOLBAR_MENU_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(MenuAction::Dismiss, cx),
+    )
+}
+
 pub fn repository_toolbar_actions(
     ready: bool,
     remote_host: Option<String>,
     compact: bool,
-    on_toolbar: &ToolbarHandler,
-    on_command: &CommandHandler,
+    open_menu: Option<ToolbarMenu>,
+    handlers: &ToolbarHandlers,
 ) -> Div {
+    let network = if compact {
+        vec![
+            menu_split(
+                ToolbarMenu::Network,
+                command_run_button(CommandKind::Fetch, ready, handlers.command),
+                ready,
+                open_menu,
+                handlers.menu,
+            )
+            .into_any_element(),
+        ]
+    } else {
+        CommandKind::ALL
+            .map(|kind| command_button(kind, ready, handlers.command).into_any_element())
+            .to_vec()
+    };
     div()
         .flex()
         .flex_none()
@@ -105,10 +189,17 @@ pub fn repository_toolbar_actions(
                 .debug_selector(|| REMOTE_HOST_SELECTOR.to_owned())
                 .child(badge(label, BadgeTone::Accent))
         }))
-        .child(toolbar_button(ToolbarAction::Refresh, ready, compact, on_toolbar))
-        .child(toolbar_button(ToolbarAction::Branch, ready, compact, on_toolbar))
-        .children(CommandKind::ALL.map(|kind| command_button(kind, ready, compact, on_command)))
-        .child(toolbar_button(ToolbarAction::Settings, ready, compact, on_toolbar))
+        .child(toolbar_button(ToolbarAction::Refresh, ready, compact, handlers.toolbar))
+        .child(toolbar_button(ToolbarAction::Commit, ready, compact, handlers.toolbar))
+        .child(menu_split(
+            ToolbarMenu::Branch,
+            toolbar_button(ToolbarAction::Branch, ready, compact, handlers.toolbar),
+            ready,
+            open_menu,
+            handlers.menu,
+        ))
+        .children(network)
+        .child(toolbar_button(ToolbarAction::Settings, ready, compact, handlers.toolbar))
 }
 
 fn yes_no(value: bool) -> &'static str {

@@ -76,3 +76,10 @@ pub fn command_value(label: &str, value: &str) -> String {
 pub fn command_options_of(label: &str) -> String {
     format!("{label} options")
 }
+
+pub const TOOLBAR_COMMIT: &str = "Commit";
+pub const BRANCH_MENU: &str = "Branch actions";
+pub const NETWORK_MENU: &str = "Remote repository actions";
+pub const MENU_NEW_BRANCH: &str = "New branch…";
+pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
+pub const MENU_DELETE_BRANCH: &str = "Delete branch…";

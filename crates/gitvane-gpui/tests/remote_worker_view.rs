@@ -16,17 +16,18 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    OPERATIONS_BAR_SELECTOR, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR,
-    SLUG_BRANCHES, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR,
-    WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id, command_run_id,
-    commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id,
+    COMMAND_PANEL_SELECTOR, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID,
+    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, OPERATIONS_BAR_SELECTOR,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
+    SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
+    command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
+    toolbar_action_id, toolbar_menu_item_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CommandKind, CommitDrafts, Listing, RemoteHostState, remote_host_section,
+    CommandKind, CommitDrafts, Listing, RemoteHostState, ToolbarMenu, remote_host_section,
 };
 use gitvane_gpui::remote::{HostSpecsProbe, RemoteRuntime};
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -667,28 +668,145 @@ fn the_settings_action_emits_the_settings_event() {
     drop(mounted.view);
 }
 
+const WIDE_WINDOW_WIDTH_PX: f32 = theme::TOOLBAR_COMPACT_BELOW_PX + 100.0;
+const COMPACT_WINDOW_WIDTH_PX: f32 = theme::TOOLBAR_COMPACT_BELOW_PX - 400.0;
+const TOOLBAR_WINDOW_HEIGHT_PX: f32 = 900.0;
+
+fn resize_window(window: &mut VisualTestContext, width_px: f32) {
+    window.simulate_resize(gpui::size(px(width_px), px(TOOLBAR_WINDOW_HEIGHT_PX)));
+    support::redraw(window);
+}
+
+fn menu_item_ids(menu: ToolbarMenu) -> Vec<String> {
+    let ids: Vec<String> =
+        menu.items().iter().map(|item| toolbar_menu_item_id(&item.slug).to_string()).collect();
+    assert!(!ids.is_empty());
+    ids
+}
+
+fn open_toolbar_menu(window: &mut VisualTestContext, menu: ToolbarMenu) {
+    let ids = menu_item_ids(menu);
+    click_support::click(window, toolbar_action_id(menu.slug()).to_string());
+    wait_redrawn(window, "toolbar menu", |cx| support::bounds(cx, ids[0].clone()).is_some());
+}
+
 #[test]
-fn the_toolbar_island_holds_icon_split_buttons_and_no_operations_or_management_bars() {
+fn the_wide_toolbar_island_holds_commit_and_icon_split_buttons_and_no_idle_operations_bar() {
     let fixture = fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some()
     });
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
-    let selectors: Vec<String> = CommandKind::ALL
+    let mut selectors: Vec<String> = CommandKind::ALL
         .iter()
         .flat_map(|kind| [command_run_id(kind.slug()), command_options_id(kind.slug())])
         .map(|id| id.to_string())
         .collect();
-    assert_eq!(selectors.len(), CommandKind::ALL.len() * 2);
+    selectors.extend([
+        toolbar_action_id(SLUG_COMMIT).to_string(),
+        toolbar_action_id(SLUG_BRANCHES).to_string(),
+        toolbar_action_id(SLUG_BRANCH_MENU).to_string(),
+    ]);
+    assert_eq!(selectors.len(), CommandKind::ALL.len() * 2 + 3);
     for selector in selectors {
         let button = support::bounds(window, selector.clone()).unwrap();
         assert!(toolbar.contains(&button.center()), "{selector} sits inside the island");
     }
-    assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, toolbar_action_id(SLUG_NETWORK_MENU).to_string()).is_none());
+    assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_none());
     assert!(support::bounds(window, MANAGEMENT_BAR_SELECTOR.to_owned()).is_none());
     assert!(toolbar.size.height >= px(theme::TOOLBAR_HEIGHT_PX));
+    drop(mounted.view);
+}
+
+#[test]
+fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_menu() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    resize_window(window, COMPACT_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "compact toolbar", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_NETWORK_MENU).to_string()).is_some()
+    });
+    let present = [
+        toolbar_action_id(SLUG_COMMIT).to_string(),
+        toolbar_action_id(SLUG_BRANCHES).to_string(),
+        toolbar_action_id(SLUG_BRANCH_MENU).to_string(),
+        command_run_id(CommandKind::Fetch.slug()).to_string(),
+    ];
+    for selector in present {
+        assert!(support::bounds(window, selector.clone()).is_some(), "{selector} renders");
+    }
+    let hidden: Vec<String> = [CommandKind::Pull, CommandKind::Push]
+        .iter()
+        .flat_map(|kind| [command_run_id(kind.slug()), command_options_id(kind.slug())])
+        .chain([command_options_id(CommandKind::Fetch.slug())])
+        .map(|id| id.to_string())
+        .collect();
+    assert_eq!(hidden.len(), 5);
+    for selector in hidden {
+        assert!(support::bounds(window, selector.clone()).is_none(), "{selector} is in the menu");
+    }
+    let items = menu_item_ids(ToolbarMenu::Network);
+    assert!(support::bounds(window, items[0].clone()).is_none());
+    open_toolbar_menu(window, ToolbarMenu::Network);
+    for item in &items {
+        assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
+    }
+    assert_eq!(items.len(), 5);
+    click_support::click(
+        window,
+        toolbar_menu_item_id(&gitvane_gpui::element_ids::menu_options_slug(
+            CommandKind::Pull.slug(),
+        ))
+        .to_string(),
+    );
+    wait_redrawn(window, "options panel from the menu", |cx| {
+        support::bounds(cx, COMMAND_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, items[0].clone()).is_none());
+    drop(mounted.view);
+}
+
+#[test]
+fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "toolbar actions", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
+    });
+    let items = menu_item_ids(ToolbarMenu::Branch);
+    assert_eq!(items.len(), 6);
+    assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_none());
+    open_toolbar_menu(window, ToolbarMenu::Branch);
+    for item in &items {
+        assert!(support::bounds(window, item.clone()).is_some(), "{item} lists in the menu");
+    }
+    click_support::click(window, items[0].clone());
+    wait_redrawn(window, "branches tab from the menu", |cx| {
+        support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
+    });
+    assert!(support::bounds(window, items[0].clone()).is_none());
+    drop(mounted.view);
+}
+
+#[test]
+fn the_commit_button_refuses_an_empty_composer_to_the_message_centre() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_redrawn(window, "commit button", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_COMMIT).to_string()).is_some()
+    });
+    assert!(summaries(&mounted, window).is_empty());
+    click_support::click(window, toolbar_action_id(SLUG_COMMIT).to_string());
+    wait_redrawn(window, "commit refusal", |cx| !summaries(&mounted, cx).is_empty());
+    assert!(summaries(&mounted, window).contains(&copy::COMPOSER_EMPTY_MESSAGE.to_owned()));
     drop(mounted.view);
 }
 

@@ -467,12 +467,11 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let (active, enabled) = match &self.state {
-            RepositoryState::Ready(data) => (data.operation().is_some(), true),
-            _ => (false, false),
+    pub(super) fn operations_toolbar(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
         };
-        operations_toolbar(active, enabled, &self.operation_handler(cx))
+        data.operation().is_some().then(|| operations_toolbar(true, &self.operation_handler(cx)))
     }
 
     fn conflict_result_field(

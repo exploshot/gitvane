@@ -8,6 +8,8 @@ use shared_types::{
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
+use super::management::{ManagementAction, ManagementTab};
+use super::operations::OperationAction;
 use crate::copy;
 use crate::element_ids;
 use crate::messages::MessageSeverity;
@@ -75,16 +77,18 @@ impl CommandKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolbarAction {
     Refresh,
+    Commit,
     Branch,
     Settings,
 }
 
 impl ToolbarAction {
-    pub const ALL: [Self; 3] = [Self::Refresh, Self::Branch, Self::Settings];
+    pub const ALL: [Self; 4] = [Self::Refresh, Self::Commit, Self::Branch, Self::Settings];
 
     pub fn slug(self) -> &'static str {
         match self {
             Self::Refresh => element_ids::SLUG_REFRESH,
+            Self::Commit => element_ids::SLUG_COMMIT,
             Self::Branch => element_ids::SLUG_BRANCHES,
             Self::Settings => element_ids::SLUG_SETTINGS,
         }
@@ -93,6 +97,7 @@ impl ToolbarAction {
     pub fn label(self) -> &'static str {
         match self {
             Self::Refresh => copy::REPOSITORY_REFRESH,
+            Self::Commit => copy::TOOLBAR_COMMIT,
             Self::Branch => copy::MANAGE_BRANCHES,
             Self::Settings => copy::REPOSITORY_SETTINGS,
         }
@@ -100,7 +105,7 @@ impl ToolbarAction {
 
     pub fn requires_ready(self) -> bool {
         match self {
-            Self::Refresh | Self::Branch => true,
+            Self::Refresh | Self::Commit | Self::Branch => true,
             Self::Settings => false,
         }
     }
@@ -108,8 +113,112 @@ impl ToolbarAction {
     pub fn labelled(self, compact: bool) -> bool {
         match self {
             Self::Refresh => !compact,
-            Self::Branch => true,
+            Self::Commit | Self::Branch => true,
             Self::Settings => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarMenu {
+    Branch,
+    Network,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuChoice {
+    Operation(OperationAction),
+    Management(ManagementAction),
+    Command(CommandAction),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuAction {
+    Toggle(ToolbarMenu),
+    Dismiss,
+    Pick(MenuChoice),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    pub slug: String,
+    pub label: String,
+    pub choice: MenuChoice,
+    pub destructive: bool,
+}
+
+impl MenuItem {
+    fn new(slug: &str, label: &str, choice: MenuChoice) -> Self {
+        Self { slug: slug.to_owned(), label: label.to_owned(), choice, destructive: false }
+    }
+}
+
+impl ToolbarMenu {
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Branch => element_ids::SLUG_BRANCH_MENU,
+            Self::Network => element_ids::SLUG_NETWORK_MENU,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Branch => copy::BRANCH_MENU,
+            Self::Network => copy::NETWORK_MENU,
+        }
+    }
+
+    pub fn items(self) -> Vec<MenuItem> {
+        let branches = MenuChoice::Management(ManagementAction::Open(ManagementTab::Branches));
+        match self {
+            Self::Branch => vec![
+                MenuItem::new(element_ids::SLUG_MENU_NEW_BRANCH, copy::MENU_NEW_BRANCH, branches),
+                MenuItem::new(
+                    element_ids::OPERATION_INTEGRATE_SLUG,
+                    copy::OPS_INTEGRATE,
+                    MenuChoice::Operation(OperationAction::Integrate),
+                ),
+                MenuItem::new(
+                    element_ids::OPERATION_MERGE_SLUG,
+                    copy::OPS_MERGE,
+                    MenuChoice::Operation(OperationAction::Merge),
+                ),
+                MenuItem::new(
+                    element_ids::OPERATION_CHERRY_PICK_SLUG,
+                    copy::OPS_CHERRY_PICK,
+                    MenuChoice::Operation(OperationAction::CherryPick),
+                ),
+                MenuItem::new(
+                    element_ids::OPERATION_REBASE_SLUG,
+                    copy::MENU_REBASE_INTERACTIVE,
+                    MenuChoice::Operation(OperationAction::Rebase),
+                ),
+                MenuItem {
+                    destructive: true,
+                    ..MenuItem::new(
+                        element_ids::SLUG_MENU_DELETE_BRANCH,
+                        copy::MENU_DELETE_BRANCH,
+                        branches,
+                    )
+                },
+            ],
+            Self::Network => {
+                let runs = [CommandKind::Pull, CommandKind::Push].map(|kind| {
+                    MenuItem::new(
+                        &element_ids::menu_run_slug(kind.slug()),
+                        kind.label(),
+                        MenuChoice::Command(CommandAction::Run(kind)),
+                    )
+                });
+                let options = CommandKind::ALL.map(|kind| {
+                    MenuItem::new(
+                        &element_ids::menu_options_slug(kind.slug()),
+                        &copy::command_options_of(kind.label()),
+                        MenuChoice::Command(CommandAction::Options(kind)),
+                    )
+                });
+                runs.into_iter().chain(options).collect()
+            }
         }
     }
 }

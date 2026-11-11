@@ -12,13 +12,12 @@ use crate::element_ids::{
     CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG,
     CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
     CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
-    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CHERRY_PICK_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_INTEGRATE_SLUG,
-    OPERATION_MERGE_SLUG, OPERATION_REBASE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR,
-    REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR,
-    SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR,
-    conflict_file_id, conflict_hunk_id, conflict_pane_id, integration_choice_id,
-    operation_button_id, recovery_abort_id, recovery_continue_id, session_resume_id,
+    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG,
+    OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID,
+    REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
+    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
+    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     ConflictSide, ConflictsModel, HunkState, IntegrationDialog, OperationAction, RebaseDraft,
@@ -30,13 +29,6 @@ use crate::molecules::{
     rebase_step_row, recovery_row,
 };
 use crate::theme;
-
-const IDLE_BUTTONS: [(&str, &str, OperationAction); 4] = [
-    (OPERATION_INTEGRATE_SLUG, copy::OPS_INTEGRATE, OperationAction::Integrate),
-    (OPERATION_MERGE_SLUG, copy::OPS_MERGE, OperationAction::Merge),
-    (OPERATION_CHERRY_PICK_SLUG, copy::OPS_CHERRY_PICK, OperationAction::CherryPick),
-    (OPERATION_REBASE_SLUG, copy::OPS_REBASE, OperationAction::Rebase),
-];
 
 const ACTIVE_BUTTONS: [(&str, &str, OperationAction); 4] = [
     (OPERATION_CONFLICTS_SLUG, copy::OPS_CONFLICTS, OperationAction::Conflicts),
@@ -57,18 +49,13 @@ fn panel_frame(selector: &'static str) -> Div {
         .border_color(rgb(theme::palette().border))
 }
 
-pub fn operations_toolbar(
-    active: bool,
-    enabled: bool,
-    on_action: &ActionHandler<OperationAction>,
-) -> Div {
-    let buttons = if active { ACTIVE_BUTTONS } else { IDLE_BUTTONS };
+pub fn operations_toolbar(enabled: bool, on_action: &ActionHandler<OperationAction>) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_1()
-        .children(buttons.map(|(slug, label, action)| {
+        .children(ACTIVE_BUTTONS.map(|(slug, label, action)| {
             div().debug_selector(|| operation_button_id(slug).to_string()).child(action_button(
                 operation_button_id(slug),
                 label,

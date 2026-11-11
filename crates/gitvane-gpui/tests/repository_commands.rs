@@ -2,8 +2,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandKind, CommandRefusal, CommandsModel, ToolbarAction, command_unavailable,
-    default_remote_name, remote_host_label, settle_command_failure,
+    CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, ToolbarAction,
+    ToolbarMenu, command_unavailable, default_remote_name, remote_host_label,
+    settle_command_failure,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -344,20 +345,30 @@ fn hook_rejected_push_has_its_own_failure_summary() {
 }
 
 #[test]
-fn toolbar_actions_cover_refresh_branch_and_settings_with_distinct_ids() {
+fn toolbar_actions_cover_refresh_commit_branch_and_settings_with_distinct_ids() {
     assert_eq!(
         ToolbarAction::ALL,
-        [ToolbarAction::Refresh, ToolbarAction::Branch, ToolbarAction::Settings]
+        [
+            ToolbarAction::Refresh,
+            ToolbarAction::Commit,
+            ToolbarAction::Branch,
+            ToolbarAction::Settings
+        ]
     );
     let slugs: std::collections::BTreeSet<&str> =
         ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
-    let expected: std::collections::BTreeSet<&str> =
-        [element_ids::SLUG_REFRESH, element_ids::SLUG_BRANCHES, element_ids::SLUG_SETTINGS]
-            .into_iter()
-            .collect();
+    let expected: std::collections::BTreeSet<&str> = [
+        element_ids::SLUG_REFRESH,
+        element_ids::SLUG_COMMIT,
+        element_ids::SLUG_BRANCHES,
+        element_ids::SLUG_SETTINGS,
+    ]
+    .into_iter()
+    .collect();
     assert_eq!(slugs.len(), ToolbarAction::ALL.len());
     assert_eq!(slugs, expected);
     assert!(ToolbarAction::Refresh.requires_ready());
+    assert!(ToolbarAction::Commit.requires_ready());
     assert!(ToolbarAction::Branch.requires_ready());
     assert!(!ToolbarAction::Settings.requires_ready());
     for action in ToolbarAction::ALL {
@@ -372,6 +383,38 @@ fn compact_toolbar_drops_the_refresh_label_and_keeps_the_branch_label() {
     assert!(ToolbarAction::Branch.labelled(true));
     assert!(!ToolbarAction::Settings.labelled(false));
     assert!(!ToolbarAction::Settings.labelled(true));
+}
+
+#[test]
+fn toolbar_menus_list_unique_actions_and_the_network_menu_holds_pull_push_and_options() {
+    let branch = ToolbarMenu::Branch.items();
+    let network = ToolbarMenu::Network.items();
+    assert!(branch.len() >= 6);
+    assert!(network.len() >= 5);
+    for menu in [ToolbarMenu::Branch, ToolbarMenu::Network] {
+        let items = menu.items();
+        let slugs: std::collections::BTreeSet<&str> =
+            items.iter().map(|item| item.slug.as_str()).collect();
+        assert_eq!(slugs.len(), items.len());
+        assert!(items.iter().all(|item| !item.label.is_empty()));
+    }
+    assert_eq!(branch.iter().filter(|item| item.destructive).count(), 1);
+    let runs: Vec<CommandKind> = network
+        .iter()
+        .filter_map(|item| match item.choice {
+            MenuChoice::Command(CommandAction::Run(kind)) => Some(kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(runs, [CommandKind::Pull, CommandKind::Push]);
+    let options: Vec<CommandKind> = network
+        .iter()
+        .filter_map(|item| match item.choice {
+            MenuChoice::Command(CommandAction::Options(kind)) => Some(kind),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(options, CommandKind::ALL);
 }
 
 #[test]

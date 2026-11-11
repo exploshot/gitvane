@@ -559,10 +559,30 @@ pub fn command_options_id(slug: &str) -> SharedString {
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
 pub const SLUG_SETTINGS: &str = "settings";
+pub const SLUG_COMMIT: &str = "commit";
+pub const SLUG_BRANCH_MENU: &str = "branch-menu";
+pub const SLUG_NETWORK_MENU: &str = "overflow";
+pub const SLUG_MENU_NEW_BRANCH: &str = "new-branch";
+pub const SLUG_MENU_DELETE_BRANCH: &str = "delete-branch";
+const MENU_RUN_PREFIX: &str = "run-";
+const MENU_OPTIONS_PREFIX: &str = "options-";
+const TOOLBAR_MENU_ITEM_PREFIX: &str = "repository-toolbar-menu-";
 const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
 
 pub fn toolbar_action_id(slug: &str) -> SharedString {
     SharedString::from(format!("{TOOLBAR_ACTION_PREFIX}{slug}"))
+}
+
+pub fn menu_run_slug(kind_slug: &str) -> String {
+    format!("{MENU_RUN_PREFIX}{kind_slug}")
+}
+
+pub fn menu_options_slug(kind_slug: &str) -> String {
+    format!("{MENU_OPTIONS_PREFIX}{kind_slug}")
+}
+
+pub fn toolbar_menu_item_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{TOOLBAR_MENU_ITEM_PREFIX}{slug}"))
 }
 
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";

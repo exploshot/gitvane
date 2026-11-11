@@ -43,13 +43,13 @@ use crate::model::{
     FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HistoryPurgeModel,
     HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesAction,
     IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementAction, ManagementModel,
-    ManagementTab, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
-    RepositorySettingsModel, RepositoryShortcut, RepositorySurface, RepositorySurfaces,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackAction, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect,
+    ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView,
+    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsAction,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurface,
+    RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackAction, StackModel, ToolbarAction, ToolbarMenu, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,
@@ -58,11 +58,11 @@ use crate::molecules::{
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, ToggleSidebar,
-    ToolbarHandler, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
-    discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
-    working_tree,
+    IntentAction, LayoutAction, LineAction, MenuHandler, SelectRef, SourceAction, SourceEditor,
+    ToggleSidebar, ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingTree, code_search_panel, commit_composer,
+    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -128,6 +128,7 @@ pub struct RepositoryView {
     centre_tab: CentreTab,
     history_menu_open: bool,
     context: ContextMenu,
+    toolbar_menu: Option<ToolbarMenu>,
     context_position: Point<Pixels>,
     context_focus: FocusHandle,
     context_focus_pending: bool,
@@ -245,6 +246,7 @@ impl RepositoryView {
             centre_tab: CentreTab::default(),
             history_menu_open: false,
             context: ContextMenu::default(),
+            toolbar_menu: None,
             context_position: Point::default(),
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
@@ -1108,6 +1110,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::Commit => self.submit_commit(cx),
             ToolbarAction::Branch => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
@@ -1115,17 +1118,41 @@ impl RepositoryView {
         }
     }
 
+    fn menu_action(&mut self, action: MenuAction, cx: &mut Context<Self>) {
+        match action {
+            MenuAction::Toggle(menu) => {
+                self.toolbar_menu = (self.toolbar_menu != Some(menu)).then_some(menu)
+            }
+            MenuAction::Dismiss => self.toolbar_menu = None,
+            MenuAction::Pick(choice) => {
+                self.toolbar_menu = None;
+                match choice {
+                    MenuChoice::Operation(action) => self.operation_action(action, cx),
+                    MenuChoice::Management(action) => self.management_action(action, cx),
+                    MenuChoice::Command(action) => self.command_action(action, cx),
+                }
+            }
+        }
+        cx.notify();
+    }
+
     fn toolbar_actions(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let handler: ToolbarHandler = Rc::new(move |action: ToolbarAction, cx: &mut App| {
-            entity.update(cx, |view, cx| view.toolbar_action(action, cx))
+        let toolbar: ToolbarHandler = {
+            let entity = entity.clone();
+            Rc::new(move |action: ToolbarAction, cx: &mut App| {
+                entity.update(cx, |view, cx| view.toolbar_action(action, cx))
+            })
+        };
+        let menu: MenuHandler = Rc::new(move |action: MenuAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.menu_action(action, cx))
         });
         repository_toolbar_actions(
             matches!(self.state, RepositoryState::Ready(_)),
             self.remote_host.clone(),
             compact,
-            &handler,
-            &self.command_handler(cx),
+            self.toolbar_menu,
+            &ToolbarHandlers { toolbar: &toolbar, command: &self.command_handler(cx), menu: &menu },
         )
     }
 
@@ -2297,7 +2324,7 @@ impl Render for RepositoryView {
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
             .child(self.toolbar(compact, cx))
-            .child(self.operations_toolbar(cx))
+            .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))

@@ -247,11 +247,10 @@ fn locate_returns_the_row_and_parents_of_a_loaded_commit_only() {
 
 #[test]
 fn the_scroll_offset_of_a_row_is_its_index_times_the_row_height() {
-    let rows = [0usize, 1, 7, PAGE_ROWS];
-    assert_eq!(rows.len(), 4);
-    for row in rows {
-        assert_eq!(row_scroll_offset_px(row), row as f32 * theme::COMMIT_ROW_HEIGHT_PX);
-    }
+    assert_eq!(row_scroll_offset_px(0), 0.0);
+    assert_eq!(row_scroll_offset_px(1), 28.0);
+    assert_eq!(row_scroll_offset_px(7), 196.0);
+    assert_eq!(row_scroll_offset_px(PAGE_ROWS), 1400.0);
     assert!(row_scroll_offset_px(2) > row_scroll_offset_px(1));
 }
 

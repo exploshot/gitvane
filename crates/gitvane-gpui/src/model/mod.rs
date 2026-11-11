@@ -14,6 +14,7 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod history_purge;
 mod inspection;
 mod inspector;
 mod layer_form;
@@ -78,6 +79,10 @@ pub use graph::{
     CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns};
+pub use history_purge::{
+    HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
+    purge_job_id, repository_name,
+};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
@@ -108,7 +113,7 @@ pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,
 };
-pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label};
+pub use rebase::{RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,
     WorkerLog, WorkerRefusal, WorkerRun, bundle_line, outcome_label,

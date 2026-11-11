@@ -493,6 +493,7 @@ pub fn command_options_id(slug: &str) -> SharedString {
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
 pub const SLUG_SETTINGS: &str = "settings";
+pub const SLUG_HISTORY_PURGE: &str = "history-purge";
 const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
 
 pub fn toolbar_action_id(slug: &str) -> SharedString {
@@ -800,4 +801,42 @@ pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
+}
+
+pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
+pub const PURGE_CLOSE_ID: &str = "history-purge-close";
+pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";
+pub const PURGE_BACK_ID: &str = "history-purge-back";
+pub const PURGE_RUN_ID: &str = "history-purge-run";
+pub const PURGE_AUDIT_ID: &str = "history-purge-audit";
+pub const PURGE_APPLY_ID: &str = "history-purge-apply";
+pub const PURGE_LOAD_PREVIOUS_ID: &str = "history-purge-load-previous";
+pub const PURGE_ALL_REFS_ID: &str = "history-purge-all-refs";
+pub const PURGE_KEEP_EMPTY_ID: &str = "history-purge-keep-empty";
+pub const PURGE_GITIGNORE_ID: &str = "history-purge-gitignore";
+pub const PURGE_FINALIZE_CONFIRM_ID: &str = "history-purge-finalize-confirm";
+pub const PURGE_SLUG_PATHS: &str = "paths";
+pub const PURGE_SLUG_REFS: &str = "refs";
+pub const PURGE_SLUG_SECRETS: &str = "secrets";
+pub const PURGE_SLUG_CONFIRM: &str = "confirm";
+pub const PURGE_SLUG_RESULT: &str = "result";
+const PURGE_FIELD_PREFIX: &str = "history-purge-field-";
+const PURGE_BLOB_PREFIX: &str = "history-purge-blob-";
+const PURGE_UNDO_PREFIX: &str = "history-purge-undo-";
+const PURGE_FINALIZE_PREFIX: &str = "history-purge-finalize-";
+const PURGE_PREVIOUS_PREFIX: &str = "history-purge-previous-";
+pub fn purge_field_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_FIELD_PREFIX}{slug}"))
+}
+pub fn purge_blob_id(index: usize) -> SharedString {
+    SharedString::from(format!("{PURGE_BLOB_PREFIX}{index}"))
+}
+pub fn purge_undo_id(target: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_UNDO_PREFIX}{target}"))
+}
+pub fn purge_finalize_id(target: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_FINALIZE_PREFIX}{target}"))
+}
+pub fn purge_previous_slug(index: usize) -> String {
+    format!("{PURGE_PREVIOUS_PREFIX}{index}")
 }

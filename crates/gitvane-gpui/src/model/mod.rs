@@ -4,6 +4,7 @@ mod centre_tab;
 mod ci_insights;
 mod code_search;
 mod command_palette;
+mod commit_card;
 mod commit_selection;
 mod composer;
 mod conflicts;
@@ -78,6 +79,9 @@ pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use command_palette::{
     CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
     PaletteTarget, palette_entries,
+};
+pub use commit_card::{
+    CardKey, CardMove, CardTimer, CommitCard, CommitCardView, cursor_target, scroll_into_view,
 };
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};

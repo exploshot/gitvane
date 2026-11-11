@@ -1,5 +1,6 @@
 mod accounts;
 mod attention;
+mod commit_card;
 mod consent;
 mod context_menu;
 mod coupling;
@@ -33,6 +34,7 @@ mod working_tree;
 
 pub use accounts::*;
 pub use attention::*;
+pub use commit_card::*;
 pub use consent::*;
 pub use context_menu::*;
 pub use coupling::*;

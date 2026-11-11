@@ -73,6 +73,7 @@ pub struct CommitRowState<'a> {
     pub hover: Option<&'a GraphHover>,
     pub selected: bool,
     pub member: bool,
+    pub cursor: bool,
     pub now: i64,
 }
 
@@ -84,7 +85,7 @@ pub fn commit_row(
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { hover, selected, member, now } = state;
+    let CommitRowState { hover, selected, member, cursor, now } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -161,5 +162,6 @@ pub fn commit_row(
         selected,
         member,
     )
+    .when(cursor, |element| element.border_1().border_color(rgb(palette.accent)))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
 }

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, Stateful, div, px};
+use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, Stateful, div, px};
 
 use crate::atoms::ClickHandler;
 use crate::atoms::{muted_text, scrolled_rows, virtual_list};
@@ -11,15 +11,19 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel, GraphRefView,
-    SelectionGesture, WorktreeRowView,
+    CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
+    GraphRefView, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
-    ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, UncommittedRowHandlers,
-    commit_row, empty_state, graph_column_header, ref_menu_row, searched_empty_state,
-    uncommitted_row,
+    ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
+    HashAction, UncommittedRowHandlers, commit_hovercard, commit_row, empty_state,
+    graph_column_header, hovercard_host, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::theme;
+
+pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
+    div().flex().flex_col().flex_1().min_w_0().min_h_0().track_focus(focus).child(rows)
+}
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
@@ -40,6 +44,10 @@ pub struct CommitGraph<'a> {
     pub menu: Option<&'a str>,
     pub hover: Option<&'a GraphHover>,
     pub worktrees: &'a [WorktreeRowView],
+    pub card: Option<&'a CommitCardView>,
+    pub card_pinned: bool,
+    pub card_copied: bool,
+    pub cursor: Option<&'a str>,
     pub uncommitted_selected: bool,
 }
 
@@ -51,6 +59,8 @@ pub struct CommitGraphHandlers<'a> {
     pub on_column: &'a ColumnDragStart,
     pub on_context: &'a ContextRequest,
     pub on_hover: &'a RefHover,
+    pub on_card: &'a RefHover,
+    pub on_copy: &'a HashAction,
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
 }
@@ -76,6 +86,24 @@ fn ref_menu(row: &CommitRowView, handlers: &CommitGraphHandlers) -> AnyElement {
         .into_any_element()
 }
 
+fn card_panel(
+    props: &CommitGraph,
+    view: &CommitRowView,
+    handlers: &CommitGraphHandlers,
+) -> Option<Div> {
+    let card = props.card.filter(|card| card.sha == view.sha)?;
+    let hover = Rc::clone(handlers.on_card);
+    let sha = view.sha.clone();
+    let panel = commit_hovercard(CommitHovercard {
+        card,
+        pinned: props.card_pinned,
+        copied: props.card_copied,
+        on_copy: handlers.on_copy,
+        on_hover: Box::new(move |hovered, _, cx| hover(&sha, *hovered, cx)),
+    });
+    Some(hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX))
+}
+
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.match_count(props.query);
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
@@ -90,6 +118,8 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
             let request = Rc::clone(handlers.on_context);
             let hover = Rc::clone(handlers.on_hover);
             let focus = Rc::clone(handlers.on_focus);
+            let card = card_panel(props, &view, handlers);
+            let card_hover = Rc::clone(handlers.on_card);
             let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) = (
                 view.sha.clone(),
                 view.sha.clone(),
@@ -105,6 +135,7 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
                     hover: props.hover,
                     selected: props.selected == Some(view.sha.as_str()),
                     member: props.members.contains(&view.sha),
+                    cursor: props.cursor == Some(view.sha.as_str()),
                     now: props.now,
                 },
                 props.columns,
@@ -120,12 +151,17 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
                     }),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
                     hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
-                    focus: Box::new(move |hovered, _, cx| focus(&focus_sha, *hovered, cx)),
+                    focus: Box::new(move |hovered, _, cx| {
+                        focus(&focus_sha, *hovered, cx);
+                        card_hover(&focus_sha, *hovered, cx)
+                    }),
                     context: Box::new(move |event, _, cx| {
                         request(&context_sha, event.position, cx)
                     }),
                 },
             )
+            .relative()
+            .children(card)
             .into_any_element()
         })
         .collect();

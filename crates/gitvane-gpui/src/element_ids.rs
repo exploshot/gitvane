@@ -1186,3 +1186,19 @@ pub fn detail_hash_reveal_selector(sha: &str) -> String {
 pub fn detail_hash_copy_selector(sha: &str) -> String {
     format!("{DETAIL_HASH_COPY_PREFIX}{sha}")
 }
+
+pub const COMMIT_CARD_ID: &str = "commit-card";
+pub const COMMIT_CARD_PIN_SELECTOR: &str = "commit-card-pin";
+pub const COMMIT_CARD_BODY_ID: &str = "commit-card-body";
+pub const COMMIT_CARD_STATUS_SELECTOR: &str = "commit-card-status";
+pub const COMMIT_CARD_ROOT_SELECTOR: &str = "commit-card-root";
+const COMMIT_CARD_COPY_PREFIX: &str = "commit-card-copy-";
+const COMMIT_CARD_REF_PREFIX: &str = "commit-card-ref-";
+
+pub fn commit_card_copy_selector(text: &str) -> String {
+    format!("{COMMIT_CARD_COPY_PREFIX}{text}")
+}
+
+pub fn commit_card_ref_selector(id: &str) -> String {
+    format!("{COMMIT_CARD_REF_PREFIX}{id}")
+}

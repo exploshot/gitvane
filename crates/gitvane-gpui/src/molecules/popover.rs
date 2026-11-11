@@ -39,6 +39,16 @@ pub fn popover_host(
         .children(popover.map(|popover| div().absolute().top_0().left_0().child(popover)))
 }
 
+pub fn hovercard_host(panel: AnyElement, width_px: f32) -> Div {
+    div().absolute().bottom_0().left_0().child(floating(
+        panel,
+        Anchor::TopLeft,
+        theme::MENU_GAP_PX,
+        width_px,
+        SurfaceVariant::Island,
+    ))
+}
+
 pub fn dropdown_host(
     trigger: impl IntoElement,
     panel: Option<AnyElement>,

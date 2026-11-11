@@ -8,7 +8,7 @@ use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px, rgb,
+    ScrollHandle, ScrollWheelEvent, SharedString, Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -40,8 +40,8 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, d
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel, CommandAction,
-    CommandsModel, CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField,
-    ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
+    CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
+    ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
     GraphModel, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
@@ -57,8 +57,8 @@ use crate::model::{
     unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,
-    centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
+    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction,
+    centre_bar, centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
@@ -67,8 +67,9 @@ use crate::organisms::{
     RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor,
     ToggleSidebar, ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions,
     WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen, code_search_panel,
-    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
-    repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
+    commit_composer, commit_detail, commit_graph, commit_rows_scope, diff_viewer,
+    discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
+    working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -83,6 +84,7 @@ const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
+mod commit_card;
 mod context_menu;
 mod coupling;
 mod dependencies;
@@ -131,6 +133,8 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
+    card: CommitCard,
+    rows_focus: FocusHandle,
     graph_menu: Option<String>,
     graph_menu_pinned: bool,
     graph_menu_epoch: u64,
@@ -256,6 +260,8 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
+            card: CommitCard::default(),
+            rows_focus: cx.focus_handle(),
             graph_menu: None,
             graph_menu_pinned: false,
             graph_menu_epoch: 0,
@@ -642,6 +648,8 @@ impl RepositoryView {
         self.pending_file = None;
         self.pending_discard = None;
         self.graph_menu = None;
+        self.card.dismiss();
+        self.card.set_cursor(Some(sha.to_owned()));
         match gesture {
             SelectionGesture::Replace => self.graph_members.replace(sha),
             SelectionGesture::Toggle => self.graph_members.toggle(sha),
@@ -2192,6 +2200,19 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
             })
         };
+        let card = self.commit_card_view();
+        let on_card_hover: RefHover = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, cx));
+            })
+        };
+        let on_card_copy: HashAction = {
+            let entity = entity.clone();
+            Rc::new(move |text: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.copy_card_text(text, cx));
+            })
+        };
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -2204,6 +2225,10 @@ impl RepositoryView {
                 menu: self.graph_menu.as_deref(),
                 hover: self.graph_hover.as_ref(),
                 worktrees: &worktrees,
+                card: card.as_ref(),
+                card_pinned: self.card.pinned(),
+                card_copied: self.card.copied(),
+                cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
             &CommitGraphHandlers {
@@ -2214,18 +2239,25 @@ impl RepositoryView {
                 on_column: &on_column,
                 on_context: &on_commit_context,
                 on_hover: &on_ref_hover,
+                on_card: &on_card_hover,
+                on_copy: &on_card_copy,
                 on_act: &on_ref_act,
                 on_focus: &on_commit_focus,
             },
         );
-        let history = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .children(code_panel)
-            .child(history);
+        let rows = commit_rows_scope(history, &self.rows_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    window.focus(&this.rows_focus, cx)
+                }),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
+            .on_scroll_wheel(
+                cx.listener(|this, _: &ScrollWheelEvent, _, cx| this.dismiss_commit_card(cx)),
+            );
+        let history =
+            div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
         let bar = self.centre_bar(toggle, search, cx);
         let on_layout: LayoutAction = {
             let entity = entity.clone();

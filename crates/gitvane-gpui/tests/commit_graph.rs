@@ -1103,12 +1103,12 @@ fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
         current,
     }
 }
-fn mount_wip<'a>(
-    cx: &'a mut TestAppContext,
+fn mount_wip(
+    cx: &mut TestAppContext,
     worktrees: Vec<WorktreeRowView>,
     opened: Rc<RefCell<Vec<String>>>,
     selected: bool,
-) -> &'a mut VisualTestContext {
+) -> &mut VisualTestContext {
     let host = GraphHost {
         acts: Rc::default(),
         model: loaded(PAGE_ROWS),
@@ -1690,13 +1690,13 @@ fn card_for(model: &GraphModel, index: usize) -> CommitCardView {
     let (node, date) = model.detail(&target).unwrap();
     CommitCardView::new(node, date, model.refs_for(&target), 1_700_000_000 + 7_200)
 }
-fn mount_card<'a>(
-    cx: &'a mut TestAppContext,
+fn mount_card(
+    cx: &mut TestAppContext,
     model: GraphModel,
     card: Option<CommitCardView>,
     pinned: bool,
     acts: Rc<RefCell<Vec<String>>>,
-) -> &'a mut VisualTestContext {
+) -> &mut VisualTestContext {
     let host = GraphHost {
         acts,
         model,

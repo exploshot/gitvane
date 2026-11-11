@@ -10,7 +10,8 @@ use shared_types::{
     BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchHygieneVerdict, RepositoryUnavailableReason, StashEntry,
     SubmoduleEntry, SubmoduleIndexPin, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, Worktree, WorktreeUnavailableReason,
+    SubmoduleCheckout, SubmoduleDirty, SubmoduleHead, SubmoduleInspection, SubmodulePresence,
+    Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -20,6 +21,10 @@ const EXPECTED_WORKTREES: usize = 3;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
+const SUBMODULE_PATH: &str = "vendor/lib";
+const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
+const LIFECYCLE_ACTIONS: usize = 5;
+const INSPECTED_ACTIONS: usize = 6;
 
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
     Worktree {
@@ -291,4 +296,106 @@ fn confirmation_wording_matches_the_action() {
     model.set_worktrees(vec![worktree("/work/a", false, false, false)]);
     model.request_removal(0);
     assert_eq!(model.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_WORKTREE_TITLE));
+}
+
+fn submodule_entry(presence: SubmodulePresence) -> SubmoduleEntry {
+    SubmoduleEntry {
+        path: SUBMODULE_PATH.to_owned(),
+        metadata: SubmoduleMetadata::Undeclared,
+        head_pin: SubmodulePin::Pinned { oid: OID.to_owned() },
+        index_pin: SubmoduleIndexPin::Absent,
+        presence,
+    }
+}
+
+fn submodule_model(presence: SubmodulePresence) -> ManagementModel {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Submodules);
+    model.set_submodules(SubmoduleListing {
+        entries: vec![submodule_entry(presence)],
+        truncation: None,
+        issues: Vec::new(),
+    });
+    model
+}
+
+fn available_inspection() -> SubmoduleInspection {
+    SubmoduleInspection {
+        entry: submodule_entry(SubmodulePresence::Present),
+        checkout: SubmoduleCheckout::Available {
+            workdir_path: SUBMODULE_WORKDIR.to_owned(),
+            head: SubmoduleHead::Detached { oid: OID.to_owned() },
+            dirty: SubmoduleDirty::Clean,
+            matches_head_pin: Some(true),
+            matches_index_pin: None,
+        },
+    }
+}
+
+#[test]
+fn submodule_init_is_offered_only_for_uninitialised_checkouts() {
+    let missing = rows(submodule_model(SubmodulePresence::Missing).body(&[]));
+    let present = rows(submodule_model(SubmodulePresence::Present).body(&[]));
+    assert_eq!(missing.len(), 1);
+    assert_eq!(present.len(), 1);
+    let has_init = |row: &gitvane_gpui::model::ManagementRow| {
+        row.actions.iter().any(|action| matches!(action.0, ManagementAction::InitSubmodule(0)))
+    };
+    assert!(has_init(&missing[0]));
+    assert!(!has_init(&present[0]));
+    assert_eq!(present[0].actions.len(), LIFECYCLE_ACTIONS - 1);
+}
+
+#[test]
+fn submodule_open_is_offered_only_after_an_available_inspection() {
+    let mut model = submodule_model(SubmodulePresence::Present);
+    let is_open = |row: &gitvane_gpui::model::ManagementRow| {
+        row.actions.iter().any(|action| matches!(action.0, ManagementAction::OpenSubmodule(0)))
+    };
+    assert!(model.submodule_workdir(0).is_none());
+    assert!(!is_open(&rows(model.body(&[]))[0]));
+    model.set_inspection(available_inspection());
+    let listed = rows(model.body(&[]));
+    assert_eq!(listed[0].actions.len(), INSPECTED_ACTIONS - 1);
+    assert!(is_open(&listed[0]));
+    assert_eq!(model.submodule_workdir(0).as_deref(), Some(SUBMODULE_WORKDIR));
+}
+
+#[test]
+fn submodule_actions_plan_the_matching_mutations() {
+    let model = submodule_model(SubmodulePresence::Present);
+    let operations: Vec<_> = [
+        ManagementAction::InitSubmodule(0),
+        ManagementAction::SyncSubmoduleUrl(0),
+        ManagementAction::UpdateSubmodule(0),
+        ManagementAction::RemoveSubmodule(0),
+    ]
+    .into_iter()
+    .filter_map(|action| model.submodule_plan(action).map(|plan| plan.operation))
+    .collect();
+    assert_eq!(operations.len(), 4);
+    assert!(matches!(operations[0], MutationOperation::InitSubmodule { .. }));
+    assert!(matches!(operations[1], MutationOperation::SyncSubmoduleUrl { .. }));
+    assert!(matches!(operations[2], MutationOperation::UpdateSubmoduleToRecordedCommit { .. }));
+    assert!(matches!(operations[3], MutationOperation::RemoveSubmodule { .. }));
+    assert!(model.submodule_plan(ManagementAction::InitSubmodule(7)).is_none());
+    assert!(model.submodule_plan(ManagementAction::InspectSubmodule(0)).is_none());
+}
+
+#[test]
+fn submodule_removal_needs_confirmation() {
+    let mut model = submodule_model(SubmodulePresence::Present);
+    assert!(model.confirmation(&[]).is_none());
+    model.request_submodule_removal(0);
+    assert_eq!(
+        model.confirmation(&[]).map(|text| text.title),
+        Some(copy::REMOVE_SUBMODULE_TITLE)
+    );
+    model.cancel();
+    assert!(model.confirm(&[]).is_none());
+    model.request_submodule_removal(0);
+    assert!(matches!(
+        model.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveSubmodule { .. })
+    ));
 }

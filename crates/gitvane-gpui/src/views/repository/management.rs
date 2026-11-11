@@ -5,7 +5,7 @@ use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, WeakEntity, Window,
 };
 
-use super::{RepositoryState, RepositoryView};
+use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::MANAGEMENT_INPUT_ID;
@@ -57,6 +57,21 @@ impl RepositoryView {
                         ManagementModel::set_inspection,
                         cx,
                     );
+                }
+            }
+            ManagementAction::InitSubmodule(_)
+            | ManagementAction::SyncSubmoduleUrl(_)
+            | ManagementAction::UpdateSubmodule(_) => {
+                if let Some(plan) = self.management.submodule_plan(action) {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
+            ManagementAction::RemoveSubmodule(index) => {
+                self.management.request_submodule_removal(index)
+            }
+            ManagementAction::OpenSubmodule(index) => {
+                if let Some(workdir) = self.management.submodule_workdir(index) {
+                    cx.emit(RepositoryEvent::Open(self.path.join(workdir)));
                 }
             }
             ManagementAction::Confirm => {

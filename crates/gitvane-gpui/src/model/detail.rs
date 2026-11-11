@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use gpui::SharedString;
@@ -6,6 +6,7 @@ use shared_errors::Result;
 use shared_types::{CommitNode, DiffFileStats, DiffFileSummary, RepositoryUnavailableReason};
 
 use super::diff::{path_title, status_label};
+use super::file_tree::{DetailRow, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
 use crate::copy;
@@ -155,6 +156,9 @@ pub struct DetailModel {
     selected: Option<usize>,
     truncation: Option<StatsTruncation>,
     inspection: InspectionModel,
+    tree: bool,
+    collapsed: HashSet<String>,
+    rows: Vec<DetailRow>,
 }
 
 fn entry(file: &DiffFileSummary) -> FileEntry {
@@ -197,6 +201,8 @@ impl DetailModel {
         self.paths.clear();
         self.selected = None;
         self.truncation = None;
+        self.collapsed.clear();
+        self.rows.clear();
         self.inspection.close();
     }
 
@@ -213,6 +219,7 @@ impl DetailModel {
                 self.files = files.iter().map(entry).collect();
                 self.paths = files.iter().map(file_path).collect();
                 self.status = DetailStatus::Ready;
+                self.rebuild_rows();
                 DetailEffect::Applied
             }
             Err(error) => match unavailable_reason(&error) {
@@ -315,6 +322,55 @@ impl DetailModel {
         let file = self.files.get(index)?;
         self.selected = Some(index);
         Some(file)
+    }
+
+    pub fn file(&self, index: usize) -> Option<&FileEntry> {
+        self.files.get(index)
+    }
+
+    pub fn is_tree(&self) -> bool {
+        self.tree
+    }
+
+    pub fn toggle_tree(&mut self) {
+        self.tree = !self.tree;
+        self.rebuild_rows();
+    }
+
+    pub fn toggle_directory(&mut self, path: &str) {
+        if !self.collapsed.remove(path) {
+            self.collapsed.insert(path.to_owned());
+        }
+        self.rebuild_rows();
+    }
+
+    fn rebuild_rows(&mut self) {
+        self.rows = if self.tree {
+            tree_rows(&self.files, &self.paths, &self.collapsed)
+        } else {
+            Vec::new()
+        };
+    }
+
+    pub fn row_count(&self) -> usize {
+        if self.tree { self.rows.len() } else { self.files.len() }
+    }
+
+    pub fn visible_rows(&self, window: Range<usize>) -> Vec<DetailRow> {
+        let end = window.end.min(self.row_count());
+        let start = window.start.min(end);
+        if self.tree {
+            return self.rows[start..end].to_vec();
+        }
+        self.files[start..end]
+            .iter()
+            .enumerate()
+            .map(|(offset, file)| DetailRow::File {
+                index: start + offset,
+                depth: 0,
+                label: file.title.clone(),
+            })
+            .collect()
     }
 
     pub fn visible(&self, window: Range<usize>) -> &[FileEntry] {

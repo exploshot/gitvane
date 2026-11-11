@@ -7,15 +7,17 @@ use crate::atoms::{ClickHandler, muted_text, panel, scrolled_rows, text_action, 
 use crate::copy;
 use crate::element_ids::{
     DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_HISTORY_ID, DETAIL_LIST_ID,
-    DETAIL_LIST_SELECTOR, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR, detail_file_id,
-    detail_file_selector, inspection_row_selector,
+    DETAIL_LIST_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
+    INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id, detail_directory_selector,
+    detail_file_id, detail_file_selector, inspection_row_selector,
 };
 use crate::model::{
-    Before, DetailModel, DetailStatus, InspectionMode, InspectionModel, InspectionStatus,
+    Before, DetailModel, DetailRow, DetailStatus, InspectionMode, InspectionModel,
+    InspectionStatus, InspectorLayout,
 };
 use crate::molecules::{
-    InspectionRowHandlers, changed_file_row, commit_header, empty_state, inspection_row,
-    panel_header,
+    InspectionRowHandlers, changed_file_row, commit_header, directory_row, empty_state,
+    inspection_row, panel_header,
 };
 use crate::theme;
 
@@ -27,6 +29,9 @@ pub enum DetailIntent {
     Close,
     Navigate(String),
     Before(Before),
+    ToggleTree,
+    ToggleDirectory(String),
+    ToggleInspector,
 }
 
 pub type IntentAction = Rc<dyn Fn(DetailIntent, &mut App)>;
@@ -40,6 +45,7 @@ pub struct CommitDetail<'a> {
     pub model: &'a DetailModel,
     pub scroll: &'a ScrollHandle,
     pub inspection_scroll: &'a ScrollHandle,
+    pub layout: &'a InspectorLayout,
 }
 
 fn intent_handler(on_intent: &IntentAction, intent: DetailIntent) -> ClickHandler {
@@ -51,31 +57,60 @@ fn notice(line: &'static str, detail: Option<&'static str>) -> AnyElement {
     empty_state(line, detail, DETAIL_EMPTY_SELECTOR).p_3().into_any_element()
 }
 
-fn file_list(props: &CommitDetail, on_file: &FileAction) -> AnyElement {
+fn detail_row(
+    model: &DetailModel,
+    position: usize,
+    row: DetailRow,
+    actions: &DetailActions,
+) -> AnyElement {
+    match row {
+        DetailRow::File { index, depth, label } => {
+            let action = Rc::clone(&actions.on_file);
+            div()
+                .debug_selector(move || detail_file_selector(index))
+                .size_full()
+                .children(model.file(index).map(|file| {
+                    changed_file_row(
+                        detail_file_id(index),
+                        label,
+                        depth,
+                        file,
+                        model.selected() == Some(index),
+                        move |_, _, cx| action(index, cx),
+                    )
+                }))
+                .into_any_element()
+        }
+        DetailRow::Directory { path, label, depth, files, collapsed } => {
+            let handler = intent_handler(&actions.on_intent, DetailIntent::ToggleDirectory(path));
+            div()
+                .debug_selector(move || detail_directory_selector(position))
+                .size_full()
+                .child(directory_row(
+                    detail_directory_id(position),
+                    label,
+                    depth,
+                    files,
+                    collapsed,
+                    handler,
+                ))
+                .into_any_element()
+        }
+    }
+}
+
+fn file_list(props: &CommitDetail, actions: &DetailActions) -> AnyElement {
     let model = props.model;
     if model.is_empty() {
         return notice(copy::DETAIL_NO_FILES, None);
     }
-    let total = model.len();
+    let total = model.row_count();
     let window = scrolled_rows(props.scroll, total);
     let rows = model
-        .visible(window.clone())
-        .iter()
+        .visible_rows(window.clone())
+        .into_iter()
         .enumerate()
-        .map(|(offset, file)| {
-            let index = window.start + offset;
-            let action = Rc::clone(on_file);
-            div()
-                .debug_selector(move || detail_file_selector(index))
-                .size_full()
-                .child(changed_file_row(
-                    detail_file_id(index),
-                    file,
-                    model.selected() == Some(index),
-                    move |_, _, cx| action(index, cx),
-                ))
-                .into_any_element()
-        })
+        .map(|(offset, row)| detail_row(model, window.start + offset, row, actions))
         .collect();
     virtual_list(DETAIL_LIST_ID, props.scroll, total, window, rows)
         .debug_selector(|| DETAIL_LIST_SELECTOR.to_owned())
@@ -164,6 +199,12 @@ fn files_header(props: &CommitDetail, on_intent: &IntentAction) -> Div {
             )))
         }))
         .child(text_action(
+            DETAIL_VIEW_TOGGLE_ID,
+            if model.is_tree() { copy::DETAIL_VIEW_LIST } else { copy::DETAIL_VIEW_TREE },
+            !model.is_empty(),
+            intent_handler(on_intent, DetailIntent::ToggleTree),
+        ))
+        .child(text_action(
             DETAIL_HISTORY_ID,
             copy::DETAIL_HISTORY,
             selected,
@@ -181,7 +222,7 @@ fn files(props: &CommitDetail, actions: &DetailActions) -> Div {
     let list = if props.model.inspection().mode().is_some() {
         inspection_list(props.model.inspection(), props.inspection_scroll, &actions.on_intent)
     } else {
-        file_list(props, &actions.on_file)
+        file_list(props, actions)
     };
     div()
         .flex()
@@ -201,15 +242,29 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
         DetailStatus::Unavailable(reason) => notice(reason.line(), Some(reason.detail())),
         DetailStatus::Ready => div()
             .flex()
+            .flex_col()
             .flex_1()
             .min_h_0()
             .children(props.model.header().map(commit_header))
             .child(files(props, actions))
             .into_any_element(),
     };
-    panel()
-        .flex_1()
-        .h(px(theme::DETAIL_HEIGHT_PX))
-        .child(panel_header(copy::DETAIL_TITLE))
+    let layout = props.layout;
+    let toggle = text_action(
+        INSPECTOR_TOGGLE_ID,
+        if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
+        true,
+        intent_handler(&actions.on_intent, DetailIntent::ToggleInspector),
+    );
+    let panel = panel()
+        .debug_selector(|| INSPECTOR_SELECTOR.to_owned())
+        .flex_none()
+        .h_full()
+        .w(px(layout.rendered_width()));
+    if layout.is_collapsed() {
+        return panel.child(panel_header("").child(toggle));
+    }
+    panel
+        .child(panel_header(copy::DETAIL_TITLE).child(toggle))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

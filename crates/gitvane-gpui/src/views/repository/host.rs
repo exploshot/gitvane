@@ -15,6 +15,10 @@ use crate::organisms::{SelectRef, ToggleSidebar, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
 impl RepositoryView {
+    pub fn host(&self) -> Option<&RemoteHostView> {
+        self.host.as_ref()
+    }
+
     pub(super) fn load_host(&mut self, cx: &mut Context<Self>) {
         let (Some(endpoint), Some(remote)) =
             (workers::remote_endpoint(&self.path), self.runtime.remote().cloned())

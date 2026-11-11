@@ -995,7 +995,7 @@ fn footer_branch_chip_is_hidden_until_a_repository_is_open() {
 
 #[test]
 fn detached_head_shows_the_sans_detached_label_instead_of_a_branch_chip() {
-    let fixture = fixture_with(vec![local_entry(PRESENT)], true);
+    let fixture = fixture_with(vec![local_entry(PRESENT)], HeadShape::Detached);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, fixture.runtime.clone());
     fixture.runtime.activate();

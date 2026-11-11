@@ -1,3 +1,8 @@
+use std::path::Path;
+
+use shared_errors::Result;
+use shared_types::{RepositoryEndpoint, parse_repository_endpoint};
+
 use super::settings::ShellPage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,6 +14,36 @@ pub enum ChromeAction {
     OpenRepository,
     ToggleTabMenu,
     DismissTabMenu,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowControlAction {
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TabStatus {
+    Local,
+    Remote { host: String },
+    Unresolved,
+}
+
+impl TabStatus {
+    pub fn for_path(path: &Path, host_of: impl FnOnce(&str) -> Result<String>) -> Self {
+        let Some(text) = path.to_str() else {
+            return Self::Unresolved;
+        };
+        match parse_repository_endpoint(text) {
+            Ok(RepositoryEndpoint::Local { .. }) => Self::Local,
+            Ok(RepositoryEndpoint::Remote { .. }) => match host_of(text) {
+                Ok(host) => Self::Remote { host },
+                Err(_) => Self::Unresolved,
+            },
+            Err(_) => Self::Unresolved,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

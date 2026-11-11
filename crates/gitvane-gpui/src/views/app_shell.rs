@@ -18,11 +18,12 @@ use crate::messages::MessageCentre;
 use crate::model::{
     ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry,
     PaletteSources, PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, palette_entries,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, TabStatus, palette_entries,
     repository_tab_label, shell_entries,
 };
+use crate::molecules::{WindowControlHandler, perform_window_control};
 use crate::organisms::{
-    PickHandler, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip,
+    PickHandler, RepositoryTab, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip,
 };
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
@@ -475,6 +476,9 @@ impl Render for AppShell {
             let shell = cx.entity();
             Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
         };
+        let remote = self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned();
+        let on_window: WindowControlHandler =
+            Rc::new(|action, window, _| perform_window_control(action, window));
         let entries = shell_entries(self.navigation.page(), self.repository.is_some());
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
@@ -596,12 +600,20 @@ impl Render for AppShell {
             .child(tab_strip(
                 TabStrip {
                     entries: &entries,
-                    repository_label: self.repository.as_ref().map(|open| open.label.clone()),
+                    repository: self.repository.as_ref().map(|open| RepositoryTab {
+                        label: open.label.clone(),
+                        status: TabStatus::for_path(&open.path, |endpoint| match &remote {
+                            Some(remote) => remote.host_name(endpoint),
+                            None => Err(Error::RemoteSessionUnavailable),
+                        }),
+                    }),
+                    maximized: window.is_maximized(),
                     can_go_back: self.history.can_go_back(),
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
                 },
                 &on_chrome,
+                &on_window,
             ))
             .child(
                 div()

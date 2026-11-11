@@ -23,7 +23,8 @@ use gitvane_gpui::element_ids::{
     NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR,
     SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_CLOSE_ID,
     TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
-    TAB_MENU_REPOSITORY_ID, TAB_REPOSITORY_ID, attention_action_selector, column_label_selector,
+    TAB_MENU_REPOSITORY_ID, TAB_REMOTE_HOST_SELECTOR, TAB_REPOSITORY_ID, WINDOW_CLOSE_ID,
+    WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, attention_action_selector, column_label_selector,
     consent_detail_selector, footer_badge_selector, message_copy_selector, message_count_selector,
     message_dismiss_selector, message_entry_selector, message_time_selector,
     repository_action_selector, repository_card_selector, repository_current_selector,
@@ -32,7 +33,10 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
-use gitvane_gpui::model::{AttentionState, RowBody, ShellPage, shell_entries};
+use gitvane_gpui::model::{
+    AttentionState, RowBody, ShellPage, TabStatus, WindowControlAction, shell_entries,
+};
+use gitvane_gpui::molecules::{WindowControlHandler, WorkspaceTab, window_controls, workspace_tab};
 use gitvane_gpui::organisms::consent_dialog;
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::remote::RemoteRuntime;
@@ -1871,4 +1875,188 @@ fn navigation_buttons_step_through_the_visited_pages() {
     assert!(on_dashboard(&mut mounted));
     mounted.click(NAV_FORWARD_ID.to_owned());
     assert!(!on_dashboard(&mut mounted));
+}
+
+const REMOTE_PATH: &str = "remote://1-a-0/grant";
+const LOCAL_PATH: &str = "/repositories/project";
+const SCHEME_UPPER_PATH: &str = "REMOTE://1-a-0/grant";
+const REMOTE_HOST: &str = "build-host";
+const SHORT_HOST: &str = "a";
+const LONG_HOST: &str = "build-host.example.internal";
+const EMPTY_HOST_PATH: &str = "remote:///grant";
+const UNSUPPORTED_SCHEME_PATH: &str = "ftp://host/grant";
+const TAB_LABEL: &str = "project";
+const WINDOW_CONTROL_IDS: [&str; 3] = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID];
+
+struct TabHost {
+    status: Option<TabStatus>,
+}
+
+impl Render for TabHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().w(gpui::px(400.0)).h(gpui::px(theme::CHROME_BUTTON_PX)).child(workspace_tab(
+            WorkspaceTab {
+                id: TAB_REPOSITORY_ID,
+                icon: gitvane_gpui::atoms::IconName::Folder,
+                label: TAB_LABEL.into(),
+                current: true,
+                status: self.status.clone(),
+            },
+            |_, _, _| {},
+            |_, _, _| {},
+        ))
+    }
+}
+
+fn mount_tab(cx: &mut TestAppContext, status: Option<TabStatus>) -> &mut VisualTestContext {
+    let (_, window) = cx.add_window_view(move |_, _| TabHost { status });
+    support::redraw(window);
+    window
+}
+
+fn pills_present(window: &mut VisualTestContext) -> [bool; 3] {
+    [TAB_LOCAL_SELECTOR, TAB_REMOTE_HOST_SELECTOR, TAB_CLOSE_ID]
+        .map(|selector| support::bounds(window, selector.to_owned()).is_some())
+}
+
+#[test]
+fn a_local_tab_shows_only_the_local_pill_and_a_close_control() {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, Some(TabStatus::Local));
+    assert_eq!(pills_present(window), [true, false, true]);
+}
+
+#[test]
+fn a_remote_tab_shows_the_host_chip_and_no_health_dot() {
+    let mut cx = TestAppContext::single();
+    let status = TabStatus::Remote { host: "build-host".to_owned() };
+    let window = mount_tab(&mut cx, Some(status));
+    assert_eq!(pills_present(window), [false, true, true]);
+}
+
+#[test]
+fn an_unresolved_tab_shows_no_pill_and_keeps_the_close_control() {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, Some(TabStatus::Unresolved));
+    assert_eq!(pills_present(window), [false, false, true]);
+}
+
+#[test]
+fn a_tab_without_a_status_shows_no_pills_and_no_close_control() {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, None);
+    assert_eq!(pills_present(window), [false, false, false]);
+}
+
+fn resolver(host: &'static str) -> impl FnOnce(&str) -> shared_errors::Result<String> {
+    move |_| Ok(host.to_owned())
+}
+
+fn missing_session(_: &str) -> shared_errors::Result<String> {
+    Err(Error::RemoteSessionUnavailable)
+}
+
+#[test]
+fn the_tab_status_is_derived_from_the_repository_path() {
+    assert_eq!(TabStatus::for_path(Path::new(LOCAL_PATH), missing_session), TabStatus::Local);
+    for path in [REMOTE_PATH, SCHEME_UPPER_PATH] {
+        assert_eq!(
+            TabStatus::for_path(Path::new(path), resolver(REMOTE_HOST)),
+            TabStatus::Remote { host: REMOTE_HOST.to_owned() },
+            "{path}"
+        );
+    }
+    for path in [EMPTY_HOST_PATH, UNSUPPORTED_SCHEME_PATH] {
+        assert_eq!(
+            TabStatus::for_path(Path::new(path), resolver(REMOTE_HOST)),
+            TabStatus::Unresolved,
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn a_remote_tab_without_a_live_session_is_unresolved() {
+    assert_eq!(TabStatus::for_path(Path::new(REMOTE_PATH), missing_session), TabStatus::Unresolved);
+}
+
+fn chip_width(host: &str) -> f32 {
+    let mut cx = TestAppContext::single();
+    let window = mount_tab(&mut cx, Some(TabStatus::Remote { host: host.to_owned() }));
+    let bounds = support::bounds(window, TAB_REMOTE_HOST_SELECTOR.to_owned());
+    f32::from(bounds.expect("host chip").size.width)
+}
+
+#[test]
+fn the_remote_chip_width_follows_the_host_text() {
+    let widths = [chip_width(SHORT_HOST), chip_width(LONG_HOST)];
+    assert!(widths[0] > 0.0);
+    assert!(widths[0] < widths[1], "{widths:?}");
+}
+
+struct ControlsHost {
+    maximized: bool,
+    recorded: Rc<RefCell<Vec<WindowControlAction>>>,
+}
+
+impl Render for ControlsHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let recorded = Rc::clone(&self.recorded);
+        let handler: WindowControlHandler =
+            Rc::new(move |action, _, _| recorded.borrow_mut().push(action));
+        div().h(gpui::px(theme::CHROME_BUTTON_PX)).child(window_controls(self.maximized, &handler))
+    }
+}
+
+fn mount_controls(
+    cx: &mut TestAppContext,
+    maximized: bool,
+) -> (&mut VisualTestContext, Rc<RefCell<Vec<WindowControlAction>>>) {
+    let recorded = Rc::new(RefCell::new(Vec::new()));
+    let host = ControlsHost { maximized, recorded: Rc::clone(&recorded) };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    (window, recorded)
+}
+
+#[test]
+fn each_window_control_reports_its_action_when_clicked() {
+    let mut cx = TestAppContext::single();
+    let (window, recorded) = mount_controls(&mut cx, false);
+    let controls = [
+        (WINDOW_MINIMIZE_ID, WindowControlAction::Minimize),
+        (WINDOW_MAXIMIZE_ID, WindowControlAction::ToggleMaximize),
+        (WINDOW_CLOSE_ID, WindowControlAction::Close),
+    ];
+    for (id, _) in controls {
+        click_support::click(window, id.to_owned());
+    }
+    let expected: Vec<WindowControlAction> = controls.iter().map(|(_, action)| *action).collect();
+    assert_eq!(*recorded.borrow(), expected);
+}
+
+#[test]
+fn the_window_controls_are_36_pixels_wide_in_both_maximize_states() {
+    for maximized in [false, true] {
+        let mut cx = TestAppContext::single();
+        let (window, _) = mount_controls(&mut cx, maximized);
+        let widths: Vec<f32> = WINDOW_CONTROL_IDS
+            .iter()
+            .filter_map(|id| support::bounds(window, (*id).to_owned()))
+            .map(|bounds| f32::from(bounds.size.width))
+            .collect();
+        assert_eq!(widths.len(), WINDOW_CONTROL_IDS.len(), "{maximized}");
+        assert!(widths.iter().all(|width| *width == theme::WINDOW_CONTROL_WIDTH_PX), "{widths:?}");
+    }
+}
+
+#[test]
+fn the_tab_strip_hosts_window_controls_only_off_macos() {
+    let mut cx = TestAppContext::single();
+    let fixture = fixture(Vec::new());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), None);
+    mounted.redraw();
+    assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
+    let present = WINDOW_CONTROL_IDS.map(|id| mounted.bounds(id.to_owned()).is_some());
+    assert_eq!(present, [cfg!(not(target_os = "macos")); WINDOW_CONTROL_IDS.len()]);
 }

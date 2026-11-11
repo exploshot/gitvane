@@ -153,6 +153,10 @@ impl RemoteRuntime {
         (self.host_summary_source)(endpoint)
     }
 
+    pub fn host_name(&self, endpoint: &str) -> Result<String> {
+        Ok(self.reopener.location(endpoint)?.host)
+    }
+
     pub fn host_specs(&self, request: RemoteHostSpecsRequest) -> RuntimeFuture<RemoteHostSpecs> {
         run_on(&self.handle, (self.host_specs_probe)(request))
     }

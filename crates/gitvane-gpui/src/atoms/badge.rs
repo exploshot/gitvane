@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, FontWeight, Rgba, SharedString, div, px, rgb, rgba};
 
+use crate::atoms::{IconName, IconSize, icon_sized};
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,7 +46,7 @@ impl BadgeTone {
     }
 }
 
-pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
+fn frame(tone: BadgeTone) -> Div {
     let colors = tone.colors();
     div()
         .flex()
@@ -61,5 +62,15 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))
         .whitespace_nowrap()
-        .child(label.into())
+}
+
+pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> Div {
+    frame(tone).child(label.into())
+}
+
+pub fn icon_badge(name: IconName, label: impl Into<SharedString>, tone: BadgeTone) -> Div {
+    frame(tone)
+        .gap_1()
+        .child(icon_sized(name, IconSize::Chip, tone.color()))
+        .child(div().min_w_0().truncate().child(label.into()))
 }

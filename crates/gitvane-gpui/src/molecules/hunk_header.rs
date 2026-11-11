@@ -4,6 +4,7 @@ use gpui::{AnyElement, Div, SharedString, div, px, rgb};
 use crate::theme;
 
 pub fn hunk_header(text: SharedString, action: Option<AnyElement>) -> Div {
+    let palette = theme::palette();
     div()
         .flex()
         .flex_1()
@@ -13,10 +14,10 @@ pub fn hunk_header(text: SharedString, action: Option<AnyElement>) -> Div {
         .justify_between()
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
-        .bg(rgb(theme::palette().diff_hunk_bg))
+        .bg(rgb(theme::composite(palette.diff_surface, palette.diff_hunk_bg)))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_xs()
-        .text_color(rgb(theme::palette().text_muted))
+        .text_color(rgb(palette.diff_hunk_text))
         .child(div().truncate().child(text))
         .children(action)
 }

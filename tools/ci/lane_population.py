@@ -277,7 +277,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'management', 40),
     ('gitvane-gpui', 'context_menu', 12),
     ('gitvane-gpui', 'repository_settings', 11),
-    ('gitvane-gpui', 'appearance_palette', 4),
+    ('gitvane-gpui', 'appearance_palette', 8),
     ('gitvane-gpui', 'settings_numbers', 3),
     ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
@@ -402,6 +402,10 @@ REQUIRED_TEST_NAMES = {
 }
 ADDED_TEST_NAMES = {
     'gitvane-gpui': (
+        'dark_palette_matches_the_vue_tokens',
+        'accent_options_match_the_vue_palette_per_theme',
+        'semantic_colours_follow_the_theme',
+        'alpha_tints_composite_over_the_diff_surface',
         'updated_ago_picks_the_largest_unit',
         'updated_ago_treats_a_future_timestamp_as_now',
         'every_notice_has_distinct_copy',

@@ -15,8 +15,8 @@ pub fn branch_chip(name: impl Into<SharedString>) -> Stateful<gpui::Div> {
         .min_w_0()
         .gap_1()
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_color(rgb(theme::TEAL))
+        .text_color(rgb(theme::palette().teal))
         .tooltip(text_tooltip(name.clone()))
-        .child(icon(IconName::GitBranch, theme::TEAL))
+        .child(icon(IconName::GitBranch, theme::palette().teal))
         .child(div().truncate().child(name))
 }

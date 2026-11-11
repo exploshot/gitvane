@@ -16,7 +16,7 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
 }
 
 pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool) -> Div {
-    let color = if current { theme::TEAL } else { theme::palette().text_muted };
+    let color = if current { theme::palette().teal } else { theme::palette().text_muted };
     div()
         .flex()
         .flex_none()

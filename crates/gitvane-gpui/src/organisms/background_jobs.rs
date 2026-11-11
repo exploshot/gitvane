@@ -25,8 +25,8 @@ fn stage_icon(stage: JobStage) -> IconName {
 
 fn outcome_icon(outcome: JobOutcome) -> (IconName, u32) {
     match outcome {
-        JobOutcome::Finished => (IconName::CircleCheck, theme::SUCCESS),
-        JobOutcome::Failed => (IconName::CircleX, theme::DANGER),
+        JobOutcome::Finished => (IconName::CircleCheck, theme::palette().success),
+        JobOutcome::Failed => (IconName::CircleX, theme::palette().danger),
         JobOutcome::Cancelled => (IconName::X, theme::palette().text_muted),
     }
 }
@@ -74,7 +74,7 @@ pub fn jobs_trigger(
             .flex()
             .items_center()
             .gap_1()
-            .child(icon(IconName::Check, theme::SUCCESS))
+            .child(icon(IconName::Check, theme::palette().success))
             .child(copy::JOBS_DONE_MARK),
     };
     let trigger = pressable(

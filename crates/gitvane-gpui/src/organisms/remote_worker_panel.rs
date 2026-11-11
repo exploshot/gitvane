@@ -56,7 +56,7 @@ fn log_view(run: &WorkerRun) -> Div {
         .children(run.logs.iter().map(|log| {
             let color = match log.stream {
                 RemoteWorkerStream::Stdout => theme::palette().text_muted,
-                RemoteWorkerStream::Stderr => theme::WARNING,
+                RemoteWorkerStream::Stderr => theme::palette().warning,
             };
             div().text_color(rgb(color)).child(SharedString::from(log.text.clone()))
         }))

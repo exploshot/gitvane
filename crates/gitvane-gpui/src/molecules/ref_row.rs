@@ -52,12 +52,12 @@ pub fn ref_row(
                 .text_color(rgb(label_color))
                 .child(SharedString::from(row.label.clone())),
         )
-        .when(row.current, |element| element.child(icon(IconName::Check, theme::SUCCESS)))
+        .when(row.current, |element| element.child(icon(IconName::Check, theme::palette().success)))
         .when(row.ahead > 0, |element| {
-            element.child(counter(copy::ahead(row.ahead), theme::SUCCESS))
+            element.child(counter(copy::ahead(row.ahead), theme::palette().success))
         })
         .when(row.behind > 0, |element| {
-            element.child(counter(copy::behind(row.behind), theme::BLUE))
+            element.child(counter(copy::behind(row.behind), theme::palette().blue))
         });
     pressable(base, ref_row_id(&row.id), true, on_click)
 }

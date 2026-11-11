@@ -81,7 +81,7 @@ pub fn status_bar(state: StatusBarState, widgets: FooterWidgets) -> Div {
         .overflow_hidden()
         .whitespace_nowrap()
         .border_t_1()
-        .border_color(rgb(theme::palette().status_bar_border))
+        .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().panel_background))
         .text_size(px(theme::STATUS_BAR_TEXT_PX))
         .text_color(rgb(theme::palette().text_muted))

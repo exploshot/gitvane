@@ -4,11 +4,16 @@ use shared_types::DiffLineOrigin;
 
 use crate::theme;
 
-fn background(origin: Option<DiffLineOrigin>) -> Option<u32> {
+fn background(origin: Option<DiffLineOrigin>) -> u32 {
+    let palette = theme::palette();
     match origin {
-        Some(DiffLineOrigin::Addition) => Some(theme::palette().diff_addition_bg),
-        Some(DiffLineOrigin::Deletion) => Some(theme::palette().diff_deletion_bg),
-        Some(DiffLineOrigin::Context) | None => None,
+        Some(DiffLineOrigin::Addition) => {
+            theme::composite(palette.diff_surface, palette.diff_addition_bg)
+        }
+        Some(DiffLineOrigin::Deletion) => {
+            theme::composite(palette.diff_surface, palette.diff_deletion_bg)
+        }
+        Some(DiffLineOrigin::Context) | None => palette.diff_surface,
     }
 }
 
@@ -18,8 +23,8 @@ fn selected_background() -> u32 {
 
 fn foreground(origin: Option<DiffLineOrigin>) -> u32 {
     match origin {
-        Some(DiffLineOrigin::Addition) => theme::SUCCESS,
-        Some(DiffLineOrigin::Deletion) => theme::DANGER,
+        Some(DiffLineOrigin::Addition) => theme::palette().diff_addition_text,
+        Some(DiffLineOrigin::Deletion) => theme::palette().diff_deletion_text,
         Some(DiffLineOrigin::Context) | None => theme::palette().text,
     }
 }
@@ -51,7 +56,7 @@ pub fn diff_line(
         .whitespace_nowrap()
         .font_family(theme::MONO_FONT_FAMILY)
         .text_sm()
-        .when_some(background(origin), |line, color| line.bg(rgb(color)))
+        .bg(rgb(background(origin)))
         .when(selected, |line| line.bg(rgb(selected_background())))
         .children(numbers.iter().copied().map(gutter))
         .child(div().flex_1().min_w_0().text_color(rgb(foreground(origin))).child(text))

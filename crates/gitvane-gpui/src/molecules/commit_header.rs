@@ -22,7 +22,7 @@ pub fn commit_header(header: &CommitHeader) -> Div {
             div()
                 .font_family(theme::MONO_FONT_FAMILY)
                 .text_xs()
-                .text_color(rgb(theme::TEAL))
+                .text_color(rgb(theme::palette().teal))
                 .child(header.short.clone()),
         )
         .child(muted_text(header.lineage()))

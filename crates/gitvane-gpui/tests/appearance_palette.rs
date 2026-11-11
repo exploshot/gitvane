@@ -95,3 +95,76 @@ fn an_invalid_binding_yields_a_typed_validation_error() {
     let rejected = ShortcutRegistry::with_overrides(Platform::Other, &invalid);
     assert!(matches!(rejected, Err(Error::Validation { .. })));
 }
+
+const VUE_DARK_BACKGROUND: u32 = 0x0b0d12;
+const VUE_DARK_RAISED: u32 = 0x1c2029;
+const VUE_DARK_BORDER: u32 = 0x232733;
+const VUE_DARK_MUTED: u32 = 0x8b95a5;
+const VUE_DARK_ACCENT: u32 = 0xa99aff;
+const VUE_LIGHT_SEMANTICS: [u32; 3] = [0x218739, 0xc9362b, 0x9c6900];
+const VUE_DARK_ACCENTS: [(AppearanceAccent, u32); 5] = [
+    (AppearanceAccent::Violet, 0xa99aff),
+    (AppearanceAccent::Blue, 0x7cadff),
+    (AppearanceAccent::Teal, 0x4dd8c7),
+    (AppearanceAccent::Rose, 0xf38aaa),
+    (AppearanceAccent::Amber, 0xe5b84c),
+];
+const ALPHA_MASK: u32 = 0xff;
+const OPAQUE: u32 = 0xff;
+
+#[test]
+fn dark_palette_matches_the_vue_tokens() {
+    let dark = resolve(&appearance(AppearanceTheme::Dark, AppearanceAccent::Violet), true);
+    assert_eq!(dark.background, VUE_DARK_BACKGROUND);
+    assert_eq!(dark.surface_raised, VUE_DARK_RAISED);
+    assert_eq!(dark.border, VUE_DARK_BORDER);
+    assert_eq!(dark.text_muted, VUE_DARK_MUTED);
+    assert_eq!(dark.accent, VUE_DARK_ACCENT);
+    assert!(dark.is_dark);
+}
+
+#[test]
+fn accent_options_match_the_vue_palette_per_theme() {
+    let accents = variants::<AppearanceAccent>(ACCENT_KEY);
+    assert_eq!(accents.len(), VUE_DARK_ACCENTS.len());
+    for (accent, expected) in VUE_DARK_ACCENTS {
+        let dark = resolve(&appearance(AppearanceTheme::Dark, accent), true);
+        let light = resolve(&appearance(AppearanceTheme::Light, accent), true);
+        assert_eq!(dark.accent, expected);
+        assert_ne!(light.accent, dark.accent);
+        assert_ne!(dark.accent_bg & ALPHA_MASK, OPAQUE);
+        assert_ne!(dark.accent_bg, light.accent_bg);
+    }
+}
+
+#[test]
+fn semantic_colours_follow_the_theme() {
+    let dark = resolve(&appearance(AppearanceTheme::Dark, AppearanceAccent::Violet), true);
+    let light = resolve(&appearance(AppearanceTheme::Light, AppearanceAccent::Violet), true);
+    assert_eq!([light.success, light.danger, light.warning], VUE_LIGHT_SEMANTICS);
+    for (dark_color, light_color) in [
+        (dark.success, light.success),
+        (dark.danger, light.danger),
+        (dark.warning, light.warning),
+        (dark.blue, light.blue),
+        (dark.teal, light.teal),
+        (dark.pink, light.pink),
+        (dark.diff_surface, light.diff_surface),
+        (dark.ref_green, light.ref_green),
+        (dark.ref_amber_edge, light.ref_amber_edge),
+    ] {
+        assert_ne!(dark_color, light_color);
+    }
+}
+
+#[test]
+fn alpha_tints_composite_over_the_diff_surface() {
+    let dark = resolve(&appearance(AppearanceTheme::Dark, AppearanceAccent::Violet), true);
+    for tint in [dark.diff_addition_bg, dark.diff_deletion_bg, dark.diff_hunk_bg] {
+        assert!(tint & ALPHA_MASK > 0 && tint & ALPHA_MASK < OPAQUE);
+        let blended = gitvane_gpui::theme::composite(dark.diff_surface, tint);
+        assert_ne!(blended, dark.diff_surface);
+    }
+    let opaque_red = (0xff0000 << 8) | OPAQUE;
+    assert_eq!(gitvane_gpui::theme::composite(dark.diff_surface, opaque_red), 0xff0000);
+}

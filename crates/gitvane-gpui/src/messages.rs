@@ -419,7 +419,7 @@ impl MessageCentre {
     fn toast_card(toast: Toast, cx: &mut Context<Self>) -> Div {
         let id = toast.id;
         let border = match toast.tone {
-            ToastTone::Failure => theme::DANGER,
+            ToastTone::Failure => theme::palette().danger,
             ToastTone::Success => theme::palette().border,
         };
         let action = toast.action.map(|action| {

@@ -8,12 +8,17 @@ use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
 };
 use crate::model::{RefGroup, RefSection};
-use crate::molecules::{empty_state, panel_header, ref_row};
+use crate::molecules::{ContextRequest, empty_state, panel_header, ref_row};
 use crate::theme;
 
 pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
 
-fn group(group: &RefGroup, selected: Option<&str>, on_select: &SelectRef) -> Div {
+fn group(
+    group: &RefGroup,
+    selected: Option<&str>,
+    on_select: &SelectRef,
+    on_context: &ContextRequest,
+) -> Div {
     let indented = group.heading.is_some();
     div()
         .flex()
@@ -28,19 +33,29 @@ fn group(group: &RefGroup, selected: Option<&str>, on_select: &SelectRef) -> Div
         }))
         .children(group.rows.iter().map(|row| {
             let handler = Rc::clone(on_select);
-            let id = row.id.clone();
-            ref_row(row, selected == Some(row.id.as_str()), indented, move |_, _, cx| {
-                handler(&id, cx)
-            })
+            let request = Rc::clone(on_context);
+            let (id, context_id) = (row.id.clone(), row.id.clone());
+            ref_row(
+                row,
+                selected == Some(row.id.as_str()),
+                indented,
+                move |_, _, cx| handler(&id, cx),
+                move |event, _, cx| request(&context_id, event.position, cx),
+            )
         }))
 }
 
-fn section(section: &RefSection, selected: Option<&str>, on_select: &SelectRef) -> Div {
+fn section(
+    section: &RefSection,
+    selected: Option<&str>,
+    on_select: &SelectRef,
+    on_context: &ContextRequest,
+) -> Div {
     div()
         .flex()
         .flex_col()
         .child(panel_header(section.kind.title()))
-        .children(section.groups.iter().map(|entry| group(entry, selected, on_select)))
+        .children(section.groups.iter().map(|entry| group(entry, selected, on_select, on_context)))
 }
 
 pub fn repository_sidebar(
@@ -48,6 +63,7 @@ pub fn repository_sidebar(
     sections: &[RefSection],
     selected: Option<&str>,
     on_select: &SelectRef,
+    on_context: &ContextRequest,
     width: f32,
 ) -> Div {
     let body = if sections.is_empty() {
@@ -56,7 +72,7 @@ pub fn repository_sidebar(
             .into_any_element()
     } else {
         scroll_body()
-            .children(sections.iter().map(|entry| section(entry, selected, on_select)))
+            .children(sections.iter().map(|entry| section(entry, selected, on_select, on_context)))
             .into_any_element()
     };
     div()

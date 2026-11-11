@@ -147,3 +147,7 @@ path = "tests/settings_numbers.rs"
 [[test]]
 name = "settings_editors"
 path = "tests/settings_editors.rs"
+
+[[test]]
+name = "context_menu"
+path = "tests/context_menu.rs"

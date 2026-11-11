@@ -243,7 +243,7 @@ impl RepositoryView {
         }
     }
 
-    fn refuse_operation(&mut self, refusal: OperationRefusal, cx: &mut Context<Self>) {
+    pub(super) fn refuse_operation(&mut self, refusal: OperationRefusal, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Warning, refusal.line(), None, None, cx)
         });
@@ -279,7 +279,7 @@ impl RepositoryView {
         }
     }
 
-    fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
+    pub(super) fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
         let OperationPlan { operations, job, failure } = plan;
         let request = self.session_request();
         let working = self.runtime.mutate_all(self.path.clone(), operations);
@@ -435,7 +435,12 @@ impl RepositoryView {
         .detach();
     }
 
-    fn spawn_rebase_build(&mut self, upstream: String, head: String, cx: &mut Context<Self>) {
+    pub(super) fn spawn_rebase_build(
+        &mut self,
+        upstream: String,
+        head: String,
+        cx: &mut Context<Self>,
+    ) {
         let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

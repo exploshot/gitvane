@@ -27,6 +27,8 @@ pub enum OperationRefusal {
     FirstStepFolds,
     BlankRewordMessage,
     ActionUnsupported,
+    EmptyName,
+    RootCommit,
 }
 
 impl OperationRefusal {
@@ -47,6 +49,8 @@ impl OperationRefusal {
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
             Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
+            Self::EmptyName => copy::REFUSAL_EMPTY_NAME,
+            Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
         }
     }
 }

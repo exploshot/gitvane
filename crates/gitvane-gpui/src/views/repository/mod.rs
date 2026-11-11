@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
-    Stateful, WeakEntity, Window, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
+    SharedString, Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -34,16 +34,16 @@ use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task}
 use crate::model::{
     Before, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel, CommitDrafts,
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
-    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
-    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, HunkAction as HunkKind,
-    InspectionEffect, InspectionMode, InspectorLayout, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositoryShortcut,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitSide,
-    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
+    DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
+    HunkAction as HunkKind, InspectionEffect, InspectionMode, InspectorLayout, LineAnchor,
+    LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, RepositoryData,
+    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingTreeModel, close_surfaces, remote_host_label, sidebar_sections, unavailable_line,
     watch_start_effect,
 };
-use crate::molecules::{ColumnDragStart, empty_state, hunk_actions};
+use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
     CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
@@ -62,6 +62,7 @@ const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
+mod context_menu;
 mod management;
 mod operations;
 mod workers;
@@ -100,6 +101,10 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
     graph_menu: Option<String>,
+    context: ContextMenu,
+    context_position: Point<Pixels>,
+    context_focus: FocusHandle,
+    context_focus_pending: bool,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
     detail: DetailModel,
@@ -193,6 +198,10 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
             graph_menu: None,
+            context: ContextMenu::default(),
+            context_position: Point::default(),
+            context_focus: cx.focus_handle(),
+            context_focus_pending: false,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
             detail: DetailModel::default(),
@@ -387,6 +396,7 @@ impl RepositoryView {
     }
 
     fn clear_selection(&mut self) {
+        self.context.close();
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
@@ -1631,6 +1641,18 @@ impl RepositoryView {
                 cx.notify();
             }),
         );
+        let on_commit_context: ContextRequest = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_commit_menu(sha, position, cx));
+            })
+        };
+        let on_ref_context: ContextRequest = {
+            let entity = entity.clone();
+            Rc::new(move |id: &str, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
+            })
+        };
         let history = commit_graph(
             div().flex().items_center().gap_2().child(div().flex_1().child(search)).child(toggle),
             &CommitGraph {
@@ -1648,6 +1670,7 @@ impl RepositoryView {
             &on_menu,
             &on_uncommitted,
             &on_column,
+            &on_commit_context,
         );
         let history = div()
             .flex()
@@ -1728,6 +1751,7 @@ impl RepositoryView {
             &sections,
             self.selected.as_deref(),
             &on_select,
+            &on_ref_context,
             self.sidebar_width,
         );
         let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
@@ -1868,5 +1892,6 @@ impl Render for RepositoryView {
             .children(self.operation_panels(window, cx))
             .children(self.management_panel(window, cx))
             .child(body)
+            .children(self.context_panel(window, cx))
     }
 }

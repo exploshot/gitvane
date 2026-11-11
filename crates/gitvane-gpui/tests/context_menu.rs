@@ -1,0 +1,358 @@
+use gitvane_gpui::model::{
+    CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, OperationRefusal,
+    RepositoryData, TagState, effect, items,
+};
+use shared_types::{BranchRef, RefKind, ResetMode, StashEntry};
+use workspace_runtime::mutations::MutationOperation;
+
+const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
+const FEATURE_OID: &str = "fedcba9876543210fedcba9876543210fedcba98";
+const EXPECTED_BRANCH_ITEMS: usize = 10;
+const EXPECTED_REMOTE_ITEMS: usize = 3;
+const EXPECTED_COMMIT_ITEMS: usize = 8;
+const MERGE_PARENTS: usize = 2;
+const SINGLE_PARENT: usize = 1;
+const NO_PARENTS: usize = 0;
+
+fn branch(name: &str, is_head: bool, oid: &str) -> BranchRef {
+    BranchRef {
+        name: name.to_owned(),
+        full_name: format!("refs/heads/{name}"),
+        kind: RefKind::LocalBranch,
+        remote_name: None,
+        target_sha: oid.to_owned(),
+        is_head,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    }
+}
+
+fn remote_branch() -> BranchRef {
+    BranchRef {
+        name: "origin/main".to_owned(),
+        full_name: "refs/remotes/origin/main".to_owned(),
+        kind: RefKind::RemoteBranch,
+        remote_name: Some("origin".to_owned()),
+        target_sha: HEAD_OID.to_owned(),
+        is_head: false,
+        upstream: None,
+        ahead: 0,
+        behind: 0,
+    }
+}
+
+fn stash() -> StashEntry {
+    StashEntry {
+        index: 0,
+        message: "work".to_owned(),
+        oid: HEAD_OID.to_owned(),
+        parent_oid: HEAD_OID.to_owned(),
+        untracked_parent_oid: None,
+        branch_name: None,
+        created_at: None,
+    }
+}
+
+fn data() -> RepositoryData {
+    RepositoryData {
+        branches: vec![
+            branch("main", true, HEAD_OID),
+            branch("feature", false, FEATURE_OID),
+            remote_branch(),
+        ],
+        tags: TagState::Listed(vec!["v1".to_owned()]),
+        remotes: Vec::new(),
+        stashes: vec![stash()],
+        merging: false,
+        rebasing: false,
+        cherry_picking: false,
+    }
+}
+
+fn feature() -> ContextTarget {
+    ContextTarget::Branch(branch("feature", false, FEATURE_OID))
+}
+
+fn commit(parents: usize) -> ContextTarget {
+    ContextTarget::Commit { sha: FEATURE_OID.to_owned(), parents }
+}
+
+fn enabled(target: &ContextTarget, head: Option<&BranchRef>, command: ContextCommand) -> bool {
+    items(target, head)
+        .into_iter()
+        .find(|item| item.command == command)
+        .map(|item| item.enabled)
+        .unwrap_or(false)
+}
+
+fn plan_operation(effect: ContextEffect) -> MutationOperation {
+    match effect {
+        ContextEffect::Plan(plan) => {
+            assert_eq!(plan.operations.len(), 1);
+            plan.operations.into_iter().next().expect("one operation")
+        }
+        other => panic!("expected a plan, got {other:?}"),
+    }
+}
+
+#[test]
+fn ref_targets_resolve_from_sidebar_ids() {
+    let data = data();
+    let resolved: Vec<Option<ContextTarget>> = [
+        "branch:refs/heads/feature",
+        "remote:refs/remotes/origin/main",
+        "tag:v1",
+        "stash:0",
+        "branch:refs/heads/missing",
+        "stash:7",
+    ]
+    .iter()
+    .map(|id| data.context_target(id))
+    .collect();
+    assert_eq!(resolved.len(), 6);
+    assert!(matches!(&resolved[0], Some(ContextTarget::Branch(found)) if found.name == "feature"));
+    assert!(
+        matches!(&resolved[1], Some(ContextTarget::Remote(found)) if found.name == "origin/main")
+    );
+    assert!(matches!(&resolved[2], Some(ContextTarget::Tag(name)) if name == "v1"));
+    assert!(matches!(&resolved[3], Some(ContextTarget::Stash(found)) if found.index == 0));
+    assert!(resolved[4].is_none());
+    assert!(resolved[5].is_none());
+}
+
+#[test]
+fn branch_menu_offers_checkout_integration_and_housekeeping() {
+    let data = data();
+    let head = data.head_branch();
+    let rows = items(&feature(), head);
+    assert_eq!(rows.len(), EXPECTED_BRANCH_ITEMS);
+    let disabled: Vec<ContextCommand> =
+        rows.iter().filter(|item| !item.enabled).map(|item| item.command).collect();
+    assert_eq!(disabled, vec![ContextCommand::Push, ContextCommand::Pull]);
+    let current = ContextTarget::Branch(branch("main", true, HEAD_OID));
+    assert!(!enabled(&current, head, ContextCommand::Checkout));
+    assert!(!enabled(&current, head, ContextCommand::Delete));
+    assert!(enabled(&current, head, ContextCommand::Push));
+}
+
+#[test]
+fn checkout_targets_branch_and_remote_names() {
+    let data = data();
+    let head = data.head_branch();
+    let local = effect(&feature(), ContextCommand::Checkout, head).expect("local checkout");
+    assert!(matches!(
+        plan_operation(local),
+        MutationOperation::Checkout { request } if request.target == "feature"
+    ));
+    let remote = ContextTarget::Remote(remote_branch());
+    assert_eq!(items(&remote, head).len(), EXPECTED_REMOTE_ITEMS);
+    let checkout = effect(&remote, ContextCommand::Checkout, head).expect("remote checkout");
+    assert!(matches!(
+        plan_operation(checkout),
+        MutationOperation::Checkout { request } if request.target == "origin/main"
+    ));
+}
+
+#[test]
+fn merge_rebase_push_and_pull_route_to_existing_operations() {
+    let data = data();
+    let head = data.head_branch();
+    let merge = effect(&feature(), ContextCommand::Merge, head).expect("merge");
+    assert!(matches!(
+        plan_operation(merge),
+        MutationOperation::StartMerge { revision, .. } if revision == "feature"
+    ));
+    let rebase = effect(&feature(), ContextCommand::Rebase, head).expect("rebase");
+    assert!(matches!(
+        rebase,
+        ContextEffect::Rebase { upstream, head } if upstream == FEATURE_OID && head == HEAD_OID
+    ));
+    assert!(matches!(
+        effect(&feature(), ContextCommand::Merge, None),
+        Err(OperationRefusal::NoCurrentBranch)
+    ));
+    assert!(matches!(
+        effect(&feature(), ContextCommand::Push, head),
+        Ok(ContextEffect::Run(CommandKind::Push))
+    ));
+    assert!(matches!(
+        effect(&feature(), ContextCommand::Pull, head),
+        Ok(ContextEffect::Run(CommandKind::Pull))
+    ));
+}
+
+#[test]
+fn rename_and_upstream_collect_a_name_before_planning() {
+    let mut menu = ContextMenu::default();
+    menu.open(feature());
+    assert!(menu.activate(ContextCommand::Rename, None).expect("prompt").is_none());
+    assert_eq!(menu.prompt(), Some((ContextCommand::Rename, Some("feature"))));
+    menu.set_prompt_text("   ".to_owned());
+    assert!(matches!(menu.submit_prompt(), Err(OperationRefusal::EmptyName)));
+    menu.set_prompt_text("renamed".to_owned());
+    let plan = menu.submit_prompt().expect("plan").expect("some");
+    assert!(!menu.is_open());
+    assert!(matches!(
+        &plan.operations[..],
+        [MutationOperation::RenameBranch { request }]
+            if request.current_name == "feature" && request.new_name == "renamed"
+    ));
+    menu.open(feature());
+    menu.activate(ContextCommand::SetUpstream, None).expect("prompt");
+    menu.set_prompt_text("origin/feature".to_owned());
+    let plan = menu.submit_prompt().expect("plan").expect("some");
+    assert!(matches!(
+        &plan.operations[..],
+        [MutationOperation::SetBranchUpstream { request }]
+            if request.branch_name == "feature" && request.upstream_ref == "origin/feature"
+    ));
+}
+
+#[test]
+fn deleting_a_branch_needs_a_second_confirming_click() {
+    let mut menu = ContextMenu::default();
+    menu.open(feature());
+    assert!(menu.activate(ContextCommand::Delete, None).expect("first").is_none());
+    assert_eq!(menu.confirming(), Some(ContextCommand::Delete));
+    assert!(menu.is_open());
+    let confirmed = menu.activate(ContextCommand::Delete, None).expect("second").expect("plan");
+    assert!(!menu.is_open());
+    assert!(matches!(
+        plan_operation(confirmed),
+        MutationOperation::DeleteBranch { request }
+            if request.branch_name == "feature"
+                && !request.force
+                && request.expected_tip_oid.as_deref() == Some(FEATURE_OID)
+    ));
+}
+
+#[test]
+fn tags_are_created_from_refs_and_commits_and_deleted_by_name() {
+    let mut menu = ContextMenu::default();
+    menu.open(feature());
+    menu.activate(ContextCommand::CreateTag, None).expect("prompt");
+    menu.set_prompt_text("v2".to_owned());
+    let from_branch = menu.submit_prompt().expect("plan").expect("some");
+    assert!(matches!(
+        &from_branch.operations[..],
+        [MutationOperation::CreateTag { request }]
+            if request.tag_name == "v2" && request.target_oid == FEATURE_OID
+    ));
+    let tag = ContextTarget::Tag("v1".to_owned());
+    let deleted = effect(&tag, ContextCommand::DeleteTag, None).expect("delete tag");
+    assert!(matches!(
+        plan_operation(deleted),
+        MutationOperation::DeleteTag { name } if name == "v1"
+    ));
+    assert!(matches!(
+        effect(&tag, ContextCommand::CopyName, None),
+        Ok(ContextEffect::Copy(name)) if name == "v1"
+    ));
+    assert!(matches!(
+        effect(&feature(), ContextCommand::CopyName, None),
+        Ok(ContextEffect::Copy(name)) if name == "feature"
+    ));
+}
+
+#[test]
+fn commit_menu_checks_out_branches_tags_and_copies_the_sha() {
+    let data = data();
+    let head = data.head_branch();
+    assert_eq!(items(&commit(SINGLE_PARENT), head).len(), EXPECTED_COMMIT_ITEMS);
+    let detached = effect(&commit(SINGLE_PARENT), ContextCommand::CheckoutCommit, head)
+        .expect("checkout commit");
+    assert!(matches!(
+        plan_operation(detached),
+        MutationOperation::CheckoutCommit { commit_oid } if commit_oid == FEATURE_OID
+    ));
+    assert!(matches!(
+        effect(&commit(SINGLE_PARENT), ContextCommand::CopySha, head),
+        Ok(ContextEffect::Copy(sha)) if sha == FEATURE_OID
+    ));
+    let mut menu = ContextMenu::default();
+    menu.open(commit(SINGLE_PARENT));
+    menu.activate(ContextCommand::CreateBranch, head).expect("prompt");
+    menu.set_prompt_text("topic".to_owned());
+    let created = menu.submit_prompt().expect("plan").expect("some");
+    assert!(matches!(
+        &created.operations[..],
+        [MutationOperation::CreateBranch { request }]
+            if request.branch_name == "topic" && request.start_point == FEATURE_OID
+    ));
+    menu.open(commit(SINGLE_PARENT));
+    menu.activate(ContextCommand::CreateTag, head).expect("prompt");
+    menu.set_prompt_text("release".to_owned());
+    let tagged = menu.submit_prompt().expect("plan").expect("some");
+    assert!(matches!(
+        &tagged.operations[..],
+        [MutationOperation::CreateTag { request }]
+            if request.tag_name == "release" && request.target_oid == FEATURE_OID
+    ));
+}
+
+#[test]
+fn revert_uses_the_first_parent_for_merges_and_refuses_roots() {
+    let data = data();
+    let head = data.head_branch();
+    assert!(!enabled(&commit(NO_PARENTS), head, ContextCommand::Revert));
+    assert!(matches!(
+        effect(&commit(NO_PARENTS), ContextCommand::Revert, head),
+        Err(OperationRefusal::RootCommit)
+    ));
+    let plain = effect(&commit(SINGLE_PARENT), ContextCommand::Revert, head).expect("revert");
+    assert!(matches!(
+        plan_operation(plain),
+        MutationOperation::RevertCommit { request } if request.mainline_parent_index.is_none()
+    ));
+    let merge = effect(&commit(MERGE_PARENTS), ContextCommand::Revert, head).expect("revert");
+    assert!(matches!(
+        plan_operation(merge),
+        MutationOperation::RevertCommit { request } if request.mainline_parent_index == Some(1)
+    ));
+}
+
+#[test]
+fn reset_modes_target_the_checked_out_branch_and_hard_needs_confirmation() {
+    let data = data();
+    let head = data.head_branch();
+    let modes = [
+        (ContextCommand::ResetSoft, ResetMode::Soft),
+        (ContextCommand::ResetMixed, ResetMode::Mixed),
+        (ContextCommand::ResetHard, ResetMode::Hard),
+    ];
+    assert_eq!(modes.len(), 3);
+    for (command, mode) in modes {
+        let planned = effect(&commit(SINGLE_PARENT), command, head).expect("reset");
+        assert!(matches!(
+            plan_operation(planned),
+            MutationOperation::ResetBranch { request }
+                if request.branch_name == "main"
+                    && request.target_oid == FEATURE_OID
+                    && request.mode == mode
+        ));
+    }
+    assert!(!enabled(&commit(SINGLE_PARENT), None, ContextCommand::ResetSoft));
+    assert!(matches!(
+        effect(&commit(SINGLE_PARENT), ContextCommand::ResetSoft, None),
+        Err(OperationRefusal::NoCurrentBranch)
+    ));
+    let mut menu = ContextMenu::default();
+    menu.open(commit(SINGLE_PARENT));
+    assert!(menu.activate(ContextCommand::ResetHard, head).expect("first").is_none());
+    assert!(menu.activate(ContextCommand::ResetHard, head).expect("second").is_some());
+}
+
+#[test]
+fn stash_menu_pops_the_selected_entry() {
+    let data = data();
+    let target = data.context_target("stash:0").expect("stash target");
+    let rows = items(&target, data.head_branch());
+    assert_eq!(rows.len(), 1);
+    let popped = effect(&target, ContextCommand::PopStash, data.head_branch()).expect("pop");
+    assert!(matches!(
+        plan_operation(popped),
+        MutationOperation::PopStash { request }
+            if request.index == 0 && request.oid == HEAD_OID && !request.reinstate_index
+    ));
+}

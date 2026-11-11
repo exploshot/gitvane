@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window};
+use gpui::{App, ClickEvent, Div, ElementId, MouseDownEvent, Stateful, Window};
 
 use crate::theme;
 
 pub type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 pub type ActionHandler<A> = Rc<dyn Fn(A, &mut App)>;
 
 pub fn pressable(

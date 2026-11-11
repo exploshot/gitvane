@@ -19,6 +19,7 @@ const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
+    Dashboard,
     Workspace,
     Settings,
 }
@@ -43,6 +44,14 @@ impl ShellNavigation {
             self.previous = self.page;
         }
         self.page = page;
+    }
+
+    pub fn reveal(&mut self, page: ShellPage) {
+        if self.page == ShellPage::Settings {
+            self.previous = page;
+        } else {
+            self.page = page;
+        }
     }
 
     pub fn close_settings(&mut self) {

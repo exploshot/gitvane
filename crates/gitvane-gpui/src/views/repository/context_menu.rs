@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::{RepositoryState, RepositoryView};
-use crate::atoms::{edited_query, search_field};
+use crate::atoms::{edited_query, placeholder_field, search_field, typed_query};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
 use crate::messages::MessageSeverity;
@@ -117,8 +117,12 @@ impl RepositoryView {
         let focused = self.context_focus.is_focused(window);
         let field = self.context.prompt().and_then(|(command, text)| {
             let label = command.prompt_label()?;
+            let field = match text {
+                Some(text) => search_field(CONTEXT_PROMPT_ID, text, label, focused),
+                None => placeholder_field(CONTEXT_PROMPT_ID, label, focused),
+            };
             Some(
-                search_field(CONTEXT_PROMPT_ID, text, label, focused)
+                field
                     .track_focus(&self.context_focus)
                     .on_mouse_down(
                         MouseButton::Left,
@@ -130,10 +134,10 @@ impl RepositoryView {
                         if event.keystroke.key == KEY_ENTER {
                             this.context_action(ContextAction::Submit, cx);
                         } else {
-                            let edited = this
-                                .context
-                                .prompt()
-                                .and_then(|(_, text)| edited_query(text, &event.keystroke));
+                            let edited = this.context.prompt().and_then(|(_, text)| match text {
+                                Some(text) => edited_query(text, &event.keystroke),
+                                None => typed_query(&event.keystroke),
+                            });
                             if let Some(edited) = edited {
                                 this.context.set_prompt_text(edited);
                                 cx.notify();

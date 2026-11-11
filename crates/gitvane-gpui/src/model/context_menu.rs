@@ -110,25 +110,23 @@ impl ContextCommand {
     }
 
     fn job(self) -> Option<(&'static str, &'static str)> {
-        Some(match self {
+        match self {
             Self::Checkout | Self::CheckoutCommit => {
-                (copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)
+                Some((copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED))
             }
-            Self::Rename => (copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED),
-            Self::Delete | Self::DeleteTag => (copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED),
-            Self::SetUpstream => (copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED),
-            Self::CreateTag => (copy::JOB_CONTEXT_TAG, copy::TAG_FAILED),
-            Self::CreateBranch => (copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED),
-            Self::Revert => (copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED),
+            Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
+            Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
+            Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
+            Self::CreateTag => Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED)),
+            Self::CreateBranch => Some((copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED)),
+            Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
-                (copy::JOB_CONTEXT_RESET, copy::RESET_FAILED)
+                Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
-            Self::PopStash => (copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED),
-            Self::Merge => (copy::JOB_MERGING, copy::MERGE_FAILED),
-            Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => {
-                return None;
-            }
-        })
+            Self::PopStash => Some((copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED)),
+            Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
+            Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => None,
+        }
     }
 }
 
@@ -364,7 +362,7 @@ pub fn submit(
 #[derive(Debug, Clone)]
 struct Prompt {
     command: ContextCommand,
-    text: String,
+    text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -379,14 +377,11 @@ pub struct ContextMenu {
     open: Option<Open>,
 }
 
-fn initial_text(target: &ContextTarget, command: ContextCommand) -> String {
+fn initial_text(target: &ContextTarget, command: ContextCommand) -> Option<String> {
     match (target, command) {
-        (ContextTarget::Branch(branch), ContextCommand::Rename) => branch.name.clone(),
-        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => match &branch.upstream {
-            Some(upstream) => upstream.clone(),
-            None => String::new(),
-        },
-        _ => String::new(),
+        (ContextTarget::Branch(branch), ContextCommand::Rename) => Some(branch.name.clone()),
+        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => branch.upstream.clone(),
+        _ => None,
     }
 }
 
@@ -411,14 +406,14 @@ impl ContextMenu {
         self.open.as_ref().and_then(|open| open.confirming)
     }
 
-    pub fn prompt(&self) -> Option<(ContextCommand, &str)> {
+    pub fn prompt(&self) -> Option<(ContextCommand, Option<&str>)> {
         let prompt = self.open.as_ref()?.prompt.as_ref()?;
-        Some((prompt.command, prompt.text.as_str()))
+        Some((prompt.command, prompt.text.as_deref()))
     }
 
     pub fn set_prompt_text(&mut self, text: String) {
         if let Some(prompt) = self.open.as_mut().and_then(|open| open.prompt.as_mut()) {
-            prompt.text = text;
+            prompt.text = Some(text);
         }
     }
 
@@ -457,7 +452,8 @@ impl ContextMenu {
         let Some(prompt) = open.prompt.as_ref() else {
             return Ok(None);
         };
-        let plan = submit(&open.target, prompt.command, &prompt.text)?;
+        let text = prompt.text.as_deref().ok_or(OperationRefusal::EmptyName)?;
+        let plan = submit(&open.target, prompt.command, text)?;
         self.open = None;
         Ok(Some(plan))
     }

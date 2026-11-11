@@ -30,7 +30,7 @@ pub use pressable::{ActionHandler, ClickHandler, action_click, pressable};
 pub use progress_bar::{progress_bar, progress_bar_indeterminate};
 pub use rail_item::rail_item;
 pub use ref_chip::ref_chip;
-pub use search_field::{edited_query, search_field};
+pub use search_field::{edited_query, placeholder_field, search_field, typed_query};
 pub use split_handle::split_handle;
 pub use status_dot::status_dot;
 pub use stepper::stepper;

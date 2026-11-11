@@ -187,7 +187,7 @@ fn rename_and_upstream_collect_a_name_before_planning() {
     let mut menu = ContextMenu::default();
     menu.open(feature());
     assert!(menu.activate(ContextCommand::Rename, None).expect("prompt").is_none());
-    assert_eq!(menu.prompt(), Some((ContextCommand::Rename, "feature")));
+    assert_eq!(menu.prompt(), Some((ContextCommand::Rename, Some("feature"))));
     menu.set_prompt_text("   ".to_owned());
     assert!(matches!(menu.submit_prompt(), Err(OperationRefusal::EmptyName)));
     menu.set_prompt_text("renamed".to_owned());

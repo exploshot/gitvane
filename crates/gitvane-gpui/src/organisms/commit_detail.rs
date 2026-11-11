@@ -10,10 +10,10 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DETAIL_BACK_ID, DETAIL_BLAME_ID, DETAIL_EMPTY_SELECTOR, DETAIL_FILES_EYEBROW_SELECTOR,
-    DETAIL_HISTORY_ID, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR, DETAIL_SUMMARY_SELECTOR,
-    DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID, INSPECTION_LIST_SELECTOR,
-    INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id, detail_directory_selector,
-    detail_file_id, detail_file_selector, inspection_row_selector,
+    DETAIL_HISTORY_ID, DETAIL_LIST_ID, DETAIL_LIST_SELECTOR, DETAIL_MISSING_SHA_SELECTOR,
+    DETAIL_SUMMARY_SELECTOR, DETAIL_TOOLBAR_SELECTOR, DETAIL_VIEW_TOGGLE_ID, INSPECTION_LIST_ID,
+    INSPECTION_LIST_SELECTOR, INSPECTOR_SELECTOR, INSPECTOR_TOGGLE_ID, detail_directory_id,
+    detail_directory_selector, detail_file_id, detail_file_selector, inspection_row_selector,
 };
 use crate::model::{
     Before, DetailModel, DetailRow, DetailStatus, InspectionMode, InspectionModel,
@@ -81,6 +81,7 @@ fn clock_notice(line: &'static str, detail: Option<&'static str>, sha: Option<&s
         )
         .children(sha.map(|sha| {
             div()
+                .debug_selector(|| DETAIL_MISSING_SHA_SELECTOR.to_owned())
                 .px(px(theme::DETAIL_PADDING_PX))
                 .pb(px(theme::DETAIL_SECTION_GAP_PX))
                 .font_family(theme::MONO_FONT_FAMILY)

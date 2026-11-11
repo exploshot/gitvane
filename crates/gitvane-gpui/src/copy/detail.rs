@@ -15,7 +15,8 @@ pub const DETAIL_COMMIT_LABEL: &str = "commit";
 pub const DETAIL_PARENT_LABEL: &str = "parent";
 pub const DETAIL_ROOT_PARENT: &str = "root commit";
 pub const DETAIL_ROOT_DIFF: &str = "First commit — all files are additions against an empty tree.";
-pub const DETAIL_SELECTED_GUIDANCE: &str = "History indexing will reveal it if it is reachable. You can also select another commit from the graph.";
+pub const DETAIL_SELECTED_GUIDANCE: &str =
+    "History indexing will reveal it if reachable. You can also select another commit.";
 pub const HASH_PREVIOUS: &str = "Previous commit";
 pub const HASH_MERGED: &str = "Merged commit";
 pub const HASH_PREVIOUS_HINT: &str =

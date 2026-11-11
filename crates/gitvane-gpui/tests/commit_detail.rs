@@ -1,17 +1,26 @@
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gitvane_gpui::atoms::visible_rows;
-use gitvane_gpui::element_ids::{DETAIL_MERGE_NOTE_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR};
+use gitvane_gpui::element_ids::{
+    DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DETAIL_MERGE_NOTE_SELECTOR,
+    DETAIL_MISSING_SHA_SELECTOR, DETAIL_ROOT_NOTE_SELECTOR, detail_hash_copy_selector,
+    detail_hash_reveal_selector,
+};
 use gitvane_gpui::model::times::relative_long;
 use gitvane_gpui::model::{
     CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
     GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
 };
 use gitvane_gpui::molecules::{CommitHeaderProps, HashAction, commit_header};
+use gitvane_gpui::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail};
 use gitvane_gpui::{copy, theme};
-use gpui::{AppContext, Context, IntoElement, Render, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    AppContext, Context, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext,
+    Window,
+};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, GraphLayoutRow, GraphPage,
@@ -539,4 +548,103 @@ fn the_root_note_shows_only_for_a_commit_without_parents() {
         .collect();
     assert_eq!(notes.len(), graph.len());
     assert_eq!(notes, [(false, true), (false, false), (true, false)]);
+}
+
+struct DetailHost {
+    model: DetailModel,
+    scroll: ScrollHandle,
+    inspection_scroll: ScrollHandle,
+    layout: SplitLayout,
+    intents: Rc<RefCell<Vec<DetailIntent>>>,
+}
+
+impl Render for DetailHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let intents = Rc::clone(&self.intents);
+        let actions = DetailActions {
+            on_file: Rc::new(|_, _| {}),
+            on_intent: Rc::new(move |intent, _| intents.borrow_mut().push(intent)),
+        };
+        commit_detail(
+            &CommitDetail {
+                model: &self.model,
+                scroll: &self.scroll,
+                inspection_scroll: &self.inspection_scroll,
+                layout: &self.layout,
+            },
+            &actions,
+        )
+    }
+}
+
+fn mount_detail(
+    cx: &mut TestAppContext,
+    model: DetailModel,
+) -> (&mut VisualTestContext, Rc<RefCell<Vec<DetailIntent>>>) {
+    let intents = Rc::new(RefCell::new(Vec::new()));
+    let host = DetailHost {
+        model,
+        scroll: ScrollHandle::new(),
+        inspection_scroll: ScrollHandle::new(),
+        layout: SplitLayout::new(SplitSide::Inspector),
+        intents: Rc::clone(&intents),
+    };
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    (window, intents)
+}
+
+fn ready_detail(graph: &GraphModel, index: usize) -> DetailModel {
+    let mut detail = DetailModel::default();
+    let generation = detail.begin(header(graph, index));
+    let files = vec![summary("a.rs", DiffFileStatus::Modified)];
+    assert_eq!(detail.apply(generation, Ok(files)), DetailEffect::Applied);
+    assert_eq!(detail.status(), DetailStatus::Ready);
+    detail
+}
+
+#[test]
+fn the_hash_action_dispatches_copy_hash_with_the_full_sha() {
+    let graph = graph();
+    let mut cx = TestAppContext::single();
+    let (window, intents) = mount_detail(&mut cx, ready_detail(&graph, 1));
+    assert!(support::bounds(window, DETAIL_HEADER_SELECTOR.to_owned()).is_some());
+    assert!(intents.borrow().is_empty());
+    support::click(window, detail_hash_copy_selector(&sha(1)));
+    assert_eq!(*intents.borrow(), vec![DetailIntent::CopyHash(sha(1))]);
+}
+
+#[test]
+fn the_parent_row_dispatches_navigate_with_the_parent_sha() {
+    let graph = graph();
+    let mut cx = TestAppContext::single();
+    let (window, intents) = mount_detail(&mut cx, ready_detail(&graph, 1));
+    assert!(intents.borrow().is_empty());
+    support::click(window, detail_hash_reveal_selector(&sha(2)));
+    assert_eq!(*intents.borrow(), vec![DetailIntent::Navigate(sha(2))]);
+}
+
+#[test]
+fn the_idle_detail_renders_the_clock_notice_without_a_missing_sha() {
+    let mut cx = TestAppContext::single();
+    let model = DetailModel::default();
+    assert_eq!(model.status(), DetailStatus::Idle);
+    let (window, intents) = mount_detail(&mut cx, model);
+    assert!(support::bounds(window, DETAIL_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, DETAIL_MISSING_SHA_SELECTOR.to_owned()).is_none());
+    assert!(support::bounds(window, DETAIL_HEADER_SELECTOR.to_owned()).is_none());
+    assert!(intents.borrow().is_empty());
+}
+
+#[test]
+fn a_missing_commit_renders_the_clock_notice_with_its_sha() {
+    let mut cx = TestAppContext::single();
+    let mut model = DetailModel::default();
+    model.mark_commit_missing(&sha(COMMITS));
+    assert_eq!(model.status(), DetailStatus::Unavailable(Unavailable::Commit));
+    assert_eq!(model.missing_sha(), Some(sha(COMMITS).as_str()));
+    let (window, _) = mount_detail(&mut cx, model);
+    assert!(support::bounds(window, DETAIL_EMPTY_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, DETAIL_MISSING_SHA_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, DETAIL_HEADER_SELECTOR.to_owned()).is_none());
 }

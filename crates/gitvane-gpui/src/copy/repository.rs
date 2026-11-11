@@ -37,6 +37,19 @@ pub fn history_search_status(matches: usize, complete: bool) -> String {
     format!("{matches} {scope}")
 }
 
+pub const CODE_SEARCH_TOGGLE: &str = "Code search";
+pub const CODE_SEARCH_PLACEHOLDER: &str = "String or regex";
+pub const CODE_SEARCH_RUN: &str = "Search";
+pub const CODE_SEARCH_MODE_STRING: &str = "String (-S)";
+pub const CODE_SEARCH_MODE_REGEX: &str = "Changed lines (-G)";
+pub const CODE_SEARCH_IDLE: &str = "Search the code history";
+pub const CODE_SEARCH_SEARCHING: &str = "Searching…";
+pub const CODE_SEARCH_EMPTY: &str = "No matching commits";
+pub const CODE_SEARCH_FOUND: &str = "Matching commits";
+pub const CODE_SEARCH_TRUNCATED: &str = "Search stopped at its commit or result bound";
+pub const CODE_SEARCH_FAILED: &str = "Code history search is unavailable";
+pub const JOB_CODE_SEARCH: &str = "Searching code history";
+pub const CODE_SEARCH_NOT_LOADED: &str = "The commit is not in the loaded history yet";
 pub const GRAPH_COLUMN_MESSAGE: &str = "Message";
 pub const GRAPH_COLUMN_AUTHOR: &str = "Author";
 pub const GRAPH_COLUMN_SHA: &str = "SHA";

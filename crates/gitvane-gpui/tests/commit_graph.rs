@@ -5,15 +5,16 @@ use std::sync::Arc;
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    CommitSelection, GraphColumn, GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest,
-    SelectionGesture,
+    CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
+    GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest, SelectionGesture,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use shared_errors::Error;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
+    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, HistorySearchHit,
+    HistorySearchMode, HistorySearchOutcome, Signature,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
@@ -89,6 +90,76 @@ fn linked_pair(first_lane: usize, parent_row: usize) -> GraphPage {
     pair.layout[0].edges = vec![GraphLayoutEdge { parent_sha: sha(1), parent_lane: 0, parent_row }];
     pair.layout[1].edges = Vec::new();
     pair
+}
+
+fn outcome(hits: usize, truncated: bool) -> HistorySearchOutcome {
+    HistorySearchOutcome {
+        hits: (0..hits)
+            .map(|index| HistorySearchHit { sha: sha(index), summary: format!("commit {index}") })
+            .collect(),
+        examined: 10,
+        truncated,
+    }
+}
+
+#[test]
+fn a_blank_pattern_never_starts_a_code_search() {
+    let mut search = CodeSearchModel::default();
+    assert!(!search.can_search());
+    assert!(search.begin().is_none());
+    search.edit("   ".to_owned());
+    assert!(search.begin().is_none());
+    assert_eq!(search.status(), CodeSearchStatus::Idle);
+    search.edit(" needle ".to_owned());
+    search.set_mode(HistorySearchMode::ChangedLines);
+    let (_, request) = search.begin().unwrap();
+    assert_eq!(request.pattern, "needle");
+    assert_eq!(request.mode, HistorySearchMode::ChangedLines);
+    assert_eq!(search.status(), CodeSearchStatus::Searching);
+    assert!(search.begin().is_none());
+}
+
+#[test]
+fn code_search_results_map_to_a_status_and_stale_runs_are_dropped() {
+    let cases = [
+        (outcome(0, false), CodeSearchStatus::Empty, 0),
+        (outcome(3, false), CodeSearchStatus::Found, 3),
+        (outcome(3, true), CodeSearchStatus::Truncated, 3),
+    ];
+    let population = cases.len();
+    let mut mapped = 0;
+    for (found, status, hits) in cases {
+        let mut search = CodeSearchModel::default();
+        search.edit("needle".to_owned());
+        let (generation, _) = search.begin().unwrap();
+        assert_eq!(search.apply(generation, Ok(found)), CodeSearchEffect::Applied);
+        assert_eq!((search.status(), search.hits().len()), (status, hits));
+        mapped += 1;
+    }
+    assert_eq!(mapped, population);
+    assert!(mapped >= 3);
+    let mut search = CodeSearchModel::default();
+    search.edit("needle".to_owned());
+    let (first, _) = search.begin().unwrap();
+    search.apply(first, Ok(outcome(1, false)));
+    let (second, _) = search.begin().unwrap();
+    assert_eq!(search.apply(first, Ok(outcome(5, false))), CodeSearchEffect::Stale);
+    assert!(search.hits().is_empty());
+    let failure = Error::Validation { reason: "broken".to_owned() };
+    assert!(matches!(search.apply(second, Err(failure)), CodeSearchEffect::Failed(_)));
+    assert_eq!(search.status(), CodeSearchStatus::Failed);
+}
+
+#[test]
+fn a_pattern_over_the_byte_bound_is_refused() {
+    let mut search = CodeSearchModel::default();
+    search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES));
+    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
+    search.edit("a".repeat(theme::CODE_SEARCH_MAX_PATTERN_BYTES + 1));
+    assert_eq!(search.pattern().len(), theme::CODE_SEARCH_MAX_PATTERN_BYTES);
+    assert!(!search.is_open());
+    search.toggle();
+    assert!(search.is_open());
 }
 
 fn expired() -> Error {

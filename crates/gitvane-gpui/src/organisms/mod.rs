@@ -1,6 +1,7 @@
 mod account_connect;
 mod attention_panel;
 mod background_jobs;
+mod code_search;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
@@ -31,6 +32,7 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use commit_composer::{CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,

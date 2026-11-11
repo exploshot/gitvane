@@ -10,8 +10,8 @@ use gpui::{
 };
 use shared_errors::{Error, Result};
 use shared_types::{
-    CommitIdentity, DiffFile, DiffFileSummary, GraphPage, ImageBlobRead, RepositoryStatus,
-    RepositoryUnavailableReason,
+    CommitIdentity, DiffFile, DiffFileSummary, GraphPage, HistorySearchMode, ImageBlobRead,
+    RepositoryStatus, RepositoryUnavailableReason,
 };
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -21,29 +21,30 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
-    OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID, WORKING_FILTER_ID,
-    WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID,
+    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SPLIT_HANDLE_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
-    Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    ComposerField, ComposerModel, ComposerRefusal, DetailEffect, DetailModel, DiffEffect,
-    DiffLayout, DiffModel, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns,
-    GraphModel, HunkAction as HunkKind, InspectionEffect, InspectionMode, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RepositoryData, SelectionGesture,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
+    Before, CodeSearchEffect, CodeSearchModel, CommandsModel, CommitDrafts, CommitHeader,
+    CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal, DetailEffect,
+    DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget, FileInspection, FileLocation,
+    GraphColumn, GraphColumns, GraphModel, HunkAction as HunkKind, InspectionEffect,
+    InspectionMode, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect,
+    RepositoryData, SelectionGesture, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, empty_state, hunk_actions};
 use crate::organisms::{
-    CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
+    DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
+    SelectRef, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingTree, commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
     repository_sidebar, working_tree,
 };
 use crate::runtime::{
@@ -88,6 +89,8 @@ pub struct RepositoryView {
     graph_selected: Option<String>,
     graph_members: CommitSelection,
     graph_columns: GraphColumns,
+    code_search: CodeSearchModel,
+    code_search_focus: FocusHandle,
     graph_menu: Option<String>,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
@@ -162,6 +165,8 @@ impl RepositoryView {
             graph_selected: None,
             graph_members: CommitSelection::default(),
             graph_columns: GraphColumns::default(),
+            code_search: CodeSearchModel::default(),
+            code_search_focus: cx.focus_handle(),
             graph_menu: None,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
@@ -1071,6 +1076,47 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn run_code_search(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, request)) = self.code_search.begin() else {
+            return;
+        };
+        let loading = self.runtime.history_search(self.path.clone(), request);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_CODE_SEARCH, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if let CodeSearchEffect::Failed(detail) =
+                        view.code_search.apply(generation, outcome)
+                    {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push(copy::CODE_SEARCH_FAILED, Some(detail), cx)
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
+        let located = self
+            .graph
+            .index_of(sha)
+            .zip(self.graph.detail(sha).map(|(node, _)| node.parents.clone()));
+        let Some((index, parents)) = located else {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
+            return;
+        };
+        let offset = index as f32 * theme::COMMIT_ROW_HEIGHT_PX;
+        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-offset)));
+        self.select_commit(sha, parents, SelectionGesture::Replace, cx);
+    }
+
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {
         self.graph_columns.begin(column, pointer_x);
         cx.notify();
@@ -1211,8 +1257,64 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.begin_column_drag(column, pointer_x, cx));
             })
         };
+        let code_input = search_field(
+            CODE_SEARCH_INPUT_ID,
+            self.code_search.pattern(),
+            copy::CODE_SEARCH_PLACEHOLDER,
+            self.code_search_focus.is_focused(window),
+        )
+        .track_focus(&self.code_search_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.code_search_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "enter" {
+                this.run_code_search(cx);
+            } else if let Some(pattern) = edited_query(this.code_search.pattern(), &event.keystroke)
+            {
+                this.code_search.edit(pattern);
+                cx.notify();
+            }
+        }));
+        let code_handlers = CodeSearchHandlers {
+            mode: {
+                let entity = entity.clone();
+                Rc::new(move |mode: HistorySearchMode, cx: &mut App| {
+                    entity.update(cx, |view, cx| {
+                        view.code_search.set_mode(mode);
+                        cx.notify();
+                    });
+                })
+            },
+            run: {
+                let entity = entity.clone();
+                Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_code_search(cx)))
+            },
+            reveal: {
+                let entity = entity.clone();
+                Rc::new(move |sha: &str, cx: &mut App| {
+                    entity.update(cx, |view, cx| view.reveal_commit(sha, cx))
+                })
+            },
+        };
+        let code_panel = self
+            .code_search
+            .is_open()
+            .then(|| code_search_panel(div().child(code_input), &self.code_search, &code_handlers));
+        let toggle = action_button(
+            CODE_SEARCH_TOGGLE_ID,
+            copy::CODE_SEARCH_TOGGLE,
+            true,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.code_search.toggle();
+                cx.notify();
+            }),
+        );
         let history = commit_graph(
-            div().child(search),
+            div().flex().items_center().gap_2().child(div().flex_1().child(search)).child(toggle),
             &CommitGraph {
                 model: &self.graph,
                 query: &self.graph_query,
@@ -1229,6 +1331,14 @@ impl RepositoryView {
             &on_uncommitted,
             &on_column,
         );
+        let history = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(code_panel)
+            .child(history);
         let on_layout: LayoutAction = {
             let entity = entity.clone();
             Rc::new(move |layout: DiffLayout, cx: &mut App| {

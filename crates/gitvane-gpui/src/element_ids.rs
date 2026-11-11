@@ -281,6 +281,24 @@ pub fn graph_column_handle_id(label: &str) -> SharedString {
     SharedString::from(graph_column_handle_selector(label))
 }
 
+pub const CODE_SEARCH_TOGGLE_ID: &str = "code-search-toggle";
+pub const CODE_SEARCH_INPUT_ID: &str = "code-search-input";
+pub const CODE_SEARCH_HITS_ID: &str = "code-search-hits";
+pub const CODE_SEARCH_RUN_ID: &str = "code-search-run";
+pub const CODE_SEARCH_MODE_STRING_ID: &str = "code-search-mode-string";
+pub const CODE_SEARCH_MODE_REGEX_ID: &str = "code-search-mode-regex";
+pub const CODE_SEARCH_PANEL_SELECTOR: &str = "code-search-panel";
+pub const CODE_SEARCH_STATUS_SELECTOR: &str = "code-search-status";
+const CODE_SEARCH_HIT_PREFIX: &str = "code-search-hit-";
+
+pub fn code_search_hit_selector(sha: &str) -> String {
+    format!("{CODE_SEARCH_HIT_PREFIX}{sha}")
+}
+
+pub fn code_search_hit_id(sha: &str) -> SharedString {
+    SharedString::from(code_search_hit_selector(sha))
+}
+
 pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
 pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";

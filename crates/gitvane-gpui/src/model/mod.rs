@@ -1,5 +1,6 @@
 mod account_form;
 mod attention;
+mod code_search;
 mod commit_selection;
 mod composer;
 mod conflicts;
@@ -43,6 +44,7 @@ pub use account_form::{
     sign_in_finished, sign_in_line,
 };
 pub use attention::{AttentionGroupView, AttentionState, AttentionView};
+pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{

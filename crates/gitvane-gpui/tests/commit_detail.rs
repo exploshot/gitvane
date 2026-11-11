@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use gitvane_gpui::atoms::visible_rows;
+use gitvane_gpui::model::times::relative_long;
 use gitvane_gpui::model::{
     CommitHeader, DetailEffect, DetailModel, DetailRow, DetailStatus, DiffModel, FileLocation,
     GraphModel, SplitDrag, SplitLayout, SplitSide, Unavailable,
@@ -16,6 +17,7 @@ const HUGE_FILES: usize = 100_000;
 const VIEWPORT_PX: f32 = 220.0;
 const COMMITS: usize = 3;
 const SNAPSHOT: &str = "snapshot";
+const NOW_SECONDS: i64 = 1_700_000_000 + 7_200;
 
 fn sha(index: usize) -> String {
     format!("{:x}{:039}", index + 1, 0)
@@ -81,8 +83,8 @@ fn summary(path: &str, status: DiffFileStatus) -> DiffFileSummary {
 }
 
 fn header(model: &GraphModel, index: usize) -> CommitHeader {
-    let (node, date) = model.detail(&sha(index)).unwrap();
-    CommitHeader::new(node, date)
+    let (node, _) = model.detail(&sha(index)).unwrap();
+    CommitHeader::new(node, NOW_SECONDS)
 }
 
 #[test]
@@ -107,7 +109,7 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
     let shown = detail.header().unwrap();
     assert_eq!(shown.short.len(), theme::SHORT_SHA_LEN);
     assert_eq!(shown.body.as_ref().map(|body| body.as_ref()), Some("why"));
-    assert!(shown.lineage().contains(copy::DETAIL_MERGE_COMMIT));
+    assert_eq!(shown.parents.len(), 2);
     assert_eq!(detail.len(), 2);
     let renamed = detail.file(1).unwrap();
     assert_eq!(renamed.title.as_ref(), "old.rs → new.rs");
@@ -115,22 +117,69 @@ fn selecting_a_graph_commit_yields_its_header_and_file_list() {
 }
 
 #[test]
-fn header_lineage_distinguishes_root_single_parent_and_merge() {
+fn header_carries_identity_full_parents_and_relative_time() {
     let graph = graph();
-    let lineages: Vec<String> =
-        (0..COMMITS).map(|index| header(&graph, index).lineage().to_string()).collect();
-    assert_eq!(lineages[0], "Merge commit · Parents: 2000000, 3000000");
-    assert_eq!(lineages[1], "Parents: 3000000");
-    assert_eq!(lineages[2], "Root commit");
-    assert_eq!(lineages.len(), graph.len());
-    assert!(header(&graph, 1).body.is_none());
+    let headers: Vec<CommitHeader> = (0..COMMITS).map(|index| header(&graph, index)).collect();
+    assert_eq!(headers.len(), graph.len());
+    assert_eq!(headers[0].parents, vec![sha(1), sha(2)]);
+    assert_eq!(headers[1].parents, vec![sha(2)]);
+    assert!(headers[2].parents.is_empty());
+    assert_eq!(headers[0].sha, sha(0));
+    assert_eq!(headers[0].author.as_ref(), "Ada");
+    assert_eq!(headers[0].initials.as_ref(), "AD");
+    assert_eq!(headers[0].committed.as_ref(), "committed 2 hours ago");
+    assert!(headers[1].body.is_none());
     assert!(graph.detail(&sha(COMMITS)).is_none());
+}
+
+#[test]
+fn relative_long_picks_the_unit_and_singular_phrase() {
+    let at = |elapsed: i64| relative_long(NOW_SECONDS, NOW_SECONDS - elapsed);
+    let cases = [
+        (0, "now"),
+        (44, "now"),
+        (45, "45 seconds ago"),
+        (60, "1 minute ago"),
+        (3_599, "59 minutes ago"),
+        (3_600, "1 hour ago"),
+        (86_399, "23 hours ago"),
+        (86_400, "yesterday"),
+        (172_800, "2 days ago"),
+    ];
+    let observed: Vec<String> = cases.iter().map(|(elapsed, _)| at(*elapsed)).collect();
+    assert_eq!(observed.len(), cases.len());
+    for ((_, expected), observed) in cases.iter().zip(&observed) {
+        assert_eq!(observed, expected);
+    }
+}
+
+#[test]
+fn copying_a_hash_is_remembered_until_the_next_commit_begins() {
+    let graph = graph();
+    let mut detail = DetailModel::default();
+    assert!(detail.copied().is_none());
+    detail.begin(header(&graph, 0));
+    detail.mark_copied(&sha(1));
+    assert_eq!(detail.copied(), Some(sha(1).as_str()));
+    detail.begin(header(&graph, 1));
+    assert!(detail.copied().is_none());
+}
+
+#[test]
+fn hash_tooltips_join_explanation_reveal_and_sha() {
+    assert_eq!(
+        copy::hash_reveal_tooltip(Some(copy::HASH_MERGED_HINT), "abc"),
+        format!("{}\n{}\nabc", copy::HASH_MERGED_HINT, copy::HASH_REVEAL)
+    );
+    assert_eq!(copy::hash_reveal_tooltip(None, "abc"), format!("{}\nabc", copy::HASH_REVEAL));
+    assert_eq!(copy::hash_copy_tooltip("abc"), format!("{}\nabc", copy::HASH_COPY));
 }
 
 #[test]
 fn missing_commit_is_an_explicit_unavailable_state() {
     let mut detail = DetailModel::default();
-    detail.mark_commit_missing();
+    detail.mark_commit_missing(&sha(1));
+    assert_eq!(detail.missing_sha(), Some(sha(1).as_str()));
     assert_eq!(detail.status(), DetailStatus::Unavailable(Unavailable::Commit));
     assert!(detail.header().is_none());
     assert!(!Unavailable::Commit.line().is_empty());
@@ -257,11 +306,6 @@ fn reset_returns_the_detail_to_idle_and_drops_in_flight_loads() {
         DetailEffect::Stale
     );
     assert!(detail.is_empty());
-}
-
-#[test]
-fn separator_joins_the_signature() {
-    assert_eq!(copy::detail_signature("Ada", "today"), format!("Ada{}today", copy::SEPARATOR));
 }
 
 const TREE_PATHS: [&str; 5] =

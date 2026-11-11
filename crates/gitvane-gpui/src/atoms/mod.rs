@@ -1,3 +1,4 @@
+mod avatar;
 mod badge;
 mod button;
 mod diff_line;
@@ -19,6 +20,7 @@ mod toggle;
 mod tooltip;
 mod virtual_list;
 
+pub use avatar::avatar;
 pub use badge::{BadgeTone, badge};
 pub use button::{action_button, text_action};
 pub use diff_line::diff_line;

@@ -5,7 +5,7 @@ use crate::theme::ICON_SIZE_PX;
 pub use gpui_kit_assets::IconName;
 
 gpui_kit_assets::icon_assets!(pub IconAssets, [
-    Check, CircleCheck, CircleX, Ellipsis, File, Folder, GitBranch, House, LoaderCircle, Search,
+    Check, CircleCheck, CircleX, Clock, Copy, Ellipsis, File, Folder, GitBranch, House, LoaderCircle, Search,
     Settings, TriangleAlert, X,
 ]);
 

@@ -4,9 +4,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
-    SharedString, Stateful, WeakEntity, Window, div, px, rgb,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter, FocusHandle,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render,
+    ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -55,6 +55,7 @@ use crate::organisms::{
     discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
     working_tree,
 };
+use crate::pull_requests::now_seconds;
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
 };
@@ -589,12 +590,21 @@ impl RepositoryView {
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let Some((node, date)) = self.graph.detail(sha) else {
-            self.detail.mark_commit_missing();
+        let Some((node, _)) = self.graph.detail(sha) else {
+            self.detail.mark_commit_missing(sha);
             return;
         };
         let parents = node.parents.clone();
-        let generation = self.detail.begin(CommitHeader::new(node, date));
+        let now = match now_seconds() {
+            Ok(now) => now,
+            Err(error) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::DETAIL_LOAD_FAILED, Some(error.to_string()), cx)
+                });
+                return;
+            }
+        };
+        let generation = self.detail.begin(CommitHeader::new(node, now));
         self.detail_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.commit_files(self.path.clone(), sha.to_owned(), parents.clone());
         let messages = self.messages.clone();
@@ -705,6 +715,11 @@ impl RepositoryView {
             },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)
+            }
+            DetailIntent::CopyHash(sha) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
+                self.detail.mark_copied(&sha);
+                cx.notify();
             }
             DetailIntent::ToggleInspector => {
                 self.inspector.toggle();

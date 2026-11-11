@@ -11,17 +11,47 @@ pub const DETAIL_OUTSIDE_WINDOW_LINE: &str =
 pub const DETAIL_REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
 pub const DETAIL_PATH_MISSING: &str = "A changed file has no path";
 pub const DETAIL_NO_FILES: &str = "This commit has no changed files";
-pub const DETAIL_ROOT_COMMIT: &str = "Root commit";
-pub const DETAIL_MERGE_COMMIT: &str = "Merge commit";
+pub const DETAIL_COMMIT_LABEL: &str = "commit";
+pub const DETAIL_PARENT_LABEL: &str = "parent";
+pub const DETAIL_ROOT_PARENT: &str = "root commit";
+pub const DETAIL_ROOT_DIFF: &str = "First commit — all files are additions against an empty tree.";
+pub const DETAIL_SELECTED_GUIDANCE: &str = "History indexing will reveal it if it is reachable. You can also select another commit from the graph.";
+pub const HASH_PREVIOUS: &str = "Previous commit";
+pub const HASH_MERGED: &str = "Merged commit";
+pub const HASH_PREVIOUS_HINT: &str =
+    "The previous commit on the receiving branch. The diff below compares against this commit.";
+pub const HASH_MERGED_HINT: &str = "The tip of another history brought into this merge.";
+pub const HASH_MERGE_EXPLANATION: &str =
+    "This merge combines histories. The diff below compares with Previous commit.";
+pub const HASH_REVEAL: &str = "Show commit in History";
+pub const HASH_COPY: &str = "Copy full commit hash";
+pub const HASH_COPIED: &str = "Copied";
+pub const ANONYMOUS_INITIALS: &str = "?";
+pub const RELATIVE_NOW: &str = "now";
 pub const DETAIL_FILE_NOT_IN_DIFF: &str = "The selected file is not in the loaded diff";
 pub const JOB_LOADING_DETAIL: &str = "Loading commit details";
 
-pub fn detail_parents(parents: &[String]) -> String {
-    format!("Parents: {}", parents.join(", "))
+pub fn detail_committed(when: &str) -> String {
+    format!("committed {when}")
 }
 
-pub fn detail_signature(author: &str, date: &str) -> String {
-    format!("{author}{}{date}", super::SEPARATOR)
+pub fn hash_reveal_tooltip(explanation: Option<&str>, sha: &str) -> String {
+    let lines: Vec<&str> = explanation.into_iter().chain([HASH_REVEAL, sha]).collect();
+    lines.join(
+        "
+",
+    )
+}
+
+pub fn hash_copy_tooltip(sha: &str) -> String {
+    format!(
+        "{HASH_COPY}
+{sha}"
+    )
+}
+
+pub fn relative_plural(amount: i64, unit: &str) -> String {
+    format!("{amount} {unit} ago")
 }
 
 pub fn detail_files(count: usize) -> String {

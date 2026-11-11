@@ -9,21 +9,38 @@ use super::diff::{path_title, status_label};
 use super::file_tree::{DetailRow, TreePath, tree_rows};
 use super::inspection::InspectionModel;
 use super::repository::{LoadGate, unavailable_reason};
+use super::times::relative_long;
 use crate::copy;
 use crate::theme;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+const INITIALS_LENGTH: usize = 2;
+
+#[derive(Debug, Clone)]
 pub struct CommitHeader {
+    pub sha: String,
     pub short: String,
     pub summary: SharedString,
     pub body: Option<SharedString>,
-    pub signature: SharedString,
+    pub author: SharedString,
+    pub initials: SharedString,
+    pub committed: SharedString,
     pub parents: Vec<String>,
 }
 
+fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let letters: String = match words.as_slice() {
+        [] => copy::ANONYMOUS_INITIALS.to_owned(),
+        [only] => only.chars().take(INITIALS_LENGTH).collect(),
+        [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
+    };
+    letters.to_uppercase()
+}
+
 impl CommitHeader {
-    pub fn new(node: &CommitNode, date: &str) -> Self {
+    pub fn new(node: &CommitNode, now_seconds: i64) -> Self {
         Self {
+            sha: node.sha.clone(),
             short: node.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
             summary: SharedString::from(node.summary.clone()),
             body: node
@@ -32,33 +49,15 @@ impl CommitHeader {
                 .map(str::trim)
                 .filter(|body| !body.is_empty())
                 .map(|body| SharedString::from(body.to_owned())),
-            signature: SharedString::from(copy::detail_signature(&node.author.name, date)),
-            parents: node
-                .parents
-                .iter()
-                .map(|parent| parent.chars().take(theme::SHORT_SHA_LEN).collect())
-                .collect(),
+            author: SharedString::from(node.author.name.clone()),
+            initials: SharedString::from(initials(&node.author.name)),
+            committed: SharedString::from(copy::detail_committed(&relative_long(
+                now_seconds,
+                node.author.timestamp,
+            ))),
+            parents: node.parents.clone(),
         }
     }
-
-    pub fn lineage(&self) -> SharedString {
-        match self.parents.len() {
-            0 => SharedString::from(copy::DETAIL_ROOT_COMMIT),
-            1 => SharedString::from(copy::detail_parents(&self.parents)),
-            _ => SharedString::from(format!(
-                "{}{}{}",
-                copy::DETAIL_MERGE_COMMIT,
-                copy::SEPARATOR,
-                copy::detail_parents(&self.parents)
-            )),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LineCounts {
-    pub additions: u32,
-    pub deletions: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,6 +150,8 @@ pub struct DetailModel {
     gate: LoadGate,
     status: DetailStatus,
     header: Option<CommitHeader>,
+    missing: Option<String>,
+    copied: Option<String>,
     files: Vec<FileEntry>,
     paths: Vec<TreePath>,
     selected: Option<usize>,
@@ -182,12 +183,27 @@ impl DetailModel {
     pub fn begin(&mut self, header: CommitHeader) -> u64 {
         self.status = DetailStatus::Loading;
         self.header = Some(header);
+        self.missing = None;
+        self.copied = None;
         self.clear_files();
         self.gate.begin()
     }
 
-    pub fn mark_commit_missing(&mut self) {
+    pub fn mark_commit_missing(&mut self, sha: &str) {
         self.clear(DetailStatus::Unavailable(Unavailable::Commit));
+        self.missing = Some(sha.to_owned());
+    }
+
+    pub fn missing_sha(&self) -> Option<&str> {
+        self.missing.as_deref()
+    }
+
+    pub fn mark_copied(&mut self, sha: &str) {
+        self.copied = Some(sha.to_owned());
+    }
+
+    pub fn copied(&self) -> Option<&str> {
+        self.copied.as_deref()
     }
 
     pub fn reset(&mut self) {
@@ -198,6 +214,8 @@ impl DetailModel {
         self.gate.begin();
         self.status = status;
         self.header = None;
+        self.missing = None;
+        self.copied = None;
         self.clear_files();
     }
 

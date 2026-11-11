@@ -5,6 +5,8 @@ use shared_types::endpoint::{RepositoryEndpoint, repository_endpoint_uri};
 use shared_types::remote_clone::{
     CloneCredentialMode, CloneDepthMode, CloneDestination, CloneUrl, RemoteCloneRequest,
 };
+use shared_types::remote_connect::{USER_BYTES, ssh_label, valid_ssh_host};
+use shared_types::remote_path::is_valid_ssh_absolute_path;
 
 use super::form_focus::FieldFocus;
 use crate::copy;
@@ -14,9 +16,7 @@ const URL_PATH_SEPARATORS: [char; 2] = ['/', ':'];
 const GIT_SUFFIX: &str = ".git";
 const CURRENT_SEGMENT: &str = ".";
 const PARENT_SEGMENT: &str = "..";
-const HOST_MAX_BYTES: usize = 253;
-const HOST_EXTRA_CHARACTERS: [char; 3] = ['.', '_', '-'];
-const HOST_FORBIDDEN_START: char = '-';
+const EMPTY: &str = "";
 const USER_PARAMETER: &str = "?user=";
 const LABEL_PARAMETER: &str = "&label=";
 const PERCENT_PREFIX: char = '%';
@@ -139,20 +139,13 @@ fn encoded(text: &str) -> String {
     })
 }
 
-fn valid_host(host: &str) -> bool {
-    !host.is_empty()
-        && host.len() <= HOST_MAX_BYTES
-        && !host.starts_with(HOST_FORBIDDEN_START)
-        && host.chars().all(|c| c.is_ascii_alphanumeric() || HOST_EXTRA_CHARACTERS.contains(&c))
-}
-
 fn last_segment(path: &str) -> Option<&str> {
     path.rsplit(URL_PATH_SEPARATORS).find(|segment| !segment.is_empty())
 }
 
 pub fn clone_directory_name(url: &str) -> Option<String> {
     let segment = last_segment(url.trim())?;
-    let name = segment.strip_suffix(GIT_SUFFIX).unwrap_or(segment);
+    let name = segment.trim_end_matches(GIT_SUFFIX);
     (!name.is_empty() && name != CURRENT_SEGMENT && name != PARENT_SEGMENT).then(|| name.to_owned())
 }
 
@@ -210,15 +203,19 @@ impl SourceForm {
 
     pub fn remote_uri(&self) -> Result<String> {
         let host = self.text(SourceField::Host).trim();
-        if !valid_host(host) {
+        if !valid_ssh_host(host) {
             return Err(validation(copy::REMOTE_HOST_INVALID));
         }
         let path = self.text(SourceField::Path).trim();
-        if !path.starts_with(PATH_SEPARATOR) {
+        if !is_valid_ssh_absolute_path(path) {
             return Err(validation(copy::REMOTE_PATH_INVALID));
         }
+        let user = self.text(SourceField::User).trim();
+        if !user.is_empty() && !ssh_label(user, USER_BYTES) {
+            return Err(validation(copy::REMOTE_USER_INVALID));
+        }
         let port = match self.text(SourceField::Port).trim() {
-            "" => None,
+            EMPTY => None,
             text => Some(
                 text.parse::<u16>()
                     .ok()
@@ -236,7 +233,6 @@ impl SourceForm {
             port,
             path: path.to_owned(),
         })?;
-        let user = encoded(self.text(SourceField::User).trim());
         Ok(format!("{base}{USER_PARAMETER}{user}{LABEL_PARAMETER}{}", encoded(&encoded(label))))
     }
 }

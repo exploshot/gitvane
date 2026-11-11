@@ -142,3 +142,24 @@ fn the_remote_form_rejects_a_missing_host_and_accepts_a_complete_one() {
     form.set_text(SourceField::Path, "/srv/repo".to_owned());
     assert!(form.remote_uri().is_ok());
 }
+
+#[test]
+fn the_remote_form_rejects_bad_users_and_paths_and_accepts_ipv6_hosts() {
+    let remote = |host: &str, user: &str, path: &str| {
+        let mut form = SourceForm::new(SourceKind::Remote);
+        form.set_text(SourceField::Host, host.to_owned());
+        form.set_text(SourceField::User, user.to_owned());
+        form.set_text(SourceField::Path, path.to_owned());
+        form.remote_uri().is_ok()
+    };
+    assert!(remote("example.test", "", "/srv/repo"));
+    assert!(remote("example.test", "deploy", "/srv/repo"));
+    assert!(remote("::1", "deploy", "/srv/repo"));
+    assert!(!remote("example.test", "-oProxyCommand", "/srv/repo"));
+    assert!(!remote("example.test", &"u".repeat(65), "/srv/repo"));
+    assert!(!remote("example.test", "bad user", "/srv/repo"));
+    assert!(!remote("example.test", "", "srv/repo"));
+    assert!(!remote("example.test", "", "/srv/../repo"));
+    assert!(!remote("example.test", "", "/srv/./repo"));
+    assert!(!remote("example.test", "", &format!("/{}", "a".repeat(4096))));
+}

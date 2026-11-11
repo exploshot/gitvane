@@ -13,7 +13,6 @@ pub const CLONE_BROWSE_PROMPT: &str = "Choose clone location";
 pub const CLONE_BROWSE_FAILED: &str = "Could not choose a clone destination folder.";
 pub const CLONE_START: &str = "Clone";
 pub const CLONE_START_FAILED: &str = "Could not start the clone.";
-pub const CLONE_OPEN_FAILED: &str = "The cloned repository could not be opened.";
 pub const CLONE_PROGRESS_LOST: &str = "Local clone progress notifications unavailable.";
 pub const JOB_CLONING: &str = "Cloning repository";
 pub const REMOTE_TITLE: &str = "Connect to a remote host";
@@ -31,7 +30,10 @@ pub const REMOTE_CONNECT: &str = "Connect";
 pub const REMOTE_CONNECT_FAILED: &str = "Could not connect to the remote host.";
 pub const REMOTE_HOST_INVALID: &str = "Host must be 1-253 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
 pub const REMOTE_PORT_INVALID: &str = "Port must be between 1 and 65535.";
-pub const REMOTE_PATH_INVALID: &str = "Repository path must be an absolute path.";
+pub const REMOTE_PATH_INVALID: &str =
+    "Repository path must be absolute, under 4096 bytes, without \".\" or \"..\" segments.";
+pub const REMOTE_USER_INVALID: &str =
+    "User must be 1-64 bytes: letters, digits, \".\", \"_\", \"-\", and must not start with \"-\".";
 pub const DIALOG_CANCEL: &str = "Cancel";
 
 pub fn clone_failure(failure: CloneFailure) -> &'static str {

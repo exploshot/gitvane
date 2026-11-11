@@ -389,6 +389,9 @@ pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
+pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";
+pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
+pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";
 pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";

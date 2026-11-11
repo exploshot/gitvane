@@ -31,7 +31,7 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
-pub use commit_composer::{CommitComposer, commit_composer};
+pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
 };

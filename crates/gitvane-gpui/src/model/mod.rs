@@ -133,8 +133,8 @@ pub use settings::{
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
 pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use stack::{
-    StackAction, StackBody, StackEntry, StackModel, StackOutcome, StackPlan, StackRefusal,
-    StackSections,
+    StackAction, StackBody, StackEntry, StackField, StackModel, StackOutcome, StackPlan,
+    StackRefusal, StackSections,
 };
 pub use summary::SummaryTabView;
 pub use working_tree::{

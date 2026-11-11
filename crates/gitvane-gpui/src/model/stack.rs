@@ -6,9 +6,7 @@ use shared_types::{
 };
 
 use crate::copy;
-use crate::model::ManagementConfirmation;
-
-const NAME_WORDS: usize = 1;
+use crate::model::{LoadGate, ManagementConfirmation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -30,6 +28,15 @@ pub enum StackAction {
     Confirm,
     Cancel,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackField {
+    Name,
+    Trunk,
+    Initial,
+}
+
+const FIELD_COUNT: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
@@ -135,6 +142,7 @@ pub enum StackBody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
+    Apply(Stack, Box<StackPreview>),
     Abort(String),
     Restore(String),
 }
@@ -145,8 +153,9 @@ pub struct StackModel {
     loading: bool,
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
-    draft: String,
+    drafts: [String; FIELD_COUNT],
     pending: Option<Pending>,
+    gate: LoadGate,
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -318,10 +327,20 @@ impl StackModel {
         self.open = false;
         self.preview = None;
         self.pending = None;
+        self.gate.begin();
     }
 
-    pub fn begin_load(&mut self) {
+    pub fn begin_load(&mut self) -> u64 {
         self.loading = true;
+        self.gate.begin()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.gate.current()
+    }
+
+    pub fn admits(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
     }
 
     pub fn set_data(&mut self, data: StackPanelData) {
@@ -338,12 +357,16 @@ impl StackModel {
         Some(selected.id.as_str().to_owned())
     }
 
-    pub fn draft(&self) -> &str {
-        &self.draft
+    pub fn draft(&self, field: StackField) -> &str {
+        &self.drafts[field as usize]
     }
 
-    pub fn set_draft(&mut self, draft: String) {
-        self.draft = draft;
+    pub fn set_draft(&mut self, field: StackField, draft: String) {
+        self.drafts[field as usize] = draft;
+    }
+
+    pub fn clear_drafts(&mut self) {
+        self.drafts = Default::default();
     }
 
     pub fn set_preview(&mut self, preview: StackPreview) {
@@ -352,10 +375,6 @@ impl StackModel {
 
     pub fn clear_preview(&mut self) {
         self.preview = None;
-    }
-
-    pub fn has_preview(&self) -> bool {
-        self.preview.is_some()
     }
 
     pub fn body(&self) -> StackBody {
@@ -434,7 +453,8 @@ impl StackModel {
         }
         let empty = sections.stacks.is_empty()
             && sections.candidates.is_empty()
-            && sections.operations.is_empty();
+            && sections.operations.is_empty()
+            && sections.restore_points.is_empty();
         if empty {
             return StackBody::Notice(copy::STACK_NONE);
         }
@@ -515,6 +535,12 @@ impl StackModel {
 
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
         match self.pending.as_ref()? {
+            Pending::Apply(stack, _) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_APPLY_TITLE,
+                warning: copy::STACK_CONFIRM_APPLY_WARNING,
+                confirm: copy::STACK_ACTION_APPLY,
+                subject: stack_title(stack),
+            }),
             Pending::Abort(id) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_ABORT_TITLE,
                 warning: copy::STACK_CONFIRM_ABORT_WARNING,
@@ -536,9 +562,17 @@ impl StackModel {
 
     pub fn confirm(&mut self) -> Option<StackPlan> {
         match self.pending.take()? {
+            Pending::Apply(stack, preview) => Some(StackPlan::Apply(stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id) => Some(StackPlan::Restore(id)),
         }
+    }
+
+    pub fn request_apply(&mut self) -> Result<(), StackRefusal> {
+        let preview = self.preview.clone().ok_or(StackRefusal::NoPreview)?;
+        let stack = self.selected()?.clone();
+        self.pending = Some(Pending::Apply(stack, Box::new(preview)));
+        Ok(())
     }
 
     pub fn request_abort(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -562,11 +596,6 @@ impl StackModel {
 
     pub fn preview_plan(&self) -> Result<StackPlan, StackRefusal> {
         Ok(StackPlan::Preview(self.selected()?.clone()))
-    }
-
-    pub fn apply_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let preview = self.preview.clone().ok_or(StackRefusal::NoPreview)?;
-        Ok(StackPlan::Apply(self.selected()?.clone(), Box::new(preview)))
     }
 
     pub fn continue_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
@@ -595,24 +624,24 @@ impl StackModel {
         Ok(StackPlan::Checkout(node.branch_name.clone()))
     }
 
+    fn required(&self, field: StackField, refusal: StackRefusal) -> Result<String, StackRefusal> {
+        let value = self.draft(field).trim();
+        if value.is_empty() {
+            return Err(refusal);
+        }
+        Ok(value.to_owned())
+    }
+
     pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {
         let stack = self.selected()?.clone();
-        let name = self.draft.trim();
-        if name.is_empty() || name.split_whitespace().count() != NAME_WORDS {
-            return Err(StackRefusal::Rename);
-        }
-        Ok(StackPlan::Rename(stack, name.to_owned()))
+        Ok(StackPlan::Rename(stack, self.required(StackField::Name, StackRefusal::Rename)?))
     }
 
     pub fn create_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let words: Vec<&str> = self.draft.split_whitespace().collect();
-        let [name, trunk, initial] = words.as_slice() else {
-            return Err(StackRefusal::Create);
-        };
         Ok(StackPlan::Create {
-            name: (*name).to_owned(),
-            trunk_branch: (*trunk).to_owned(),
-            initial_branch: (*initial).to_owned(),
+            name: self.required(StackField::Name, StackRefusal::Create)?,
+            trunk_branch: self.required(StackField::Trunk, StackRefusal::Create)?,
+            initial_branch: self.required(StackField::Initial, StackRefusal::Create)?,
         })
     }
 }

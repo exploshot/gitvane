@@ -8,7 +8,8 @@ use crate::element_ids::{
     STACK_LIST_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
     STACK_RENAME_ID, STACK_TOGGLE_ID, stack_branch_action_id, stack_branch_id,
     stack_candidate_action_id, stack_candidate_id, stack_operation_action_id, stack_operation_id,
-    stack_restore_action_id, stack_restore_id, stack_row_action_id, stack_row_id,
+    stack_preview_action_id, stack_preview_id, stack_restore_action_id, stack_restore_id,
+    stack_row_action_id, stack_row_id,
 };
 use crate::model::{ManagementConfirmation, StackAction, StackBody, StackEntry, StackSections};
 use crate::molecules::{action_row, empty_state};
@@ -58,11 +59,11 @@ fn preview_section(sections: &StackSections, on_action: &StackHandler) -> Option
     Some(div().flex().flex_col().gap_1().child(section_title(copy::STACK_PREVIEW_TITLE)).children(
         sections.preview.iter().enumerate().map(|(index, entry)| {
             action_row(
-                stack_branch_id(index),
+                stack_preview_id(index),
                 &entry.label,
                 &entry.detail,
                 &entry.actions,
-                |label| stack_branch_action_id(index, label),
+                |label| stack_preview_action_id(index, label),
                 on_action,
             )
         }),
@@ -155,7 +156,7 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
 
 pub fn stack_panel(
     body: &StackBody,
-    input: Stateful<Div>,
+    inputs: Vec<Stateful<Div>>,
     confirmation: Option<ManagementConfirmation>,
     on_action: &StackHandler,
 ) -> Div {
@@ -197,7 +198,7 @@ pub fn stack_panel(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().child(input))
+                .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
                 .child(action_button(
                     STACK_RENAME_ID,
                     copy::STACK_ACTION_RENAME,

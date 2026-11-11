@@ -807,6 +807,8 @@ pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_NOTICE_SELECTOR: &str = "stack-notice";
 pub const STACK_LIST_ID: &str = "stack-list";
 pub const STACK_INPUT_ID: &str = "stack-input";
+pub const STACK_TRUNK_INPUT_ID: &str = "stack-trunk-input";
+pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";
 pub const STACK_CLOSE_ID: &str = "stack-close";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
@@ -824,6 +826,7 @@ pub const STACK_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 const STACK_ROW_PREFIX: &str = "stack-row-";
 const STACK_BRANCH_PREFIX: &str = "stack-branch-";
+const STACK_PREVIEW_PREFIX: &str = "stack-preview-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
@@ -838,6 +841,12 @@ pub fn stack_branch_id(index: usize) -> String {
 }
 pub fn stack_branch_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_BRANCH_PREFIX}{index}-{slug}"))
+}
+pub fn stack_preview_id(index: usize) -> String {
+    format!("{STACK_PREVIEW_PREFIX}{index}")
+}
+pub fn stack_preview_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{STACK_PREVIEW_PREFIX}{index}-{slug}"))
 }
 pub fn stack_operation_id(index: usize) -> String {
     format!("{STACK_OPERATION_PREFIX}{index}")

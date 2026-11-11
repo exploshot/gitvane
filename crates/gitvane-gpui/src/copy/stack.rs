@@ -4,8 +4,6 @@ pub const STACK_REFRESH: &str = "Refresh";
 pub const STACK_LOADING: &str = "Loading stacks";
 pub const STACK_UNAVAILABLE: &str = "Stacks cannot be read for this repository";
 pub const STACK_NONE: &str = "No stacks in this repository";
-pub const STACK_NO_BRANCHES: &str = "This stack has no branches";
-pub const STACK_ONLY_TRUNK: &str = "Only the trunk branch exists";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_SELECTED_MARK: &str = "Selected";
 pub const STACK_BUILT_ON: &str = "Built on";
@@ -27,7 +25,9 @@ pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
 pub const STACK_ACTION_SELECT: &str = "Show";
-pub const STACK_INPUT_PLACEHOLDER: &str = "Rename: new name. Create: name, trunk and first branch";
+pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
+pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch (create)";
+pub const STACK_INITIAL_PLACEHOLDER: &str = "First branch (create)";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
 pub const STACK_OUTCOME_PARENT_MOVED: &str = "Parent moved";
@@ -76,6 +76,9 @@ pub const STACK_PAUSE_CANCELLED: &str = "cancelled";
 pub const STACK_RESTORE_AVAILABLE: &str = "Restore point available";
 pub const STACK_RESTORE_UNAVAILABLE: &str = "Restore point unavailable";
 
+pub const STACK_CONFIRM_APPLY_TITLE: &str = "Restack this stack?";
+pub const STACK_CONFIRM_APPLY_WARNING: &str =
+    "Every branch in the previewed restack is rewritten onto its parent.";
 pub const STACK_CONFIRM_ABORT_TITLE: &str = "Abort this stack operation?";
 pub const STACK_CONFIRM_ABORT_WARNING: &str =
     "Branches already rewritten are restored from the backup refs.";
@@ -85,7 +88,7 @@ pub const STACK_CONFIRM_RESTORE_WARNING: &str =
 
 pub const STACK_REFUSAL_NO_SELECTION: &str = "Select a stack first";
 pub const STACK_REFUSAL_NO_PREVIEW: &str = "Preview the restack before applying it";
-pub const STACK_REFUSAL_RENAME: &str = "Enter one new stack name";
+pub const STACK_REFUSAL_RENAME: &str = "Enter the new stack name";
 pub const STACK_REFUSAL_CREATE: &str = "Enter the stack name, trunk branch and first branch";
 pub const STACK_REFUSAL_NO_PAUSE: &str = "The operation has no paused branch";
 pub const STACK_REFUSAL_UNKNOWN_ROW: &str = "That row is no longer listed";
@@ -125,10 +128,6 @@ pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
 
 pub fn stack_ahead_behind(ahead: u32, behind: u32) -> String {
     format!("{ahead} ahead, {behind} behind")
-}
-
-pub fn stack_pr_number(number: u64) -> String {
-    format!("#{number}")
 }
 
 pub fn stack_candidate_label(name: &str, branches: usize) -> String {

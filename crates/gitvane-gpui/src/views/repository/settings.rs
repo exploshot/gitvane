@@ -66,6 +66,7 @@ impl RepositoryView {
     }
 
     fn select_settings_tab(&mut self, tab: RepositorySettingsTab, cx: &mut Context<Self>) {
+        self.stack.close();
         self.settings.open(tab);
         match tab {
             RepositorySettingsTab::General | RepositorySettingsTab::Agents => {
@@ -97,7 +98,6 @@ impl RepositoryView {
             }
         }
         self.management.close();
-        self.stack.close();
     }
 
     fn load_grants(&mut self, cx: &mut Context<Self>) {

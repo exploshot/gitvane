@@ -1,7 +1,7 @@
 use gitvane_core::stack_panel::StackPanelData;
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    StackAction, StackBody, StackModel, StackPlan, StackRefusal, StackSections,
+    StackAction, StackBody, StackField, StackModel, StackPlan, StackRefusal, StackSections,
 };
 use shared_types::{
     Stack, StackBranchSummary, StackDiscoveryState, StackId, StackListing, StackNode,
@@ -159,16 +159,18 @@ fn checkout_plan_names_the_stack_branch() {
 }
 
 #[test]
-fn apply_needs_a_preview() {
+fn apply_needs_a_preview_and_a_confirmation() {
     let mut model = model(Vec::new());
-    assert_eq!(model.apply_plan(), Err(StackRefusal::NoPreview));
+    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
     model.set_preview(preview());
-    assert!(matches!(model.apply_plan(), Ok(StackPlan::Apply(..))));
     let sections = sections(&model);
     assert_eq!(sections.preview.len(), 1);
     assert!(sections.can_apply);
+    assert_eq!(model.request_apply(), Ok(()));
+    assert_eq!(model.confirmation().map(|text| text.title), Some(copy::STACK_CONFIRM_APPLY_TITLE));
+    assert!(matches!(model.confirm(), Some(StackPlan::Apply(..))));
     model.clear_preview();
-    assert_eq!(model.apply_plan(), Err(StackRefusal::NoPreview));
+    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
 }
 
 #[test]
@@ -208,22 +210,39 @@ fn abort_and_restore_wait_for_confirmation() {
 }
 
 #[test]
-fn rename_takes_one_word_and_create_takes_three() {
+fn rename_and_create_take_free_text_fields() {
     let mut model = model(Vec::new());
     assert_eq!(model.rename_plan(), Err(StackRefusal::Rename));
     assert_eq!(model.create_plan(), Err(StackRefusal::Create));
-    model.set_draft("billing".to_owned());
-    assert!(matches!(model.rename_plan(), Ok(StackPlan::Rename(_, name)) if name == "billing"));
-    model.set_draft("billing main work".to_owned());
-    assert_eq!(model.rename_plan(), Err(StackRefusal::Rename));
+    model.set_draft(StackField::Name, " Payments refactor ".to_owned());
+    assert!(
+        matches!(model.rename_plan(), Ok(StackPlan::Rename(_, name)) if name == "Payments refactor")
+    );
+    assert_eq!(model.create_plan(), Err(StackRefusal::Create));
+    model.set_draft(StackField::Trunk, TRUNK.to_owned());
+    model.set_draft(StackField::Initial, FIRST_BRANCH.to_owned());
     assert_eq!(
         model.create_plan(),
         Ok(StackPlan::Create {
-            name: "billing".to_owned(),
-            trunk_branch: "main".to_owned(),
-            initial_branch: "work".to_owned(),
+            name: "Payments refactor".to_owned(),
+            trunk_branch: TRUNK.to_owned(),
+            initial_branch: FIRST_BRANCH.to_owned(),
         })
     );
+}
+
+#[test]
+fn restore_points_show_without_saved_stacks() {
+    let mut model = StackModel::default();
+    let mut orphaned = data(Vec::new());
+    orphaned.listing.stacks.clear();
+    orphaned.selected = None;
+    let expected = orphaned.restore_points.len();
+    model.set_data(orphaned);
+    let sections = sections(&model);
+    assert!(sections.stacks.is_empty());
+    assert_eq!(sections.restore_points.len(), expected);
+    assert_eq!(expected, 1);
 }
 
 #[test]

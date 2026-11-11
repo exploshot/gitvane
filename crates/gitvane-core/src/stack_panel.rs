@@ -57,13 +57,22 @@ pub async fn read_stack_panel(
     )
     .await?;
     let Some(selected) = selected_stack(&listing, wanted.as_deref()).cloned() else {
+        let listing_store = std::sync::Arc::clone(&store);
+        let restore_points = run_blocking(STACK_PANEL_READ, move || {
+            stack_commands::list_stack_restore_points_impl(
+                &STACK_SERVICES,
+                listing_store.as_ref(),
+                &repo_path,
+            )
+        })
+        .await?;
         return Ok(StackPanelData {
             listing,
             operations,
             selected: None,
             summaries: Vec::new(),
             reconciliations: Vec::new(),
-            restore_points: Vec::new(),
+            restore_points,
         });
     };
     let reading = selected.clone();

@@ -5,7 +5,10 @@ use shared_types::{
 };
 
 use crate::copy;
-use crate::model::{CommandsModel, ContextTarget, ManagementModel, OperationsModel};
+use crate::model::{
+    CommandsModel, ContextTarget, HistoryPurgeModel, IssuesModel, ManagementModel, OperationsModel,
+    RepositoryPullRequestsModel, StackModel,
+};
 
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
@@ -479,10 +482,18 @@ pub fn close_surfaces(
     commands: &mut CommandsModel,
     operations: &mut OperationsModel,
     management: &mut ManagementModel,
+    issues: &mut IssuesModel,
+    stack: &mut StackModel,
+    pull_requests: &mut RepositoryPullRequestsModel,
+    history_purge: &mut HistoryPurgeModel,
 ) {
     commands.close();
     operations.close_all();
     management.close();
+    issues.close();
+    stack.close();
+    pull_requests.close();
+    history_purge.close();
 }
 
 #[derive(Debug, Default)]

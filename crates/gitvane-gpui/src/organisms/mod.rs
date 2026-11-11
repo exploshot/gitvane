@@ -1,6 +1,7 @@
 mod account_connect;
 mod attention_panel;
 mod background_jobs;
+mod ci_insights;
 mod code_search;
 mod command_palette;
 mod commit_composer;
@@ -10,7 +11,9 @@ mod consent_dialog;
 mod context_menu;
 mod diff_viewer;
 mod discard_confirmation;
+mod history_purge;
 mod icon_rail;
+mod issues;
 mod layer_build;
 mod management;
 mod message_list;
@@ -19,6 +22,7 @@ mod operations;
 mod pull_request_card;
 mod remote_worker_panel;
 mod repository_commands;
+mod repository_pull_requests;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
@@ -37,6 +41,7 @@ mod working_tree;
 pub use account_connect::account_connect;
 pub use attention_panel::attention_panel;
 pub use background_jobs::{JobsTrigger, jobs_panel, jobs_trigger};
+pub use ci_insights::ci_insights_panel;
 pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
@@ -48,7 +53,9 @@ pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use diff_viewer::{DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
+pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
+pub use issues::{IssuesHandler, issues_panel, issues_toolbar};
 pub use layer_build::layer_build;
 pub use management::{ManagementHandler, management_panel, management_toolbar};
 pub use message_list::message_list;
@@ -62,6 +69,10 @@ pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_w
 pub use repository_commands::{
     CommandHandler, ToolbarHandler, command_options_panel, command_toolbar,
     repository_toolbar_actions,
+};
+pub use repository_pull_requests::{
+    RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
+    repository_pull_requests_toolbar,
 };
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{

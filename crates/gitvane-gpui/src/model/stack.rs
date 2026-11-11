@@ -4,9 +4,10 @@ use shared_types::{
     StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
     StackOperationState, StackPauseReason, StackPreview, StackRestorePointStatus,
 };
+use workspace_runtime::graph_rows::RowRail;
 
 use crate::copy;
-use crate::model::{LoadGate, ManagementConfirmation};
+use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
@@ -25,6 +26,9 @@ pub enum StackAction {
     Rename,
     Create,
     Checkout(usize),
+    ToggleCommits(usize),
+    History(usize),
+    HistoryCommit(usize, usize),
     Confirm,
     Cancel,
 }
@@ -120,14 +124,32 @@ pub struct StackEntry {
     pub actions: Vec<(StackAction, &'static str)>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackCommitLine {
+    pub short_oid: String,
+    pub subject: String,
+    pub action: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackBranchRow {
+    pub label: String,
+    pub detail: String,
+    pub actions: Vec<(StackAction, &'static str)>,
+    pub rail: RowRail,
+    pub commits: Vec<StackCommitLine>,
+    pub more_commits: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackSections {
     pub heading: String,
     pub stacks: Vec<StackEntry>,
-    pub branches: Vec<StackEntry>,
+    pub branches: Vec<StackBranchRow>,
     pub preview: Vec<StackEntry>,
     pub operations: Vec<StackEntry>,
     pub candidates: Vec<StackEntry>,
+    pub rejected: Vec<StackEntry>,
     pub restore_points: Vec<StackEntry>,
     pub can_preview: bool,
     pub can_apply: bool,
@@ -155,6 +177,7 @@ pub struct StackModel {
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
     pending: Option<Pending>,
+    expanded: Vec<String>,
     gate: LoadGate,
 }
 
@@ -325,6 +348,7 @@ impl StackModel {
 
     pub fn close(&mut self) {
         self.open = false;
+        self.expanded.clear();
         self.preview = None;
         self.pending = None;
         self.gate.begin();
@@ -418,6 +442,16 @@ impl StackModel {
                     actions: vec![(StackAction::Adopt(index), copy::STACK_ACTION_ADOPT)],
                 })
                 .collect(),
+            rejected: data
+                .listing
+                .rejected
+                .iter()
+                .map(|rejection| StackEntry {
+                    label: rejection.branch_names.join(copy::STACK_BRANCH_SEPARATOR),
+                    detail: rejection.reason.clone(),
+                    actions: Vec::new(),
+                })
+                .collect(),
             restore_points: data
                 .restore_points
                 .iter()
@@ -458,6 +492,7 @@ impl StackModel {
         }
         let empty = sections.stacks.is_empty()
             && sections.candidates.is_empty()
+            && sections.rejected.is_empty()
             && sections.operations.is_empty()
             && sections.restore_points.is_empty();
         if empty {
@@ -494,12 +529,11 @@ impl StackModel {
             .collect()
     }
 
-    fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackEntry> {
-        selected
-            .nodes
-            .iter()
-            .enumerate()
-            .map(|(index, node)| {
+    fn branch_entries(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackBranchRow> {
+        stack_rails(selected)
+            .into_iter()
+            .map(|(index, rail)| {
+                let node = &selected.nodes[index];
                 let summary =
                     data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
                 let outcome = data
@@ -508,17 +542,81 @@ impl StackModel {
                     .find(|row| row.branch_name == node.branch_name)
                     .map(|row| &row.outcome);
                 let checked_out = summary.is_some_and(|summary| summary.checked_out);
-                StackEntry {
+                let locatable = summary.is_some_and(|summary| {
+                    summary.tip_oid.is_some() && summary.unavailable.is_none()
+                });
+                let listed = summary.is_some_and(|summary| !summary.commits.is_empty());
+                let expanded = self.expanded.contains(&node.branch_name);
+                let mut actions = Vec::new();
+                if !checked_out {
+                    actions.push((StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT));
+                }
+                if locatable {
+                    actions.push((StackAction::History(index), copy::STACK_ACTION_HISTORY));
+                }
+                if listed {
+                    actions.push((
+                        StackAction::ToggleCommits(index),
+                        if expanded {
+                            copy::STACK_ACTION_HIDE_COMMITS
+                        } else {
+                            copy::STACK_ACTION_SHOW_COMMITS
+                        },
+                    ));
+                }
+                let commits = match summary {
+                    Some(summary) if expanded => summary
+                        .commits
+                        .iter()
+                        .enumerate()
+                        .map(|(position, commit)| StackCommitLine {
+                            short_oid: short_oid(&commit.oid),
+                            subject: commit.subject.clone(),
+                            action: StackAction::HistoryCommit(index, position),
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                StackBranchRow {
                     label: node.branch_name.clone(),
                     detail: branch_detail(summary, outcome),
-                    actions: if checked_out {
-                        Vec::new()
-                    } else {
-                        vec![(StackAction::Checkout(index), copy::STACK_ACTION_CHECKOUT)]
-                    },
+                    actions,
+                    rail,
+                    commits,
+                    more_commits: expanded
+                        && summary.is_some_and(|summary| summary.commits_truncated),
                 }
             })
             .collect()
+    }
+
+    pub fn toggle_commits(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let name =
+            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
+        match self.expanded.iter().position(|open| *open == name) {
+            Some(position) => {
+                self.expanded.remove(position);
+            }
+            None => self.expanded.push(name),
+        }
+        Ok(())
+    }
+
+    pub fn history_oid(&self, index: usize, commit: Option<usize>) -> Result<String, StackRefusal> {
+        let name = &self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name;
+        let summary = self
+            .data
+            .as_ref()
+            .and_then(|data| data.summaries.iter().find(|summary| &summary.branch_name == name))
+            .ok_or(StackRefusal::UnknownRow)?;
+        match commit {
+            Some(position) => summary
+                .commits
+                .get(position)
+                .map(|commit| commit.oid.clone())
+                .ok_or(StackRefusal::UnknownRow),
+            None => summary.tip_oid.clone().ok_or(StackRefusal::UnknownRow),
+        }
     }
 
     pub fn selection_for(&self, index: usize) -> Result<String, StackRefusal> {

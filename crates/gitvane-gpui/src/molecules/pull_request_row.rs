@@ -8,10 +8,10 @@ use crate::theme;
 
 pub fn pull_request_row(
     row: &PullRequestRowView,
+    clickable: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let selector = pull_request_row_selector(&row.key);
-    let clickable = row.web_url.is_some();
     let body: Stateful<Div> = div()
         .id(pull_request_row_id(&row.key))
         .flex()
@@ -19,7 +19,7 @@ pub fn pull_request_row(
         .gap_1()
         .py_1()
         .child(div().child(SharedString::from(row.title.clone())))
-        .child(muted_text(SharedString::from(format!("{} #{}", row.repository, row.number))))
+        .child(muted_text(SharedString::from(row.reference.clone())))
         .child(
             div()
                 .flex()

@@ -3,19 +3,30 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::repository_pull_requests::{
+    RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
+    sync_repository_pull_requests,
+};
 use gitvane_core::stack_panel::{self, StackPanelData};
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
-use shared_types::provider::ProviderAccount;
+use shared_types::CiInsights;
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
+use shared_types::provider::{ProviderAccount, ProviderRepository};
+use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity, DiffFile,
     DiffFileStats, DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
-    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict, MergeRecoveryToken,
+    RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings,
+    RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -44,6 +55,14 @@ const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
 const WATCH_PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RUNTIME_TASK_FAILED: &str = "dashboard runtime task did not complete";
+const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
+
+const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
+
+fn repository_text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_TEXT.to_owned() })
+}
 
 pub type RuntimeFuture<T> = Pin<Box<dyn Future<Output = Result<T>> + Send>>;
 pub type OpenFuture = RuntimeFuture<PathBuf>;
@@ -196,6 +215,14 @@ pub struct RepositoryRuntime {
     handle: Handle,
     session: Arc<DashboardSession>,
     remote: Option<Arc<RemoteRuntime>>,
+    issues: Option<Arc<IssueIntake>>,
+    providers: Option<RepositoryProviders>,
+}
+
+#[derive(Clone)]
+struct RepositoryProviders {
+    environment: Arc<ProviderEnvironment>,
+    cache: Arc<store::StoreHandle>,
 }
 
 pub enum WatchMessage {
@@ -246,12 +273,97 @@ impl RepositoryWatch {
 
 impl RepositoryRuntime {
     pub fn new(handle: Handle, session: Arc<DashboardSession>) -> Self {
-        Self { handle, session, remote: None }
+        Self { handle, session, remote: None, issues: None, providers: None }
+    }
+
+    pub fn with_providers(
+        mut self,
+        environment: Arc<ProviderEnvironment>,
+        cache: Arc<store::StoreHandle>,
+    ) -> Self {
+        self.providers = Some(RepositoryProviders { environment, cache });
+        self
+    }
+
+    fn providers(&self) -> Result<RepositoryProviders> {
+        self.providers
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PROVIDERS_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn repository_pull_requests(&self, path: PathBuf) -> RuntimeFuture<RepositoryPullRequests> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            load_repository_pull_requests(&providers?.environment, path).await
+        })
+    }
+
+    pub fn sync_repository_pull_requests(
+        &self,
+        repository: ProviderRepository,
+    ) -> RuntimeFuture<PrSyncSummary> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            sync_repository_pull_requests(&providers?.environment, repository).await
+        })
+    }
+
+    pub fn repository_ci_insights(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+    ) -> RuntimeFuture<CiInsights> {
+        let providers = self.providers();
+        run_on(&self.handle, async move {
+            let providers = providers?;
+            repository_ci_insights(&providers.environment, &providers.cache, repository, number)
+                .await
+        })
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {
         self.remote = Some(remote);
         self
+    }
+
+    pub fn with_issues(mut self, store: Arc<store::SqlStore>) -> Self {
+        self.issues = Some(Arc::new(IssueIntake::new(store)));
+        self
+    }
+
+    fn issue_intake(&self) -> Result<Arc<IssueIntake>> {
+        self.issues
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
+    }
+
+    pub fn issue_listing(&self, path: PathBuf, cursor: IssueCursor) -> RuntimeFuture<IssueListing> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move { issues?.list(repository_text(&path)?, &cursor).await })
+    }
+
+    pub fn open_issue(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.open(repository_text(&path)?, &connection_id, &issue_id).await
+        })
+    }
+
+    pub fn link_issues(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        prefix: String,
+    ) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.link(repository_text(&path)?, &connection_id, &prefix).await
+        })
     }
 
     pub fn remote(&self) -> Option<&Arc<RemoteRuntime>> {
@@ -716,6 +828,68 @@ impl RepositoryRuntime {
                 .await?
                 .coupling_report(&paths)
         })
+    }
+
+    pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
+        })
+    }
+
+    pub fn history_size(
+        &self,
+        path: PathBuf,
+        scope: RefScope,
+    ) -> RuntimeFuture<HistorySizeOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
+        })
+    }
+
+    pub fn purge_history(
+        &self,
+        path: PathBuf,
+        request: PurgeRequest,
+        job: JobId,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate_with_job(path, MutationOperation::PurgeHistory { request }, job)
+                .await?
+                .into_purge_history()
+        })
+    }
+
+    pub fn undo_history_purge(
+        &self,
+        path: PathBuf,
+        purge_id: String,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::UndoHistoryPurge { purge_id })
+                .await?
+                .into_undo_history_purge()
+        })
+    }
+
+    pub fn finalize_history_purge(&self, path: PathBuf, purge_id: String) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::FinalizeHistoryPurge { purge_id })
+                .await?
+                .into_finalize_history_purge()
+        })
+    }
+
+    pub fn job_progress(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.job_progress(&job) })
     }
 
     pub fn mutate_all(

@@ -36,13 +36,13 @@ use crate::model::{
     CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel, ComposerRefusal,
     ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
-    HunkAction as HunkKind, InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate,
-    ManagementModel, OperationsModel, PageEffect, RemoteHostState, RepositoryData,
-    RepositorySettingsModel, RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
-    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    HistoryPurgeModel, HunkAction as HunkKind, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, LoadEffect, LoadGate, ManagementModel, OperationsModel, PageEffect, PurgeAction,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsModel,
+    RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -68,9 +68,12 @@ const SECONDS_PER_MINUTE: i32 = 60;
 mod commands;
 mod context_menu;
 mod coupling;
+mod history_purge;
 mod host;
+mod issues;
 mod management;
 mod operations;
+mod pull_requests;
 mod settings;
 mod stack;
 mod workers;
@@ -146,11 +149,18 @@ pub struct RepositoryView {
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
+    history_purge: HistoryPurgeModel,
+    history_purge_focus: FocusHandle,
     stack: StackModel,
     stack_focus: FocusHandle,
     stack_trunk_focus: FocusHandle,
     stack_initial_focus: FocusHandle,
+    issues: IssuesModel,
+    issues_focus: FocusHandle,
+    issues_prefix_focus: FocusHandle,
     settings: RepositorySettingsModel,
+    repository_pull_requests: RepositoryPullRequestsModel,
+    pull_requests_focus: FocusHandle,
     management_focus: FocusHandle,
     workers: workers::WorkersState,
     stop: Option<WatchStop>,
@@ -250,11 +260,18 @@ impl RepositoryView {
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
+            history_purge: HistoryPurgeModel::default(),
+            history_purge_focus: cx.focus_handle(),
             stack: StackModel::default(),
             stack_focus: cx.focus_handle(),
             stack_trunk_focus: cx.focus_handle(),
             stack_initial_focus: cx.focus_handle(),
+            issues: IssuesModel::default(),
+            issues_focus: cx.focus_handle(),
+            issues_prefix_focus: cx.focus_handle(),
             settings: RepositorySettingsModel::default(),
+            repository_pull_requests: RepositoryPullRequestsModel::default(),
+            pull_requests_focus: cx.focus_handle(),
             management_focus: cx.focus_handle(),
             workers: workers::WorkersState::new(cx.focus_handle()),
             stop: None,
@@ -409,10 +426,21 @@ impl RepositoryView {
             .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
-    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
-        close_surfaces(&mut self.commands, &mut self.operations, &mut self.management);
-        self.stack.close();
+    fn close_panels(&mut self) {
+        close_surfaces(
+            &mut self.commands,
+            &mut self.operations,
+            &mut self.management,
+            &mut self.issues,
+            &mut self.stack,
+            &mut self.repository_pull_requests,
+            &mut self.history_purge,
+        );
         self.settings.close();
+    }
+
+    fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
+        self.close_panels();
         self.working.mark_unavailable(reason);
     }
 
@@ -954,6 +982,7 @@ impl RepositoryView {
     fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
         match action {
             ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
         }
     }
@@ -1589,7 +1618,9 @@ impl RepositoryView {
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))
             .child(self.stack_toolbar(cx))
+            .child(self.issues_toolbar(cx))
             .child(self.settings_toolbar(cx))
+            .child(self.pull_requests_toolbar(cx))
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -1976,8 +2007,11 @@ impl Render for RepositoryView {
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))
+            .children(self.pull_requests_panel(cx))
             .children(self.management_panel(window, cx))
+            .children(self.history_purge_panel(cx))
             .children(self.stack_panel(window, cx))
+            .children(self.issues_panel(window, cx))
             .child(body)
             .children(self.context_panel(window, cx))
     }

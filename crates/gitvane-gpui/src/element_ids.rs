@@ -504,6 +504,7 @@ pub fn command_options_id(slug: &str) -> SharedString {
 pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
 pub const SLUG_REFRESH: &str = "refresh";
 pub const SLUG_SETTINGS: &str = "settings";
+pub const SLUG_HISTORY_PURGE: &str = "history-purge";
 const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
 
 pub fn toolbar_action_id(slug: &str) -> SharedString {
@@ -679,6 +680,17 @@ pub fn setting_control_id(key: &str, option: &str) -> SharedString {
 pub fn setting_reset_id(key: &str) -> SharedString {
     SharedString::from(format!("{SETTING_RESET_PREFIX}{key}"))
 }
+pub const ISSUES_BUTTON_ID: &str = "issues-button";
+pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
+pub const ISSUES_LIST_ID: &str = "issues-list";
+pub const ISSUES_INPUT_ID: &str = "issues-input";
+pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
+pub const ISSUES_CLOSE_ID: &str = "issues-close";
+pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
+pub const ISSUES_STATE_ID: &str = "issues-state";
+pub const ISSUES_SORT_ID: &str = "issues-sort";
+pub const ISSUES_MORE_ID: &str = "issues-more";
+pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
 pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
 pub const MANAGEMENT_LIST_ID: &str = "management-list";
@@ -716,8 +728,15 @@ pub const SLUG_SUBTREES: &str = "subtrees";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
 pub const SLUG_BRANCHES: &str = "branches";
 pub const SLUG_REMOTES: &str = "remotes";
+const ISSUE_ROW_PREFIX: &str = "issue-row-";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
+pub fn issue_row_id(index: usize) -> String {
+    format!("{ISSUE_ROW_PREFIX}{index}")
+}
+pub fn issue_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{ISSUE_ROW_PREFIX}{index}-{slug}"))
+}
 pub fn management_tab_id(slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
 }
@@ -841,6 +860,8 @@ const STACK_PREVIEW_PREFIX: &str = "stack-preview-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
+const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
+const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")
 }
@@ -871,9 +892,72 @@ pub fn stack_candidate_id(index: usize) -> String {
 pub fn stack_candidate_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_CANDIDATE_PREFIX}{index}-{slug}"))
 }
+pub fn stack_rejected_id(index: usize) -> String {
+    format!("{STACK_REJECTED_PREFIX}{index}")
+}
+pub fn stack_rejected_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{STACK_REJECTED_PREFIX}{index}-{slug}"))
+}
+pub fn stack_commit_id(branch: usize, commit: usize) -> String {
+    format!("{STACK_COMMIT_PREFIX}{branch}-{commit}")
+}
+pub fn stack_commit_action_id(branch: usize, commit: usize) -> SharedString {
+    SharedString::from(format!("{STACK_COMMIT_PREFIX}{branch}-{commit}-open"))
+}
 pub fn stack_restore_id(index: usize) -> String {
     format!("{STACK_RESTORE_PREFIX}{index}")
 }
 pub fn stack_restore_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_RESTORE_PREFIX}{index}-{slug}"))
+}
+pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
+pub const REPO_PR_CLOSE_ID: &str = "repo-pr-close";
+pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
+pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
+pub const REPO_PR_LIST_ID: &str = "repo-pr-list";
+pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
+pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
+pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";
+pub const REPO_PR_ROW_PREFIX: &str = "repo-pr-";
+pub const CI_PANEL_SELECTOR: &str = "ci-insights";
+pub const CI_NOTICE_SELECTOR: &str = "ci-insights-notice";
+pub const CI_REFRESH_ID: &str = "ci-insights-refresh";
+pub const CI_CHECK_SELECTOR: &str = "ci-insights-check";
+pub const CI_SLOW_SELECTOR: &str = "ci-insights-slow";
+pub const PURGE_PANEL_SELECTOR: &str = "history-purge-panel";
+pub const PURGE_CLOSE_ID: &str = "history-purge-close";
+pub const PURGE_PREVIEW_ID: &str = "history-purge-preview";
+pub const PURGE_BACK_ID: &str = "history-purge-back";
+pub const PURGE_RUN_ID: &str = "history-purge-run";
+pub const PURGE_AUDIT_ID: &str = "history-purge-audit";
+pub const PURGE_APPLY_ID: &str = "history-purge-apply";
+pub const PURGE_LOAD_PREVIOUS_ID: &str = "history-purge-load-previous";
+pub const PURGE_ALL_REFS_ID: &str = "history-purge-all-refs";
+pub const PURGE_KEEP_EMPTY_ID: &str = "history-purge-keep-empty";
+pub const PURGE_GITIGNORE_ID: &str = "history-purge-gitignore";
+pub const PURGE_FINALIZE_CONFIRM_ID: &str = "history-purge-finalize-confirm";
+pub const PURGE_SLUG_PATHS: &str = "paths";
+pub const PURGE_SLUG_REFS: &str = "refs";
+pub const PURGE_SLUG_SECRETS: &str = "secrets";
+pub const PURGE_SLUG_CONFIRM: &str = "confirm";
+pub const PURGE_SLUG_RESULT: &str = "result";
+const PURGE_FIELD_PREFIX: &str = "history-purge-field-";
+const PURGE_BLOB_PREFIX: &str = "history-purge-blob-";
+const PURGE_UNDO_PREFIX: &str = "history-purge-undo-";
+const PURGE_FINALIZE_PREFIX: &str = "history-purge-finalize-";
+const PURGE_PREVIOUS_PREFIX: &str = "history-purge-previous-";
+pub fn purge_field_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_FIELD_PREFIX}{slug}"))
+}
+pub fn purge_blob_id(index: usize) -> SharedString {
+    SharedString::from(format!("{PURGE_BLOB_PREFIX}{index}"))
+}
+pub fn purge_undo_id(target: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_UNDO_PREFIX}{target}"))
+}
+pub fn purge_finalize_id(target: &str) -> SharedString {
+    SharedString::from(format!("{PURGE_FINALIZE_PREFIX}{target}"))
+}
+pub fn purge_previous_slug(index: usize) -> String {
+    format!("{PURGE_PREVIOUS_PREFIX}{index}")
 }

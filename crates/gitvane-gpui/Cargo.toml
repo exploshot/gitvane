@@ -69,6 +69,10 @@ name = "diff_viewer"
 path = "tests/diff_viewer.rs"
 
 [[test]]
+name = "repository_pull_requests"
+path = "tests/repository_pull_requests.rs"
+
+[[test]]
 name = "repository_model"
 path = "tests/repository_model.rs"
 
@@ -143,6 +147,10 @@ path = "tests/operations.rs"
 [[test]]
 name = "repository_settings"
 path = "tests/repository_settings.rs"
+
+[[test]]
+name = "issue_intake"
+path = "tests/issue_intake.rs"
 
 [[test]]
 name = "management"

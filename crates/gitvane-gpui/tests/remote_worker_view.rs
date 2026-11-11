@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
@@ -1247,8 +1247,8 @@ fn the_history_view_returns_on_click_after_another_view_opens() {
 
 const TAB_PRESSES: usize = 48;
 
-fn focused_id(window: &mut VisualTestContext) -> Option<gpui::FocusId> {
-    window.update(|window, cx| window.focused(cx).map(|handle| handle.id))
+fn focused_id(window: &mut VisualTestContext) -> Option<gpui::FocusHandle> {
+    window.update(|window, cx| window.focused(cx))
 }
 
 #[test]
@@ -1267,12 +1267,11 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {
         window.simulate_keystrokes("tab");
-        let focused = focused_id(window);
-        assert!(focused.is_some());
-        visited.extend(focused);
+        let handle = focused_id(window).expect("a toolbar control holds focus");
+        if !visited.contains(&handle) {
+            visited.push(handle);
+        }
     }
-    visited.sort();
-    visited.dedup();
     assert!(visited.len() >= required_stops, "tab stops {}", visited.len());
     window.simulate_keystrokes("tab");
     let forward = focused_id(window);

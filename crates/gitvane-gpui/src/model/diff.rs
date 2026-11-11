@@ -5,14 +5,14 @@ use std::sync::Arc;
 use gpui::{Image, ImageFormat, SharedString};
 use shared_errors::Result;
 use shared_types::{
-    DiffBlob, DiffContextRequest, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin,
-    HunkLineSelection, HunkSelection, ImageBlobRead,
+    DiffBlob, DiffContextRequest, DiffFile, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
+    HunkSelection, ImageBlobRead,
 };
 
 use super::detail::StatusCode;
 use crate::copy;
 use crate::model::LoadGate;
-use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps};
+use crate::model::diff_context::{ContextDirection, ContextGap, initial_gaps, refusal};
 use crate::model::diff_syntax::{Emphasis, SyntaxLanguage, syntax_language, word_emphasis};
 use crate::theme;
 
@@ -166,10 +166,6 @@ pub fn image_preview(read: ImageBlobRead) -> ImagePreview {
         ImageBlobRead::Unsupported { .. } => ImagePreview::Notice(ImageNotice::Unsupported),
         ImageBlobRead::Unavailable => ImagePreview::Notice(ImageNotice::Unavailable),
     }
-}
-
-pub(super) fn status_label(status: DiffFileStatus) -> &'static str {
-    StatusCode::from(status).label()
 }
 
 pub(super) fn path_title(old_path: &Option<String>, new_path: &Option<String>) -> String {
@@ -328,7 +324,7 @@ pub fn flatten(
     for (file, entry) in files.iter().enumerate() {
         rows.push(DiffRow::File(FileHeader {
             title: SharedString::from(file_title(entry)),
-            status: status_label(entry.status),
+            status: StatusCode::from(entry.status).label(),
         }));
         if previewable(entry) && blob_oids(entry).next().is_some() {
             rows.extend((0..theme::DIFF_IMAGE_BLOCK_ROWS).map(|slice| DiffRow::ImageSlice {
@@ -540,14 +536,15 @@ impl DiffModel {
         file: usize,
         gap: usize,
         direction: ContextDirection,
-    ) -> Option<ContextLoad> {
-        let context = self.files.get(file)?.context.clone()?;
-        let request = self.contexts.get(file)?.as_ref()?.get(gap)?.request(&context, direction)?;
+    ) -> Result<ContextLoad> {
+        let context =
+            self.files.get(file).and_then(|entry| entry.context.clone()).ok_or_else(refusal)?;
+        let request = self.gap_mut(file, gap).ok_or_else(refusal)?.request(&context, direction)?;
         self.context_token += 1;
         let token = self.context_token;
-        self.gap_mut(file, gap)?.loading = Some(token);
+        self.gap_mut(file, gap).ok_or_else(refusal)?.loading = Some(token);
         self.reflow();
-        Some(ContextLoad { generation: self.gate.current(), token, file, gap, direction, request })
+        Ok(ContextLoad { generation: self.gate.current(), token, file, gap, direction, request })
     }
 
     pub fn apply_context(
@@ -573,16 +570,16 @@ impl DiffModel {
         settled
     }
 
-    pub fn less_context(&mut self, file: usize, gap: usize) {
+    pub fn less_context(&mut self, file: usize, gap: usize) -> Result<()> {
         let original = self
             .files
             .get(file)
             .and_then(initial_gaps)
-            .and_then(|mut gaps| (gap < gaps.len()).then(|| gaps.swap_remove(gap)));
-        if let (Some(original), Some(slot)) = (original, self.gap_mut(file, gap)) {
-            *slot = original;
-            self.reflow();
-        }
+            .and_then(|mut gaps| (gap < gaps.len()).then(|| gaps.swap_remove(gap)))
+            .ok_or_else(refusal)?;
+        *self.gap_mut(file, gap).ok_or_else(refusal)? = original;
+        self.reflow();
+        Ok(())
     }
 
     pub fn less_all_context(&mut self) {

@@ -26,6 +26,7 @@ const LEADING_GAP: u32 = HUNK_START - 1;
 const TRAILING_START: u32 = HUNK_START + HUNK_LINES;
 const TRAILING_GAP: u32 = FILE_LINES + 1 - TRAILING_START;
 const GAP_ROWS: usize = 2;
+const UNKNOWN_INDEX: usize = 99;
 const VIEWPORT_PX: f32 = 400.0;
 
 fn numbered(origin: DiffLineOrigin, number: u32) -> DiffLine {
@@ -110,18 +111,18 @@ fn a_file_without_a_context_snapshot_has_no_gap_rows() {
     model.apply(generation, Ok(vec![DiffFile { context: None, ..changed_file() }]));
     assert_eq!(model.len(), 1 + 1 + HUNK_LINES as usize);
     assert!(gap_rows(&model).is_empty());
-    assert!(model.begin_context(0, 0, ContextDirection::Up).is_none());
+    assert!(model.begin_context(0, 0, ContextDirection::Up).is_err());
 }
 
 #[test]
 fn expanding_down_requests_a_bounded_window_and_adds_context_rows() {
     let mut model = ready(DiffLayout::Unified);
     let before = model.len();
-    assert!(model.begin_context(0, 0, ContextDirection::Down).is_none(), "leading gap has no down");
+    assert!(model.begin_context(0, 0, ContextDirection::Down).is_err(), "leading gap has no down");
     let load = model.begin_context(0, 1, ContextDirection::Down).expect("trailing gap admits down");
     assert_eq!(load.request.count, theme::DIFF_CONTEXT_LINES_PER_REQUEST);
     assert_eq!(load.request.old_start, TRAILING_START);
-    assert!(model.begin_context(0, 1, ContextDirection::Down).is_none(), "already loading");
+    assert!(model.begin_context(0, 1, ContextDirection::Down).is_err(), "already loading");
     let outcome = model.apply_context(&load, Ok(lines(TRAILING_START, load.request.count)));
     assert_eq!(outcome, DiffEffect::Applied);
     assert_eq!(model.len(), before + theme::DIFF_CONTEXT_LINES_PER_REQUEST as usize);
@@ -137,7 +138,7 @@ fn expanding_up_takes_the_window_nearest_the_next_hunk() {
     assert_eq!(load.request.old_start, 1);
     assert_eq!(model.apply_context(&load, Ok(lines(1, LEADING_GAP))), DiffEffect::Applied);
     assert_eq!(gap_rows(&model)[0].0, 0);
-    assert!(model.begin_context(0, 0, ContextDirection::Up).is_none(), "nothing left");
+    assert!(model.begin_context(0, 0, ContextDirection::Up).is_err(), "nothing left");
 }
 
 #[test]
@@ -148,7 +149,21 @@ fn a_response_that_misses_the_requested_lines_is_refused_and_unlocks_the_gap() {
     let outcome = model.apply_context(&load, Ok(lines(1, load.request.count)));
     assert!(matches!(outcome, DiffEffect::Failed(_)));
     assert_eq!(model.len(), before);
-    assert!(model.begin_context(0, 1, ContextDirection::Down).is_some(), "unlocked");
+    assert!(model.begin_context(0, 1, ContextDirection::Down).is_ok(), "unlocked");
+}
+
+#[test]
+fn refused_context_intents_return_a_typed_validation_error() {
+    let mut model = ready(DiffLayout::Unified);
+    let refusals = [
+        model.begin_context(0, 0, ContextDirection::Down).err(),
+        model.begin_context(0, UNKNOWN_INDEX, ContextDirection::Up).err(),
+        model.begin_context(UNKNOWN_INDEX, 0, ContextDirection::Up).err(),
+        model.less_context(0, UNKNOWN_INDEX).err(),
+        model.less_context(UNKNOWN_INDEX, 0).err(),
+    ];
+    assert_eq!(refusals.iter().flatten().count(), refusals.len());
+    assert!(refusals.iter().flatten().all(|error| matches!(error, Error::Validation { .. })));
 }
 
 #[test]
@@ -167,11 +182,11 @@ fn less_context_restores_one_gap_and_discards_its_pending_response() {
     let load = model.begin_context(0, 1, ContextDirection::Down).expect("gap admits the request");
     model.apply_context(&load, Ok(lines(TRAILING_START, load.request.count)));
     assert_ne!(model.len(), pristine);
-    model.less_context(0, 1);
+    model.less_context(0, 1).expect("gap restores");
     assert_eq!(model.len(), pristine);
     let pending =
         model.begin_context(0, 1, ContextDirection::Down).expect("gap admits the request");
-    model.less_context(0, 1);
+    model.less_context(0, 1).expect("gap restores");
     let late = model.apply_context(&pending, Ok(lines(TRAILING_START, pending.request.count)));
     assert_eq!(late, DiffEffect::Stale);
     assert_eq!(model.len(), pristine);

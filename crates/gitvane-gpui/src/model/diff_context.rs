@@ -16,7 +16,7 @@ pub enum ContextIntent {
     Less,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ContextGap {
     pub old_start: u32,
     pub new_start: u32,
@@ -26,6 +26,14 @@ pub struct ContextGap {
     pub loading: Option<u64>,
     pub allow_up: bool,
     pub allow_down: bool,
+}
+
+pub(super) fn refusal() -> Error {
+    Error::Validation { reason: copy::DIFF_CONTEXT_REFUSED.to_owned() }
+}
+
+fn invalid() -> Error {
+    Error::Validation { reason: copy::DIFF_CONTEXT_INVALID.to_owned() }
 }
 
 impl ContextGap {
@@ -52,19 +60,19 @@ impl ContextGap {
         &self,
         context: &DiffContext,
         direction: ContextDirection,
-    ) -> Option<DiffContextRequest> {
+    ) -> Result<DiffContextRequest> {
         if self.count == 0 || self.is_loading() || !self.allows(direction) {
-            return None;
+            return Err(refusal());
         }
         let count = self.count.min(theme::DIFF_CONTEXT_LINES_PER_REQUEST);
         let offset = match direction {
             ContextDirection::Up => self.count - count,
             ContextDirection::Down => 0,
         };
-        Some(DiffContextRequest {
+        Ok(DiffContextRequest {
             context: context.clone(),
-            old_start: self.old_start + offset,
-            new_start: self.new_start + offset,
+            old_start: self.old_start.checked_add(offset).ok_or_else(invalid)?,
+            new_start: self.new_start.checked_add(offset).ok_or_else(invalid)?,
             count,
         })
     }
@@ -78,11 +86,11 @@ impl ContextGap {
         let matches = u32::try_from(lines.len()).is_ok_and(|len| len == request.count)
             && (0u32..).zip(&lines).all(|(offset, line)| {
                 line.origin == DiffLineOrigin::Context
-                    && line.old_lineno == Some(request.old_start + offset)
-                    && line.new_lineno == Some(request.new_start + offset)
+                    && request.old_start.checked_add(offset) == line.old_lineno
+                    && request.new_start.checked_add(offset) == line.new_lineno
             });
         if !matches {
-            return Err(Error::Validation { reason: copy::DIFF_CONTEXT_INVALID.to_owned() });
+            return Err(invalid());
         }
         self.count -= request.count;
         match direction {

@@ -5,10 +5,12 @@ mod conflicts;
 mod detail;
 mod diff;
 mod engine;
+mod file_tree;
 mod footer;
 mod form_focus;
 mod graph;
 mod inspection;
+mod inspector;
 mod layer_form;
 mod live_effect;
 mod managed;
@@ -16,7 +18,6 @@ mod management;
 mod message_rows;
 mod model_form;
 mod operations;
-mod pane_layout;
 mod pull_requests;
 mod rebase;
 mod remote_workers;
@@ -57,12 +58,14 @@ pub use diff::{
     FileHeader, FileLocation, ImageNotice, ImagePreview, LineAnchor, flatten, image_preview,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
+pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest};
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
     InspectionRow, InspectionStatus,
 };
+pub use inspector::{InspectorLayout, SplitDrag, SplitSide};
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use managed::{
@@ -84,7 +87,6 @@ pub use operations::{
     integration_slug, recovery_plan, recovery_rows, session_from_outcome, session_rows,
     submit_plan, undo_offer,
 };
-pub use pane_layout::{PaneHandle, PaneLayout};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
     filter_label, is_browsable, notice_text, updated_ago,

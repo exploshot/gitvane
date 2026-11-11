@@ -227,7 +227,7 @@ fn diff_stats_join_files_by_path_and_type_unavailable_and_truncated_entries() {
     ];
     assert_eq!(detail.apply_stats(generation, Ok(stats)), DetailEffect::Applied);
     let rows: Vec<FileStats> =
-        detail.visible(0..paths.len()).iter().map(|file| file.stats).collect();
+        (0..paths.len()).map(|index| detail.file(index).unwrap().stats).collect();
     assert_eq!(rows.len(), detail.len());
     assert_eq!(
         rows,

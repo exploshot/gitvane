@@ -329,13 +329,22 @@ impl MessageCentre {
         key: Option<MessageKey>,
         action: Option<ToastAction>,
     ) -> u64 {
-        tracing::event!(
-            target: MESSAGES_TARGET,
-            tracing::Level::WARN,
-            severity = severity.slug(),
-            summary = %summary,
-            detail = detail.as_deref()
-        );
+        macro_rules! log_message {
+            ($level:expr) => {
+                tracing::event!(
+                    target: MESSAGES_TARGET,
+                    $level,
+                    severity = severity.slug(),
+                    summary = %summary,
+                    detail = detail.as_deref()
+                )
+            };
+        }
+        match severity {
+            MessageSeverity::Error => log_message!(tracing::Level::ERROR),
+            MessageSeverity::Warning => log_message!(tracing::Level::WARN),
+            MessageSeverity::Info => log_message!(tracing::Level::INFO),
+        }
         let id = self.next_toast_id();
         self.entries.push(Message {
             id,

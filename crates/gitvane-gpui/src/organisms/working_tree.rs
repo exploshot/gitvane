@@ -76,6 +76,8 @@ fn file_row(
         .items_center()
         .child(div().flex_1().min_w_0().h_full().child(changed_file_row(
             working_row_id(index),
+            row.entry.title.clone(),
+            0,
             &row.entry,
             model.is_selected(index),
             move |_, _, cx| select(index, cx),

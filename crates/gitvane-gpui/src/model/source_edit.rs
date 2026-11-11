@@ -20,18 +20,18 @@ pub enum SourceEffect {
     Stale,
     Opened,
     Saved,
-    Refused(&'static str),
+    Refused(String),
     Failed(String),
 }
 
-fn unavailable_line(reason: WorkingFileUnavailable) -> &'static str {
+fn unavailable_line(reason: WorkingFileUnavailable) -> String {
     match reason {
-        WorkingFileUnavailable::Missing => copy::SOURCE_MISSING,
-        WorkingFileUnavailable::NotRegularFile => copy::SOURCE_NOT_REGULAR,
-        WorkingFileUnavailable::Binary => copy::SOURCE_BINARY,
-        WorkingFileUnavailable::NotUtf8 => copy::SOURCE_NOT_UTF8,
-        WorkingFileUnavailable::TooLarge => copy::SOURCE_TOO_LARGE,
-        WorkingFileUnavailable::UnsupportedPlatform => copy::SOURCE_UNSUPPORTED_PLATFORM,
+        WorkingFileUnavailable::Missing => copy::SOURCE_MISSING.to_owned(),
+        WorkingFileUnavailable::NotRegularFile => copy::SOURCE_NOT_REGULAR.to_owned(),
+        WorkingFileUnavailable::Binary => copy::SOURCE_BINARY.to_owned(),
+        WorkingFileUnavailable::NotUtf8 => copy::SOURCE_NOT_UTF8.to_owned(),
+        WorkingFileUnavailable::TooLarge => copy::source_too_large(),
+        WorkingFileUnavailable::UnsupportedPlatform => copy::SOURCE_UNSUPPORTED_PLATFORM.to_owned(),
     }
 }
 
@@ -89,6 +89,14 @@ impl SourceEditModel {
         self.reset(SourcePhase::Loading);
         self.path = Some(path.to_owned());
         self.gate.begin()
+    }
+
+    pub fn close_unless_dirty(&mut self) -> bool {
+        if self.dirty() {
+            return false;
+        }
+        self.close();
+        true
     }
 
     pub fn close(&mut self) {

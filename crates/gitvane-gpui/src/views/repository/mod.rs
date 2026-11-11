@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Axis, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
+    App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
     Stateful, WeakEntity, Window, div, px, rgb,
 };
@@ -21,11 +21,13 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    GRAPH_SEARCH_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID,
-    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID,
+    COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION, GRAPH_SEARCH_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -33,18 +35,20 @@ use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
     ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus,
     DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
-    InspectionEffect, InspectionMode, LineAnchor, LoadEffect, LoadGate, ManagementModel,
-    OperationsModel, PageEffect, RepositoryData, SourceEditModel, SourceEffect, SourcePhase,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
+    InspectionEffect, InspectionMode, InspectorLayout, LineAnchor, LoadEffect, LoadGate,
+    ManagementModel, OperationsModel, PageEffect, RepositoryData, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
-    CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
-    LineAction, SelectRef, SourceAction, SourceEditor, WorkingActions, WorkingGroupAction,
-    WorkingRowAction, WorkingTree, commit_composer, commit_detail, commit_graph, diff_viewer,
-    discard_confirmation, repository_sidebar, source_editor, working_tree,
+    AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
+    DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction,
+    LayoutAction, LineAction, SelectRef, SourceAction, SourceEditor, WorkingActions,
+    WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer, commit_detail,
+    commit_graph, diff_viewer, discard_confirmation, repository_sidebar, source_editor,
+    working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -69,6 +73,7 @@ enum RepositoryState {
 
 pub enum RepositoryEvent {
     Closed,
+    Open(PathBuf),
 }
 
 pub struct RepositoryView {
@@ -105,9 +110,15 @@ pub struct RepositoryView {
     summary_focus: FocusHandle,
     rebase_focus: FocusHandle,
     description_focus: FocusHandle,
+    author_name_focus: FocusHandle,
+    author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
-    layout: PaneLayout,
+    sidebar_width: f32,
+    inspector: InspectorLayout,
+    diff_height: f32,
+    diff_focused: bool,
+    drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
     management: ManagementModel,
@@ -178,9 +189,15 @@ impl RepositoryView {
             summary_focus: cx.focus_handle(),
             rebase_focus: cx.focus_handle(),
             description_focus: cx.focus_handle(),
+            author_name_focus: cx.focus_handle(),
+            author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
-            layout: PaneLayout::default(),
+            sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
+            inspector: InspectorLayout::default(),
+            diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
+            diff_focused: false,
+            drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
             management: ManagementModel::default(),
@@ -351,7 +368,9 @@ impl RepositoryView {
     }
 
     fn select_commit(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
-        self.source.close();
+        if !self.release_source(cx) {
+            return;
+        }
         self.working_side = None;
         self.pending_file = None;
         self.pending_discard = None;
@@ -479,6 +498,18 @@ impl RepositoryView {
             },
             DetailIntent::Before(Before { revision, path }) => {
                 self.begin_inspection(InspectionMode::Blame, path, revision, cx)
+            }
+            DetailIntent::ToggleInspector => {
+                self.inspector.toggle();
+                cx.notify();
+            }
+            DetailIntent::ToggleTree => {
+                self.detail.toggle_tree();
+                cx.notify();
+            }
+            DetailIntent::ToggleDirectory(path) => {
+                self.detail.toggle_directory(&path);
+                cx.notify();
             }
         }
     }
@@ -640,6 +671,9 @@ impl RepositoryView {
     }
 
     fn select_working(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         let Some(row) = self.working.select(index) else {
             return;
         };
@@ -654,7 +688,7 @@ impl RepositoryView {
     fn load_working_diff(&mut self, side: WorkingGroup, cx: &mut Context<Self>) {
         self.working_side = Some(side);
         self.pending_discard = None;
-        self.source.close();
+        self.source.close_unless_dirty();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let loading = self.runtime.working_diff(self.path.clone(), side.diff_target());
@@ -688,7 +722,19 @@ impl RepositoryView {
         }
     }
 
+    fn release_source(&mut self, cx: &mut Context<Self>) -> bool {
+        let released = self.source.close_unless_dirty();
+        if !released {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::SOURCE_UNSAVED_EDIT, None, cx));
+        }
+        released
+    }
+
     fn run_mutation(&mut self, plan: WorkingMutation, commit: bool, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
         if let Some(plan) = self.working.start(plan, commit) {
             self.spawn_mutation(plan, commit, cx);
         }
@@ -776,15 +822,11 @@ impl RepositoryView {
     }
 
     fn line_action(&self, cx: &mut Context<Self>) -> Option<LineAction> {
-        match self.working_side? {
-            WorkingGroup::Conflicted => None,
-            WorkingGroup::Staged | WorkingGroup::Unstaged => {
-                let entity = cx.entity();
-                Some(Rc::new(move |anchor: LineAnchor, cx: &mut App| {
-                    entity.update(cx, |view, cx| view.toggle_line(anchor, cx))
-                }))
-            }
-        }
+        self.working_side.filter(|side| side.selects_lines())?;
+        let entity = cx.entity();
+        Some(Rc::new(move |anchor: LineAnchor, cx: &mut App| {
+            entity.update(cx, |view, cx| view.toggle_line(anchor, cx))
+        }))
     }
 
     fn request_discard(&mut self, file: usize, hunk: usize, cx: &mut Context<Self>) {
@@ -812,6 +854,14 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn toggle_author(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.composer.toggle_author(self.identity.as_ref());
+        if self.composer.author_editing() {
+            window.focus(&self.author_name_focus, cx);
+        }
+        cx.notify();
+    }
+
     fn submit_commit(&mut self, cx: &mut Context<Self>) {
         let now = chrono::Local::now();
         let moment = CommitMoment {
@@ -825,6 +875,7 @@ impl RepositoryView {
                     ComposerRefusal::EmptyMessage => copy::COMPOSER_EMPTY_MESSAGE,
                     ComposerRefusal::NothingStaged => copy::COMPOSER_NOTHING_STAGED,
                     ComposerRefusal::IdentityMissing => copy::COMPOSER_IDENTITY_MISSING,
+                    ComposerRefusal::AuthorIncomplete => copy::COMPOSER_AUTHOR_INCOMPLETE,
                     ComposerRefusal::AmendHeadUnknown => copy::COMPOSER_AMEND_HEAD_UNKNOWN,
                     ComposerRefusal::AmendHeadChanged => copy::COMPOSER_AMEND_HEAD_CHANGED,
                     ComposerRefusal::Busy => copy::COMPOSER_BUSY,
@@ -908,6 +959,22 @@ impl RepositoryView {
                 self.description_focus.clone(),
                 theme::COMPOSER_DESCRIPTION_MIN_HEIGHT_PX,
                 true,
+            ),
+            ComposerField::AuthorName => (
+                COMPOSER_AUTHOR_NAME_ID,
+                self.composer.author_name(),
+                copy::COMPOSER_AUTHOR_NAME_PLACEHOLDER,
+                self.author_name_focus.clone(),
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
+            ),
+            ComposerField::AuthorEmail => (
+                COMPOSER_AUTHOR_EMAIL_ID,
+                self.composer.author_email(),
+                copy::COMPOSER_AUTHOR_EMAIL_PLACEHOLDER,
+                self.author_email_focus.clone(),
+                theme::COMPOSER_SUMMARY_MIN_HEIGHT_PX,
+                false,
             ),
         };
         let focused = handle.is_focused(window);
@@ -1002,12 +1069,29 @@ impl RepositoryView {
         });
         let summary = self.composer_field(ComposerField::Summary, window, cx);
         let description = self.composer_field(ComposerField::Description, window, cx);
+        let author = AuthorFields {
+            name: self.composer_field(ComposerField::AuthorName, window, cx),
+            email: self.composer_field(ComposerField::AuthorEmail, window, cx),
+        };
+        let identity = self.identity.as_ref().map(|identity| {
+            SharedString::from(copy::identity_line(&identity.name, &identity.email))
+        });
+        let toggle_author = entity.clone();
         let amend = entity.clone();
         let commit = entity;
         let composer = commit_composer(
             summary,
             description,
-            &CommitComposer { amend: self.composer.amend(), committing: self.working.committing() },
+            author,
+            &CommitComposer {
+                amend: self.composer.amend(),
+                committing: self.working.committing(),
+                author_editing: self.composer.author_editing(),
+                identity,
+            },
+            Box::new(move |_, window, cx| {
+                toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
+            }),
             Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
             Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
         );
@@ -1034,29 +1118,50 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn begin_drag(&mut self, handle: PaneHandle, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        let pointer = match handle {
-            PaneHandle::Sidebar => event.position.x,
-            PaneHandle::Diff => event.position.y,
+    fn split_handle(
+        &self,
+        id: &'static str,
+        side: SplitSide,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let active = self.drag.is_some_and(|drag| drag.side() == side);
+        split_handle(id, active, side.axis()).on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                this.begin_drag(side, event, cx)
+            }),
+        )
+    }
+
+    fn begin_drag(&mut self, side: SplitSide, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        let size = match side {
+            SplitSide::Sidebar => self.sidebar_width,
+            SplitSide::Inspector => self.inspector.width(),
+            SplitSide::Diff => self.diff_height,
         };
-        self.layout.begin_drag(handle, f32::from(pointer));
+        self.drag = Some(SplitDrag::begin(side, side.pointer(event.position), size));
         cx.notify();
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let pressed = event.pressed_button == Some(MouseButton::Left);
-        let pointer = if self.layout.dragging(PaneHandle::Sidebar) {
-            event.position.x
-        } else {
-            event.position.y
+        let Some(drag) = self.drag else {
+            return;
         };
-        if self.layout.drag_to(f32::from(pointer), pressed) {
-            cx.notify();
+        if event.pressed_button == Some(MouseButton::Left) {
+            let size = drag.size_at(drag.side().pointer(event.position));
+            match drag.side() {
+                SplitSide::Sidebar => self.sidebar_width = size,
+                SplitSide::Inspector => self.inspector.set_width(size),
+                SplitSide::Diff => self.diff_height = size,
+            }
+        } else {
+            self.drag = None;
         }
+        cx.notify();
     }
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
-        if self.layout.end_drag() {
+        if self.drag.take().is_some() {
             cx.notify();
         }
     }
@@ -1087,7 +1192,7 @@ impl RepositoryView {
     ) {
         match self.source.apply_read(generation, outcome) {
             SourceEffect::Refused(reason) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::SOURCE_UNAVAILABLE, Some(reason.to_owned()), cx)
+                messages.push(copy::SOURCE_UNAVAILABLE, Some(reason), cx)
             }),
             SourceEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::SOURCE_OPEN_FAILED, Some(detail), cx)
@@ -1163,7 +1268,7 @@ impl RepositoryView {
     }
 
     fn edit_action(&self, cx: &mut Context<Self>) -> Option<FocusAction> {
-        let editable = self.working_side == Some(WorkingGroup::Unstaged)
+        let editable = self.working_side.is_some_and(WorkingGroup::edits_source)
             && self.pending_file.is_some()
             && self.diff.status() == DiffStatus::Ready;
         editable.then(|| {
@@ -1183,7 +1288,8 @@ impl RepositoryView {
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
-        self.layout.toggle_focus();
+        self.diff_focused = !self.diff_focused;
+        self.drag = None;
         cx.notify();
     }
 
@@ -1308,7 +1414,7 @@ impl RepositoryView {
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
                 line_action: line_action.as_ref(),
-                focused: self.layout.focused(),
+                focused: self.diff_focused,
                 on_focus: &on_focus,
                 on_edit: on_edit.as_ref(),
             },
@@ -1349,6 +1455,7 @@ impl RepositoryView {
                 model: &self.detail,
                 scroll: &self.detail_scroll,
                 inspection_scroll: &self.inspection_scroll,
+                layout: &self.inspector,
             },
             &DetailActions { on_file, on_intent },
         );
@@ -1359,30 +1466,12 @@ impl RepositoryView {
             &sections,
             self.selected.as_deref(),
             &on_select,
-            self.layout.sidebar_width(),
+            self.sidebar_width,
         );
-        let handle = split_handle(
-            SPLIT_HANDLE_ID,
-            self.layout.dragging(PaneHandle::Sidebar),
-            Axis::Horizontal,
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(PaneHandle::Sidebar, event, cx)
-            }),
-        );
-        let diff_handle = split_handle(
-            DIFF_RESIZE_HANDLE_ID,
-            self.layout.dragging(PaneHandle::Diff),
-            Axis::Vertical,
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                this.begin_drag(PaneHandle::Diff, event, cx)
-            }),
-        );
+        let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
+        let diff_handle = self.split_handle(DIFF_RESIZE_HANDLE_ID, SplitSide::Diff, cx);
+        let inspector_handle = (!self.inspector.is_collapsed())
+            .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
             .flex()
             .flex_col()
@@ -1399,14 +1488,24 @@ impl RepositoryView {
                     .child(operation.banner())
             }))
             .children(self.workers_panel(window, cx))
-            .child(div().flex().flex_1().min_h_0().child(sidebar).child(handle).child(workbench(
-                history,
-                diff,
-                diff_handle,
-                detail,
-                status,
-                &self.layout,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(sidebar)
+                    .child(handle)
+                    .child(workbench(
+                        history,
+                        diff,
+                        diff_handle,
+                        status,
+                        self.diff_focused,
+                        self.diff_height,
+                    ))
+                    .children(inspector_handle)
+                    .child(detail),
+            )
     }
 }
 
@@ -1414,18 +1513,15 @@ fn workbench(
     history: Div,
     diff: Div,
     diff_handle: Stateful<Div>,
-    detail: Div,
     status: Div,
-    layout: &PaneLayout,
+    focused: bool,
+    diff_height: f32,
 ) -> Div {
     let body = div().flex().flex_col().flex_1().min_w_0();
-    if layout.focused() {
+    if focused {
         return body.child(diff);
     }
-    body.child(history)
-        .child(diff_handle)
-        .child(diff.flex_none().h(px(layout.diff_height())))
-        .child(div().flex().flex_none().child(detail).child(status))
+    body.child(history).child(diff_handle).child(diff.flex_none().h(px(diff_height))).child(status)
 }
 
 async fn follow(

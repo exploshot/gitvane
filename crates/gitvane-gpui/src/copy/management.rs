@@ -24,6 +24,26 @@ pub const STASH_EMPTY: &str = "There are no stashes";
 pub const STASH_NO_MESSAGE: &str = "WIP";
 
 pub const SUBMODULE_INSPECT: &str = "Inspect";
+pub const SUBMODULE_INIT: &str = "Init";
+pub const SUBMODULE_SYNC_URL: &str = "Sync URL";
+pub const SUBMODULE_UPDATE: &str = "Update";
+pub const SUBMODULE_REMOVE: &str = "Remove";
+pub const SUBMODULE_OPEN: &str = "Open";
+pub const JOB_INITIALISING_SUBMODULE: &str = "Initialising submodule";
+pub const JOB_SYNCING_SUBMODULE_URL: &str = "Syncing submodule URL";
+pub const JOB_UPDATING_SUBMODULE: &str = "Updating submodule";
+pub const JOB_REMOVING_SUBMODULE: &str = "Removing submodule";
+pub const SUBMODULE_INIT_FAILED: &str = "Could not initialise the submodule";
+pub const SUBMODULE_SYNC_URL_FAILED: &str = "Could not sync the submodule URL";
+pub const SUBMODULE_UPDATE_FAILED: &str = "Could not update the submodule";
+pub const SUBMODULE_REMOVE_FAILED: &str = "Could not remove the submodule";
+pub const REMOVE_SUBMODULE_TITLE: &str = "Remove this submodule?";
+pub const REMOVE_SUBMODULE_WARNING: &str =
+    "The local checkout and configuration entries are removed. Parent history is not rewritten.";
+
+pub fn remove_submodule_subject(path: &str) -> String {
+    format!("{SUBMODULE_REMOVE} {path}")
+}
 pub const SUBMODULE_EMPTY: &str = "This repository has no submodules";
 pub const SUBMODULE_PRESENT: &str = "Present";
 pub const SUBMODULE_MISSING: &str = "Not checked out";

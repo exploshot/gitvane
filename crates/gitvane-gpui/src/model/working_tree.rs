@@ -36,6 +36,14 @@ impl WorkingGroup {
         }
     }
 
+    pub fn selects_lines(self) -> bool {
+        self != Self::Conflicted
+    }
+
+    pub fn edits_source(self) -> bool {
+        self == Self::Unstaged
+    }
+
     fn counterpart(self) -> Option<Self> {
         match self {
             Self::Conflicted => None,

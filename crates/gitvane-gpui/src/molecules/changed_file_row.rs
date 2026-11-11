@@ -9,6 +9,8 @@ use crate::theme;
 
 pub fn changed_file_row(
     id: impl Into<ElementId>,
+    label: SharedString,
+    depth: usize,
     file: &FileEntry,
     selected: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -19,10 +21,11 @@ pub fn changed_file_row(
             .size_full()
             .items_center()
             .gap_2()
-            .px(px(theme::PANEL_PADDING_X_PX))
+            .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
+            .pr(px(theme::PANEL_PADDING_X_PX))
             .text_sm()
             .when(selected, |row| row.bg(rgb(theme::palette().surface_raised)))
-            .child(div().flex_1().min_w_0().truncate().child(file.title.clone()))
+            .child(div().flex_1().min_w_0().truncate().child(label))
             .children(match file.stats {
                 FileStats::Pending => None,
                 FileStats::Ready(counts) => Some(stat_bar(counts)),

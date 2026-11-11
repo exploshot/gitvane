@@ -16,8 +16,17 @@ pub const SOURCE_MISSING: &str = "This file is no longer present in the working 
 pub const SOURCE_NOT_REGULAR: &str = "Only regular files without symlink ancestors can be edited.";
 pub const SOURCE_BINARY: &str = "Binary files cannot be edited here.";
 pub const SOURCE_NOT_UTF8: &str = "Only valid UTF-8 text can be edited here.";
-pub const SOURCE_TOO_LARGE: &str = "Files larger than 4 MiB cannot be edited here.";
+pub const SOURCE_UNSAVED_EDIT: &str = "Save or cancel your edit before changing the selection";
 pub const SOURCE_UNSUPPORTED_PLATFORM: &str = "File editing is unavailable on this platform.";
+
+const BYTES_PER_MIB: usize = 1024 * 1024;
+
+pub fn source_too_large() -> String {
+    format!(
+        "Files larger than {} MiB cannot be edited here.",
+        git_engine::MAX_EDIT_BYTES / BYTES_PER_MIB
+    )
+}
 
 pub fn source_label(path: &str) -> String {
     format!("{SOURCE_LABEL} — {path}")

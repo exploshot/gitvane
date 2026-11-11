@@ -257,6 +257,9 @@ pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
 pub const SOURCE_SAVE_ID: &str = "source-save";
 pub const SOURCE_CANCEL_ID: &str = "source-cancel";
 pub const SOURCE_RELOAD_ID: &str = "source-reload";
+pub const INSPECTOR_SPLIT_HANDLE_ID: &str = "inspector-split-handle";
+pub const INSPECTOR_TOGGLE_ID: &str = "inspector-toggle";
+pub const INSPECTOR_SELECTOR: &str = "inspector";
 pub const OPERATION_BANNER_SELECTOR: &str = "operation-banner";
 pub const REPOSITORY_UNAVAILABLE_SELECTOR: &str = "repository-unavailable";
 pub const REPOSITORY_LOADING_SELECTOR: &str = "repository-loading";
@@ -315,6 +318,14 @@ pub fn detail_file_id(index: usize) -> SharedString {
 pub const DETAIL_HISTORY_ID: &str = "detail-history";
 pub const DETAIL_BLAME_ID: &str = "detail-blame";
 pub const DETAIL_BACK_ID: &str = "detail-back";
+pub const DETAIL_VIEW_TOGGLE_ID: &str = "detail-view-toggle";
+const DETAIL_DIRECTORY_PREFIX: &str = "detail-directory-";
+pub fn detail_directory_selector(row: usize) -> String {
+    format!("{DETAIL_DIRECTORY_PREFIX}{row}")
+}
+pub fn detail_directory_id(row: usize) -> SharedString {
+    SharedString::from(detail_directory_selector(row))
+}
 pub const INSPECTION_LIST_ID: &str = "inspection-list";
 pub const INSPECTION_LIST_SELECTOR: &str = "inspection-list";
 const INSPECTION_ROW_PREFIX: &str = "inspection-row-";
@@ -394,6 +405,9 @@ pub fn diff_line_id(anchor: LineAnchor) -> SharedString {
 pub const COMPOSER_SELECTOR: &str = "commit-composer";
 pub const COMPOSER_SUMMARY_ID: &str = "composer-summary";
 pub const COMPOSER_DESCRIPTION_ID: &str = "composer-description";
+pub const COMPOSER_AUTHOR_NAME_ID: &str = "composer-author-name";
+pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
+pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";
 pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";

@@ -502,6 +502,7 @@ fn branch_and_remote_tabs_are_listed_with_an_input() {
             ManagementTab::Worktrees,
             ManagementTab::Stashes,
             ManagementTab::Submodules,
+            ManagementTab::Subtrees,
             ManagementTab::BranchHealth,
             ManagementTab::Branches,
             ManagementTab::Remotes,

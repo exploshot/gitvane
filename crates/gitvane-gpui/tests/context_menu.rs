@@ -2,7 +2,7 @@ use gitvane_gpui::model::{
     CommandKind, ContextCommand, ContextEffect, ContextMenu, ContextTarget, OperationRefusal,
     RepositoryData, TagState, effect, items,
 };
-use shared_types::{BranchRef, RefKind, ResetMode, StashEntry};
+use shared_types::{BranchRef, RefKind, ResetMode, StashEntry, SubmoduleListing, SubtreeListing};
 use workspace_runtime::mutations::MutationOperation;
 
 const HEAD_OID: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -64,6 +64,9 @@ fn data() -> RepositoryData {
         tags: TagState::Listed(vec!["v1".to_owned()]),
         remotes: Vec::new(),
         stashes: vec![stash()],
+        worktrees: Vec::new(),
+        submodules: SubmoduleListing { entries: Vec::new(), truncation: None, issues: Vec::new() },
+        subtrees: SubtreeListing { entries: Vec::new(), complete: true, malformed_count: 0 },
         merging: false,
         rebasing: false,
         cherry_picking: false,

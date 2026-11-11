@@ -7,14 +7,19 @@ use gitvane_gpui::model::{
     mutation_unavailable_reason, purge_job_id, remove_worktree_plan, repository_name,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
+use shared_types::history_purge::{
+    PathMatcher, PruneEmpty, PurgeManifest, PurgeReport, RefScope, SecretPattern,
+};
+use shared_types::repository_insights::{
+    HistorySizeOutcome, HistorySizeReport, HistorySizeUnavailable, LargeHistoryBlob,
+};
 use shared_types::{
     BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, HistorySizeOutcome,
-    HistorySizeReport, LargeHistoryBlob, PathMatcher, PruneEmpty, PurgeManifest, PurgeReport,
-    RefScope, RemoteEntry, RepositoryUnavailableReason, SecretPattern, StashEntry,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
-    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
+    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -835,9 +840,7 @@ fn purge_size_audit_selection_appends_unique_paths_only() {
 fn purge_unavailable_size_audit_is_a_typed_state() {
     let mut model = purge_model(".env");
     model.start_size_audit().expect("audit scope");
-    model.set_size(HistorySizeOutcome::Unavailable {
-        reason: shared_types::HistorySizeUnavailable::ScanLimit,
-    });
+    model.set_size(HistorySizeOutcome::Unavailable { reason: HistorySizeUnavailable::ScanLimit });
     assert_eq!(model.size(), &SizeAudit::Unavailable);
     model.toggle_blob(0);
     assert_eq!(model.selected_blob_count(), 0);

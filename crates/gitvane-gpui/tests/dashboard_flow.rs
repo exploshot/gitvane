@@ -174,11 +174,12 @@ impl DashboardSource for FakeSource {
 
     fn status(&self, _path: String) -> DashboardFuture<'_, RepositoryStatus> {
         let shape = self.head;
+        let detached = shape == HeadShape::Detached;
         Box::pin(async move {
             Ok(RepositoryStatus {
-                head: Some(LONG_BRANCH.to_owned()),
+                head: (!detached).then(|| LONG_BRANCH.to_owned()),
                 head_sha: Some("a".repeat(SHA_LENGTH)),
-                detached: shape == HeadShape::Detached,
+                detached,
                 merge_state: None,
                 entries: Vec::new(),
             })

@@ -9,14 +9,14 @@ use super::{RepositoryView, workers};
 use crate::copy;
 use crate::element_ids::SPLIT_HANDLE_ID;
 use crate::jobs::track;
-use crate::model::{Listing, RemoteHostView, SplitSide, remote_host_section};
+use crate::model::{Listing, RemoteHostState, RemoteHostView, SplitSide};
 use crate::molecules::ContextRequest;
 use crate::organisms::{SelectRef, ToggleSidebar, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
 impl RepositoryView {
-    pub fn host(&self) -> Option<&RemoteHostView> {
-        self.host.as_ref()
+    pub fn host(&self) -> &RemoteHostState {
+        &self.host
     }
 
     pub(super) fn load_host(&mut self, cx: &mut Context<Self>) {
@@ -26,18 +26,21 @@ impl RepositoryView {
             return;
         };
         match remote.host_summary(&endpoint) {
-            Err(Error::RemoteSessionUnavailable) => {}
+            Err(Error::RemoteSessionUnavailable) => self.host = RemoteHostState::NoSession,
             Ok(summary) => {
-                self.host = Some(RemoteHostView {
+                self.host = RemoteHostState::Ready(RemoteHostView {
                     daemon_version: summary.daemon_version,
                     repositories: summary.repositories,
                     specs: None,
                 });
                 self.spawn_host_specs(&remote, summary.specs_request, cx);
             }
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::HOST_SUMMARY_FAILED, Some(error.to_string()), cx)
-            }),
+            Err(error) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::HOST_SUMMARY_FAILED, Some(error.to_string()), cx)
+                });
+                self.host = RemoteHostState::Unavailable(error);
+            }
         }
     }
 
@@ -64,7 +67,7 @@ impl RepositoryView {
                 messages.push(copy::HOST_SPECS_LOAD_FAILED, Some(error.to_string()), cx)
             });
         }
-        if let Some(host) = self.host.as_mut() {
+        if let RemoteHostState::Ready(host) = &mut self.host {
             host.specs = Some(Listing::from_read(outcome));
         }
         cx.notify();
@@ -78,7 +81,7 @@ impl RepositoryView {
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx)))
         };
         let on_context: ContextRequest = Rc::new(|_: &str, _: Point<Pixels>, _: &mut App| {});
-        let sections: Vec<_> = self.host.iter().map(remote_host_section).collect();
+        let sections: Vec<_> = self.host.section().into_iter().collect();
         let sidebar = repository_sidebar(
             div(),
             &sections,

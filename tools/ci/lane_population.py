@@ -231,6 +231,8 @@ ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
     ('gitvane-core', 'issue_intake', 4),
     ('gitvane-core', 'remote_integrations', 2),
+    ('gitvane-core', 'remote_reopen', 16),
+    ('gitvane-core', 'remote_session_workers', 3),
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 42),
@@ -276,7 +278,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'settings_editors', 14),
     ('gitvane-gpui', 'remote_workers', 18),
     ('gitvane-gpui', 'remote_worker_panel', 8),
-    ('gitvane-gpui', 'remote_worker_view', 9),
+    ('gitvane-gpui', 'remote_worker_view', 14),
 )
 TOOLS_CI_TEST_COUNT = 905
 TOOLS_CI_TEST_DIGEST = 'edee46477540a2aa245ca4be676fe5dc43721924c891bd2fbd4e7187c0730c90'
@@ -299,6 +301,8 @@ RESTORED_COMMIT_ROW_TESTS = (
 )
 FEATURE_TESTS = ('workspace-runtime', 'workspace_runtime_integration', 'lease-test-support', 1824)
 EXPECTED_NAME_DIGESTS = {
+    'gitvane-core/remote_reopen': 'c1e29060091eac238f81005efb1d9a810eb3f54cccf342927814814705e454f4',
+    'gitvane-core/remote_session_workers': '6e0b581e3348136aa2cfa2b54cd72fff32fe7fe5c2a7a46055f792f38bd642b7',
     'gitvane-gpui/settings_numbers': '50d723431a86cda1ff2c52eeab37588e1fe870d77f95889473bec45ff7051f74',
     'gitvane-gpui/settings_editors': 'bb3e80b05f508f8a6798227eb6ab0eeb40b30fde065cfa6a4e0f42b581f56728',
     'gitvane-gpui/appearance_palette': '2f891dcef46970c9444e13245ead7c52fa48861655de06e9364714d1d728fb86',
@@ -350,7 +354,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/commit_graph': '859d1cce115ba4aedc00a3e4b38505b07bee81af59c030eccc63057de82378bf',
     'gitvane-gpui/working_tree': '54fc6758ef75d6204bc9975ebcfcc88bf876feb036980ae56956a5db11a9d1d3',
     'gitvane-gpui/repository_commands': 'b3fd98bd80bb49deab13494755bbb915f7c2bdbeb92d49d9aef95cc255887985',
-    'gitvane-gpui/remote_worker_view': 'b1b937f9057c687be586586bfdec88b178bf4dafcfb35ebcde0c89fe9507c77f',
+    'gitvane-gpui/remote_worker_view': 'c56b6fba47d7f8abb2dd6740ed6da4d0f47517ff5f496a389a069b591980839c',
     'gitvane-gpui/remote_workers': '226c0ca3545ee2859c5cc4ab04e04272524f3f720d10d37cfe1739b6832c98f1',
     'gitvane-gpui/remote_worker_panel': 'a55f1306dd0c835e1c132f4508ff5f0a72c48f9559990fc1af430d176143a9d4',
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',

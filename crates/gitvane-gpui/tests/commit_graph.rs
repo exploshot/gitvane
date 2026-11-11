@@ -3,6 +3,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use gitvane_gpui::atoms::visible_rows;
+use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CommitSelection, GraphColumn, GraphColumns, GraphModel, GraphStatus, PageEffect, PageRequest,
     SelectionGesture,
@@ -416,6 +417,36 @@ fn every_metadata_column_resizes_independently() {
     let changed: Vec<usize> =
         (0..before.len()).filter(|index| before[*index] != after[*index]).collect();
     assert_eq!(changed, vec![1]);
+}
+
+#[test]
+fn an_active_query_keeps_paging_until_the_history_is_searched() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    let far_from_the_end = 0;
+    assert!(!model.wants_more(far_from_the_end, ""));
+    assert!(!model.wants_more(far_from_the_end, "   "));
+    assert!(model.wants_more(far_from_the_end, "commit 7"));
+    issue(&mut model);
+    assert!(!model.wants_more(far_from_the_end, "commit 7"));
+}
+
+#[test]
+fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    assert_eq!(model.match_count("commit 7"), 1);
+    assert_eq!(model.match_count("commit 1"), 11);
+    assert_eq!(model.status_line(""), GraphStatus::Limited.line());
+    assert_eq!(model.status_line("commit 7"), copy::history_search_status(1, false));
+    let next = issue(&mut model);
+    model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
+    assert_eq!(model.match_count("commit 7"), 11);
+    assert_eq!(model.status_line("commit 7"), copy::history_search_status(11, true));
 }
 
 struct Fixture {

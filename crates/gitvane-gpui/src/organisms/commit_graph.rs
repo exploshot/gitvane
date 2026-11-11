@@ -127,6 +127,6 @@ pub fn commit_graph(
                 .debug_selector(|| GRAPH_STATUS_SELECTOR.to_owned())
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .py_1()
-                .child(muted_text(props.model.status().line())),
+                .child(muted_text(props.model.status_line(props.query))),
         )
 }

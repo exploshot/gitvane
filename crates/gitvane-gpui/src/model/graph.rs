@@ -224,11 +224,25 @@ impl GraphModel {
         }
     }
 
-    pub fn wants_more(&self, window_end: usize) -> bool {
-        !self.loading
-            && !self.failed
-            && !self.exhausted()
-            && window_end + theme::COMMIT_PREFETCH_ROWS >= self.len()
+    pub fn wants_more(&self, window_end: usize, query: &str) -> bool {
+        let near_end = window_end + theme::COMMIT_PREFETCH_ROWS >= self.len();
+        !self.loading && !self.failed && !self.exhausted() && (near_end || !query.trim().is_empty())
+    }
+
+    pub fn match_count(&self, query: &str) -> usize {
+        let query = query.trim().to_lowercase();
+        self.rows.nodes().iter().filter(|node| matches_query(node, &query)).count()
+    }
+
+    pub fn status_line(&self, query: &str) -> String {
+        if query.trim().is_empty() {
+            self.status().line().to_owned()
+        } else {
+            copy::history_search_status(
+                self.match_count(query),
+                self.status() == GraphStatus::Complete,
+            )
+        }
     }
 
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {

@@ -29,6 +29,14 @@ pub fn compare_subject(old: &str, new: &str) -> String {
     format!("{old}..{new}")
 }
 
+pub const HISTORY_SEARCH_COMPLETE: &str = "matches in all commits";
+pub const HISTORY_SEARCH_PARTIAL: &str = "matches so far, still searching";
+
+pub fn history_search_status(matches: usize, complete: bool) -> String {
+    let scope = if complete { HISTORY_SEARCH_COMPLETE } else { HISTORY_SEARCH_PARTIAL };
+    format!("{matches} {scope}")
+}
+
 pub const GRAPH_COLUMN_MESSAGE: &str = "Message";
 pub const GRAPH_COLUMN_AUTHOR: &str = "Author";
 pub const GRAPH_COLUMN_SHA: &str = "SHA";

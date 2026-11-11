@@ -1354,7 +1354,7 @@ impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(self.state, RepositoryState::Ready(_)) {
             let window = scrolled_rows(&self.graph_scroll, self.graph.len());
-            if self.graph.wants_more(window.end) {
+            if self.graph.wants_more(window.end, &self.graph_query) {
                 self.load_page(cx);
             }
         }

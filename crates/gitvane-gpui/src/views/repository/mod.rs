@@ -5,8 +5,8 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, ScrollHandle, SharedString,
-    WeakEntity, Window, div, px, rgb,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollHandle,
+    SharedString, WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -32,14 +32,14 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{
     Before, CommandsModel, CommitDrafts, CommitHeader, CommitMoment, ComposerField, ComposerModel,
-    ComposerRefusal, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiscardTarget,
-    FileInspection, FileLocation, GraphModel, HunkAction as HunkKind, InspectionEffect,
-    InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel, OperationsModel,
-    PageEffect, RepositoryData, SplitDrag, SplitSide, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    ComposerRefusal, ContextMenu, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
+    InspectionEffect, InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel,
+    OperationsModel, PageEffect, RepositoryData, SplitDrag, SplitSide, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, close_surfaces,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
-use crate::molecules::{empty_state, hunk_actions};
+use crate::molecules::{ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
     DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
@@ -56,6 +56,7 @@ const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
+mod context_menu;
 mod management;
 mod operations;
 mod workers;
@@ -89,6 +90,10 @@ pub struct RepositoryView {
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
     graph_menu: Option<String>,
+    context: ContextMenu,
+    context_position: Point<Pixels>,
+    context_focus: FocusHandle,
+    context_focus_pending: bool,
     diff: DiffModel,
     diff_scroll: ScrollHandle,
     detail: DetailModel,
@@ -164,6 +169,10 @@ impl RepositoryView {
             graph_focus: cx.focus_handle(),
             graph_selected: None,
             graph_menu: None,
+            context: ContextMenu::default(),
+            context_position: Point::default(),
+            context_focus: cx.focus_handle(),
+            context_focus_pending: false,
             diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
             detail: DetailModel::default(),
@@ -352,6 +361,7 @@ impl RepositoryView {
     }
 
     fn clear_selection(&mut self) {
+        self.context.close();
         self.graph_selected = None;
         self.detail.reset();
     }
@@ -1203,6 +1213,18 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
             })
         };
+        let on_commit_context: ContextRequest = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_commit_menu(sha, position, cx));
+            })
+        };
+        let on_ref_context: ContextRequest = {
+            let entity = entity.clone();
+            Rc::new(move |id: &str, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
+            })
+        };
         let history = commit_graph(
             div().child(search),
             &CommitGraph {
@@ -1214,6 +1236,7 @@ impl RepositoryView {
             },
             &on_commit,
             &on_menu,
+            &on_commit_context,
         );
         let on_layout: LayoutAction = {
             let entity = entity.clone();
@@ -1258,6 +1281,7 @@ impl RepositoryView {
             &sections,
             self.selected.as_deref(),
             &on_select,
+            &on_ref_context,
             self.sidebar_width,
         );
         let handle = self.split_handle(SPLIT_HANDLE_ID, SplitSide::Sidebar, cx);
@@ -1379,5 +1403,6 @@ impl Render for RepositoryView {
             .children(self.operation_panels(window, cx))
             .children(self.management_panel(window, cx))
             .child(body)
+            .children(self.context_panel(window, cx))
     }
 }

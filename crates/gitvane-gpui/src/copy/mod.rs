@@ -1,6 +1,7 @@
 mod accounts;
 mod attention;
 mod consent;
+mod context_menu;
 mod detail;
 mod diff;
 mod footer;
@@ -24,6 +25,7 @@ mod working_tree;
 pub use accounts::*;
 pub use attention::*;
 pub use consent::*;
+pub use context_menu::*;
 pub use detail::*;
 pub use diff::*;
 pub use footer::*;

@@ -2,7 +2,7 @@ use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::{BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry};
 
 use crate::copy;
-use crate::model::{CommandsModel, ManagementModel, OperationsModel};
+use crate::model::{CommandsModel, ContextTarget, ManagementModel, OperationsModel};
 
 const BRANCH_ID_PREFIX: &str = "branch:";
 const REMOTE_ID_PREFIX: &str = "remote:";
@@ -138,6 +138,31 @@ impl RepositoryData {
         self.branches
             .iter()
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.is_head)
+    }
+
+    pub fn context_target(&self, id: &str) -> Option<ContextTarget> {
+        let by_full_name = |prefix: &str, kind: fn(&BranchRef) -> bool| {
+            let full_name = id.strip_prefix(prefix)?;
+            self.branches
+                .iter()
+                .find(|branch| kind(branch) && branch.full_name == full_name)
+                .cloned()
+        };
+        if let Some(branch) =
+            by_full_name(BRANCH_ID_PREFIX, |branch| matches!(branch.kind, RefKind::LocalBranch))
+        {
+            return Some(ContextTarget::Branch(branch));
+        }
+        if let Some(branch) =
+            by_full_name(REMOTE_ID_PREFIX, |branch| matches!(branch.kind, RefKind::RemoteBranch))
+        {
+            return Some(ContextTarget::Remote(branch));
+        }
+        if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
+            return Some(ContextTarget::Tag(name.to_owned()));
+        }
+        let index = id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()?;
+        self.stashes.iter().find(|stash| stash.index == index).cloned().map(ContextTarget::Stash)
     }
 
     pub fn current_branch(&self) -> Option<&str> {

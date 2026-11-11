@@ -2,7 +2,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Bounds, Div, Pixels, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, App, Bounds, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Stateful,
+    Window, div, px, rgb,
+};
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::{ClickHandler, lane_canvas, pressable, ref_chip};
@@ -15,6 +18,7 @@ use crate::theme;
 pub struct CommitRowHandlers {
     pub select: ClickHandler,
     pub overflow: ClickHandler,
+    pub context: Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>,
 }
 
 fn chip(row: &RefRowView) -> Div {
@@ -69,6 +73,7 @@ pub fn commit_row(
         .size_full()
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
+        .on_mouse_down(MouseButton::Right, handlers.context)
         .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
         .when(!view.matched, |element| element.opacity(theme::DISABLED_OPACITY))
         .child(lane_canvas(rail))

@@ -9,7 +9,7 @@ use crate::element_ids::{
     GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{CommitRowView, GraphModel};
-use crate::molecules::{CommitRowHandlers, commit_row, empty_state};
+use crate::molecules::{CommitRowHandlers, ContextRequest, commit_row, empty_state};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
@@ -42,7 +42,12 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
         .into_any_element()
 }
 
-fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -> Stateful<Div> {
+fn list(
+    props: &CommitGraph,
+    on_select: &CommitSelect,
+    on_menu: &CommitAction,
+    on_context: &ContextRequest,
+) -> Stateful<Div> {
     let total = props.model.len();
     let window = scrolled_rows(props.scroll, total);
     let rows = props
@@ -53,7 +58,9 @@ fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -
             let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view));
             let select = Rc::clone(on_select);
             let overflow = Rc::clone(on_menu);
-            let (select_sha, overflow_sha) = (view.sha.clone(), view.sha.clone());
+            let request = Rc::clone(on_context);
+            let (select_sha, overflow_sha, context_sha) =
+                (view.sha.clone(), view.sha.clone(), view.sha.clone());
             let select_parents = view.parents.clone();
             commit_row(
                 &view,
@@ -63,6 +70,9 @@ fn list(props: &CommitGraph, on_select: &CommitSelect, on_menu: &CommitAction) -
                 CommitRowHandlers {
                     select: Box::new(move |_, _, cx| select(&select_sha, &select_parents, cx)),
                     overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+                    context: Box::new(move |event, _, cx| {
+                        request(&context_sha, event.position, cx)
+                    }),
                 },
             )
             .into_any_element()
@@ -77,13 +87,14 @@ pub fn commit_graph(
     props: &CommitGraph,
     on_select: &CommitSelect,
     on_menu: &CommitAction,
+    on_context: &ContextRequest,
 ) -> Div {
     let body = if props.model.is_empty() {
         empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
             .p_3()
             .into_any_element()
     } else {
-        list(props, on_select, on_menu).into_any_element()
+        list(props, on_select, on_menu, on_context).into_any_element()
     };
     div()
         .flex()

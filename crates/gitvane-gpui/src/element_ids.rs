@@ -683,3 +683,14 @@ pub const MODEL_CONCURRENCY_KEY: &str = "model-add-concurrency";
 pub fn model_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{MODEL_FIELD_PREFIX}{label}"))
 }
+
+pub const CONTEXT_MENU_ID: &str = "context-menu";
+pub const CONTEXT_MENU_SELECTOR: &str = "context-menu";
+pub const CONTEXT_PROMPT_ID: &str = "context-menu-prompt";
+pub const CONTEXT_PROMPT_SELECTOR: &str = "context-menu-prompt";
+pub const CONTEXT_PROMPT_SUBMIT_ID: &str = "context-menu-submit";
+pub const CONTEXT_PROMPT_CANCEL_ID: &str = "context-menu-cancel";
+const CONTEXT_ITEM_PREFIX: &str = "context-item-";
+pub fn context_item_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
+}

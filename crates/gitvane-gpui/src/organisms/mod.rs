@@ -5,6 +5,7 @@ mod commit_composer;
 mod commit_detail;
 mod commit_graph;
 mod consent_dialog;
+mod context_menu;
 mod diff_viewer;
 mod discard_confirmation;
 mod icon_rail;
@@ -37,6 +38,7 @@ pub use commit_detail::{
 };
 pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, commit_graph};
 pub use consent_dialog::consent_dialog;
+pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;
 pub use icon_rail::icon_rail;

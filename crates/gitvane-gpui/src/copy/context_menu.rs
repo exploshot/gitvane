@@ -1,0 +1,52 @@
+pub const MENU_CHECKOUT: &str = "Checkout";
+pub const MENU_CHECKOUT_COMMIT: &str = "Checkout this commit (detached HEAD)";
+pub const MENU_MERGE_INTO_CURRENT: &str = "Merge into current";
+pub const MENU_REBASE_CURRENT_ONTO: &str = "Rebase current onto";
+pub const MENU_RENAME_BRANCH: &str = "Rename branch";
+pub const MENU_DELETE_BRANCH: &str = "Delete branch";
+pub const MENU_DELETE_TAG: &str = "Delete tag";
+pub const MENU_SET_UPSTREAM: &str = "Set upstream";
+pub const MENU_PUSH: &str = "Push";
+pub const MENU_PULL: &str = "Pull";
+pub const MENU_CREATE_TAG: &str = "Create tag here";
+pub const MENU_CREATE_BRANCH: &str = "Create branch here";
+pub const MENU_COPY_NAME: &str = "Copy name";
+pub const MENU_COPY_SHA: &str = "Copy commit SHA";
+pub const MENU_REVERT: &str = "Revert commit";
+pub const MENU_RESET_SOFT: &str = "Reset current branch to this commit (soft)";
+pub const MENU_RESET_MIXED: &str = "Reset current branch to this commit (mixed)";
+pub const MENU_RESET_HARD: &str = "Reset current branch to this commit (hard)";
+pub const MENU_POP_STASH: &str = "Pop stash";
+pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
+
+pub const PROMPT_RENAME: &str = "New branch name";
+pub const PROMPT_CREATE_BRANCH: &str = "Branch name";
+pub const PROMPT_CREATE_TAG: &str = "Tag name";
+pub const PROMPT_SET_UPSTREAM: &str = "Remote-tracking reference";
+pub const PROMPT_SUBMIT: &str = "Apply";
+pub const PROMPT_CANCEL: &str = "Cancel";
+
+pub const JOB_CONTEXT_CHECKOUT: &str = "Checking out";
+pub const JOB_CONTEXT_RENAME: &str = "Renaming branch";
+pub const JOB_CONTEXT_DELETE: &str = "Deleting";
+pub const JOB_CONTEXT_UPSTREAM: &str = "Setting upstream";
+pub const JOB_CONTEXT_TAG: &str = "Creating tag";
+pub const JOB_CONTEXT_BRANCH: &str = "Creating branch";
+pub const JOB_CONTEXT_REVERT: &str = "Reverting";
+pub const JOB_CONTEXT_RESET: &str = "Resetting";
+pub const JOB_CONTEXT_STASH: &str = "Popping stash";
+
+pub const CHECKOUT_FAILED: &str = "Could not check out";
+pub const RENAME_FAILED: &str = "Could not rename the branch";
+pub const DELETE_FAILED: &str = "Could not delete";
+pub const UPSTREAM_FAILED: &str = "Could not set the upstream";
+pub const TAG_FAILED: &str = "Could not create the tag";
+pub const BRANCH_FAILED: &str = "Could not create the branch";
+pub const REVERT_FAILED: &str = "Could not revert the commit";
+pub const RESET_FAILED: &str = "Could not reset the branch";
+pub const STASH_POP_FAILED: &str = "Could not pop the stash";
+
+pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
+pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";
+pub const REFUSAL_COMMIT_UNKNOWN: &str = "That commit is outside the loaded history";
+pub const REFUSAL_TARGET_CHANGED: &str = "The repository changed; open the menu again";

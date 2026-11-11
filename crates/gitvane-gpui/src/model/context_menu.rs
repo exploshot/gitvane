@@ -1,0 +1,458 @@
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
+    BranchUpstreamRequest, CheckoutRequest, ResetMode, ResetRequest, RevertRequest, StashEntry,
+    StashPopRequest, TagCreateRequest,
+};
+use workspace_runtime::mutations::MutationOperation;
+
+use super::operations::{OperationPlan, OperationRefusal};
+use super::repository_commands::CommandKind;
+use crate::copy;
+
+const FIRST_MAINLINE_PARENT: u32 = 1;
+const ROOT_PARENT_COUNT: usize = 0;
+const MERGE_PARENT_COUNT: usize = 1;
+
+#[derive(Debug, Clone)]
+pub enum ContextTarget {
+    Branch(BranchRef),
+    Remote(BranchRef),
+    Tag(String),
+    Stash(StashEntry),
+    Commit { sha: String, parents: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextCommand {
+    Checkout,
+    CheckoutCommit,
+    Merge,
+    Rebase,
+    Rename,
+    Delete,
+    SetUpstream,
+    Push,
+    Pull,
+    CreateTag,
+    CreateBranch,
+    CopyName,
+    CopySha,
+    Revert,
+    ResetSoft,
+    ResetMixed,
+    ResetHard,
+    PopStash,
+}
+
+impl ContextCommand {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Checkout => copy::MENU_CHECKOUT,
+            Self::CheckoutCommit => copy::MENU_CHECKOUT_COMMIT,
+            Self::Merge => copy::MENU_MERGE_INTO_CURRENT,
+            Self::Rebase => copy::MENU_REBASE_CURRENT_ONTO,
+            Self::Rename => copy::MENU_RENAME_BRANCH,
+            Self::Delete => copy::MENU_DELETE_BRANCH,
+            Self::SetUpstream => copy::MENU_SET_UPSTREAM,
+            Self::Push => copy::MENU_PUSH,
+            Self::Pull => copy::MENU_PULL,
+            Self::CreateTag => copy::MENU_CREATE_TAG,
+            Self::CreateBranch => copy::MENU_CREATE_BRANCH,
+            Self::CopyName => copy::MENU_COPY_NAME,
+            Self::CopySha => copy::MENU_COPY_SHA,
+            Self::Revert => copy::MENU_REVERT,
+            Self::ResetSoft => copy::MENU_RESET_SOFT,
+            Self::ResetMixed => copy::MENU_RESET_MIXED,
+            Self::ResetHard => copy::MENU_RESET_HARD,
+            Self::PopStash => copy::MENU_POP_STASH,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Checkout => "checkout",
+            Self::CheckoutCommit => "checkout-commit",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::Rename => "rename",
+            Self::Delete => "delete",
+            Self::SetUpstream => "set-upstream",
+            Self::Push => "push",
+            Self::Pull => "pull",
+            Self::CreateTag => "create-tag",
+            Self::CreateBranch => "create-branch",
+            Self::CopyName => "copy-name",
+            Self::CopySha => "copy-sha",
+            Self::Revert => "revert",
+            Self::ResetSoft => "reset-soft",
+            Self::ResetMixed => "reset-mixed",
+            Self::ResetHard => "reset-hard",
+            Self::PopStash => "pop-stash",
+        }
+    }
+
+    pub fn destructive(self) -> bool {
+        matches!(self, Self::Delete | Self::ResetHard)
+    }
+
+    pub fn prompt_label(self) -> Option<&'static str> {
+        match self {
+            Self::Rename => Some(copy::PROMPT_RENAME),
+            Self::CreateBranch => Some(copy::PROMPT_CREATE_BRANCH),
+            Self::CreateTag => Some(copy::PROMPT_CREATE_TAG),
+            Self::SetUpstream => Some(copy::PROMPT_SET_UPSTREAM),
+            _ => None,
+        }
+    }
+
+    fn job(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Checkout | Self::CheckoutCommit => {
+                (copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)
+            }
+            Self::Rename => (copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED),
+            Self::Delete => (copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED),
+            Self::SetUpstream => (copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED),
+            Self::CreateTag => (copy::JOB_CONTEXT_TAG, copy::TAG_FAILED),
+            Self::CreateBranch => (copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED),
+            Self::Revert => (copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED),
+            Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
+                (copy::JOB_CONTEXT_RESET, copy::RESET_FAILED)
+            }
+            Self::PopStash => (copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED),
+            Self::Merge => (copy::JOB_MERGING, copy::MERGE_FAILED),
+            Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => {
+                (copy::JOB_CONTEXT_CHECKOUT, copy::CHECKOUT_FAILED)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContextItem {
+    pub command: ContextCommand,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum ContextEffect {
+    Plan(OperationPlan),
+    Copy(String),
+    Rebase { upstream: String, head: String },
+    Run(CommandKind),
+}
+
+fn item(command: ContextCommand, enabled: bool) -> ContextItem {
+    ContextItem { command, enabled }
+}
+
+pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextItem> {
+    use ContextCommand as C;
+    match target {
+        ContextTarget::Branch(branch) => {
+            let elsewhere = !branch.is_head;
+            vec![
+                item(C::Checkout, elsewhere),
+                item(C::Merge, elsewhere && head.is_some()),
+                item(C::Rebase, elsewhere && head.is_some()),
+                item(C::Rename, true),
+                item(C::Delete, elsewhere),
+                item(C::SetUpstream, true),
+                item(C::Push, branch.is_head),
+                item(C::Pull, branch.is_head),
+                item(C::CreateTag, true),
+                item(C::CopyName, true),
+            ]
+        }
+        ContextTarget::Remote(_) => {
+            vec![item(C::Checkout, true), item(C::CreateTag, true), item(C::CopyName, true)]
+        }
+        ContextTarget::Tag(_) => vec![item(C::Delete, true), item(C::CopyName, true)],
+        ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
+        ContextTarget::Commit { parents, .. } => {
+            let has_head = head.is_some();
+            vec![
+                item(C::CheckoutCommit, true),
+                item(C::CreateBranch, true),
+                item(C::Revert, *parents > ROOT_PARENT_COUNT),
+                item(C::ResetSoft, has_head),
+                item(C::ResetMixed, has_head),
+                item(C::ResetHard, has_head),
+                item(C::CreateTag, true),
+                item(C::CopySha, true),
+            ]
+        }
+    }
+}
+
+fn plan(command: ContextCommand, operation: MutationOperation) -> ContextEffect {
+    let (job, failure) = command.job();
+    ContextEffect::Plan(OperationPlan { operations: vec![operation], job, failure })
+}
+
+fn reset(
+    command: ContextCommand,
+    sha: &str,
+    head: Option<&BranchRef>,
+    mode: ResetMode,
+) -> Result<ContextEffect, OperationRefusal> {
+    let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+    Ok(plan(
+        command,
+        MutationOperation::ResetBranch {
+            request: ResetRequest {
+                branch_name: head.name.clone(),
+                target_oid: sha.to_owned(),
+                target_expression: None,
+                mode,
+            },
+        },
+    ))
+}
+
+pub fn effect(
+    target: &ContextTarget,
+    command: ContextCommand,
+    head: Option<&BranchRef>,
+) -> Result<ContextEffect, OperationRefusal> {
+    use ContextCommand as C;
+    match (target, command) {
+        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::Checkout) => Ok(plan(
+            command,
+            MutationOperation::Checkout {
+                request: CheckoutRequest { target: branch.name.clone() },
+            },
+        )),
+        (ContextTarget::Branch(branch) | ContextTarget::Remote(branch), C::CopyName) => {
+            Ok(ContextEffect::Copy(branch.name.clone()))
+        }
+        (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (ContextTarget::Branch(branch), C::Merge) => {
+            head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            Ok(plan(
+                command,
+                MutationOperation::StartMerge {
+                    revision: branch.name.clone(),
+                    no_ff: false,
+                    message: None,
+                    cleanup: false,
+                },
+            ))
+        }
+        (ContextTarget::Branch(branch), C::Rebase) => {
+            let head = head.ok_or(OperationRefusal::NoCurrentBranch)?;
+            Ok(ContextEffect::Rebase {
+                upstream: branch.target_sha.clone(),
+                head: head.target_sha.clone(),
+            })
+        }
+        (ContextTarget::Branch(branch), C::Delete) => Ok(plan(
+            command,
+            MutationOperation::DeleteBranch {
+                request: BranchDeleteRequest {
+                    branch_name: branch.name.clone(),
+                    force: false,
+                    expected_tip_oid: Some(branch.target_sha.clone()),
+                },
+            },
+        )),
+        (ContextTarget::Branch(_), C::Push) => Ok(ContextEffect::Run(CommandKind::Push)),
+        (ContextTarget::Branch(_), C::Pull) => Ok(ContextEffect::Run(CommandKind::Pull)),
+        (ContextTarget::Tag(name), C::Delete) => {
+            Ok(plan(command, MutationOperation::DeleteTag { name: name.clone() }))
+        }
+        (ContextTarget::Stash(entry), C::PopStash) => Ok(plan(
+            command,
+            MutationOperation::PopStash {
+                request: StashPopRequest {
+                    index: entry.index,
+                    oid: entry.oid.clone(),
+                    reinstate_index: false,
+                },
+            },
+        )),
+        (ContextTarget::Commit { sha, .. }, C::CheckoutCommit) => {
+            Ok(plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() }))
+        }
+        (ContextTarget::Commit { sha, .. }, C::CopySha) => Ok(ContextEffect::Copy(sha.clone())),
+        (ContextTarget::Commit { sha, parents }, C::Revert) => {
+            if *parents == ROOT_PARENT_COUNT {
+                return Err(OperationRefusal::RootCommit);
+            }
+            Ok(plan(
+                command,
+                MutationOperation::RevertCommit {
+                    request: RevertRequest {
+                        commit_oid: sha.clone(),
+                        mainline_parent_index: (*parents > MERGE_PARENT_COUNT)
+                            .then_some(FIRST_MAINLINE_PARENT),
+                    },
+                },
+            ))
+        }
+        (ContextTarget::Commit { sha, .. }, C::ResetSoft) => {
+            reset(command, sha, head, ResetMode::Soft)
+        }
+        (ContextTarget::Commit { sha, .. }, C::ResetMixed) => {
+            reset(command, sha, head, ResetMode::Mixed)
+        }
+        (ContextTarget::Commit { sha, .. }, C::ResetHard) => {
+            reset(command, sha, head, ResetMode::Hard)
+        }
+        _ => Err(OperationRefusal::ActionUnsupported),
+    }
+}
+
+pub fn submit(
+    target: &ContextTarget,
+    command: ContextCommand,
+    text: &str,
+) -> Result<OperationPlan, OperationRefusal> {
+    use ContextCommand as C;
+    let name = text.trim();
+    if name.is_empty() {
+        return Err(OperationRefusal::EmptyName);
+    }
+    let operation = match (target, command) {
+        (ContextTarget::Branch(branch), C::Rename) => MutationOperation::RenameBranch {
+            request: BranchRenameRequest {
+                current_name: branch.name.clone(),
+                new_name: name.to_owned(),
+            },
+        },
+        (ContextTarget::Branch(branch), C::SetUpstream) => MutationOperation::SetBranchUpstream {
+            request: BranchUpstreamRequest {
+                branch_name: branch.name.clone(),
+                upstream_ref: name.to_owned(),
+            },
+        },
+        (
+            ContextTarget::Branch(BranchRef { target_sha: oid, .. })
+            | ContextTarget::Remote(BranchRef { target_sha: oid, .. })
+            | ContextTarget::Commit { sha: oid, .. },
+            C::CreateTag,
+        ) => MutationOperation::CreateTag {
+            request: TagCreateRequest {
+                tag_name: name.to_owned(),
+                target_oid: oid.clone(),
+                annotation: None,
+                sign: false,
+            },
+        },
+        (ContextTarget::Commit { sha, .. }, C::CreateBranch) => MutationOperation::CreateBranch {
+            request: BranchCreateRequest { branch_name: name.to_owned(), start_point: sha.clone() },
+        },
+        _ => return Err(OperationRefusal::ActionUnsupported),
+    };
+    let (job, failure) = command.job();
+    Ok(OperationPlan { operations: vec![operation], job, failure })
+}
+
+#[derive(Debug, Clone)]
+struct Prompt {
+    command: ContextCommand,
+    text: String,
+}
+
+#[derive(Debug, Clone)]
+struct Open {
+    target: ContextTarget,
+    confirming: Option<ContextCommand>,
+    prompt: Option<Prompt>,
+}
+
+#[derive(Debug, Default)]
+pub struct ContextMenu {
+    open: Option<Open>,
+}
+
+fn initial_text(target: &ContextTarget, command: ContextCommand) -> String {
+    match (target, command) {
+        (ContextTarget::Branch(branch), ContextCommand::Rename) => branch.name.clone(),
+        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => {
+            branch.upstream.clone().unwrap_or_default()
+        }
+        _ => String::new(),
+    }
+}
+
+impl ContextMenu {
+    pub fn open(&mut self, target: ContextTarget) {
+        self.open = Some(Open { target, confirming: None, prompt: None });
+    }
+
+    pub fn close(&mut self) {
+        self.open = None;
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open.is_some()
+    }
+
+    pub fn target(&self) -> Option<&ContextTarget> {
+        self.open.as_ref().map(|open| &open.target)
+    }
+
+    pub fn confirming(&self) -> Option<ContextCommand> {
+        self.open.as_ref().and_then(|open| open.confirming)
+    }
+
+    pub fn prompt(&self) -> Option<(ContextCommand, &str)> {
+        let prompt = self.open.as_ref()?.prompt.as_ref()?;
+        Some((prompt.command, prompt.text.as_str()))
+    }
+
+    pub fn set_prompt_text(&mut self, text: String) {
+        if let Some(prompt) = self.open.as_mut().and_then(|open| open.prompt.as_mut()) {
+            prompt.text = text;
+        }
+    }
+
+    pub fn cancel_prompt(&mut self) {
+        if let Some(open) = self.open.as_mut() {
+            open.prompt = None;
+        }
+    }
+
+    pub fn activate(
+        &mut self,
+        command: ContextCommand,
+        head: Option<&BranchRef>,
+    ) -> Result<Option<ContextEffect>, OperationRefusal> {
+        let Some(open) = self.open.as_mut() else {
+            return Ok(None);
+        };
+        if command.prompt_label().is_some() {
+            let text = initial_text(&open.target, command);
+            open.prompt = Some(Prompt { command, text });
+            return Ok(None);
+        }
+        if command.destructive() && open.confirming != Some(command) {
+            open.confirming = Some(command);
+            return Ok(None);
+        }
+        let outcome = effect(&open.target, command, head)?;
+        self.open = None;
+        Ok(Some(outcome))
+    }
+
+    pub fn submit_prompt(&mut self) -> Result<Option<OperationPlan>, OperationRefusal> {
+        let Some(open) = self.open.as_ref() else {
+            return Ok(None);
+        };
+        let Some(prompt) = open.prompt.as_ref() else {
+            return Ok(None);
+        };
+        let plan = submit(&open.target, prompt.command, &prompt.text)?;
+        self.open = None;
+        Ok(Some(plan))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextAction {
+    Activate(ContextCommand),
+    Submit,
+    Cancel,
+    Dismiss,
+}

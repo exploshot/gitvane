@@ -1,5 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{
+    App, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div, px, rgb,
+};
 
 use crate::atoms::{IconName, icon, pressable};
 use crate::copy;
@@ -29,6 +31,7 @@ pub fn ref_row(
     selected: bool,
     indented: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_context: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let selector = ref_row_selector(&row.id);
     let leading = if indented {
@@ -46,6 +49,7 @@ pub fn ref_row(
         .pl(px(leading))
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
+        .on_mouse_down(MouseButton::Right, on_context)
         .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
         .child(icon(glyph(row.kind), label_color))
         .child(

@@ -2,6 +2,7 @@ mod account_form;
 mod attention;
 mod composer;
 mod conflicts;
+mod context_menu;
 mod detail;
 mod diff;
 mod engine;
@@ -47,6 +48,10 @@ pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, Com
 pub use conflicts::{
     ConflictFile, ConflictScope, ConflictSide, ConflictsModel, HunkState, PaneLine, PaneText,
     ResultEditor,
+};
+pub use context_menu::{
+    ContextAction, ContextCommand, ContextEffect, ContextItem, ContextMenu, ContextTarget, effect,
+    items, submit,
 };
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,

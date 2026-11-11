@@ -5,16 +5,19 @@ use std::sync::Arc;
 
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
+use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
-    HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
-    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
-    SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict, MergeRecoveryToken,
+    RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings,
+    RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -648,6 +651,68 @@ impl RepositoryRuntime {
                 .await?
                 .coupling_report(&paths)
         })
+    }
+
+    pub fn history_purges(&self, path: PathBuf) -> RuntimeFuture<Vec<PurgeManifest>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::HistoryPurges {}).await?.into_list_history_purges()
+        })
+    }
+
+    pub fn history_size(
+        &self,
+        path: PathBuf,
+        scope: RefScope,
+    ) -> RuntimeFuture<HistorySizeOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::HistorySize { scope }).await?.into_history_size()
+        })
+    }
+
+    pub fn purge_history(
+        &self,
+        path: PathBuf,
+        request: PurgeRequest,
+        job: JobId,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate_with_job(path, MutationOperation::PurgeHistory { request }, job)
+                .await?
+                .into_purge_history()
+        })
+    }
+
+    pub fn undo_history_purge(
+        &self,
+        path: PathBuf,
+        purge_id: String,
+    ) -> RuntimeFuture<PurgeReport> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::UndoHistoryPurge { purge_id })
+                .await?
+                .into_undo_history_purge()
+        })
+    }
+
+    pub fn finalize_history_purge(&self, path: PathBuf, purge_id: String) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::FinalizeHistoryPurge { purge_id })
+                .await?
+                .into_finalize_history_purge()
+        })
+    }
+
+    pub fn job_progress(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.job_progress(&job) })
     }
 
     pub fn mutate_all(

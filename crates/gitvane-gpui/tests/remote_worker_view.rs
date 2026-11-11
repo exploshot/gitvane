@@ -76,11 +76,9 @@ struct Faults {
     profiles: bool,
     probe: bool,
 }
-
 fn fault() -> Error {
     Error::RemoteConnection { message: FAULT_MESSAGE.to_owned() }
 }
-
 struct ScriptedSession {
     faults: Faults,
     owner: Mutex<OutputOwner>,
@@ -248,11 +246,9 @@ fn scripted_probe(probes: ProbeLog, fails: bool) -> HostSpecsProbe {
         })
     })
 }
-
 fn fixture() -> Fixture {
     fixture_with(Faults::default())
 }
-
 fn fixture_with(faults: Faults) -> Fixture {
     let tokio = Runtime::new().unwrap();
     let root = tempfile::tempdir().unwrap();
@@ -639,6 +635,24 @@ fn the_settings_action_emits_the_settings_event() {
     drop(mounted.view);
 }
 
+const UNSUPPORTED_SCHEME_PATH: &str = "mailto://operator@example.test/repo";
+
+#[test]
+fn an_unreadable_remote_host_label_pushes_the_failure_message() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) =
+        mount_path_in_window(&mut cx, fixture.runtime.clone(), UNSUPPORTED_SCHEME_PATH.into());
+    let failures = mounted.messages.read_with(window, |messages, _| {
+        messages
+            .entries()
+            .iter()
+            .filter(|entry| entry.summary.as_ref() == copy::REMOTE_HOST_LABEL_FAILED)
+            .count()
+    });
+    assert_eq!(failures, 1);
+    drop(mounted.view);
+}
 fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<Option<String>> {
     mounted.messages.read_with(cx, |messages, _| {
         messages
@@ -649,11 +663,9 @@ fn entries_for(mounted: &Mounted, cx: &VisualTestContext, summary: &str) -> Vec<
             .collect()
     })
 }
-
 fn wait_for_entry(mounted: &Mounted, window: &mut VisualTestContext, summary: &str) {
     wait_redrawn(window, summary, |cx| !entries_for(mounted, cx, summary).is_empty());
 }
-
 #[test]
 fn a_failed_specs_probe_reports_and_marks_the_specs_unavailable() {
     let fixture = fixture_with(Faults { probe: true, ..Faults::default() });
@@ -671,7 +683,6 @@ fn a_failed_specs_probe_reports_and_marks_the_specs_unavailable() {
     assert_eq!(posted, vec![Some(FAULT_MESSAGE.to_owned())]);
     drop(mounted.view);
 }
-
 #[test]
 fn a_failed_worker_session_open_reports_and_renders_no_panel() {
     let fixture = fixture_with(Faults { origin: true, ..Faults::default() });
@@ -685,7 +696,6 @@ fn a_failed_worker_session_open_reports_and_renders_no_panel() {
     assert!(mounted.view.read_with(window, |view, _| view.host().ready().is_some()));
     drop(mounted.view);
 }
-
 #[test]
 fn a_failed_worker_listing_reports_to_the_message_centre() {
     let fixture = fixture_with(Faults { profiles: true, ..Faults::default() });
@@ -701,7 +711,6 @@ fn a_failed_worker_listing_reports_to_the_message_centre() {
     assert!(entries_for(&mounted, window, copy::WORKER_CONNECT_FAILED).is_empty());
     drop(mounted.view);
 }
-
 #[test]
 fn a_missing_session_is_a_typed_no_session_state_not_a_failure() {
     let fixture = fixture();
@@ -715,7 +724,6 @@ fn a_missing_session_is_a_typed_no_session_state_not_a_failure() {
     assert!(entries_for(&mounted, window, copy::HOST_SUMMARY_FAILED).is_empty());
     drop(mounted.view);
 }
-
 #[test]
 fn an_unavailable_host_state_renders_one_typed_note() {
     let state = RemoteHostState::Unavailable(fault());

@@ -877,9 +877,11 @@ class GateSupervisorTests(unittest.TestCase):
                     output.addfile(entry, io.BytesIO(b'x'))
 
             never_released = threading.Event()
+            entered = threading.Event()
             released = []
 
             def stalled_copy(_source, _destination):
+                entered.set()
                 released.append(never_released.wait(STALLED_COPY_GUARD_SECONDS))
 
             with mock.patch.object(gate, 'git', side_effect=git):
@@ -887,6 +889,7 @@ class GateSupervisorTests(unittest.TestCase):
                     with mock.patch.object(gate.shutil, 'copyfileobj', side_effect=stalled_copy):
                         with mock.patch.object(gate, 'run') as supervisor:
                             self.assertEqual(gate.verify(args), 1)
+            self.assertTrue(entered.is_set())
             self.assertEqual(released, [])
             supervisor.assert_not_called()
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)

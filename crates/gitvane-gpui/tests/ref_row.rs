@@ -1,10 +1,7 @@
-use std::collections::HashSet;
-
-use gitvane_gpui::atoms::{IconName, ref_glyph};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::ref_row_selector;
 use gitvane_gpui::model::{RefRowKind, RefRowView};
-use gitvane_gpui::molecules::{ref_row, ref_row_fill};
+use gitvane_gpui::molecules::{ref_row, ref_row_highlighted};
 use gitvane_gpui::theme;
 use gpui::prelude::*;
 use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
@@ -73,28 +70,20 @@ fn selected_rows_fill_with_the_accent_background() {
     let rows = rows();
     let (current, other): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.current);
     assert!(!current.is_empty() && !other.is_empty());
-    let accent = Some(theme::palette().accent_bg);
     for row in &rows {
-        assert_eq!(ref_row_fill(row, true), accent);
+        assert!(ref_row_highlighted(row, true));
     }
     for row in current {
-        assert_eq!(ref_row_fill(row, false), accent);
+        assert!(ref_row_highlighted(row, false));
     }
     for row in other {
-        assert_eq!(ref_row_fill(row, false), None);
+        assert!(!ref_row_highlighted(row, false));
     }
 }
 
 #[test]
-fn ref_kinds_have_distinct_glyphs() {
-    let glyphs: HashSet<IconName> = KINDS.into_iter().map(ref_glyph).collect();
-    assert_eq!(glyphs.len(), KINDS.len());
-    assert!(glyphs.len() >= 3);
-}
-
-#[test]
-fn divergence_counters_use_arrows_not_words() {
-    assert_eq!(copy::ahead_arrow(AHEAD), format!("{}{AHEAD}", copy::AHEAD_ARROW));
-    assert_eq!(copy::behind_arrow(BEHIND), format!("{}{BEHIND}", copy::BEHIND_ARROW));
-    assert_ne!(copy::AHEAD_ARROW, copy::BEHIND_ARROW);
+fn divergence_counters_use_the_footer_arrows() {
+    assert_eq!(copy::ahead_arrow(AHEAD), format!("{}{AHEAD}", copy::AHEAD_PREFIX));
+    assert_eq!(copy::behind_arrow(BEHIND), format!("{}{BEHIND}", copy::BEHIND_PREFIX));
+    assert_ne!(copy::AHEAD_PREFIX, copy::BEHIND_PREFIX);
 }

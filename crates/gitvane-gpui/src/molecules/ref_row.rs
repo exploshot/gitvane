@@ -34,8 +34,8 @@ fn counters(row: &RefRowView) -> Div {
         })
 }
 
-pub fn ref_row_fill(row: &RefRowView, selected: bool) -> Option<u32> {
-    (selected || row.current).then(|| theme::palette().accent_bg)
+pub fn ref_row_highlighted(row: &RefRowView, selected: bool) -> bool {
+    selected || row.current
 }
 
 pub fn ref_row(
@@ -53,7 +53,8 @@ pub fn ref_row(
         theme::REF_ROW_PADDING_X_PX
     };
     let label_color = if row.current { palette.text } else { palette.text_muted };
-    let hover_fill = ref_row_fill(row, selected).unwrap_or(palette.surface);
+    let highlighted = ref_row_highlighted(row, selected);
+    let hover_fill = if highlighted { palette.accent_bg } else { palette.surface };
     let base = div()
         .debug_selector(move || selector.clone())
         .relative()
@@ -68,7 +69,7 @@ pub fn ref_row(
         .text_size(px(theme::REF_ROW_TEXT_PX))
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
-        .when_some(ref_row_fill(row, selected), |element, fill| element.bg(rgb(fill)))
+        .when(highlighted, |element| element.bg(rgb(palette.accent_bg)))
         .when(row.current, |element| {
             element.child(
                 div()

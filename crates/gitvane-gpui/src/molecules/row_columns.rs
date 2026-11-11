@@ -2,7 +2,10 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb, rgba};
 
 use crate::copy;
-use crate::element_ids::{RECENTS_HEADER_SELECTOR, column_label_selector, row_cell_selector};
+use crate::element_ids::{
+    GRAPH_ROW_ACCENT_BAR_SELECTOR, RECENTS_HEADER_SELECTOR, column_label_selector,
+    row_cell_selector,
+};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::theme;
 
@@ -35,6 +38,7 @@ pub fn graph_row_states(row: Stateful<Div>, selected: bool, member: bool) -> Sta
         .when(selected, |row| {
             row.bg(rgba(palette.accent_bg)).child(
                 div()
+                    .debug_selector(|| GRAPH_ROW_ACCENT_BAR_SELECTOR.to_owned())
                     .absolute()
                     .top_0()
                     .bottom_0()

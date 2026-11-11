@@ -85,6 +85,23 @@ impl ChangeCounts {
         self.conflicted + self.modified + self.added + self.deleted
     }
 
+    pub fn of_rows<'a>(rows: impl Iterator<Item = &'a WorkingRow>) -> Self {
+        let mut statuses = BTreeMap::new();
+        for row in rows {
+            let status = statuses.entry(row.path.as_str()).or_insert(row.entry.status);
+            if row.entry.status == StatusCode::Conflicted {
+                *status = StatusCode::Conflicted;
+            }
+        }
+        let mut counts = Self::default();
+        statuses.into_values().for_each(|status| counts.record(status));
+        counts
+    }
+
+    pub fn of_status(status: &RepositoryStatus) -> Self {
+        Self::of_rows(rows_of(status).iter())
+    }
+
     fn record(&mut self, status: StatusCode) {
         match status {
             StatusCode::Conflicted => self.conflicted += 1,
@@ -280,18 +297,8 @@ impl WorkingTreeModel {
     }
 
     pub fn change_counts(&self) -> Option<ChangeCounts> {
-        matches!(self.status, WorkingStatus::Ready).then(|| {
-            let mut statuses = BTreeMap::new();
-            for row in self.source.iter() {
-                let status = statuses.entry(row.path.as_str()).or_insert(row.entry.status);
-                if row.entry.status == StatusCode::Conflicted {
-                    *status = StatusCode::Conflicted;
-                }
-            }
-            let mut counts = ChangeCounts::default();
-            statuses.into_values().for_each(|status| counts.record(status));
-            counts
-        })
+        matches!(self.status, WorkingStatus::Ready)
+            .then(|| ChangeCounts::of_rows(self.source.iter().map(Rc::as_ref)))
     }
 
     pub fn apply(

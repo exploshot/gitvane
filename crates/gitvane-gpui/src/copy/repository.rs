@@ -115,6 +115,16 @@ pub const GRAPH_WIP_CONFLICTED: &str = "!";
 pub const GRAPH_WIP_MODIFIED: &str = "M";
 pub const GRAPH_WIP_ADDED: &str = "+";
 pub const GRAPH_WIP_DELETED: &str = "\u{2212}";
+pub const GRAPH_WIP_OPEN_WORKTREE: &str = "Open Worktree";
+pub const GRAPH_WIP_CONFLICTED_NOUN: &str = "conflicted file";
+pub const GRAPH_WIP_MODIFIED_NOUN: &str = "modified file";
+pub const GRAPH_WIP_ADDED_NOUN: &str = "added file";
+pub const GRAPH_WIP_DELETED_NOUN: &str = "deleted file";
+const GRAPH_WIP_PLURAL_SUFFIX: &str = "s";
+pub fn graph_wip_tooltip(count: usize, noun: &str) -> String {
+    let suffix = if count == 1 { "" } else { GRAPH_WIP_PLURAL_SUFFIX };
+    format!("{count} {noun}{suffix}")
+}
 pub fn graph_wip_count(symbol: &str, count: usize) -> String {
     format!("{symbol} {count}")
 }

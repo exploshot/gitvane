@@ -21,6 +21,7 @@ mod form_focus;
 mod graph;
 mod graph_columns;
 mod graph_refs;
+mod graph_worktrees;
 mod history_purge;
 mod insights;
 mod inspection;
@@ -112,6 +113,7 @@ pub use graph::{
 };
 pub use graph_columns::{GraphColumn, GraphColumns};
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
+pub use graph_worktrees::{WorktreeRowView, worktree_rows};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,

@@ -1,7 +1,6 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
-use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -15,6 +14,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
     ImageBlobRead, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead, WorkingFileSave,
+    Worktree,
 };
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
@@ -39,21 +39,22 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    Before, CentreTab, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel,
-    CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
-    ComposerRefusal, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel,
-    DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
-    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, GraphRefView, HeadChip,
-    HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
-    IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect,
-    PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsAction, RepositoryPullRequestsModel, RepositorySettingsModel,
-    RepositoryShortcut, RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
-    ToolbarAction, ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect,
+    Before, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel, CommandAction,
+    CommandsModel, CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField,
+    ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
+    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
+    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel,
+    GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
+    InspectionEffect, InspectionMode, IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect,
+    LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
+    RepositorySettingsModel, RepositoryShortcut, RepositorySurface, RepositorySurfaces,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackAction, StackModel, ToolbarAction, ToolbarMenu, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,
@@ -65,9 +66,9 @@ use crate::organisms::{
     FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover,
     SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
     ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions, WorkingGroupAction,
-    WorkingRowAction, WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph,
-    diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
-    source_editor, working_tree,
+    WorkingRowAction, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail,
+    commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -146,6 +147,7 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     working: WorkingTreeModel,
+    worktree_counts: BTreeMap<String, ChangeCounts>,
     coupling_paths: Vec<String>,
     working_scroll: ScrollHandle,
     working_side: Option<WorkingGroup>,
@@ -268,6 +270,7 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             working: WorkingTreeModel::default(),
+            worktree_counts: BTreeMap::new(),
             coupling_paths: Vec::new(),
             working_scroll: ScrollHandle::new(),
             working_side: None,
@@ -408,6 +411,7 @@ impl RepositoryView {
                 self.graph.set_refs(&data.branches);
                 if let Listing::Listed(worktrees) = &data.worktrees {
                     self.graph.set_worktrees(&self.path, worktrees);
+                    self.load_worktree_counts(worktrees, cx);
                 }
                 self.clear_selection();
                 self.graph.begin_reload();
@@ -1009,6 +1013,52 @@ impl RepositoryView {
             }),
             WorkingEffect::Applied => self.refresh_coupling(cx),
             WorkingEffect::Stale | WorkingEffect::Unavailable => {}
+        }
+        cx.notify();
+    }
+
+    fn graph_worktrees(&self) -> Vec<WorktreeRowView> {
+        let listing = match &self.state {
+            RepositoryState::Ready(data) => match &data.worktrees {
+                Listing::Listed(worktrees) => worktrees.as_slice(),
+                _ => &[],
+            },
+            _ => &[],
+        };
+        worktree_rows(&self.path, self.working.change_counts(), listing, &self.worktree_counts)
+    }
+
+    fn load_worktree_counts(&mut self, worktrees: &[Worktree], cx: &mut Context<Self>) {
+        self.worktree_counts.clear();
+        for tree in worktrees.iter().filter(|tree| Path::new(&tree.path) != self.path.as_path()) {
+            let path = tree.path.clone();
+            let loading = self.runtime.status(PathBuf::from(&path));
+            let messages = self.messages.clone();
+            let jobs = self.jobs.clone();
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                let outcome =
+                    track(&jobs, &messages, copy::JOB_LOADING_WORKTREE_STATUS, loading, cx).await;
+                if let Some(view) = this.upgrade() {
+                    view.update(cx, |view, cx| view.apply_worktree_counts(path, outcome, cx));
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn apply_worktree_counts(
+        &mut self,
+        path: String,
+        outcome: Result<RepositoryStatus>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(status) => {
+                self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
+            }
+            Err(error) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
+            }),
         }
         cx.notify();
     }
@@ -2030,6 +2080,13 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.select_working(0, cx));
             })
         };
+        let on_open_worktree: WorktreeOpen = {
+            let entity = entity.clone();
+            Rc::new(move |path: &str, cx: &mut App| {
+                entity.update(cx, |_, cx| cx.emit(RepositoryEvent::Open(PathBuf::from(path))));
+            })
+        };
+        let worktrees = self.graph_worktrees();
         let on_column: ColumnDragStart = {
             let entity = entity.clone();
             Rc::new(move |column: GraphColumn, pointer_x: f32, cx: &mut App| {
@@ -2115,14 +2172,14 @@ impl RepositoryView {
                 columns: &self.graph_columns,
                 now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
-                uncommitted: self.working.change_counts(),
-                worktree_name: self.path.file_name().and_then(OsStr::to_str),
+                worktrees: &worktrees,
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,
                 on_menu: &on_menu,
                 on_uncommitted: &on_uncommitted,
+                on_open_worktree: &on_open_worktree,
                 on_column: &on_column,
                 on_context: &on_commit_context,
                 on_hover: &on_ref_hover,

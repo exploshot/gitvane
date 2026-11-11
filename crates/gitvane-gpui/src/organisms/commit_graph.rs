@@ -11,12 +11,13 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    ChangeCounts, CommitRowView, CommitSelection, GraphColumns, GraphModel, GraphRefView,
-    SelectionGesture,
+    CommitRowView, CommitSelection, GraphColumns, GraphModel, GraphRefView, SelectionGesture,
+    WorktreeRowView,
 };
 use crate::molecules::{
-    ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, commit_row, empty_state,
-    graph_column_header, ref_menu_row, searched_empty_state, uncommitted_row,
+    ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, UncommittedRowHandlers,
+    commit_row, empty_state, graph_column_header, ref_menu_row, searched_empty_state,
+    uncommitted_row,
 };
 use crate::theme;
 
@@ -25,6 +26,7 @@ pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type RefAct = Rc<dyn Fn(&GraphRefView, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
 pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
+pub type WorktreeOpen = Rc<dyn Fn(&str, &mut App)>;
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
@@ -35,8 +37,7 @@ pub struct CommitGraph<'a> {
     pub columns: &'a GraphColumns,
     pub now: i64,
     pub menu: Option<&'a str>,
-    pub uncommitted: Option<ChangeCounts>,
-    pub worktree_name: Option<&'a str>,
+    pub worktrees: &'a [WorktreeRowView],
     pub uncommitted_selected: bool,
 }
 
@@ -44,6 +45,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_select: &'a CommitSelect,
     pub on_menu: &'a CommitAction,
     pub on_uncommitted: &'a UncommittedSelect,
+    pub on_open_worktree: &'a WorktreeOpen,
     pub on_column: &'a ColumnDragStart,
     pub on_context: &'a ContextRequest,
     pub on_hover: &'a RefHover,
@@ -121,14 +123,18 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
 }
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {
-    let open = Rc::clone(handlers.on_uncommitted);
-    let working = props.uncommitted.map(|counts| {
+    let working = props.worktrees.iter().map(|worktree| {
+        let select = Rc::clone(handlers.on_uncommitted);
+        let open = Rc::clone(handlers.on_open_worktree);
+        let target = worktree.path.clone();
         uncommitted_row(
-            counts,
-            props.worktree_name,
+            worktree,
             props.columns,
-            props.uncommitted_selected,
-            Box::new(move |_, _, cx| open(cx)),
+            worktree.current && props.uncommitted_selected,
+            UncommittedRowHandlers {
+                select: Box::new(move |_, _, cx| select(cx)),
+                open: Box::new(move |_, _, cx| open(&target, cx)),
+            },
         )
     });
     let body = if props.model.is_filtered_out(props.query) {

@@ -1,61 +1,155 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{BadgeTone, ClickHandler, IconName, IconSize, badge, icon_sized, pressable};
+use crate::atoms::{
+    BadgeTone, ClickHandler, IconName, IconSize, badge, icon_sized, pressable, text_tooltip,
+};
 use crate::copy;
 use crate::element_ids::{
-    UNCOMMITTED_COUNTS_SELECTOR, UNCOMMITTED_CURRENT_SELECTOR, UNCOMMITTED_NAME_SELECTOR,
-    UNCOMMITTED_ROW_ID, UNCOMMITTED_ROW_SELECTOR,
+    uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
+    uncommitted_name_selector, uncommitted_open_id, uncommitted_open_selector, uncommitted_row_id,
+    uncommitted_row_selector,
 };
-use crate::model::{ChangeCounts, GraphColumn, GraphColumns};
+use crate::model::{ChangeCounts, GraphColumn, GraphColumns, WorktreeRowView};
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
 
-fn counts_cell(counts: ChangeCounts) -> Div {
+const OPEN_GROUP: &str = "graph-uncommitted-group";
+const REFS_TOOLTIP_ID: &str = "graph-uncommitted-path";
+const NAME_TOOLTIP_ID: &str = "graph-uncommitted-worktree-name";
+
+struct CountEntry {
+    symbol: &'static str,
+    noun: &'static str,
+    count: usize,
+    color: u32,
+    hidden_when_zero: bool,
+}
+
+fn counts_cell(path: &str, counts: ChangeCounts) -> Div {
     let palette = theme::palette();
     let entries = [
-        (copy::GRAPH_WIP_CONFLICTED, counts.conflicted, palette.danger),
-        (copy::GRAPH_WIP_MODIFIED, counts.modified, palette.warning),
-        (copy::GRAPH_WIP_ADDED, counts.added, palette.success),
-        (copy::GRAPH_WIP_DELETED, counts.deleted, palette.danger),
+        CountEntry {
+            symbol: copy::GRAPH_WIP_CONFLICTED,
+            noun: copy::GRAPH_WIP_CONFLICTED_NOUN,
+            count: counts.conflicted,
+            color: palette.danger,
+            hidden_when_zero: true,
+        },
+        CountEntry {
+            symbol: copy::GRAPH_WIP_MODIFIED,
+            noun: copy::GRAPH_WIP_MODIFIED_NOUN,
+            count: counts.modified,
+            color: palette.warning,
+            hidden_when_zero: false,
+        },
+        CountEntry {
+            symbol: copy::GRAPH_WIP_ADDED,
+            noun: copy::GRAPH_WIP_ADDED_NOUN,
+            count: counts.added,
+            color: palette.success,
+            hidden_when_zero: false,
+        },
+        CountEntry {
+            symbol: copy::GRAPH_WIP_DELETED,
+            noun: copy::GRAPH_WIP_DELETED_NOUN,
+            count: counts.deleted,
+            color: palette.danger,
+            hidden_when_zero: false,
+        },
     ];
-    let shown = entries
-        .into_iter()
-        .filter(|(symbol, count, _)| *count > 0 || *symbol != copy::GRAPH_WIP_CONFLICTED);
+    let selector = uncommitted_counts_selector(path);
     div()
-        .debug_selector(|| UNCOMMITTED_COUNTS_SELECTOR.to_owned())
+        .debug_selector(move || selector)
         .flex()
         .flex_none()
         .gap(px(theme::GRAPH_WIP_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
         .text_size(px(theme::GRAPH_WIP_TEXT_PX))
-        .children(shown.map(|(symbol, count, color)| {
-            div()
-                .text_color(rgb(color))
-                .child(SharedString::from(copy::graph_wip_count(symbol, count)))
-        }))
+        .children(
+            entries.into_iter().filter(|entry| entry.count > 0 || !entry.hidden_when_zero).map(
+                |entry| {
+                    let selector = uncommitted_count_selector(path, entry.symbol);
+                    div()
+                        .debug_selector(move || selector)
+                        .id(ElementId::from(entry.symbol))
+                        .text_color(rgb(entry.color))
+                        .tooltip(text_tooltip(copy::graph_wip_tooltip(entry.count, entry.noun)))
+                        .child(SharedString::from(copy::graph_wip_count(entry.symbol, entry.count)))
+                },
+            ),
+        )
+}
+
+fn open_button(path: &str, on_open: ClickHandler) -> Stateful<Div> {
+    let palette = theme::palette();
+    let selector = uncommitted_open_selector(path);
+    pressable(
+        div()
+            .debug_selector(move || selector)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(theme::GRAPH_WIP_OPEN_GAP_PX))
+            .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+            .text_color(rgb(palette.accent))
+            .opacity(theme::GRAPH_WIP_OPEN_HIDDEN_OPACITY)
+            .child(SharedString::from(copy::GRAPH_WIP_OPEN_WORKTREE))
+            .child(icon_sized(IconName::ExternalLink, IconSize::Tiny, palette.accent)),
+        uncommitted_open_id(path),
+        true,
+        move |event, window, cx| {
+            cx.stop_propagation();
+            on_open(event, window, cx)
+        },
+    )
+    .group_hover(OPEN_GROUP, |hover| hover.opacity(theme::GRAPH_WIP_OPEN_VISIBLE_OPACITY))
+}
+
+fn current_marker(path: &str) -> Div {
+    let selector = uncommitted_current_selector(path);
+    div()
+        .debug_selector(move || selector)
+        .truncate()
+        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_color(rgb(theme::palette().text_muted))
+        .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
+}
+
+pub struct UncommittedRowHandlers {
+    pub select: ClickHandler,
+    pub open: ClickHandler,
 }
 
 pub fn uncommitted_row(
-    counts: ChangeCounts,
-    name: Option<&str>,
+    worktree: &WorktreeRowView,
     columns: &GraphColumns,
     selected: bool,
-    on_click: ClickHandler,
+    handlers: UncommittedRowHandlers,
 ) -> Stateful<Div> {
     let palette = theme::palette();
+    let path = worktree.path.as_str();
+    let row_selector = uncommitted_row_selector(path);
+    let name_selector = uncommitted_name_selector(path);
+    let action = if worktree.current {
+        current_marker(path).into_any_element()
+    } else {
+        open_button(path, handlers.open).into_any_element()
+    };
     let base = div()
-        .debug_selector(|| UNCOMMITTED_ROW_SELECTOR.to_owned())
+        .debug_selector(move || row_selector)
+        .group(OPEN_GROUP)
         .flex()
         .items_center()
         .w_full()
         .h(px(theme::COMMIT_ROW_HEIGHT_PX))
         .child(
-            graph_cell(columns, GraphColumn::Refs, true).flex().items_center().child(icon_sized(
-                IconName::FolderTree,
-                IconSize::Tiny,
-                palette.teal,
-            )),
+            graph_cell(columns, GraphColumn::Refs, true)
+                .id(REFS_TOOLTIP_ID)
+                .tooltip(text_tooltip(SharedString::from(worktree.path.clone())))
+                .flex()
+                .items_center()
+                .child(icon_sized(IconName::FolderTree, IconSize::Tiny, palette.teal)),
         )
         .child(graph_cell(columns, GraphColumn::Graph, false))
         .child(
@@ -65,31 +159,29 @@ pub fn uncommitted_row(
                 .gap(px(theme::GRAPH_WIP_GAP_PX))
                 .overflow_hidden()
                 .child(badge(SharedString::from(copy::GRAPH_WIP_LABEL), BadgeTone::Warning))
-                .child(counts_cell(counts))
-                .child(
-                    div()
-                        .debug_selector(|| UNCOMMITTED_CURRENT_SELECTOR.to_owned())
-                        .truncate()
-                        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
-                        .text_color(rgb(palette.text_muted))
-                        .child(SharedString::from(copy::GRAPH_WIP_CURRENT)),
-                ),
+                .child(counts_cell(path, worktree.counts))
+                .child(action),
         )
         .child(
             graph_cell(columns, GraphColumn::Author, true)
-                .debug_selector(|| UNCOMMITTED_NAME_SELECTOR.to_owned())
+                .id(NAME_TOOLTIP_ID)
+                .debug_selector(move || name_selector)
                 .truncate()
                 .text_size(px(theme::GRAPH_WIP_NAME_TEXT_PX))
                 .text_color(rgb(palette.text_muted))
-                .children(name.map(|name| SharedString::from(name.to_owned()))),
+                .when_some(worktree.name.clone(), |cell, name| {
+                    cell.tooltip(text_tooltip(SharedString::from(name.clone())))
+                        .child(SharedString::from(name))
+                }),
         )
         .child(graph_cell(columns, GraphColumn::When, false))
         .child(graph_cell(columns, GraphColumn::Sha, false));
-    graph_row_states(
-        pressable(base, UNCOMMITTED_ROW_ID, true, move |event, window, cx| {
-            on_click(event, window, cx)
-        }),
-        selected,
-        false,
-    )
+    let select = handlers.select;
+    let id = uncommitted_row_id(path);
+    let row = if worktree.current {
+        pressable(base, id, true, move |event, window, cx| select(event, window, cx))
+    } else {
+        base.id(id)
+    };
+    graph_row_states(row, selected, false)
 }

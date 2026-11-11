@@ -101,5 +101,5 @@ pub use split_button::split_button;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
-pub use uncommitted_row::uncommitted_row;
+pub use uncommitted_row::{UncommittedRowHandlers, uncommitted_row};
 pub use workspace_tab::{WorkspaceTab, workspace_tab};

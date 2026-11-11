@@ -7,11 +7,11 @@ use gitvane_gpui::model::{
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
-    BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchHygieneVerdict, RepositoryUnavailableReason, StashEntry,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
-    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    Worktree, WorktreeUnavailableReason,
+    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
+    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 
@@ -421,4 +421,97 @@ fn submodule_removal_needs_confirmation() {
         model.confirm(&[]).map(|plan| plan.operation),
         Some(MutationOperation::RemoveSubmodule { .. })
     ));
+}
+
+fn remote(name: &str) -> RemoteEntry {
+    RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://host/{name}.git") }
+}
+
+fn remote_model(draft: &str) -> ManagementModel {
+    let mut model = ManagementModel::default();
+    model.set_remotes(vec![remote("origin"), remote("upstream")]);
+    model.open(ManagementTab::Remotes);
+    model.set_draft(draft.to_owned());
+    model
+}
+
+#[test]
+fn branch_and_remote_tabs_are_listed_with_an_input() {
+    let tabs = ManagementTab::ALL;
+    assert!(tabs.len() >= 6);
+    for tab in [ManagementTab::Branches, ManagementTab::Remotes] {
+        assert!(tabs.contains(&tab));
+        assert!(tab.input().is_some());
+    }
+    let slugs: std::collections::BTreeSet<&str> = tabs.iter().map(|tab| tab.slug()).collect();
+    assert_eq!(slugs.len(), tabs.len());
+}
+
+#[test]
+fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
+    let mut model = ManagementModel::default();
+    model.open(ManagementTab::Branches);
+    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::EmptyName);
+    model.set_draft("  feature/login  ".to_owned());
+    let plan = model.create_branch().expect("plan");
+    let MutationOperation::CreateBranch { request } = plan.operation else {
+        panic!("expected create branch");
+    };
+    assert_eq!(
+        request,
+        BranchCreateRequest {
+            branch_name: "feature/login".to_owned(),
+            start_point: "HEAD".to_owned()
+        }
+    );
+}
+
+#[test]
+fn add_remote_needs_exactly_a_name_and_a_url() {
+    for draft in ["", "origin", "origin https://host/a.git extra"] {
+        assert_eq!(
+            remote_model(draft).add_remote().unwrap_err(),
+            ManagementRefusal::RemoteSpec,
+            "{draft}"
+        );
+    }
+    let plan = remote_model("mirror https://host/m.git").add_remote().expect("plan");
+    assert!(matches!(
+        plan.operation,
+        MutationOperation::AddRemote { name, url }
+            if name == "mirror" && url == "https://host/m.git"
+    ));
+}
+
+#[test]
+fn remote_rows_offer_rename_and_confirmed_removal() {
+    let model = remote_model("fork");
+    let listed = rows(model.body(&[]));
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].label, "origin");
+    assert_eq!(listed[0].detail, "https://host/origin.git");
+    assert_eq!(listed[0].actions.len(), 2);
+    let plan = model.rename_remote(1).expect("plan");
+    assert!(matches!(
+        plan.operation,
+        MutationOperation::RenameRemote { old_name, new_name }
+            if old_name == "upstream" && new_name == "fork"
+    ));
+    assert_eq!(remote_model("").rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
+    assert_eq!(remote_model("a b").rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
+    let mut removing = remote_model("");
+    removing.request_remote_removal(0);
+    assert_eq!(removing.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_REMOTE_TITLE));
+    assert!(matches!(
+        removing.confirm(&[]).map(|plan| plan.operation),
+        Some(MutationOperation::RemoveRemote { name }) if name == "origin"
+    ));
+}
+
+#[test]
+fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
+    let mut model = remote_model("");
+    model.close();
+    model.open(ManagementTab::Remotes);
+    assert_eq!(rows(model.body(&[])).len(), 2);
 }

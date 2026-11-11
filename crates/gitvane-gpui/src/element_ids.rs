@@ -437,6 +437,15 @@ pub fn command_options_id(slug: &str) -> SharedString {
     SharedString::from(format!("{COMMAND_OPTIONS_PREFIX}{slug}"))
 }
 
+pub const REMOTE_HOST_SELECTOR: &str = "repository-remote-host";
+pub const SLUG_REFRESH: &str = "refresh";
+pub const SLUG_SETTINGS: &str = "settings";
+const TOOLBAR_ACTION_PREFIX: &str = "repository-toolbar-";
+
+pub fn toolbar_action_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{TOOLBAR_ACTION_PREFIX}{slug}"))
+}
+
 pub const OPERATIONS_BAR_SELECTOR: &str = "operations-bar";
 pub const INTEGRATION_DIALOG_SELECTOR: &str = "integration-dialog";
 pub const INTEGRATION_CONFIRM_ID: &str = "integration-confirm";
@@ -617,6 +626,8 @@ pub const SLUG_WORKTREES: &str = "worktrees";
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";
 pub const SLUG_BRANCH_HEALTH: &str = "branch-health";
+pub const SLUG_BRANCHES: &str = "branches";
+pub const SLUG_REMOTES: &str = "remotes";
 const MANAGEMENT_TAB_PREFIX: &str = "management-tab-";
 const MANAGEMENT_ROW_PREFIX: &str = "management-row-";
 pub fn management_tab_id(slug: &str) -> SharedString {

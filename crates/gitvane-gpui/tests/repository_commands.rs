@@ -1,8 +1,8 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandKind, CommandRefusal, CommandsModel, command_unavailable, default_remote_name,
-    settle_command_failure,
+    CommandKind, CommandRefusal, CommandsModel, ToolbarAction, command_unavailable,
+    default_remote_name, remote_host_label, settle_command_failure,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -340,4 +340,28 @@ fn hook_rejected_push_has_its_own_failure_summary() {
     assert_eq!(CommandKind::Push.failure(&git), copy::PUSH_FAILED);
     assert_eq!(CommandKind::Pull.failure(&hook), copy::PULL_FAILED);
     assert_eq!(CommandKind::Fetch.failure(&hook), copy::FETCH_FAILED);
+}
+
+#[test]
+fn toolbar_actions_cover_refresh_and_settings_with_distinct_ids() {
+    let slugs: std::collections::BTreeSet<&str> =
+        ToolbarAction::ALL.iter().map(|action| action.slug()).collect();
+    assert_eq!(slugs.len(), ToolbarAction::ALL.len());
+    assert!(ToolbarAction::ALL.len() >= 2);
+    assert!(ToolbarAction::Refresh.requires_ready());
+    assert!(!ToolbarAction::Settings.requires_ready());
+    for action in ToolbarAction::ALL {
+        assert!(!action.label().is_empty());
+    }
+}
+
+#[test]
+fn remote_host_label_names_the_host_and_path_only_for_remote_repositories() {
+    let local = std::path::Path::new("/work/repo");
+    assert_eq!(remote_host_label(local), None);
+    let remote = std::path::Path::new("remote://build:2222/srv/repo");
+    let label = remote_host_label(remote).expect("remote label");
+    assert!(label.contains("build"));
+    assert!(label.contains("2222"));
+    assert!(label.contains("/srv/repo"));
 }

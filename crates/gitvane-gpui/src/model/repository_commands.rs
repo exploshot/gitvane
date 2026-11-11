@@ -1,12 +1,15 @@
+use std::path::Path;
+
 use shared_errors::{Error, Result};
 use shared_types::{
     FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
     PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
-    RepositoryUnavailableReason,
+    RepositoryEndpoint, RepositoryUnavailableReason, parse_repository_endpoint,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::copy;
+use crate::element_ids;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 
@@ -65,6 +68,47 @@ impl CommandKind {
             (Self::Pull, _) => copy::PULL_FAILED,
             (Self::Push, _) => copy::PUSH_FAILED,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarAction {
+    Refresh,
+    Settings,
+}
+
+impl ToolbarAction {
+    pub const ALL: [Self; 2] = [Self::Refresh, Self::Settings];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Refresh => element_ids::SLUG_REFRESH,
+            Self::Settings => element_ids::SLUG_SETTINGS,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Refresh => copy::REPOSITORY_REFRESH,
+            Self::Settings => copy::REPOSITORY_SETTINGS,
+        }
+    }
+
+    pub fn requires_ready(self) -> bool {
+        match self {
+            Self::Refresh => true,
+            Self::Settings => false,
+        }
+    }
+}
+
+pub fn remote_host_label(path: &Path) -> Option<String> {
+    let endpoint = parse_repository_endpoint(path.to_str()?).ok()?;
+    match endpoint {
+        RepositoryEndpoint::Remote { host, port, path } => {
+            Some(copy::remote_host(&host, port, &path))
+        }
+        RepositoryEndpoint::Local { .. } => None,
     }
 }
 

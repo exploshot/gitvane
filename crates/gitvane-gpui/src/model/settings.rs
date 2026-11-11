@@ -58,6 +58,7 @@ impl Default for ShellNavigation {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsDestination {
+    Repository,
     Category(SettingCategory),
     Managed(ManagedPage),
 }

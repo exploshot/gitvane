@@ -1052,3 +1052,21 @@ fn every_accent_option_has_a_distinct_swatch() {
     assert_eq!(distinct.len(), swatches.len());
     assert!(theme::accent_swatch(UNKNOWN_ACCENT).is_none());
 }
+
+#[gpui::test]
+fn open_at_repository_switches_to_the_repository_scope(cx: &mut TestAppContext) {
+    let directory = tempfile::tempdir().expect("directory");
+    let store = std::sync::Arc::new(
+        store::open_app_sql_store(&directory.path().join("state")).expect("store"),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let jobs = cx.new(|_| BackgroundJobs::new());
+    let (view, window_cx) = cx.add_window_view(move |_, cx| {
+        SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx)
+    });
+    let initial = view.read_with(window_cx, |view, _| view.model().scope());
+    assert_eq!(initial, shared_types::settings_schema::SettingScope::Global);
+    view.update(window_cx, |view, cx| view.open_at(SettingsDestination::Repository, cx));
+    let opened = view.read_with(window_cx, |view, _| view.model().scope());
+    assert_eq!(opened, shared_types::settings_schema::SettingScope::Repository);
+}

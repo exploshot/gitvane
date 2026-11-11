@@ -231,6 +231,7 @@ impl SettingsView {
 
     pub fn open_at(&mut self, destination: SettingsDestination, cx: &mut Context<Self>) {
         match destination {
+            SettingsDestination::Repository => self.set_scope(SettingScope::Repository, cx),
             SettingsDestination::Category(category) => self.select(category, cx),
             SettingsDestination::Managed(page) => self.select_managed(page, cx),
         }

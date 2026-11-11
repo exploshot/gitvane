@@ -28,3 +28,12 @@ pub const COMMIT_DATE_FORMAT: &str = "%Y-%m-%d %H:%M";
 pub fn ref_overflow(count: usize) -> String {
     format!("+{count}")
 }
+pub const REPOSITORY_REFRESH: &str = "Refresh";
+pub const REPOSITORY_SETTINGS: &str = "Settings";
+
+pub fn remote_host(host: &str, port: Option<u16>, path: &str) -> String {
+    match port {
+        Some(port) => format!("{host}:{port} \u{b7} {path}"),
+        None => format!("{host} \u{b7} {path}"),
+    }
+}

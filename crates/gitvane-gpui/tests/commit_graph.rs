@@ -1717,7 +1717,7 @@ fn mount_card<'a>(
     support::redraw(window);
     window
 }
-fn key(text: &str) -> Option<CardKey> {
+fn key(text: &'static str) -> Option<CardKey> {
     CardKey::of(&gpui::Keystroke::parse(text).unwrap())
 }
 #[test]

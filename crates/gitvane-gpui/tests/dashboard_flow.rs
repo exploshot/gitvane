@@ -49,7 +49,7 @@ use gitvane_gpui::views::{
 };
 use gpui::{
     AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, ParentElement,
-    Render, TestAppContext, VisualTestContext, Window, div,
+    Render, Styled, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;

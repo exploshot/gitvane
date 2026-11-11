@@ -23,6 +23,10 @@ struct Mounted<'a> {
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
     let parts =
         shell_support::mount_shell(cx, idle_support::idle_runtime(tokio), Rc::new(|_| {}), None);
+    drop(parts.shell);
+    drop(parts.dashboard);
+    drop(parts.shell);
+    drop(parts.dashboard);
     let mut mounted = Mounted { messages: parts.messages, cx: parts.cx };
     mounted.redraw();
     mounted

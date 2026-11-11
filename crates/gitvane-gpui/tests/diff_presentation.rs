@@ -5,6 +5,7 @@ use gitvane_gpui::model::{
     DiffLayout, DiffModel, DiffRow, Emphasis, LineAnchor, SyntaxKind, SyntaxLanguage, TextRun,
     changed_word_ranges, flatten, syntax_language, syntax_ranges, text_runs, word_emphasis,
 };
+use gitvane_gpui::molecules::GapAction;
 use gitvane_gpui::organisms::{DiffViewer, FocusAction, LayoutAction, LineAction, diff_viewer};
 use gitvane_gpui::theme;
 use gpui::{
@@ -219,7 +220,7 @@ fn flattened_lines_carry_the_file_language_and_changed_range() {
     ];
     let files = vec![file("a.rs", vec![hunk(false, lines)])];
     for layout in [DiffLayout::Unified, DiffLayout::Split] {
-        let views: Vec<_> = flatten(&files, layout)
+        let views: Vec<_> = flatten(&files, &[], layout)
             .into_iter()
             .flat_map(|row| match row {
                 DiffRow::Unified(view) => vec![view],
@@ -254,6 +255,7 @@ struct DiffHost {
     scroll: ScrollHandle,
     focus: FocusAction,
     line: LineAction,
+    context: GapAction,
 }
 
 impl Render for DiffHost {
@@ -266,6 +268,8 @@ impl Render for DiffHost {
             focused: false,
             on_focus: &self.focus,
             on_edit: None,
+            on_context: &self.context,
+            on_less_all: &self.focus,
         };
         let layout: LayoutAction = Rc::new(|_, _| {});
         div().h(px(VIEWPORT_PX)).flex().flex_col().child(diff_viewer(&props, &layout))
@@ -280,6 +284,7 @@ fn mount(cx: &mut TestAppContext, scrolled_rows: f32) -> &mut VisualTestContext 
         scroll,
         focus: Rc::new(|_| {}),
         line: Rc::new(|_, _| {}),
+        context: Rc::new(|_, _, _, _| {}),
     };
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);

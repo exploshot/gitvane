@@ -10,13 +10,14 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID,
-    DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_PINNED_SELECTOR, diff_line_id, diff_line_selector,
+    DIFF_LESS_ALL_ID, DIFF_LIST_ID, DIFF_LIST_SELECTOR, DIFF_PINNED_SELECTOR, diff_line_id,
+    diff_line_selector,
 };
 use crate::model::{
     DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, ImagePreview,
     LineAnchor,
 };
-use crate::molecules::{empty_state, hunk_header, image_compare};
+use crate::molecules::{GapAction, context_gap, empty_state, hunk_header, image_compare};
 use crate::theme;
 
 pub type LayoutAction = Rc<dyn Fn(DiffLayout, &mut App)>;
@@ -32,6 +33,8 @@ pub struct DiffViewer<'a> {
     pub focused: bool,
     pub on_focus: &'a FocusAction,
     pub on_edit: Option<&'a FocusAction>,
+    pub on_context: &'a GapAction,
+    pub on_less_all: &'a FocusAction,
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -112,6 +115,7 @@ fn side(
 fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
     match view {
         DiffRow::File(file) => file_row(file).into_any_element(),
+        DiffRow::Gap(gap) => context_gap(gap, props.on_context).into_any_element(),
         DiffRow::Hunk { file, hunk, header } => {
             let chosen = model.chosen_count(*file, *hunk);
             let action = props.hunk_action.and_then(|build| build(*file, *hunk, chosen));
@@ -172,6 +176,12 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
                     }
                     None => muted_text(copy::SOURCE_READ_ONLY).into_any_element(),
                 })
+                .children(model.has_expanded_context().then(|| {
+                    let less = Rc::clone(props.on_less_all);
+                    text_action(DIFF_LESS_ALL_ID, copy::DIFF_CONTEXT_LESS, true, move |_, _, cx| {
+                        less(cx)
+                    })
+                }))
                 .child(text_action(DIFF_LAYOUT_TOGGLE_ID, target.label(), true, move |_, _, cx| {
                     action(target, cx)
                 }))

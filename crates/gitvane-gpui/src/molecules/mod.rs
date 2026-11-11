@@ -9,6 +9,7 @@ mod code_search_hit;
 mod commit_header;
 mod commit_row;
 mod conflict_pane;
+mod context_gap;
 mod derivation_editor;
 mod directory_row;
 mod ecosystem_editor;
@@ -48,13 +49,14 @@ pub use code_search_hit::code_search_hit;
 pub use commit_header::commit_header;
 pub use commit_row::{CommitRowHandlers, commit_row};
 pub use conflict_pane::{conflict_editor_pane, conflict_pane};
+pub use context_gap::{GapAction, context_gap};
 pub use derivation_editor::derivation_editor;
 pub use directory_row::directory_row;
 pub use ecosystem_editor::ecosystem_editor;
 pub use empty_state::empty_state;
 pub use graph_column_header::{ColumnDragStart, graph_column_header};
 pub use hunk_actions::hunk_actions;
-pub use hunk_header::hunk_header;
+pub use hunk_header::{hunk_band, hunk_header};
 pub use image_compare::image_compare;
 pub use insight_charts::{
     InsightsHandler, bar_chart, churn_segments, commit_lines, heat_calendar, punch_grid, stat_tile,

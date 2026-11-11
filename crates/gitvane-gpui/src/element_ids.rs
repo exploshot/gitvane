@@ -1,5 +1,5 @@
 use crate::messages::MessageSeverity;
-use crate::model::LineAnchor;
+use crate::model::{ContextDirection, ContextIntent, LineAnchor};
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use shared_types::settings_schema::SettingScope;
@@ -348,6 +348,7 @@ pub const DIFF_EMPTY_SELECTOR: &str = "diff-empty";
 pub const DIFF_LAYOUT_TOGGLE_ID: &str = "diff-layout-toggle";
 pub const DIFF_HEADER_SELECTOR: &str = "diff-header";
 pub const DIFF_PINNED_SELECTOR: &str = "diff-pinned";
+pub const DIFF_LESS_ALL_ID: &str = "diff-less-context";
 pub const DETAIL_LIST_ID: &str = "detail-list";
 pub const DETAIL_LIST_SELECTOR: &str = "detail-list";
 pub const DETAIL_EMPTY_SELECTOR: &str = "detail-empty";
@@ -406,6 +407,10 @@ const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
 const DIFF_LINE_PREFIX: &str = "diff-line-";
+const DIFF_CONTEXT_PREFIX: &str = "diff-context-";
+const DIFF_CONTEXT_UP: &str = "up";
+const DIFF_CONTEXT_DOWN: &str = "down";
+const DIFF_CONTEXT_LESS: &str = "less";
 
 pub fn working_row_selector(index: usize) -> String {
     format!("{WORKING_ROW_PREFIX}{index}")
@@ -445,6 +450,19 @@ pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {
 
 pub fn diff_line_selector(anchor: LineAnchor) -> String {
     format!("{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index)
+}
+
+pub fn diff_context_selector(intent: ContextIntent, file: usize, gap: usize) -> String {
+    let kind = match intent {
+        ContextIntent::Expand(ContextDirection::Up) => DIFF_CONTEXT_UP,
+        ContextIntent::Expand(ContextDirection::Down) => DIFF_CONTEXT_DOWN,
+        ContextIntent::Less => DIFF_CONTEXT_LESS,
+    };
+    format!("{DIFF_CONTEXT_PREFIX}{kind}-{file}-{gap}")
+}
+
+pub fn diff_context_id(intent: ContextIntent, file: usize, gap: usize) -> SharedString {
+    SharedString::from(diff_context_selector(intent, file, gap))
 }
 
 pub fn diff_line_id(anchor: LineAnchor) -> SharedString {

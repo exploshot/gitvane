@@ -271,6 +271,20 @@ impl RepositoryRuntime {
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =
                 session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
+            let worktrees = session
+                .read(path.clone(), ReadOperation::Worktrees {})
+                .await?
+                .into_list_worktrees()?;
+            let submodules = session
+                .read(path.clone(), ReadOperation::Submodules {})
+                .await?
+                .into_list_submodules()?
+                .entries;
+            let subtrees = session
+                .read(path.clone(), ReadOperation::Subtrees {})
+                .await?
+                .into_list_subtrees()?
+                .entries;
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session
@@ -286,6 +300,9 @@ impl RepositoryRuntime {
                 tags,
                 remotes,
                 stashes: stashes.entries,
+                worktrees,
+                submodules,
+                subtrees,
                 merging: status.merge_state.is_some(),
                 rebasing,
                 cherry_picking,

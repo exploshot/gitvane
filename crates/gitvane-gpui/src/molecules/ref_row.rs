@@ -1,19 +1,11 @@
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon, pressable};
+use crate::atoms::{IconName, icon, pressable, ref_glyph};
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
-use crate::model::{RefRowKind, RefRowView};
+use crate::model::RefRowView;
 use crate::theme;
-
-fn glyph(kind: RefRowKind) -> IconName {
-    match kind {
-        RefRowKind::LocalBranch | RefRowKind::RemoteBranch => IconName::GitBranch,
-        RefRowKind::Tag => IconName::File,
-        RefRowKind::Stash => IconName::Folder,
-    }
-}
 
 fn counter(text: String, color: u32) -> Div {
     div()
@@ -47,7 +39,7 @@ pub fn ref_row(
         .pr(px(theme::PANEL_PADDING_X_PX))
         .text_sm()
         .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
-        .child(icon(glyph(row.kind), label_color))
+        .child(icon(ref_glyph(row.kind), label_color))
         .child(
             div()
                 .flex_1()

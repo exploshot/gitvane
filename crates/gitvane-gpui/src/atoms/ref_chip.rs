@@ -5,13 +5,18 @@ use crate::atoms::{IconName, icon};
 use crate::model::RefRowKind;
 use crate::theme;
 
-pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool) -> Div {
-    let color = if current { theme::TEAL } else { theme::palette().text_muted };
-    let glyph = match kind {
+pub fn ref_glyph(kind: RefRowKind) -> IconName {
+    match kind {
         RefRowKind::LocalBranch | RefRowKind::RemoteBranch => IconName::GitBranch,
         RefRowKind::Tag => IconName::File,
-        RefRowKind::Stash => IconName::Folder,
-    };
+        RefRowKind::Stash | RefRowKind::Worktree | RefRowKind::Submodule | RefRowKind::Subtree => {
+            IconName::Folder
+        }
+    }
+}
+
+pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool) -> Div {
+    let color = if current { theme::TEAL } else { theme::palette().text_muted };
     div()
         .flex()
         .flex_none()
@@ -24,6 +29,6 @@ pub fn ref_chip(label: impl Into<SharedString>, kind: RefRowKind, current: bool)
         .font_family(theme::MONO_FONT_FAMILY)
         .text_xs()
         .text_color(rgb(color))
-        .child(icon(glyph, color))
+        .child(icon(ref_glyph(kind), color))
         .child(label.into())
 }

@@ -34,6 +34,8 @@ pub const FOOTER_SHORTCUTS_SELECTOR: &str = "footer-shortcuts";
 pub const KEY_ESCAPE: &str = "escape";
 pub const KEY_ENTER: &str = "enter";
 pub const KEY_TAB: &str = "tab";
+pub const KEY_UP: &str = "up";
+pub const KEY_DOWN: &str = "down";
 pub const FOOTER_BRANCH_SELECTOR: &str = "footer-branch";
 pub const FOOTER_SYNC_SELECTOR: &str = "footer-sync";
 pub const FOOTER_WARNING_ICON_SELECTOR: &str = "footer-warning-icon";
@@ -228,6 +230,11 @@ pub const SHORTCUTS_CLOSE_SELECTOR: &str = "shortcuts-close";
 pub const SHORTCUTS_FILTER_ID: &str = "shortcuts-filter";
 pub const SHORTCUTS_FILTER_SELECTOR: &str = "shortcuts-filter";
 pub const SHORTCUTS_EMPTY_SELECTOR: &str = "shortcuts-empty";
+pub const PALETTE_SELECTOR: &str = "command-palette";
+pub const PALETTE_FILTER_ID: &str = "command-palette-filter";
+pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
+pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
+const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
@@ -238,6 +245,10 @@ pub fn job_row_selector(id: u64) -> String {
 
 pub fn shortcut_row_selector(id: &str) -> String {
     format!("{SHORTCUT_ROW_PREFIX}{id}")
+}
+
+pub fn palette_row_selector(id: &str) -> String {
+    format!("{PALETTE_ROW_PREFIX}{id}")
 }
 
 pub fn shortcut_group_selector(group: &str) -> String {

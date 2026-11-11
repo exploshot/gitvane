@@ -1,9 +1,10 @@
 use gpui::prelude::*;
-use gpui::{App, Div, MouseButton, MouseDownEvent, SharedString, Window, deferred, div, px, rgb};
+use gpui::{Div, MouseButton, SharedString, deferred, div, px, rgb};
 use workspace_runtime::dashboard_actions::RecentAction;
 
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, action_button, badge, icon, muted_text, status_dot,
+    BadgeTone, ClickHandler, IconName, MouseDownHandler, action_button, badge, icon, muted_text,
+    status_dot,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -14,8 +15,6 @@ use crate::element_ids::{
 use crate::model::{RowBody, RowView, StatusTone};
 use crate::molecules::{fixed_column, main_columns, name_column, row_cells};
 use crate::theme;
-
-pub type MouseDownHandler = Box<dyn Fn(&MouseDownEvent, &mut Window, &mut App)>;
 
 pub struct RepositoryRowHandlers {
     pub primary: ClickHandler,

@@ -51,11 +51,20 @@ pub const COMPOSER_COMMITTING: &str = "Committing…";
 pub const COMPOSER_EMPTY_MESSAGE: &str = "Enter a commit summary";
 pub const COMPOSER_NOTHING_STAGED: &str = "Stage changes before committing";
 pub const COMPOSER_IDENTITY_MISSING: &str = "Set user.name and user.email before committing";
+pub const COMPOSER_AUTHOR_INCOMPLETE: &str = "Enter the author name and email";
+pub const COMPOSER_AUTHOR_NAME_PLACEHOLDER: &str = "Author name";
+pub const COMPOSER_AUTHOR_EMAIL_PLACEHOLDER: &str = "Author email";
+pub const COMPOSER_AUTHOR_EDIT: &str = "Edit author";
+pub const COMPOSER_AUTHOR_RESET: &str = "Use configured author";
 pub const IDENTITY_LOAD_FAILED: &str = "Could not read the commit identity";
 pub const JOB_LOADING_IDENTITY: &str = "Loading commit identity";
 
 pub fn group_count(label: &str, count: usize) -> String {
     format!("{label} ({count})")
+}
+
+pub fn identity_line(name: &str, email: &str) -> String {
+    format!("Committing as {name} <{email}>")
 }
 
 pub fn amend_label(mark: &str) -> String {

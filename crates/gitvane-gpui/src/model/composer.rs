@@ -154,7 +154,7 @@ impl ComposerModel {
         if !self.amend && staged == 0 {
             return Err(ComposerRefusal::NothingStaged);
         }
-        let identity = self.author(identity)?;
+        let CommitIdentity { name, email } = self.author(identity)?;
         if self.amend {
             let head = head.ok_or(ComposerRefusal::AmendHeadUnknown)?;
             if self.amend_head.as_deref() != Some(head) {
@@ -164,8 +164,8 @@ impl ComposerModel {
         let request = CommitRequest {
             message: self.message(),
             author: Signature {
-                name: identity.name.clone(),
-                email: identity.email.clone(),
+                name,
+                email,
                 timestamp: moment.timestamp,
                 offset_minutes: moment.offset_minutes,
             },

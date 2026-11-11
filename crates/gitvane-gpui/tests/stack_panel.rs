@@ -174,6 +174,21 @@ fn apply_needs_a_preview_and_a_confirmation() {
 }
 
 #[test]
+fn reload_keeps_a_preview_only_while_its_stack_is_selected() {
+    let mut model = model(Vec::new());
+    model.set_preview(preview());
+    model.set_data(data(Vec::new()));
+    assert_eq!(sections(&model).preview.len(), 1);
+    let mut reloaded = data(Vec::new());
+    reloaded.selected = None;
+    model.set_data(reloaded);
+    let sections = sections(&model);
+    assert_eq!(sections.stacks.len(), 1);
+    assert!(sections.preview.is_empty());
+    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
+}
+
+#[test]
 fn paused_operation_offers_continue_skip_and_abort_on_the_paused_branch() {
     let model = model(vec![paused_operation()]);
     let sections = sections(&model);

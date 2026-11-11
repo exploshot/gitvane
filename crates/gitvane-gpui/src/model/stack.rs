@@ -142,7 +142,7 @@ pub enum StackBody {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pending {
-    Apply(Stack, Box<StackPreview>),
+    Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
     Restore(String),
 }
@@ -345,6 +345,11 @@ impl StackModel {
 
     pub fn set_data(&mut self, data: StackPanelData) {
         self.loading = false;
+        let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
+        if self.preview.as_ref().is_some_and(|preview| selected != Some(preview.stack_id.as_str()))
+        {
+            self.preview = None;
+        }
         self.data = Some(data);
     }
 
@@ -562,7 +567,7 @@ impl StackModel {
 
     pub fn confirm(&mut self) -> Option<StackPlan> {
         match self.pending.take()? {
-            Pending::Apply(stack, preview) => Some(StackPlan::Apply(stack, preview)),
+            Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id) => Some(StackPlan::Restore(id)),
         }
@@ -571,7 +576,7 @@ impl StackModel {
     pub fn request_apply(&mut self) -> Result<(), StackRefusal> {
         let preview = self.preview.clone().ok_or(StackRefusal::NoPreview)?;
         let stack = self.selected()?.clone();
-        self.pending = Some(Pending::Apply(stack, Box::new(preview)));
+        self.pending = Some(Pending::Apply(Box::new(stack), Box::new(preview)));
         Ok(())
     }
 

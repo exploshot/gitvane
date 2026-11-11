@@ -215,7 +215,16 @@ impl PullRequestPanel {
         .detach();
     }
 
-    fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
+    pub fn rows(&self) -> Vec<PullRequestRowView> {
+        match &self.state {
+            PullRequestCardState::Ready(card) => {
+                card.groups.iter().flat_map(|group| group.rows.iter().cloned()).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn open_row(&mut self, row: &PullRequestRowView, cx: &mut Context<Self>) {
         match &row.web_url {
             Some(url) if is_browsable(url) => cx.open_url(url),
             _ => self.messages.update(cx, |messages, cx| {

@@ -66,7 +66,10 @@ pub use ci_insights::{
     ci_seconds,
 };
 pub use code_search::{CodeSearchEffect, CodeSearchModel, CodeSearchStatus};
-pub use command_palette::{CommandPalette, PaletteStep};
+pub use command_palette::{
+    CommandPalette, PALETTE_RESULT_LIMIT, PaletteAction, PaletteEntry, PaletteSources, PaletteStep,
+    PaletteTarget, palette_entries,
+};
 pub use commit_selection::{CommitSelection, SelectionGesture};
 pub use composer::{CommitDrafts, CommitMoment, ComposerField, ComposerModel, ComposerRefusal};
 pub use conflicts::{
@@ -148,7 +151,7 @@ pub use remote_workers::{
 };
 pub use repository::{
     Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView, RefSection,
-    RefSectionKind, RepositoryData, RepositorySurfaces, WatchStartEffect,
+    RefSectionKind, RepositoryData, RepositorySurface, RepositorySurfaces, WatchStartEffect,
     mutation_unavailable_reason, sidebar_sections, unavailable_line, unavailable_reason,
     watch_start_effect,
 };

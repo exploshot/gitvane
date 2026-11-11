@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, AsyncApp, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    AnyElement, App, AsyncApp, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton,
     Render, SharedString, WeakEntity, Window, deferred, div, px, rgb,
 };
 
@@ -16,8 +16,9 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommandKind, CommandPalette, CommitDrafts, PaletteStep, RepositoryShortcut, RepositoryTarget,
-    SettingsDestination, ShellNavigation, ShellPage, repository_tab_label, shell_entries,
+    CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry, PaletteSources,
+    PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget, SettingsDestination,
+    ShellNavigation, ShellPage, palette_entries, repository_tab_label, shell_entries,
 };
 use crate::organisms::{PickHandler, command_palette, icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
@@ -276,6 +277,9 @@ impl AppShell {
         self.palette_open = !self.palette_open;
         self.palette.clear();
         if self.palette_open {
+            if self.footer.read(cx).shortcuts_open() {
+                self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
+            }
             self.palette_return_focus = window.focused(cx);
             window.focus(&self.palette_focus, cx);
         } else {
@@ -287,14 +291,65 @@ impl AppShell {
         cx.notify();
     }
 
-    fn palette_commands(&self, cx: &Context<Self>) -> Vec<&'static str> {
-        self.footer
-            .read(cx)
-            .registry()
-            .commands(self.palette.query())
-            .into_iter()
-            .map(|entry| entry.id)
-            .collect()
+    pub fn palette_entries(&self, cx: &App) -> Vec<PaletteEntry> {
+        let dashboard = self.dashboard.read(cx);
+        let pull_requests =
+            dashboard.pull_request_panel().map(|panel| panel.read(cx).rows()).unwrap_or_default();
+        let refs = self
+            .repository
+            .as_ref()
+            .map(|open| open.view.read(cx).palette_refs())
+            .unwrap_or_default();
+        palette_entries(
+            &PaletteSources {
+                registry: self.footer.read(cx).registry(),
+                repositories: &dashboard.model().rows,
+                refs: &refs,
+                pull_requests: &pull_requests,
+                repository_open: self.repository.is_some(),
+            },
+            self.palette.query(),
+        )
+    }
+
+    pub fn palette_active(&self, cx: &App) -> Option<usize> {
+        self.palette.active(self.palette_entries(cx).len())
+    }
+
+    fn run_target(&mut self, target: PaletteTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_palette(window, cx);
+        match target {
+            PaletteTarget::Command(id) => self.run_command(id, window, cx),
+            PaletteTarget::Action(action) => self.run_action(action, cx),
+            PaletteTarget::Repository(path) => {
+                self.dashboard.update(cx, |dashboard, cx| dashboard.open_path(path, cx))
+            }
+            PaletteTarget::Ref(id) => {
+                if let Some(open) = &self.repository {
+                    open.view.update(cx, |view, cx| view.select(&id, cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
+            PaletteTarget::PullRequest(row) => {
+                if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+                    panel.update(cx, |panel, cx| panel.open_row(&row, cx));
+                }
+            }
+        }
+    }
+
+    fn run_action(&mut self, action: PaletteAction, cx: &mut Context<Self>) {
+        match action {
+            PaletteAction::Settings => self.open_settings(SettingsDestination::Repository, cx),
+            PaletteAction::Dashboard => self.select_page(ShellPage::Dashboard, cx),
+            PaletteAction::Repository => self.select_page(ShellPage::Workspace, cx),
+            PaletteAction::Surface(surface) => {
+                if let Some(open) = &self.repository {
+                    open.view.update(cx, |view, cx| view.open_surface(surface, cx));
+                    self.select_page(ShellPage::Workspace, cx);
+                }
+            }
+        }
     }
 
     fn run_command(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -306,7 +361,6 @@ impl AppShell {
             .into_iter()
             .find(|entry| entry.id == id)
             .map(|entry| entry.action());
-        self.toggle_palette(window, cx);
         match action {
             Some(action) => window.dispatch_action(action, cx),
             None => {
@@ -317,18 +371,16 @@ impl AppShell {
     }
 
     fn palette_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let commands = self.palette_commands(cx);
+        let entries = self.palette_entries(cx);
         match event.keystroke.key.as_str() {
             KEY_ESCAPE => self.toggle_palette(window, cx),
-            KEY_UP => self.palette.step(PaletteStep::Previous, commands.len()),
-            KEY_DOWN => self.palette.step(PaletteStep::Next, commands.len()),
+            KEY_UP => self.palette.step(PaletteStep::Previous, entries.len()),
+            KEY_DOWN => self.palette.step(PaletteStep::Next, entries.len()),
             KEY_ENTER => {
-                if let Some(id) = self
-                    .palette
-                    .active(commands.len())
-                    .and_then(|index| commands.get(index).copied())
+                if let Some(entry) =
+                    self.palette.active(entries.len()).and_then(|index| entries.get(index))
                 {
-                    self.run_command(id, window, cx);
+                    self.run_target(entry.target.clone(), window, cx);
                 }
             }
             _ => {
@@ -338,6 +390,17 @@ impl AppShell {
             }
         }
         cx.notify();
+    }
+
+    fn toggle_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette_open && !self.footer.read(cx).shortcuts_open() {
+            self.toggle_palette(window, cx);
+        }
+        self.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx));
+    }
+
+    pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {
+        self.repository.as_ref().map(|open| &open.view)
     }
 
     pub fn footer(&self) -> &Entity<StatusFooter> {
@@ -411,8 +474,9 @@ impl Render for AppShell {
         });
         let palette_overlay = self.palette_open.then(|| {
             let shell = cx.entity();
-            let on_pick: PickHandler = Rc::new(move |id, window, cx| {
-                shell.update(cx, |shell, cx| shell.run_command(id, window, cx))
+            let entries = self.palette_entries(cx);
+            let on_pick: PickHandler = Rc::new(move |target, window, cx| {
+                shell.update(cx, |shell, cx| shell.run_target(target, window, cx))
             });
             deferred(
                 div()
@@ -437,11 +501,7 @@ impl Render for AppShell {
                     .child(
                         div()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(command_palette(
-                                self.footer.read(cx).registry(),
-                                &self.palette,
-                                &on_pick,
-                            )),
+                            .child(command_palette(&entries, &self.palette, &on_pick)),
                     ),
             )
         });
@@ -451,9 +511,11 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &OpenCommandPalette, window, cx| {
                 this.toggle_palette(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &OpenShortcuts, window, cx| {
-                this.footer.update(cx, |footer, cx| footer.toggle_shortcuts(window, cx))
-            }))
+            .on_action(
+                cx.listener(|this, _: &OpenShortcuts, window, cx| {
+                    this.toggle_shortcuts(window, cx)
+                }),
+            )
             .on_action(
                 cx.listener(|this, _: &RefreshRepositories, _, cx| {
                     this.dashboard.read(cx).refresh()

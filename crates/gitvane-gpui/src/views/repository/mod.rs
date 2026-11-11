@@ -37,13 +37,14 @@ use crate::model::{
     ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout,
     DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns,
     GraphModel, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
-    InspectionMode, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementModel,
-    OperationsModel, PageEffect, PurgeAction, RemoteHostState, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurfaces,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    InspectionMode, IssuesAction, IssuesModel, LineAnchor, LoadEffect, LoadGate, ManagementAction,
+    ManagementModel, ManagementTab, OperationsModel, PageEffect, PurgeAction, RefRowView,
+    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsAction,
+    RepositoryPullRequestsModel, RepositorySettingsModel, RepositoryShortcut, RepositorySurface,
+    RepositorySurfaces, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
+    SplitLayout, SplitSide, StackAction, StackModel, ToolbarAction, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -484,7 +485,7 @@ impl RepositoryView {
         }
     }
 
-    fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
         self.focus_graph_on_ref(id, cx);
         cx.notify();
@@ -1138,6 +1139,46 @@ impl RepositoryView {
             RepositoryShortcut::Stage => self.move_selected(WorkingGroup::Unstaged, cx),
             RepositoryShortcut::Unstage => self.move_selected(WorkingGroup::Staged, cx),
         }
+    }
+
+    pub fn open_surface(&mut self, surface: RepositorySurface, cx: &mut Context<Self>) {
+        if !matches!(self.state, RepositoryState::Ready(_)) {
+            return;
+        }
+        match surface {
+            RepositorySurface::PullRequests => {
+                self.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
+            }
+            RepositorySurface::Issues => self.issues_action(IssuesAction::Open, cx),
+            RepositorySurface::Stack => self.stack_action(StackAction::Open, cx),
+            RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::Branches => {
+                self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
+            }
+            RepositorySurface::Stashes => {
+                self.management_action(ManagementAction::Open(ManagementTab::Stashes), cx)
+            }
+            RepositorySurface::Worktrees => {
+                self.management_action(ManagementAction::Open(ManagementTab::Worktrees), cx)
+            }
+        }
+    }
+
+    pub fn palette_refs(&self) -> Vec<RefRowView> {
+        let RepositoryState::Ready(data) = &self.state else {
+            return Vec::new();
+        };
+        sidebar_sections(data, "")
+            .into_iter()
+            .filter(|section| {
+                matches!(
+                    section.kind,
+                    RefSectionKind::Branches | RefSectionKind::Remotes | RefSectionKind::Tags
+                )
+            })
+            .flat_map(|section| section.groups)
+            .flat_map(|group| group.rows)
+            .collect()
     }
 
     fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {

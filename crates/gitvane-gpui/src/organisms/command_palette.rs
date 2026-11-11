@@ -1,28 +1,22 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, SharedString, Window, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Window, div, px, rgb};
 
-use crate::atoms::{BadgeTone, badge, pressable, search_field};
+use crate::atoms::{BadgeTone, badge, muted_text, pressable, search_field, section_title};
 use crate::copy;
 use crate::element_ids::{
     PALETTE_EMPTY_SELECTOR, PALETTE_FILTER_ID, PALETTE_FILTER_SELECTOR, PALETTE_SELECTOR,
     palette_row_selector,
 };
-use crate::model::CommandPalette;
+use crate::model::{CommandPalette, PaletteEntry, PaletteTarget};
 use crate::molecules::empty_state;
-use crate::shortcuts::{Platform, ShortcutEntry, ShortcutRegistry};
 use crate::theme;
 
-pub type PickHandler = Rc<dyn Fn(&'static str, &mut Window, &mut App)>;
+pub type PickHandler = Rc<dyn Fn(PaletteTarget, &mut Window, &mut App)>;
 
-fn command_row(
-    entry: &ShortcutEntry,
-    platform: Platform,
-    active: bool,
-    on_pick: &PickHandler,
-) -> impl IntoElement {
-    let selector = SharedString::from(palette_row_selector(entry.id));
+fn palette_row(entry: &PaletteEntry, active: bool, on_pick: &PickHandler) -> impl IntoElement {
+    let selector = SharedString::from(palette_row_selector(&entry.key));
     let debug = selector.clone();
     let background =
         if active { theme::palette().surface } else { theme::palette().surface_raised };
@@ -37,7 +31,13 @@ fn command_row(
             .py_1()
             .rounded_md()
             .bg(rgb(background))
-            .child(div().child(entry.label))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(entry.label.clone())
+                    .children(entry.detail.clone().map(muted_text)),
+            )
             .child(
                 div()
                     .flex()
@@ -46,30 +46,45 @@ fn command_row(
                     .gap_1()
                     .font_family(theme::MONO_FONT_FAMILY)
                     .children(
-                        entry
-                            .tokens(platform)
-                            .into_iter()
-                            .map(|token| badge(token, BadgeTone::Neutral)),
+                        entry.tokens.iter().map(|token| {
+                            badge(SharedString::from(token.clone()), BadgeTone::Neutral)
+                        }),
                     ),
             ),
         selector,
         true,
         {
             let on_pick = Rc::clone(on_pick);
-            let id = entry.id;
-            move |_, window, cx| on_pick(id, window, cx)
+            let target = entry.target.clone();
+            move |_, window, cx| on_pick(target.clone(), window, cx)
         },
     )
 }
 
+fn palette_rows(
+    entries: &[PaletteEntry],
+    active: Option<usize>,
+    on_pick: &PickHandler,
+) -> Vec<AnyElement> {
+    let mut rows = Vec::with_capacity(entries.len());
+    let mut section = None;
+    for (index, entry) in entries.iter().enumerate() {
+        if section != Some(entry.section) {
+            section = Some(entry.section);
+            rows.push(section_title(entry.section).into_any_element());
+        }
+        rows.push(palette_row(entry, active == Some(index), on_pick).into_any_element());
+    }
+    rows
+}
+
 pub fn command_palette(
-    registry: &ShortcutRegistry,
+    entries: &[PaletteEntry],
     palette: &CommandPalette,
     on_pick: &PickHandler,
 ) -> Div {
-    let commands = registry.commands(palette.query());
-    let active = palette.active(commands.len());
-    let empty = commands
+    let active = palette.active(entries.len());
+    let empty = entries
         .is_empty()
         .then(|| empty_state(copy::PALETTE_NO_MATCHES, None, PALETTE_EMPTY_SELECTOR));
     div()
@@ -90,7 +105,5 @@ pub fn command_palette(
             true,
         )))
         .children(empty)
-        .children(commands.into_iter().enumerate().map(|(index, entry)| {
-            command_row(entry, registry.platform(), active == Some(index), on_pick)
-        }))
+        .children(palette_rows(entries, active, on_pick))
 }

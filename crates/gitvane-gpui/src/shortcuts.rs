@@ -201,7 +201,8 @@ static ZOOM_IN_ALIASES: [Chord; 4] = [
     Chord::fixed(true, false, true, "+"),
     Chord::fixed(true, false, false, "add"),
 ];
-static PALETTE_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "k")];
+static PALETTE_ALIASES: [Chord; 2] =
+    [Chord::fixed(true, false, false, "k"), Chord::fixed(true, false, false, "p")];
 static ZOOM_OUT_ALIASES: [Chord; 1] = [Chord::fixed(true, false, false, "subtract")];
 static STAGE_ALIASES: [Chord; 1] = [Chord::fixed(false, false, false, "=")];
 

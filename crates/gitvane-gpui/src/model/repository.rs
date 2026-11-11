@@ -502,6 +502,17 @@ impl RepositorySurfaces<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepositorySurface {
+    PullRequests,
+    Issues,
+    Stack,
+    HistoryPurge,
+    Branches,
+    Stashes,
+    Worktrees,
+}
+
 #[derive(Debug, Default)]
 pub struct LoadGate {
     latest: u64,

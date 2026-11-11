@@ -5,6 +5,7 @@ pub const SECTION_REMOTE_HOST: &str = "Remote host";
 pub const HOST_SPECS_UNKNOWN: &str = "Host specs not requested yet";
 pub const HOST_SPECS_UNAVAILABLE: &str = "Host specs unavailable";
 pub const HOST_SPECS_LOAD_FAILED: &str = "Could not read the remote host specs";
+pub const HOST_UNAVAILABLE: &str = "Remote host unavailable";
 pub const HOST_SUMMARY_FAILED: &str = "Could not read the remote host details";
 pub const JOB_LOADING_HOST_SPECS: &str = "Loading remote host specs";
 const BYTES_PER_GIBIBYTE: f64 = (1u64 << 30) as f64;

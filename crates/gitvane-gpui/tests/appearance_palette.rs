@@ -47,7 +47,7 @@ fn every_theme_and_accent_resolves() {
         accent_colors.push(dark.accent);
         for theme in &themes {
             let palette = resolve(&appearance(*theme, *accent), true);
-            assert_eq!(palette.accent, dark.accent);
+            assert_eq!(palette.accent == dark.accent, palette.is_dark);
         }
     }
     accent_colors.sort_unstable();

@@ -9,13 +9,12 @@ use gpui::{
 
 use crate::atoms::text_action;
 use crate::copy;
-use crate::element_ids::{
-    TOAST_ACTION_ID, TOAST_HOST_ID, TOAST_HOST_SELECTOR, toast_action_selector,
-};
+use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
 use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
+const TOAST_GROUP: &str = "toast";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 
 pub fn deliver_from_task(
@@ -34,6 +33,7 @@ pub enum MessageKind {
     ProfileWriterRefreshFailed,
     ProfileWriterTransition,
     CopyUnavailable,
+    ToastUnavailable,
     WindowBoundsSaveFailed,
     SettingsInvalid,
     SettingsFailed,
@@ -168,7 +168,7 @@ impl Toast {
             hovered: false,
             focused: false,
             details_open: false,
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
         }
     }
 
@@ -217,21 +217,16 @@ impl MessageCentre {
             let repeated = self.toasts.remove(position);
             toast.entries.extend(repeated.entries);
         }
-        let id = toast.id;
+        self.arm(&mut toast, cx);
         self.toasts.push(toast);
         let overflow = self.toasts.len().saturating_sub(theme::TOAST_QUEUE_LIMIT);
         self.toasts.drain(..overflow);
-        self.arm(id, cx);
     }
 
-    fn arm(&mut self, id: u64, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
-            return;
-        };
+    fn arm(&self, toast: &mut Toast, cx: &mut Context<Self>) {
         toast.generation += 1;
-        toast.started_at = Some(now);
-        let (generation, remaining) = (toast.generation, toast.remaining);
+        toast.started_at = Some(cx.background_executor().now());
+        let (id, generation, remaining) = (toast.id, toast.generation, toast.remaining);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             cx.background_executor().timer(remaining).await;
             if let Some(centre) = this.upgrade() {
@@ -249,11 +244,21 @@ impl MessageCentre {
         }
     }
 
-    fn reconcile_hold(&mut self, id: u64, cx: &mut Context<Self>) {
-        let now = cx.background_executor().now();
-        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
-            return;
+    fn report_missing_toast(&mut self, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: TOAST_GROUP.to_owned(),
+            kind: MessageKind::ToastUnavailable,
+            code: None,
         };
+        self.push_keyed(key, copy::TOAST_UNAVAILABLE, None, cx);
+    }
+
+    fn reconcile_hold(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(position) = self.toasts.iter().position(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        let mut toast = self.toasts.remove(position);
+        let now = cx.background_executor().now();
         match (toast.hovered || toast.focused, toast.started_at) {
             (true, Some(started)) => {
                 toast.remaining =
@@ -261,15 +266,17 @@ impl MessageCentre {
                 toast.started_at = None;
                 toast.generation += 1;
             }
-            (false, None) => self.arm(id, cx),
+            (false, None) => self.arm(&mut toast, cx),
             _ => {}
         }
+        self.toasts.insert(position, toast);
     }
 
     fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
-        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
-            toast.hovered = hovered;
-        }
+        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        toast.hovered = hovered;
         self.reconcile_hold(id, cx);
     }
 
@@ -291,9 +298,10 @@ impl MessageCentre {
     }
 
     fn toggle_details(&mut self, id: u64, cx: &mut Context<Self>) {
-        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
-            toast.details_open = !toast.details_open;
-        }
+        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        toast.details_open = !toast.details_open;
         cx.notify();
     }
 
@@ -567,7 +575,7 @@ impl Render for MessageCentre {
         let toasts = self.toasts[hidden..].to_vec();
         div()
             .id(TOAST_HOST_ID)
-            .debug_selector(|| TOAST_HOST_SELECTOR.to_owned())
+            .debug_selector(|| TOAST_HOST_ID.to_owned())
             .absolute()
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))

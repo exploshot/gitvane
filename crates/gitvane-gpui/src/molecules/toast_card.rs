@@ -45,7 +45,6 @@ fn technical_details(
 ) -> Div {
     let color = theme::palette().text_secondary;
     let id = props.id;
-    let chevron = if props.details_open { IconName::ChevronDown } else { IconName::ChevronRight };
     div()
         .mt(px(theme::TOAST_GAP_PX))
         .flex()
@@ -57,7 +56,7 @@ fn technical_details(
                     .flex()
                     .items_center()
                     .gap(px(theme::TOAST_DETAILS_TOGGLE_GAP_PX))
-                    .child(icon_sized(chevron, IconSize::Tiny, color))
+                    .child(icon_sized(IconName::ChevronRight, IconSize::Tiny, color))
                     .child(copy::TOAST_DETAILS),
                 toast_details_id(props.id),
                 true,
@@ -68,7 +67,7 @@ fn technical_details(
         .children(props.details_open.then(|| {
             div()
                 .id((TOAST_DETAILS_TEXT_ID, props.id as usize))
-                .debug_selector(|| TOAST_DETAILS_TEXT_SELECTOR.to_owned())
+                .debug_selector(|| TOAST_DETAILS_TEXT_ID.to_owned())
                 .mt(px(theme::TOAST_GAP_PX))
                 .max_h(px(props.details_max_height_px))
                 .overflow_y_scroll()
@@ -143,7 +142,7 @@ pub fn toast_overflow(
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     action_button(TOAST_MORE_ID, copy::toast_more(hidden), true, on_click)
-        .debug_selector(|| TOAST_MORE_SELECTOR.to_owned())
+        .debug_selector(|| TOAST_MORE_ID.to_owned())
         .flex()
         .flex_none()
         .justify_end()

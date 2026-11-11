@@ -6,9 +6,8 @@ use gitvane_gpui::element_ids::{
     JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
     SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_OPEN_ID,
     STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR, TAB_MENU_DASHBOARD_ID,
-    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TOAST_DETAILS_TEXT_SELECTOR,
-    TOAST_MORE_SELECTOR, job_row_selector, shortcut_row_selector, toast_details_selector,
-    toast_dismiss_selector,
+    TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID,
+    job_row_selector, shortcut_row_selector, toast_details_selector, toast_dismiss_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
 use gitvane_gpui::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity};
@@ -184,7 +183,7 @@ const COALESCED_GROUP: &str = "coalesced";
 const COALESCED_CODES: [&str; 2] = ["first", "second"];
 
 #[test]
-fn identical_toasts_coalesce_with_a_count_and_sit_bottom_right_above_the_status_bar() {
+fn identical_toasts_coalesce_and_sit_bottom_right_above_the_status_bar() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
@@ -552,14 +551,14 @@ fn hidden_toasts_surface_a_more_button_that_opens_the_messages_panel() {
     let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     push_distinct(&mut mounted, theme::TOAST_VISIBLE_LIMIT);
     mounted.redraw();
-    assert!(!mounted.present(TOAST_MORE_SELECTOR.to_owned()));
+    assert!(!mounted.present(TOAST_MORE_ID.to_owned()));
     push_distinct(&mut mounted, OVERFLOW_TOASTS - theme::TOAST_VISIBLE_LIMIT);
     mounted.redraw();
     let queued = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_summaries());
     assert_eq!(queued.len(), OVERFLOW_TOASTS.min(theme::TOAST_QUEUE_LIMIT));
-    assert!(mounted.present(TOAST_MORE_SELECTOR.to_owned()));
+    assert!(mounted.present(TOAST_MORE_ID.to_owned()));
     assert!(!mounted.footer_update(|footer, _| footer.messages_open()));
-    mounted.click(TOAST_MORE_SELECTOR);
+    mounted.click(TOAST_MORE_ID);
     mounted.redraw();
     assert!(mounted.footer_update(|footer, _| footer.messages_open()));
 }
@@ -595,13 +594,13 @@ fn technical_details_expand_on_demand() {
     let id = first_entry_id(&mut mounted);
     let toggle = toast_details_selector(id);
     assert!(mounted.present(toggle.clone()));
-    assert!(!mounted.present(TOAST_DETAILS_TEXT_SELECTOR.to_owned()));
+    assert!(!mounted.present(TOAST_DETAILS_TEXT_ID.to_owned()));
     click_support::click(mounted.cx, toggle.clone());
     mounted.redraw();
-    assert!(mounted.present(TOAST_DETAILS_TEXT_SELECTOR.to_owned()));
+    assert!(mounted.present(TOAST_DETAILS_TEXT_ID.to_owned()));
     click_support::click(mounted.cx, toggle);
     mounted.redraw();
-    assert!(!mounted.present(TOAST_DETAILS_TEXT_SELECTOR.to_owned()));
+    assert!(!mounted.present(TOAST_DETAILS_TEXT_ID.to_owned()));
 }
 
 #[test]
@@ -646,4 +645,55 @@ fn hovering_a_toast_pauses_its_countdown_and_leaving_resumes_the_remainder() {
     let expired =
         mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_summaries());
     assert!(expired.is_empty());
+}
+
+fn queued_toasts(mounted: &mut Mounted) -> usize {
+    mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_summaries().len())
+}
+
+#[test]
+fn focusing_a_toast_pauses_its_countdown_until_focus_leaves() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let executor = cx.executor();
+    executor.allow_parking();
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
+    push_distinct(&mut mounted, 1);
+    mounted.redraw();
+    mounted.click(MESSAGE_TOAST_SELECTOR);
+    mounted.cx.simulate_mouse_move(point(px(0.0), px(0.0)), None, Modifiers::none());
+    mounted.redraw();
+    executor.advance_clock(theme::TOAST_ERROR_DURATION * 2);
+    mounted.redraw();
+    assert_eq!(queued_toasts(&mut mounted), 1);
+    mounted.cx.update(|window, cx| window.blur(cx));
+    mounted.messages.update(&mut *mounted.cx, |_, cx| cx.notify());
+    mounted.redraw();
+    executor.advance_clock(theme::TOAST_ERROR_DURATION * 2);
+    mounted.redraw();
+    assert_eq!(queued_toasts(&mut mounted), 0);
+}
+
+#[test]
+fn warning_toasts_expire_on_the_notice_lifetime_while_errors_outlast_it() {
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let executor = cx.executor();
+    executor.allow_parking();
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
+    push_distinct(&mut mounted, 1);
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+        messages.push_severity(MessageSeverity::Warning, TOAST_DETAIL, None, None, cx)
+    });
+    assert_eq!(queued_toasts(&mut mounted), 2);
+    assert!(theme::TOAST_NOTICE_DURATION < theme::TOAST_ERROR_DURATION);
+    executor.advance_clock(theme::TOAST_NOTICE_DURATION + std::time::Duration::from_secs(1));
+    mounted.redraw();
+    let remaining =
+        mounted.messages.read_with(&*mounted.cx, |messages, _| messages.toast_summaries());
+    assert_eq!(remaining.len(), 1);
+    assert_ne!(remaining[0].as_ref(), TOAST_DETAIL);
+    executor.advance_clock(theme::TOAST_ERROR_DURATION);
+    mounted.redraw();
+    assert_eq!(queued_toasts(&mut mounted), 0);
 }

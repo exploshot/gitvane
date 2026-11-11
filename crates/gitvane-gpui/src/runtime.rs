@@ -5,15 +5,17 @@ use std::sync::Arc;
 
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::RecentRepositoryEntry;
+use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, HistorySearchOutcome,
     HistorySearchRequest, ImageBlobRead, MergeConflict, MergeRecoveryToken, RebasePlan,
-    RebaseRecoveryEntry, RepositoryCommandOptions, RepositoryStatus, SubmoduleInspection,
-    SubmoduleListing, SubtreeListing, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    Worktree,
+    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
+    SubmoduleInspection, SubmoduleListing, SubtreeListing, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -25,6 +27,7 @@ use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailu
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
@@ -307,6 +310,38 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<RepositoryCommandOptions> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move { session.set_command_options(path, options).await })
+    }
+
+    pub fn repository_settings(&self, path: PathBuf) -> RuntimeFuture<RepositorySettings> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.repository_settings(path).await })
+    }
+
+    pub fn set_repository_setting(
+        &self,
+        path: PathBuf,
+        operation: RepositorySettingsOperation,
+    ) -> RuntimeFuture<RepositorySettings> {
+        let session = Arc::clone(&self.session);
+        run_on(
+            &self.handle,
+            async move { session.execute_repository_settings(path, operation).await },
+        )
+    }
+
+    pub fn repository_grants(&self) -> RuntimeFuture<RepositoryGrantList> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.repository_grants().await })
+    }
+
+    pub fn revoke_repository_grant(&self, identity: String) -> RuntimeFuture<bool> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.revoke_repository_grant(identity).await })
+    }
+
+    pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.provider_accounts().await })
     }
 
     pub fn transport(

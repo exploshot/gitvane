@@ -674,6 +674,29 @@ pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
+pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
+pub const REPO_SETTINGS_BAR_SELECTOR: &str = "repo-settings-bar";
+pub const REPO_SETTINGS_LIST_ID: &str = "repo-settings-list";
+pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
+pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
+pub const REPO_SETTINGS_OPEN_ID: &str = "repo-settings-open";
+pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
+pub const REPO_SETTINGS_SLUG_INTEGRATIONS: &str = "integrations";
+pub const REPO_SETTINGS_SLUG_AGENTS: &str = "agents";
+pub const REPO_SETTINGS_SLUG_RULES: &str = "rules";
+pub const REPO_SETTINGS_SLUG_ACCESS: &str = "access";
+pub const REPO_SETTINGS_SLUG_SUBMODULES: &str = "submodules";
+const REPO_SETTINGS_TAB_PREFIX: &str = "repo-settings-tab-";
+const REPO_SETTINGS_ROW_PREFIX: &str = "repo-settings-row-";
+pub fn repo_settings_tab_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{REPO_SETTINGS_TAB_PREFIX}{slug}"))
+}
+pub fn repo_settings_row_id(index: usize) -> String {
+    format!("{REPO_SETTINGS_ROW_PREFIX}{index}")
+}
+pub fn repo_settings_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{REPO_SETTINGS_ROW_PREFIX}{index}-{slug}"))
+}
 pub const SLUG_WORKTREES: &str = "worktrees";
 pub const SLUG_STASHES: &str = "stashes";
 pub const SLUG_SUBMODULES: &str = "submodules";

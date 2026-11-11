@@ -24,10 +24,14 @@ impl RepositoryView {
                 if let RepositoryState::Ready(data) = &self.state {
                     self.management.set_remotes(data.remotes.clone());
                 }
+                self.settings.close();
                 self.management.open(tab);
                 self.load_management(tab, cx);
             }
-            ManagementAction::Close => self.management.close(),
+            ManagementAction::Close => {
+                self.management.close();
+                self.settings.close();
+            }
             ManagementAction::AddWorktree => match self.management.add_worktree(&self.path) {
                 Ok(plan) => self.spawn_management_plan(plan, cx),
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
@@ -110,7 +114,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
+    pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
             ManagementTab::Stashes => {}
             ManagementTab::Worktrees => {
@@ -175,7 +179,7 @@ impl RepositoryView {
         }
     }
 
-    fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
+    pub(super) fn refuse_management(&mut self, line: &'static str, cx: &mut Context<Self>) {
         self.messages.update(cx, |messages, cx| {
             messages.push_severity(MessageSeverity::Warning, line, None, None, cx)
         });

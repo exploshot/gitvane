@@ -1,3 +1,4 @@
+mod action_row;
 mod ahead_behind;
 mod appearance_preview;
 mod attention_row;
@@ -34,6 +35,7 @@ mod stat_bar;
 mod summary_tab;
 mod uncommitted_row;
 
+pub use action_row::action_row;
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;

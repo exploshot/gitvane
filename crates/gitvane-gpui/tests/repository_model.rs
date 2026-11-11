@@ -4,9 +4,9 @@ use std::path::Path;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CouplingNotice, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
-    RemoteHostView, RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide,
-    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
-    unavailable_line, unavailable_reason, watch_start_effect,
+    RemoteHostView, RepositoryData, ShellEntryKind, ShellHistory, ShellPage, SplitLayout,
+    SplitSide, coupling_notices, remote_host_section, repository_tab_label, shell_entries,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -594,6 +594,42 @@ fn each_entry_targets_the_page_it_selects() {
 fn the_repository_tab_is_labelled_by_the_directory_name() {
     assert_eq!(repository_tab_label(Path::new("/work/gitvane")).expect("named"), "gitvane");
     assert!(matches!(repository_tab_label(Path::new("/")), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn history_steps_back_and_forward_through_recorded_pages() {
+    let mut history = ShellHistory::new(ShellPage::Dashboard);
+    assert!(!history.can_go_back() && !history.can_go_forward());
+    history.record(ShellPage::Workspace);
+    assert!(history.can_go_back() && !history.can_go_forward());
+    assert_eq!(history.back(), Some(ShellPage::Dashboard));
+    assert_eq!(history.back(), None);
+    assert!(history.can_go_forward());
+    assert_eq!(history.forward(), Some(ShellPage::Workspace));
+    assert_eq!(history.forward(), None);
+}
+
+#[test]
+fn recording_after_going_back_drops_the_forward_pages() {
+    let mut history = ShellHistory::new(ShellPage::Dashboard);
+    history.record(ShellPage::Workspace);
+    history.record(ShellPage::Dashboard);
+    assert_eq!(history.back(), Some(ShellPage::Workspace));
+    history.record(ShellPage::Dashboard);
+    assert!(!history.can_go_forward());
+    assert_eq!(history.back(), Some(ShellPage::Workspace));
+    assert!(history.can_go_forward());
+}
+
+#[test]
+fn forgetting_a_page_collapses_its_neighbours() {
+    let mut history = ShellHistory::new(ShellPage::Dashboard);
+    history.record(ShellPage::Workspace);
+    history.record(ShellPage::Dashboard);
+    history.forget(ShellPage::Workspace);
+    assert!(!history.can_go_back() && !history.can_go_forward());
+    history.record(ShellPage::Dashboard);
+    assert_eq!(history.back(), None);
 }
 
 fn relation(path: &str, companion: &str) -> CouplingRelation {

@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::{IconName, icon, pressable};
+use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::theme;
 
 pub fn icon_button(
@@ -28,4 +28,29 @@ pub fn icon_button(
         true,
         on_click,
     )
+}
+
+pub fn chrome_icon_button(
+    id: &'static str,
+    name: IconName,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    pressable(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(theme::CHROME_BUTTON_PX))
+            .rounded(px(theme::CHROME_RADIUS_PX))
+            .child(icon(name, theme::palette().text_secondary)),
+        id,
+        enabled,
+        on_click,
+    )
+    .debug_selector(move || id.to_owned())
+    .tooltip(text_tooltip(label))
+    .when(enabled, |button| button.hover(|hover| hover.bg(rgb(theme::palette().surface_raised))))
 }

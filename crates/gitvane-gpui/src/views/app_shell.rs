@@ -16,11 +16,12 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
-    CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry, PaletteSources,
-    PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget, SettingsDestination,
-    ShellNavigation, ShellPage, palette_entries, repository_tab_label, shell_entries,
+    ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry,
+    PaletteSources, PaletteStep, PaletteTarget, RepositoryShortcut, RepositoryTarget,
+    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, palette_entries,
+    repository_tab_label, shell_entries,
 };
-use crate::organisms::{PickHandler, command_palette, icon_rail, shortcuts_modal, tab_strip};
+use crate::organisms::{PickHandler, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
@@ -52,6 +53,8 @@ pub struct AppShell {
     repository: Option<OpenRepository>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
+    history: ShellHistory,
+    tab_menu_open: bool,
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
     store: Option<Arc<SqlStore>>,
@@ -94,6 +97,8 @@ impl AppShell {
             repository: None,
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
+            history: ShellHistory::new(ShellPage::Dashboard),
+            tab_menu_open: false,
             settings: None,
             focus_settings: false,
             store: None,
@@ -217,8 +222,43 @@ impl AppShell {
     }
 
     fn select_page(&mut self, page: ShellPage, cx: &mut Context<Self>) {
+        if page != ShellPage::Settings {
+            self.history.record(page);
+        }
         self.navigation.select(page);
         self.show_page(cx);
+    }
+
+    fn close_repository(&mut self, cx: &mut Context<Self>) {
+        self.repository = None;
+        self.history.forget(ShellPage::Workspace);
+        self.history.record(ShellPage::Dashboard);
+        self.navigation.reveal(ShellPage::Dashboard);
+        self.refresh_settings_target(cx);
+        self.show_page(cx);
+    }
+
+    fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
+        let was_open = std::mem::take(&mut self.tab_menu_open);
+        match action {
+            ChromeAction::Select(page) => self.select_page(page, cx),
+            ChromeAction::CloseRepository => self.close_repository(cx),
+            ChromeAction::Back => self.travel(ShellHistory::back, cx),
+            ChromeAction::Forward => self.travel(ShellHistory::forward, cx),
+            ChromeAction::OpenRepository => {
+                self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
+            }
+            ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
+            ChromeAction::DismissTabMenu => {}
+        }
+        cx.notify();
+    }
+
+    fn travel(&mut self, step: fn(&mut ShellHistory) -> Option<ShellPage>, cx: &mut Context<Self>) {
+        if let Some(page) = step(&mut self.history) {
+            self.navigation.select(page);
+            self.show_page(cx);
+        }
     }
 
     fn open_path(&self) -> Option<&Path> {
@@ -239,18 +279,14 @@ impl AppShell {
             Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
         };
         self.navigation.reveal(ShellPage::Workspace);
+        self.history.record(ShellPage::Workspace);
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
         let view =
             cx.new(|cx| RepositoryView::new(runtime, path.clone(), messages, jobs, drafts, cx));
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
-            RepositoryEvent::Closed => {
-                this.repository = None;
-                this.navigation.reveal(ShellPage::Dashboard);
-                this.refresh_settings_target(cx);
-                this.show_page(cx);
-            }
+            RepositoryEvent::Closed => this.close_repository(cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
             RepositoryEvent::Settings => this.open_settings(SettingsDestination::Repository, cx),
         })
@@ -433,6 +469,10 @@ impl Render for AppShell {
         let shell = cx.entity();
         let on_page: ActionHandler<ShellPage> =
             Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
+        let on_chrome: ActionHandler<ChromeAction> = {
+            let shell = cx.entity();
+            Rc::new(move |action, cx| shell.update(cx, |shell, cx| shell.chrome_action(action, cx)))
+        };
         let entries = shell_entries(self.navigation.page(), self.repository.is_some());
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
@@ -552,9 +592,14 @@ impl Render for AppShell {
             .text_color(rgb(theme::palette().text))
             .text_size(px(palette.font_size_px))
             .child(tab_strip(
-                &entries,
-                self.repository.as_ref().map(|open| open.label.clone()),
-                &on_page,
+                TabStrip {
+                    entries: &entries,
+                    repository_label: self.repository.as_ref().map(|open| open.label.clone()),
+                    can_go_back: self.history.can_go_back(),
+                    can_go_forward: self.history.can_go_forward(),
+                    tab_menu_open: self.tab_menu_open,
+                },
+                &on_chrome,
             ))
             .child(
                 div()

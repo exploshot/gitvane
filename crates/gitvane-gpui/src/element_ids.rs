@@ -320,9 +320,11 @@ pub const DETAIL_BLAME_ID: &str = "detail-blame";
 pub const DETAIL_BACK_ID: &str = "detail-back";
 pub const DETAIL_VIEW_TOGGLE_ID: &str = "detail-view-toggle";
 const DETAIL_DIRECTORY_PREFIX: &str = "detail-directory-";
+
 pub fn detail_directory_selector(row: usize) -> String {
     format!("{DETAIL_DIRECTORY_PREFIX}{row}")
 }
+
 pub fn detail_directory_id(row: usize) -> SharedString {
     SharedString::from(detail_directory_selector(row))
 }

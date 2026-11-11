@@ -267,11 +267,8 @@ pub const DIFF_GUTTER_WIDTH_PX: f32 = 48.0;
 pub const DIFF_IMAGE_BLOCK_ROWS: usize = 8;
 pub const DIFF_IMAGE_PADDING_PX: f32 = 8.0;
 pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;
-
 pub const INSPECTOR_MIN_WIDTH_PX: f32 = 230.0;
-
 pub const INSPECTOR_MAX_WIDTH_PX: f32 = 520.0;
-
 pub const INSPECTOR_RAIL_WIDTH_PX: f32 = 44.0;
 
 pub const DETAIL_TREE_INDENT_PX: f32 = 12.0;

@@ -1171,7 +1171,7 @@ impl RepositoryView {
             return;
         };
         let generation = self.source.begin_open(&file);
-        let loading = self.runtime.working_file(self.path.clone(), file);
+        let loading = self.runtime.working_file(self.path.clone(), file.to_string());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1244,7 +1244,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn source_input(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn source_input(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let handle = self.source_focus.clone();
         let focus_target = handle.clone();
         text_input(

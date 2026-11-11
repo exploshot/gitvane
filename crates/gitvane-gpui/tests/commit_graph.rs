@@ -1837,7 +1837,7 @@ fn the_card_lists_the_commit_identity_date_parents_and_refs() {
     let view = card_for(&model, 3);
     assert_eq!(view.parents, vec![sha(4)]);
     assert_eq!(view.refs.len(), refs.len());
-    assert_eq!(view.initials.as_ref(), "A");
+    assert_eq!(view.initials.as_ref(), "AD");
     assert!(view.when.contains(copy::COMMIT_CARD_DATE_SEPARATOR));
     assert!(view.body.is_none());
 }

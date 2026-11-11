@@ -379,6 +379,7 @@ pub const DETAIL_COMMIT_ROW_SELECTOR: &str = "detail-commit-row";
 pub const DETAIL_PARENT_ROW_SELECTOR: &str = "detail-parent-row";
 pub const DETAIL_ROOT_NOTE_SELECTOR: &str = "detail-root-note";
 pub const DETAIL_MERGE_NOTE_SELECTOR: &str = "detail-merge-note";
+pub const DETAIL_MISSING_SHA_SELECTOR: &str = "detail-missing-sha";
 pub const DETAIL_HASH_COPIED_SELECTOR: &str = "detail-hash-copied";
 pub const DETAIL_IDENTITY_SELECTOR: &str = "detail-identity";
 pub const DETAIL_BODY_SELECTOR: &str = "detail-body";

@@ -139,6 +139,10 @@ fn profile_writer_badge_reflects_the_derived_state() {
         .footer_update(|footer, cx| footer.apply_profile_writer(Ok(ProfileWriterState::Alone), cx));
     mounted.redraw();
     assert!(mounted.present(FOOTER_PROFILE_WRITER_SELECTOR.to_owned()));
+    let badge = support::bounds(mounted.cx, FOOTER_PROFILE_WRITER_SELECTOR.to_owned());
+    let bar = support::bounds(mounted.cx, STATUS_BAR_SELECTOR.to_owned());
+    let (badge, bar) = (badge.expect("badge bounds"), bar.expect("bar bounds"));
+    assert!(badge.center().x < bar.center().x);
     assert_eq!(mounted.message_count(), 0);
     mounted.footer_update(|footer, cx| {
         footer.apply_profile_writer(Ok(ProfileWriterState::DaemonPeer), cx)

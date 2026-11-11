@@ -18,7 +18,9 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use tokio::runtime::Handle;
-use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
+use workspace_runtime::dashboard::{
+    DashboardSnapshot, RowFailureSource, RowState, UnavailableReason,
+};
 use workspace_runtime::dashboard_actions::{
     AttentionActionKind, RecentAction, is_current, recent_actions,
 };
@@ -132,6 +134,15 @@ impl DashboardView {
         let current = self.filter.current.as_deref();
         let row = self.snapshot.rows.iter().find(|row| is_current(row, current))?;
         row.summary().map(FooterBranch::from_summary)
+    }
+
+    pub fn footer_unavailable(&self) -> bool {
+        let current = self.filter.current.as_deref();
+        self.snapshot
+            .rows
+            .iter()
+            .find(|row| is_current(row, current))
+            .is_some_and(|row| matches!(row.state, RowState::Unavailable(_)))
     }
 
     pub fn is_reopening(&self, path: &str) -> bool {

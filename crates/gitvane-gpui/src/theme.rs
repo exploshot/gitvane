@@ -10,6 +10,9 @@ const PERCENT: u32 = 100;
 const ROW_PADDING_COMPACT_PX: f32 = 8.0;
 const ROW_PADDING_COMFORTABLE_PX: f32 = 12.0;
 const ROW_PADDING_SPACIOUS_PX: f32 = 16.0;
+const STATUS_BAR_PADDING_X_COMPACT_PX: f32 = 7.0;
+const STATUS_BAR_PADDING_X_COMFORTABLE_PX: f32 = 14.0;
+const STATUS_BAR_PADDING_X_SPACIOUS_PX: f32 = 22.0;
 
 const ALPHA_MAX: u32 = 255;
 const ALPHA_ROUNDING: u32 = 50;
@@ -81,6 +84,7 @@ pub struct Palette {
     pub accent: u32,
     pub accent_bg: u32,
     pub row_padding_y_px: f32,
+    pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
     pub rem_size_px: f32,
 }
@@ -142,6 +146,7 @@ const DARK: Palette = Palette {
     accent: DARK_VIOLET.color,
     accent_bg: DARK_VIOLET.background,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
+    status_bar_padding_x_px: STATUS_BAR_PADDING_X_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
     rem_size_px: BASE_REM_PX,
 };
@@ -241,6 +246,14 @@ fn row_padding(density: SurfaceDensity) -> f32 {
     }
 }
 
+fn status_bar_padding(density: SurfaceDensity) -> f32 {
+    match density {
+        SurfaceDensity::Compact => STATUS_BAR_PADDING_X_COMPACT_PX,
+        SurfaceDensity::Comfortable => STATUS_BAR_PADDING_X_COMFORTABLE_PX,
+        SurfaceDensity::Spacious => STATUS_BAR_PADDING_X_SPACIOUS_PX,
+    }
+}
+
 pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
     let base = match appearance.theme {
         AppearanceTheme::Dark => DARK,
@@ -255,6 +268,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
         ref_accent: tint(tone.color, REF_ACCENT_PERCENT),
         ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         row_padding_y_px: row_padding(appearance.density),
+        status_bar_padding_x_px: status_bar_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
         rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT as f32,
         ..base
@@ -414,7 +428,6 @@ pub const RECENTS_TABLE_WIDTH_PX: f32 = 2.0 * (PANEL_BORDER_PX + PANEL_PADDING_X
     + 3.0 * CELL_GAP_PX;
 pub const STATUS_BAR_HEIGHT_PX: f32 = 28.0;
 pub const STATUS_BAR_GAP_PX: f32 = 14.0;
-pub const STATUS_BAR_PADDING_X_PX: f32 = 14.0;
 pub const STATUS_BAR_TEXT_PX: f32 = 11.5;
 pub const STATUS_BAR_SYNC_GAP_PX: f32 = 6.0;
 pub const STATUS_BAR_SYNC_TEXT_PX: f32 = 11.0;

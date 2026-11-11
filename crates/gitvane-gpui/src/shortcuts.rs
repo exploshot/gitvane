@@ -1,4 +1,6 @@
-use gpui::{Action, App, KeyBinding, Keystroke, SharedString, actions};
+use std::rc::Rc;
+
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, SharedString, actions};
 use shared_errors::{Error, Result, SettingsEditRejection};
 use shared_types::durable::{KEYBOARD_UNBOUND, KeyboardChord, KeyboardSettings};
 use workspace_runtime::settings_document::BindingEdit;
@@ -463,7 +465,15 @@ impl ShortcutRegistry {
         self.bound_chords()
             .map(|(entry, chord)| {
                 let keystroke = chord.keystroke(self.platform);
-                KeyBinding::load(&keystroke, (entry.action)(), entry.context, false, None, cx)
+                let context = entry
+                    .context
+                    .map(|source| {
+                        KeyBindingContextPredicate::parse(source)
+                            .map(Rc::new)
+                            .map_err(|error| Error::Validation { reason: error.to_string() })
+                    })
+                    .transpose()?;
+                KeyBinding::load(&keystroke, (entry.action)(), context, false, None, cx)
                     .map_err(|error| Error::Validation { reason: error.to_string() })
             })
             .collect()

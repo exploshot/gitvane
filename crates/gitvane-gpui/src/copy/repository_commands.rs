@@ -82,4 +82,6 @@ pub const BRANCH_MENU: &str = "Branch actions";
 pub const NETWORK_MENU: &str = "Remote repository actions";
 pub const MENU_NEW_BRANCH: &str = "New branch…";
 pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
+pub const MENU_COMPARE_WITH_CURRENT: &str = "Compare with current…";
+pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";

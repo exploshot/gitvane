@@ -471,7 +471,7 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return None;
         };
-        data.operation().is_some().then(|| operations_toolbar(true, &self.operation_handler(cx)))
+        data.operation().is_some().then(|| operations_toolbar(&self.operation_handler(cx)))
     }
 
     fn conflict_result_field(

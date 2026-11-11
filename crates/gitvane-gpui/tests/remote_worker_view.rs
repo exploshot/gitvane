@@ -19,7 +19,7 @@ use gitvane_gpui::element_ids::{
     COMMAND_PANEL_SELECTOR, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID,
     MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, OPERATIONS_BAR_SELECTOR,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
-    SLUG_COMMIT, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
+    SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
     WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
     command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
     toolbar_action_id, toolbar_menu_item_id,
@@ -781,7 +781,7 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
         support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
     });
     let items = menu_item_ids(ToolbarMenu::Branch);
-    assert_eq!(items.len(), 6);
+    assert_eq!(items.len(), 7);
     assert!(support::bounds(window, OPERATIONS_BAR_SELECTOR.to_owned()).is_none());
     open_toolbar_menu(window, ToolbarMenu::Branch);
     for item in &items {
@@ -792,6 +792,26 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
         support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
     });
     assert!(support::bounds(window, items[0].clone()).is_none());
+    drop(mounted.view);
+}
+
+#[test]
+fn the_compare_with_current_menu_item_refuses_without_a_selected_commit() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "toolbar actions", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
+    });
+    let items = menu_item_ids(ToolbarMenu::Branch);
+    let compare = toolbar_menu_item_id(SLUG_MENU_COMPARE).to_string();
+    assert!(items.contains(&compare));
+    assert!(summaries(&mounted, window).is_empty());
+    open_toolbar_menu(window, ToolbarMenu::Branch);
+    click_support::click(window, compare);
+    wait_redrawn(window, "compare refusal", |cx| !summaries(&mounted, cx).is_empty());
+    assert!(summaries(&mounted, window).contains(&copy::COMPARE_NEEDS_COMMIT.to_owned()));
     drop(mounted.view);
 }
 

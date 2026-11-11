@@ -553,6 +553,17 @@ impl RepositoryView {
         }
     }
 
+    fn compare_with_current(&mut self, cx: &mut Context<Self>) {
+        let head = self.working.head_sha().map(str::to_owned);
+        match (head, self.graph_selected.clone()) {
+            (Some(head), Some(selected)) => self.load_compare(head, selected, cx),
+            _ => self
+                .messages
+                .update(cx, |messages, cx| messages.push(copy::COMPARE_NEEDS_COMMIT, None, cx)),
+        }
+        cx.notify();
+    }
+
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle();
         cx.notify();
@@ -1130,6 +1141,7 @@ impl RepositoryView {
                     MenuChoice::Operation(action) => self.operation_action(action, cx),
                     MenuChoice::Management(action) => self.management_action(action, cx),
                     MenuChoice::Command(action) => self.command_action(action, cx),
+                    MenuChoice::CompareWithCurrent => self.compare_with_current(cx),
                 }
             }
         }

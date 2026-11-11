@@ -130,6 +130,7 @@ pub enum MenuChoice {
     Operation(OperationAction),
     Management(ManagementAction),
     Command(CommandAction),
+    CompareWithCurrent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +193,11 @@ impl ToolbarMenu {
                     element_ids::OPERATION_REBASE_SLUG,
                     copy::MENU_REBASE_INTERACTIVE,
                     MenuChoice::Operation(OperationAction::Rebase),
+                ),
+                MenuItem::new(
+                    element_ids::SLUG_MENU_COMPARE,
+                    copy::MENU_COMPARE_WITH_CURRENT,
+                    MenuChoice::CompareWithCurrent,
                 ),
                 MenuItem {
                     destructive: true,

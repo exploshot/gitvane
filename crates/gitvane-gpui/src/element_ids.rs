@@ -563,6 +563,7 @@ pub const SLUG_COMMIT: &str = "commit";
 pub const SLUG_BRANCH_MENU: &str = "branch-menu";
 pub const SLUG_NETWORK_MENU: &str = "overflow";
 pub const SLUG_MENU_NEW_BRANCH: &str = "new-branch";
+pub const SLUG_MENU_COMPARE: &str = "compare-with-current";
 pub const SLUG_MENU_DELETE_BRANCH: &str = "delete-branch";
 const MENU_RUN_PREFIX: &str = "run-";
 const MENU_OPTIONS_PREFIX: &str = "options-";

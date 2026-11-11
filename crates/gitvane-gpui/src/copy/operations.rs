@@ -1,7 +1,6 @@
 pub const OPS_INTEGRATE: &str = "Integrate";
 pub const OPS_MERGE: &str = "Merge";
 pub const OPS_CHERRY_PICK: &str = "Cherry-pick";
-pub const OPS_REBASE: &str = "Rebase";
 pub const OPS_CONTINUE: &str = "Continue";
 pub const OPS_SKIP: &str = "Skip";
 pub const OPS_ABORT: &str = "Abort";

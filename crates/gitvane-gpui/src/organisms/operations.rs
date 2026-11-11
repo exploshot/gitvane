@@ -49,7 +49,7 @@ fn panel_frame(selector: &'static str) -> Div {
         .border_color(rgb(theme::palette().border))
 }
 
-pub fn operations_toolbar(enabled: bool, on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn operations_toolbar(on_action: &ActionHandler<OperationAction>) -> Div {
     div()
         .debug_selector(|| OPERATIONS_BAR_SELECTOR.to_owned())
         .flex()
@@ -59,7 +59,7 @@ pub fn operations_toolbar(enabled: bool, on_action: &ActionHandler<OperationActi
             div().debug_selector(|| operation_button_id(slug).to_string()).child(action_button(
                 operation_button_id(slug),
                 label,
-                enabled,
+                true,
                 action_click(on_action, action),
             ))
         }))

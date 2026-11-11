@@ -389,7 +389,11 @@ fn compact_toolbar_drops_the_refresh_label_and_keeps_the_branch_label() {
 fn toolbar_menus_list_unique_actions_and_the_network_menu_holds_pull_push_and_options() {
     let branch = ToolbarMenu::Branch.items();
     let network = ToolbarMenu::Network.items();
-    assert!(branch.len() >= 6);
+    assert_eq!(
+        branch.iter().filter(|item| item.choice == MenuChoice::CompareWithCurrent).count(),
+        1
+    );
+    assert!(branch.iter().any(|item| item.choice == MenuChoice::CompareWithCurrent));
     assert!(network.len() >= 5);
     for menu in [ToolbarMenu::Branch, ToolbarMenu::Network] {
         let items = menu.items();

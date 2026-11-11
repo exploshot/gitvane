@@ -38,11 +38,21 @@ pub struct CommitGraph<'a> {
     pub uncommitted_selected: bool,
 }
 
-fn ref_menu(row: &CommitRowView, on_hover: &RefHover, on_act: &RefAct) -> AnyElement {
+pub struct CommitGraphHandlers<'a> {
+    pub on_select: &'a CommitSelect,
+    pub on_menu: &'a CommitAction,
+    pub on_uncommitted: &'a UncommittedSelect,
+    pub on_column: &'a ColumnDragStart,
+    pub on_context: &'a ContextRequest,
+    pub on_hover: &'a RefHover,
+    pub on_act: &'a RefAct,
+}
+
+fn ref_menu(row: &CommitRowView, handlers: &CommitGraphHandlers) -> AnyElement {
     let sha = row.sha.clone();
-    let hover = Rc::clone(on_hover);
+    let hover = Rc::clone(handlers.on_hover);
     let rows = row.refs.iter().map(|entry| {
-        let act = Rc::clone(on_act);
+        let act = Rc::clone(handlers.on_act);
         let target = entry.clone();
         let handler: ClickHandler = Box::new(move |_, _, cx| act(&target, cx));
         ref_menu_row(entry, handler)
@@ -59,14 +69,7 @@ fn ref_menu(row: &CommitRowView, on_hover: &RefHover, on_act: &RefAct) -> AnyEle
         .into_any_element()
 }
 
-fn list(
-    props: &CommitGraph,
-    on_select: &CommitSelect,
-    on_menu: &CommitAction,
-    on_context: &ContextRequest,
-    on_hover: &RefHover,
-    on_act: &RefAct,
-) -> Stateful<Div> {
+fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.match_count(props.query);
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = props
@@ -74,12 +77,11 @@ fn list(
         .visible(window.clone(), props.query)
         .into_iter()
         .map(|(view, rail)| {
-            let menu =
-                (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, on_hover, on_act));
-            let select = Rc::clone(on_select);
-            let overflow = Rc::clone(on_menu);
-            let request = Rc::clone(on_context);
-            let hover = Rc::clone(on_hover);
+            let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, handlers));
+            let select = Rc::clone(handlers.on_select);
+            let overflow = Rc::clone(handlers.on_menu);
+            let request = Rc::clone(handlers.on_context);
+            let hover = Rc::clone(handlers.on_hover);
             let (select_sha, overflow_sha, context_sha, hover_sha) =
                 (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
             let select_parents = view.parents.clone();
@@ -116,17 +118,8 @@ fn list(
         .debug_selector(|| GRAPH_LIST_SELECTOR.to_owned())
 }
 
-pub fn commit_graph(
-    props: &CommitGraph,
-    on_select: &CommitSelect,
-    on_menu: &CommitAction,
-    on_uncommitted: &UncommittedSelect,
-    on_column: &ColumnDragStart,
-    on_context: &ContextRequest,
-    on_hover: &RefHover,
-    on_act: &RefAct,
-) -> Div {
-    let open = Rc::clone(on_uncommitted);
+pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {
+    let open = Rc::clone(handlers.on_uncommitted);
     let working = props.uncommitted.filter(|count| *count > 0).map(|count| {
         uncommitted_row(count, props.uncommitted_selected, Box::new(move |_, _, cx| open(cx)))
     });
@@ -137,7 +130,7 @@ pub fn commit_graph(
             .p_3()
             .into_any_element()
     } else {
-        list(props, on_select, on_menu, on_context, on_hover, on_act).into_any_element()
+        list(props, handlers).into_any_element()
     };
     div()
         .flex()
@@ -145,7 +138,7 @@ pub fn commit_graph(
         .flex_1()
         .min_w_0()
         .min_h_0()
-        .child(graph_column_header(props.columns, on_column))
+        .child(graph_column_header(props.columns, handlers.on_column))
         .children(working)
         .child(body)
         .child(

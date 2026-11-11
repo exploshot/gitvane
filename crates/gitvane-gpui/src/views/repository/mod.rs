@@ -60,13 +60,13 @@ use crate::molecules::{
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
-    CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover, SelectRef,
-    SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
-    ToolbarHandlers, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
-    WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
-    discard_confirmation, repository_sidebar, repository_toolbar_actions, source_editor,
-    working_tree,
+    CommitGraphHandlers, CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction,
+    FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover,
+    SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
+    ToolbarHandler, ToolbarHandlers, UncommittedSelect, WorkingActions, WorkingGroupAction,
+    WorkingRowAction, WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph,
+    diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
+    source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{
@@ -2117,13 +2117,15 @@ impl RepositoryView {
                 uncommitted: self.working.change_count(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
-            &on_commit,
-            &on_menu,
-            &on_uncommitted,
-            &on_column,
-            &on_commit_context,
-            &on_ref_hover,
-            &on_ref_act,
+            &CommitGraphHandlers {
+                on_select: &on_commit,
+                on_menu: &on_menu,
+                on_uncommitted: &on_uncommitted,
+                on_column: &on_column,
+                on_context: &on_commit_context,
+                on_hover: &on_ref_hover,
+                on_act: &on_ref_act,
+            },
         );
         let history = div()
             .flex()

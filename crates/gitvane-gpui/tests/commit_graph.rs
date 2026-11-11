@@ -22,7 +22,8 @@ use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
 };
 use gitvane_gpui::organisms::{
-    CommitAction, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect, commit_graph,
+    CommitAction, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
+    UncommittedSelect, commit_graph,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -1005,13 +1006,15 @@ impl Render for GraphHost {
         };
         div().size_full().child(commit_graph(
             &props,
-            &select,
-            &menu,
-            &uncommitted,
-            &column,
-            &context,
-            &hover,
-            &act,
+            &CommitGraphHandlers {
+                on_select: &select,
+                on_menu: &menu,
+                on_uncommitted: &uncommitted,
+                on_column: &column,
+                on_context: &context,
+                on_hover: &hover,
+                on_act: &act,
+            },
         ))
     }
 }

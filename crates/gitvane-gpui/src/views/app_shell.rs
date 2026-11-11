@@ -21,7 +21,9 @@ use crate::model::{
     SettingsDestination, ShellHistory, ShellNavigation, ShellPage, palette_entries,
     repository_tab_label, shell_entries,
 };
-use crate::organisms::{PickHandler, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip};
+use crate::organisms::{
+    PickHandler, TabStrip, command_palette, icon_rail, shortcuts_modal, tab_strip,
+};
 use crate::quit;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{

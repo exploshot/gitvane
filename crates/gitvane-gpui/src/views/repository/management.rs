@@ -12,7 +12,7 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementModel, ManagementPlan,
+    BranchStart, DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementModel, ManagementPlan,
     ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
@@ -38,8 +38,7 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::CreateBranch => {
-                self.management.set_default_start(self.branch_start());
-                match self.management.create_branch() {
+                match self.management.create_branch(self.branch_start()) {
                     Ok(plan) => self.spawn_management_plan(plan, cx),
                     Err(refusal) => self.refuse_management(refusal.line(), cx),
                 }
@@ -161,10 +160,10 @@ impl RepositoryView {
         }
     }
 
-    fn branch_start(&self) -> String {
+    fn branch_start(&self) -> BranchStart {
         match &self.graph_selected {
-            Some(oid) => oid.clone(),
-            None => HEAD_START_POINT.to_owned(),
+            Some(oid) => BranchStart::Commit(oid.clone()),
+            None => BranchStart::Head,
         }
     }
 

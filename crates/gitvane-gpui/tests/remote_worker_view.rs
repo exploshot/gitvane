@@ -16,10 +16,10 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES,
-    SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
-    WORKER_PANEL_SELECTOR, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id,
+    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, SLUG_BRANCHES, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
+    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, commit_row_selector,
+    management_action_id, management_tab_id, ref_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -716,6 +716,59 @@ fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
     assert!(summaries(&mounted, window).is_empty());
     support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_for_summary(&mounted, window, copy::REFUSAL_NAME_EMPTY);
+    drop(mounted.view);
+}
+
+const BRANCH_TOPIC: &str = "topic";
+const FIXTURE_COMMIT_COUNT: usize = 2;
+
+fn commit_empty(repository: &Path, message: &str) -> String {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(FIXTURE_IDENTITY)
+        .args(["commit", "--allow-empty", "-m", message])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    git_stdout(repository, &["rev-parse", "HEAD"])
+}
+
+fn git_stdout(repository: &Path, args: &[&str]) -> String {
+    let output = Command::new("git").arg("-C").arg(repository).args(args).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
+    let fixture = local_fixture();
+    let first = commit_empty(fixture.repository.path(), "first");
+    let second = commit_empty(fixture.repository.path(), "second");
+    let commits = git_stdout(fixture.repository.path(), &["rev-list", "--count", "HEAD"]);
+    assert_eq!(commits.parse::<usize>().unwrap(), FIXTURE_COMMIT_COUNT);
+    assert_ne!(first, second);
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_redrawn(window, "graph rows", |cx| {
+        support::bounds(cx, commit_row_selector(&first)).is_some()
+            && support::bounds(cx, commit_row_selector(&second)).is_some()
+    });
+    support::click(window, commit_row_selector(&first));
+    open_management_tab(window, SLUG_BRANCHES);
+    support::click(window, MANAGEMENT_INPUT_ID.to_owned());
+    window.simulate_input(BRANCH_TOPIC);
+    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    wait_redrawn(window, "created branch", |_| {
+        Command::new("git")
+            .arg("-C")
+            .arg(fixture.repository.path())
+            .args(["rev-parse", "--verify", "--quiet", BRANCH_TOPIC])
+            .status()
+            .unwrap()
+            .success()
+    });
+    assert_eq!(git_stdout(fixture.repository.path(), &["rev-parse", BRANCH_TOPIC]), first);
     drop(mounted.view);
 }
 

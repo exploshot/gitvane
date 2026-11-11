@@ -199,12 +199,18 @@ enum Pending {
     RemoveRemote(usize),
 }
 
-#[derive(Debug)]
-struct DefaultStart(String);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BranchStart {
+    Head,
+    Commit(String),
+}
 
-impl Default for DefaultStart {
-    fn default() -> Self {
-        Self(HEAD_START_POINT.to_owned())
+impl BranchStart {
+    fn render(self) -> String {
+        match self {
+            Self::Head => HEAD_START_POINT.to_owned(),
+            Self::Commit(oid) => oid,
+        }
     }
 }
 
@@ -218,7 +224,6 @@ pub struct ManagementModel {
     subtrees: Option<Listing<SubtreeListing>>,
     hygiene: Option<BranchHygieneReport>,
     remotes: Vec<RemoteEntry>,
-    default_start: DefaultStart,
     pending: Option<Pending>,
 }
 
@@ -250,10 +255,6 @@ impl ManagementModel {
             subtrees: self.subtrees.take(),
             ..Self::default()
         };
-    }
-
-    pub fn set_default_start(&mut self, start: String) {
-        self.default_start = DefaultStart(start);
     }
 
     pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
@@ -411,12 +412,12 @@ impl ManagementModel {
         })
     }
 
-    pub fn create_branch(&self) -> Result<ManagementPlan, ManagementRefusal> {
+    pub fn create_branch(&self, start: BranchStart) -> Result<ManagementPlan, ManagementRefusal> {
         let mut words = self.draft.split_whitespace();
         let (name, start_point) = match (words.next(), words.next(), words.next()) {
             (None, _, _) => return Err(ManagementRefusal::EmptyName),
-            (Some(name), None, None) => (name, self.default_start.0.clone()),
-            (Some(name), Some(start), None) => (name, start.to_owned()),
+            (Some(name), None, None) => (name, start.render()),
+            (Some(name), Some(word), None) => (name, word.to_owned()),
             _ => return Err(ManagementRefusal::InvalidName),
         };
         Ok(ManagementPlan {

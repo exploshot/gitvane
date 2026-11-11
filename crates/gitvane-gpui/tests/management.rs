@@ -2,7 +2,7 @@ use std::path::Path;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    HEAD_START_POINT, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
+    BranchStart, HEAD_START_POINT, HistoryPurgeModel, Listing, ManagementAction, ManagementBody,
     ManagementModel, ManagementRefusal, ManagementTab, PurgeField, PurgeRefusal, PurgeStep,
     PurgeTarget, SizeAudit, mutation_unavailable_reason, purge_job_id, remove_worktree_plan,
     repository_name,
@@ -602,9 +602,9 @@ fn branch_and_remote_tabs_are_listed_with_an_input() {
 fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
-    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::EmptyName);
+    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::EmptyName);
     model.set_draft("  feature/login  ".to_owned());
-    let plan = model.create_branch().expect("plan");
+    let plan = model.create_branch(BranchStart::Head).expect("plan");
     let MutationOperation::CreateBranch { request } = plan.operation else {
         panic!("expected create branch");
     };
@@ -619,9 +619,9 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
 
 #[test]
 
-fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head() {
-    let start_of = |model: &ManagementModel| {
-        let plan = model.create_branch().expect("plan");
+fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
+    let start_of = |model: &ManagementModel, start: BranchStart| {
+        let plan = model.create_branch(start).expect("plan");
         let MutationOperation::CreateBranch { request } = plan.operation else {
             panic!("expected create branch");
         };
@@ -630,18 +630,13 @@ fn create_branch_starts_at_an_explicit_point_else_the_selected_commit_else_head(
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
     model.set_draft("topic".to_owned());
-    assert_eq!(start_of(&model), "HEAD");
-    model.set_default_start("abc123".to_owned());
-    assert_eq!(start_of(&model), "abc123");
-    model.set_default_start("def456".to_owned());
-    assert_eq!(start_of(&model), "def456");
-    model.set_default_start(HEAD_START_POINT.to_owned());
-    assert_eq!(start_of(&model), HEAD_START_POINT);
-    model.set_default_start("abc123".to_owned());
+    assert_eq!(start_of(&model, BranchStart::Head), HEAD_START_POINT);
+    assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "abc123");
+    assert_eq!(start_of(&model, BranchStart::Commit("def456".to_owned())), "def456");
     model.set_draft("topic v1.0".to_owned());
-    assert_eq!(start_of(&model), "v1.0");
+    assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "v1.0");
     model.set_draft("topic v1.0 extra".to_owned());
-    assert_eq!(model.create_branch().unwrap_err(), ManagementRefusal::InvalidName);
+    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::InvalidName);
 }
 
 #[test]

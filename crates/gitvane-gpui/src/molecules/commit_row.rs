@@ -7,11 +7,16 @@ use gpui::{
 };
 use workspace_runtime::graph_rows::RowRail;
 
-use crate::atoms::{ClickHandler, MouseDownHandler, lane_canvas, pressable, ref_chip};
+use crate::atoms::{
+    ClickHandler, MouseDownHandler, lane_canvas, pressable, ref_chip, ref_count_pill,
+};
 use crate::copy;
-use crate::element_ids::{commit_overflow_id, commit_row_id, commit_row_selector};
+use crate::element_ids::{
+    commit_overflow_id, commit_overflow_selector, commit_ref_chip_selector, commit_row_id,
+    commit_row_selector,
+};
 use crate::model::times::relative_short;
-use crate::model::{CommitRowView, GraphColumn, GraphColumns, RefRowView};
+use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphRefView};
 use crate::molecules::{graph_cell, popover_host};
 use crate::theme;
 
@@ -21,18 +26,16 @@ pub struct CommitRowHandlers {
     pub context: MouseDownHandler,
 }
 
-fn chip(row: &RefRowView) -> Div {
-    ref_chip(SharedString::from(row.label.clone()), row.kind, row.current)
+fn chip(sha: &str, row: &GraphRefView) -> Div {
+    let selector = commit_ref_chip_selector(sha);
+    ref_chip(SharedString::from(row.chip_label()), row.tone).debug_selector(move || selector)
 }
 
 fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Stateful<Div> {
+    let selector = commit_overflow_selector(sha);
     pressable(
-        div()
-            .flex_none()
-            .px_1()
-            .font_family(theme::MONO_FONT_FAMILY)
-            .text_xs()
-            .text_color(rgb(theme::palette().text_muted)),
+        ref_count_pill(SharedString::from(copy::ref_overflow(hidden)))
+            .debug_selector(move || selector),
         commit_overflow_id(sha),
         true,
         move |event, window, cx| {
@@ -40,7 +43,6 @@ fn overflow_trigger(sha: &str, hidden: usize, on_click: ClickHandler) -> Statefu
             on_click(event, window, cx)
         },
     )
-    .child(SharedString::from(copy::ref_overflow(hidden)))
 }
 
 fn text_cell(
@@ -74,7 +76,7 @@ pub fn commit_row(
 ) -> Stateful<Div> {
     let CommitRowState { selected, member, now } = state;
     let selector = commit_row_selector(&view.sha);
-    let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(chip);
+    let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
     let overflow = (hidden > 0).then(|| {
         popover_host(

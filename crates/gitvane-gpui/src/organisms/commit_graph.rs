@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px};
+use gpui::{AnyElement, App, Div, ScrollHandle, Stateful, div, px};
 
-use crate::atoms::{muted_text, ref_chip, scrolled_rows, virtual_list};
+use crate::atoms::{muted_text, scrolled_rows, virtual_list};
 use crate::copy;
 use crate::element_ids::{
     GRAPH_EMPTY_SELECTOR, GRAPH_LIST_ID, GRAPH_LIST_SELECTOR, GRAPH_MENU_ID, GRAPH_MENU_SELECTOR,
@@ -12,7 +12,7 @@ use crate::element_ids::{
 use crate::model::{CommitRowView, CommitSelection, GraphColumns, GraphModel, SelectionGesture};
 use crate::molecules::{
     ColumnDragStart, CommitRowHandlers, CommitRowState, ContextRequest, commit_row, empty_state,
-    graph_column_header, searched_empty_state, uncommitted_row,
+    graph_column_header, ref_menu_row, searched_empty_state, uncommitted_row,
 };
 use crate::theme;
 
@@ -39,13 +39,9 @@ fn ref_menu(row: &CommitRowView) -> AnyElement {
         .debug_selector(|| GRAPH_MENU_SELECTOR.to_owned())
         .flex()
         .flex_col()
-        .gap_1()
-        .p_2()
         .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
         .overflow_y_scroll()
-        .children(row.refs.iter().map(|entry| {
-            ref_chip(SharedString::from(entry.label.clone()), entry.kind, entry.current)
-        }))
+        .children(row.refs.iter().map(ref_menu_row))
         .into_any_element()
 }
 

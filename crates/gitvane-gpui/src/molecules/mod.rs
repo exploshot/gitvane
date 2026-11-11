@@ -33,6 +33,7 @@ mod popover;
 mod profile_writer_badge;
 mod pull_request_row;
 mod rebase_step_row;
+mod ref_menu_row;
 mod ref_row;
 mod row_columns;
 mod settings_row_frame;
@@ -79,6 +80,7 @@ pub use popover::{DropdownAlign, dropdown_host, popover_host};
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
+pub use ref_menu_row::ref_menu_row;
 pub use ref_row::ref_row;
 pub use row_columns::{
     column_labels, fixed_column, graph_cell, main_columns, name_column, row_cells,

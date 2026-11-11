@@ -20,6 +20,7 @@ mod footer;
 mod form_focus;
 mod graph;
 mod graph_columns;
+mod graph_refs;
 mod history_purge;
 mod insights;
 mod inspection;
@@ -110,6 +111,7 @@ pub use graph::{
     CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns};
+pub use graph_refs::{GraphRefView, RefTone, short_ref_label};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,

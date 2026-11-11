@@ -348,6 +348,7 @@ pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
 pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
+const COMMIT_REF_CHIP_PREFIX: &str = "commit-ref-chip-";
 
 pub fn commit_row_selector(sha: &str) -> String {
     format!("{COMMIT_ROW_PREFIX}{sha}")
@@ -357,8 +358,16 @@ pub fn commit_row_id(sha: &str) -> SharedString {
     SharedString::from(commit_row_selector(sha))
 }
 
+pub fn commit_overflow_selector(sha: &str) -> String {
+    format!("{COMMIT_OVERFLOW_PREFIX}{sha}")
+}
+
 pub fn commit_overflow_id(sha: &str) -> SharedString {
-    SharedString::from(format!("{COMMIT_OVERFLOW_PREFIX}{sha}"))
+    SharedString::from(commit_overflow_selector(sha))
+}
+
+pub fn commit_ref_chip_selector(sha: &str) -> String {
+    format!("{COMMIT_REF_CHIP_PREFIX}{sha}")
 }
 pub const DIFF_LIST_ID: &str = "diff-list";
 pub const DIFF_LIST_SELECTOR: &str = "diff-list";

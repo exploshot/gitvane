@@ -111,6 +111,17 @@ pub fn uncommitted_count(count: usize) -> String {
     format!("{count}")
 }
 
+pub const REF_LABEL_ELLIPSIS: &str = "\u{2026}";
+pub const GRAPH_REF_MENU_CURRENT: &str = "Current";
+pub const GRAPH_REF_MENU_READ_ONLY: &str = "No checkout from here";
+pub const GRAPH_REF_KIND_LOCAL: &str = "Local branch";
+pub const GRAPH_REF_KIND_REMOTE: &str = "Remote branch";
+pub const GRAPH_REF_KIND_TAG: &str = "Tag";
+
+pub fn head_ref(name: &str) -> String {
+    format!("HEAD \u{2192} {name}")
+}
+
 pub fn ref_overflow(count: usize) -> String {
     format!("+{count}")
 }

@@ -715,5 +715,6 @@ fn remote_host_copy_pluralises_counts() {
     assert_eq!(copy::host_repositories(1), "1 repository open");
     assert_eq!(copy::host_repositories(3), "3 repositories open");
     let single = copy::host_specs(1, BYTES_PER_GIBIBYTE, "Linux");
-    assert!(single.starts_with(&format!("1 core{}", copy::DETAIL_SEPARATOR)));
+    let separator = copy::DETAIL_SEPARATOR;
+    assert!(single.starts_with(&format!("1 core{separator}")));
 }

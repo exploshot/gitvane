@@ -201,17 +201,26 @@ struct Fixture {
     _tokio: Runtime,
     _root: tempfile::TempDir,
     session: Arc<ScriptedSession>,
-    probes: Arc<Mutex<Vec<(String, Option<String>, u16)>>>,
+    probes: ProbeLog,
     runtime: RepositoryRuntime,
 }
 
-fn scripted_probe(probes: Arc<Mutex<Vec<(String, Option<String>, u16)>>>) -> HostSpecsProbe {
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ProbeRecord {
+    host: String,
+    user: Option<String>,
+    port: u16,
+}
+
+type ProbeLog = Arc<Mutex<Vec<ProbeRecord>>>;
+
+fn scripted_probe(probes: ProbeLog) -> HostSpecsProbe {
     Arc::new(move |request: RemoteHostSpecsRequest| {
-        probes.lock().unwrap().push((
-            request.host().to_owned(),
-            request.user().map(str::to_owned),
-            request.port(),
-        ));
+        probes.lock().unwrap().push(ProbeRecord {
+            host: request.host().to_owned(),
+            user: request.user().map(str::to_owned),
+            port: request.port(),
+        });
         Box::pin(async {
             RemoteHostSpecs::new(HOST_CPUS, HOST_MEMORY_BYTES, HOST_KERNEL.to_owned())
                 .map_err(|error| Error::RemoteConnection { message: error.to_string() })
@@ -485,7 +494,14 @@ fn a_remote_endpoint_renders_the_remote_host_section_in_the_sidebar() {
             && selectors.iter().all(|row| support::bounds(cx, row.clone()).is_some())
     });
     let probes = fixture.probes.lock().unwrap().clone();
-    assert_eq!(probes, vec![(HOST_NAME.to_owned(), Some(HOST_USER.to_owned()), HOST_PORT)]);
+    assert_eq!(
+        probes,
+        vec![ProbeRecord {
+            host: HOST_NAME.to_owned(),
+            user: Some(HOST_USER.to_owned()),
+            port: HOST_PORT,
+        }]
+    );
     let posted = summaries(&mounted, window);
     assert!(!posted.iter().any(|summary| summary == copy::HOST_SUMMARY_FAILED));
     drop(mounted.view);

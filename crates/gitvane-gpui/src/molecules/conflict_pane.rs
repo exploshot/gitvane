@@ -24,6 +24,7 @@ pub fn conflict_pane(id: SharedString, title: &'static str, text: Option<&PaneTe
                     div().h(px(theme::CONFLICT_ROW_HEIGHT_PX)).flex().child(diff_line(
                         &[line.number],
                         Some(line.origin),
+                        false,
                         SharedString::from(line.text.clone()),
                     ))
                 }))

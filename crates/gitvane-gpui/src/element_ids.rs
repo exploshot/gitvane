@@ -1,4 +1,5 @@
 use crate::messages::MessageSeverity;
+use crate::model::LineAnchor;
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
 use shared_types::settings_schema::SettingScope;
@@ -251,6 +252,14 @@ pub const SIDEBAR_FILTER_ID: &str = "sidebar-filter";
 pub const SIDEBAR_FILTER_SELECTOR: &str = "sidebar-filter";
 pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
+pub const DIFF_RESIZE_HANDLE_ID: &str = "diff-resize-handle";
+pub const DIFF_FOCUS_ID: &str = "diff-focus";
+pub const DIFF_EDIT_ID: &str = "diff-edit";
+pub const SOURCE_EDITOR_ID: &str = "source-editor";
+pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";
+pub const SOURCE_SAVE_ID: &str = "source-save";
+pub const SOURCE_CANCEL_ID: &str = "source-cancel";
+pub const SOURCE_RELOAD_ID: &str = "source-reload";
 pub const INSPECTOR_SPLIT_HANDLE_ID: &str = "inspector-split-handle";
 pub const INSPECTOR_TOGGLE_ID: &str = "inspector-toggle";
 pub const INSPECTOR_SELECTOR: &str = "inspector";
@@ -352,6 +361,7 @@ pub const WORKING_FILTER_ID: &str = "working-filter";
 const HUNK_STAGE_PREFIX: &str = "hunk-stage-";
 const HUNK_UNSTAGE_PREFIX: &str = "hunk-unstage-";
 const HUNK_DISCARD_PREFIX: &str = "hunk-discard-";
+const DIFF_LINE_PREFIX: &str = "diff-line-";
 
 pub fn working_row_selector(index: usize) -> String {
     format!("{WORKING_ROW_PREFIX}{index}")
@@ -387,6 +397,14 @@ pub fn hunk_unstage_id(file: usize, hunk: usize) -> SharedString {
 
 pub fn hunk_discard_id(file: usize, hunk: usize) -> SharedString {
     SharedString::from(format!("{HUNK_DISCARD_PREFIX}{file}-{hunk}"))
+}
+
+pub fn diff_line_selector(anchor: LineAnchor) -> String {
+    format!("{DIFF_LINE_PREFIX}{}-{}-{}", anchor.file, anchor.hunk, anchor.index)
+}
+
+pub fn diff_line_id(anchor: LineAnchor) -> SharedString {
+    SharedString::from(diff_line_selector(anchor))
 }
 
 pub const COMPOSER_SELECTOR: &str = "commit-composer";

@@ -1,9 +1,12 @@
+use gpui::{Axis, Pixels, Point};
+
 use crate::theme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SplitSide {
     Sidebar,
     Inspector,
+    Diff,
 }
 
 impl SplitSide {
@@ -11,13 +14,28 @@ impl SplitSide {
         match self {
             Self::Sidebar => (theme::SIDEBAR_MIN_WIDTH_PX, theme::SIDEBAR_MAX_WIDTH_PX),
             Self::Inspector => (theme::INSPECTOR_MIN_WIDTH_PX, theme::INSPECTOR_MAX_WIDTH_PX),
+            Self::Diff => (theme::DIFF_MIN_HEIGHT_PX, theme::DIFF_MAX_HEIGHT_PX),
+        }
+    }
+
+    pub fn axis(self) -> Axis {
+        match self {
+            Self::Sidebar | Self::Inspector => Axis::Horizontal,
+            Self::Diff => Axis::Vertical,
+        }
+    }
+
+    pub fn pointer(self, position: Point<Pixels>) -> f32 {
+        match self.axis() {
+            Axis::Horizontal => f32::from(position.x),
+            Axis::Vertical => f32::from(position.y),
         }
     }
 
     fn direction(self) -> f32 {
         match self {
             Self::Sidebar => 1.0,
-            Self::Inspector => -1.0,
+            Self::Inspector | Self::Diff => -1.0,
         }
     }
 }
@@ -25,22 +43,22 @@ impl SplitSide {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SplitDrag {
     side: SplitSide,
-    origin_x: f32,
-    origin_width: f32,
+    origin_pointer: f32,
+    origin_size: f32,
 }
 
 impl SplitDrag {
-    pub fn begin(side: SplitSide, origin_x: f32, origin_width: f32) -> Self {
-        Self { side, origin_x, origin_width }
+    pub fn begin(side: SplitSide, origin_pointer: f32, origin_size: f32) -> Self {
+        Self { side, origin_pointer, origin_size }
     }
 
     pub fn side(self) -> SplitSide {
         self.side
     }
 
-    pub fn width_at(self, pointer_x: f32) -> f32 {
+    pub fn size_at(self, pointer: f32) -> f32 {
         let (min, max) = self.side.bounds();
-        (self.origin_width + self.side.direction() * (pointer_x - self.origin_x)).clamp(min, max)
+        (self.origin_size + self.side.direction() * (pointer - self.origin_pointer)).clamp(min, max)
     }
 }
 

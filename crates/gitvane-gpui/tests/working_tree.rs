@@ -542,3 +542,14 @@ fn author_override_toggles_off_resets_and_survives_a_draft() {
     editing.reset();
     assert!(!editing.author_editing());
 }
+
+#[test]
+fn only_staged_and_unstaged_rows_select_lines_and_only_unstaged_edit() {
+    let groups = [WorkingGroup::Conflicted, WorkingGroup::Staged, WorkingGroup::Unstaged];
+    let selecting: Vec<WorkingGroup> =
+        groups.into_iter().filter(|group| group.selects_lines()).collect();
+    let editing: Vec<WorkingGroup> =
+        groups.into_iter().filter(|group| group.edits_source()).collect();
+    assert_eq!(selecting, [WorkingGroup::Staged, WorkingGroup::Unstaged]);
+    assert_eq!(editing, [WorkingGroup::Unstaged]);
+}

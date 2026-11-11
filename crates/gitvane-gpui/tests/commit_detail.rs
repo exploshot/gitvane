@@ -359,14 +359,14 @@ fn inspector_toggle_swaps_between_width_and_rail() {
 fn inspector_drag_grows_leftwards_and_clamps() {
     let origin = InspectorLayout::default().width();
     let drag = SplitDrag::begin(SplitSide::Inspector, DRAG_ORIGIN_X, origin);
-    assert_eq!(drag.width_at(DRAG_ORIGIN_X - DRAG_DELTA), origin + DRAG_DELTA);
-    assert!(drag.width_at(DRAG_ORIGIN_X + DRAG_OVERSHOOT) < origin);
-    assert!(drag.width_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT) > origin);
+    assert_eq!(drag.size_at(DRAG_ORIGIN_X - DRAG_DELTA), origin + DRAG_DELTA);
+    assert!(drag.size_at(DRAG_ORIGIN_X + DRAG_OVERSHOOT) < origin);
+    assert!(drag.size_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT) > origin);
     let mut layout = InspectorLayout::default();
-    layout.set_width(drag.width_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT));
+    layout.set_width(drag.size_at(DRAG_ORIGIN_X - DRAG_OVERSHOOT));
     assert!(layout.width() > origin);
     let sidebar = SplitDrag::begin(SplitSide::Sidebar, DRAG_ORIGIN_X, origin);
-    assert_eq!(sidebar.width_at(DRAG_ORIGIN_X + DRAG_DELTA), origin + DRAG_DELTA);
+    assert_eq!(sidebar.size_at(DRAG_ORIGIN_X + DRAG_DELTA), origin + DRAG_DELTA);
 }
 
 #[test]

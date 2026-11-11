@@ -1,0 +1,77 @@
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{App, Div, SharedString, Stateful, div, px, rgb};
+
+use crate::atoms::{muted_text, text_action};
+use crate::copy;
+use crate::element_ids::{
+    SOURCE_CANCEL_ID, SOURCE_EDITOR_SELECTOR, SOURCE_RELOAD_ID, SOURCE_SAVE_ID,
+};
+use crate::theme;
+
+pub type SourceAction = Rc<dyn Fn(&mut App)>;
+
+pub struct SourceEditor<'a> {
+    pub path: &'a str,
+    pub input: Stateful<Div>,
+    pub dirty: bool,
+    pub saving: bool,
+    pub stale: bool,
+    pub on_save: &'a SourceAction,
+    pub on_cancel: &'a SourceAction,
+    pub on_reload: &'a SourceAction,
+}
+
+fn action(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    run: &SourceAction,
+) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    text_action(id, label, enabled, move |_, _, cx| run(cx))
+}
+
+pub fn source_editor(props: SourceEditor) -> Div {
+    let note = match (props.saving, props.dirty) {
+        (true, _) => Some(copy::SOURCE_SAVING),
+        (false, true) => Some(copy::SOURCE_DIRTY),
+        (false, false) => None,
+    };
+    let mut actions = div().flex().gap_3();
+    if props.stale {
+        actions =
+            actions.child(action(SOURCE_RELOAD_ID, copy::SOURCE_RELOAD, true, props.on_reload));
+    }
+    let can_save = props.dirty && !props.saving;
+    actions = actions
+        .child(action(SOURCE_SAVE_ID, copy::SOURCE_SAVE, can_save, props.on_save))
+        .child(action(SOURCE_CANCEL_ID, copy::SOURCE_CANCEL, !props.saving, props.on_cancel));
+    div()
+        .debug_selector(|| SOURCE_EDITOR_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .min_h_0()
+        .gap_2()
+        .p_3()
+        .child(muted_text(SharedString::from(copy::source_label(props.path))))
+        .child(
+            div()
+                .flex_1()
+                .min_h(px(theme::SOURCE_EDITOR_MIN_HEIGHT_PX))
+                .overflow_hidden()
+                .child(props.input),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .text_color(rgb(theme::palette().text_muted))
+                .child(div().children(note))
+                .child(actions),
+        )
+}

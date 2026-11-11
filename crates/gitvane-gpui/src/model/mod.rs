@@ -26,6 +26,7 @@ mod repository_commands;
 mod rows;
 mod settings;
 mod shell_entries;
+mod source_edit;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -55,7 +56,7 @@ pub use detail::{
 };
 pub use diff::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, DiscardTarget,
-    FileHeader, FileLocation, ImageNotice, ImagePreview, flatten, image_preview,
+    FileHeader, FileLocation, ImageNotice, ImagePreview, LineAnchor, flatten, image_preview,
 };
 pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
@@ -113,6 +114,7 @@ pub use settings::{
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
 pub use shell_entries::{ShellEntry, ShellEntryKind, repository_tab_label, shell_entries};
+pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

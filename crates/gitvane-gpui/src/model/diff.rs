@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{Image, ImageFormat, SharedString};
 use shared_errors::Result;
 use shared_types::{
-    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkSelection,
-    ImageBlobRead,
+    DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, HunkLineSelection,
+    HunkSelection, ImageBlobRead,
 };
 
 use crate::copy;
@@ -59,8 +59,16 @@ pub struct FileHeader {
     pub status: &'static str,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LineAnchor {
+    pub file: usize,
+    pub hunk: usize,
+    pub index: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLineView {
+    pub anchor: Option<LineAnchor>,
     pub old_lineno: Option<u32>,
     pub new_lineno: Option<u32>,
     pub origin: DiffLineOrigin,
@@ -185,8 +193,9 @@ fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
     [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
 }
 
-fn line_view(line: &DiffLine) -> DiffLineView {
+fn line_view(line: &DiffLine, anchor: Option<LineAnchor>) -> DiffLineView {
     DiffLineView {
+        anchor,
         old_lineno: line.old_lineno,
         new_lineno: line.new_lineno,
         origin: line.origin,
@@ -209,11 +218,21 @@ fn flush_pairs(
     added.clear();
 }
 
-fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk) {
+fn anchors(file: usize, hunk: usize, body: &DiffHunk) -> Vec<Option<LineAnchor>> {
+    (0u32..)
+        .zip(&body.lines)
+        .map(|(index, line)| {
+            (body.selection.is_some() && line.origin != DiffLineOrigin::Context)
+                .then_some(LineAnchor { file, hunk, index })
+        })
+        .collect()
+}
+
+fn push_split(rows: &mut Vec<DiffRow>, body: &DiffHunk, anchors: &[Option<LineAnchor>]) {
     let mut removed = Vec::new();
     let mut added = Vec::new();
-    for entry in &body.lines {
-        let view = line_view(entry);
+    for (entry, anchor) in body.lines.iter().zip(anchors) {
+        let view = line_view(entry, *anchor);
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
@@ -248,11 +267,15 @@ pub fn flatten(files: &[DiffFile], layout: DiffLayout) -> Vec<DiffRow> {
                 hunk,
                 header: SharedString::from(body.header.trim_end().to_owned()),
             });
+            let anchors = anchors(file, hunk, body);
             match layout {
-                DiffLayout::Unified => {
-                    rows.extend(body.lines.iter().map(|line| DiffRow::Unified(line_view(line))))
-                }
-                DiffLayout::Split => push_split(&mut rows, body),
+                DiffLayout::Unified => rows.extend(
+                    body.lines
+                        .iter()
+                        .zip(&anchors)
+                        .map(|(line, anchor)| DiffRow::Unified(line_view(line, *anchor))),
+                ),
+                DiffLayout::Split => push_split(&mut rows, body, &anchors),
             }
         }
     }
@@ -267,6 +290,7 @@ pub struct DiffModel {
     rows: Vec<DiffRow>,
     images: HashMap<String, ImagePreview>,
     subject: Option<String>,
+    chosen: HashMap<(usize, usize), BTreeSet<u32>>,
 }
 
 impl Default for DiffModel {
@@ -279,13 +303,48 @@ impl Default for DiffModel {
             rows: Vec::new(),
             images: HashMap::new(),
             subject: None,
+            chosen: HashMap::new(),
         }
     }
 }
 
 impl DiffModel {
     pub fn hunk_selection(&self, file: usize, hunk: usize) -> Option<HunkSelection> {
-        self.files.get(file)?.hunks.get(hunk)?.selection.clone()
+        let selection = self.files.get(file)?.hunks.get(hunk)?.selection.clone()?;
+        match self.chosen.get(&(file, hunk)) {
+            Some(indices) if !indices.is_empty() => Some(HunkSelection {
+                id: selection.id,
+                lines: HunkLineSelection::Lines { line_indices: indices.iter().copied().collect() },
+            }),
+            _ => Some(selection),
+        }
+    }
+
+    pub fn toggle_line(&mut self, anchor: LineAnchor) {
+        let selectable = self
+            .files
+            .get(anchor.file)
+            .and_then(|file| file.hunks.get(anchor.hunk))
+            .filter(|hunk| hunk.selection.is_some())
+            .and_then(|hunk| hunk.lines.get(anchor.index as usize))
+            .is_some_and(|line| line.origin != DiffLineOrigin::Context);
+        if !selectable {
+            return;
+        }
+        let indices = self.chosen.entry((anchor.file, anchor.hunk)).or_default();
+        if !indices.remove(&anchor.index) {
+            indices.insert(anchor.index);
+        }
+    }
+
+    pub fn is_chosen(&self, anchor: LineAnchor) -> bool {
+        self.chosen
+            .get(&(anchor.file, anchor.hunk))
+            .is_some_and(|indices| indices.contains(&anchor.index))
+    }
+
+    pub fn chosen_count(&self, file: usize, hunk: usize) -> usize {
+        self.chosen.get(&(file, hunk)).into_iter().map(BTreeSet::len).sum()
     }
 
     pub fn discard_target(&self, file: usize, hunk: usize) -> Option<DiscardTarget> {
@@ -300,6 +359,7 @@ impl DiffModel {
         self.files.clear();
         self.rows.clear();
         self.images.clear();
+        self.chosen.clear();
         self.gate.begin()
     }
 
@@ -316,6 +376,7 @@ impl DiffModel {
                     .collect();
                 self.rows = flatten(&files, self.layout);
                 self.files = files;
+                self.chosen.clear();
                 self.status = DiffStatus::Ready;
                 DiffEffect::Applied
             }

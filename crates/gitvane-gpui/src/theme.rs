@@ -27,6 +27,7 @@ pub struct Palette {
     pub diff_addition_bg: u32,
     pub diff_deletion_bg: u32,
     pub diff_hunk_bg: u32,
+    pub diff_selected_bg: u32,
     pub accent: u32,
     pub row_padding_y_px: f32,
     pub font_size_px: f32,
@@ -47,6 +48,7 @@ const DARK: Palette = Palette {
     diff_addition_bg: 0x14291d,
     diff_deletion_bg: 0x2f171b,
     diff_hunk_bg: 0x1b2030,
+    diff_selected_bg: 0x2b3a63,
     accent: VIOLET,
     row_padding_y_px: ROW_PADDING_COMFORTABLE_PX,
     font_size_px: DEFAULT_UI_FONT_SIZE_PX as f32,
@@ -67,6 +69,7 @@ const LIGHT: Palette = Palette {
     diff_addition_bg: 0xd7f0df,
     diff_deletion_bg: 0xf8dadd,
     diff_hunk_bg: 0xe3e8f4,
+    diff_selected_bg: 0xc6d4f5,
     ..DARK
 };
 
@@ -233,6 +236,9 @@ pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 280.0;
 pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;
 pub const SIDEBAR_MAX_WIDTH_PX: f32 = 520.0;
 pub const SPLIT_HANDLE_WIDTH_PX: f32 = 4.0;
+pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
+pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
+pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;
 pub const REF_ROW_HEIGHT_PX: f32 = 26.0;
 pub const REF_ROW_INDENT_PX: f32 = 12.0;
 pub const REF_ROW_GAP_PX: f32 = 8.0;
@@ -264,10 +270,12 @@ pub const INSPECTOR_DEFAULT_WIDTH_PX: f32 = 320.0;
 pub const INSPECTOR_MIN_WIDTH_PX: f32 = 230.0;
 pub const INSPECTOR_MAX_WIDTH_PX: f32 = 520.0;
 pub const INSPECTOR_RAIL_WIDTH_PX: f32 = 44.0;
+
 pub const DETAIL_TREE_INDENT_PX: f32 = 12.0;
 pub const WORKING_COLUMN_HEIGHT_PX: f32 = 400.0;
 pub const COMPOSER_SUMMARY_MIN_HEIGHT_PX: f32 = 28.0;
 pub const COMPOSER_DESCRIPTION_MIN_HEIGHT_PX: f32 = 56.0;
+pub const SOURCE_EDITOR_MIN_HEIGHT_PX: f32 = 120.0;
 pub const DETAIL_BODY_MAX_HEIGHT_PX: f32 = 96.0;
 pub const CONFLICT_ROW_HEIGHT_PX: f32 = 22.0;
 pub const CONFLICT_PANE_MAX_LINES: usize = 500;

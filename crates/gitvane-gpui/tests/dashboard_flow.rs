@@ -1128,8 +1128,8 @@ fn message_source_names_the_operation_or_the_application() {
         messages.push_keyed(key(MessageKind::SyncFailed), copy::RECENT_FAILED, None, cx);
         messages.push_keyed(key(MessageKind::SettingsFailed), copy::PICKER_FAILED, None, cx);
     });
-    let sources: Vec<&str> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
-        messages.entries().iter().map(|entry| entry.source()).collect()
+    let sources: Vec<String> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.source_line().to_string()).collect()
     });
     assert_eq!(
         sources,
@@ -1137,6 +1137,42 @@ fn message_source_names_the_operation_or_the_application() {
             copy::MESSAGE_SOURCE_OPERATION,
             copy::MESSAGE_SOURCE_OPERATION,
             copy::MESSAGE_SOURCE_APPLICATION
+        ]
+    );
+}
+
+#[test]
+fn message_source_names_the_repository_when_the_failure_has_one() {
+    const REPOSITORY: &str = "gitvane";
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, fixture.runtime.clone());
+    mounted.redraw();
+    let key = |code: &str| MessageKey {
+        group: "repository-source-test".to_owned(),
+        kind: MessageKind::RepositoryTagsFailed,
+        code: Some(code.to_owned()),
+    };
+    mounted.messages.update(&mut *mounted.cx, |messages, cx| {
+        messages.push_keyed_in(
+            key("scoped"),
+            MessageSeverity::Error,
+            Some(REPOSITORY.into()),
+            copy::TAGS_LOAD_FAILED,
+            None,
+            cx,
+        );
+        messages.push_keyed(key("bare"), copy::TAGS_LOAD_FAILED, None, cx);
+    });
+    let sources: Vec<String> = mounted.messages.read_with(&*mounted.cx, |messages, _| {
+        messages.entries().iter().map(|entry| entry.source_line().to_string()).collect()
+    });
+    assert_eq!(sources.len(), 2);
+    assert_eq!(
+        sources,
+        [
+            copy::repository_source(copy::MESSAGE_SOURCE_OPERATION, REPOSITORY),
+            copy::MESSAGE_SOURCE_OPERATION.to_owned()
         ]
     );
 }

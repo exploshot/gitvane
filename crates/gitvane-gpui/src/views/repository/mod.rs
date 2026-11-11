@@ -35,7 +35,9 @@ use crate::element_ids::{
     hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
-use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
+use crate::messages::{
+    MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task,
+};
 use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, CodeSearchEffect, CodeSearchModel, CommandAction, CommandsModel,
@@ -51,7 +53,7 @@ use crate::model::{
     RepositoryShortcut, RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel,
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
     ToolbarAction, ToolbarMenu, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    WorkingTreeModel, remote_host_label, repository_tab_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
     watch_start_effect,
 };
 use crate::molecules::{
@@ -333,6 +335,18 @@ impl RepositoryView {
         view
     }
 
+    fn repository_label(&self, cx: &mut Context<Self>) -> Option<SharedString> {
+        match repository_tab_label(&self.path) {
+            Ok(label) => Some(label.into()),
+            Err(error) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REPOSITORY_LABEL_FAILED, Some(error.to_string()), cx)
+                });
+                None
+            }
+        }
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
         let generation = self.loads.begin();
         let loading = self.runtime.load(self.path.clone());
@@ -382,12 +396,20 @@ impl RepositoryView {
                         data.subtrees.failure(),
                     ),
                 ];
+                let repository = self.repository_label(cx);
                 self.messages.update(cx, |messages, cx| {
                     for (group, kind, summary, failure) in listings {
                         match failure {
                             Some(error) => {
                                 let key = MessageKey { group: group.to_owned(), kind, code: None };
-                                messages.push_keyed(key, summary, Some(error.to_string()), cx);
+                                messages.push_keyed_in(
+                                    key,
+                                    MessageSeverity::Error,
+                                    repository.clone(),
+                                    summary,
+                                    Some(error.to_string()),
+                                    cx,
+                                );
                             }
                             None => messages.dismiss_group(group, cx),
                         }

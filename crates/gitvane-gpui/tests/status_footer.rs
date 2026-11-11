@@ -91,6 +91,8 @@ fn message(id: u64, severity: MessageSeverity, summary: &str, age_seconds: u64) 
         detail: None,
         key: None,
         action: None,
+        source: copy::MESSAGE_SOURCE_OPERATION,
+        repository: None,
     }
 }
 

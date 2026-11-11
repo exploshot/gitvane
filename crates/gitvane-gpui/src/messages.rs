@@ -112,18 +112,26 @@ pub struct Message {
     pub detail: Option<SharedString>,
     pub key: Option<MessageKey>,
     pub action: Option<ToastAction>,
+    pub source: &'static str,
+    pub repository: Option<SharedString>,
 }
 
 impl Message {
-    pub fn source(&self) -> &'static str {
-        match &self.key {
-            Some(key) => key.kind.source(),
-            None => copy::MESSAGE_SOURCE_OPERATION,
+    pub fn source_line(&self) -> SharedString {
+        match &self.repository {
+            Some(label) => copy::repository_source(self.source, label).into(),
+            None => SharedString::new_static(self.source),
         }
     }
 }
 
-type ToastHandler = Rc<dyn Fn(&mut Window, &mut App)>;
+struct MessageOrigin {
+    key: Option<MessageKey>,
+    source: &'static str,
+    repository: Option<SharedString>,
+}
+
+type ToastHandler =Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
 pub struct ToastAction {
@@ -367,7 +375,12 @@ impl MessageCentre {
     ) {
         let summary = summary.into();
         let details = detail.clone().map(SharedString::from);
-        let id = self.insert(severity, summary.clone(), detail, None, action.clone());
+        let origin = MessageOrigin {
+            key: None,
+            source: copy::MESSAGE_SOURCE_OPERATION,
+            repository: None,
+        };
+        let id = self.insert(severity, summary.clone(), detail, origin, action.clone());
         let toast = Toast {
             entries: vec![id],
             details,
@@ -411,12 +424,25 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.push_keyed_in(key, severity, None, summary, detail, cx);
+    }
+
+    pub fn push_keyed_in(
+        &mut self,
+        key: MessageKey,
+        severity: MessageSeverity,
+        repository: Option<SharedString>,
+        summary: impl Into<SharedString>,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
             return;
         }
         let summary = summary.into();
         let details = detail.clone().map(SharedString::from);
-        let id = self.insert(severity, summary.clone(), detail, Some(key), None);
+        let origin = MessageOrigin { source: key.kind.source(), key: Some(key), repository };
+        let id = self.insert(severity, summary.clone(), detail, origin, None);
         let toast = Toast {
             entries: vec![id],
             details,
@@ -463,7 +489,7 @@ impl MessageCentre {
         severity: MessageSeverity,
         summary: SharedString,
         detail: Option<String>,
-        key: Option<MessageKey>,
+        origin: MessageOrigin,
         action: Option<ToastAction>,
     ) -> u64 {
         macro_rules! log_message {
@@ -489,8 +515,10 @@ impl MessageCentre {
             at: SystemTime::now(),
             summary,
             detail: detail.map(SharedString::from),
-            key,
+            key: origin.key,
             action,
+            source: origin.source,
+            repository: origin.repository,
         });
         self.evict_notices();
         id

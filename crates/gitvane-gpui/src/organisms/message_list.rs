@@ -38,7 +38,8 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
     let time_selector = message_time_selector(id);
     let count_selector = message_count_selector(id);
     let count = row.count();
-    let source = row.head.source();
+    let source = row.head.source_line();
+    let bare_source = row.head.source;
     let summary = row.head.summary.clone();
     div()
         .debug_selector(move || selector)
@@ -64,7 +65,7 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                         .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child(source),
+                        .child(source.clone()),
                 )
                 .children((count > 1).then(|| {
                     div()
@@ -98,12 +99,19 @@ fn entry_row(row: &MessageRow, centre: &Entity<MessageCentre>) -> Div {
                     )),
                 ),
         )
-        .children((summary.as_ref() != source).then(|| div().child(summary.clone())))
+        .children(
+            (summary.as_ref() != source.as_ref() && summary.as_ref() != bare_source)
+                .then(|| div().child(summary.clone())),
+        )
         .children(
             row.head
                 .detail
                 .clone()
-                .filter(|detail| detail.as_ref() != summary.as_ref() && detail.as_ref() != source)
+                .filter(|detail| {
+                    detail.as_ref() != summary.as_ref()
+                        && detail.as_ref() != source.as_ref()
+                        && detail.as_ref() != bare_source
+                })
                 .map(|detail| {
                     div()
                         .font_family(theme::MONO_FONT_FAMILY)

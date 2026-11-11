@@ -298,20 +298,26 @@ fn surface_variants_carry_distinct_tokens() {
 
 #[test]
 fn status_pill_tones_have_distinct_text_colours_in_both_themes() {
-    const TONES: [BadgeTone; 6] = [
-        BadgeTone::Neutral,
-        BadgeTone::Accent,
-        BadgeTone::Success,
-        BadgeTone::Warning,
-        BadgeTone::Danger,
-        BadgeTone::Info,
-    ];
     for theme_kind in [AppearanceTheme::Dark, AppearanceTheme::Light] {
         let mut cx = TestAppContext::single();
         cx.update(|cx| apply(&appearance(theme_kind, AppearanceAccent::Violet), cx));
-        let colours: std::collections::BTreeSet<u32> =
-            TONES.iter().map(|tone| tone.color()).collect();
-        assert!(!colours.is_empty());
-        assert_eq!(colours.len(), TONES.len());
+        let palette = gitvane_gpui::theme::palette();
+        let expected = [
+            (BadgeTone::Neutral, palette.text_secondary),
+            (BadgeTone::Accent, palette.accent),
+            (BadgeTone::Success, palette.success),
+            (BadgeTone::Warning, palette.warning),
+            (BadgeTone::Danger, palette.danger),
+            (BadgeTone::Info, palette.blue),
+        ];
+        let mut checked = 0;
+        let mut colours = std::collections::BTreeSet::new();
+        for (tone, want) in expected {
+            assert_eq!(tone.color(), want);
+            colours.insert(tone.color());
+            checked += 1;
+        }
+        assert!(checked > 1);
+        assert_eq!(colours.len(), checked);
     }
 }

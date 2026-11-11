@@ -27,6 +27,7 @@ mod settings_row_frame;
 mod shortcut_editor;
 mod stat_bar;
 mod summary_tab;
+mod uncommitted_row;
 
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
@@ -59,3 +60,4 @@ pub use settings_row_frame::{
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use stat_bar::stat_bar;
 pub use summary_tab::summary_tab;
+pub use uncommitted_row::uncommitted_row;

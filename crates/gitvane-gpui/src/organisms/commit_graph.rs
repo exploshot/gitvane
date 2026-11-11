@@ -9,11 +9,12 @@ use crate::element_ids::{
     GRAPH_SEARCH_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{CommitRowView, GraphModel};
-use crate::molecules::{CommitRowHandlers, commit_row, empty_state};
+use crate::molecules::{CommitRowHandlers, commit_row, empty_state, uncommitted_row};
 use crate::theme;
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], &mut App)>;
+pub type UncommittedSelect = Rc<dyn Fn(&mut App)>;
 
 pub struct CommitGraph<'a> {
     pub model: &'a GraphModel,
@@ -21,6 +22,8 @@ pub struct CommitGraph<'a> {
     pub scroll: &'a ScrollHandle,
     pub selected: Option<&'a str>,
     pub menu: Option<&'a str>,
+    pub uncommitted: usize,
+    pub uncommitted_selected: bool,
 }
 
 fn ref_menu(row: &CommitRowView) -> AnyElement {
@@ -77,7 +80,16 @@ pub fn commit_graph(
     props: &CommitGraph,
     on_select: &CommitSelect,
     on_menu: &CommitAction,
+    on_uncommitted: &UncommittedSelect,
 ) -> Div {
+    let open = Rc::clone(on_uncommitted);
+    let working = (props.uncommitted > 0).then(|| {
+        uncommitted_row(
+            props.uncommitted,
+            props.uncommitted_selected,
+            Box::new(move |_, _, cx| open(cx)),
+        )
+    });
     let body = if props.model.is_empty() {
         empty_state(props.model.status().line(), None, GRAPH_EMPTY_SELECTOR)
             .p_3()
@@ -92,6 +104,7 @@ pub fn commit_graph(
         .min_w_0()
         .min_h_0()
         .child(div().p_2().debug_selector(|| GRAPH_SEARCH_SELECTOR.to_owned()).child(search))
+        .children(working)
         .child(body)
         .child(
             div()

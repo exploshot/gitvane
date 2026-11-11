@@ -270,6 +270,8 @@ pub const GRAPH_STATUS_SELECTOR: &str = "graph-status";
 pub const GRAPH_MENU_ID: &str = "graph-ref-menu";
 pub const GRAPH_MENU_SELECTOR: &str = "graph-ref-menu";
 pub const GRAPH_EMPTY_SELECTOR: &str = "graph-empty";
+pub const UNCOMMITTED_ROW_ID: &str = "graph-uncommitted-row";
+pub const UNCOMMITTED_ROW_SELECTOR: &str = "graph-uncommitted-row";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
 

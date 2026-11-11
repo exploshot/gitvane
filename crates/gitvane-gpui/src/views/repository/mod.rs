@@ -41,9 +41,9 @@ use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect, DetailActions,
     DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction, SelectRef,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
-    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
-    working_tree,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -1118,6 +1118,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.toggle_menu(sha, cx));
             })
         };
+        let on_uncommitted: UncommittedSelect = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| view.select_working(0, cx));
+            })
+        };
         let history = commit_graph(
             div().child(search),
             &CommitGraph {
@@ -1126,9 +1132,12 @@ impl RepositoryView {
                 scroll: &self.graph_scroll,
                 selected: self.graph_selected.as_deref(),
                 menu: self.graph_menu.as_deref(),
+                uncommitted: self.working.change_count(),
+                uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
             &on_commit,
             &on_menu,
+            &on_uncommitted,
         );
         let on_layout: LayoutAction = {
             let entity = entity.clone();

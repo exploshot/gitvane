@@ -35,7 +35,7 @@ pub use commit_composer::{CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
 };
-pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, commit_graph};
+pub use commit_graph::{CommitAction, CommitGraph, CommitSelect, UncommittedSelect, commit_graph};
 pub use consent_dialog::consent_dialog;
 pub use diff_viewer::{DiffViewer, HunkAction, LayoutAction, diff_viewer};
 pub use discard_confirmation::discard_confirmation;

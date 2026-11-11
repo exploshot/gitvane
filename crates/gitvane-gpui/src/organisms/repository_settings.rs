@@ -4,12 +4,16 @@ use gpui::{Div, div, px, rgb};
 use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    REPO_SETTINGS_BAR_SELECTOR, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_LIST_ID,
-    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR,
-    repo_settings_action_id, repo_settings_row_id, repo_settings_tab_id,
+    DISCARD_CONFIRMATION, REPO_SETTINGS_BAR_SELECTOR, REPO_SETTINGS_CLOSE_ID,
+    REPO_SETTINGS_LIST_ID, REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_OPEN_ID,
+    REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id, repo_settings_row_id,
+    repo_settings_tab_id,
 };
-use crate::model::{RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsTab};
+use crate::model::{
+    ManagementConfirmation, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsTab,
+};
 use crate::molecules::{action_row, empty_state};
+use crate::organisms::discard_confirmation;
 use crate::theme;
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
@@ -49,6 +53,7 @@ fn tab_bar(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler)
 pub fn repository_settings_panel(
     tab: RepositorySettingsTab,
     body: Option<&RepositorySettingsBody>,
+    confirmation: Option<ManagementConfirmation>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let list = body.map(|body| match body {
@@ -103,5 +108,16 @@ pub fn repository_settings_panel(
                 )),
         )
         .child(tab_bar(tab, on_action))
+        .children(confirmation.map(|text| {
+            discard_confirmation(
+                DISCARD_CONFIRMATION,
+                text.title,
+                &text.subject,
+                text.warning,
+                text.confirm,
+                Box::new(action_click(on_action, RepositorySettingsAction::ConfirmRevoke)),
+                Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
+            )
+        }))
         .children(list)
 }

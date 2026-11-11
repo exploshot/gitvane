@@ -108,8 +108,8 @@ pub use repository_commands::{
     settle_command_failure,
 };
 pub use repository_settings::{
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab,
+    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use settings::{

@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
-use gitvane_core::provider_accounts;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderAccount;
@@ -340,10 +339,7 @@ impl RepositoryRuntime {
 
     pub fn provider_accounts(&self) -> RuntimeFuture<Vec<ProviderAccount>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let saved = session.read_store(provider_accounts::list).await?;
-            Ok(saved.accounts.into_iter().map(|saved| saved.account).collect())
-        })
+        run_on(&self.handle, async move { session.provider_accounts().await })
     }
 
     pub fn transport(

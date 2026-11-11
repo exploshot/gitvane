@@ -229,6 +229,7 @@ MACOS_CONSOLIDATED_TESTS = {'agents': 603, 'git-engine': 2460, 'ngg': 704, 'shar
 MACOS_FEATURE_TESTS = {('workspace-runtime', 'lease-test-support'): 1831}
 ADDITIONAL_TESTS = (
     ('gitvane-core', 'remote_consent', 19),
+    ('gitvane-core', 'remote_integrations', 2),
     ('gitvane-core', 'stack_land', 27),
     ('gitvane-core', 'stack_import_binding', 23),
     ('agents', 'process', 42),
@@ -262,7 +263,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'file_inspection', 11),
     ('gitvane-gpui', 'operations', 41),
     ('gitvane-gpui', 'management', 15),
-    ('gitvane-gpui', 'repository_settings', 9),
+    ('gitvane-gpui', 'repository_settings', 11),
     ('gitvane-gpui', 'appearance_palette', 4),
     ('gitvane-gpui', 'settings_numbers', 3),
     ('gitvane-gpui', 'settings_editors', 14),
@@ -300,6 +301,7 @@ EXPECTED_NAME_DIGESTS = {
     'agents': 'f410942694163154b43009433ef032487bafe172042b554e58a2a21dab168b2e',
     'ngg': '0debd89b3c443b800915358add284406c798c068b19e51e76c3c708ac13e3cf8',
     'gitvane-core': 'b414d745436f127d94cdfeb4dce3ac6b50bc9941ce8b3bb726e8574e33079480',
+    'gitvane-core/remote_integrations': 'd7e35922b4edd0bcce70f88a56cdd859eae2d6499ea99e2326c661b49c71080d',
     'gitvane-core/remote_consent': '67f9305a542c7061568cab27febeb51e4d0ce004fa792915bd8cb8ab5cf463fa',
     'gitvane-core/review_analysis': '9a9f53c062aa55690e903be28388164a4ecbf8ad82cf1f4cc025d7ea3fc43e32',
     'gitvane-core/stack_land': 'c8b4a542e9a3db9225fc7f6356103f9afdaffa62ed66305bc176240f647a0ec9',
@@ -343,7 +345,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/file_inspection': '4e9ac811ab41e21413c2cc82bd7ce6b91de3d496aaba4a7cc5f1f0150467137a',
     'gitvane-gpui/operations': 'f2fdbfa2f7a2829d4b299a5ee184e020ab397b9a8ab4105af491bcbc7a5b88a0',
     'gitvane-gpui/management': 'dce15049d4f6fc66d89028c31c0a19e1816341def92be07da3849515b125775d',
-    'gitvane-gpui/repository_settings': '079a289eadf0eb2df5bf22ff0fac67bc9529cb4b3f3c0131c88ba8356d56f13d',
+    'gitvane-gpui/repository_settings': '9e93a8d7e1ecd9eee6d5d19a709f2784b064ee59dde935e14b35960a9bcf3178',
 }
 MACOS_NAME_DIGESTS = {
     'git-engine': '96766a9f66a6e482699355876fe99a77f1ee6898d942ad074d46eccaae5f2cb9',

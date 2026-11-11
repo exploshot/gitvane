@@ -36,6 +36,13 @@ pub const REPO_SETTINGS_GRANT_GRANTED: &str = "Granted";
 pub const REPO_SETTINGS_GRANT_ACTIVE: &str = "Active";
 pub const REPO_SETTINGS_GRANT_RESTORED: &str = "Restored";
 pub const REPO_SETTINGS_GRANT_REVOKE: &str = "Revoke";
+pub const REPO_SETTINGS_GRANT_TIMESTAMP_INVALID: &str = "Grant time is out of range";
+pub const REPO_SETTINGS_REVOKE_TITLE: &str = "Revoke repository access?";
+pub const REPO_SETTINGS_REVOKE_WARNING: &str =
+    "GitVane will no longer be allowed to open this repository until it is authorized again.";
+pub const REPO_SETTINGS_REVOKE_OPEN_REPOSITORY: &str =
+    "This repository is open and cannot have its own access revoked";
+pub const REPO_SETTINGS_REVOKE_STALE: &str = "This repository is no longer in the access list";
 pub const REPO_SETTINGS_GRANT_TIME_FORMAT: &str = "%Y-%m-%d %H:%M";
 pub const JOB_LOADING_SETTINGS: &str = "Loading repository settings";
 pub const JOB_LOADING_ACCOUNTS: &str = "Loading provider accounts";

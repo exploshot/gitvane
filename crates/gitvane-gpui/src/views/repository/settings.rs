@@ -2,18 +2,28 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    ManagementTab, RepositorySettingsAction, RepositorySettingsContext, RepositorySettingsModel,
-    RepositorySettingsTab,
+    ManagementTab, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::organisms::{
     RepositorySettingsHandler, repository_settings_panel, repository_settings_toolbar,
 };
 use crate::runtime::RuntimeFuture;
+
+fn stored<T>(
+    store: fn(&mut RepositorySettingsModel, T),
+) -> impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> {
+    move |model, value| {
+        store(model, value);
+        Ok(())
+    }
+}
 
 impl RepositoryView {
     pub(super) fn settings_action(
@@ -35,16 +45,23 @@ impl RepositoryView {
                         copy::JOB_SAVING_REPOSITORY_SETTING,
                         copy::SETTING_SAVE_FAILED,
                         saving,
-                        RepositorySettingsModel::set_settings,
+                        stored(RepositorySettingsModel::set_settings),
                         cx,
                     );
                 }
             }
-            RepositorySettingsAction::RevokeGrant(index) => {
-                if let Some(identity) = self.settings.grant_identity(index) {
+            RepositorySettingsAction::RevokeGrant(identity) => {
+                let open = self.path.display().to_string();
+                if let Err(refusal) = self.settings.request_revoke(&identity, &open) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            RepositorySettingsAction::ConfirmRevoke => {
+                if let Some(identity) = self.settings.confirm_revoke() {
                     self.spawn_grant_revocation(identity, cx);
                 }
             }
+            RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
         }
         cx.notify();
     }
@@ -58,7 +75,7 @@ impl RepositoryView {
                     copy::JOB_LOADING_SETTINGS,
                     copy::SETTINGS_LOAD_FAILED,
                     reading,
-                    RepositorySettingsModel::set_settings,
+                    stored(RepositorySettingsModel::set_settings),
                     cx,
                 );
             }
@@ -68,7 +85,7 @@ impl RepositoryView {
                     copy::JOB_LOADING_ACCOUNTS,
                     copy::ACCOUNTS_LOAD_FAILED,
                     reading,
-                    RepositorySettingsModel::set_accounts,
+                    stored(RepositorySettingsModel::set_accounts),
                     cx,
                 );
             }
@@ -99,7 +116,7 @@ impl RepositoryView {
         job: &'static str,
         failure: &'static str,
         reading: RuntimeFuture<T>,
-        apply: fn(&mut RepositorySettingsModel, T),
+        apply: impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> + 'static,
         cx: &mut Context<Self>,
     ) {
         let messages = self.messages.clone();
@@ -109,7 +126,11 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(value) => apply(&mut view.settings, value),
+                        Ok(value) => {
+                            if let Err(error) = apply(&mut view.settings, value) {
+                                view.report_operation_error(failure, &error, cx);
+                            }
+                        }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     cx.notify();
@@ -153,12 +174,16 @@ impl RepositoryView {
         let path = self.path.display().to_string();
         let context = RepositorySettingsContext {
             path: &path,
-            branch: data.current_branch(),
+            head: match data.current_branch() {
+                Some(name) => RepositoryHead::Branch(name),
+                None => RepositoryHead::Detached,
+            },
             remotes: &data.remotes,
         };
         Some(repository_settings_panel(
             tab,
             self.settings.body(context).as_ref(),
+            self.settings.confirmation(),
             &self.settings_handler(cx),
         ))
     }

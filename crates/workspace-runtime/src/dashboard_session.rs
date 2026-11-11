@@ -6,6 +6,7 @@ use agents::{LeaseService, SystemLeaseClock};
 use futures_util::StreamExt;
 use git_engine::{GitEnvironmentPolicy, RepositoryCredentials};
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{RepositoryCommandOptions, RepositorySettings};
@@ -266,12 +267,16 @@ impl DashboardSession {
             .await
     }
 
-    pub async fn read_store<T: Send + 'static>(
-        &self,
-        read: impl FnOnce(&store::SqlStore) -> Result<T> + Send + 'static,
-    ) -> Result<T> {
+    pub async fn provider_accounts(&self) -> Result<Vec<ProviderAccount>> {
         let store = Arc::clone(&self.store);
-        run_blocking(SESSION_OPERATION, move || read(&store)).await
+        run_blocking(SESSION_OPERATION, move || {
+            let loaded = store::list_provider_profiles(&store)?;
+            if let Some(failure) = loaded.unavailable.into_iter().next() {
+                return Err(failure.error);
+            }
+            Ok(loaded.profiles.into_iter().map(|profile| profile.account).collect())
+        })
+        .await
     }
 
     pub fn granted_common(&self, path: &Path) -> Result<PathBuf> {

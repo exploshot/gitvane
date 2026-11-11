@@ -1,8 +1,8 @@
 use gitvane_core::remote_integrations::{RemoteIntegrationStatus, remote_integrations};
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
-    RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab,
+    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab, RevokeRefusal,
 };
 use shared_types::RemoteEntry;
 use shared_types::provider::{ProviderAccount, ProviderDeployment, ProviderKind};
@@ -15,7 +15,8 @@ const EXPECTED_TABS: usize = 6;
 const EXPECTED_REMOTES: usize = 3;
 const EXPECTED_GRANTS: usize = 2;
 const GENERAL_ROWS: usize = 4;
-const AGENT_ROWS: usize = 2;
+const AGENT_ROWS: usize = 1;
+const OUT_OF_RANGE_TIMESTAMP: i64 = i64::MAX;
 const GRANTED_AT: i64 = 1_700_000_000;
 
 fn remote(name: &str, url: &str) -> RemoteEntry {
@@ -69,9 +70,9 @@ fn rows(body: Option<RepositorySettingsBody>) -> Vec<gitvane_gpui::model::Reposi
 
 fn context<'a>(
     remotes: &'a [RemoteEntry],
-    branch: Option<&'a str>,
+    head: RepositoryHead<'a>,
 ) -> RepositorySettingsContext<'a> {
-    RepositorySettingsContext { path: PATH, branch, remotes }
+    RepositorySettingsContext { path: PATH, head, remotes }
 }
 
 #[test]
@@ -89,9 +90,12 @@ fn general_shows_path_branch_remotes_and_structural_merge_toggle() {
     let remotes = remotes();
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::General);
-    assert_eq!(model.body(context(&remotes, Some(BRANCH))), Some(RepositorySettingsBody::Loading));
+    assert_eq!(
+        model.body(context(&remotes, RepositoryHead::Branch(BRANCH))),
+        Some(RepositorySettingsBody::Loading)
+    );
     model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&remotes, Some(BRANCH))));
+    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))));
     assert_eq!(rows.len(), GENERAL_ROWS);
     assert_eq!(rows[0].detail, PATH);
     assert_eq!(rows[1].detail, BRANCH);
@@ -107,7 +111,7 @@ fn general_reports_detached_head_and_missing_remotes() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::General);
     model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], None)));
+    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
     assert_eq!(rows[1].detail, copy::REPO_SETTINGS_DETACHED);
     assert_eq!(rows[2].detail, copy::REPO_SETTINGS_NO_REMOTES);
 }
@@ -133,13 +137,16 @@ fn toggles_flip_the_stored_value_into_a_typed_operation() {
 fn agents_show_description_and_sandbox_toggle() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Agents);
-    assert_eq!(model.body(context(&[], None)), Some(RepositorySettingsBody::Loading));
-    model.set_settings(RepositorySettings::default());
-    let rows = rows(model.body(context(&[], None)));
-    assert_eq!(rows.len(), AGENT_ROWS);
-    assert_eq!(rows[0].detail, copy::REPO_SETTINGS_AGENTS_DESCRIPTION);
     assert_eq!(
-        rows[1].actions.first().map(|(action, _)| *action),
+        model.body(context(&[], RepositoryHead::Detached)),
+        Some(RepositorySettingsBody::Loading)
+    );
+    model.set_settings(RepositorySettings::default());
+    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
+    assert_eq!(rows.len(), AGENT_ROWS);
+    assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_AGENTS_DESCRIPTION));
+    assert_eq!(
+        rows[0].actions.first().map(|(action, _)| *action),
         Some(RepositorySettingsAction::ToggleOsSandbox)
     );
 }
@@ -171,14 +178,14 @@ fn integrations_rows_render_provider_status_lines() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Integrations);
     model.set_accounts(vec![account(ProviderKind::GitHub, "octo", "https://github.com")]);
-    let rows = rows(model.body(context(&remotes, Some(BRANCH))));
+    let rows = rows(model.body(context(&remotes, RepositoryHead::Branch(BRANCH))));
     assert_eq!(rows.len(), EXPECTED_REMOTES);
     assert!(rows[0].detail.contains("octo"));
     assert!(rows[0].detail.starts_with(copy::REPO_SETTINGS_PROVIDER_GITHUB));
     assert!(rows[1].detail.ends_with(copy::REPO_SETTINGS_NOT_CONNECTED));
     assert_eq!(rows[2].detail, copy::REPO_SETTINGS_PROVIDER_UNKNOWN);
     assert_eq!(
-        model.body(context(&[], None)),
+        model.body(context(&[], RepositoryHead::Detached)),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_NO_REMOTES))
     );
 }
@@ -188,35 +195,71 @@ fn rules_is_an_unavailable_notice_and_submodules_defers_to_management() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Rules);
     assert_eq!(
-        model.body(context(&[], None)),
+        model.body(context(&[], RepositoryHead::Detached)),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_RULES_UNAVAILABLE))
     );
     model.open(RepositorySettingsTab::Submodules);
-    assert_eq!(model.body(context(&[], None)), None);
+    assert_eq!(model.body(context(&[], RepositoryHead::Detached)), None);
     model.close();
     assert_eq!(model.tab(), None);
 }
 
 #[test]
-fn access_lists_grants_with_revoke_and_resolves_identities() {
+fn access_lists_grants_with_revoke_by_identity() {
     let mut model = RepositorySettingsModel::default();
     model.open(RepositorySettingsTab::Access);
-    assert_eq!(model.body(context(&[], None)), Some(RepositorySettingsBody::Loading));
-    model.set_grants(grants());
-    let rows = rows(model.body(context(&[], None)));
+    assert_eq!(
+        model.body(context(&[], RepositoryHead::Detached)),
+        Some(RepositorySettingsBody::Loading)
+    );
+    model.set_grants(grants()).expect("valid grants");
+    let rows = rows(model.body(context(&[], RepositoryHead::Detached)));
     assert_eq!(rows.len(), EXPECTED_GRANTS);
     assert_eq!(rows[0].label, "/work/a");
     assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_GRANT_ACTIVE));
     assert!(rows[1].detail.ends_with(copy::REPO_SETTINGS_GRANT_RESTORED));
     assert_eq!(
-        rows[1].actions.first().map(|(action, _)| *action),
-        Some(RepositorySettingsAction::RevokeGrant(1))
+        rows[1].actions.first().map(|(action, _)| action.clone()),
+        Some(RepositorySettingsAction::RevokeGrant("b".to_owned()))
     );
-    assert_eq!(model.grant_identity(1), Some("b".to_owned()));
-    assert_eq!(model.grant_identity(EXPECTED_GRANTS), None);
-    model.set_grants(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 });
+    model
+        .set_grants(RepositoryGrantList { grants: Vec::new(), unreadable_count: 0 })
+        .expect("empty");
     assert_eq!(
-        model.body(context(&[], None)),
+        model.body(context(&[], RepositoryHead::Detached)),
         Some(RepositorySettingsBody::Notice(copy::REPO_SETTINGS_GRANTS_EMPTY))
+    );
+}
+
+#[test]
+fn revoke_asks_for_confirmation_and_refuses_open_or_stale_grants() {
+    let mut model = RepositorySettingsModel::default();
+    model.set_grants(grants()).expect("valid grants");
+    assert_eq!(model.confirmation(), None);
+    assert_eq!(model.request_revoke("a", "/work/a"), Err(RevokeRefusal::OpenRepository));
+    assert_eq!(model.request_revoke("missing", PATH), Err(RevokeRefusal::Stale));
+    assert_eq!(model.confirmation(), None);
+    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.confirmation().map(|text| text.subject), Some("/work/b".to_owned()));
+    model.cancel_revoke();
+    assert_eq!(model.confirm_revoke(), None);
+    assert_eq!(model.request_revoke("b", PATH), Ok(()));
+    assert_eq!(model.confirm_revoke(), Some("b".to_owned()));
+    assert_eq!(model.confirmation(), None);
+}
+
+#[test]
+fn grants_with_an_out_of_range_time_are_a_typed_error_not_a_silent_drop() {
+    let mut model = RepositorySettingsModel::default();
+    let mut bad = grant("c", "/work/c", true);
+    bad.granted_at_unix_seconds = OUT_OF_RANGE_TIMESTAMP;
+    let list =
+        RepositoryGrantList { grants: vec![grant("a", "/work/a", true), bad], unreadable_count: 0 };
+    let error = model.set_grants(list).expect_err("out-of-range timestamp");
+    assert!(error.to_string().contains("/work/c"));
+    model.open(RepositorySettingsTab::Access);
+    assert_eq!(
+        model.body(context(&[], RepositoryHead::Detached)),
+        Some(RepositorySettingsBody::Loading)
     );
 }

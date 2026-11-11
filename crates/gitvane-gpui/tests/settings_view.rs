@@ -649,6 +649,18 @@ fn closing_settings_returns_to_the_page_open_before_settings() {
 }
 
 #[test]
+fn revealing_a_page_while_settings_is_open_keeps_settings_and_retargets_the_return() {
+    let mut navigation = ShellNavigation::new();
+    navigation.reveal(ShellPage::Dashboard);
+    assert_eq!(navigation.page(), ShellPage::Dashboard);
+    navigation.select(ShellPage::Settings);
+    navigation.reveal(ShellPage::Workspace);
+    assert_eq!(navigation.page(), ShellPage::Settings);
+    navigation.close_settings();
+    assert_eq!(navigation.page(), ShellPage::Workspace);
+}
+
+#[test]
 fn scope_switch_keeps_the_selected_category_when_the_scope_has_it() {
     let mut model = model(None);
     let shared: Vec<SettingCategory> = SETTING_DESCRIPTORS

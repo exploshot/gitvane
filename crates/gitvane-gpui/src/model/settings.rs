@@ -46,6 +46,14 @@ impl ShellNavigation {
         self.page = page;
     }
 
+    pub fn reveal(&mut self, page: ShellPage) {
+        if self.page == ShellPage::Settings {
+            self.previous = page;
+        } else {
+            self.page = page;
+        }
+    }
+
     pub fn close_settings(&mut self) {
         self.page = self.previous;
     }

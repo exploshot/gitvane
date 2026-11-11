@@ -9,7 +9,7 @@ use crate::theme;
 
 pub fn tab_strip(
     entries: &[ShellEntry],
-    repository_label: SharedString,
+    repository_label: Option<SharedString>,
     on_select: &ActionHandler<ShellPage>,
 ) -> Div {
     let strip = div()
@@ -24,11 +24,16 @@ pub fn tab_strip(
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
     entries.iter().fold(strip, |strip, entry| {
-        let (id, label) = match entry.kind {
+        let tab = match entry.kind {
             ShellEntryKind::Dashboard => {
-                (TAB_DASHBOARD_ID, SharedString::from(copy::TAB_DASHBOARD))
+                Some((TAB_DASHBOARD_ID, SharedString::from(copy::TAB_DASHBOARD)))
             }
-            ShellEntryKind::Repository => (TAB_REPOSITORY_ID, repository_label.clone()),
+            ShellEntryKind::Repository => {
+                repository_label.clone().map(|label| (TAB_REPOSITORY_ID, label))
+            }
+        };
+        let Some((id, label)) = tab else {
+            return strip;
         };
         strip.child(
             tab_pill(div().id(id).text_sm().cursor_pointer().child(label), entry.selected)

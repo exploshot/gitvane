@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use super::settings::ShellPage;
+use crate::copy;
+use shared_errors::{Error, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellEntryKind {
@@ -33,9 +35,9 @@ pub fn shell_entries(page: ShellPage, repository_open: bool) -> Vec<ShellEntry> 
     entries
 }
 
-pub fn repository_tab_label(path: &Path) -> String {
-    match path.file_name() {
-        Some(name) => name.to_string_lossy().into_owned(),
-        None => path.display().to_string(),
-    }
+pub fn repository_tab_label(path: &Path) -> Result<String> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| Error::Validation { reason: copy::REPOSITORY_PATH_UNNAMED.to_owned() })?;
+    Ok(name.to_string_lossy().into_owned())
 }

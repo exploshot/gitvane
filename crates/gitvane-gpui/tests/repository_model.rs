@@ -397,6 +397,6 @@ fn each_entry_targets_the_page_it_selects() {
 
 #[test]
 fn the_repository_tab_is_labelled_by_the_directory_name() {
-    assert_eq!(repository_tab_label(Path::new("/work/gitvane")), "gitvane");
-    assert_eq!(repository_tab_label(Path::new("/")), "/");
+    assert_eq!(repository_tab_label(Path::new("/work/gitvane")).expect("named"), "gitvane");
+    assert!(matches!(repository_tab_label(Path::new("/")), Err(Error::Validation { .. })));
 }

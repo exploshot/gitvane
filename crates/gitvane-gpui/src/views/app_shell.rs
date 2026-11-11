@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -30,17 +30,22 @@ use shared_errors::Error;
 use store::SqlStore;
 use workspace_runtime::operational_settings::app_settings;
 
+struct OpenRepository {
+    view: Entity<RepositoryView>,
+    path: PathBuf,
+    label: SharedString,
+}
+
 pub struct AppShell {
     dashboard: Entity<DashboardView>,
     messages: Entity<MessageCentre>,
     footer: Entity<StatusFooter>,
     root_focus: FocusHandle,
     repository_runtime: Option<RepositoryRuntime>,
-    repository: Option<Entity<RepositoryView>>,
+    repository: Option<OpenRepository>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
     settings: Option<Entity<SettingsView>>,
-    open_path: Option<PathBuf>,
     focus_settings: bool,
 }
 
@@ -78,7 +83,6 @@ impl AppShell {
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
             settings: None,
-            open_path: None,
             focus_settings: false,
         }
     }
@@ -145,7 +149,7 @@ impl AppShell {
     }
 
     fn refresh_settings_target(&mut self, cx: &mut Context<Self>) {
-        let resolved = match (&self.repository_runtime, &self.open_path) {
+        let resolved = match (&self.repository_runtime, self.open_path()) {
             (Some(runtime), Some(path)) => {
                 runtime.common_directory(path).map(RepositoryTarget::Resolved)
             }
@@ -154,7 +158,7 @@ impl AppShell {
         let Some(settings) = &self.settings else {
             return;
         };
-        let repository = self.open_path.clone();
+        let repository = self.open_path().map(Path::to_path_buf);
         settings.update(cx, |settings, cx| {
             match resolved {
                 Ok(target) => settings.set_target(target, cx),
@@ -178,6 +182,10 @@ impl AppShell {
         self.show_page(cx);
     }
 
+    fn open_path(&self) -> Option<&Path> {
+        self.repository.as_ref().map(|open| open.path.as_path())
+    }
+
     fn show_page(&mut self, cx: &mut Context<Self>) {
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         cx.notify();
@@ -187,26 +195,29 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
-        self.navigation.select(ShellPage::Workspace);
+        let label = match repository_tab_label(&path) {
+            Ok(label) => SharedString::from(label),
+            Err(error) => return self.report(copy::OPEN_FAILED, error, cx),
+        };
+        self.navigation.reveal(ShellPage::Workspace);
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
-        self.open_path = Some(path.clone());
-        let view = cx.new(|cx| RepositoryView::new(runtime, path, messages, jobs, drafts, cx));
+        let view =
+            cx.new(|cx| RepositoryView::new(runtime, path.clone(), messages, jobs, drafts, cx));
         cx.subscribe(&view, |this, _, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => {
                 this.repository = None;
-                this.open_path = None;
-                this.navigation.select(ShellPage::Dashboard);
+                this.navigation.reveal(ShellPage::Dashboard);
                 this.refresh_settings_target(cx);
-                cx.notify();
+                this.show_page(cx);
             }
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
         })
         .detach();
-        self.repository = Some(view);
+        self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);
-        cx.notify();
+        self.show_page(cx);
     }
 
     pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {
@@ -225,8 +236,11 @@ impl Render for AppShell {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let content: AnyElement = match (&self.navigation.page(), &self.settings, &self.repository)
-        {
+        let content: AnyElement = match (
+            &self.navigation.page(),
+            &self.settings,
+            self.repository.as_ref().map(|open| &open.view),
+        ) {
             (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
             (ShellPage::Workspace, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
@@ -241,10 +255,6 @@ impl Render for AppShell {
         let on_page: ActionHandler<ShellPage> =
             Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
         let entries = shell_entries(self.navigation.page(), self.repository.is_some());
-        let repository_label = match &self.open_path {
-            Some(path) => SharedString::from(repository_tab_label(path)),
-            None => SharedString::default(),
-        };
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
@@ -300,7 +310,11 @@ impl Render for AppShell {
             .bg(rgb(theme::palette().background))
             .text_color(rgb(theme::palette().text))
             .text_size(px(palette.font_size_px))
-            .child(tab_strip(&entries, repository_label, &on_page))
+            .child(tab_strip(
+                &entries,
+                self.repository.as_ref().map(|open| open.label.clone()),
+                &on_page,
+            ))
             .child(
                 div()
                     .flex()

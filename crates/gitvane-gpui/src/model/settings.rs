@@ -19,6 +19,7 @@ const SEARCH_FIELD_SEPARATOR: &str = "\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ShellPage {
+    Dashboard,
     Workspace,
     Settings,
 }

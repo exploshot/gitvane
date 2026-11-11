@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Render,
-    Window, deferred, div, px, rgb,
+    SharedString, Window, deferred, div, px, rgb,
 };
 
 use crate::atoms::ActionHandler;
@@ -15,6 +15,7 @@ use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
 use crate::model::{
     CommitDrafts, RepositoryTarget, SettingsDestination, ShellNavigation, ShellPage,
+    repository_tab_label, shell_entries,
 };
 use crate::organisms::{icon_rail, shortcuts_modal, tab_strip};
 use crate::quit;
@@ -186,6 +187,7 @@ impl AppShell {
         let Some(runtime) = self.repository_runtime.clone() else {
             return;
         };
+        self.navigation.select(ShellPage::Workspace);
         let jobs = self.dashboard.read(cx).jobs().clone();
         let messages = self.messages.clone();
         let drafts = Rc::clone(&self.drafts);
@@ -195,6 +197,7 @@ impl AppShell {
             RepositoryEvent::Closed => {
                 this.repository = None;
                 this.open_path = None;
+                this.navigation.select(ShellPage::Dashboard);
                 this.refresh_settings_target(cx);
                 cx.notify();
             }
@@ -225,7 +228,7 @@ impl Render for AppShell {
         let content: AnyElement = match (&self.navigation.page(), &self.settings, &self.repository)
         {
             (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
-            (_, _, Some(repository)) => repository.clone().into_any_element(),
+            (ShellPage::Workspace, _, Some(repository)) => repository.clone().into_any_element(),
             _ => self.dashboard.clone().into_any_element(),
         };
         if self.focus_settings
@@ -237,6 +240,11 @@ impl Render for AppShell {
         let shell = cx.entity();
         let on_page: ActionHandler<ShellPage> =
             Rc::new(move |page, cx| shell.update(cx, |shell, cx| shell.select_page(page, cx)));
+        let entries = shell_entries(self.navigation.page(), self.repository.is_some());
+        let repository_label = match &self.open_path {
+            Some(path) => SharedString::from(repository_tab_label(path)),
+            None => SharedString::default(),
+        };
         let footer = self.footer.read(cx);
         let modal = footer.shortcuts_open().then(|| {
             let footer_entity = self.footer.clone();
@@ -292,13 +300,13 @@ impl Render for AppShell {
             .bg(rgb(theme::palette().background))
             .text_color(rgb(theme::palette().text))
             .text_size(px(palette.font_size_px))
-            .child(tab_strip())
+            .child(tab_strip(&entries, repository_label, &on_page))
             .child(
                 div()
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail(self.navigation.page(), &on_page))
+                    .child(icon_rail(self.navigation.page(), &entries, &on_page))
                     .child(div().flex_1().min_w_0().child(content)),
             )
             .child(self.messages.clone())

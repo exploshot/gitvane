@@ -47,6 +47,9 @@ pub const SUMMARY_TABS_SELECTOR: &str = "summary-tabs";
 pub const DASHBOARD_RECENTS_COLUMN_SELECTOR: &str = "dashboard-recents-column";
 pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
+pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
+pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
+pub const TAB_REPOSITORY_ID: &str = "tab-repository";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
 const ROW_CELL_PREFIX: &str = "row-cell-";

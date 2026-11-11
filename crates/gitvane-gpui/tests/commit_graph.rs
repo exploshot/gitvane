@@ -31,6 +31,7 @@ use gitvane_gpui::model::{
 };
 use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, HashAction, centre_bar, centre_tab,
+    ref_menu_title,
 };
 use gitvane_gpui::organisms::{
     CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
@@ -1324,6 +1325,30 @@ fn clicking_a_ref_menu_button_reports_that_ref() {
         click_support::click(window, graph_ref_action_selector(name));
     }
     assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned(), "refs/heads/wt".to_owned()]);
+}
+
+#[test]
+fn a_ref_menu_row_is_inert_and_only_its_button_acts() {
+    let acts = Rc::new(RefCell::new(Vec::new()));
+    let mut cx = TestAppContext::single();
+    let window =
+        mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::clone(&acts), None);
+    for name in ["refs/heads/dev", "refs/heads/wt", "refs/remotes/origin/main"] {
+        click_support::click(window, graph_ref_row_selector(name));
+    }
+    assert!(acts.borrow().is_empty());
+    click_support::click(window, graph_ref_action_selector("refs/heads/dev"));
+    assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned()]);
+}
+#[test]
+fn a_ref_menu_row_shows_the_full_ref_name() {
+    let rows = model_with_actions().visible(0..PAGE_ROWS, "");
+    let row = rows.iter().find(|(view, _)| view.sha == sha(3)).unwrap().0.clone();
+    let titles: Vec<String> =
+        row.refs.iter().map(|entry| ref_menu_title(entry).to_string()).collect();
+    assert_eq!(titles.len(), action_refs().len());
+    assert!(titles.contains(&"refs/remotes/origin/main".to_owned()));
+    assert!(titles.contains(&"refs/heads/main".to_owned()));
 }
 
 fn open_chain() -> GraphRows {

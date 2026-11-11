@@ -6,10 +6,9 @@ use gpui::{
 
 use crate::atoms::{
     ClickHandler, IconName, IconSize, control_chrome, focus_ring, icon_sized, muted_text,
-    pressable, text_tooltip, toolbar_tab,
+    pressable, section_title, text_tooltip, toolbar_tab,
 };
-use crate::copy;
-use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID};
+use crate::element_ids::{SWITCHER_EMPTY_SELECTOR, SWITCHER_ROWS_ID, SWITCHER_TITLE_SELECTOR};
 use crate::molecules::{DropdownAlign, dropdown_host, muted_row, tab_track};
 use crate::theme;
 
@@ -33,13 +32,16 @@ pub struct Switcher {
 
 pub struct SwitcherChoice {
     pub id: SharedString,
+    pub glyph: Option<IconName>,
     pub title: SharedString,
     pub detail: Option<SharedString>,
-    pub current: bool,
+    pub tooltip: SharedString,
+    pub meta: Option<&'static str>,
     pub on_click: ClickHandler,
 }
 
 pub struct SwitcherPanel {
+    pub title: &'static str,
     pub rows: Vec<AnyElement>,
     pub empty: &'static str,
     pub footer: Vec<AnyElement>,
@@ -107,7 +109,7 @@ pub fn switcher_item_id(trigger_id: &SharedString, index: usize) -> SharedString
 
 pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
     let palette = theme::palette();
-    let SwitcherChoice { id, title, detail, current, on_click } = choice;
+    let SwitcherChoice { id, glyph, title, detail, tooltip, meta, on_click } = choice;
     let selector = id.clone();
     pressable(
         div()
@@ -119,6 +121,8 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
             .py_1()
             .text_sm()
             .text_color(rgb(palette.text))
+            .tooltip(text_tooltip(tooltip))
+            .children(glyph.map(|glyph| icon_sized(glyph, IconSize::Branch, palette.text_muted)))
             .child(
                 div()
                     .flex()
@@ -134,7 +138,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
                             .child(detail)
                     })),
             )
-            .children(current.then(|| muted_text(copy::GRAPH_REF_MENU_CURRENT))),
+            .children(meta.map(muted_text)),
         id,
         true,
         on_click,
@@ -143,7 +147,7 @@ pub fn choice_row(choice: SwitcherChoice) -> AnyElement {
 }
 
 fn panel_element(panel: SwitcherPanel) -> AnyElement {
-    let SwitcherPanel { rows, empty, footer } = panel;
+    let SwitcherPanel { title, rows, empty, footer } = panel;
     let body = if rows.is_empty() {
         vec![
             div()
@@ -158,6 +162,15 @@ fn panel_element(panel: SwitcherPanel) -> AnyElement {
         .flex()
         .flex_col()
         .p(px(theme::MENU_PADDING_PX))
+        .child(
+            div()
+                .debug_selector(|| SWITCHER_TITLE_SELECTOR.to_owned())
+                .px_3()
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(theme::palette().border))
+                .child(section_title(title)),
+        )
         .child(
             div()
                 .id(SWITCHER_ROWS_ID)

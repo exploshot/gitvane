@@ -307,6 +307,7 @@ pub const REPOSITORY_SWITCHER_ID: &str = "repository-switcher";
 pub const REPOSITORY_OPEN_ID: &str = "repository-switcher-open";
 pub const REPOSITORY_DASHBOARD_ID: &str = "repository-switcher-dashboard";
 pub const SWITCHER_EMPTY_SELECTOR: &str = "switcher-empty";
+pub const SWITCHER_TITLE_SELECTOR: &str = "switcher-title";
 pub const BRANCH_SWITCHER_ID: &str = "branch-switcher";
 pub const VIEW_HISTORY_ID: &str = "view-history";
 pub const REMOTES_SWITCHER_ID: &str = "toolbar-remotes";

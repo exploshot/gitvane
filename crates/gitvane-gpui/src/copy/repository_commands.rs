@@ -91,8 +91,23 @@ pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the curr
 pub const MENU_DELETE_BRANCH: &str = "Delete branch…";
 pub const VIEW_HISTORY: &str = "History";
 pub const VIEW_PRS: &str = "PRs";
-pub const BRANCH_SWITCHER_TOOLTIP: &str = "Switch branch";
-pub const REPOSITORY_SWITCHER_TOOLTIP: &str = "Switch repository";
+pub const SWITCH_BRANCH: &str = "Switch branch";
+pub const SWITCH_REPOSITORY: &str = "Switch repository";
+pub const SWITCHER_CHECKOUT: &str = "Check out branch";
+pub const SWITCHER_OPEN_WORKTREE: &str = "Open worktree";
+pub const BRANCH_SWITCHER_HINT: &str = "Local branches · branches in use open their worktree.";
+
+pub fn repository_switcher_tooltip(name: &str, path: &str) -> String {
+    format!("{SWITCH_REPOSITORY}\n{name}\n{path}")
+}
+
+pub fn branch_switcher_tooltip(label: &str) -> String {
+    format!("{SWITCH_BRANCH}\n{label}")
+}
+
+pub fn worktree_choice_tooltip(name: &str, path: &str) -> String {
+    format!("{name}\n{path}")
+}
 pub const REMOTES_SWITCHER_TOOLTIP: &str = "Remotes";
 pub const BRANCH_DETACHED: &str = "detached";
 pub const BRANCHES_LABEL: &str = "Branches";

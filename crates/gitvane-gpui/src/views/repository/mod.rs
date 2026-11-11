@@ -21,8 +21,9 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
     ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button,
-    control_button, edited_query, edited_text, gutter_handle, icon_button, scrolled_rows,
-    search_field, split_gutter, split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    control_button, edited_query, edited_text, gutter_handle, icon_button, muted_text,
+    scrolled_rows, search_field, split_gutter, split_handle, surface, text_input, toolbar_divider,
+    viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -47,10 +48,10 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsAction,
-    InsightsModel, InspectionEffect, InspectionMode, IssuesAction, IssuesModel, LineAnchor,
-    Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction,
-    MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
+    GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
+    InsightsAction, InsightsModel, InspectionEffect, InspectionMode, IssuesAction, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
+    MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
     RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
     RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
@@ -62,8 +63,8 @@ use crate::model::{
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
     Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    empty_state, hunk_actions, menu_row, ref_menu_row, segmented_control, switcher_button,
-    switcher_dropdown, switcher_item_id,
+    empty_state, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
+    switcher_item_id,
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
@@ -1341,9 +1342,12 @@ impl RepositoryView {
                 let path = row.path.clone();
                 choice_row(SwitcherChoice {
                     id: switcher_item_id(&trigger, index),
+                    glyph: Some(IconName::Folder),
                     title: row.title.clone().into(),
                     detail: Some(row.display_path.clone().into()),
-                    current: is_current,
+                    tooltip: copy::repository_switcher_tooltip(&row.title, &row.display_path)
+                        .into(),
+                    meta: is_current.then_some(copy::GRAPH_REF_MENU_CURRENT),
                     on_click: Self::switcher_click(cx, move |_, cx| {
                         if !is_current {
                             cx.emit(RepositoryEvent::OpenRecent(path.clone()))
@@ -1353,6 +1357,7 @@ impl RepositoryView {
             })
             .collect();
         SwitcherPanel {
+            title: copy::SWITCH_REPOSITORY,
             rows,
             empty: copy::NO_RECENT_REPOSITORIES,
             footer: vec![
@@ -1371,6 +1376,7 @@ impl RepositoryView {
     }
 
     fn branch_panel(&self, cx: &mut Context<Self>) -> SwitcherPanel {
+        let trigger: SharedString = BRANCH_SWITCHER_ID.into();
         let rows = match &self.state {
             RepositoryState::Ready(data) => {
                 let worktrees = match &data.worktrees {
@@ -1385,21 +1391,54 @@ impl RepositoryView {
                 local.sort_by(|a, b| b.is_head.cmp(&a.is_head).then_with(|| a.name.cmp(&b.name)));
                 local
                     .into_iter()
-                    .map(|branch| {
+                    .enumerate()
+                    .map(|(index, branch)| {
                         let mut entry = GraphRefView::of(branch);
                         entry.occupy(&self.path, worktrees);
                         let target = entry.clone();
-                        ref_menu_row(
-                            &entry,
-                            Self::switcher_click(cx, move |this, cx| this.ref_action(&target, cx)),
-                        )
-                        .into_any_element()
+                        let occupied = entry.worktree.clone().filter(|_| !entry.current());
+                        let meta = match entry.action {
+                            _ if entry.current() => Some(copy::GRAPH_REF_MENU_CURRENT),
+                            GraphRefAction::Switch => Some(copy::SWITCHER_CHECKOUT),
+                            GraphRefAction::OpenWorktree => Some(copy::SWITCHER_OPEN_WORKTREE),
+                            GraphRefAction::None => None,
+                        };
+                        choice_row(SwitcherChoice {
+                            id: switcher_item_id(&trigger, index),
+                            glyph: Some(match occupied {
+                                Some(_) => IconName::FolderTree,
+                                None => IconName::GitBranch,
+                            }),
+                            title: entry.name.clone().into(),
+                            tooltip: match &occupied {
+                                Some(path) => {
+                                    copy::worktree_choice_tooltip(&entry.name, path).into()
+                                }
+                                None => entry.name.clone().into(),
+                            },
+                            detail: occupied.map(SharedString::from),
+                            meta,
+                            on_click: Self::switcher_click(cx, move |this, cx| {
+                                this.ref_action(&target, cx)
+                            }),
+                        })
                     })
                     .collect()
             }
             _ => Vec::new(),
         };
-        SwitcherPanel { rows, empty: copy::NO_BRANCHES, footer: Vec::new() }
+        SwitcherPanel {
+            title: copy::SWITCH_BRANCH,
+            rows,
+            empty: copy::NO_BRANCHES,
+            footer: vec![
+                div()
+                    .px_3()
+                    .py_1()
+                    .child(muted_text(copy::BRANCH_SWITCHER_HINT))
+                    .into_any_element(),
+            ],
+        }
     }
 
     fn remote_names(&self) -> Vec<String> {
@@ -1427,14 +1466,21 @@ impl RepositoryView {
             .map(|(index, name)| {
                 choice_row(SwitcherChoice {
                     id: switcher_item_id(&trigger, index),
+                    glyph: Some(IconName::Server),
+                    tooltip: SharedString::from(name.clone()),
                     title: SharedString::from(name),
                     detail: None,
-                    current: false,
+                    meta: None,
                     on_click: open_settings(cx),
                 })
             })
             .collect();
-        SwitcherPanel { rows, empty: copy::NO_REMOTES, footer: Vec::new() }
+        SwitcherPanel {
+            title: copy::REMOTES_SWITCHER_TOOLTIP,
+            rows,
+            empty: copy::NO_REMOTES,
+            footer: Vec::new(),
+        }
     }
 
     fn remotes_switcher(&self, compact: bool, cx: &mut Context<Self>) -> AnyElement {
@@ -2258,7 +2304,11 @@ impl RepositoryView {
                 id: REPOSITORY_SWITCHER_ID.into(),
                 glyph: None,
                 label: Some(self.repository_label.clone()),
-                tooltip: copy::REPOSITORY_SWITCHER_TOOLTIP.into(),
+                tooltip: copy::repository_switcher_tooltip(
+                    &self.repository_label,
+                    &self.path.to_string_lossy(),
+                )
+                .into(),
                 accent: false,
                 enabled: true,
             },
@@ -2274,6 +2324,7 @@ impl RepositoryView {
             },
             _ => SharedString::from(copy::BRANCHES_LABEL),
         };
+        let branch_tooltip = copy::branch_switcher_tooltip(&branch_label);
         let branch_panel = self.switcher_open(SwitcherMenu::Branch).then(|| self.branch_panel(cx));
         let branch = self.switcher_trigger(
             SwitcherMenu::Branch,
@@ -2281,7 +2332,7 @@ impl RepositoryView {
                 id: BRANCH_SWITCHER_ID.into(),
                 glyph: Some(IconName::GitBranch),
                 label: Some(branch_label),
-                tooltip: copy::BRANCH_SWITCHER_TOOLTIP.into(),
+                tooltip: branch_tooltip.into(),
                 accent: true,
                 enabled,
             },

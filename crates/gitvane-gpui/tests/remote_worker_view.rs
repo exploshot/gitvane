@@ -22,10 +22,10 @@ use gitvane_gpui::element_ids::{
     REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR,
     REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCH_MENU, SLUG_BRANCHES,
     SLUG_COMMIT, SLUG_MENU_COMPARE, SLUG_NETWORK_MENU, SLUG_REFRESH, SLUG_SETTINGS, SLUG_SUBTREES,
-    STACK_PANEL_SELECTOR, STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, VIEW_HISTORY_ID,
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, command_options_id,
-    command_run_id, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id, toolbar_menu_item_id,
+    STACK_PANEL_SELECTOR, STACK_TOGGLE_ID, SWITCHER_EMPTY_SELECTOR, SWITCHER_TITLE_SELECTOR,
+    VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
+    command_options_id, command_run_id, commit_row_selector, management_action_id,
+    management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -1289,7 +1289,7 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
             visited.push(handle);
         }
     }
-    assert!(visited.len() >= required_stops, "tab stops {}", visited.len());
+    assert_eq!(visited.len(), required_stops, "tab stops {}", visited.len());
     assert!(visited.len() < TAB_PRESSES, "tab stops {}", visited.len());
     let anchor = focused_id(window);
     for _ in 0..visited.len() {
@@ -1405,4 +1405,42 @@ fn the_branch_switcher_shows_the_empty_state_before_any_branch() {
         support::bounds(cx, SWITCHER_EMPTY_SELECTOR.to_owned()).is_some()
     });
     drop(mounted.view);
+}
+
+#[test]
+fn each_switcher_panel_opens_with_its_title_header() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
+    resize_window(window, WIDE_WINDOW_WIDTH_PX);
+    wait_redrawn(window, "branch switcher", |cx| {
+        support::bounds(cx, BRANCH_SWITCHER_ID.to_owned()).is_some()
+    });
+    let triggers = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID];
+    for trigger in triggers {
+        assert!(support::bounds(window, SWITCHER_TITLE_SELECTOR.to_owned()).is_none());
+        click_support::click(window, trigger.to_owned());
+        wait_redrawn(window, "switcher title", |cx| {
+            support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_some()
+        });
+        click_support::click(window, trigger.to_owned());
+        wait_redrawn(window, "switcher closed", |cx| {
+            support::bounds(cx, SWITCHER_TITLE_SELECTOR.to_owned()).is_none()
+        });
+    }
+    drop(mounted.view);
+}
+
+#[test]
+fn the_switcher_tooltips_carry_the_repository_and_branch_identity() {
+    assert_eq!(
+        copy::repository_switcher_tooltip("gitvane", "~/dev/gitvane"),
+        "Switch repository\ngitvane\n~/dev/gitvane"
+    );
+    assert_eq!(copy::branch_switcher_tooltip("main"), "Switch branch\nmain");
+    assert_eq!(
+        copy::worktree_choice_tooltip("feature", "/trees/feature"),
+        "feature\n/trees/feature"
+    );
 }

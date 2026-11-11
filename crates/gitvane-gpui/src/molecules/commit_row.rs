@@ -16,7 +16,7 @@ use crate::element_ids::{
     commit_row_selector,
 };
 use crate::model::times::relative_short;
-use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphRefView};
+use crate::model::{CommitRowView, GraphColumn, GraphColumns, GraphHover, GraphRefView};
 use crate::molecules::{graph_cell, popover_host};
 use crate::theme;
 
@@ -25,6 +25,7 @@ pub struct CommitRowHandlers {
     pub overflow: ClickHandler,
     pub hover: HoverHandler,
     pub context: MouseDownHandler,
+    pub focus: HoverHandler,
 }
 
 fn chip(sha: &str, row: &GraphRefView) -> Div {
@@ -68,7 +69,8 @@ fn text_cell(
 }
 
 #[derive(Debug, Clone, Copy)]
-pub struct CommitRowState {
+pub struct CommitRowState<'a> {
+    pub hover: Option<&'a GraphHover>,
     pub selected: bool,
     pub member: bool,
     pub now: i64,
@@ -77,12 +79,12 @@ pub struct CommitRowState {
 pub fn commit_row(
     view: &CommitRowView,
     rail: RowRail,
-    state: CommitRowState,
+    state: CommitRowState<'_>,
     columns: &GraphColumns,
     menu: Option<AnyElement>,
     handlers: CommitRowHandlers,
 ) -> Stateful<Div> {
-    let CommitRowState { selected, member, now } = state;
+    let CommitRowState { hover, selected, member, now } = state;
     let selector = commit_row_selector(&view.sha);
     let shown = view.refs.iter().take(theme::REF_CHIP_LIMIT).map(|row| chip(&view.sha, row));
     let hidden = view.refs.len().saturating_sub(theme::REF_CHIP_LIMIT);
@@ -115,11 +117,12 @@ pub fn commit_row(
                 )
                 .children(overflow),
         )
-        .child(
-            graph_cell(columns, GraphColumn::Graph, false)
-                .overflow_hidden()
-                .child(lane_canvas(rail, columns.width(GraphColumn::Graph))),
-        )
+        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(lane_canvas(
+            rail,
+            columns.width(GraphColumn::Graph),
+            view.index,
+            hover.cloned(),
+        )))
         .child(
             graph_cell(columns, GraphColumn::Message, true)
                 .truncate()
@@ -152,7 +155,9 @@ pub fn commit_row(
             .font_family(theme::MONO_FONT_FAMILY),
         );
     let select = handlers.select;
+    let focus = handlers.focus;
     pressable(base, commit_row_id(&view.sha), true, move |event, window, cx| {
         select(event, window, cx)
     })
+    .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
 }

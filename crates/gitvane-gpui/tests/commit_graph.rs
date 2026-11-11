@@ -4,25 +4,27 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gitvane_gpui::atoms::{tone_colors, visible_rows};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     CENTRE_BAR_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_MENU_SELECTOR, GRAPH_NO_MATCHES_SELECTOR,
-    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector,
+    GRAPH_STATUS_SELECTOR, commit_overflow_selector, commit_ref_chip_selector, commit_row_selector,
     graph_ref_action_selector, graph_ref_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CentreTab, CodeSearchEffect, CodeSearchModel, CodeSearchStatus, CommitSelection, GraphColumn,
-    GraphColumns, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
-    RefTone, SelectionGesture, row_scroll_offset_px, short_ref_label,
+    GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect,
+    PageRequest, RefTone, SelectionGesture, rail_width, row_scroll_offset_px, short_ref_label,
 };
 use gitvane_gpui::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, centre_bar, centre_tab,
 };
 use gitvane_gpui::organisms::{
-    CommitAction, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect, commit_graph,
+    CommitAction, CommitFocus, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect,
+    commit_graph,
 };
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
@@ -980,6 +982,7 @@ struct GraphHost {
     members: CommitSelection,
     columns: GraphColumns,
     acts: Rc<RefCell<Vec<String>>>,
+    hover: Option<GraphHover>,
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -989,6 +992,7 @@ impl Render for GraphHost {
         let column: ColumnDragStart = Rc::new(|_, _, _| {});
         let context: ContextRequest = Rc::new(|_, _, _| {});
         let hover: RefHover = Rc::new(|_, _, _| {});
+        let focus: CommitFocus = Rc::new(|_, _, _| {});
         let acts = Rc::clone(&self.acts);
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let props = CommitGraph {
@@ -1000,6 +1004,7 @@ impl Render for GraphHost {
             columns: &self.columns,
             now: 0,
             menu: self.menu.as_deref(),
+            hover: self.hover.as_ref(),
             uncommitted: 0,
             uncommitted_selected: false,
         };
@@ -1012,6 +1017,7 @@ impl Render for GraphHost {
             &context,
             &hover,
             &act,
+            &focus,
         ))
     }
 }
@@ -1028,7 +1034,7 @@ fn mount_graph_with_menu<'a>(
     query: &'static str,
     menu: Option<String>,
 ) -> &'a mut VisualTestContext {
-    mount_recording(cx, model, query, menu, Rc::default())
+    mount_recording(cx, model, query, menu, Rc::default(), None)
 }
 fn mount_recording<'a>(
     cx: &'a mut TestAppContext,
@@ -1036,6 +1042,7 @@ fn mount_recording<'a>(
     query: &'static str,
     menu: Option<String>,
     acts: Rc<RefCell<Vec<String>>>,
+    hover: Option<GraphHover>,
 ) -> &'a mut VisualTestContext {
     let host = GraphHost {
         acts,
@@ -1045,6 +1052,7 @@ fn mount_recording<'a>(
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
         columns: GraphColumns::default(),
+        hover,
     };
     let (_, window) = cx.add_window_view(move |_, _| host);
     support::redraw(window);
@@ -1221,7 +1229,8 @@ fn ref_actions_follow_kind_head_and_worktree_occupancy() {
 #[test]
 fn the_ref_menu_offers_a_button_only_where_an_action_exists() {
     let mut cx = TestAppContext::single();
-    let window = mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::default());
+    let window =
+        mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::default(), None);
     let rows: Vec<bool> = action_refs()
         .iter()
         .map(|branch| present(window, &graph_ref_row_selector(&branch.full_name)))
@@ -1238,9 +1247,120 @@ fn the_ref_menu_offers_a_button_only_where_an_action_exists() {
 fn clicking_a_ref_menu_button_reports_that_ref() {
     let acts = Rc::new(RefCell::new(Vec::new()));
     let mut cx = TestAppContext::single();
-    let window = mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::clone(&acts));
+    let window =
+        mount_recording(&mut cx, model_with_actions(), "", Some(sha(3)), Rc::clone(&acts), None);
     for name in ["refs/heads/dev", "refs/heads/wt"] {
         click_support::click(window, graph_ref_action_selector(name));
     }
     assert_eq!(*acts.borrow(), vec!["refs/heads/dev".to_owned(), "refs/heads/wt".to_owned()]);
+}
+
+fn open_chain() -> GraphRows {
+    let mut chain = page(SNAPSHOT, 0, 6, false);
+    chain.nodes[5].parents = Vec::new();
+    chain.layout[5].edges = Vec::new();
+    let mut rows = GraphRows::default();
+    rows.append(chain, HUGE_HISTORY).unwrap();
+    rows
+}
+
+#[test]
+fn hovering_a_complete_history_dims_every_unrelated_row() {
+    let rows = open_chain();
+    let related = rows.related_rows(&sha(2), HUGE_HISTORY).unwrap();
+    assert_eq!(related.ancestors, (2..6).collect::<HashSet<_>>());
+    assert_eq!(related.dimmed, (0..2).collect::<HashSet<_>>());
+    let tip = rows.related_rows(&sha(0), HUGE_HISTORY).unwrap();
+    assert_eq!(tip.ancestors.len(), 6);
+    assert!(tip.dimmed.is_empty());
+    assert!(rows.related_rows(&sha(99), HUGE_HISTORY).is_none());
+}
+
+#[test]
+fn hovering_an_incomplete_history_dims_only_descendants_outside_the_ancestry() {
+    let mut rows = GraphRows::default();
+    rows.append(page(SNAPSHOT, 0, 6, true), HUGE_HISTORY).unwrap();
+    let related = rows.related_rows(&sha(3), HUGE_HISTORY).unwrap();
+    assert_eq!(related.ancestors, (3..6).collect::<HashSet<_>>());
+    assert_eq!(related.dimmed, (0..3).collect::<HashSet<_>>());
+}
+
+#[test]
+fn the_hover_traversal_stops_at_the_node_limit() {
+    let rows = open_chain();
+    let related = rows.related_rows(&sha(0), 3).unwrap();
+    assert_eq!(related.ancestors.len(), 3);
+}
+
+#[test]
+fn rail_segments_name_their_child_and_parent_rows() {
+    let mut rows = GraphRows::default();
+    rows.append(linked_pair(1, 1), HUGE_HISTORY).unwrap();
+    let rails = rows.rails(0..2);
+    let segments: Vec<_> = rails.iter().flat_map(|rail| rail.segments.iter()).collect();
+    assert_eq!(segments.len(), 2);
+    assert!(segments.iter().all(|segment| segment.child_row == 0 && segment.parent_row == 1));
+    assert!(segments.iter().all(|segment| segment.parent_lane == 0));
+}
+
+#[test]
+fn the_rail_follows_the_widest_loaded_lane() {
+    let mut rows = GraphRows::default();
+    assert_eq!(rows.lane_count(), 0);
+    rows.append(linked_pair(4, 1), HUGE_HISTORY).unwrap();
+    assert_eq!(rows.lane_count(), 5);
+}
+
+#[test]
+fn the_rail_width_is_ten_pixels_per_lane_between_the_minimum_and_the_overflow_cap() {
+    let lane = theme::GRAPH_LANE_WIDTH_PX;
+    assert_eq!(rail_width(0), theme::GRAPH_RAIL_MIN_PX);
+    assert_eq!(rail_width(4), theme::GRAPH_RAIL_MIN_PX);
+    assert_eq!(rail_width(7), 7.0 * lane);
+    assert_eq!(rail_width(13), theme::GRAPH_RAIL_WIDTH_PX);
+    assert_eq!(rail_width(40), theme::GRAPH_RAIL_WIDTH_PX);
+    let mut columns = GraphColumns::default();
+    columns.set_lane_count(7);
+    assert_eq!(columns.width(GraphColumn::Graph), 7.0 * lane);
+    columns.begin(GraphColumn::Graph, 0.0);
+    columns.drag_to(-10.0);
+    columns.end();
+    let dragged = columns.width(GraphColumn::Graph);
+    columns.set_lane_count(12);
+    assert_eq!(columns.width(GraphColumn::Graph), dragged);
+}
+
+#[test]
+fn the_hover_dim_fades_to_the_dim_opacity_over_the_fade_duration() {
+    let start = Instant::now();
+    let hover = GraphHover::new(sha(1), HashSet::from([0, 2]), start);
+    assert!(hover.dims(0) && hover.dims(2) && !hover.dims(1));
+    assert_eq!(hover.dimmed_count(), 2);
+    assert_eq!(hover.opacity(start), 1.0);
+    let middle = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS / 2);
+    assert!(hover.fading(middle));
+    assert!(hover.opacity(middle) < 1.0 && hover.opacity(middle) > theme::GRAPH_HOVER_DIM_OPACITY);
+    let end = start + Duration::from_millis(theme::GRAPH_HOVER_FADE_MS);
+    assert!(!hover.fading(end));
+    assert_eq!(hover.opacity(end), theme::GRAPH_HOVER_DIM_OPACITY);
+}
+
+#[test]
+fn the_model_builds_a_hover_for_a_loaded_commit_only() {
+    let model = loaded(6);
+    let hover = model.hover_for(&sha(2), Instant::now()).unwrap();
+    assert!(hover.dimmed_count() > 0);
+    assert!(model.hover_for(&sha(99), Instant::now()).is_none());
+}
+
+#[test]
+fn a_dimmed_graph_still_draws_every_visible_row() {
+    let model = loaded(6);
+    let hover = model.hover_for(&sha(2), Instant::now());
+    assert!(hover.is_some());
+    let mut cx = TestAppContext::single();
+    let window = mount_recording(&mut cx, model, "", None, Rc::default(), hover);
+    assert!(present(window, GRAPH_LIST_SELECTOR));
+    let drawn = (0..6).filter(|index| present(window, &commit_row_selector(&sha(*index)))).count();
+    assert!(drawn > 0);
 }

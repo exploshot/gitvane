@@ -19,6 +19,7 @@ pub struct GraphRows {
     loaded: HashSet<String>,
     pending: HashMap<String, Vec<usize>>,
     longest_edge: usize,
+    lane_count: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,15 @@ pub struct RailSegment {
     pub from: RailLevel,
     pub to: RailLevel,
     pub color_lane: usize,
+    pub child_row: usize,
+    pub parent_row: usize,
+    pub parent_lane: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelatedRows {
+    pub ancestors: HashSet<usize>,
+    pub dimmed: HashSet<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,7 +65,16 @@ fn edge_segment(child: &GraphLayoutRow, edge: &GraphLayoutEdge, row: usize) -> O
     } else {
         (child.lane, child.lane, RailLevel::Top, RailLevel::Bottom)
     };
-    Some(RailSegment { from_lane, to_lane, from, to, color_lane: child.lane })
+    Some(RailSegment {
+        from_lane,
+        to_lane,
+        from,
+        to,
+        color_lane: child.lane,
+        child_row: child.row,
+        parent_row: edge.parent_row,
+        parent_lane: edge.parent_lane,
+    })
 }
 
 impl GraphRows {
@@ -69,6 +88,70 @@ impl GraphRows {
 
     pub fn has_more(&self) -> bool {
         self.snapshot.is_none() || self.has_more
+    }
+
+    pub fn lane_count(&self) -> usize {
+        self.lane_count
+    }
+
+    pub fn related_rows(&self, sha: &str, limit: usize) -> Option<RelatedRows> {
+        let target = self.nodes.iter().position(|node| node.sha == sha)?;
+        let mut ancestors = HashSet::new();
+        let mut pending = vec![target];
+        let mut complete = true;
+        while let Some(row) = pending.pop() {
+            if ancestors.len() >= limit {
+                complete = false;
+                break;
+            }
+            if !ancestors.insert(row) {
+                continue;
+            }
+            let loaded: Vec<usize> = self.layout[row]
+                .edges
+                .iter()
+                .map(|edge| edge.parent_row)
+                .filter(|parent| *parent < self.layout.len())
+                .collect();
+            complete &= loaded.len() == self.nodes[row].parents.len();
+            pending.extend(loaded);
+        }
+        let dimmed = if complete {
+            (0..self.nodes.len()).filter(|row| !ancestors.contains(row)).collect()
+        } else {
+            self.dimmed_descendants(target, &ancestors, limit)
+        };
+        Some(RelatedRows { ancestors, dimmed })
+    }
+
+    fn dimmed_descendants(
+        &self,
+        target: usize,
+        ancestors: &HashSet<usize>,
+        limit: usize,
+    ) -> HashSet<usize> {
+        let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
+        for row in &self.layout {
+            for edge in &row.edges {
+                children.entry(edge.parent_row).or_default().push(row.row);
+            }
+        }
+        let mut visited = HashSet::new();
+        let mut dimmed = HashSet::new();
+        let mut pending = vec![target];
+        while let Some(row) = pending.pop() {
+            if visited.len() >= limit {
+                break;
+            }
+            if !visited.insert(row) {
+                continue;
+            }
+            if row != target && !ancestors.contains(&row) {
+                dimmed.insert(row);
+            }
+            pending.extend(children.get(&row).into_iter().flatten());
+        }
+        dimmed
     }
 
     pub fn rails(&self, window: Range<usize>) -> Vec<RowRail> {
@@ -118,6 +201,7 @@ impl GraphRows {
             .map(|(index, row)| GraphLayoutRow { row: first + index, ..row })
             .collect();
         for row in &rows {
+            self.lane_count = self.lane_count.max(row.lane + 1);
             for edge in &row.edges {
                 self.longest_edge = self.longest_edge.max(edge.parent_row.saturating_sub(row.row));
             }

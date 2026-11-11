@@ -11,7 +11,7 @@ use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, Signature, Wor
 use workspace_runtime::graph_rows::{GraphRows, RowRail};
 
 use crate::copy;
-use crate::model::{GraphRefView, LoadGate};
+use crate::model::{GraphHover, GraphRefView, LoadGate};
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -123,6 +123,15 @@ fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
 }
 
 impl GraphModel {
+    pub fn lane_count(&self) -> usize {
+        self.rows.lane_count()
+    }
+
+    pub fn hover_for(&self, sha: &str, since: std::time::Instant) -> Option<GraphHover> {
+        let related = self.rows.related_rows(sha, theme::GRAPH_HOVER_NODE_LIMIT)?;
+        Some(GraphHover::new(sha.to_owned(), related.dimmed, since))
+    }
+
     pub fn len(&self) -> usize {
         self.rows.nodes().len()
     }

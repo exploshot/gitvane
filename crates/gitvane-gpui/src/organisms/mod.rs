@@ -51,7 +51,8 @@ pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
 };
 pub use commit_graph::{
-    CommitAction, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect, commit_graph,
+    CommitAction, CommitFocus, CommitGraph, CommitSelect, RefAct, RefHover, UncommittedSelect,
+    commit_graph,
 };
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};

@@ -42,11 +42,11 @@ use crate::model::{
     CommitDrafts, CommitHeader, CommitMoment, CommitSelection, ComposerField, ComposerModel,
     ComposerRefusal, ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel,
     DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget,
-    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphModel, GraphRefView, HeadChip,
-    HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode,
-    IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
-    ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect,
-    PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
+    FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefView,
+    HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
+    InspectionMode, IssuesAction, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
+    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel,
+    PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
     RepositoryPullRequestsAction, RepositoryPullRequestsModel, RepositorySettingsModel,
     RepositoryShortcut, RepositorySurface, RepositorySurfaces, SelectionGesture, SourceEditModel,
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
@@ -59,9 +59,9 @@ use crate::molecules::{
     centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
 };
 use crate::organisms::{
-    AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
-    CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction,
-    IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover, SelectRef,
+    AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitFocus,
+    CommitGraph, CommitSelect, DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction,
+    HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover, SelectRef,
     SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
     ToolbarHandlers, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
     WorkingTree, code_search_panel, commit_composer, commit_detail, commit_graph, diff_viewer,
@@ -132,6 +132,8 @@ pub struct RepositoryView {
     graph_menu: Option<String>,
     graph_menu_pinned: bool,
     graph_menu_epoch: u64,
+    graph_hover: Option<GraphHover>,
+    graph_hover_epoch: u64,
     centre_tab: CentreTab,
     history_menu_open: bool,
     context: ContextMenu,
@@ -254,6 +256,8 @@ impl RepositoryView {
             graph_menu: None,
             graph_menu_pinned: false,
             graph_menu_epoch: 0,
+            graph_hover: None,
+            graph_hover_epoch: 0,
             centre_tab: CentreTab::default(),
             history_menu_open: false,
             context: ContextMenu::default(),
@@ -2013,6 +2017,12 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.hover_ref_menu(sha, entered, cx));
             })
         };
+        let on_commit_focus: CommitFocus = {
+            let entity = entity.clone();
+            Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_commit(sha, entered, cx));
+            })
+        };
         let on_ref_act: RefAct = {
             let entity = entity.clone();
             Rc::new(move |entry: &GraphRefView, cx: &mut App| {
@@ -2110,6 +2120,7 @@ impl RepositoryView {
                 columns: &self.graph_columns,
                 now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
+                hover: self.graph_hover.as_ref(),
                 uncommitted: self.working.change_count(),
                 uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
             },
@@ -2120,6 +2131,7 @@ impl RepositoryView {
             &on_commit_context,
             &on_ref_hover,
             &on_ref_act,
+            &on_commit_focus,
         );
         let history = div()
             .flex()
@@ -2346,6 +2358,7 @@ impl Render for RepositoryView {
             });
         }
         if matches!(self.state, RepositoryState::Ready(_)) {
+            self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(
                 f32::from(window.viewport_size().width)
                     - self.sidebar.rendered_width()

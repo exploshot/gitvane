@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::remote_connect::{RemoteConnectIntent, RemoteConnectionCatalog, SSH_CONFIG_PORT};
-use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_consent::{RemoteDeploymentTarget, ResourceBundleStatus};
+use shared_types::remote_host_specs::RemoteHostSpecsRequest;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult};
 use shared_types::remote_protocol::{ProtocolText, RpcResponse};
 use workspace_runtime::dashboard::DashboardFuture;
@@ -353,13 +353,12 @@ impl SessionRemoteReopener {
             .iter()
             .find(|(_, live)| live.endpoint == endpoint)
             .ok_or(Error::RemoteSessionUnavailable)?;
-        let port = match location.port {
-            Some(port) => port,
-            None => SSH_CONFIG_PORT,
-        };
-        let specs_request =
-            RemoteHostSpecsRequest::new(location.host.clone(), location.user.clone(), port)
-                .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
+        let specs_request = RemoteHostSpecsRequest::new(
+            location.host.clone(),
+            location.user.clone(),
+            wire_port(location.port),
+        )
+        .map_err(|error| Error::RemoteConnection { message: error.to_string() })?;
         Ok(RemoteHostSummary {
             daemon_version: live.session.daemon_version(),
             repositories: live.session.endpoints().len(),

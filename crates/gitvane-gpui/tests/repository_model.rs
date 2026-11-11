@@ -5,8 +5,8 @@ use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
     CouplingNotice, Listing, LoadEffect, LoadGate, OperationKind, RefRowKind, RefSectionKind,
     RemoteHostView, RepositoryData, ShellEntryKind, ShellPage, SplitLayout, SplitSide,
-    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections, unavailable_line, unavailable_reason,
-    watch_start_effect,
+    coupling_notices, remote_host_section, repository_tab_label, shell_entries, sidebar_sections,
+    unavailable_line, unavailable_reason, watch_start_effect,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::remote_host_specs::RemoteHostSpecs;
@@ -21,6 +21,7 @@ use shared_types::{
 
 const HOST_DAEMON: &str = "1.2.3";
 const HOST_ROWS: usize = 3;
+const BYTES_PER_GIBIBYTE: u64 = 1 << 30;
 
 fn branch(name: &str, kind: RefKind, remote: Option<&str>, head: bool, ahead: u32) -> BranchRef {
     BranchRef {
@@ -697,9 +698,10 @@ fn remote_host_section_lists_daemon_repositories_and_unrequested_specs() {
 
 #[test]
 fn remote_host_section_formats_listed_specs() {
-    let specs = RemoteHostSpecs::new(8, 16 * 1024 * 1024 * 1024, "Linux 6.8".to_owned()).unwrap();
+    let specs = RemoteHostSpecs::new(8, 16 * BYTES_PER_GIBIBYTE, "Linux 6.8".to_owned()).unwrap();
     let labels = host_labels(&host_view(Some(Listing::Listed(specs))));
-    assert_eq!(labels[2], "8 cores \u{b7} 16.0 GiB \u{b7} Linux 6.8");
+    let separator = copy::DETAIL_SEPARATOR;
+    assert_eq!(labels[2], format!("8 cores{separator}16.0 GiB{separator}Linux 6.8"));
 }
 
 #[test]
@@ -712,5 +714,6 @@ fn remote_host_section_renders_the_typed_unavailable_state() {
 fn remote_host_copy_pluralises_counts() {
     assert_eq!(copy::host_repositories(1), "1 repository open");
     assert_eq!(copy::host_repositories(3), "3 repositories open");
-    assert!(copy::host_specs(1, 1024 * 1024 * 1024, "Linux").starts_with("1 core \u{b7}"));
+    let single = copy::host_specs(1, BYTES_PER_GIBIBYTE, "Linux");
+    assert!(single.starts_with(&format!("1 core{}", copy::DETAIL_SEPARATOR)));
 }

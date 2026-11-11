@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, Pixels, Point, WeakEntity, Window, div};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 
 use super::{RepositoryView, workers};
@@ -15,6 +15,10 @@ use crate::organisms::{SelectRef, ToggleSidebar, repository_sidebar};
 use crate::remote::RemoteRuntime;
 
 impl RepositoryView {
+    pub fn host(&self) -> Option<&RemoteHostView> {
+        self.host.as_ref()
+    }
+
     pub(super) fn load_host(&mut self, cx: &mut Context<Self>) {
         let (Some(endpoint), Some(remote)) =
             (workers::remote_endpoint(&self.path), self.runtime.remote().cloned())
@@ -22,6 +26,7 @@ impl RepositoryView {
             return;
         };
         match remote.host_summary(&endpoint) {
+            Err(Error::RemoteSessionUnavailable) => {}
             Ok(summary) => {
                 self.host = Some(RemoteHostView {
                     daemon_version: summary.daemon_version,
@@ -67,12 +72,7 @@ impl RepositoryView {
 
     pub(super) fn remote_body(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
-        let on_select: SelectRef = {
-            let entity = entity.clone();
-            Rc::new(move |id: &str, cx: &mut App| {
-                entity.update(cx, |view, cx| view.select(id, cx));
-            })
-        };
+        let on_select: SelectRef = Rc::new(|_: &str, _: &mut App| {});
         let on_toggle: ToggleSidebar = {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_sidebar(cx)))

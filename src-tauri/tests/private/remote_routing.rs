@@ -2327,6 +2327,7 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("remote_session_unavailable", IpcErrorCode::RemoteSessionUnavailable),
         ("oauth_session_unavailable", IpcErrorCode::Transport),
         ("remote_connect", IpcErrorCode::RemoteConnect),
+        ("remote_host_specs", IpcErrorCode::RemoteConnect),
         ("remote_connect_invalid_intent", IpcErrorCode::RemoteConnect),
         ("remote_connect_input_too_large", IpcErrorCode::RemoteConnect),
         ("remote_connect_unsupported_host", IpcErrorCode::RemoteConnect),

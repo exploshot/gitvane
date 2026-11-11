@@ -2025,7 +2025,7 @@ fn typed_ipc_error_code(code: &str) -> shared_errors::Result<IpcErrorCode> {
         "oauth_session_unavailable" => Ok(IpcErrorCode::Transport),
         "remote_peer_closed" => Ok(IpcErrorCode::RemotePeerClosed),
         "remote_session_unavailable" => Ok(IpcErrorCode::RemoteSessionUnavailable),
-        "remote_connect" => Ok(IpcErrorCode::RemoteConnect),
+        "remote_connect" | "remote_host_specs" => Ok(IpcErrorCode::RemoteConnect),
         "remote_connect_invalid_intent"
         | "remote_connect_input_too_large"
         | "remote_connect_unsupported_host"

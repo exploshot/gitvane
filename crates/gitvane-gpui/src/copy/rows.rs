@@ -54,6 +54,17 @@ pub fn behind(count: u32) -> String {
     format!("{count} behind")
 }
 
+pub const AHEAD_ARROW: &str = "↑";
+pub const BEHIND_ARROW: &str = "↓";
+
+pub fn ahead_arrow(count: u32) -> String {
+    format!("{AHEAD_ARROW}{count}")
+}
+
+pub fn behind_arrow(count: u32) -> String {
+    format!("{BEHIND_ARROW}{count}")
+}
+
 pub const SEARCH_PLACEHOLDER: &str = "Filter repositories by name or path";
 pub const COLUMN_BRANCH: &str = "Branch";
 pub const COLUMN_CHANGES: &str = "Changes";

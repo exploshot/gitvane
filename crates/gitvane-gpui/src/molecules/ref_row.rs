@@ -1,21 +1,38 @@
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, MouseButton, MouseDownEvent, SharedString, Stateful, Window, div, px, rgb,
+    App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
+    div, px, rgb,
 };
 
-use crate::atoms::{IconName, IconSize, icon_sized, pressable, ref_glyph};
+use crate::atoms::{IconSize, icon_sized, pressable, ref_glyph};
 use crate::copy;
 use crate::element_ids::{ref_row_id, ref_row_selector};
 use crate::model::RefRowView;
 use crate::theme;
 
 fn counter(text: String, color: u32) -> Div {
+    div().flex_none().child(SharedString::from(text)).text_color(rgb(color))
+}
+
+fn counters(row: &RefRowView) -> Div {
+    let palette = theme::palette();
     div()
+        .flex()
         .flex_none()
+        .items_center()
+        .gap(px(theme::REF_ROW_COUNTER_GAP_PX))
         .font_family(theme::MONO_FONT_FAMILY)
-        .text_xs()
-        .text_color(rgb(color))
-        .child(SharedString::from(text))
+        .text_size(px(theme::REF_ROW_COUNTER_TEXT_PX))
+        .when(row.ahead > 0, |element| {
+            element.child(counter(copy::ahead_arrow(row.ahead), palette.success))
+        })
+        .when(row.behind > 0, |element| {
+            element.child(counter(copy::behind_arrow(row.behind), palette.blue))
+        })
+}
+
+pub fn ref_row_fill(selected: bool) -> Option<u32> {
+    selected.then(|| theme::palette().accent_bg)
 }
 
 pub fn ref_row(
@@ -26,23 +43,40 @@ pub fn ref_row(
     on_context: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let selector = ref_row_selector(&row.id);
+    let palette = theme::palette();
     let leading = if indented {
-        theme::PANEL_PADDING_X_PX + theme::REF_ROW_INDENT_PX
+        theme::REF_ROW_PADDING_X_PX + theme::REF_ROW_INDENT_PX
     } else {
-        theme::PANEL_PADDING_X_PX
+        theme::REF_ROW_PADDING_X_PX
     };
-    let label_color = if row.current { theme::palette().text } else { theme::palette().text_muted };
+    let label_color = if row.current { palette.text } else { palette.text_muted };
+    let hover_fill = ref_row_fill(selected).unwrap_or(palette.surface);
     let base = div()
         .debug_selector(move || selector.clone())
+        .relative()
         .flex()
         .items_center()
         .gap(px(theme::REF_ROW_GAP_PX))
         .h(px(theme::REF_ROW_HEIGHT_PX))
+        .mx(px(theme::REF_ROW_INSET_PX))
         .pl(px(leading))
-        .pr(px(theme::PANEL_PADDING_X_PX))
-        .text_sm()
+        .pr(px(theme::REF_ROW_PADDING_X_PX))
+        .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+        .text_size(px(theme::REF_ROW_TEXT_PX))
+        .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
-        .when(selected, |element| element.bg(rgb(theme::palette().surface_raised)))
+        .when_some(ref_row_fill(selected), |element, fill| element.bg(rgb(fill)))
+        .when(row.current, |element| {
+            element.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(theme::REF_ROW_HEAD_BAR_PX))
+                    .bg(rgb(palette.teal)),
+            )
+        })
         .child(icon_sized(ref_glyph(row.kind), IconSize::Nav, label_color))
         .child(
             div()
@@ -52,14 +86,7 @@ pub fn ref_row(
                 .text_color(rgb(label_color))
                 .child(SharedString::from(row.label.clone())),
         )
-        .when(row.current, |element| {
-            element.child(icon_sized(IconName::Check, IconSize::Nav, theme::palette().success))
-        })
-        .when(row.ahead > 0, |element| {
-            element.child(counter(copy::ahead(row.ahead), theme::palette().success))
-        })
-        .when(row.behind > 0, |element| {
-            element.child(counter(copy::behind(row.behind), theme::palette().blue))
-        });
+        .child(counters(row));
     pressable(base, ref_row_id(&row.id), true, on_click)
+        .hover(move |style| style.bg(rgb(hover_fill)))
 }

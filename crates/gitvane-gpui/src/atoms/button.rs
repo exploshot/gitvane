@@ -1,7 +1,7 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, rgb};
+use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
-use crate::atoms::pressable;
+use crate::atoms::{IconName, IconSize, icon_sized, pressable, text_tooltip};
 use crate::theme;
 
 pub fn action_button(
@@ -38,4 +38,32 @@ pub fn text_action(
         enabled,
         on_click,
     )
+}
+
+pub fn control_button(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    label: Option<SharedString>,
+    tooltip: SharedString,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    pressable(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(theme::CONTROL_BUTTON_GAP_PX))
+            .px(px(theme::CONTROL_BUTTON_PADDING_X_PX))
+            .py(px(theme::CONTROL_BUTTON_PADDING_Y_PX))
+            .rounded(px(theme::CONTROL_BUTTON_RADIUS_PX))
+            .text_sm()
+            .child(icon_sized(glyph, IconSize::Tiny, palette.text_secondary))
+            .children(label),
+        id,
+        enabled,
+        on_click,
+    )
+    .tooltip(text_tooltip(tooltip))
+    .when(enabled, |button| button.hover(|hover| hover.bg(rgb(palette.surface_raised))))
 }

@@ -73,7 +73,7 @@ pub use operations::{
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{
-    CommandHandler, ToolbarHandler, command_options_panel, command_toolbar,
+    CommandHandler, MenuHandler, ToolbarHandler, ToolbarHandlers, command_options_panel,
     repository_toolbar_actions,
 };
 pub use repository_pull_requests::{

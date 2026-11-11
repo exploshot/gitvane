@@ -1,7 +1,6 @@
 pub const COMMAND_FETCH: &str = "Fetch";
 pub const COMMAND_PULL: &str = "Pull";
 pub const COMMAND_PUSH: &str = "Push";
-pub const COMMAND_OPTIONS_CHEVRON: &str = "▾";
 pub const COMMAND_CLOSE: &str = "Close";
 pub const COMMAND_RUN_FETCH: &str = "Fetch now";
 pub const COMMAND_RUN_PULL: &str = "Pull now";
@@ -73,3 +72,16 @@ pub fn push_ignored_hook(path: &str) -> String {
 pub fn command_value(label: &str, value: &str) -> String {
     format!("{label}: {value}")
 }
+
+pub fn command_options_of(label: &str) -> String {
+    format!("{label} options")
+}
+
+pub const TOOLBAR_COMMIT: &str = "Commit";
+pub const BRANCH_MENU: &str = "Branch actions";
+pub const NETWORK_MENU: &str = "Remote repository actions";
+pub const MENU_NEW_BRANCH: &str = "New branch…";
+pub const MENU_REBASE_INTERACTIVE: &str = "Rebase interactively…";
+pub const MENU_COMPARE_WITH_CURRENT: &str = "Compare with current…";
+pub const COMPARE_NEEDS_COMMIT: &str = "Select a commit to compare with the current HEAD";
+pub const MENU_DELETE_BRANCH: &str = "Delete branch…";

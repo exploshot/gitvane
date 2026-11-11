@@ -11,7 +11,7 @@ use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{CommandAction, CommandPlan, CommandRefusal, settle_command_failure};
-use crate::organisms::{CommandHandler, command_options_panel, command_toolbar};
+use crate::organisms::{CommandHandler, command_options_panel};
 
 impl RepositoryView {
     pub(super) fn load_command_options(&mut self, cx: &mut Context<Self>) {
@@ -180,11 +180,6 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn command_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        command_toolbar(enabled, &self.command_handler(cx))
-    }
-
     pub(super) fn command_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
         let kind = self.commands.open()?;
         let RepositoryState::Ready(data) = &self.state else {
@@ -198,7 +193,7 @@ impl RepositoryView {
         ))
     }
 
-    fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {
+    pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {
         let entity = cx.entity();
         Rc::new(move |action: CommandAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.command_action(action, cx))

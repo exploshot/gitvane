@@ -214,6 +214,7 @@ fn scripted_probe(probes: Arc<Mutex<Vec<(String, Option<String>, u16)>>>) -> Hos
         ));
         Box::pin(async {
             RemoteHostSpecs::new(HOST_CPUS, HOST_MEMORY_BYTES, HOST_KERNEL.to_owned())
+                .map_err(|error| Error::RemoteConnection { message: error.to_string() })
         })
     })
 }

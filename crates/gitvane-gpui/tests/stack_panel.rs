@@ -4,10 +4,11 @@ use gitvane_gpui::model::{
     StackAction, StackBody, StackField, StackModel, StackPlan, StackRefusal, StackSections,
 };
 use shared_types::{
-    Stack, StackBranchSummary, StackDiscoveryState, StackId, StackListing, StackNode,
-    StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackPause, StackPauseReason, StackPreview,
-    StackProvenance, StackReconciliation, StackRestorePoint, StackRestorePointStatus,
+    Stack, StackBranchCommit, StackBranchSummary, StackDiscoveryRejection, StackDiscoveryState,
+    StackEdge, StackId, StackListing, StackNode, StackNodeOutcome, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackPause, StackPauseReason, StackPreview, StackProvenance,
+    StackReconciliation, StackRestorePoint, StackRestorePointStatus,
 };
 
 const STACK_ID: &str = "stack-1";
@@ -145,9 +146,15 @@ fn branch_rows_show_outcome_and_offer_checkout_only_elsewhere() {
     let [current, other] = sections.branches.as_slice() else {
         panic!("two branch rows expected");
     };
-    assert!(current.actions.is_empty());
+    assert_eq!(current.actions, vec![(StackAction::History(0), copy::STACK_ACTION_HISTORY)]);
     assert!(current.detail.contains(copy::STACK_CHECKED_OUT));
-    assert_eq!(other.actions, vec![(StackAction::Checkout(1), copy::STACK_ACTION_CHECKOUT)]);
+    assert_eq!(
+        other.actions,
+        vec![
+            (StackAction::Checkout(1), copy::STACK_ACTION_CHECKOUT),
+            (StackAction::History(1), copy::STACK_ACTION_HISTORY),
+        ]
+    );
     assert!(other.detail.contains(copy::STACK_OUTCOME_CONFLICTED));
 }
 
@@ -273,4 +280,91 @@ fn unread_and_empty_listings_show_notices() {
     model.set_data(empty);
     assert_eq!(model.body(), StackBody::Notice(copy::STACK_NONE));
     assert_eq!(model.preview_plan(), Err(StackRefusal::NoSelection));
+}
+
+const THIRD_BRANCH: &str = "feature-c";
+const COMMIT_COUNT: usize = 2;
+const BRANCH_LANE: usize = 1;
+
+fn edge(child: &str, parent: &str) -> StackEdge {
+    StackEdge {
+        child_branch: child.to_owned(),
+        parent_branch: parent.to_owned(),
+        fork_oid: OID.to_owned(),
+        primary: true,
+    }
+}
+
+fn commit(subject: &str) -> StackBranchCommit {
+    StackBranchCommit { oid: OID.to_owned(), subject: subject.to_owned() }
+}
+
+fn listed_model(truncated: bool) -> StackModel {
+    let mut panel = data(Vec::new());
+    panel.summaries[1].commits = vec![commit("first"), commit("second")];
+    panel.summaries[1].commits_truncated = truncated;
+    let mut model = StackModel::default();
+    model.open();
+    model.set_data(panel);
+    model
+}
+
+#[test]
+fn commit_list_expands_per_branch_and_locates_commits() {
+    let mut model = listed_model(true);
+    let collapsed = sections(&model);
+    assert!(collapsed.branches.iter().all(|row| row.commits.is_empty()));
+    assert!(
+        collapsed.branches[1]
+            .actions
+            .contains(&(StackAction::ToggleCommits(1), copy::STACK_ACTION_SHOW_COMMITS))
+    );
+    assert_eq!(model.toggle_commits(1), Ok(()));
+    let expanded = sections(&model);
+    assert_eq!(expanded.branches[1].commits.len(), COMMIT_COUNT);
+    assert!(expanded.branches[1].more_commits);
+    assert!(expanded.branches[0].commits.is_empty());
+    assert_eq!(expanded.branches[1].commits[1].action, StackAction::HistoryCommit(1, 1));
+    assert_eq!(model.history_oid(1, Some(1)), Ok(OID.to_owned()));
+    assert_eq!(model.history_oid(1, Some(COMMIT_COUNT)), Err(StackRefusal::UnknownRow));
+    assert_eq!(model.history_oid(0, None), Ok(OID.to_owned()));
+    assert_eq!(model.toggle_commits(1), Ok(()));
+    assert!(sections(&model).branches[1].commits.is_empty());
+    assert_eq!(model.toggle_commits(EXPECTED_BRANCH_ROWS), Err(StackRefusal::UnknownRow));
+}
+
+#[test]
+fn rejected_candidates_are_listed_with_their_reason() {
+    let mut panel = data(Vec::new());
+    panel.listing.rejected = vec![StackDiscoveryRejection {
+        branch_names: vec![FIRST_BRANCH.to_owned(), SECOND_BRANCH.to_owned()],
+        reason: "ambiguous parent".to_owned(),
+    }];
+    let mut model = StackModel::default();
+    model.open();
+    model.set_data(panel);
+    let sections = sections(&model);
+    assert_eq!(sections.rejected.len(), 1);
+    assert!(sections.rejected[0].label.contains(SECOND_BRANCH));
+    assert_eq!(sections.rejected[0].detail, "ambiguous parent");
+}
+
+#[test]
+fn lane_rails_fork_a_second_lane_for_sibling_branches() {
+    let mut panel = data(Vec::new());
+    let mut forked = stack();
+    forked.nodes.push(node(THIRD_BRANCH));
+    forked.edges = vec![edge(SECOND_BRANCH, FIRST_BRANCH), edge(THIRD_BRANCH, FIRST_BRANCH)];
+    panel.selected = Some(forked);
+    panel.summaries.push(summary(THIRD_BRANCH, false));
+    let mut model = StackModel::default();
+    model.open();
+    model.set_data(panel);
+    let rows = sections(&model).branches;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].label, FIRST_BRANCH);
+    assert_eq!(rows[0].rail.node_lane, 0);
+    assert!(rows.iter().all(|row| !row.rail.segments.is_empty()));
+    assert!(rows.iter().any(|row| row.rail.node_lane == BRANCH_LANE));
+    assert!(rows[0].rail.segments.iter().any(|segment| segment.from_lane != segment.to_lane));
 }

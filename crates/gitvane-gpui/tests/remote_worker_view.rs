@@ -1,4 +1,6 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,14 +16,15 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
+    SLUG_REFRESH, SLUG_SETTINGS, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
+    WORKER_PANEL_SELECTOR, toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::CommitDrafts;
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
-use gitvane_gpui::views::RepositoryView;
+use gitvane_gpui::views::{RepositoryEvent, RepositoryView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -366,13 +369,21 @@ fn mount_in_window(
     cx: &mut TestAppContext,
     runtime: RepositoryRuntime,
 ) -> (Mounted, &mut VisualTestContext) {
+    mount_path_in_window(cx, runtime, ENDPOINT.into())
+}
+
+fn mount_path_in_window(
+    cx: &mut TestAppContext,
+    runtime: RepositoryRuntime,
+    path: PathBuf,
+) -> (Mounted, &mut VisualTestContext) {
     cx.executor().allow_parking();
     let messages = cx.new(|_| MessageCentre::new());
     let jobs = cx.new(|_| BackgroundJobs::new());
     let drafts = Rc::new(RefCell::new(CommitDrafts::default()));
     let (shared_messages, shared_jobs) = (messages.clone(), jobs.clone());
     let (view, window) = cx.add_window_view(|_, cx| {
-        RepositoryView::new(runtime, ENDPOINT.into(), shared_messages, shared_jobs, drafts, cx)
+        RepositoryView::new(runtime, path, shared_messages, shared_jobs, drafts, cx)
     });
     (Mounted { view, messages, jobs }, window)
 }
@@ -431,5 +442,87 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
     let shown = summaries(&mounted, window);
     assert!(!shown.iter().any(|summary| summary == copy::WORKER_LAUNCH_FAILED));
+    drop(mounted.view);
+}
+
+struct LocalFixture {
+    _tokio: Runtime,
+    _root: tempfile::TempDir,
+    repository: tempfile::TempDir,
+    runtime: RepositoryRuntime,
+}
+
+fn local_fixture() -> LocalFixture {
+    let tokio = Runtime::new().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let repository = tempfile::tempdir().unwrap();
+    assert!(Command::new("git").arg("init").arg(repository.path()).status().unwrap().success());
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
+    let dashboard = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .unwrap(),
+    );
+    tokio.block_on(dashboard.open_repository(repository.path().to_path_buf())).unwrap();
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), dashboard);
+    LocalFixture { _tokio: tokio, _root: root, repository, runtime }
+}
+
+fn repository_loads_finished(mounted: &Mounted, cx: &VisualTestContext) -> usize {
+    mounted.jobs.read_with(cx, |jobs, _| {
+        jobs.finished().iter().filter(|job| job.label == copy::JOB_LOADING_REPOSITORY).count()
+    })
+}
+
+#[test]
+fn the_refresh_action_requests_a_repository_reload() {
+    let fixture = local_fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_path_in_window(
+        &mut cx,
+        fixture.runtime.clone(),
+        fixture.repository.path().to_path_buf(),
+    );
+    wait_redrawn(window, "initial repository load", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_REFRESH).to_string()).is_some()
+    });
+    let initial = 1;
+    wait_redrawn(window, "initial load to finish", |cx| {
+        repository_loads_finished(&mounted, cx) >= initial
+    });
+    let before = repository_loads_finished(&mounted, window);
+    wait_redrawn(window, "reload after refresh", |cx| {
+        support::click(cx, toolbar_action_id(SLUG_REFRESH).to_string());
+        repository_loads_finished(&mounted, cx) > before
+    });
+    assert!(repository_loads_finished(&mounted, window) > before);
+    drop(mounted.view);
+}
+
+#[test]
+fn the_settings_action_emits_the_settings_event() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    wait_redrawn(window, "settings action", |cx| {
+        support::bounds(cx, toolbar_action_id(SLUG_SETTINGS).to_string()).is_some()
+    });
+    let emitted = Rc::new(Cell::new(false));
+    let seen = Rc::clone(&emitted);
+    let _subscription = window.update(|_, cx| {
+        cx.subscribe(&mounted.view, move |_, event: &RepositoryEvent, _| {
+            seen.set(matches!(event, RepositoryEvent::Settings));
+        })
+    });
+    assert!(!emitted.get());
+    support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
+    window.run_until_parked();
+    assert!(emitted.get());
     drop(mounted.view);
 }

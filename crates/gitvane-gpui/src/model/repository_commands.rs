@@ -1,12 +1,15 @@
+use std::path::Path;
+
 use shared_errors::{Error, Result};
 use shared_types::{
     FetchOutcome, FetchRequest, PullOutcome, PullPolicy, PullRefusalReason, PullRequest,
     PullStatus, PushOutcome, PushRequest, PushWarning, RemoteEntry, RepositoryCommandOptions,
-    RepositoryUnavailableReason,
+    RepositoryEndpoint, RepositoryUnavailableReason, parse_repository_endpoint,
 };
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::copy;
+use crate::element_ids;
 use crate::messages::MessageSeverity;
 use crate::model::unavailable_reason;
 
@@ -15,6 +18,7 @@ type Planned<T> = std::result::Result<T, CommandRefusal>;
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
+const REASON_PATH_NOT_UTF8: &str = "path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandKind {
@@ -66,6 +70,50 @@ impl CommandKind {
             (Self::Push, _) => copy::PUSH_FAILED,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolbarAction {
+    Refresh,
+    Settings,
+}
+
+impl ToolbarAction {
+    pub const ALL: [Self; 2] = [Self::Refresh, Self::Settings];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Refresh => element_ids::SLUG_REFRESH,
+            Self::Settings => element_ids::SLUG_SETTINGS,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Refresh => copy::REPOSITORY_REFRESH,
+            Self::Settings => copy::REPOSITORY_SETTINGS,
+        }
+    }
+
+    pub fn requires_ready(self) -> bool {
+        match self {
+            Self::Refresh => true,
+            Self::Settings => false,
+        }
+    }
+}
+
+pub fn remote_host_label(path: &Path) -> Result<Option<String>> {
+    let text = path.to_str().ok_or_else(|| Error::RepositoryUriInvalid {
+        input: path.to_string_lossy().into_owned(),
+        reason: REASON_PATH_NOT_UTF8,
+    })?;
+    Ok(match parse_repository_endpoint(text)? {
+        RepositoryEndpoint::Remote { host, port, path } => {
+            Some(copy::remote_host(&host, port, &path))
+        }
+        RepositoryEndpoint::Local { .. } => None,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

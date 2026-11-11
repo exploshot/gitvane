@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use shared_types::{
-    BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchRemovalRequest, StashApplyRequest, StashDropRequest, StashEntry, StashSaveRequest,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
-    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree, WorktreeUnavailableReason,
+    BranchCreateRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
+    BranchHygieneReport, BranchRemovalRequest, RemoteEntry, StashApplyRequest, StashDropRequest,
+    StashEntry, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
+    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
+    SubmodulePresence, SubtreeEntry, SubtreeListing, SubtreePullRequest, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -16,9 +17,9 @@ use crate::element_ids;
 pub const DEFAULT_STALE_AFTER_DAYS: u32 = 30;
 const FORBIDDEN_NAME_CHARACTERS: [char; 2] = ['/', '\\'];
 const HIDDEN_NAME_PREFIX: char = '.';
+const BRANCH_START_POINT: &str = "HEAD";
 const WORKTREE_REMOVE_WITHOUT_FORCE: u8 = 0;
 const SUBTREE_DEFAULT_REF: &str = "HEAD";
-const DETAIL_SEPARATOR: &str = " \u{b7} ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagementTab {
@@ -27,11 +28,20 @@ pub enum ManagementTab {
     Submodules,
     Subtrees,
     BranchHealth,
+    Branches,
+    Remotes,
 }
 
 impl ManagementTab {
-    pub const ALL: [Self; 5] =
-        [Self::Worktrees, Self::Stashes, Self::Submodules, Self::Subtrees, Self::BranchHealth];
+    pub const ALL: [Self; 7] = [
+        Self::Worktrees,
+        Self::Stashes,
+        Self::Submodules,
+        Self::Subtrees,
+        Self::BranchHealth,
+        Self::Branches,
+        Self::Remotes,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -40,6 +50,8 @@ impl ManagementTab {
             Self::Submodules => copy::MANAGE_SUBMODULES,
             Self::Subtrees => copy::MANAGE_SUBTREES,
             Self::BranchHealth => copy::MANAGE_BRANCH_HEALTH,
+            Self::Branches => copy::MANAGE_BRANCHES,
+            Self::Remotes => copy::MANAGE_REMOTES,
         }
     }
 
@@ -50,6 +62,8 @@ impl ManagementTab {
             Self::Submodules => element_ids::SLUG_SUBMODULES,
             Self::Subtrees => element_ids::SLUG_SUBTREES,
             Self::BranchHealth => element_ids::SLUG_BRANCH_HEALTH,
+            Self::Branches => element_ids::SLUG_BRANCHES,
+            Self::Remotes => element_ids::SLUG_REMOTES,
         }
     }
 
@@ -64,6 +78,16 @@ impl ManagementTab {
                 placeholder: copy::STASH_MESSAGE_PLACEHOLDER,
                 submit_label: copy::STASH_SAVE,
                 submit: ManagementAction::SaveStash,
+            }),
+            Self::Branches => Some(ManagementInput {
+                placeholder: copy::BRANCH_NAME_PLACEHOLDER,
+                submit_label: copy::BRANCH_CREATE,
+                submit: ManagementAction::CreateBranch,
+            }),
+            Self::Remotes => Some(ManagementInput {
+                placeholder: copy::REMOTE_ADD_PLACEHOLDER,
+                submit_label: copy::REMOTE_ADD,
+                submit: ManagementAction::AddRemote,
             }),
             Self::Submodules | Self::Subtrees | Self::BranchHealth => None,
         }
@@ -83,6 +107,10 @@ pub enum ManagementAction {
     Close,
     AddWorktree,
     SaveStash,
+    CreateBranch,
+    AddRemote,
+    RenameRemote(usize),
+    RemoveRemote(usize),
     RemoveWorktree(usize),
     ApplyStash(usize),
     DropStash(usize),
@@ -118,6 +146,8 @@ pub enum ManagementRefusal {
     InvalidName,
     NoParent,
     NoSubtreeRemote,
+    RemoteSpec,
+    RemoteName,
 }
 
 impl ManagementRefusal {
@@ -127,6 +157,8 @@ impl ManagementRefusal {
             Self::InvalidName => copy::REFUSAL_NAME_INVALID,
             Self::NoParent => copy::REFUSAL_NO_PARENT,
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
+            Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
+            Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
         }
     }
 }
@@ -152,6 +184,7 @@ enum Pending {
     DropStash(usize),
     RemoveBranch(usize),
     RemoveSubmodule(usize),
+    RemoveRemote(usize),
 }
 
 #[derive(Debug, Default)]
@@ -163,6 +196,7 @@ pub struct ManagementModel {
     inspection: Option<SubmoduleInspection>,
     subtrees: Option<SubtreeListing>,
     hygiene: Option<BranchHygieneReport>,
+    remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
 }
 
@@ -184,11 +218,17 @@ impl ManagementModel {
             }
             ManagementTab::Subtrees => self.subtrees = None,
             ManagementTab::BranchHealth => self.hygiene = None,
+            ManagementTab::Branches | ManagementTab::Remotes => {}
         }
     }
 
     pub fn close(&mut self) {
-        *self = Self::default();
+        let remotes = std::mem::take(&mut self.remotes);
+        *self = Self { remotes, ..Self::default() };
+    }
+
+    pub fn set_remotes(&mut self, remotes: Vec<RemoteEntry>) {
+        self.remotes = remotes;
     }
 
     pub fn draft(&self) -> &str {
@@ -235,6 +275,10 @@ impl ManagementModel {
         self.pending = Some(Pending::RemoveBranch(index));
     }
 
+    pub fn request_remote_removal(&mut self, index: usize) {
+        self.pending = Some(Pending::RemoveRemote(index));
+    }
+
     pub fn cancel(&mut self) {
         self.pending = None;
     }
@@ -265,6 +309,15 @@ impl ManagementModel {
                 confirm: copy::SUBMODULE_REMOVE,
                 subject: copy::remove_submodule_subject(&self.submodule_path(index)?),
             }),
+            Pending::RemoveRemote(index) => {
+                let remote = self.remotes.get(index)?;
+                Some(ManagementConfirmation {
+                    title: copy::REMOVE_REMOTE_TITLE,
+                    warning: copy::REMOVE_REMOTE_WARNING,
+                    confirm: copy::REMOTE_REMOVE,
+                    subject: copy::remove_remote_subject(&remote.name),
+                })
+            }
             Pending::RemoveBranch(index) => {
                 let report = self.hygiene.as_ref()?;
                 let row = report.health.as_ref()?.rows.get(index)?;
@@ -286,6 +339,7 @@ impl ManagementModel {
             }
             Pending::DropStash(index) => stashes.get(index).map(drop_stash_plan),
             Pending::RemoveBranch(index) => self.branch_removal_plan(index),
+            Pending::RemoveRemote(index) => self.remotes.get(index).map(remove_remote_plan),
             Pending::RemoveSubmodule(index) => {
                 self.submodule_plan(ManagementAction::RemoveSubmodule(index))
             }
@@ -325,6 +379,51 @@ impl ManagementModel {
             },
             job: copy::JOB_ADDING_WORKTREE,
             failure: copy::WORKTREE_ADD_FAILED,
+        })
+    }
+
+    pub fn create_branch(&self) -> Result<ManagementPlan, ManagementRefusal> {
+        let name = self.draft.trim();
+        if name.is_empty() {
+            return Err(ManagementRefusal::EmptyName);
+        }
+        Ok(ManagementPlan {
+            operation: MutationOperation::CreateBranch {
+                request: BranchCreateRequest {
+                    branch_name: name.to_owned(),
+                    start_point: BRANCH_START_POINT.to_owned(),
+                },
+            },
+            job: copy::JOB_CREATING_BRANCH,
+            failure: copy::BRANCH_CREATE_FAILED,
+        })
+    }
+
+    pub fn add_remote(&self) -> Result<ManagementPlan, ManagementRefusal> {
+        let mut words = self.draft.split_whitespace();
+        let (Some(name), Some(url), None) = (words.next(), words.next(), words.next()) else {
+            return Err(ManagementRefusal::RemoteSpec);
+        };
+        Ok(ManagementPlan {
+            operation: MutationOperation::AddRemote { name: name.to_owned(), url: url.to_owned() },
+            job: copy::JOB_ADDING_REMOTE,
+            failure: copy::REMOTE_ADD_FAILED,
+        })
+    }
+
+    pub fn rename_remote(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
+        let remote = self.remotes.get(index).ok_or(ManagementRefusal::RemoteName)?;
+        let mut words = self.draft.split_whitespace();
+        let (Some(new_name), None) = (words.next(), words.next()) else {
+            return Err(ManagementRefusal::RemoteName);
+        };
+        Ok(ManagementPlan {
+            operation: MutationOperation::RenameRemote {
+                old_name: remote.name.clone(),
+                new_name: new_name.to_owned(),
+            },
+            job: copy::JOB_RENAMING_REMOTE,
+            failure: copy::REMOTE_RENAME_FAILED,
         })
     }
 
@@ -397,6 +496,10 @@ impl ManagementModel {
             | ManagementAction::Close
             | ManagementAction::AddWorktree
             | ManagementAction::SaveStash
+            | ManagementAction::CreateBranch
+            | ManagementAction::AddRemote
+            | ManagementAction::RenameRemote(_)
+            | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)
             | ManagementAction::ApplyStash(_)
             | ManagementAction::DropStash(_)
@@ -495,6 +598,10 @@ impl ManagementModel {
                     rows_or(entries.chain(incomplete), copy::SUBTREE_EMPTY)
                 }
             },
+            Some(ManagementTab::Branches) => ManagementBody::Notice(copy::BRANCH_CREATE_HINT),
+            Some(ManagementTab::Remotes) => {
+                rows_or(self.remotes.iter().enumerate().map(remote_row), copy::REMOTES_EMPTY)
+            }
             Some(ManagementTab::BranchHealth) => match &self.hygiene {
                 None => ManagementBody::Loading,
                 Some(report) => match &report.health {
@@ -534,7 +641,7 @@ pub fn stash_label(stash: &StashEntry) -> String {
 }
 
 fn join(parts: impl IntoIterator<Item = String>) -> String {
-    parts.into_iter().collect::<Vec<_>>().join(DETAIL_SEPARATOR)
+    parts.into_iter().collect::<Vec<_>>().join(copy::DETAIL_SEPARATOR)
 }
 
 fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
@@ -558,6 +665,25 @@ pub fn remove_worktree_plan(worktree: &Worktree) -> ManagementPlan {
         operation,
         job: copy::JOB_REMOVING_WORKTREE,
         failure: copy::WORKTREE_REMOVE_FAILED,
+    }
+}
+
+fn remove_remote_plan(remote: &RemoteEntry) -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::RemoveRemote { name: remote.name.clone() },
+        job: copy::JOB_REMOVING_REMOTE,
+        failure: copy::REMOTE_REMOVE_FAILED,
+    }
+}
+
+fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
+    ManagementRow {
+        label: remote.name.clone(),
+        detail: remote.sanitized_url.clone(),
+        actions: vec![
+            (ManagementAction::RenameRemote(index), copy::REMOTE_RENAME),
+            (ManagementAction::RemoveRemote(index), copy::REMOTE_REMOVE),
+        ],
     }
 }
 
@@ -663,7 +789,7 @@ fn checkout_line(checkout: &SubmoduleCheckout) -> String {
         SubmoduleCheckout::Refused { .. } => copy::SUBMODULE_REFUSED.to_owned(),
         SubmoduleCheckout::Unreadable { .. } => copy::SUBMODULE_UNREADABLE.to_owned(),
         SubmoduleCheckout::Available { head, dirty, .. } => {
-            format!("{}{DETAIL_SEPARATOR}{}", head_line(head), dirty_line(dirty))
+            format!("{}{}{}", head_line(head), copy::DETAIL_SEPARATOR, dirty_line(dirty))
         }
     }
 }

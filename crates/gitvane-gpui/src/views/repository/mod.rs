@@ -36,16 +36,17 @@ use crate::model::{
     DiscardTarget, FileInspection, FileLocation, GraphModel, HunkAction as HunkKind,
     InspectionEffect, InspectionMode, InspectorLayout, LoadEffect, LoadGate, ManagementModel,
     OperationsModel, PageEffect, RepositoryData, RepositoryShortcut, SplitDrag, SplitSide,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    close_surfaces, sidebar_sections, unavailable_line, watch_start_effect,
+    ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, close_surfaces, remote_host_label, sidebar_sections, unavailable_line,
+    watch_start_effect,
 };
 use crate::molecules::{empty_state, hunk_actions};
 use crate::organisms::{
     AuthorFields, CommitAction, CommitComposer, CommitDetail, CommitGraph, CommitSelect,
     DetailActions, DetailIntent, DiffViewer, FileAction, HunkAction, IntentAction, LayoutAction,
-    SelectRef, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, commit_composer,
-    commit_detail, commit_graph, diff_viewer, discard_confirmation, repository_sidebar,
-    working_tree,
+    SelectRef, ToolbarHandler, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    commit_composer, commit_detail, commit_graph, diff_viewer, discard_confirmation,
+    repository_sidebar, repository_toolbar_actions, working_tree,
 };
 use crate::runtime::{
     RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
@@ -70,6 +71,7 @@ enum RepositoryState {
 
 pub enum RepositoryEvent {
     Closed,
+    Settings,
     Open(PathBuf),
 }
 
@@ -109,6 +111,7 @@ pub struct RepositoryView {
     author_email_focus: FocusHandle,
     conflict_focus: FocusHandle,
     identity: Option<CommitIdentity>,
+    remote_host: Option<String>,
     sidebar_width: f32,
     inspector: InspectorLayout,
     drag: Option<SplitDrag>,
@@ -143,6 +146,15 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Self {
         let remote = workers::remote_endpoint(&path).is_some();
+        let remote_host = match remote_host_label(&path) {
+            Ok(label) => label,
+            Err(error) => {
+                messages.update(cx, |messages, cx| {
+                    messages.push(copy::REMOTE_HOST_LABEL_FAILED, Some(error.to_string()), cx)
+                });
+                None
+            }
+        };
         let followed = messages.clone();
         let mut composer = ComposerModel::default();
         if let Some(draft) = drafts.borrow_mut().take(&path) {
@@ -184,6 +196,7 @@ impl RepositoryView {
             author_email_focus: cx.focus_handle(),
             conflict_focus: cx.focus_handle(),
             identity: None,
+            remote_host,
             sidebar_width: theme::SIDEBAR_DEFAULT_WIDTH_PX,
             inspector: InspectorLayout::default(),
             drag: None,
@@ -249,6 +262,7 @@ impl RepositoryView {
                     }
                     None => messages.dismiss_group(TAGS_MESSAGE_GROUP, cx),
                 });
+                self.management.set_remotes(data.remotes.clone());
                 self.load_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
@@ -745,6 +759,25 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn toolbar_action(&mut self, action: ToolbarAction, cx: &mut Context<Self>) {
+        match action {
+            ToolbarAction::Refresh => self.reload(cx),
+            ToolbarAction::Settings => cx.emit(RepositoryEvent::Settings),
+        }
+    }
+
+    fn toolbar_actions(&self, cx: &mut Context<Self>) -> Div {
+        let entity = cx.entity();
+        let handler: ToolbarHandler = Rc::new(move |action: ToolbarAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.toolbar_action(action, cx))
+        });
+        repository_toolbar_actions(
+            matches!(self.state, RepositoryState::Ready(_)),
+            self.remote_host.clone(),
+            &handler,
+        )
+    }
+
     fn refresh_working(&mut self, cx: &mut Context<Self>) {
         self.load_working(cx);
         if let Some(side) = self.working_side {
@@ -1158,6 +1191,7 @@ impl RepositoryView {
                     .text_color(rgb(theme::TEAL))
                     .child(SharedString::from(name))
             }))
+            .child(self.toolbar_actions(cx))
             .child(self.command_toolbar(cx))
             .child(self.operations_toolbar(cx))
             .child(self.management_toolbar(cx))

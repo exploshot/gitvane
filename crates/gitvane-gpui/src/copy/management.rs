@@ -3,7 +3,37 @@ pub const MANAGE_STASHES: &str = "Stashes";
 pub const MANAGE_SUBMODULES: &str = "Submodules";
 pub const MANAGE_SUBTREES: &str = "Subtrees";
 pub const MANAGE_BRANCH_HEALTH: &str = "Branch health";
+pub const MANAGE_BRANCHES: &str = "Branch";
+pub const MANAGE_REMOTES: &str = "Remotes";
 pub const MANAGE_CLOSE: &str = "Close";
+
+pub const BRANCH_CREATE: &str = "Create branch";
+pub const BRANCH_NAME_PLACEHOLDER: &str = "New branch name";
+pub const BRANCH_CREATE_HINT: &str =
+    "Creates a branch at the current commit; the checkout stays where it is.";
+pub const JOB_CREATING_BRANCH: &str = "Creating branch";
+pub const BRANCH_CREATE_FAILED: &str = "Could not create the branch";
+
+pub const REMOTE_ADD: &str = "Add remote";
+pub const REMOTE_ADD_PLACEHOLDER: &str = "Name and URL, e.g. origin https://host/repo.git";
+pub const REMOTE_RENAME: &str = "Rename to typed name";
+pub const REMOTE_REMOVE: &str = "Remove";
+pub const REMOTES_EMPTY: &str = "No configured remotes";
+pub const JOB_ADDING_REMOTE: &str = "Adding remote";
+pub const JOB_RENAMING_REMOTE: &str = "Renaming remote";
+pub const JOB_REMOVING_REMOTE: &str = "Removing remote";
+pub const REMOTE_ADD_FAILED: &str = "Could not add the remote";
+pub const REMOTE_RENAME_FAILED: &str = "Could not rename the remote";
+pub const REMOTE_REMOVE_FAILED: &str = "Could not remove the remote";
+pub const REFUSAL_REMOTE_SPEC: &str = "Enter the remote name and URL separated by a space";
+pub const REFUSAL_REMOTE_NAME: &str = "Enter one new remote name";
+pub const REMOVE_REMOTE_TITLE: &str = "Remove this remote?";
+pub const REMOVE_REMOTE_WARNING: &str =
+    "The remote and its remote-tracking branches are deleted from this repository.";
+
+pub fn remove_remote_subject(name: &str) -> String {
+    format!("{REMOTE_REMOVE} {name}")
+}
 
 pub const WORKTREE_ADD: &str = "Add worktree";
 pub const WORKTREE_NAME_PLACEHOLDER: &str = "New branch name";

@@ -242,6 +242,7 @@ impl AppShell {
                 this.show_page(cx);
             }
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),
+            RepositoryEvent::Settings => this.open_settings(SettingsDestination::Repository, cx),
         })
         .detach();
         self.repository = Some(OpenRepository { view, path, label });

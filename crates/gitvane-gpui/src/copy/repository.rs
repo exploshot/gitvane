@@ -30,3 +30,14 @@ pub const REPOSITORY_PATH_UNNAMED: &str = "The repository path has no directory 
 pub fn ref_overflow(count: usize) -> String {
     format!("+{count}")
 }
+pub const REPOSITORY_REFRESH: &str = "Refresh";
+pub const REPOSITORY_SETTINGS: &str = "Settings";
+pub const REMOTE_HOST_LABEL_FAILED: &str = "Could not read the remote repository host";
+pub const DETAIL_SEPARATOR: &str = " \u{b7} ";
+
+pub fn remote_host(host: &str, port: Option<u16>, path: &str) -> String {
+    match port {
+        Some(port) => format!("{host}:{port}{DETAIL_SEPARATOR}{path}"),
+        None => format!("{host}{DETAIL_SEPARATOR}{path}"),
+    }
+}

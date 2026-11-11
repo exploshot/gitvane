@@ -4,17 +4,48 @@ use gpui::prelude::*;
 use gpui::{App, Div, div, px, rgb};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
-use crate::atoms::{action_button, action_click, muted_text, text_action};
+use crate::atoms::{
+    ActionHandler, BadgeTone, action_button, action_click, badge, muted_text, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, command_options_id, command_run_id,
+    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
+    command_options_id, command_run_id, toolbar_action_id,
 };
-use crate::model::{CommandAction, CommandKind, default_remote_name, policy_label};
+use crate::model::{CommandAction, CommandKind, ToolbarAction, default_remote_name, policy_label};
 use crate::molecules::{muted_row, option_row};
 use crate::theme;
 
 pub type CommandHandler = Rc<dyn Fn(CommandAction, &mut App)>;
+
+pub type ToolbarHandler = ActionHandler<ToolbarAction>;
+
+pub fn repository_toolbar_actions(
+    ready: bool,
+    remote_host: Option<String>,
+    on_action: &ToolbarHandler,
+) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .children(remote_host.map(|label| {
+            div()
+                .debug_selector(|| REMOTE_HOST_SELECTOR.to_owned())
+                .child(badge(label, BadgeTone::Accent))
+        }))
+        .children(ToolbarAction::ALL.map(|action| {
+            div().debug_selector(|| toolbar_action_id(action.slug()).to_string()).child(
+                action_button(
+                    toolbar_action_id(action.slug()),
+                    action.label(),
+                    ready || !action.requires_ready(),
+                    action_click(on_action, action),
+                ),
+            )
+        }))
+}
 
 pub fn command_toolbar(enabled: bool, on_action: &CommandHandler) -> Div {
     div().flex().items_center().gap_1().children(CommandKind::ALL.map(|kind| {

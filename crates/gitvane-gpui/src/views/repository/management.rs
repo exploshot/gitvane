@@ -101,6 +101,10 @@ impl RepositoryView {
                     Err(refusal) => self.refuse_management(refusal.line(), cx),
                 }
             }
+            ManagementAction::AddSubtree => match self.management.add_subtree() {
+                Ok(plan) => self.spawn_management_plan(plan, cx),
+                Err(refusal) => self.refuse_management(refusal.line(), cx),
+            },
             ManagementAction::Confirm => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => self.management.confirm(&data.stashes),

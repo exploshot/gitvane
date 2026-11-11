@@ -16,10 +16,11 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCHES, SLUG_REFRESH, SLUG_SETTINGS,
-    SLUG_SUBTREES,
-    WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR, commit_row_selector, management_action_id, management_tab_id, ref_row_selector,
-    toolbar_action_id,
+    MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, SLUG_BRANCHES, SLUG_REFRESH,
+    SLUG_SETTINGS, SLUG_SUBTREES, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR,
+    WORKER_PANEL_SELECTOR, commit_row_selector, management_action_id, management_tab_id,
+    ref_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;

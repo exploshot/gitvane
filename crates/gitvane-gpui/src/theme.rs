@@ -6,33 +6,34 @@ use shared_types::durable::{
 };
 
 const BASE_REM_PX: f32 = 16.0;
-const PERCENT: f32 = 100.0;
-const PERCENT_INT: u32 = 100;
+const PERCENT: u32 = 100;
 const ROW_PADDING_COMPACT_PX: f32 = 8.0;
 const ROW_PADDING_COMFORTABLE_PX: f32 = 12.0;
 const ROW_PADDING_SPACIOUS_PX: f32 = 16.0;
 
 const ALPHA_MAX: u32 = 255;
 const ALPHA_ROUNDING: u32 = 50;
+const CHANNEL_ROUNDING: u32 = ALPHA_MAX / 2;
+const RGB_CHANNELS: u32 = 3;
 const BYTE_BITS: u32 = 8;
 const BYTE_MASK: u32 = 0xff;
 
 pub const fn tint(rgb: u32, percent: u32) -> u32 {
-    (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT_INT)
+    (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT)
 }
 
 pub const fn solid(rgb: u32) -> u32 {
-    tint(rgb, PERCENT_INT)
+    tint(rgb, PERCENT)
 }
 
 pub fn composite(base: u32, overlay: u32) -> u32 {
     let alpha = overlay & BYTE_MASK;
     let source = overlay >> BYTE_BITS;
-    (0..3).fold(0, |color, channel| {
+    (0..RGB_CHANNELS).fold(0, |color, channel| {
         let shift = channel * BYTE_BITS;
         let over = (source >> shift) & BYTE_MASK;
         let under = (base >> shift) & BYTE_MASK;
-        let mixed = (over * alpha + under * (ALPHA_MAX - alpha) + ALPHA_MAX / 2) / ALPHA_MAX;
+        let mixed = (over * alpha + under * (ALPHA_MAX - alpha) + CHANNEL_ROUNDING) / ALPHA_MAX;
         color | (mixed << shift)
     })
 }
@@ -97,6 +98,7 @@ const DARK_ACCENT_BG_PERCENT: u32 = 8;
 const LIGHT_ACCENT_BG_PERCENT: u32 = 10;
 
 const DARK_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, true);
+const LIGHT_VIOLET: AccentTone = accent_tone(AppearanceAccent::Violet, false);
 
 const DARK: Palette = Palette {
     is_dark: true,
@@ -180,6 +182,11 @@ const LIGHT: Palette = Palette {
     ref_pink_edge: tint(0xc13e83, 30),
     ref_amber: tint(0x9c6900, 10),
     ref_amber_edge: tint(0x9c6900, 28),
+    ref_accent: tint(LIGHT_VIOLET.color, REF_ACCENT_PERCENT),
+    ref_accent_edge: tint(LIGHT_VIOLET.color, REF_ACCENT_EDGE_PERCENT),
+    branch_current: tint(0x087f73, 6),
+    accent: LIGHT_VIOLET.color,
+    accent_bg: LIGHT_VIOLET.background,
     ..DARK
 };
 
@@ -249,7 +256,7 @@ pub fn resolve(appearance: &AppearanceSettings, system_dark: bool) -> Palette {
         ref_accent_edge: tint(tone.color, REF_ACCENT_EDGE_PERCENT),
         row_padding_y_px: row_padding(appearance.density),
         font_size_px: f32::from(appearance.font_size_px),
-        rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT,
+        rem_size_px: BASE_REM_PX * f32::from(appearance.scale_percent) / PERCENT as f32,
         ..base
     }
 }
@@ -281,7 +288,7 @@ pub fn preview(draft: AppearanceDraft, cx: &mut App) {
         current.set(match draft {
             AppearanceDraft::FontSize(px) => Palette { font_size_px: f32::from(px), ..shown },
             AppearanceDraft::ScalePercent(percent) => {
-                Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT, ..shown }
+                Palette { rem_size_px: BASE_REM_PX * f32::from(percent) / PERCENT as f32, ..shown }
             }
         })
     });
@@ -395,7 +402,6 @@ pub const SIDEBAR_DEFAULT_WIDTH_PX: f32 = 280.0;
 pub const SIDEBAR_MIN_WIDTH_PX: f32 = 200.0;
 pub const SIDEBAR_MAX_WIDTH_PX: f32 = 520.0;
 pub const SPLIT_HANDLE_WIDTH_PX: f32 = 4.0;
-pub const ISLAND_HANDLE_WIDTH_PX: f32 = ISLAND_GAP_PX;
 pub const DIFF_DEFAULT_HEIGHT_PX: f32 = 360.0;
 pub const DIFF_MIN_HEIGHT_PX: f32 = 140.0;
 pub const DIFF_MAX_HEIGHT_PX: f32 = 640.0;

@@ -6,15 +6,17 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR,
-    STACK_PANEL_SELECTOR,
+    INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_PANEL_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_SIDEBAR_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, STACK_PANEL_SELECTOR,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::RepositorySurface;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -24,6 +26,8 @@ mod support;
 const NULL_DEVICE: &str = "/dev/null";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const ISLANDS: [&str; 3] =
+    [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
 const SURFACES: [(RepositorySurface, &str); 7] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
@@ -59,6 +63,10 @@ impl Mounted<'_> {
 
     fn present(&mut self, selector: &str) -> bool {
         support::bounds(self.cx, selector.to_owned()).is_some()
+    }
+
+    fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        support::bounds(self.cx, selector.to_owned())
     }
 
     fn open(&mut self, surface: RepositorySurface) {
@@ -165,4 +173,28 @@ fn the_pull_request_surface_replaces_each_other_surface_and_is_replaced_by_it() 
         population += 1;
     }
     assert_eq!(population, SURFACES.len() - 1);
+}
+
+#[test]
+fn three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted =
+        mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
+    mounted.redraw();
+    let islands: Vec<_> = ISLANDS.iter().filter_map(|selector| mounted.bounds(selector)).collect();
+    assert_eq!(islands.len(), ISLANDS.len());
+    let stage = mounted.bounds(SHELL_STAGE_SELECTOR);
+    let view = mounted.bounds(REPOSITORY_VIEW_SELECTOR);
+    assert!(stage.is_some() && view.is_some());
+    let gap = gpui::px(theme::ISLAND_GAP_PX);
+    let [sidebar, centre, inspector] = [islands[0], islands[1], islands[2]];
+    assert_eq!(centre.left() - sidebar.right(), gap);
+    assert_eq!(inspector.left() - centre.right(), gap);
+    if let (Some(stage), Some(view)) = (stage, view) {
+        assert_eq!(view.left() - stage.left(), gap);
+        assert_eq!(view.top() - stage.top(), gap);
+        assert_eq!(stage.right() - view.right(), gap);
+        assert_eq!(stage.bottom() - view.bottom(), gap);
+    }
 }

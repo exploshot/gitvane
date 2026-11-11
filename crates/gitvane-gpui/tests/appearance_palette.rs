@@ -1,5 +1,7 @@
+use gitvane_gpui::atoms::{SurfaceStyle, SurfaceVariant, surface_style};
 use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, Platform, ShortcutRegistry};
-use gitvane_gpui::theme::resolve;
+use gitvane_gpui::theme::{apply, resolve};
+use gpui::TestAppContext;
 use shared_errors::Error;
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, KeyboardSettings, SurfaceDensity,
@@ -39,16 +41,11 @@ fn appearance(theme: AppearanceTheme, accent: AppearanceAccent) -> AppearanceSet
 
 #[test]
 fn every_theme_and_accent_resolves() {
-    let themes = variants::<AppearanceTheme>(THEME_KEY);
     let accents = variants::<AppearanceAccent>(ACCENT_KEY);
     let mut accent_colors = Vec::new();
     for accent in &accents {
         let dark = resolve(&appearance(AppearanceTheme::Dark, *accent), true);
         accent_colors.push(dark.accent);
-        for theme in &themes {
-            let palette = resolve(&appearance(*theme, *accent), true);
-            assert_eq!(palette.accent == dark.accent, palette.is_dark);
-        }
     }
     accent_colors.sort_unstable();
     accent_colors.dedup();
@@ -102,12 +99,12 @@ const VUE_DARK_BORDER: u32 = 0x232733;
 const VUE_DARK_MUTED: u32 = 0x8b95a5;
 const VUE_DARK_ACCENT: u32 = 0xa99aff;
 const VUE_LIGHT_SEMANTICS: [u32; 3] = [0x218739, 0xc9362b, 0x9c6900];
-const VUE_DARK_ACCENTS: [(AppearanceAccent, u32); 5] = [
-    (AppearanceAccent::Violet, 0xa99aff),
-    (AppearanceAccent::Blue, 0x7cadff),
-    (AppearanceAccent::Teal, 0x4dd8c7),
-    (AppearanceAccent::Rose, 0xf38aaa),
-    (AppearanceAccent::Amber, 0xe5b84c),
+const VUE_ACCENTS: [(AppearanceAccent, u32, u32); 5] = [
+    (AppearanceAccent::Violet, 0xa99aff, 0x6554d9),
+    (AppearanceAccent::Blue, 0x7cadff, 0x2367c9),
+    (AppearanceAccent::Teal, 0x4dd8c7, 0x0b705c),
+    (AppearanceAccent::Rose, 0xf38aaa, 0xa92f67),
+    (AppearanceAccent::Amber, 0xe5b84c, 0x815000),
 ];
 const ALPHA_MASK: u32 = 0xff;
 const OPAQUE: u32 = 0xff;
@@ -126,15 +123,50 @@ fn dark_palette_matches_the_vue_tokens() {
 #[test]
 fn accent_options_match_the_vue_palette_per_theme() {
     let accents = variants::<AppearanceAccent>(ACCENT_KEY);
-    assert_eq!(accents.len(), VUE_DARK_ACCENTS.len());
-    for (accent, expected) in VUE_DARK_ACCENTS {
+    assert_eq!(accents.len(), VUE_ACCENTS.len());
+    for (accent, expected_dark, expected_light) in VUE_ACCENTS {
         let dark = resolve(&appearance(AppearanceTheme::Dark, accent), true);
         let light = resolve(&appearance(AppearanceTheme::Light, accent), true);
-        assert_eq!(dark.accent, expected);
-        assert_ne!(light.accent, dark.accent);
+        assert_eq!(dark.accent, expected_dark);
+        assert_eq!(light.accent, expected_light);
         assert_ne!(dark.accent_bg & ALPHA_MASK, OPAQUE);
         assert_ne!(dark.accent_bg, light.accent_bg);
     }
+}
+
+#[test]
+fn light_palette_matches_the_vue_tokens() {
+    let light = resolve(&appearance(AppearanceTheme::Light, AppearanceAccent::Violet), true);
+    assert!(!light.is_dark);
+    assert_eq!(
+        [
+            light.branch_current,
+            light.accent_bg,
+            light.ref_accent,
+            light.ref_accent_edge,
+            light.ref_green,
+            light.ref_green_edge,
+            light.ref_teal,
+            light.ref_teal_edge,
+            light.ref_blue,
+            light.ref_blue_edge,
+            light.ref_pink,
+            light.ref_pink_edge,
+            light.ref_amber,
+            light.ref_amber_edge,
+            light.diff_addition_bg,
+            light.diff_deletion_bg,
+            light.diff_hunk_bg,
+            light.diff_addition_text,
+            light.diff_deletion_text,
+            light.diff_hunk_text,
+        ],
+        [
+            0x087f730f, 0x5942bd1a, 0x6554d929, 0x6554d959, 0x2187391f, 0x21873947, 0x087f731f,
+            0x087f734d, 0x2367c91a, 0x2367c94d, 0xc13e831a, 0xc13e834d, 0x9c69001a, 0x9c690047,
+            0x21873917, 0xc9362b17, 0x2367c90f, 0x28763a, 0xa93630, 0x316db8,
+        ]
+    );
 }
 
 #[test]
@@ -173,26 +205,75 @@ const ISLAND_GAP_PX: f32 = 10.0;
 const ISLAND_RADIUS_PX: f32 = 10.0;
 const SURFACE_RADIUS_PX: f32 = 6.0;
 const MENU_PADDING_PX: f32 = 4.0;
-const ISLAND_BACKGROUND_ALPHA: u32 = 0xf0;
+const ISLAND_COLOURS: [(AppearanceTheme, u32, u32); 2] =
+    [(AppearanceTheme::Dark, 0x232733, 0x12141bf0), (AppearanceTheme::Light, 0xd6d9e0, 0xfffffff0)];
+const SURFACE_TOKENS: [(AppearanceTheme, [SurfaceStyle; 3]); 2] = [
+    (
+        AppearanceTheme::Dark,
+        [
+            SurfaceStyle {
+                radius_px: SURFACE_RADIUS_PX,
+                border: 0x1a1e27,
+                background: 0x12141bff,
+                padding_px: 0.0,
+            },
+            SurfaceStyle {
+                radius_px: ISLAND_RADIUS_PX,
+                border: 0x232733,
+                background: 0x12141bf0,
+                padding_px: 0.0,
+            },
+            SurfaceStyle {
+                radius_px: SURFACE_RADIUS_PX,
+                border: 0x232733,
+                background: 0x12141bff,
+                padding_px: MENU_PADDING_PX,
+            },
+        ],
+    ),
+    (
+        AppearanceTheme::Light,
+        [
+            SurfaceStyle {
+                radius_px: SURFACE_RADIUS_PX,
+                border: 0xe3e5ea,
+                background: 0xffffffff,
+                padding_px: 0.0,
+            },
+            SurfaceStyle {
+                radius_px: ISLAND_RADIUS_PX,
+                border: 0xd6d9e0,
+                background: 0xfffffff0,
+                padding_px: 0.0,
+            },
+            SurfaceStyle {
+                radius_px: SURFACE_RADIUS_PX,
+                border: 0xd6d9e0,
+                background: 0xffffffff,
+                padding_px: MENU_PADDING_PX,
+            },
+        ],
+    ),
+];
 const ISLAND_SHADOW_OFFSET_Y_PX: f32 = 2.0;
 const ISLAND_SHADOW_BLUR_PX: f32 = 8.0;
 const ISLAND_SHADOW_ALPHA: f32 = 24.0 / 255.0;
 const ALPHA_TOLERANCE: f32 = 0.001;
-const BYTE_BITS: u32 = 8;
+
+fn concrete_themes() -> Vec<AppearanceTheme> {
+    variants::<AppearanceTheme>(THEME_KEY)
+        .into_iter()
+        .filter(|theme| !matches!(theme, AppearanceTheme::System))
+        .collect()
+}
 
 #[test]
 fn island_tokens_match_the_vue_values_in_both_themes() {
-    let themes = variants::<AppearanceTheme>(THEME_KEY);
-    let concrete: Vec<_> =
-        themes.into_iter().filter(|theme| !matches!(theme, AppearanceTheme::System)).collect();
-    assert_eq!(concrete.len(), 2);
-    for theme in concrete {
+    assert_eq!(ISLAND_COLOURS.len(), concrete_themes().len());
+    for (theme, border, background) in ISLAND_COLOURS {
         let palette = resolve(&appearance(theme, AppearanceAccent::Violet), true);
-        assert_eq!(palette.island_border, palette.border);
-        assert_eq!(
-            palette.island_background,
-            (palette.panel_background << BYTE_BITS) | ISLAND_BACKGROUND_ALPHA
-        );
+        assert_eq!(palette.island_border, border);
+        assert_eq!(palette.island_background, background);
     }
     assert_eq!(gitvane_gpui::theme::ISLAND_GAP_PX, ISLAND_GAP_PX);
     assert_eq!(gitvane_gpui::theme::ISLAND_RADIUS_PX, ISLAND_RADIUS_PX);
@@ -205,16 +286,12 @@ fn island_tokens_match_the_vue_values_in_both_themes() {
 
 #[test]
 fn surface_variants_carry_distinct_tokens() {
-    use gitvane_gpui::atoms::{SurfaceVariant, surface_style};
-    let variants = [SurfaceVariant::Standard, SurfaceVariant::Island, SurfaceVariant::Menu];
-    let styles: Vec<_> = variants.into_iter().map(surface_style).collect();
-    assert_eq!(styles.len(), variants.len());
-    let [standard, island, menu] = [styles[0], styles[1], styles[2]];
-    assert_eq!(island.radius_px, ISLAND_RADIUS_PX);
-    assert_eq!(standard.radius_px, SURFACE_RADIUS_PX);
-    assert_eq!(menu.radius_px, SURFACE_RADIUS_PX);
-    assert_eq!(menu.padding_px, MENU_PADDING_PX);
-    assert_ne!(island.background, standard.background);
-    assert_ne!(island, menu);
-    assert_ne!(standard, island);
+    assert_eq!(SURFACE_TOKENS.len(), concrete_themes().len());
+    let mut cx = TestAppContext::single();
+    for (theme, expected) in SURFACE_TOKENS {
+        cx.update(|cx| apply(&appearance(theme, AppearanceAccent::Violet), cx));
+        let actual = [SurfaceVariant::Standard, SurfaceVariant::Island, SurfaceVariant::Menu]
+            .map(surface_style);
+        assert_eq!(actual, expected);
+    }
 }

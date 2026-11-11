@@ -1,9 +1,9 @@
 use gpui::prelude::*;
-use gpui::{
-    Anchor, AnyElement, Div, Pixels, Point, SharedString, anchored, deferred, div, px, rgb,
-};
+use gpui::{Anchor, AnyElement, Div, Pixels, Point, SharedString, anchored, deferred, div, px};
 
-use crate::atoms::{ActionHandler, action_button, action_click, text_action};
+use crate::atoms::{
+    ActionHandler, SurfaceVariant, action_button, action_click, surface, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
     CONTEXT_MENU_ID, CONTEXT_MENU_SELECTOR, CONTEXT_PROMPT_CANCEL_ID, CONTEXT_PROMPT_SELECTOR,
@@ -80,15 +80,11 @@ pub fn context_menu(
     };
     deferred(
         anchored().position(props.position).anchor(Anchor::TopLeft).snap_to_window().child(
-            div()
+            surface(SurfaceVariant::Menu)
                 .id(CONTEXT_MENU_ID)
                 .debug_selector(|| CONTEXT_MENU_SELECTOR.to_owned())
                 .occlude()
                 .w(px(theme::CONTEXT_MENU_WIDTH_PX))
-                .bg(rgb(theme::palette().surface_raised))
-                .border_1()
-                .border_color(rgb(theme::palette().border))
-                .py_1()
                 .on_mouse_down_out(move |_, _, cx| dismiss(ContextAction::Dismiss, cx))
                 .child(body),
         ),

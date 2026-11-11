@@ -17,8 +17,9 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, action_button, edited_query, edited_text, icon_button,
-    scrolled_rows, search_field, split_gutter, split_handle, surface, text_input, viewport_rows,
+    ClickHandler, IconName, SurfaceVariant, action_button, edited_query, edited_text,
+    gutter_handle, icon_button, scrolled_rows, search_field, split_gutter, split_handle, surface,
+    text_input, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -1595,7 +1596,11 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let active = self.drag.is_some_and(|drag| drag.side() == side);
-        split_handle(id, active, side.axis()).on_mouse_down(
+        let handle = match side {
+            SplitSide::Diff => split_handle(id, active, side.axis()),
+            SplitSide::Sidebar | SplitSide::Inspector => gutter_handle(id, active, side.axis()),
+        };
+        handle.on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                 this.begin_drag(side, event, cx)

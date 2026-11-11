@@ -197,10 +197,10 @@ fn worktree_submodule_and_subtree_sections_list_every_entry() {
     assert_eq!(worktrees.len(), fixture.worktrees.len());
     assert_eq!(worktrees, vec!["main", "/work/gone (missing)"]);
     let submodules = labels(&fixture, "", RefSectionKind::Submodules);
-    assert_eq!(submodules.len(), fixture.submodules.len());
+    assert_eq!(submodules.len(), fixture.submodules.entries.len());
     assert_eq!(submodules, vec!["lib", "vendor/raw"]);
     let subtrees = labels(&fixture, "", RefSectionKind::Subtrees);
-    assert_eq!(subtrees.len(), fixture.subtrees.len());
+    assert_eq!(subtrees.len(), fixture.subtrees.entries.len());
     assert_eq!(subtrees, vec!["crates/shared", "docs/theme"]);
 }
 
@@ -230,8 +230,8 @@ fn row_ids_are_unique_across_kinds() {
         + listed_tag_count(&fixture)
         + fixture.stashes.len()
         + fixture.worktrees.len()
-        + fixture.submodules.len()
-        + fixture.subtrees.len();
+        + fixture.submodules.entries.len()
+        + fixture.subtrees.entries.len();
     assert!(population > 0);
     assert_eq!(ids.len(), population);
     assert_eq!(unique.len(), ids.len());

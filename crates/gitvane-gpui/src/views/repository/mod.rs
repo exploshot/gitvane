@@ -40,8 +40,8 @@ use crate::model::{
     ManagementModel, OperationsModel, PageEffect, RepositoryData, RepositorySettingsModel,
     RepositoryShortcut, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag,
     SplitLayout, SplitSide, ToolbarAction, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label, sidebar_sections,
-    unavailable_line, watch_start_effect,
+    WorkingMutation, WorkingTreeModel, close_surfaces, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{ColumnDragStart, ContextRequest, empty_state, hunk_actions};
 use crate::organisms::{
@@ -420,9 +420,12 @@ impl RepositoryView {
             return;
         };
         if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
-            self.graph_scroll
-                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX)));
+            self.scroll_graph_to_row(row);
         }
+    }
+
+    fn scroll_graph_to_row(&mut self, row: usize) {
+        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))));
     }
 
     fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -737,9 +740,9 @@ impl RepositoryView {
 
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
         match self.diff.locate_file(title) {
-            FileLocation::Row(row) => self
-                .diff_scroll
-                .set_offset(gpui::point(px(0.0), px(-(row as f32) * theme::COMMIT_ROW_HEIGHT_PX))),
+            FileLocation::Row(row) => {
+                self.diff_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))))
+            }
             FileLocation::Pending => {}
             FileLocation::Missing => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, Some(title.to_owned()), cx)
@@ -1342,8 +1345,7 @@ impl RepositoryView {
                 .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
             return;
         };
-        let offset = index as f32 * theme::COMMIT_ROW_HEIGHT_PX;
-        self.graph_scroll.set_offset(gpui::point(px(0.0), px(-offset)));
+        self.scroll_graph_to_row(index);
         self.select_commit(sha, parents, SelectionGesture::Replace, cx);
     }
 

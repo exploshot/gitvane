@@ -1,3 +1,4 @@
+mod click_support;
 mod support;
 
 use std::ffi::OsString;
@@ -574,7 +575,7 @@ fn open_at_selects_the_category_and_close_control_emits_closed(cx: &mut TestAppC
     assert!(view.read_with(window_cx, |view, _| view.managed_page().is_none()));
     support::redraw(window_cx);
     assert_eq!(closed.get(), 0);
-    support::click(window_cx, SETTINGS_CLOSE_ID.to_owned());
+    click_support::click(window_cx, SETTINGS_CLOSE_ID.to_owned());
     window_cx.run_until_parked();
     assert_eq!(closed.get(), 1);
 }
@@ -928,7 +929,7 @@ fn font_edit_session(view: &gpui::Entity<SettingsView>, cx: &mut VisualTestConte
         view.open_at(SettingsDestination::Category(SettingCategory::Appearance), cx)
     });
     support::redraw(cx);
-    support::click(
+    click_support::click(
         cx,
         setting_control_id(FONT_SIZE_KEY, copy::SETTINGS_TEXT_PLACEHOLDER).to_string(),
     );

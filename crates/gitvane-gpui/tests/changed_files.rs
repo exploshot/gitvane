@@ -15,8 +15,8 @@ use gitvane_gpui::organisms::{CommitDetail, DetailActions, commit_detail};
 use gitvane_gpui::theme;
 use gpui::prelude::*;
 use gpui::{
-    AppContext, Context, IntoElement, Render, ScrollHandle, SharedString, TestAppContext,
-    VisualTestContext, Window, div, px,
+    Context, IntoElement, Render, ScrollHandle, SharedString, TestAppContext, VisualTestContext,
+    Window, div, px,
 };
 use shared_types::{CommitNode, DiffFileStats, DiffFileStatus, DiffFileSummary, Signature};
 

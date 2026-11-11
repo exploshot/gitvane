@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod click_support;
 mod shell_support;
 mod support;
 
@@ -421,7 +422,7 @@ impl Mounted<'_> {
     }
 
     fn click(&mut self, selector: String) {
-        support::click(self.cx, selector);
+        click_support::click(self.cx, selector);
     }
 
     fn footer(&mut self) -> Entity<StatusFooter> {
@@ -1424,9 +1425,9 @@ fn consent_dialog_without_a_request_declines_but_cannot_approve() {
     let mut cx = TestAppContext::single();
     let (consent, window) = mount_consent(&mut cx, None, false);
     assert!(support::bounds(window, consent_detail_selector(copy::CONSENT_HOST)).is_none());
-    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
     assert_eq!(consent.approvals.get(), 0);
-    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
     assert_eq!(consent.declines.get(), 1);
     assert!(consent.host.read_with(&*window, |host, _| host.request.is_none()));
 }
@@ -1435,8 +1436,8 @@ fn consent_dialog_without_a_request_declines_but_cannot_approve() {
 fn consent_dialog_disables_both_buttons_while_a_decision_is_in_flight() {
     let mut cx = TestAppContext::single();
     let (consent, window) = mount_consent(&mut cx, Some(consent_request(None, None)), true);
-    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
-    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
     assert_eq!(consent.approvals.get(), 0);
     assert_eq!(consent.declines.get(), 0);
 }
@@ -1445,8 +1446,8 @@ fn consent_dialog_disables_both_buttons_while_a_decision_is_in_flight() {
 fn consent_dialog_with_a_request_approves_and_declines_through_its_handlers() {
     let mut cx = TestAppContext::single();
     let (consent, window) = mount_consent(&mut cx, Some(consent_request(None, None)), false);
-    support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
-    support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_APPROVE_SELECTOR.to_owned());
+    click_support::click(window, CONSENT_DECLINE_SELECTOR.to_owned());
     assert_eq!(consent.approvals.get(), 1);
     assert_eq!(consent.declines.get(), 1);
 }

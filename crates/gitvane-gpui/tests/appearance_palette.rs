@@ -287,7 +287,7 @@ fn island_tokens_match_the_vue_values_in_both_themes() {
 #[test]
 fn surface_variants_carry_distinct_tokens() {
     assert_eq!(SURFACE_TOKENS.len(), concrete_themes().len());
-    let mut cx = TestAppContext::single();
+    let cx = TestAppContext::single();
     for (theme, expected) in SURFACE_TOKENS {
         cx.update(|cx| apply(&appearance(theme, AppearanceAccent::Violet), cx));
         let actual = [SurfaceVariant::Standard, SurfaceVariant::Island, SurfaceVariant::Menu]

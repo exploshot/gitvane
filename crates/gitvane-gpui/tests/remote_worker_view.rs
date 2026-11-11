@@ -49,6 +49,7 @@ use workspace_runtime::dashboard_reopen::RemoteReopener;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 
+mod click_support;
 mod support;
 
 const RECENT: &str = "remote://consent.example.test:2222/srv/repo.git?user=operator";
@@ -569,10 +570,10 @@ fn launching_through_the_mounted_panel_reaches_the_session() {
             && fixture.session.lease_requests.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 0);
-    support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+    click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
     window.simulate_input(TYPED_INPUT);
     wait_redrawn(window, "launch through the panel", |cx| {
-        support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
+        click_support::click(cx, WORKER_LAUNCH_SELECTOR.to_owned());
         fixture.session.launches.load(Ordering::SeqCst) > 0
     });
     assert_eq!(fixture.session.launches.load(Ordering::SeqCst), 1);
@@ -634,7 +635,7 @@ fn the_refresh_action_requests_a_repository_reload() {
     });
     let before = repository_loads_finished(&mounted, window);
     wait_redrawn(window, "reload after refresh", |cx| {
-        support::click(cx, toolbar_action_id(SLUG_REFRESH).to_string());
+        click_support::click(cx, toolbar_action_id(SLUG_REFRESH).to_string());
         repository_loads_finished(&mounted, cx) > before
     });
     assert!(repository_loads_finished(&mounted, window) > before);
@@ -657,7 +658,7 @@ fn the_settings_action_emits_the_settings_event() {
         })
     });
     assert!(!emitted.get());
-    support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
+    click_support::click(window, toolbar_action_id(SLUG_SETTINGS).to_string());
     window.run_until_parked();
     assert!(emitted.get());
     drop(mounted.view);
@@ -678,7 +679,7 @@ fn commit_subtree_without_remote(repository: &Path) {
         .arg(repository)
         .args(FIXTURE_IDENTITY)
         .args(["commit", "--allow-empty", "-m"])
-        .arg(&message)
+        .arg(message)
         .status()
         .unwrap();
     assert!(status.success());
@@ -688,7 +689,7 @@ fn open_management_tab(window: &mut VisualTestContext, slug: &str) {
         support::bounds(cx, management_tab_id(slug).to_string()).is_some()
     });
     wait_redrawn(window, "management panel", |cx| {
-        support::click(cx, management_tab_id(slug).to_string());
+        click_support::click(cx, management_tab_id(slug).to_string());
         support::bounds(cx, MANAGEMENT_PANEL_SELECTOR.to_owned()).is_some()
     });
 }
@@ -708,7 +709,7 @@ fn the_add_subtree_arm_refuses_an_unfilled_draft_to_the_message_centre() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     open_management_tab(window, SLUG_SUBTREES);
     assert!(summaries(&mounted, window).is_empty());
-    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_for_summary(&mounted, window, copy::REFUSAL_SUBTREE_SPEC);
     drop(mounted.view);
 }
@@ -722,7 +723,7 @@ fn the_pull_subtree_arm_refuses_a_row_without_a_recorded_remote() {
     let pull = management_action_id(0, copy::SUBTREE_PULL).to_string();
     wait_redrawn(window, "subtree pull row", |cx| support::bounds(cx, pull.clone()).is_some());
     assert!(summaries(&mounted, window).is_empty());
-    support::click(window, pull);
+    click_support::click(window, pull);
     wait_for_summary(&mounted, window, copy::REFUSAL_NO_SUBTREE_REMOTE);
     drop(mounted.view);
 }
@@ -733,7 +734,7 @@ fn the_create_branch_arm_refuses_an_empty_name_to_the_message_centre() {
     let (mounted, window) = mount_local(&fixture, &mut cx);
     open_management_tab(window, SLUG_BRANCHES);
     assert!(summaries(&mounted, window).is_empty());
-    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_for_summary(&mounted, window, copy::REFUSAL_NAME_EMPTY);
     drop(mounted.view);
 }
@@ -769,11 +770,11 @@ fn the_create_branch_arm_starts_the_branch_at_the_selected_graph_commit() {
         support::bounds(cx, commit_row_selector(&first)).is_some()
             && support::bounds(cx, commit_row_selector(&second)).is_some()
     });
-    support::click(window, commit_row_selector(&first));
+    click_support::click(window, commit_row_selector(&first));
     open_management_tab(window, SLUG_BRANCHES);
-    support::click(window, MANAGEMENT_INPUT_ID.to_owned());
+    click_support::click(window, MANAGEMENT_INPUT_ID.to_owned());
     window.simulate_input(BRANCH_TOPIC);
-    support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
+    click_support::click(window, MANAGEMENT_SUBMIT_ID.to_owned());
     wait_redrawn(window, "created branch", |_| {
         Command::new("git")
             .arg("-C")

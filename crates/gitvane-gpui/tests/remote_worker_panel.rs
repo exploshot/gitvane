@@ -19,6 +19,7 @@ use gpui::{
 use gpui::{Entity, IntoElement};
 use shared_types::remote_consent::ResourceBundleStatus;
 
+mod click_support;
 mod support;
 
 const ENDPOINT: &str = "ssh://host/repo";
@@ -179,8 +180,8 @@ fn unavailable_notice_follows_bundle_status_and_failed_verification_hides_the_fo
 fn controls_dispatch_their_actions() {
     let mut cx = TestAppContext::single();
     let (actions, window) = mount(&mut cx, host());
-    support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
-    support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
+    click_support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
+    click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
     let expected = vec![WorkerAction::CycleProfile, WorkerAction::Launch];
     assert_eq!(*actions.borrow(), expected);
 }
@@ -190,9 +191,9 @@ fn pending_or_blocked_panels_ignore_every_control() {
     for (pending, blocked) in [(true, false), (false, true), (true, true)] {
         let mut cx = TestAppContext::single();
         let (actions, window) = mount(&mut cx, PanelHost { pending, blocked, ..host() });
-        support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
-        support::click(window, WORKER_INPUT_SELECTOR.to_owned());
-        support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
+        click_support::click(window, WORKER_PROFILE_SELECTOR.to_owned());
+        click_support::click(window, WORKER_INPUT_SELECTOR.to_owned());
+        click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
         assert!(actions.borrow().is_empty());
     }
 }
@@ -201,7 +202,7 @@ fn pending_or_blocked_panels_ignore_every_control() {
 fn launch_is_inert_until_launchable() {
     let mut cx = TestAppContext::single();
     let (actions, window) = mount(&mut cx, PanelHost { launchable: false, ..host() });
-    support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
+    click_support::click(window, WORKER_LAUNCH_SELECTOR.to_owned());
     assert!(actions.borrow().is_empty());
 }
 

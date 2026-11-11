@@ -17,16 +17,14 @@ use gitvane_gpui::model::{
 use gitvane_gpui::molecules::{CommitHeaderProps, HashAction, commit_header};
 use gitvane_gpui::organisms::{CommitDetail, DetailActions, DetailIntent, commit_detail};
 use gitvane_gpui::{copy, theme};
-use gpui::{
-    AppContext, Context, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext,
-    Window,
-};
+use gpui::{Context, IntoElement, Render, ScrollHandle, TestAppContext, VisualTestContext, Window};
 use shared_errors::Error;
 use shared_types::{
     CommitNode, DiffFile, DiffFileStatus, DiffFileSummary, GraphLayoutRow, GraphPage,
     RepositoryUnavailableReason, Signature,
 };
 
+mod click_support;
 mod support;
 
 const HUGE_FILES: usize = 100_000;
@@ -610,7 +608,7 @@ fn the_hash_action_dispatches_copy_hash_with_the_full_sha() {
     let (window, intents) = mount_detail(&mut cx, ready_detail(&graph, 1));
     assert!(support::bounds(window, DETAIL_HEADER_SELECTOR.to_owned()).is_some());
     assert!(intents.borrow().is_empty());
-    support::click(window, detail_hash_copy_selector(&sha(1)));
+    click_support::click(window, detail_hash_copy_selector(&sha(1)));
     assert_eq!(*intents.borrow(), vec![DetailIntent::CopyHash(sha(1))]);
 }
 
@@ -620,7 +618,7 @@ fn the_parent_row_dispatches_navigate_with_the_parent_sha() {
     let mut cx = TestAppContext::single();
     let (window, intents) = mount_detail(&mut cx, ready_detail(&graph, 1));
     assert!(intents.borrow().is_empty());
-    support::click(window, detail_hash_reveal_selector(&sha(2)));
+    click_support::click(window, detail_hash_reveal_selector(&sha(2)));
     assert_eq!(*intents.borrow(), vec![DetailIntent::Navigate(sha(2))]);
 }
 

@@ -17,6 +17,7 @@ use shared_types::{
     DiffContext, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
 };
 
+mod click_support;
 mod support;
 
 const FILE_LINES: u32 = 40;
@@ -248,7 +249,11 @@ impl Render for GapHost {
 
 type Recorded = Rc<RefCell<Vec<(usize, usize, ContextIntent)>>>;
 
-fn mount(cx: &mut TestAppContext, model: DiffModel, recorded: &Recorded) -> &mut VisualTestContext {
+fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    model: DiffModel,
+    recorded: &Recorded,
+) -> &'a mut VisualTestContext {
     let sink = Rc::clone(recorded);
     let host = GapHost {
         model,
@@ -282,8 +287,8 @@ fn gap_rows_mount_only_the_directions_a_gap_allows_and_report_clicks() {
     assert!(!mounted(window, up(), 1));
     assert!(mounted(window, down(), 1));
     assert!(!mounted(window, ContextIntent::Less, 0));
-    support::click(window, diff_context_selector(down(), 0, 1));
-    support::click(window, diff_context_selector(up(), 0, 0));
+    click_support::click(window, diff_context_selector(down(), 0, 1));
+    click_support::click(window, diff_context_selector(up(), 0, 0));
     assert_eq!(*recorded.borrow(), vec![(0, 1, down()), (0, 0, up())]);
 }
 
@@ -298,6 +303,6 @@ fn an_expanded_gap_offers_less_context_and_the_all_shown_label() {
     let less = diff_context_selector(ContextIntent::Less, 0, 0);
     assert!(support::bounds(window, less.clone()).is_some());
     assert!(support::bounds(window, diff_context_selector(up(), 0, 0)).is_none());
-    support::click(window, less);
+    click_support::click(window, less);
     assert_eq!(*recorded.borrow(), vec![(0, 0, ContextIntent::Less)]);
 }

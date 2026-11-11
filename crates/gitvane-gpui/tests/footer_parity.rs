@@ -16,6 +16,7 @@ use gitvane_gpui::shortcuts::{OPEN_SHORTCUTS_ID, OpenShortcuts, REFRESH_REPOSITO
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 
+mod click_support;
 mod idle_support;
 mod shell_support;
 mod support;
@@ -51,7 +52,7 @@ impl Mounted<'_> {
     }
 
     fn click(&mut self, selector: &'static str) {
-        support::click(self.cx, selector.to_owned());
+        click_support::click(self.cx, selector.to_owned());
     }
 
     fn footer_update<T>(

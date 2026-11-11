@@ -52,6 +52,7 @@ use workspace_runtime::settings_document::{
 };
 use workspace_runtime::signing_rows::SigningKey;
 
+mod click_support;
 mod support;
 
 const SETTLE_ATTEMPTS: usize = 200;
@@ -937,13 +938,13 @@ fn agent_status_rows_appear_only_on_the_agents_category(cx: &mut TestAppContext)
     let (fixture, window_cx) = mount(cx);
     assert_eq!(agent_rows_shown(window_cx), 0);
     let agents = copy::category_label(SettingCategory::Agents);
-    support::click(window_cx, gitvane_gpui::element_ids::settings_category_selector(agents));
+    click_support::click(window_cx, gitvane_gpui::element_ids::settings_category_selector(agents));
     assert!(settle(window_cx, |cx| {
         fixture.view.read_with(cx, |view, _| view.agent_status().is_some())
     }));
     assert_eq!(agent_rows_shown(window_cx), AGENT_STATUS_ROW_COUNT);
     let general = copy::category_label(SettingCategory::General);
-    support::click(window_cx, gitvane_gpui::element_ids::settings_category_selector(general));
+    click_support::click(window_cx, gitvane_gpui::element_ids::settings_category_selector(general));
     assert_eq!(agent_rows_shown(window_cx), 0);
     assert!(summaries(&fixture, window_cx).is_empty());
 }

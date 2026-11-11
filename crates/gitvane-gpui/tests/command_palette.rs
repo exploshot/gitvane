@@ -15,6 +15,7 @@ use gitvane_gpui::views::AppShell;
 use gpui::{Entity, Keystroke, TestAppContext, VisualTestContext};
 use tokio::runtime::Runtime;
 
+mod click_support;
 mod idle_support;
 mod shell_support;
 mod support;
@@ -220,7 +221,7 @@ fn clicking_a_row_picks_it_and_closes_the_palette() {
     let chord = mounted.chords[1].clone();
     mounted.press(&chord);
     assert!(mounted.row_present(DASHBOARD_ROW_KEY));
-    support::click(mounted.cx, palette_row_selector(DASHBOARD_ROW_KEY));
+    click_support::click(mounted.cx, palette_row_selector(DASHBOARD_ROW_KEY));
     mounted.redraw();
     assert!(!mounted.palette_open());
 }

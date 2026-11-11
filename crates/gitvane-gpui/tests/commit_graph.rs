@@ -24,7 +24,7 @@ use gitvane_gpui::organisms::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    AppContext, Context, IntoElement, ParentElement, Render, ScrollHandle, TestAppContext,
+    Context, IntoElement, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
     VisualTestContext, Window, div,
 };
 use shared_errors::Error;
@@ -38,6 +38,7 @@ use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteRe
 use workspace_runtime::graph_rows::{GraphRows, RailLevel};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
+mod click_support;
 mod support;
 
 const HUGE_HISTORY: usize = 100_000;
@@ -963,7 +964,7 @@ fn clicking_a_centre_tab_reports_that_tab() {
     for tab in CentreTab::ALL {
         assert!(support::bounds(window, tab.id().to_owned()).is_some());
         present += 1;
-        support::click(window, tab.id().to_owned());
+        click_support::click(window, tab.id().to_owned());
     }
     assert_eq!(present, CentreTab::ALL.len());
     assert_eq!(*clicks.borrow(), CentreTab::ALL.to_vec());
@@ -1004,11 +1005,11 @@ impl Render for GraphHost {
         ))
     }
 }
-fn mount_graph(
-    cx: &mut TestAppContext,
+fn mount_graph<'a>(
+    cx: &'a mut TestAppContext,
     model: GraphModel,
     query: &'static str,
-) -> &mut VisualTestContext {
+) -> &'a mut VisualTestContext {
     let host = GraphHost {
         model,
         query,

@@ -18,6 +18,7 @@ mod repository_commands;
 mod rows;
 mod settings;
 mod shortcuts;
+mod source_edit;
 mod summary;
 mod working_tree;
 
@@ -41,6 +42,7 @@ pub use repository_commands::*;
 pub use rows::*;
 pub use settings::*;
 pub use shortcuts::*;
+pub use source_edit::*;
 pub use summary::*;
 pub use working_tree::*;
 

@@ -11,7 +11,8 @@ use shared_types::{
     BranchIntegrationRequest, BranchIntegrationSession, CommitIdentity, DiffFile, DiffFileStats,
     DiffFileSummary, DiffTarget, GraphPage, GraphPageRequest, ImageBlobRead, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositoryStatus, SubmoduleInspection, SubmoduleListing, Worktree,
+    RepositoryStatus, SubmoduleInspection, SubmoduleListing, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, Worktree,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -586,6 +587,27 @@ impl RepositoryRuntime {
                 results.push(session.mutate(path.clone(), operation).await?);
             }
             Ok(results)
+        })
+    }
+
+    pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.read(path, ReadOperation::WorkingFile { path: file }).await?.into_working_file()
+        })
+    }
+
+    pub fn save_working_file(
+        &self,
+        path: PathBuf,
+        request: WorkingFileSaveRequest,
+    ) -> RuntimeFuture<WorkingFileSave> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .mutate(path, MutationOperation::SaveWorkingFile { request })
+                .await?
+                .into_save_working_file()
         })
     }
 

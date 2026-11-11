@@ -1,13 +1,15 @@
 use gitvane_gpui::atoms::visible_rows;
 use gitvane_gpui::model::{
     DiffEffect, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, ImageNotice,
-    ImagePreview, LineAnchor, PaneHandle, PaneLayout, flatten, image_preview,
+    ImagePreview, LineAnchor, PaneHandle, PaneLayout, SourceEditModel, SourceEffect, SourcePhase,
+    flatten, image_preview,
 };
 use gitvane_gpui::theme;
 use shared_errors::Error;
 use shared_types::{
     DiffBlob, DiffFile, DiffFileStatus, DiffHunk, DiffLine, DiffLineOrigin, DiffTarget,
-    HunkLineSelection, HunkSelection, ImageBlobRead,
+    HunkLineSelection, HunkSelection, ImageBlobRead, WorkingFileRead, WorkingFileSave,
+    WorkingFileUnavailable, WorkingFileVersion,
 };
 use workspace_runtime::commit_diff::commit_diff_target;
 
@@ -397,4 +399,95 @@ fn focusing_the_diff_toggles_and_cancels_a_running_drag() {
     layout.toggle_focus();
     assert!(!layout.focused());
     assert_eq!(layout.diff_height(), theme::DIFF_DEFAULT_HEIGHT_PX);
+}
+
+const EDIT_PATH: &str = "src/main.rs";
+const EDIT_ORIGINAL: &str = "fn main() {}\n";
+const EDIT_CHANGED: &str = "fn main() { run(); }\n";
+
+fn version() -> WorkingFileVersion {
+    WorkingFileVersion {
+        scope: "worktree".to_owned(),
+        identity: "id".to_owned(),
+        blob_oid: "abc".to_owned(),
+        mode: 0o100644,
+    }
+}
+
+fn editable() -> Result<WorkingFileRead, Error> {
+    Ok(WorkingFileRead::Editable {
+        path: EDIT_PATH.to_owned(),
+        content: EDIT_ORIGINAL.to_owned(),
+        version: version(),
+    })
+}
+
+fn opened() -> (SourceEditModel, u64) {
+    let mut model = SourceEditModel::default();
+    let generation = model.begin_open(EDIT_PATH);
+    assert_eq!(model.phase(), SourcePhase::Loading);
+    assert_eq!(model.apply_read(generation, editable()), SourceEffect::Opened);
+    (model, generation)
+}
+
+#[test]
+fn editing_the_source_tracks_dirt_and_saves_with_the_read_version() {
+    let (mut model, _) = opened();
+    assert!(!model.dirty());
+    assert!(model.begin_save().is_none());
+    model.edit(EDIT_CHANGED.to_owned());
+    assert!(model.dirty());
+    let (generation, request) = model.begin_save().expect("dirty edit saves");
+    assert_eq!(request.path, EDIT_PATH);
+    assert_eq!(request.content, EDIT_CHANGED);
+    assert_eq!(request.version, version());
+    assert_eq!(model.phase(), SourcePhase::Saving);
+    let saved = Ok(WorkingFileSave { path: EDIT_PATH.to_owned(), version: version() });
+    assert_eq!(model.apply_save(generation, saved), SourceEffect::Saved);
+    assert!(!model.open_editor());
+}
+
+#[test]
+fn a_stale_or_published_save_keeps_the_text_and_offers_reload() {
+    let refusals = [
+        Error::WorkingFileStale { path: EDIT_PATH.to_owned() },
+        Error::WorkingFilePublished { path: EDIT_PATH.to_owned(), detail: String::new() },
+    ];
+    assert_eq!(refusals.len(), 2);
+    for refusal in refusals {
+        let (mut model, _) = opened();
+        model.edit(EDIT_CHANGED.to_owned());
+        let (generation, _) = model.begin_save().expect("dirty edit saves");
+        assert!(matches!(model.apply_save(generation, Err(refusal)), SourceEffect::Failed(_)));
+        assert_eq!(model.phase(), SourcePhase::Editing);
+        assert!(model.stale());
+        assert_eq!(model.content(), EDIT_CHANGED);
+    }
+    let (mut model, _) = opened();
+    model.edit(EDIT_CHANGED.to_owned());
+    let (generation, _) = model.begin_save().expect("dirty edit saves");
+    let failure = Error::WorkingFileStale { path: EDIT_PATH.to_owned() };
+    model.apply_save(generation, Err(failure));
+    let reload = model.begin_open(EDIT_PATH);
+    assert_eq!(model.apply_read(reload, editable()), SourceEffect::Opened);
+    assert!(!model.stale());
+    assert!(!model.dirty());
+}
+
+#[test]
+fn unavailable_files_and_superseded_reads_never_open_the_editor() {
+    let mut model = SourceEditModel::default();
+    let first = model.begin_open(EDIT_PATH);
+    let second = model.begin_open(EDIT_PATH);
+    assert_eq!(model.apply_read(first, editable()), SourceEffect::Stale);
+    let binary = Ok(WorkingFileRead::Unavailable {
+        path: EDIT_PATH.to_owned(),
+        reason: WorkingFileUnavailable::Binary,
+    });
+    assert!(matches!(model.apply_read(second, binary), SourceEffect::Refused(_)));
+    assert!(!model.open_editor());
+    let third = model.begin_open(EDIT_PATH);
+    model.close();
+    assert_eq!(model.apply_read(third, editable()), SourceEffect::Stale);
+    assert!(!model.open_editor());
 }

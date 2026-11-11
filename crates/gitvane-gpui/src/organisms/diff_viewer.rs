@@ -7,8 +7,8 @@ use shared_types::DiffLineOrigin;
 use crate::atoms::{diff_line, muted_text, pressable, scrolled_rows, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
-    DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID, DIFF_LIST_ID,
-    DIFF_LIST_SELECTOR, diff_line_id, diff_line_selector,
+    DIFF_EDIT_ID, DIFF_EMPTY_SELECTOR, DIFF_FOCUS_ID, DIFF_HEADER_SELECTOR, DIFF_LAYOUT_TOGGLE_ID,
+    DIFF_LIST_ID, DIFF_LIST_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
     DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, FileHeader, ImagePreview, LineAnchor,
@@ -28,6 +28,7 @@ pub struct DiffViewer<'a> {
     pub line_action: Option<&'a LineAction>,
     pub focused: bool,
     pub on_focus: &'a FocusAction,
+    pub on_edit: Option<&'a FocusAction>,
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -145,6 +146,14 @@ fn header(props: &DiffViewer, on_layout: &LayoutAction) -> Div {
             div()
                 .flex()
                 .gap_3()
+                .child(match props.on_edit {
+                    Some(edit) => {
+                        let edit = Rc::clone(edit);
+                        text_action(DIFF_EDIT_ID, copy::SOURCE_EDIT, true, move |_, _, cx| edit(cx))
+                            .into_any_element()
+                    }
+                    None => muted_text(copy::SOURCE_READ_ONLY).into_any_element(),
+                })
                 .child(text_action(DIFF_LAYOUT_TOGGLE_ID, target.label(), true, move |_, _, cx| {
                     action(target, cx)
                 }))

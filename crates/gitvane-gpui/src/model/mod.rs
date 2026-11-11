@@ -24,6 +24,7 @@ mod repository;
 mod repository_commands;
 mod rows;
 mod settings;
+mod source_edit;
 mod summary;
 pub mod times;
 mod working_tree;
@@ -108,6 +109,7 @@ pub use settings::{
     ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,
 };
+pub use source_edit::{SourceEditModel, SourceEffect, SourcePhase};
 pub use summary::SummaryTabView;
 pub use working_tree::{
     HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation, WorkingRow,

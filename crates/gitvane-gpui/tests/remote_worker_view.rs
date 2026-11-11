@@ -677,6 +677,12 @@ fn resize_window(window: &mut VisualTestContext, width_px: f32) {
     support::redraw(window);
 }
 
+fn wait_local_ready(window: &mut VisualTestContext) {
+    wait_redrawn(window, "repository ready", |cx| {
+        support::bounds(cx, REPOSITORY_SIDEBAR_SELECTOR.to_owned()).is_some()
+    });
+}
+
 fn menu_item_ids(menu: ToolbarMenu) -> Vec<String> {
     let ids: Vec<String> =
         menu.items().iter().map(|item| toolbar_menu_item_id(&item.slug).to_string()).collect();
@@ -727,6 +733,7 @@ fn the_compact_toolbar_keeps_commit_branch_and_one_fetch_split_with_a_network_me
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     resize_window(window, COMPACT_WINDOW_WIDTH_PX);
     wait_redrawn(window, "compact toolbar", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_NETWORK_MENU).to_string()).is_some()
@@ -776,6 +783,7 @@ fn the_branch_menu_lists_branch_and_operation_actions_and_opens_the_branches_tab
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
@@ -800,6 +808,7 @@ fn the_compare_with_current_menu_item_refuses_without_a_selected_commit() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     resize_window(window, WIDE_WINDOW_WIDTH_PX);
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCH_MENU).to_string()).is_some()
@@ -820,6 +829,7 @@ fn the_commit_button_refuses_an_empty_composer_to_the_message_centre() {
     let fixture = local_fixture();
     let mut cx = TestAppContext::single();
     let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     wait_redrawn(window, "commit button", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_COMMIT).to_string()).is_some()
     });
@@ -832,9 +842,10 @@ fn the_commit_button_refuses_an_empty_composer_to_the_message_centre() {
 
 #[test]
 fn the_branch_button_opens_the_management_tab_strip() {
-    let fixture = fixture();
+    let fixture = local_fixture();
     let mut cx = TestAppContext::single();
-    let (mounted, window) = mount_in_window(&mut cx, fixture.runtime.clone());
+    let (mounted, window) = mount_local(&fixture, &mut cx);
+    wait_local_ready(window);
     wait_redrawn(window, "toolbar actions", |cx| {
         support::bounds(cx, toolbar_action_id(SLUG_BRANCHES).to_string()).is_some()
     });

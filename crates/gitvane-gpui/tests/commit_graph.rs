@@ -989,6 +989,7 @@ impl Render for GraphHost {
             selected: None,
             members: &self.members,
             columns: &self.columns,
+            now: 0,
             menu: None,
             uncommitted: 0,
             uncommitted_selected: false,

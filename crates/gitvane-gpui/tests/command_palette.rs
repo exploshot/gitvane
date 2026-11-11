@@ -106,8 +106,12 @@ struct Mounted<'a> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime) -> Mounted<'a> {
-    let parts =
-        shell_support::mount_shell(cx, idle_support::idle_runtime(tokio), std::rc::Rc::new(|_| {}));
+    let parts = shell_support::mount_shell(
+        cx,
+        idle_support::idle_runtime(tokio),
+        std::rc::Rc::new(|_| {}),
+        None,
+    );
     let registry = ShortcutRegistry::defaults(Platform::current());
     let chords = registry
         .keystrokes()

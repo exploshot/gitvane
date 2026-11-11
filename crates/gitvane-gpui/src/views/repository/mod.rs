@@ -17,21 +17,20 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, IconName, SurfaceVariant, action_button, edited_query, edited_text,
-    gutter_handle, icon_button, scrolled_rows, search_field, split_gutter, split_handle, surface,
-    text_input, viewport_rows,
+    ClickHandler, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
+    edited_text, gutter_handle, icon_button, scrolled_rows, search_field, split_gutter,
+    split_handle, surface, text_input, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
     CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_ACTIONS_SELECTOR, HISTORY_COMPARE_ID,
-    HISTORY_PURGE_MENU_ID, INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR,
-    REPOSITORY_BACK_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID,
+    INSPECTOR_SPLIT_HANDLE_ID, KEY_ENTER, OPERATION_BANNER_SELECTOR, REPOSITORY_BACK_ID,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID,
+    WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
@@ -53,8 +52,8 @@ use crate::model::{
     sidebar_sections, unavailable_line, watch_start_effect,
 };
 use crate::molecules::{
-    CentreTabView, ColumnDragStart, ContextRequest, GapAction, centre_bar, centre_tab,
-    dropdown_host, empty_state, hunk_actions, menu_row,
+    CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, centre_bar,
+    centre_tab, dropdown_host, empty_state, hunk_actions, menu_row,
 };
 use crate::organisms::{
     AuthorFields, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail, CommitGraph,
@@ -537,6 +536,11 @@ impl RepositoryView {
 
     fn toggle_history_menu(&mut self, cx: &mut Context<Self>) {
         self.history_menu_open = !self.history_menu_open;
+        cx.notify();
+    }
+
+    fn close_history_menu(&mut self, cx: &mut Context<Self>) {
+        self.history_menu_open = false;
         cx.notify();
     }
 
@@ -1546,25 +1550,19 @@ impl RepositoryView {
                 this.purge_action(PurgeAction::Open, cx);
             }),
         );
-        let panel = self.history_menu_open.then(|| {
-            div()
-                .py_1()
-                .bg(rgb(theme::palette().surface_raised))
-                .border_1()
-                .border_color(rgb(theme::palette().border))
-                .rounded_md()
-                .child(purge)
-                .into_any_element()
-        });
+        let panel = self.history_menu_open.then(|| purge.into_any_element());
         let menu = dropdown_host(
-            div().debug_selector(|| HISTORY_ACTIONS_SELECTOR.to_owned()).child(icon_button(
+            icon_button(
                 HISTORY_ACTIONS_ID,
                 IconName::Ellipsis,
-                self.history_menu_open,
+                copy::HISTORY_ACTIONS,
+                IconButtonKind::Toggle { pressed: self.history_menu_open },
                 cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_history_menu(cx)),
-            )),
+            ),
             panel,
             theme::HISTORY_MENU_WIDTH_PX,
+            DropdownAlign::End,
+            cx.listener(|this, _: &MouseDownEvent, _, cx| this.close_history_menu(cx)),
         );
         let compare = self.compare_order().map(|_| {
             action_button(
@@ -1990,7 +1988,8 @@ impl RepositoryView {
         let toggle = icon_button(
             CODE_SEARCH_TOGGLE_ID,
             IconName::Search,
-            self.code_search.is_open(),
+            copy::CODE_SEARCH_IDLE,
+            IconButtonKind::Toggle { pressed: self.code_search.is_open() },
             cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.code_search.toggle();
                 cx.notify();
@@ -2008,11 +2007,6 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.open_ref_menu(id, position, cx));
             })
         };
-        self.graph_columns.set_available(
-            f32::from(window.viewport_size().width)
-                - self.sidebar.rendered_width()
-                - self.inspector.rendered_width(),
-        );
         let history = commit_graph(
             &CommitGraph {
                 model: &self.graph,
@@ -2228,6 +2222,11 @@ async fn follow(
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if matches!(self.state, RepositoryState::Ready(_)) {
+            self.graph_columns.set_available(
+                f32::from(window.viewport_size().width)
+                    - self.sidebar.rendered_width()
+                    - self.inspector.rendered_width(),
+            );
             let window =
                 scrolled_rows(&self.graph_scroll, self.graph.len(), theme::COMMIT_ROW_HEIGHT_PX);
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);

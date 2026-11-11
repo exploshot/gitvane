@@ -1,56 +1,50 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, ElementId, SharedString, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::theme;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconButtonKind {
+    Chrome { enabled: bool },
+    Toggle { pressed: bool },
+}
+
 pub fn icon_button(
-    id: impl Into<ElementId>,
+    id: &'static str,
     name: IconName,
-    pressed: bool,
+    label: &'static str,
+    kind: IconButtonKind,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let palette = theme::palette();
-    let (background, color) = if pressed {
-        (palette.accent_bg, palette.accent)
-    } else {
-        (palette.background, palette.text_secondary)
+    let (frame, color, enabled, hoverable) = match kind {
+        IconButtonKind::Chrome { enabled } => (
+            div().size(px(theme::CHROME_BUTTON_PX)).rounded(px(theme::CHROME_RADIUS_PX)),
+            palette.text_secondary,
+            enabled,
+            enabled,
+        ),
+        IconButtonKind::Toggle { pressed } => {
+            let (background, color) = if pressed {
+                (palette.accent_bg, palette.accent)
+            } else {
+                (palette.background, palette.text_secondary)
+            };
+            let frame = div()
+                .p(px(theme::ICON_BUTTON_PADDING_PX))
+                .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
+                .bg(rgb(background));
+            (frame, color, true, false)
+        }
     };
     pressable(
-        div()
-            .flex()
-            .items_center()
-            .p(px(theme::ICON_BUTTON_PADDING_PX))
-            .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
-            .bg(rgb(background))
-            .child(icon(name, color)),
-        id,
-        true,
-        on_click,
-    )
-}
-
-pub fn chrome_icon_button(
-    id: &'static str,
-    name: IconName,
-    label: impl Into<SharedString>,
-    enabled: bool,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> Stateful<Div> {
-    pressable(
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(theme::CHROME_BUTTON_PX))
-            .rounded(px(theme::CHROME_RADIUS_PX))
-            .child(icon(name, theme::palette().text_secondary)),
+        frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
         id,
         enabled,
         on_click,
     )
     .debug_selector(move || id.to_owned())
     .tooltip(text_tooltip(label))
-    .when(enabled, |button| button.hover(|hover| hover.bg(rgb(theme::palette().surface_raised))))
+    .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.surface_raised))))
 }

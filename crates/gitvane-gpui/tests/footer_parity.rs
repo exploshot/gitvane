@@ -455,7 +455,7 @@ const CHROME_CONTROLS: [&str; 5] =
 fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     assert!(mounted.present(TAB_DASHBOARD_ID.to_owned()));
     let present = CHROME_CONTROLS.iter().filter(|id| mounted.present((**id).to_owned())).count();
@@ -469,7 +469,7 @@ fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
 fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     let rows = [TAB_MENU_DASHBOARD_ID, TAB_MENU_REPOSITORY_ID];
     let listed =
@@ -489,7 +489,7 @@ fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
 fn the_overflow_menu_closes_on_an_outside_click() {
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, runtime(&tokio));
+    let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
     mounted.click(TAB_MENU_ID);
     mounted.redraw();

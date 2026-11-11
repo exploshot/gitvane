@@ -374,6 +374,7 @@ pub fn island_shadow() -> BoxShadow {
         offset: point(px(0.0), px(ISLAND_SHADOW_OFFSET_Y_PX)),
         blur_radius: px(ISLAND_SHADOW_BLUR_PX),
         spread_radius: px(0.0),
+        inset: false,
     }
 }
 pub const CELL_GAP_PX: f32 = 12.0;

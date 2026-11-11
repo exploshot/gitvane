@@ -3,14 +3,16 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ActionHandler, IconName, action_click, chrome_icon_button, icon, pressable};
+use crate::atoms::{
+    ActionHandler, IconButtonKind, IconName, action_click, icon, icon_button, pressable,
+};
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_OPEN_ID, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID,
     TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TAB_REPOSITORY_ID,
 };
 use crate::model::{ChromeAction, ShellEntry, ShellEntryKind};
-use crate::molecules::{WorkspaceTab, dropdown_host, dropdown_panel, menu_row, workspace_tab};
+use crate::molecules::{DropdownAlign, WorkspaceTab, dropdown_host, menu_row, workspace_tab};
 use crate::theme;
 
 pub struct TabStrip<'a> {
@@ -58,46 +60,51 @@ fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div 
         .flex_none()
         .items_center()
         .gap(px(theme::NAV_GAP_PX))
-        .child(chrome_icon_button(
+        .child(icon_button(
             NAV_BACK_ID,
             IconName::ChevronLeft,
             copy::NAV_BACK,
-            props.can_go_back,
+            IconButtonKind::Chrome { enabled: props.can_go_back },
             action_click(on_action, ChromeAction::Back),
         ))
-        .child(chrome_icon_button(
+        .child(icon_button(
             NAV_FORWARD_ID,
             IconName::ChevronRight,
             copy::NAV_FORWARD,
-            props.can_go_forward,
+            IconButtonKind::Chrome { enabled: props.can_go_forward },
             action_click(on_action, ChromeAction::Forward),
         ))
 }
 
 fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -> Div {
     let panel = open.then(|| {
-        dropdown_panel(tabs.iter().map(|tab| {
-            let id = tab.menu_id;
-            div().debug_selector(move || id.to_owned()).child(menu_row(
-                id,
-                tab.label.clone(),
-                true,
-                false,
-                action_click(on_action, ChromeAction::Select(tab.entry.page)),
-            ))
-        }))
+        div()
+            .flex()
+            .flex_col()
+            .children(tabs.iter().map(|tab| {
+                let id = tab.menu_id;
+                div().debug_selector(move || id.to_owned()).child(menu_row(
+                    id,
+                    tab.label.clone(),
+                    true,
+                    false,
+                    action_click(on_action, ChromeAction::Select(tab.entry.page)),
+                ))
+            }))
+            .into_any_element()
     });
     let dismiss = Rc::clone(on_action);
     dropdown_host(
-        chrome_icon_button(
+        icon_button(
             TAB_MENU_ID,
             IconName::Ellipsis,
             copy::TAB_MENU,
-            true,
+            IconButtonKind::Chrome { enabled: true },
             action_click(on_action, ChromeAction::ToggleTabMenu),
         ),
         panel,
         theme::TAB_MENU_WIDTH_PX,
+        DropdownAlign::Start,
         move |_, _, cx| dismiss(ChromeAction::DismissTabMenu, cx),
     )
 }
@@ -157,11 +164,11 @@ pub fn tab_strip(props: TabStrip, on_action: &ActionHandler<ChromeAction>) -> Di
         .child(navigation(&props, on_action))
         .child(overflow(&tabs, props.tab_menu_open, on_action))
         .child(strip)
-        .child(chrome_icon_button(
+        .child(icon_button(
             TAB_NEW_ID,
             IconName::Plus,
             copy::TAB_NEW,
-            true,
+            IconButtonKind::Chrome { enabled: true },
             action_click(on_action, ChromeAction::OpenRepository),
         ))
         .child(open_button(on_action))

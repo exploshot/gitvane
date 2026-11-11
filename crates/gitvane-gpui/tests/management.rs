@@ -7,11 +7,12 @@ use gitvane_gpui::model::{
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
 use shared_types::{
-    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow, BranchHygieneEntry,
-    BranchHygieneReport, BranchHygieneVerdict, RemoteEntry, RepositoryUnavailableReason, StashEntry,
-    SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin,
-    SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin, SubmodulePresence,
-    SubtreeEntry, SubtreeListing, Worktree, WorktreeUnavailableReason,
+    BranchCreateRequest, BranchHealthReason, BranchHealthReport, BranchHealthRow,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, RemoteEntry,
+    RepositoryUnavailableReason, StashEntry, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry,
+    SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata,
+    SubmodulePin, SubmodulePresence, SubtreeEntry, SubtreeListing, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::MutationOperation;
 

@@ -1,19 +1,20 @@
 use std::rc::Rc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
-    App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Styled, WeakEntity, Window, div, px, rgb,
+    App, AsyncApp, ClickEvent, ClipboardItem, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled,
+    WeakEntity, Window, div, px,
 };
 
-use crate::atoms::action_button;
+use crate::atoms::text_action;
 use crate::copy;
-use crate::element_ids::{
-    MESSAGE_TOAST_SELECTOR, TOAST_ACTION_ID, toast_action_selector, toast_dismiss_id,
-};
+use crate::element_ids::{TOAST_ACTION_ID, TOAST_HOST_ID, toast_action_selector};
+use crate::molecules::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 use crate::theme;
 
 const CLIPBOARD_GROUP: &str = "clipboard";
+const TOAST_GROUP: &str = "toast";
 pub const MESSAGES_TARGET: &str = "gitvane::messages";
 
 pub fn deliver_from_task(
@@ -32,6 +33,7 @@ pub enum MessageKind {
     ProfileWriterRefreshFailed,
     ProfileWriterTransition,
     CopyUnavailable,
+    ToastUnavailable,
     WindowBoundsSaveFailed,
     SettingsInvalid,
     SettingsFailed,
@@ -69,10 +71,11 @@ impl MessageSeverity {
         }
     }
 
-    fn toast_tone(self) -> ToastTone {
+    pub fn toast_kind(self) -> ToastKind {
         match self {
-            Self::Error | Self::Warning => ToastTone::Failure,
-            Self::Info => ToastTone::Success,
+            Self::Error => ToastKind::Error,
+            Self::Warning => ToastKind::Warning,
+            Self::Info => ToastKind::Success,
         }
     }
 }
@@ -125,10 +128,12 @@ impl PartialEq for ToastAction {
 
 impl Eq for ToastAction {}
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ToastTone {
-    Failure,
-    Success,
+fn toast_lifetime(kind: ToastKind) -> Duration {
+    match kind {
+        ToastKind::Error => theme::TOAST_ERROR_DURATION,
+        ToastKind::Warning => theme::TOAST_NOTICE_DURATION,
+        ToastKind::Success => theme::TOAST_SUCCESS_DURATION,
+    }
 }
 
 #[derive(Clone)]
@@ -136,15 +141,40 @@ struct Toast {
     id: u64,
     entries: Vec<u64>,
     summary: SharedString,
-    tone: ToastTone,
+    details: Option<SharedString>,
+    kind: ToastKind,
     action: Option<ToastAction>,
-    count: usize,
+    remaining: Duration,
+    started_at: Option<Instant>,
+    generation: u64,
+    hovered: bool,
+    focused: bool,
+    details_open: bool,
+    focus: FocusHandle,
 }
 
 impl Toast {
+    fn new(id: u64, kind: ToastKind, summary: SharedString, cx: &mut App) -> Self {
+        Self {
+            id,
+            entries: Vec::new(),
+            summary,
+            details: None,
+            kind,
+            action: None,
+            remaining: toast_lifetime(kind),
+            started_at: None,
+            generation: 0,
+            hovered: false,
+            focused: false,
+            details_open: false,
+            focus: cx.focus_handle().tab_stop(true),
+        }
+    }
+
     fn repeats(&self, other: &Self) -> bool {
         self.summary == other.summary
-            && self.tone == other.tone
+            && self.kind == other.kind
             && self.action.is_none()
             && other.action.is_none()
     }
@@ -154,11 +184,16 @@ pub struct MessageCentre {
     entries: Vec<Message>,
     toasts: Vec<Toast>,
     next_id: u64,
+    open_requested: bool,
 }
 
 impl MessageCentre {
     pub fn new() -> Self {
-        Self { entries: Vec::new(), toasts: Vec::new(), next_id: 0 }
+        Self { entries: Vec::new(), toasts: Vec::new(), next_id: 0, open_requested: false }
+    }
+
+    pub fn take_open_request(&mut self) -> bool {
+        std::mem::take(&mut self.open_requested)
     }
 
     pub fn entries(&self) -> &[Message] {
@@ -174,30 +209,105 @@ impl MessageCentre {
     }
 
     pub fn toast_counts(&self) -> Vec<usize> {
-        self.toasts.iter().map(|toast| toast.count).collect()
+        self.toasts.iter().map(|toast| toast.entries.len()).collect()
     }
 
     fn show(&mut self, mut toast: Toast, cx: &mut Context<Self>) {
         if let Some(position) = self.toasts.iter().position(|shown| shown.repeats(&toast)) {
             let repeated = self.toasts.remove(position);
-            toast.count = repeated.count + 1;
             toast.entries.extend(repeated.entries);
         }
-        let id = toast.id;
-        let lifetime = match toast.tone {
-            ToastTone::Failure => theme::TOAST_ERROR_DURATION,
-            ToastTone::Success => theme::TOAST_SUCCESS_DURATION,
-        };
+        self.arm(&mut toast, cx);
         self.toasts.push(toast);
         let overflow = self.toasts.len().saturating_sub(theme::TOAST_QUEUE_LIMIT);
         self.toasts.drain(..overflow);
+    }
+
+    fn arm(&self, toast: &mut Toast, cx: &mut Context<Self>) {
+        toast.generation += 1;
+        toast.started_at = Some(cx.background_executor().now());
+        let (id, generation, remaining) = (toast.id, toast.generation, toast.remaining);
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            cx.background_executor().timer(lifetime).await;
+            cx.background_executor().timer(remaining).await;
             if let Some(centre) = this.upgrade() {
-                centre.update(cx, |centre, cx| centre.dismiss_toast(id, cx));
+                centre.update(cx, |centre, cx| centre.expire(id, generation, cx));
             }
         })
         .detach();
+    }
+
+    fn expire(&mut self, id: u64, generation: u64, cx: &mut Context<Self>) {
+        let current =
+            self.toasts.iter().any(|toast| toast.id == id && toast.generation == generation);
+        if current {
+            self.dismiss_toast(id, cx);
+        }
+    }
+
+    fn report_missing_toast(&mut self, cx: &mut Context<Self>) {
+        let key = MessageKey {
+            group: TOAST_GROUP.to_owned(),
+            kind: MessageKind::ToastUnavailable,
+            code: None,
+        };
+        self.push_keyed(key, copy::TOAST_UNAVAILABLE, None, cx);
+    }
+
+    fn reconcile_hold(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(position) = self.toasts.iter().position(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        let mut toast = self.toasts.remove(position);
+        let now = cx.background_executor().now();
+        match (toast.hovered || toast.focused, toast.started_at) {
+            (true, Some(started)) => {
+                toast.remaining =
+                    toast.remaining.saturating_sub(now.saturating_duration_since(started));
+                toast.started_at = None;
+                toast.generation += 1;
+            }
+            (false, None) => self.arm(&mut toast, cx),
+            _ => {}
+        }
+        self.toasts.insert(position, toast);
+    }
+
+    fn set_hovered(&mut self, id: u64, hovered: bool, cx: &mut Context<Self>) {
+        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        toast.hovered = hovered;
+        self.reconcile_hold(id, cx);
+    }
+
+    fn sync_focus(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let changed = self
+            .toasts
+            .iter_mut()
+            .filter_map(|toast| {
+                let focused = toast.focus.contains_focused(window, cx);
+                (focused != toast.focused).then(|| {
+                    toast.focused = focused;
+                    toast.id
+                })
+            })
+            .collect::<Vec<_>>();
+        for id in changed {
+            self.reconcile_hold(id, cx);
+        }
+    }
+
+    fn toggle_details(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) else {
+            return self.report_missing_toast(cx);
+        };
+        toast.details_open = !toast.details_open;
+        cx.notify();
+    }
+
+    fn request_open(&mut self, cx: &mut Context<Self>) {
+        self.open_requested = true;
+        cx.notify();
     }
 
     fn next_toast_id(&mut self) -> u64 {
@@ -224,11 +334,15 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let summary = summary.into();
+        let details = detail.clone().map(SharedString::from);
         let id = self.insert(severity, summary.clone(), detail, None, action.clone());
-        self.show(
-            Toast { id, entries: vec![id], summary, tone: severity.toast_tone(), action, count: 1 },
-            cx,
-        );
+        let toast = Toast {
+            entries: vec![id],
+            details,
+            action,
+            ..Toast::new(id, severity.toast_kind(), summary, cx)
+        };
+        self.show(toast, cx);
         cx.notify();
     }
 
@@ -239,17 +353,11 @@ impl MessageCentre {
         cx: &mut Context<Self>,
     ) {
         let id = self.next_toast_id();
-        self.show(
-            Toast {
-                id,
-                entries: Vec::new(),
-                summary: summary.into(),
-                tone: ToastTone::Success,
-                action: Some(action),
-                count: 1,
-            },
-            cx,
-        );
+        let toast = Toast {
+            action: Some(action),
+            ..Toast::new(id, ToastKind::Success, summary.into(), cx)
+        };
+        self.show(toast, cx);
         cx.notify();
     }
 
@@ -275,18 +383,14 @@ impl MessageCentre {
             return;
         }
         let summary = summary.into();
+        let details = detail.clone().map(SharedString::from);
         let id = self.insert(severity, summary.clone(), detail, Some(key), None);
-        self.show(
-            Toast {
-                id,
-                entries: vec![id],
-                summary,
-                tone: severity.toast_tone(),
-                action: None,
-                count: 1,
-            },
-            cx,
-        );
+        let toast = Toast {
+            entries: vec![id],
+            details,
+            ..Toast::new(id, severity.toast_kind(), summary, cx)
+        };
+        self.show(toast, cx);
         cx.notify();
     }
 
@@ -316,12 +420,9 @@ impl MessageCentre {
 
     fn forget_toast_entries(&mut self, ids: &[u64]) {
         self.toasts.retain_mut(|toast| {
-            let tracked = toast.entries.len();
+            let tracked = !toast.entries.is_empty();
             toast.entries.retain(|id| !ids.contains(id));
-            if tracked > 0 {
-                toast.count = toast.entries.len();
-            }
-            tracked == 0 || !toast.entries.is_empty()
+            !tracked || !toast.entries.is_empty()
         });
     }
 
@@ -416,15 +517,15 @@ impl MessageCentre {
         cx.notify();
     }
 
-    fn toast_card(toast: Toast, cx: &mut Context<Self>) -> Div {
+    fn toast_element(
+        toast: Toast,
+        details_max_height_px: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let id = toast.id;
-        let border = match toast.tone {
-            ToastTone::Failure => theme::palette().danger,
-            ToastTone::Success => theme::palette().border,
-        };
         let action = toast.action.map(|action| {
             let handler = action.handler.clone();
-            div().debug_selector(move || toast_action_selector(id)).child(action_button(
+            text_action(
                 (TOAST_ACTION_ID, id as usize),
                 action.label,
                 true,
@@ -432,30 +533,27 @@ impl MessageCentre {
                     handler(window, cx);
                     this.dismiss_toast(id, cx);
                 }),
-            ))
+            )
+            .debug_selector(move || toast_action_selector(id))
         });
-        div()
-            .debug_selector(|| MESSAGE_TOAST_SELECTOR.to_owned())
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .w(px(theme::TOAST_WIDTH_PX))
-            .p_3()
-            .rounded_md()
-            .border_1()
-            .border_color(rgb(border))
-            .bg(rgb(theme::palette().surface_raised))
-            .child(div().child(toast.summary))
-            .children((toast.count > 1).then(|| {
-                div().child(SharedString::from(format!("{}{}", toast.count, copy::REPEAT_SUFFIX)))
-            }))
-            .child(div().flex().gap_2().children(action).child(action_button(
-                toast_dismiss_id(id),
-                copy::DISMISS,
-                true,
-                cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_toast(id, cx)),
-            )))
+        let props = ToastCardProps {
+            id,
+            kind: toast.kind,
+            summary: toast.summary,
+            details: toast.details,
+            details_open: toast.details_open,
+            details_max_height_px,
+            action,
+        };
+        toast_card(
+            props,
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.dismiss_toast(id, cx)),
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.toggle_details(id, cx)),
+        )
+        .track_focus(&toast.focus)
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            this.set_hovered(id, *hovered, cx);
+        }))
     }
 }
 
@@ -466,16 +564,37 @@ impl Default for MessageCentre {
 }
 
 impl Render for MessageCentre {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_focus(window, cx);
+        let viewport = window.viewport_size();
+        let width =
+            theme::TOAST_WIDTH_PX.min(f32::from(viewport.width) - theme::TOAST_VIEWPORT_MARGIN_PX);
+        let height = f32::from(viewport.height);
+        let details_max_height_px = height * theme::TOAST_DETAILS_MAX_HEIGHT_RATIO;
         let hidden = self.toasts.len().saturating_sub(theme::TOAST_VISIBLE_LIMIT);
         let toasts = self.toasts[hidden..].to_vec();
         div()
+            .id(TOAST_HOST_ID)
+            .debug_selector(|| TOAST_HOST_ID.to_owned())
             .absolute()
             .bottom(px(theme::TOAST_BOTTOM_OFFSET_PX))
             .right(px(theme::TOAST_RIGHT_OFFSET_PX))
+            .w(px(width))
+            .max_h(px(height * theme::TOAST_HOST_MAX_HEIGHT_RATIO))
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_2()
-            .children(toasts.into_iter().map(|toast| Self::toast_card(toast, cx)))
+            .gap(px(theme::TOAST_GAP_PX))
+            .children(
+                toasts
+                    .into_iter()
+                    .map(|toast| Self::toast_element(toast, details_max_height_px, cx)),
+            )
+            .children((hidden > 0).then(|| {
+                toast_overflow(
+                    hidden,
+                    cx.listener(|this, _: &ClickEvent, _, cx| this.request_open(cx)),
+                )
+            }))
     }
 }

@@ -43,6 +43,7 @@ mod shortcut_editor;
 mod sidebar_header;
 mod stat_bar;
 mod summary_tab;
+mod toast_card;
 mod uncommitted_row;
 mod workspace_tab;
 
@@ -97,5 +98,6 @@ pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::sidebar_header;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
+pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
 pub use uncommitted_row::uncommitted_row;
 pub use workspace_tab::{WorkspaceTab, workspace_tab};

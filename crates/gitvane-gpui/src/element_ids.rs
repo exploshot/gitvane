@@ -27,6 +27,9 @@ pub const RECENTS_HEADER_SELECTOR: &str = "recents-header";
 pub const ATTENTION_PANEL_SELECTOR: &str = "attention-panel";
 pub const ATTENTION_CLEAR_SELECTOR: &str = "attention-clear";
 pub const MESSAGE_TOAST_SELECTOR: &str = "message-toast";
+pub const TOAST_HOST_ID: &str = "toast-host";
+pub const TOAST_MORE_ID: &str = "toast-more";
+pub const TOAST_DETAILS_TEXT_ID: &str = "toast-details-text";
 pub const FOOTER_MESSAGES_ID: &str = "footer-messages";
 pub const FOOTER_MESSAGES_SELECTOR: &str = "footer-messages";
 pub const FOOTER_SHORTCUTS_ID: &str = "footer-shortcuts";
@@ -84,6 +87,8 @@ const MESSAGE_COPY_PREFIX: &str = "message-copy-";
 const MESSAGE_TIME_PREFIX: &str = "message-time-";
 const MESSAGE_COUNT_PREFIX: &str = "message-count-";
 const TOAST_DISMISS_PREFIX: &str = "toast-dismiss-";
+const TOAST_CARD_PREFIX: &str = "toast-card-";
+const TOAST_DETAILS_PREFIX: &str = "toast-details-";
 
 pub fn column_label_selector(label: &str) -> String {
     format!("{COLUMN_LABEL_PREFIX}{label}")
@@ -170,6 +175,22 @@ pub fn message_action_selector(id: u64) -> String {
 
 pub fn toast_action_selector(id: u64) -> String {
     format!("{TOAST_ACTION_SELECTOR_PREFIX}{id}")
+}
+
+pub fn toast_card_id(id: u64) -> SharedString {
+    SharedString::from(format!("{TOAST_CARD_PREFIX}{id}"))
+}
+
+pub fn toast_details_selector(id: u64) -> String {
+    format!("{TOAST_DETAILS_PREFIX}{id}")
+}
+
+pub fn toast_details_id(id: u64) -> SharedString {
+    SharedString::from(format!("{TOAST_DETAILS_PREFIX}{id}"))
+}
+
+pub fn toast_dismiss_selector(id: u64) -> String {
+    format!("{TOAST_DISMISS_PREFIX}{id}")
 }
 
 pub fn toast_dismiss_id(id: u64) -> SharedString {

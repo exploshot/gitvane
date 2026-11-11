@@ -101,7 +101,7 @@ fn general_shows_path_branch_remotes_and_structural_merge_toggle() {
     assert_eq!(rows[1].detail, BRANCH);
     assert!(rows[2].detail.contains("origin") && rows[2].detail.contains("other"));
     assert_eq!(
-        rows[3].actions.first().map(|(action, _)| *action),
+        rows[3].actions.first().map(|(action, _)| action.clone()),
         Some(RepositorySettingsAction::ToggleStructuralMerge)
     );
 }
@@ -146,7 +146,7 @@ fn agents_show_description_and_sandbox_toggle() {
     assert_eq!(rows.len(), AGENT_ROWS);
     assert!(rows[0].detail.ends_with(copy::REPO_SETTINGS_AGENTS_DESCRIPTION));
     assert_eq!(
-        rows[0].actions.first().map(|(action, _)| *action),
+        rows[0].actions.first().map(|(action, _)| action.clone()),
         Some(RepositorySettingsAction::ToggleOsSandbox)
     );
 }

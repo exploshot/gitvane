@@ -11,7 +11,7 @@ use shared_types::{
     BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, Signature, Worktree,
 };
 use workspace_runtime::graph_rows::{GraphRows, RowRail};
-use workspace_runtime::history_reveal::window_page;
+use workspace_runtime::history_reveal::page_from_range;
 
 use crate::copy;
 use crate::model::{GraphHover, GraphRefView, LoadGate};
@@ -21,6 +21,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 const SNAPSHOT_RESTART_LIMIT: u32 = 4;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
+const SNAPSHOT_NOT_LOADED: &str = "history has no loaded snapshot to page backwards from";
 
 pub fn row_scroll_offset_px(row: usize) -> f32 {
     row as f32 * theme::COMMIT_ROW_HEIGHT_PX
@@ -44,7 +45,6 @@ pub enum GraphStatus {
     Empty,
     Complete,
     Limited,
-    Windowed,
     Failed,
 }
 
@@ -55,7 +55,6 @@ impl GraphStatus {
             Self::Empty => copy::HISTORY_EMPTY,
             Self::Complete => copy::HISTORY_COMPLETE,
             Self::Limited => copy::HISTORY_LIMITED,
-            Self::Windowed => copy::HISTORY_WINDOWED,
             Self::Failed => copy::HISTORY_LOAD_FAILED,
         }
     }
@@ -65,6 +64,7 @@ impl GraphStatus {
 pub enum PageEffect {
     Stale,
     Applied,
+    Prepended,
     Restart,
     Unavailable(String),
     Failed(String),
@@ -94,7 +94,8 @@ pub struct GraphModel {
     fresh: bool,
     loading: bool,
     failed: bool,
-    windowed: bool,
+    backward: bool,
+    fresh_origin: usize,
     restarts: u32,
 }
 
@@ -164,15 +165,28 @@ impl GraphModel {
         self.fresh = true;
         self.loading = false;
         self.failed = false;
-        self.windowed = false;
+        self.backward = false;
+        self.fresh_origin = 0;
         self.gate.begin()
     }
 
     pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
         let generation = self.begin_reload();
-        let effect = self.apply(generation, window_page(range));
-        self.windowed = effect == PageEffect::Applied;
-        effect
+        let page = usize::try_from(range.start)
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+            .and_then(|origin| {
+                self.fresh_origin = origin;
+                page_from_range(range)
+            });
+        self.apply(generation, page)
+    }
+
+    pub fn origin(&self) -> usize {
+        self.rows.origin()
+    }
+
+    pub fn snapshot(&self) -> Option<&str> {
+        self.rows.snapshot()
     }
 
     fn node_limit() -> usize {
@@ -198,11 +212,45 @@ impl GraphModel {
         }))
     }
 
+    fn can_page_before(&self) -> bool {
+        !self.loading
+            && !self.failed
+            && !self.fresh
+            && self.rows.origin() > 0
+            && self.len() < Self::node_limit()
+    }
+
+    pub fn request_before(&mut self) -> Result<Option<PageRequest>> {
+        if !self.can_page_before() {
+            return Ok(None);
+        }
+        let count = self.rows.origin().min(DEFAULT_GRAPH_PAGE_SIZE as usize);
+        let snapshot = self
+            .rows
+            .snapshot()
+            .ok_or_else(|| Error::Validation { reason: SNAPSHOT_NOT_LOADED.to_owned() })?;
+        let limit = u32::try_from(count)
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
+        let cursor = GraphCursor {
+            snapshot_id: snapshot.to_owned(),
+            position: (self.rows.origin() - count).to_string(),
+        };
+        self.loading = true;
+        self.backward = true;
+        Ok(Some(PageRequest { generation: self.gate.current(), cursor: Some(cursor), limit }))
+    }
+
+    pub fn wants_before(&self, scrolled_rows: usize, viewport_rows: usize, query: &str) -> bool {
+        let near_top = scrolled_rows <= theme::COMMIT_PREFETCH_VIEWPORTS * viewport_rows;
+        self.can_page_before() && (near_top || !query.trim().is_empty())
+    }
+
     pub fn apply(&mut self, generation: u64, outcome: Result<GraphPage>) -> PageEffect {
         if !self.gate.admits(generation) {
             return PageEffect::Stale;
         }
         self.loading = false;
+        let prepending = std::mem::take(&mut self.backward);
         self.match_count.take();
         let appended = outcome.and_then(|page| {
             let dates = page
@@ -210,19 +258,24 @@ impl GraphModel {
                 .iter()
                 .map(|node| commit_date(&node.author))
                 .collect::<Result<Vec<_>>>()?;
+            if prepending {
+                self.rows.prepend(page, Self::node_limit())?;
+                self.dates.splice(0..0, dates);
+                return Ok(PageEffect::Prepended);
+            }
             if self.fresh {
-                self.rows = GraphRows::default();
+                self.rows = GraphRows::starting_at(self.fresh_origin);
                 self.dates.clear();
             }
             self.rows.append(page, Self::node_limit())?;
             self.dates.extend(dates);
-            Ok(())
+            Ok(PageEffect::Applied)
         });
         match appended {
-            Ok(()) => {
+            Ok(effect) => {
                 self.fresh = false;
                 self.restarts = 0;
-                PageEffect::Applied
+                effect
             }
             Err(error) => {
                 let effect = classify(&error, &mut self.restarts);
@@ -239,11 +292,9 @@ impl GraphModel {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty
-        } else if self.windowed {
-            GraphStatus::Windowed
         } else if self.len() >= Self::node_limit() {
             GraphStatus::Limited
-        } else if self.rows.has_more() {
+        } else if self.rows.has_more() || self.rows.origin() > 0 {
             GraphStatus::Loading
         } else {
             GraphStatus::Complete

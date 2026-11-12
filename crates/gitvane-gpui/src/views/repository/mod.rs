@@ -51,14 +51,14 @@ use crate::model::{
     GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
     InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
     LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RowView, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect, worktree_rows,
+    OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -139,6 +139,7 @@ pub struct RepositoryView {
     selected: Option<String>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
+    reveal_generation: u64,
     graph_query: String,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
@@ -273,6 +274,7 @@ impl RepositoryView {
             selected: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
+            reveal_generation: 0,
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
             graph_selected: None,
@@ -462,9 +464,7 @@ impl RepositoryView {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                self.clear_selection();
-                self.graph.begin_reload();
-                self.load_page(cx);
+                self.restart_history(cx);
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -481,8 +481,25 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn restart_history(&mut self, cx: &mut Context<Self>) {
+        self.clear_selection();
+        self.reveal_generation += 1;
+        self.graph.begin_reload();
+        self.load_page(cx);
+    }
+
     fn load_page(&mut self, cx: &mut Context<Self>) {
-        let request = match self.graph.request() {
+        let request = self.graph.request();
+        self.dispatch_page(request, cx);
+    }
+
+    fn load_before(&mut self, cx: &mut Context<Self>) {
+        let request = self.graph.request_before();
+        self.dispatch_page(request, cx);
+    }
+
+    fn dispatch_page(&mut self, request: Result<Option<PageRequest>>, cx: &mut Context<Self>) {
+        let request = match request {
             Ok(Some(request)) => request,
             Ok(None) => return,
             Err(error) => {
@@ -504,14 +521,16 @@ impl RepositoryView {
     }
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+        let shown_before = self.graph.match_count(&self.graph_query);
         match self.graph.apply(generation, outcome) {
-            PageEffect::Restart => {
-                self.clear_selection();
-                self.graph.begin_reload();
-                self.load_page(cx);
-            }
+            PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
+            }
+            PageEffect::Prepended => {
+                let added = self.graph.match_count(&self.graph_query).saturating_sub(shown_before);
+                let shifted = self.graph_scroll.offset().y - px(row_scroll_offset_px(added));
+                self.graph_scroll.set_offset(gpui::point(px(0.0), shifted));
             }
             PageEffect::Stale | PageEffect::Applied => {}
         }
@@ -594,10 +613,10 @@ impl RepositoryView {
         let RepositoryState::Ready(data) = &self.state else {
             return;
         };
-        let Some(sha) = data.ref_target(id).map(str::to_owned) else {
+        let Some(revision) = data.ref_target(id) else {
             return;
         };
-        self.reveal_commit(&sha, cx);
+        self.reveal_commit(&revision, cx);
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {
@@ -2068,36 +2087,54 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        if self.show_revealed(sha, cx) {
+    fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
+        if self.show_revealed(revision, cx) {
             return;
         }
-        let revealing = self.runtime.reveal_commit(self.path.clone(), sha.to_owned());
+        self.reveal_generation += 1;
+        let generation = self.reveal_generation;
+        let revealing = self.runtime.reveal_commit(
+            self.path.clone(),
+            revision.to_owned(),
+            self.graph.snapshot().map(str::to_owned),
+        );
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        let sha = sha.to_owned();
+        let revision = revision.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REVEALING_COMMIT, revealing, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_reveal(&sha, outcome, cx));
+                view.update(cx, |view, cx| view.apply_reveal(generation, &revision, outcome, cx));
             }
         })
         .detach();
     }
 
-    fn apply_reveal(&mut self, sha: &str, outcome: Result<RevealOutcome>, cx: &mut Context<Self>) {
+    fn apply_reveal(
+        &mut self,
+        generation: u64,
+        revision: &str,
+        outcome: Result<(String, RevealOutcome)>,
+        cx: &mut Context<Self>,
+    ) {
+        if generation != self.reveal_generation {
+            return;
+        }
         match outcome {
-            Ok(RevealOutcome::Window(range)) => match self.graph.show_window(range) {
-                PageEffect::Applied => {
-                    self.show_revealed(sha, cx);
+            Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
+                match self.graph.show_window(range) {
+                    PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
+                        self.report_history_failure(detail, cx)
+                    }
+                    PageEffect::Restart => self.restart_history(cx),
+                    PageEffect::Applied | PageEffect::Stale | PageEffect::Prepended => {
+                        self.show_revealed(&sha, cx);
+                    }
                 }
-                PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
-                    self.report_history_failure(detail, cx)
-                }
-                PageEffect::Stale | PageEffect::Restart => {}
-            },
-            Ok(RevealOutcome::Unreachable) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::COMMIT_UNREACHABLE, Some(sha.to_owned()), cx)
+            }
+            Ok((_, RevealOutcome::Window(_))) => {}
+            Ok((_, RevealOutcome::Unreachable)) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx)
             }),
             Err(error) => self.report_history_failure(error.to_string(), cx),
         }
@@ -2944,6 +2981,8 @@ impl Render for RepositoryView {
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
             if self.graph.wants_more(window.end, viewport, &self.graph_query) {
                 self.load_page(cx);
+            } else if self.graph.wants_before(window.start, viewport, &self.graph_query) {
+                self.load_before(cx);
             }
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;

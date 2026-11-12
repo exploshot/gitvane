@@ -26,10 +26,10 @@ use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    GraphPageRequest, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId,
-    JobProgress, MergeConflict, MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry,
-    RepositoryCommandOptions, RepositorySettings, RepositoryStatus, SubmoduleInspection,
-    WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict,
+    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -41,7 +41,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::history_reveal::{RevealOutcome, locate_window, open_index};
+use workspace_runtime::history_reveal::{RevealOutcome, index_page, locate_window};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
@@ -632,22 +632,24 @@ impl RepositoryRuntime {
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let request = GraphPageRequest {
-                seed_filter: None,
-                pinned_sha: None,
-                cursor: request.cursor,
-                limit: request.limit,
-            };
-            session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
+            let read = |operation| session.read(path.clone(), operation);
+            index_page(&read, request.cursor.as_ref(), request.limit).await
         })
     }
 
-    pub fn reveal_commit(&self, path: PathBuf, sha: String) -> RuntimeFuture<RevealOutcome> {
+    pub fn reveal_commit(
+        &self,
+        path: PathBuf,
+        revision: String,
+        snapshot: Option<String>,
+    ) -> RuntimeFuture<(String, RevealOutcome)> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            let snapshot = open_index(&read).await?;
-            locate_window(&read, &snapshot, &sha).await
+            let sha =
+                read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
+            let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
+            Ok((sha, outcome))
         })
     }
 

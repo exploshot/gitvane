@@ -11,11 +11,15 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
+};
 use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+use workspace_runtime::history_reveal::open_index;
+use workspace_runtime::reads::ReadOperation;
 
 mod click_support;
 mod support;
@@ -27,6 +31,13 @@ const FIRST_PAGES: usize = 3;
 const TRUNK_COMMITS: usize = FIRST_PAGES * DEFAULT_GRAPH_PAGE_SIZE as usize + 100;
 const BRANCHES: [&str; 3] = ["feature-a", "feature-b", "feature-c"];
 const TARGET_BRANCH: &str = "feature-b";
+const TARGET_TAG: &str = "release-1";
+const TAGGED_BRANCH: &str = "feature-a";
+const LINKED_WORKTREE_BRANCH: &str = "feature-c";
+const LINKED_WORKTREE_DIRECTORY: &str = "linked";
+const WORKTREE_ID_PREFIX: &str = "worktree:";
+const TAG_ID_PREFIX: &str = "tag:";
+const SCROLL_PIXELS: f32 = 400_000.0;
 const BASE_TIMESTAMP: u64 = 1_000_000_000;
 const TRUNK_TIMESTAMP: u64 = 1_500_000_000;
 const IDENTITY: &str = "Ada <ada@example.com>";
@@ -87,6 +98,12 @@ fn paged_history() -> (tempfile::TempDir, Runtime) {
         .expect("history stream");
     assert!(importer.wait().expect("fast-import exit").success());
     git(&repository, &["reset", "--quiet", "--hard", "main"]);
+    git(&repository, &["tag", TARGET_TAG, TAGGED_BRANCH]);
+    let linked = root.path().join(LINKED_WORKTREE_DIRECTORY);
+    git(
+        &repository,
+        &["worktree", "add", "--detach", linked.to_str().expect("path"), LINKED_WORKTREE_BRANCH],
+    );
     (root, Runtime::new().expect("tokio runtime"))
 }
 
@@ -113,37 +130,77 @@ impl Mounted<'_> {
         self.messages.read_with(&*self.cx, |messages, _| messages.entries().len())
     }
 
-    fn ref_id(&mut self, label: &str) -> String {
+    fn ref_id(&mut self, prefix: &str, label: &str) -> String {
         self.shell.read_with(&*self.cx, |shell, cx| {
             shell
                 .repository_view()
                 .and_then(|view| {
-                    view.read(cx).palette_refs().into_iter().find(|row| row.label == label)
+                    view.read(cx)
+                        .palette_refs()
+                        .into_iter()
+                        .find(|row| row.label == label && row.id.starts_with(prefix))
                 })
                 .map(|row| row.id)
                 .expect("ref row")
         })
     }
+
+    fn scroll(&mut self, pixels: f32) {
+        let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+        self.cx.simulate_event(ScrollEvent {
+            position: list.center(),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(pixels))),
+            ..ScrollEvent::default()
+        });
+        self.redraw();
+    }
+
+    fn visible(&mut self, sha: &str) -> bool {
+        let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
+        support::bounds(self.cx, commit_row_selector(sha))
+            .is_some_and(|row| list.contains(&row.center()))
+    }
+
+    fn scroll_until_visible(&mut self, sha: &str, pixels: f32) {
+        for _ in 0..READY_POLLS {
+            if self.visible(sha) {
+                return;
+            }
+            self.scroll(pixels);
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("{sha} never became visible");
+    }
 }
 
-fn mount<'a>(
-    cx: &'a mut TestAppContext,
+fn index_position(
     tokio: &Runtime,
-    data: &Path,
+    session: &DashboardSession,
     repository: &Path,
-) -> Mounted<'a> {
-    let database = Arc::new(store::open_app_sql_store(data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    database,
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
+    sha: &str,
+) -> u64 {
+    let read = |operation| session.read(repository.to_path_buf(), operation);
+    tokio.block_on(async {
+        let snapshot = open_index(&read).await.expect("index snapshot");
+        for _ in 0..READY_POLLS {
+            let position = read(ReadOperation::CommitPosition {
+                snapshot: snapshot.clone(),
+                sha: sha.to_owned(),
             })
-            .expect("session"),
-    );
+            .await
+            .expect("position")
+            .into_commit_position()
+            .expect("position result");
+            if let Some(position) = position {
+                return position;
+            }
+            tokio::time::sleep(READY_POLL_INTERVAL).await;
+        }
+        panic!("{sha} never reached the index");
+    })
+}
+
+fn open_session(tokio: &Runtime, data: &Path) -> Arc<DashboardSession> {
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
@@ -172,47 +229,60 @@ fn mount<'a>(
 }
 
 #[test]
-fn clicking_a_ref_beyond_the_first_window_selects_and_scrolls_to_its_commit() {
+fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_stays_reachable() {
     let mut cx = TestAppContext::single();
     let (root, tokio) = paged_history();
     let repository = root.path().join("repository");
     let population: usize =
         git(&repository, &["rev-list", "--all", "--count"]).parse().expect("commit count");
-    assert!(
-        population > FIRST_PAGES * DEFAULT_GRAPH_PAGE_SIZE as usize,
-        "fixture holds {population} commits, needs more than {FIRST_PAGES} pages"
-    );
-    let branches = git(&repository, &["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
-    assert_eq!(branches.lines().count(), BRANCHES.len() + 1, "main plus {BRANCHES:?}");
-    let tip = git(&repository, &["rev-parse", TARGET_BRANCH]);
-    let order = git(&repository, &["rev-list", "--date-order", "--all"]);
-    let position = order.lines().position(|sha| sha == tip).expect("tip in history");
-    assert!(
-        position >= DEFAULT_GRAPH_PAGE_SIZE as usize,
-        "tip sits at row {position}, inside the first window"
-    );
+    assert!(population > FIRST_PAGES * DEFAULT_GRAPH_PAGE_SIZE as usize);
     let data = tempfile::tempdir().expect("data");
-    let mut mounted = mount(&mut cx, &tokio, data.path(), &repository);
-    let id = mounted.ref_id(TARGET_BRANCH);
-    click_support::click(mounted.cx, ref_row_selector(&id));
-    let mut selected = None;
-    for _ in 0..READY_POLLS {
-        mounted.redraw();
-        selected = mounted.selected();
-        if selected.as_deref() == Some(tip.as_str()) {
-            break;
-        }
-        sleep(READY_POLL_INTERVAL);
+    let session = open_session(&tokio, data.path());
+    let canonical =
+        tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
+    let linked = git(&repository, &["worktree", "list", "--porcelain"])
+        .lines()
+        .filter_map(|line| line.strip_prefix("worktree "))
+        .find(|path| path.ends_with(LINKED_WORKTREE_DIRECTORY))
+        .map(str::to_owned)
+        .expect("linked worktree path");
+    let targets = [
+        (TARGET_BRANCH, git(&repository, &["rev-parse", TARGET_BRANCH])),
+        (TARGET_TAG, git(&repository, &["rev-parse", &format!("{TARGET_TAG}^{{commit}}")])),
+        (LINKED_WORKTREE_BRANCH, git(&repository, &["rev-parse", LINKED_WORKTREE_BRANCH])),
+    ];
+    for (_, sha) in &targets {
+        let position = index_position(&tokio, &session, &canonical, sha);
+        assert!(
+            position >= u64::from(DEFAULT_GRAPH_PAGE_SIZE),
+            "{sha} sits at index row {position}, inside the first page"
+        );
     }
-    assert_eq!(selected.as_deref(), Some(tip.as_str()));
-    mounted.redraw();
-    let list = support::bounds(mounted.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
-    let row = support::bounds(mounted.cx, commit_row_selector(&tip)).expect("revealed row");
-    assert!(
-        list.contains(&row.center()),
-        "row at {:?} is outside the list at {:?}",
-        row.center(),
-        list
-    );
+    let first = git(&repository, &["rev-parse", "main"]);
+    let last = git(&repository, &["rev-list", "--max-parents=0", "main"]);
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let ids = [
+        mounted.ref_id("branch:", TARGET_BRANCH),
+        mounted.ref_id(TAG_ID_PREFIX, TARGET_TAG),
+        format!("{WORKTREE_ID_PREFIX}{linked}"),
+    ];
+    assert!(!mounted.visible(&targets[0].1), "target is already inside the first window");
+    for (id, (name, sha)) in ids.iter().zip(&targets) {
+        click_support::click(mounted.cx, ref_row_selector(id));
+        let mut selected = None;
+        for _ in 0..READY_POLLS {
+            mounted.redraw();
+            selected = mounted.selected();
+            if selected.as_deref() == Some(sha.as_str()) {
+                break;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        assert_eq!(selected.as_deref(), Some(sha.as_str()), "clicking {name}");
+        mounted.redraw();
+        assert!(mounted.visible(sha), "{name} row is outside the list");
+    }
+    mounted.scroll_until_visible(&first, SCROLL_PIXELS);
+    mounted.scroll_until_visible(&last, -SCROLL_PIXELS);
     assert_eq!(mounted.message_count(), 0);
 }

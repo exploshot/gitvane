@@ -2,17 +2,19 @@ use std::future::Future;
 use std::time::Duration;
 
 use shared_errors::{Error, Result};
-use shared_types::{CommitRange, GraphLayoutEdge, GraphLayoutRow, GraphPage};
+use shared_types::{CommitRange, GraphCursor, GraphPage, HistoryIndexStatus};
 
 use crate::reads::{ReadOperation, ReadResult};
 
 pub const REVEAL_WINDOW_ROWS: u32 = 1000;
 pub const REVEAL_LEAD_ROWS: u64 = 200;
 pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
+pub const INDEX_RETRY_LIMIT: u32 = 100;
+pub const INDEX_REOPEN_LIMIT: u32 = 3;
 
 const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed commit";
 const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
-const WINDOW_ROW_BELOW_START: &str = "history window layout row precedes the window";
+const CURSOR_POSITION_INVALID: &str = "history cursor position is not a row number";
 
 #[derive(Debug)]
 pub enum RevealOutcome {
@@ -29,13 +31,46 @@ where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
-    let status = read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
-        .await?
-        .into_commit_index_status()?;
-    Ok(status.snapshot)
+    let mut attempts = 0;
+    loop {
+        let started =
+            read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+                .await
+                .and_then(ReadResult::into_commit_index_status);
+        match started {
+            Err(Error::HistoryIndexRetry { .. }) if attempts < INDEX_RETRY_LIMIT => {
+                attempts += 1;
+                tokio::time::sleep(INDEX_POLL_INTERVAL).await;
+            }
+            outcome => return outcome.map(|status| status.snapshot),
+        }
+    }
 }
 
-pub async fn locate_window<R, F>(read: &R, snapshot: &str, sha: &str) -> Result<RevealOutcome>
+async fn at_snapshot<R, F, T, S, G>(read: &R, known: Option<&str>, step: S) -> Result<T>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+    S: Fn(String) -> G,
+    G: Future<Output = Result<T>>,
+{
+    let mut snapshot = match known {
+        Some(known) => known.to_owned(),
+        None => open_index(read).await?,
+    };
+    let mut reopens = 0;
+    loop {
+        match step(snapshot.clone()).await {
+            Err(Error::Validation { .. }) if reopens < INDEX_REOPEN_LIMIT => {
+                reopens += 1;
+                snapshot = open_index(read).await?;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+async fn wait_indexed<R, F>(read: &R, snapshot: &str, rows: u64) -> Result<HistoryIndexStatus>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
@@ -44,63 +79,104 @@ where
         let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
             .await?
             .into_commit_index_progress()?;
-        let position = read(ReadOperation::CommitPosition {
-            snapshot: snapshot.to_owned(),
-            sha: sha.to_owned(),
-        })
-        .await?
-        .into_commit_position()?;
-        match position {
-            Some(position) => {
-                let range = read(ReadOperation::CommitRange {
-                    snapshot: snapshot.to_owned(),
-                    start: window_start(position),
-                    count: REVEAL_WINDOW_ROWS,
-                    pinned_sha: None,
-                })
+        if progress.is_complete || progress.indexed_count >= rows {
+            return Ok(progress);
+        }
+        tokio::time::sleep(INDEX_POLL_INTERVAL).await;
+    }
+}
+
+pub async fn locate_window<R, F>(read: &R, known: Option<&str>, sha: &str) -> Result<RevealOutcome>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    at_snapshot(read, known, |snapshot| async move {
+        loop {
+            let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
                 .await?
-                .into_commit_range()?;
-                if !range.nodes.iter().any(|node| node.sha == sha) {
-                    return Err(Error::Validation { reason: WINDOW_MISSES_COMMIT.to_owned() });
+                .into_commit_index_progress()?;
+            let position = read(ReadOperation::CommitPosition {
+                snapshot: snapshot.clone(),
+                sha: sha.to_owned(),
+            })
+            .await?
+            .into_commit_position()?;
+            match position {
+                Some(position) => {
+                    let range = read(ReadOperation::CommitRange {
+                        snapshot,
+                        start: window_start(position),
+                        count: REVEAL_WINDOW_ROWS,
+                        pinned_sha: None,
+                    })
+                    .await?
+                    .into_commit_range()?;
+                    if !range.nodes.iter().any(|node| node.sha == sha) {
+                        return Err(Error::GraphCursorRejected {
+                            snapshot_id: range.snapshot,
+                            detail: WINDOW_MISSES_COMMIT.to_owned(),
+                        });
+                    }
+                    return Ok(RevealOutcome::Window(range));
                 }
-                return Ok(RevealOutcome::Window(range));
+                None if progress.is_complete => return Ok(RevealOutcome::Unreachable),
+                None => tokio::time::sleep(INDEX_POLL_INTERVAL).await,
             }
-            None if progress.is_complete => return Ok(RevealOutcome::Unreachable),
-            None => tokio::time::sleep(INDEX_POLL_INTERVAL).await,
+        }
+    })
+    .await
+}
+
+pub async fn index_page<R, F>(
+    read: &R,
+    cursor: Option<&GraphCursor>,
+    limit: u32,
+) -> Result<GraphPage>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let fetch = |snapshot: String, start: u64| async move {
+        wait_indexed(read, &snapshot, start.saturating_add(1)).await?;
+        read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha: None })
+            .await?
+            .into_commit_range()
+            .and_then(page_from_range)
+    };
+    match cursor {
+        None => at_snapshot(read, None, |snapshot| fetch(snapshot, 0)).await,
+        Some(cursor) => {
+            let start = cursor.position.parse::<u64>().map_err(|_| Error::GraphCursorRejected {
+                snapshot_id: cursor.snapshot_id.clone(),
+                detail: CURSOR_POSITION_INVALID.to_owned(),
+            })?;
+            fetch(cursor.snapshot_id.clone(), start).await.map_err(|error| match error {
+                Error::Validation { .. } => {
+                    Error::GraphCursorExpired { snapshot_id: cursor.snapshot_id.clone() }
+                }
+                other => other,
+            })
         }
     }
 }
 
-pub fn window_page(range: CommitRange) -> Result<GraphPage> {
+pub fn page_from_range(range: CommitRange) -> Result<GraphPage> {
     if range.layout.len() != range.nodes.len() {
         return Err(Error::Validation { reason: WINDOW_LAYOUT_MISMATCH.to_owned() });
     }
-    let start = usize::try_from(range.start)
-        .map_err(|_| Error::Validation { reason: WINDOW_ROW_BELOW_START.to_owned() })?;
-    let layout =
-        range.layout.into_iter().map(|row| rebase_row(row, start)).collect::<Result<Vec<_>>>()?;
+    let end = range.start.saturating_add(range.nodes.len() as u64);
+    let has_more = end < range.indexed_count || !range.is_complete;
+    let next_cursor = has_more
+        .then(|| GraphCursor { snapshot_id: range.snapshot.clone(), position: end.to_string() });
     Ok(GraphPage {
         snapshot_id: range.snapshot,
         refs: Vec::new(),
         nodes: range.nodes,
-        layout,
+        layout: range.layout,
         opening_rails: Vec::new(),
-        next_cursor: None,
-        has_more: false,
+        next_cursor,
+        has_more,
         truncation: None,
     })
-}
-
-fn rebase_row(row: GraphLayoutRow, start: usize) -> Result<GraphLayoutRow> {
-    let local = |value: usize| {
-        value
-            .checked_sub(start)
-            .ok_or_else(|| Error::Validation { reason: WINDOW_ROW_BELOW_START.to_owned() })
-    };
-    let edges = row
-        .edges
-        .into_iter()
-        .map(|edge| Ok(GraphLayoutEdge { parent_row: local(edge.parent_row)?, ..edge }))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(GraphLayoutRow { row: local(row.row)?, edges, ..row })
 }

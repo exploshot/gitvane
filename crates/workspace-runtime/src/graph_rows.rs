@@ -8,10 +8,13 @@ const SNAPSHOT_MOVED: &str = "history page belongs to another snapshot";
 const NODE_LIMIT_EXCEEDED: &str = "history page exceeds the node limit";
 const DUPLICATE_COMMIT: &str = "history page repeats a loaded commit";
 const LAYOUT_MISMATCH: &str = "history page layout does not match its commits";
+const ROW_OUTSIDE_PAGE: &str = "history page layout row lies outside its page";
+const PREPEND_MISALIGNED: &str = "history page does not end where the loaded rows begin";
 
 #[derive(Debug, Default)]
 pub struct GraphRows {
     snapshot: Option<String>,
+    origin: usize,
     cursor: Option<GraphCursor>,
     has_more: bool,
     nodes: Vec<CommitNode>,
@@ -77,7 +80,34 @@ fn edge_segment(child: &GraphLayoutRow, edge: &GraphLayoutEdge, row: usize) -> O
     })
 }
 
+fn localize(row: GraphLayoutRow, local_row: usize, origin: usize) -> Result<GraphLayoutRow> {
+    let edges = row
+        .edges
+        .into_iter()
+        .map(|edge| {
+            let parent_row = edge
+                .parent_row
+                .checked_sub(origin)
+                .ok_or_else(|| Error::Validation { reason: ROW_OUTSIDE_PAGE.to_owned() })?;
+            Ok(GraphLayoutEdge { parent_row, ..edge })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(GraphLayoutRow { row: local_row, edges, ..row })
+}
+
 impl GraphRows {
+    pub fn starting_at(origin: usize) -> Self {
+        Self { origin, ..Self::default() }
+    }
+
+    pub fn origin(&self) -> usize {
+        self.origin
+    }
+
+    pub fn snapshot(&self) -> Option<&str> {
+        self.snapshot.as_deref()
+    }
+
     pub fn nodes(&self) -> &[CommitNode] {
         &self.nodes
     }
@@ -172,15 +202,14 @@ impl GraphRows {
         rails
     }
 
-    pub fn append(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
+    fn admit(&self, page: &GraphPage, node_limit: usize) -> Result<()> {
         if self.snapshot.as_ref().is_some_and(|loaded| *loaded != page.snapshot_id) {
             return Err(Error::GraphCursorRejected {
-                snapshot_id: page.snapshot_id,
+                snapshot_id: page.snapshot_id.clone(),
                 detail: SNAPSHOT_MOVED.to_owned(),
             });
         }
-        let first = self.nodes.len();
-        if first + page.nodes.len() > node_limit {
+        if self.nodes.len() + page.nodes.len() > node_limit {
             return Err(Error::Validation { reason: NODE_LIMIT_EXCEEDED.to_owned() });
         }
         if page.layout.len() != page.nodes.len() {
@@ -194,18 +223,59 @@ impl GraphRows {
         {
             return Err(Error::Validation { reason: DUPLICATE_COMMIT.to_owned() });
         }
-        let mut rows: Vec<GraphLayoutRow> = page
-            .layout
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| GraphLayoutRow { row: first + index, ..row })
-            .collect();
-        for row in &rows {
+        Ok(())
+    }
+
+    fn measure(&mut self, rows: &[GraphLayoutRow]) {
+        for row in rows {
             self.lane_count = self.lane_count.max(row.lane + 1);
             for edge in &row.edges {
                 self.longest_edge = self.longest_edge.max(edge.parent_row.saturating_sub(row.row));
             }
         }
+    }
+
+    pub fn prepend(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
+        self.admit(&page, node_limit)?;
+        let count = page.nodes.len();
+        let start = self
+            .origin
+            .checked_sub(count)
+            .filter(|start| page.layout.first().is_none_or(|row| row.row == *start))
+            .ok_or_else(|| Error::Validation { reason: PREPEND_MISALIGNED.to_owned() })?;
+        let rows = page
+            .layout
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| localize(row, index, start))
+            .collect::<Result<Vec<_>>>()?;
+        self.measure(&rows);
+        for row in &mut self.layout {
+            row.row += count;
+            for edge in &mut row.edges {
+                edge.parent_row += count;
+            }
+        }
+        for child in self.pending.values_mut().flatten() {
+            *child += count;
+        }
+        self.layout.splice(0..0, rows);
+        self.loaded.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        self.nodes.splice(0..0, page.nodes);
+        self.origin = start;
+        Ok(())
+    }
+
+    pub fn append(&mut self, page: GraphPage, node_limit: usize) -> Result<()> {
+        self.admit(&page, node_limit)?;
+        let first = self.nodes.len();
+        let mut rows = page
+            .layout
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| localize(row, first + index, self.origin))
+            .collect::<Result<Vec<_>>>()?;
+        self.measure(&rows);
         for (index, node) in page.nodes.iter().enumerate() {
             for parent in &node.parents {
                 if !rows[index].edges.iter().any(|edge| edge.parent_sha == *parent) {

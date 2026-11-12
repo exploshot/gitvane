@@ -71,7 +71,6 @@ pub const HISTORY_SEARCH_PLACEHOLDER: &str = "Search commits";
 pub const HISTORY_LOADING: &str = "Loading commits…";
 pub const HISTORY_EMPTY: &str = "No commits yet";
 pub const HISTORY_COMPLETE: &str = "All commits loaded";
-pub const HISTORY_WINDOWED: &str = "Showing the history around the revealed commit";
 pub const COMMIT_UNREACHABLE: &str = "The commit is not reachable from any ref";
 pub const JOB_REVEALING_COMMIT: &str = "Locating commit in history";
 pub const HISTORY_LIMITED: &str = "Commit limit reached; older history is not shown";

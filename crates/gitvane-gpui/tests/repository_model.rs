@@ -575,11 +575,18 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
         .filter(|row| matches!(row.kind, RefRowKind::LocalBranch | RefRowKind::RemoteBranch))
         .collect();
     assert_eq!(rows.len(), 5);
-    let targets: Vec<Option<&str>> = rows.iter().map(|row| fixture.ref_target(&row.id)).collect();
+    let targets: Vec<Option<String>> = rows.iter().map(|row| fixture.ref_target(&row.id)).collect();
     assert!(targets.iter().all(Option::is_some));
-    assert!(targets.contains(&Some("a".repeat(40).as_str())));
-    assert!(targets.contains(&Some("b".repeat(40).as_str())));
-    assert_eq!(fixture.ref_target("tag:v1"), None);
+    assert!(targets.contains(&Some("a".repeat(40))));
+    assert!(targets.contains(&Some("b".repeat(40))));
+    assert_eq!(fixture.ref_target("tag:absent"), None);
+    assert_eq!(fixture.ref_target("tag:v1"), Some("refs/tags/v1".to_owned()));
+    assert_eq!(fixture.ref_target("worktree:/work/repo"), None);
+    if let Listing::Listed(worktrees) = &mut fixture.worktrees {
+        worktrees[0].head_oid = Some("c".repeat(40));
+    }
+    assert_eq!(fixture.ref_target("worktree:/work/repo"), Some("c".repeat(40)));
+    assert_eq!(fixture.ref_target("worktree:/work/absent"), None);
     assert_eq!(fixture.ref_target("branch:refs/missing"), None);
 }
 

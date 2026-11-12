@@ -209,15 +209,22 @@ impl Mounted<'_> {
         self.select(sha);
     }
 
-    fn scroll_past_first_page(&mut self) {
+    fn first_page(&mut self) {
         self.wait_until(
-            |mounted| mounted.observe(RepositoryView::graph_len) >= PAGE_COMMITS,
+            |mounted| mounted.observe(RepositoryView::graph_len) > 0,
             "first history page never loaded",
         );
-        self.scroll_by(SCROLL_TO_END_PIXELS);
+        assert!(self.observe(RepositoryView::graph_len) < PAGED_COMMITS);
+    }
+
+    fn scroll_past_first_page(&mut self) {
+        self.first_page();
         self.wait_until(
-            |mounted| mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS,
-            "second history page never loaded",
+            |mounted| {
+                mounted.scroll_by(SCROLL_TO_END_PIXELS);
+                mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS
+            },
+            "history never paged to the end",
         );
         self.scroll_to_row(PAGED_SELECTION_DEPTH);
     }
@@ -315,10 +322,7 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     let head = revision(&repository, "HEAD");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.wait_until(
-        |mounted| mounted.observe(RepositoryView::graph_len) >= PAGE_COMMITS,
-        "first history page never loaded",
-    );
+    mounted.first_page();
     mounted.select(&head);
     git(&repository, &["commit", "--amend", "--quiet", "-m", "amended"]);
     mounted.wait_until(

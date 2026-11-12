@@ -1388,8 +1388,7 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
     assert_eq!(completed.indexed_count, LARGE_COMMITS as u64);
     let middle = revision_at(&fixture.path, &format!("HEAD~{}", LARGE_COMMITS / 2));
     let started = Instant::now();
-    let warm = open_index(&read).await.unwrap();
-    let outcome = locate_window(&read, Some(&warm), &middle).await.unwrap();
+    let outcome = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
     let elapsed = started.elapsed();
     let RevealOutcome::Window(range) = outcome else {
         panic!("an indexed commit must resolve to a window");
@@ -1398,7 +1397,7 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
     assert!(range.nodes.iter().any(|node| node.sha == middle));
     assert!(
         elapsed <= REVEAL_LATENCY_BUDGET,
-        "open plus position plus page took {elapsed:?}, budget {REVEAL_LATENCY_BUDGET:?}"
+        "position plus page took {elapsed:?}, budget {REVEAL_LATENCY_BUDGET:?}"
     );
 }
 

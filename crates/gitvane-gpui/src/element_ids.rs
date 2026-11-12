@@ -1065,7 +1065,6 @@ pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }
-pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";
 pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
@@ -1076,7 +1075,6 @@ pub fn dependency_row_selector(path: &str) -> String {
 pub const STACK_TOGGLE_ID: &str = "stack-toggle";
 pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_NOTICE_SELECTOR: &str = "stack-notice";
-pub const STACK_LIST_ID: &str = "stack-list";
 pub const STACK_INPUT_ID: &str = "stack-input";
 pub const STACK_TRUNK_INPUT_ID: &str = "stack-trunk-input";
 pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";

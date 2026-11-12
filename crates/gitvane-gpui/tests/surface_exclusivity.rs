@@ -10,7 +10,7 @@ use gitvane_gpui::element_ids::{
     DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
     PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_SETTINGS,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
     STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
@@ -153,15 +153,10 @@ impl Mounted<'_> {
         self.repository().read_with(&*self.cx, |view, _| view.subview())
     }
 
-    fn jobs_started(&mut self) -> usize {
+    fn jobs_started(&mut self) -> u64 {
         let jobs: Entity<BackgroundJobs> =
             self.dashboard.read_with(&*self.cx, |d, _| d.jobs().clone());
-        jobs.read_with(&*self.cx, |jobs, _| {
-            let running = jobs.running().map(|job| job.id);
-            let queued = jobs.queued().map(|job| job.id);
-            let finished = jobs.finished().iter().map(|job| job.id);
-            running.chain(queued).chain(finished).max().map_or(0, |newest| newest + 1)
-        })
+        jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
     fn select_root_commit(&mut self, repository: &Path) {
@@ -456,27 +451,25 @@ fn deselecting_empties_graph_detail_and_diff_together() {
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.select_root_commit(&repository);
     assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
-    let row = mounted.bounds(&commit_row_selector(&oldest_commit(&repository)));
-    assert!(row.is_some());
-    if let Some(row) = row {
-        mounted.cx.simulate_click(row.center(), gpui::Modifiers::secondary_key());
-    }
+    let row = mounted.bounds(&commit_row_selector(&oldest_commit(&repository))).expect("root row");
+    let toggle = mounted.cx.read(gpui::Modifiers::secondary_key);
+    mounted.cx.simulate_click(row.center(), toggle);
     assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
     assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
     assert!(mounted.present(DIFF_EMPTY_SELECTOR));
 }
 
 #[test]
-fn history_restored_after_the_settings_overlay_keeps_selection_detail_and_diff_in_agreement() {
+fn reloading_the_repository_empties_graph_detail_and_diff_together() {
     let (root, tokio) = fixture();
     let repository = root.path().join("repository");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.select_root_commit(&repository);
     assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
-    click_support::click(mounted.cx, toolbar_action_id(SLUG_SETTINGS).to_string());
+    click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.redraw();
-    assert_eq!(mounted.selection_agrees(), (false, false, false));
-    mounted.show(RepositorySubview::History);
-    assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
+    assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
+    assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
+    assert!(mounted.present(DIFF_EMPTY_SELECTOR));
 }

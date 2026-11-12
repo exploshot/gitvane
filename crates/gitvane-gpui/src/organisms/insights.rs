@@ -8,8 +8,8 @@ use crate::element_ids::{
     INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_CLEAR_ID,
     INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR,
     INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
-    INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
-    INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
+    INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
+    insights_group_id, insights_range_id,
 };
 use crate::model::{
     GROUPINGS, InsightsAction, InsightsBody, InsightsPreset, InsightsReady, PUNCH_HOURS,
@@ -177,11 +177,5 @@ pub fn insights_panel(
                 )),
         )
         .child(controls(preset, grouping, fields, on_action))
-        .child(
-            div()
-                .id(INSIGHTS_SCROLL_ID)
-                .max_h(px(theme::INSIGHTS_PANEL_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .child(content),
-        )
+        .child(content)
 }

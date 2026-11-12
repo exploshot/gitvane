@@ -1647,7 +1647,8 @@ impl RepositoryView {
     }
 
     fn toggle_amend(&mut self, cx: &mut Context<Self>) {
-        self.composer.toggle_amend(self.shown().head_sha());
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.toggle_amend(head.as_deref());
         cx.notify();
     }
 

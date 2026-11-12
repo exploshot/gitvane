@@ -32,11 +32,11 @@ use crate::element_ids::{
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -549,11 +549,29 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
+    fn overlay_stack(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.overlay_open().then(|| {
+            div()
+                .id(REPOSITORY_OVERLAY_ID)
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(self.command_panel(cx))
+                .children(self.operation_panels(window, cx))
+                .children(self.settings_panel(cx))
+                .children(self.management_panel(window, cx))
+                .children(self.history_purge_panel(cx))
+        })
+    }
+
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
+        self.state = RepositoryState::Unavailable(reason);
     }
 
     fn apply_watch_start_failure(
@@ -564,7 +582,6 @@ impl RepositoryView {
     ) {
         if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
             self.mark_unavailable(reason);
-            self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         }
     }
@@ -572,7 +589,6 @@ impl RepositoryView {
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
         if let Some(reason) = event.unavailable_reason {
             self.mark_unavailable(reason);
-            self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         } else if let Some(detail) = event.error {
             self.messages.update(cx, |messages, cx| {
@@ -664,6 +680,7 @@ impl RepositoryView {
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
+        self.diff.reset();
     }
 
     fn select_commit(
@@ -2273,10 +2290,7 @@ impl RepositoryView {
             RepositorySubview::History => {}
             RepositorySubview::PullRequests => self.load_repository_pull_requests(cx),
             RepositorySubview::Stacks => self.load_stacks(None, cx),
-            RepositorySubview::Issues => {
-                self.issues.open();
-                self.refresh_issues(cx);
-            }
+            RepositorySubview::Issues => self.refresh_issues(cx),
             RepositorySubview::Insights => {
                 self.insights.open();
                 self.load_insights(true, cx);
@@ -2957,12 +2971,8 @@ impl Render for RepositoryView {
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
-            .children(self.command_panel(cx))
-            .children(self.operation_panels(window, cx))
-            .children(self.settings_panel(cx))
-            .children(self.management_panel(window, cx))
-            .children(self.history_purge_panel(cx))
-            .child(body)
+            .children(self.overlay_stack(window, cx))
+            .child(body.when(self.overlay_open(), |body| body.flex_none()))
             .children(self.context_panel(window, cx))
     }
 }

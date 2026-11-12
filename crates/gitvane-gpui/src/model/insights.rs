@@ -281,10 +281,6 @@ fn fraction(value: u64, peak: u64) -> f32 {
 }
 
 impl InsightsModel {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
     pub fn open(&mut self) {
         self.open = true;
     }

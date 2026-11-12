@@ -13,6 +13,7 @@ use gitvane_gpui::element_ids::{
     STACK_PANEL_SELECTOR, commit_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RepositorySubview, RepositorySurface};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
@@ -72,6 +73,14 @@ fn panel_of(subview: RepositorySubview) -> Option<&'static str> {
     }
 }
 
+fn declared_variants(name: &str) -> usize {
+    let source = include_str!("../src/model/repository.rs");
+    let header = format!("pub enum {name} {{");
+    let body = source.split(&header).nth(1).expect("enum declaration");
+    let body = body.split('}').next().expect("enum body");
+    body.lines().map(str::trim).filter(|line| line.ends_with(',') && !line.starts_with('#')).count()
+}
+
 fn subviews() -> Vec<(RepositorySubview, &'static str)> {
     let mut found = Vec::new();
     let mut visited = 0;
@@ -83,8 +92,8 @@ fn subviews() -> Vec<(RepositorySubview, &'static str)> {
         }
         current = successor(subview);
     }
+    assert_eq!(visited, declared_variants("RepositorySubview"));
     assert_eq!(found.len() + 1, visited);
-    assert!(found.len() > OVERLAY_SURFACES.len() - 2);
     found
 }
 
@@ -103,6 +112,7 @@ fn git(directory: &Path, args: &[&str]) {
 
 struct Mounted<'a> {
     shell: Entity<AppShell>,
+    dashboard: Entity<DashboardView>,
     cx: &'a mut VisualTestContext,
 }
 
@@ -139,6 +149,14 @@ impl Mounted<'_> {
 
     fn subview(&mut self) -> RepositorySubview {
         self.repository().read_with(&*self.cx, |view, _| view.subview())
+    }
+
+    fn jobs_started(&mut self) -> usize {
+        let jobs: Entity<BackgroundJobs> =
+            self.dashboard.read_with(&*self.cx, |d, _| d.jobs().clone());
+        jobs.read_with(&*self.cx, |jobs, _| {
+            jobs.running().count() + jobs.queued().count() + jobs.finished().len()
+        })
     }
 
     fn scroll_graph_to_the_end(&mut self) {
@@ -188,7 +206,7 @@ fn mount<'a>(
         AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, cx: window_cx };
+    let mut mounted = Mounted { shell, dashboard, cx: window_cx };
     for _ in 0..READY_POLLS {
         mounted.redraw();
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -234,18 +252,15 @@ fn opening_any_surface_closes_every_other_surface() {
     let mut cx = TestAppContext::single();
     let mut mounted =
         mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
-    assert!(SURFACES.len() >= 7);
+    assert_eq!(SURFACES.len(), declared_variants("RepositorySurface"));
     assert!(mounted.visible_panels().is_empty());
-    let mut checked = 0;
     for (first, _) in SURFACES {
         for (second, selector) in SURFACES {
             mounted.open(first);
             mounted.open(second);
             assert_eq!(mounted.visible_panels(), [selector], "{first:?} then {second:?}");
-            checked += 1;
         }
     }
-    assert_eq!(checked, SURFACES.len() * SURFACES.len());
 }
 
 #[test]
@@ -255,16 +270,13 @@ fn the_pull_request_surface_replaces_each_other_surface_and_is_replaced_by_it() 
     let mut mounted =
         mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
     let others = SURFACES.iter().filter(|(surface, _)| *surface != RepositorySurface::PullRequests);
-    let mut population = 0;
     for (other, selector) in others {
         mounted.open(*other);
         mounted.open(RepositorySurface::PullRequests);
         assert_eq!(mounted.visible_panels(), [REPO_PR_PANEL_SELECTOR]);
         mounted.open(*other);
         assert_eq!(mounted.visible_panels(), [*selector]);
-        population += 1;
     }
-    assert_eq!(population, SURFACES.len() - 1);
 }
 
 #[test]
@@ -299,7 +311,6 @@ fn each_subview_renders_exactly_its_own_surface_and_no_graph() {
         mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
     assert!(mounted.present(GRAPH_LIST_SELECTOR));
     let population = subviews();
-    let mut checked = 0;
     for (subview, selector) in population.clone() {
         mounted.show(subview);
         assert_eq!(mounted.repository().read_with(&*mounted.cx, |view, _| view.subview()), subview);
@@ -311,9 +322,7 @@ fn each_subview_renders_exactly_its_own_surface_and_no_graph() {
         assert_eq!(rendered, [selector], "{subview:?}");
         assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
         assert!(ISLANDS.iter().all(|island| !mounted.present(island)), "{subview:?}");
-        checked += 1;
     }
-    assert_eq!(checked, population.len());
 }
 
 #[test]
@@ -330,9 +339,7 @@ fn history_restores_the_graph_after_any_subview() {
     click_support::click(mounted.cx, oldest.clone());
     mounted.redraw();
     assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR));
-    let population = subviews();
-    let mut checked = 0;
-    for (subview, _) in population.clone() {
+    for (subview, _) in subviews() {
         mounted.show(subview);
         mounted.show(RepositorySubview::History);
         assert!(mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
@@ -340,9 +347,7 @@ fn history_restores_the_graph_after_any_subview() {
         assert!(mounted.visible_panels().is_empty(), "{subview:?}");
         assert_eq!(mounted.bounds(&oldest), scrolled, "{subview:?}");
         assert!(mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR), "{subview:?}");
-        checked += 1;
     }
-    assert_eq!(checked, population.len());
 }
 
 #[test]
@@ -351,9 +356,7 @@ fn an_overlay_keeps_the_active_subview() {
     let mut cx = TestAppContext::single();
     let mut mounted =
         mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
-    let population = subviews();
-    let mut checked = 0;
-    for (subview, panel) in population.clone() {
+    for (subview, panel) in subviews() {
         for overlay in OVERLAY_SURFACES {
             mounted.show(subview);
             mounted.open(overlay);
@@ -367,10 +370,8 @@ fn an_overlay_keeps_the_active_subview() {
                 assert!(mounted.present(panel), "{subview:?} after closing");
             }
             mounted.show(RepositorySubview::History);
-            checked += 1;
         }
     }
-    assert_eq!(checked, population.len() * OVERLAY_SURFACES.len());
 }
 
 #[test]
@@ -379,9 +380,7 @@ fn selecting_the_active_subview_dismisses_overlays_and_otherwise_changes_nothing
     let mut cx = TestAppContext::single();
     let mut mounted =
         mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
-    let population = subviews();
-    let mut checked = 0;
-    for (subview, panel) in population.clone() {
+    for (subview, panel) in subviews() {
         mounted.show(subview);
         mounted.open(RepositorySurface::Branches);
         assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
@@ -389,12 +388,12 @@ fn selecting_the_active_subview_dismisses_overlays_and_otherwise_changes_nothing
         assert!(!mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         assert!(mounted.present(panel), "{subview:?}");
         assert_eq!(mounted.subview(), subview);
+        let started = mounted.jobs_started();
         mounted.show(subview);
         assert!(mounted.present(panel), "{subview:?}");
+        assert_eq!(mounted.jobs_started(), started, "{subview:?}");
         mounted.show(RepositorySubview::History);
-        checked += 1;
     }
-    assert_eq!(checked, population.len());
 }
 
 #[test]

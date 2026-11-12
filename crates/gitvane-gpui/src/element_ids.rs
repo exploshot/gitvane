@@ -1028,6 +1028,7 @@ pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
 }
 pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
+pub const REPOSITORY_OVERLAY_ID: &str = "repository-overlay";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
 pub const INSIGHTS_REFRESH_ID: &str = "insights-refresh";
 pub const INSIGHTS_PANEL_SELECTOR: &str = "insights-panel";

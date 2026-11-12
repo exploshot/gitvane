@@ -55,15 +55,9 @@ pub fn repository_settings_panel(
         RepositorySettingsBody::Notice(line) => {
             div().child(empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR))
         }
-        RepositorySettingsBody::Rows(rows) => div().child(
-            div()
-                .id(REPO_SETTINGS_LIST_ID)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .children(rows.iter().enumerate().map(|(index, entry)| {
+        RepositorySettingsBody::Rows(rows) => {
+            div().child(div().id(REPO_SETTINGS_LIST_ID).flex().flex_col().gap_1().children(
+                rows.iter().enumerate().map(|(index, entry)| {
                     action_row(
                         repo_settings_row_id(index),
                         &entry.label,
@@ -72,8 +66,9 @@ pub fn repository_settings_panel(
                         |label| repo_settings_action_id(index, label),
                         on_action,
                     )
-                })),
-        ),
+                }),
+            ))
+        }
     });
     div()
         .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())

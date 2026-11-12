@@ -25,16 +25,7 @@ pub struct RepositoryPullRequestsView<'a> {
 }
 
 fn scroll_list(rows: impl IntoIterator<Item = Div>) -> Div {
-    div().child(
-        div()
-            .id(REPO_PR_LIST_ID)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .children(rows),
-    )
+    div().child(div().id(REPO_PR_LIST_ID).flex().flex_col().gap_1().children(rows))
 }
 
 fn list(

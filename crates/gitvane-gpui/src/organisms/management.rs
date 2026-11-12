@@ -56,15 +56,9 @@ pub fn management_panel(
         ManagementBody::Notice(line) => {
             div().child(empty_state(line, None, MANAGEMENT_NOTICE_SELECTOR))
         }
-        ManagementBody::Rows(rows) => div().child(
-            div()
-                .id(MANAGEMENT_LIST_ID)
-                .flex()
-                .flex_col()
-                .gap_1()
-                .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
-                .children(rows.iter().enumerate().map(|(index, entry)| {
+        ManagementBody::Rows(rows) => {
+            div().child(div().id(MANAGEMENT_LIST_ID).flex().flex_col().gap_1().children(
+                rows.iter().enumerate().map(|(index, entry)| {
                     action_row(
                         management_row_id(index),
                         &entry.label,
@@ -73,8 +67,9 @@ pub fn management_panel(
                         |label| management_action_id(index, label),
                         on_action,
                     )
-                })),
-        ),
+                }),
+            ))
+        }
     };
     div()
         .debug_selector(|| MANAGEMENT_PANEL_SELECTOR.to_owned())

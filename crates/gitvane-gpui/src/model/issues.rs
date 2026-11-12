@@ -167,10 +167,6 @@ fn detail(issue: &TrackerIssuePreview) -> String {
 }
 
 impl IssuesModel {
-    pub fn open(&mut self) {
-        self.status = LoadStatus::Loading;
-    }
-
     pub fn close(&mut self) {
         self.status = LoadStatus::Idle;
         self.loads.begin();

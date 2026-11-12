@@ -14,25 +14,18 @@ use crate::theme;
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 
 fn issue_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
-    div().child(
-        div()
-            .id(ISSUES_LIST_ID)
-            .flex()
-            .flex_col()
-            .gap_1()
-            .max_h(px(theme::MANAGEMENT_LIST_MAX_HEIGHT_PX))
-            .overflow_y_scroll()
-            .children(rows.iter().enumerate().map(|(index, entry)| {
-                action_row(
-                    issue_row_id(index),
-                    &entry.label,
-                    &entry.detail,
-                    &entry.actions,
-                    |label| issue_action_id(index, label),
-                    on_action,
-                )
-            })),
-    )
+    div().child(div().id(ISSUES_LIST_ID).flex().flex_col().gap_1().children(
+        rows.iter().enumerate().map(|(index, entry)| {
+            action_row(
+                issue_row_id(index),
+                &entry.label,
+                &entry.detail,
+                &entry.actions,
+                |label| issue_action_id(index, label),
+                on_action,
+            )
+        }),
+    ))
 }
 
 pub fn issues_panel(

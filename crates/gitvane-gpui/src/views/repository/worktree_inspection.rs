@@ -117,6 +117,7 @@ impl RepositoryView {
             return;
         }
         let target = PathBuf::from(path);
+        self.centre_tab = CentreTab::Changes;
         if target == self.path {
             self.close_inspection();
             self.select_working(0, cx);
@@ -127,7 +128,6 @@ impl RepositoryView {
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
-        self.centre_tab = CentreTab::Changes;
         self.load_working(WorkingTarget::Inspected, cx);
         let messages = self.messages.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

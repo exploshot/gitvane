@@ -19,7 +19,7 @@ pub enum DropdownAlign {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fit {
     Snap,
-    Switch,
+    SwitchVertical,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +28,12 @@ struct Placement {
     offset_y_px: f32,
     inset_px: f32,
     fit: Fit,
+}
+
+impl Placement {
+    fn snap(anchor: Anchor, offset_y_px: f32) -> Self {
+        Self { anchor, offset_y_px, inset_px: 0.0, fit: Fit::Snap }
+    }
 }
 
 pub fn popover_host(
@@ -39,12 +45,7 @@ pub fn popover_host(
     let popover = panel.map(|panel| {
         floating(
             panel,
-            Placement {
-                anchor: Anchor::BottomLeft,
-                offset_y_px: -theme::MESSAGE_POPOVER_GAP_PX,
-                inset_px: 0.0,
-                fit: Fit::Snap,
-            },
+            Placement::snap(Anchor::BottomLeft, -theme::MESSAGE_POPOVER_GAP_PX),
             width_px,
             SurfaceVariant::Island,
         )
@@ -74,7 +75,7 @@ pub fn hovercard_host(
                 anchor: Anchor::TopLeft,
                 offset_y_px: row_height_px - overhang_px - overhang_px,
                 inset_px: theme::COMMIT_CARD_WINDOW_MARGIN_PX,
-                fit: Fit::Switch,
+                fit: Fit::SwitchVertical,
             },
             width_px,
             SurfaceVariant::Island,
@@ -105,12 +106,7 @@ pub fn dropdown_host(
             )
             .child(panel)
             .into_any_element();
-        floating(
-            panel,
-            Placement { anchor, offset_y_px: theme::MENU_GAP_PX, inset_px: 0.0, fit: Fit::Snap },
-            width_px,
-            SurfaceVariant::Menu,
-        )
+        floating(panel, Placement::snap(anchor, theme::MENU_GAP_PX), width_px, SurfaceVariant::Menu)
     });
     div()
         .relative()
@@ -136,7 +132,7 @@ fn floating(
         anchored().anchor(placement.anchor).offset(point(px(0.), px(placement.offset_y_px)));
     let placed = match placement.fit {
         Fit::Snap => placed.snap_to_window(),
-        Fit::Switch => placed,
+        Fit::SwitchVertical => placed.switch_vertically(),
     };
     deferred(
         placed.child(

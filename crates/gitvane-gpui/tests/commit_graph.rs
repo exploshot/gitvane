@@ -42,7 +42,7 @@ use gitvane_gpui::theme;
 use gpui::{
     Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
     ParentElement, Pixels, Render, ScrollHandle, Size, Styled, TestAppContext, VisualTestContext,
-    Window, div, px,
+    Window, div, px, size,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -1731,6 +1731,16 @@ fn mount_card(
     pinned: bool,
     acts: Rc<RefCell<Vec<String>>>,
 ) -> &mut VisualTestContext {
+    mount_card_with(cx, model, card, pinned, acts, GraphColumns::default())
+}
+fn mount_card_with(
+    cx: &mut TestAppContext,
+    model: GraphModel,
+    card: Option<CommitCardView>,
+    pinned: bool,
+    acts: Rc<RefCell<Vec<String>>>,
+    columns: GraphColumns,
+) -> &mut VisualTestContext {
     let host = GraphHost {
         acts,
         model,
@@ -1738,7 +1748,7 @@ fn mount_card(
         query: "",
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
-        columns: GraphColumns::default(),
+        columns,
         hover: None,
         worktrees: Vec::new(),
         opened: Rc::default(),
@@ -1932,9 +1942,18 @@ fn rows_inside_viewport(count: usize) -> Vec<usize> {
         })
         .collect()
 }
-fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
+fn card_beside_row(
+    index: usize,
+    columns: GraphColumns,
+    window_width: Option<Pixels>,
+) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
     let mut cx = TestAppContext::single();
-    let window = mount_card(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default());
+    let window = mount_card_with(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default(), columns);
+    if let Some(width) = window_width {
+        let height = window.update(|window, _| window.viewport_size().height);
+        window.simulate_resize(size(width, height));
+        support::redraw(window);
+    }
     let band = support::bounds(window, commit_row_selector(&sha(index))).unwrap();
     window.simulate_mouse_move(band.center(), None, Modifiers::none());
     support::redraw(window);
@@ -1942,25 +1961,56 @@ fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels
     let viewport = window.update(|window, _| window.viewport_size());
     (band, card, viewport)
 }
-#[test]
-fn the_card_anchors_at_the_hovered_selection_cell_and_flips_to_stay_in_the_window() {
+fn assert_clear_of_row(
+    band: Bounds<Pixels>,
+    card: Bounds<Pixels>,
+    viewport: Size<Pixels>,
+    flipped: bool,
+) {
+    let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
+    let gap = px(theme::COMMIT_CARD_GAP_PX);
+    let tolerance = px(1.);
+    let separation = if flipped { band.top() - card.bottom() } else { card.top() - band.bottom() };
+    assert!((separation - gap).abs() <= tolerance, "{separation:?}");
+    assert!(card.left() >= margin && card.right() <= viewport.width - margin);
+    assert!(card.top() >= margin && card.bottom() <= viewport.height - margin);
+}
+fn rows_at_both_edges() -> [usize; 2] {
     let rows = rows_inside_viewport(PAGE_ROWS);
     assert!(rows.len() >= 2);
-    let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
-    let refs_width = px(GraphColumns::default().width(GraphColumn::Refs));
     let top_index = rows[0];
     let bottom_index = rows[rows.len() - 1];
     assert!(bottom_index > top_index);
+    [top_index, bottom_index]
+}
+#[test]
+fn the_card_anchors_at_the_hovered_selection_cell_and_flips_to_stay_in_the_window() {
+    let columns = GraphColumns::default();
+    let refs_width = px(columns.width(GraphColumn::Refs));
+    let [top_index, bottom_index] = rows_at_both_edges();
     for index in [top_index, bottom_index] {
-        let (band, card, viewport) = card_beside_row(index);
-        assert!(card.left() >= band.left() + refs_width, "row {index}");
-        assert!(card.left() >= margin && card.right() <= viewport.width - margin, "row {index}");
-        assert!(card.top() >= margin && card.bottom() <= viewport.height - margin, "row {index}");
-        if index == top_index {
-            assert!(card.top() >= band.bottom(), "row {index}");
-        } else {
-            assert!(card.bottom() <= band.top(), "row {index}");
-        }
+        let (band, card, viewport) = card_beside_row(index, columns, None);
+        assert!((card.left() - (band.left() + refs_width)).abs() <= px(1.), "row {index}");
+        assert_clear_of_row(band, card, viewport, index == bottom_index);
+    }
+}
+#[test]
+fn the_card_clamps_to_the_window_edge_and_never_overlaps_the_hovered_row() {
+    let mut columns = GraphColumns::default();
+    let default_refs = columns.width(GraphColumn::Refs);
+    columns.begin(GraphColumn::Refs, 0.0);
+    columns.drag_to(f32::MAX);
+    let refs_width = px(columns.width(GraphColumn::Refs));
+    assert!(refs_width > px(default_refs));
+    let narrow = refs_width + px(theme::COMMIT_CARD_WIDTH_PX) / 2.0;
+    let [top_index, bottom_index] = rows_at_both_edges();
+    for index in [top_index, bottom_index] {
+        let (band, card, viewport) = card_beside_row(index, columns, Some(narrow));
+        assert_eq!(viewport.width, narrow);
+        assert!(card.left() < band.left() + refs_width, "row {index}");
+        let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
+        assert!((card.right() - (viewport.width - margin)).abs() <= px(1.), "row {index}");
+        assert_clear_of_row(band, card, viewport, index == bottom_index);
     }
 }
 #[test]

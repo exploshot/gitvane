@@ -26,6 +26,7 @@ use gitvane_gpui::element_ids::{
     VIEW_HISTORY_ID, WORKER_INPUT_SELECTOR, WORKER_LAUNCH_SELECTOR, WORKER_PANEL_SELECTOR,
     command_options_id, command_run_id, commit_row_selector, management_action_id,
     management_tab_id, ref_row_selector, toolbar_action_id, toolbar_menu_item_id,
+    uncommitted_open_selector, uncommitted_row_selector, uncommitted_unavailable_selector,
 };
 use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::messages::MessageCentre;
@@ -1443,4 +1444,58 @@ fn the_switcher_tooltips_carry_the_repository_and_branch_identity() {
         copy::worktree_choice_tooltip("feature", "/trees/feature"),
         "feature\n/trees/feature"
     );
+}
+
+const LINKED_WORKTREE: &str = "linked";
+const DELETED_WORKTREE: &str = "deleted";
+const WORKTREE_ROWS_EXPECTED: usize = 2;
+fn add_worktree(repository: &Path, parent: &Path, name: &str) -> PathBuf {
+    let path = parent.join(name);
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(repository)
+        .args(["worktree", "add", "-b", name])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path
+}
+#[test]
+fn a_deleted_linked_worktree_shows_an_unavailable_row_and_raises_no_toast() {
+    let fixture = local_fixture();
+    commit_empty(fixture.repository.path(), "first");
+    let parent = tempfile::tempdir().unwrap();
+    let parent_path = parent.path().canonicalize().unwrap();
+    let repository = fixture.repository.path().canonicalize().unwrap();
+    let linked = add_worktree(&repository, &parent_path, LINKED_WORKTREE);
+    let deleted = add_worktree(&repository, &parent_path, DELETED_WORKTREE);
+    std::fs::remove_dir_all(&deleted).unwrap();
+    let mut cx = TestAppContext::single();
+    let (mounted, window) = mount_path_in_window(&mut cx, fixture.runtime.clone(), repository);
+    let linked_row = uncommitted_row_selector(linked.to_str().unwrap());
+    let deleted_row = uncommitted_row_selector(deleted.to_str().unwrap());
+    wait_redrawn(window, "both worktree rows", |cx| {
+        support::bounds(cx, linked_row.clone()).is_some()
+            && support::bounds(cx, deleted_row.clone()).is_some()
+    });
+    let rows = [&linked_row, &deleted_row];
+    let mounted_rows = rows.iter().filter(|row| support::bounds(window, (*row).clone()).is_some());
+    assert_eq!(mounted_rows.count(), WORKTREE_ROWS_EXPECTED);
+    assert!(
+        support::bounds(window, uncommitted_unavailable_selector(deleted.to_str().unwrap()))
+            .is_some()
+    );
+    assert!(
+        support::bounds(window, uncommitted_unavailable_selector(linked.to_str().unwrap()))
+            .is_none()
+    );
+    assert!(
+        support::bounds(window, uncommitted_open_selector(deleted.to_str().unwrap())).is_none()
+    );
+    assert!(support::bounds(window, uncommitted_open_selector(linked.to_str().unwrap())).is_some());
+    let shown = summaries(&mounted, window);
+    assert!(!shown.iter().any(|summary| summary == copy::WORKTREE_STATUS_FAILED));
+    assert!(shown.is_empty());
+    drop(mounted.view);
 }

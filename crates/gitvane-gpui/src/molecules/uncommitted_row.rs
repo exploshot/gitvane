@@ -8,9 +8,11 @@ use crate::copy;
 use crate::element_ids::{
     uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
     uncommitted_name_selector, uncommitted_open_id, uncommitted_open_selector, uncommitted_row_id,
-    uncommitted_row_selector,
+    uncommitted_row_selector, uncommitted_unavailable_selector,
 };
-use crate::model::{ChangeCounts, GraphColumn, GraphColumns, WorktreeRowView};
+use crate::model::{
+    ChangeCounts, GraphColumn, GraphColumns, WorktreeRowView, worktree_unavailable_line,
+};
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
 
@@ -116,6 +118,16 @@ fn current_marker(path: &str) -> Div {
         .child(SharedString::from(copy::GRAPH_WIP_CURRENT))
 }
 
+fn unavailable_cell(path: &str, line: &'static str) -> Div {
+    let selector = uncommitted_unavailable_selector(path);
+    div()
+        .debug_selector(move || selector)
+        .truncate()
+        .text_size(px(theme::GRAPH_WIP_TEXT_PX))
+        .text_color(rgb(theme::palette().text_muted))
+        .child(SharedString::from(line))
+}
+
 pub struct UncommittedRowHandlers {
     pub select: ClickHandler,
     pub open: ClickHandler,
@@ -131,10 +143,16 @@ pub fn uncommitted_row(
     let path = worktree.path.as_str();
     let row_selector = uncommitted_row_selector(path);
     let name_selector = uncommitted_name_selector(path);
-    let action = if worktree.current {
-        current_marker(path).into_any_element()
-    } else {
-        open_button(path, handlers.open).into_any_element()
+    let status = match worktree.unavailable {
+        Some(reason) => {
+            unavailable_cell(path, worktree_unavailable_line(reason)).into_any_element()
+        }
+        None => counts_cell(path, worktree.counts).into_any_element(),
+    };
+    let action = match (worktree.current, worktree.unavailable) {
+        (true, _) => Some(current_marker(path).into_any_element()),
+        (false, None) => Some(open_button(path, handlers.open).into_any_element()),
+        (false, Some(_)) => None,
     };
     let base = div()
         .debug_selector(move || row_selector)
@@ -159,8 +177,8 @@ pub fn uncommitted_row(
                 .gap(px(theme::GRAPH_WIP_GAP_PX))
                 .overflow_hidden()
                 .child(badge(SharedString::from(copy::GRAPH_WIP_LABEL), BadgeTone::Warning))
-                .child(counts_cell(path, worktree.counts))
-                .child(action),
+                .child(status)
+                .children(action),
         )
         .child(
             graph_cell(columns, GraphColumn::Author, true)

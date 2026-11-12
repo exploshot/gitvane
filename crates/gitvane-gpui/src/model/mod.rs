@@ -121,7 +121,7 @@ pub use graph::{
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
-pub use graph_worktrees::{WorktreeRowView, worktree_rows};
+pub use graph_worktrees::{WorktreeRowView, worktree_rows, worktree_status_targets};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,
@@ -155,7 +155,7 @@ pub use managed::{
 pub use management::{
     BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBody,
     ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementRow, ManagementTab, remove_worktree_plan, stash_label,
+    ManagementRow, ManagementTab, remove_worktree_plan, stash_label, worktree_unavailable_line,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};

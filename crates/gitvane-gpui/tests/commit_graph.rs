@@ -16,7 +16,7 @@ use gitvane_gpui::element_ids::{
     commit_ref_chip_selector, commit_row_selector, graph_ref_action_selector,
     graph_ref_row_selector, uncommitted_count_selector, uncommitted_counts_selector,
     uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_selector,
-    uncommitted_row_selector,
+    uncommitted_row_selector, uncommitted_unavailable_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
@@ -24,7 +24,7 @@ use gitvane_gpui::model::{
     CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
     GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
     RefTone, SelectionGesture, WorktreeRowView, cursor_target, rail_width, row_scroll_offset_px,
-    scroll_into_view, short_ref_label, worktree_rows,
+    scroll_into_view, short_ref_label, worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -49,6 +49,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage,
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
@@ -1102,6 +1103,7 @@ fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
         name: path.rsplit('/').next().map(str::to_owned),
         counts,
         current,
+        unavailable: None,
     }
 }
 fn mount_wip(
@@ -1694,7 +1696,7 @@ fn the_selected_wip_row_carries_the_accent_bar_and_an_unselected_one_does_not() 
     assert!(!present(idle, GRAPH_ROW_ACCENT_BAR_SELECTOR));
 }
 #[test]
-fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status() {
+fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_status() {
     let listing = [
         worktree_of(CHECKOUT, "heads/main"),
         worktree_of(LINKED, "heads/linked"),
@@ -1708,6 +1710,30 @@ fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status(
     assert!(
         worktree_rows(Path::new(CHECKOUT), None, &listing, &loaded).iter().all(|row| !row.current)
     );
+}
+
+#[test]
+fn an_unavailable_worktree_gets_a_typed_row_and_no_status_read() {
+    let mut gone = worktree_of(SPARE, "heads/spare");
+    gone.unavailable_reason = Some(WorktreeUnavailableReason::Missing);
+    let listing = [worktree_of(CHECKOUT, "heads/main"), worktree_of(LINKED, "heads/linked"), gone];
+    let targets = worktree_status_targets(Path::new(CHECKOUT), &listing);
+    assert_eq!(targets, vec![LINKED.to_owned()]);
+    let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
+    let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
+    assert_eq!(rows.len(), listing.len());
+    let reasons: Vec<_> = rows.iter().map(|row| row.unavailable).collect();
+    assert_eq!(reasons, vec![None, None, Some(WorktreeUnavailableReason::Missing)]);
+    let mut cx = TestAppContext::single();
+    let window = mount_wip(&mut cx, rows.clone(), Rc::default(), false);
+    let mounted =
+        rows.iter().filter(|row| present(window, &uncommitted_row_selector(&row.path))).count();
+    assert_eq!(mounted, rows.len());
+    assert!(present(window, &uncommitted_unavailable_selector(SPARE)));
+    assert!(!present(window, &uncommitted_unavailable_selector(LINKED)));
+    assert!(!present(window, &uncommitted_open_selector(SPARE)));
+    assert!(!present(window, &uncommitted_counts_selector(SPARE)));
+    assert!(present(window, &uncommitted_open_selector(LINKED)));
 }
 
 fn card_for(model: &GraphModel, index: usize) -> CommitCardView {

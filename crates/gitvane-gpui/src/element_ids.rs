@@ -404,6 +404,7 @@ const UNCOMMITTED_NAME_PREFIX: &str = "graph-uncommitted-name-";
 const UNCOMMITTED_CURRENT_PREFIX: &str = "graph-uncommitted-current-";
 pub const GRAPH_ROW_ACCENT_BAR_SELECTOR: &str = "graph-row-accent-bar";
 const UNCOMMITTED_COUNT_PREFIX: &str = "graph-uncommitted-count-";
+const UNCOMMITTED_UNAVAILABLE_PREFIX: &str = "graph-uncommitted-unavailable-";
 const UNCOMMITTED_OPEN_PREFIX: &str = "graph-uncommitted-open-";
 const COMMIT_ROW_PREFIX: &str = "commit-row-";
 const COMMIT_OVERFLOW_PREFIX: &str = "commit-overflow-";
@@ -433,6 +434,10 @@ pub fn uncommitted_name_selector(path: &str) -> String {
 
 pub fn uncommitted_current_selector(path: &str) -> String {
     format!("{UNCOMMITTED_CURRENT_PREFIX}{path}")
+}
+
+pub fn uncommitted_unavailable_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_UNAVAILABLE_PREFIX}{path}")
 }
 
 pub fn uncommitted_open_selector(path: &str) -> String {

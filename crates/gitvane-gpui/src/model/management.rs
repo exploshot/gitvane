@@ -724,7 +724,7 @@ fn join(parts: impl IntoIterator<Item = String>) -> String {
     parts.into_iter().collect::<Vec<_>>().join(copy::DETAIL_SEPARATOR)
 }
 
-fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
+pub fn worktree_unavailable_line(reason: WorktreeUnavailableReason) -> &'static str {
     match reason {
         WorktreeUnavailableReason::Missing => copy::WORKTREE_MISSING,
         WorktreeUnavailableReason::PermissionDenied => copy::WORKTREE_DENIED,

@@ -2260,6 +2260,10 @@ impl RepositoryView {
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
         if subview == self.subview {
+            if self.overlay_open() {
+                self.close_panels();
+                cx.notify();
+            }
             return;
         }
         self.close_panels();

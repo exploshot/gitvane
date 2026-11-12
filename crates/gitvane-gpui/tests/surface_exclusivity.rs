@@ -362,6 +362,7 @@ fn an_overlay_keeps_the_active_subview() {
             assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?} then {overlay:?}");
             if overlay == RepositorySurface::HistoryPurge {
                 click_support::click(mounted.cx, PURGE_CLOSE_ID.to_owned());
+                mounted.redraw();
                 assert_eq!(mounted.subview(), subview, "{subview:?} after closing");
                 assert!(mounted.present(panel), "{subview:?} after closing");
             }
@@ -373,7 +374,7 @@ fn an_overlay_keeps_the_active_subview() {
 }
 
 #[test]
-fn selecting_the_active_subview_again_changes_nothing() {
+fn selecting_the_active_subview_dismisses_overlays_and_otherwise_changes_nothing() {
     let (root, tokio) = fixture();
     let mut cx = TestAppContext::single();
     let mut mounted =
@@ -385,8 +386,11 @@ fn selecting_the_active_subview_again_changes_nothing() {
         mounted.open(RepositorySurface::Branches);
         assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         mounted.show(subview);
-        assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
-        assert!(!mounted.present(panel), "{subview:?}");
+        assert!(!mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
+        assert!(mounted.present(panel), "{subview:?}");
+        assert_eq!(mounted.subview(), subview);
+        mounted.show(subview);
+        assert!(mounted.present(panel), "{subview:?}");
         mounted.show(RepositorySubview::History);
         checked += 1;
     }

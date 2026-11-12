@@ -44,12 +44,6 @@ pub(super) fn end_watch(stop: &WatchStop) {
     }
 }
 
-impl InspectedWorktree {
-    pub(super) fn end(&self) {
-        end_watch(&self.stop);
-    }
-}
-
 impl RepositoryView {
     pub(super) fn working_target(&self) -> WorkingTarget {
         match &self.inspected {
@@ -103,10 +97,19 @@ impl RepositoryView {
     }
 
     pub(super) fn close_inspection(&mut self) {
-        if let Some(inspected) = self.inspected.take() {
-            inspected.end();
-            self.inspected_working.reset();
+        self.show_worktree(None);
+    }
+
+    fn show_worktree(&mut self, inspected: Option<InspectedWorktree>) {
+        if let Some(previous) = self.inspected.take() {
+            end_watch(&previous.stop);
         }
+        self.inspected_working.reset();
+        self.diff.reset();
+        self.working_side = None;
+        self.pending_file = None;
+        self.pending_discard = None;
+        self.inspected = inspected;
     }
 
     pub(super) fn select_worktree(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -119,13 +122,8 @@ impl RepositoryView {
             self.select_working(0, cx);
             return;
         }
-        self.close_inspection();
-        self.inspected_working.reset();
         let (stop, watching) = self.runtime.watch(target.clone());
-        self.inspected = Some(InspectedWorktree { path: target.clone(), stop });
-        self.working_side = None;
-        self.pending_file = None;
-        self.pending_discard = None;
+        self.show_worktree(Some(InspectedWorktree { path: target.clone(), stop }));
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
@@ -139,7 +137,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn inspects(&self, path: &Path) -> bool {
+    pub(super) fn inspects(&self, path: &Path) -> bool {
         self.inspected.as_ref().is_some_and(|inspected| inspected.path == path)
     }
 

@@ -680,9 +680,6 @@ impl RepositoryView {
             return false;
         }
         self.close_inspection();
-        self.working_side = None;
-        self.pending_file = None;
-        self.pending_discard = None;
         self.graph_menu = None;
         self.card.dismiss();
         self.card.set_cursor(Some(sha.to_owned()));
@@ -1079,11 +1076,7 @@ impl RepositoryView {
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
-        let model = match target {
-            WorkingTarget::Current => &mut self.working,
-            WorkingTarget::Inspected => &mut self.inspected_working,
-        };
-        match model.apply(generation, outcome) {
+        match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKING_LOAD_FAILED, Some(detail), cx)
             }),
@@ -1133,10 +1126,15 @@ impl RepositoryView {
             Ok(status) => {
                 self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
             }
-            Err(error) if unavailable_reason(&error).is_some() => {}
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
-            }),
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) if self.inspects(Path::new(&path)) => {
+                    self.inspected_working.mark_unavailable(reason)
+                }
+                Some(_) => {}
+                None => self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
+                }),
+            },
         }
         cx.notify();
     }

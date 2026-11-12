@@ -166,3 +166,44 @@ fn a_file_written_in_the_inspected_worktree_joins_the_list_after_the_watch_tick(
     mounted.wait_for(&working_row_selector(TRACKED_FILES.len()));
     assert_eq!(mounted.file_rows(), TRACKED_FILES.len() + 1);
 }
+
+fn main_row(fixture: &Fixture) -> String {
+    uncommitted_row_selector(&fixture.main.to_string_lossy())
+}
+
+#[test]
+fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HEADER_SELECTOR);
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    mounted.click(&main_row(&fixture));
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
+    assert_eq!(mounted.file_rows(), 0);
+}
+
+#[test]
+fn switching_from_the_active_checkout_diff_to_a_linked_worktree_shows_only_its_state() {
+    let fixture = fixture();
+    fs::write(fixture.main.join(TRACKED_FILES[0]), "one\nmain\n").expect("dirty main");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &fixture);
+    mounted.wait_for(&main_row(&fixture));
+    mounted.wait_for(&linked_row(&fixture));
+    mounted.click(&main_row(&fixture));
+    mounted.wait_for(&working_row_selector(0));
+    mounted.click(&working_row_selector(0));
+    mounted.wait_for(DIFF_HEADER_SELECTOR);
+    mounted.wait_for(DIFF_HUNK_SELECTOR);
+    mounted.click(&linked_row(&fixture));
+    mounted.wait_for(&working_row_selector(1));
+    assert_eq!(mounted.file_rows(), TRACKED_FILES.len());
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(!mounted.present(DIFF_HUNK_SELECTOR));
+}

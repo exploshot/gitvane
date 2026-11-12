@@ -21,8 +21,8 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
     ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
-    edited_text, gutter_handle, icon_button, muted_text, scrolled_rows, search_field, split_gutter,
-    split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    edited_text, gutter_handle, icon_button, muted_text, scrolled_rows, scrolled_top, search_field,
+    split_gutter, split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -47,7 +47,7 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HeadChip, HistoryPurgeModel,
+    GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel,
     HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
     LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
     MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
@@ -126,7 +126,13 @@ pub enum RepositoryEvent {
     PickRepository,
 }
 
+struct ScrollAnchor {
+    sha: String,
+    row: usize,
+}
+
 pub struct RepositoryView {
+    scroll_anchor: Option<ScrollAnchor>,
     runtime: RepositoryRuntime,
     path: PathBuf,
     messages: Entity<MessageCentre>,
@@ -272,6 +278,7 @@ impl RepositoryView {
             selected: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
+            scroll_anchor: None,
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
             graph_selected: None,
@@ -453,7 +460,7 @@ impl RepositoryView {
                     let wanted = self.stack.selected_id();
                     self.load_stacks(wanted, cx);
                 }
-                self.load_working(cx);
+                self.refresh_working(cx);
                 self.load_identity(cx);
                 self.load_command_options(cx);
                 self.graph.set_refs(&data.branches);
@@ -461,8 +468,11 @@ impl RepositoryView {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                self.graph.begin_reload();
-                self.load_page(cx);
+                if self.moves_graph(&data) {
+                    self.scroll_anchor = self.first_visible_anchor();
+                    self.graph.begin_reload(self.graph_selected.clone());
+                    self.load_page(cx);
+                }
                 RepositoryState::Ready(data)
             }
             LoadEffect::Unavailable(reason) => {
@@ -504,26 +514,55 @@ impl RepositoryView {
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         match self.graph.apply(generation, outcome) {
             PageEffect::Restart => {
-                self.graph.begin_reload();
+                self.graph.begin_reload(self.graph_selected.clone());
                 self.load_page(cx);
             }
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
             }
-            PageEffect::Applied => self.clear_unreachable_selection(),
+            PageEffect::Applied if self.graph.staging() => self.load_page(cx),
+            PageEffect::Applied => {
+                self.clear_unreachable_selection();
+                self.restore_scroll();
+            }
             PageEffect::Stale => {}
         }
         cx.notify();
     }
 
     fn clear_unreachable_selection(&mut self) {
-        let unreachable = self.graph_selected.as_deref().is_some_and(|sha| {
-            self.graph.locate(sha).is_none()
-                && matches!(self.graph.status(), GraphStatus::Complete | GraphStatus::Limited)
-        });
+        let unreachable =
+            self.graph_selected.as_deref().is_some_and(|sha| self.graph.locate(sha).is_none());
         if unreachable {
             self.clear_selection();
         }
+    }
+
+    fn moves_graph(&self, data: &RepositoryData) -> bool {
+        match &self.state {
+            RepositoryState::Ready(previous) => data.moves_graph(previous),
+            _ => true,
+        }
+    }
+
+    fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
+        let row = scrolled_top(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
+        if row == 0 {
+            return None;
+        }
+        let sha = self.graph.sha_at(row, &self.graph_query)?.to_owned();
+        Some(ScrollAnchor { sha, row })
+    }
+
+    fn restore_scroll(&mut self) {
+        let Some(anchor) = self.scroll_anchor.take() else {
+            return;
+        };
+        let Some(row) = self.graph.display_index(&anchor.sha, &self.graph_query) else {
+            return;
+        };
+        let shift = px((row as f32 - anchor.row as f32) * theme::COMMIT_ROW_HEIGHT_PX);
+        self.graph_scroll.set_offset(gpui::point(px(0.0), self.graph_scroll.offset().y - shift));
     }
 
     fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
@@ -2281,6 +2320,10 @@ impl RepositoryView {
 
     pub fn graph_scroll_offset(&self) -> gpui::Pixels {
         self.graph_scroll.offset().y
+    }
+
+    pub fn graph_len(&self) -> usize {
+        self.graph.len()
     }
 
     pub fn working_changes(&self) -> Option<usize> {

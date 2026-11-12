@@ -188,6 +188,20 @@ pub struct RepositoryData {
 }
 
 impl RepositoryData {
+    pub fn moves_graph(&self, previous: &Self) -> bool {
+        self.graph_refs() != previous.graph_refs()
+    }
+
+    fn graph_refs(&self) -> Vec<(&str, &str, bool)> {
+        let mut refs: Vec<_> = self
+            .branches
+            .iter()
+            .map(|branch| (branch.full_name.as_str(), branch.target_sha.as_str(), branch.is_head))
+            .collect();
+        refs.sort_unstable();
+        refs
+    }
+
     pub fn operation(&self) -> Option<OperationKind> {
         if self.rebasing {
             Some(OperationKind::Rebase)

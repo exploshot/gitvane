@@ -1,5 +1,6 @@
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -11,11 +12,13 @@ use gitvane_gpui::element_ids::{
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme::COMMIT_ROW_HEIGHT_PX;
 use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
 use gpui::{
     AppContext, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
     px,
 };
+use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -25,9 +28,17 @@ mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
+const SETTLE_POLLS: usize = 20;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const HISTORY_COMMITS: usize = 80;
+const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
+const PAGED_COMMITS: usize = PAGE_COMMITS + 200;
+const PAGED_SELECTION_DEPTH: usize = PAGE_COMMITS + 100;
+const FIRST_COMMIT_TIMESTAMP: usize = 1_700_000_000;
 const SCROLL_PIXELS: f32 = -14.0;
+const SCROLL_TO_END_PIXELS: f32 = -1_000_000.0;
+const SCROLL_TOLERANCE_PIXELS: f32 = 0.5;
+const MAIN_BRANCH: &str = "main";
 const TRACKED_FILE: &str = "tracked.txt";
 const ADDED_FILE: &str = "added.txt";
 const MOVED_BRANCH: &str = "moved";
@@ -50,34 +61,71 @@ fn retained(view: &RepositoryView) -> Retained {
     }
 }
 
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
+fn git_command(directory: &Path) -> Command {
+    let mut command = Command::new("git");
+    command
         .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
         .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
         .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
         .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
+        .current_dir(directory);
+    command
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = git_command(directory).args(args).output().expect("git");
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn revision(directory: &Path, name: &str) -> String {
-    let output =
-        Command::new("git").args(["rev-parse", name]).current_dir(directory).output().expect("git");
+    let output = git_command(directory).args(["rev-parse", name]).output().expect("git");
+    assert!(output.status.success(), "git rev-parse {name}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
 
-fn fixture() -> (tempfile::TempDir, Runtime) {
+fn history_stream(commits: usize) -> String {
+    let mut stream = String::new();
+    for index in 0..commits {
+        let message = format!("commit {index}\n");
+        let content = format!("{index}\n");
+        stream.push_str(&format!(
+            "commit refs/heads/{MAIN_BRANCH}\nmark :{}\ncommitter Ada <ada@example.com> {} +0000\ndata {}\n{message}",
+            index + 1,
+            FIRST_COMMIT_TIMESTAMP + index,
+            message.len(),
+        ));
+        if index > 0 {
+            stream.push_str(&format!("from :{index}\n"));
+        }
+        stream.push_str(&format!(
+            "M 100644 inline {TRACKED_FILE}\ndata {}\n{content}\n",
+            content.len()
+        ));
+    }
+    stream
+}
+
+fn import_history(directory: &Path, commits: usize) {
+    let mut child = git_command(directory)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("fast-import");
+    child
+        .stdin
+        .take()
+        .expect("fast-import stdin")
+        .write_all(history_stream(commits).as_bytes())
+        .expect("history stream");
+    assert!(child.wait().expect("fast-import exit").success());
+}
+
+fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
     let repository = root.path().join("repository");
-    git(root.path(), &["init", "--quiet", "repository"]);
-    for index in 0..HISTORY_COMMITS {
-        std::fs::write(repository.join(TRACKED_FILE), format!("{index}\n")).expect("write");
-        git(&repository, &["add", TRACKED_FILE]);
-        git(&repository, &["commit", "--quiet", "-m", &format!("commit {index}")]);
-    }
+    git(root.path(), &["init", "--quiet", "--initial-branch", MAIN_BRANCH, "repository"]);
+    import_history(&repository, commits);
+    git(&repository, &["reset", "--hard", "--quiet"]);
     git(&repository, &["branch", MOVED_BRANCH, "HEAD~1"]);
     (root, Runtime::new().expect("tokio runtime"))
 }
@@ -117,14 +165,29 @@ impl Mounted<'_> {
         panic!("{what}");
     }
 
-    fn select_after_scrolling(&mut self, sha: &str) {
+    fn settle(&mut self) {
+        for _ in 0..SETTLE_POLLS {
+            self.redraw();
+            sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn scroll_by(&mut self, pixels: f32) {
         let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
         self.cx.simulate_event(ScrollEvent {
             position: list.center(),
-            delta: ScrollDelta::Pixels(point(px(0.0), px(SCROLL_PIXELS))),
+            delta: ScrollDelta::Pixels(point(px(0.0), px(pixels))),
             ..ScrollEvent::default()
         });
         self.redraw();
+    }
+
+    fn scroll_to_row(&mut self, row: usize) {
+        let current = f32::from(self.observe(RepositoryView::graph_scroll_offset));
+        self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX - current);
+    }
+
+    fn select(&mut self, sha: &str) {
         click_support::click(self.cx, commit_row_selector(sha));
         let expected = sha.to_owned();
         self.wait_until(
@@ -135,6 +198,24 @@ impl Mounted<'_> {
             },
             "detail and diff never loaded",
         );
+    }
+
+    fn select_after_scrolling(&mut self, sha: &str) {
+        self.scroll_by(SCROLL_PIXELS);
+        self.select(sha);
+    }
+
+    fn scroll_past_first_page(&mut self) {
+        self.wait_until(
+            |mounted| mounted.observe(RepositoryView::graph_len) >= PAGE_COMMITS,
+            "first history page never loaded",
+        );
+        self.scroll_by(SCROLL_TO_END_PIXELS);
+        self.wait_until(
+            |mounted| mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS,
+            "second history page never loaded",
+        );
+        self.scroll_to_row(PAGED_SELECTION_DEPTH);
     }
 }
 
@@ -182,7 +263,7 @@ fn mount<'a>(
 
 #[test]
 fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
-    let (root, tokio) = fixture();
+    let (root, tokio) = fixture(HISTORY_COMMITS);
     let repository = root.path().join("repository");
     let selected = revision(&repository, SELECTED_REVISION);
     let mut cx = TestAppContext::single();
@@ -190,20 +271,24 @@ fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
     mounted.select_after_scrolling(&selected);
     let before = mounted.observe(retained);
     let changes = mounted.observe(RepositoryView::working_changes);
+    let rows = mounted.observe(RepositoryView::graph_len);
     assert_eq!(before.selected.as_deref(), Some(selected.as_str()));
     assert!(before.scroll < px(0.0));
     assert!(!before.diff.is_empty());
+    assert_eq!(rows, HISTORY_COMMITS);
     std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
     mounted.wait_until(
         |mounted| mounted.observe(RepositoryView::working_changes) > changes,
         "working count never rose",
     );
+    mounted.settle();
     assert_eq!(mounted.observe(retained), before);
+    assert_eq!(mounted.observe(RepositoryView::graph_len), rows);
 }
 
 #[test]
 fn moving_a_branch_updates_its_label_without_resetting_the_selection() {
-    let (root, tokio) = fixture();
+    let (root, tokio) = fixture(HISTORY_COMMITS);
     let repository = root.path().join("repository");
     let selected = revision(&repository, SELECTED_REVISION);
     let departed = revision(&repository, "HEAD~1");
@@ -215,5 +300,73 @@ fn moving_a_branch_updates_its_label_without_resetting_the_selection() {
     assert!(mounted.present(chip.clone()));
     git(&repository, &["branch", "--force", MOVED_BRANCH, "HEAD"]);
     mounted.wait_until(|mounted| !mounted.present(chip.clone()), "ref label never moved");
+    mounted.settle();
     assert_eq!(mounted.observe(retained), before);
+}
+
+#[test]
+fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
+    let (root, tokio) = fixture(PAGED_COMMITS);
+    let repository = root.path().join("repository");
+    let head = revision(&repository, "HEAD");
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) >= PAGE_COMMITS,
+        "first history page never loaded",
+    );
+    mounted.select(&head);
+    git(&repository, &["commit", "--amend", "--quiet", "-m", "amended"]);
+    mounted.wait_until(
+        |mounted| mounted.observe(|view| view.selected_commit().is_none()),
+        "selection never cleared",
+    );
+    assert_eq!(mounted.observe(RepositoryView::detail_sha), None);
+    assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
+}
+
+#[test]
+fn a_file_change_keeps_the_scroll_anchor_past_the_first_page() {
+    let (root, tokio) = fixture(PAGED_COMMITS);
+    let repository = root.path().join("repository");
+    let selected = revision(&repository, &format!("HEAD~{PAGED_SELECTION_DEPTH}"));
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.scroll_past_first_page();
+    mounted.select(&selected);
+    let before = mounted.observe(retained);
+    let changes = mounted.observe(RepositoryView::working_changes);
+    assert!(before.scroll < px(-(PAGE_COMMITS as f32)));
+    std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::working_changes) > changes,
+        "working count never rose",
+    );
+    mounted.settle();
+    assert_eq!(mounted.observe(retained), before);
+    assert_eq!(mounted.observe(RepositoryView::graph_len), PAGED_COMMITS);
+}
+
+#[test]
+fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
+    let (root, tokio) = fixture(PAGED_COMMITS);
+    let repository = root.path().join("repository");
+    let selected = revision(&repository, &format!("HEAD~{PAGED_SELECTION_DEPTH}"));
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.scroll_past_first_page();
+    mounted.select(&selected);
+    let before = mounted.observe(retained);
+    git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "tip"]);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS + 1,
+        "history never reloaded",
+    );
+    mounted.settle();
+    let after = mounted.observe(retained);
+    assert_eq!(after.selected, before.selected);
+    assert_eq!(after.detail, before.detail);
+    assert_eq!(after.diff, before.diff);
+    let shifted = f32::from(before.scroll) - COMMIT_ROW_HEIGHT_PX;
+    assert!((f32::from(after.scroll) - shifted).abs() < SCROLL_TOLERANCE_PIXELS);
 }

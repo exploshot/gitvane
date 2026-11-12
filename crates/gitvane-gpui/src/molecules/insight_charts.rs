@@ -121,15 +121,14 @@ pub fn bar_chart(
         .flex_1()
         .min_h(px(theme::INSIGHTS_BAR_MIN_HEIGHT_PX))
         .flex()
-        .overflow_hidden()
         .children(bars.iter().enumerate().map(|(index, bar)| {
             let stack = segments(bar);
             let filled: f32 = stack.iter().map(|(fraction, _)| fraction).sum();
-            pressable(
+            div().flex_1().min_w_0().flex().justify_center().child(pressable(
                 div()
                     .debug_selector(move || insights_bar_selector(selector, index))
-                    .flex_1()
-                    .min_w(px(theme::INSIGHTS_BAR_MIN_WIDTH_PX))
+                    .w_full()
+                    .max_w(px(theme::INSIGHTS_BAR_MAX_WIDTH_PX))
                     .px(px(theme::INSIGHTS_BAR_INSET_PX))
                     .flex()
                     .flex_col()
@@ -146,7 +145,7 @@ pub fn bar_chart(
                 insights_period_id(bar.start_day),
                 true,
                 action_click(on_action, InsightsAction::Pick(InsightsPick::Period(bar.start_day))),
-            )
+            ))
         }))
 }
 

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, Utc};
@@ -28,6 +29,7 @@ const WEEK_LAST_OFFSET: i64 = 6;
 const UNIX_EPOCH_DAYS_FROM_CE: i64 = 719_163;
 const DATE_FORMAT: &str = "%Y-%m-%d";
 const QUIET_DAY_COMMITS: u64 = 0;
+const QUIET_PERIOD: (u64, u64, u64) = (0, 0, 0);
 const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
@@ -170,6 +172,14 @@ pub fn day_label(day: i64) -> Option<String> {
 
 pub fn parse_day(text: &str) -> Option<i64> {
     NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok().map(day_from_date)
+}
+
+fn period_start(day: i64, grouping: ActivityGrouping) -> Option<i64> {
+    match grouping {
+        ActivityGrouping::Day => Some(day),
+        ActivityGrouping::Week => Some(day - weekday_row(day) as i64),
+        ActivityGrouping::Month => date_from_day(day)?.with_day(1).map(day_from_date),
+    }
 }
 
 fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
@@ -472,7 +482,7 @@ impl InsightsModel {
                     stats: stat_tiles(calendar, commits, *lines_complete),
                     calendar: self.calendar_grid(calendar, today),
                     punch: self.punch_cells(punch_card),
-                    volume: self.volume_bars(volume),
+                    volume: self.volume_bars(volume, today),
                     largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),
                     largest_more: largest.len() > self.largest_limit,
                     selection: self.selection_label(today),
@@ -544,7 +554,17 @@ impl InsightsModel {
             .collect()
     }
 
-    fn volume_bars(&self, volume: &[ActivityVolume]) -> Vec<BarCell> {
+    fn volume_bars(&self, volume: &[ActivityVolume], today: i64) -> Vec<BarCell> {
+        let (from, through) = self.bounds(today);
+        let first_day = match self.range {
+            Range::Preset(InsightsPreset::All) => {
+                volume.iter().map(|period| period.start_day).min()
+            }
+            _ => Some(from),
+        };
+        let by_start: HashMap<i64, &ActivityVolume> =
+            volume.iter().map(|period| (period.start_day, period)).collect();
+        let grouping = self.grouping;
         let picked_period = match self.pick {
             Some(InsightsPick::Period(start)) => Some(start),
             _ => None,
@@ -552,16 +572,24 @@ impl InsightsModel {
         let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
         let peak_lines =
             volume.iter().map(|period| period.additions + period.deletions).fold(0, u64::max);
-        volume
-            .iter()
-            .map(|period| BarCell {
-                start_day: period.start_day,
-                commits_fraction: fraction(period.commits, peak_commits),
-                additions_fraction: fraction(period.additions, peak_lines),
-                deletions_fraction: fraction(period.deletions, peak_lines),
-                selected: picked_period == Some(period.start_day),
-            })
-            .collect()
+        std::iter::successors(first_day.and_then(|day| period_start(day, grouping)), |&start| {
+            period_through(start, grouping).map(|last| last + 1)
+        })
+        .take_while(|&start| start <= through)
+        .map(|start| {
+            let (commits, additions, deletions) = match by_start.get(&start) {
+                Some(period) => (period.commits, period.additions, period.deletions),
+                None => QUIET_PERIOD,
+            };
+            BarCell {
+                start_day: start,
+                commits_fraction: fraction(commits, peak_commits),
+                additions_fraction: fraction(additions, peak_lines),
+                deletions_fraction: fraction(deletions, peak_lines),
+                selected: picked_period == Some(start),
+            }
+        })
+        .collect()
     }
 
     fn selection_label(&self, today: i64) -> Option<String> {

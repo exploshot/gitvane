@@ -8,9 +8,9 @@ use crate::element_ids::{
     INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
     INSIGHTS_CLEAR_ID, INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_LARGEST_SELECTOR,
     INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
-    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID,
-    INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
-    insights_group_id, insights_range_id,
+    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PROGRESS_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
+    INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
+    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
 };
 use crate::model::{
     GROUPINGS, InsightsAction, InsightsBody, InsightsPreset, InsightsReady, PUNCH_HOURS,
@@ -81,7 +81,9 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
         .flex()
         .flex_col()
         .gap_3()
-        .children(ready.progress.clone().map(muted_text))
+        .children(ready.progress.clone().map(|progress| {
+            muted_text(progress).debug_selector(|| INSIGHTS_PROGRESS_SELECTOR.to_owned())
+        }))
         .child(
             div()
                 .debug_selector(|| INSIGHTS_STATS_SELECTOR.to_owned())
@@ -174,7 +176,7 @@ pub fn insights_panel(
         .flex_col()
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
+        .py(px(theme::INSIGHTS_PANEL_PADDING_Y_PX))
         .child(
             div()
                 .flex()

@@ -251,7 +251,19 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
         })
     });
     assert!(ready, "repository never became ready");
+    let newest = newest_commit(root);
+    let rows = mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
+    assert!(rows, "history rows never rendered");
     mounted
+}
+
+fn newest_commit(root: &tempfile::TempDir) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root.path().join("repository"))
+        .output()
+        .expect("git");
+    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
 
 fn fixture(count: usize) -> (tempfile::TempDir, Runtime) {

@@ -42,10 +42,9 @@ class GpuiLinuxBinaryTests(unittest.TestCase):
         self.assertLess(body.index('GPUI_LINUX_HOST_MISMATCH'), body.index("'cargo', 'build'"))
 
     def test_make_target_exists_and_is_gated(self):
-        self.assertIn('GPUI_PLATFORMS := macos linux', self.makefile)
         gated = re.search(r'^override GATED_TARGETS :=(.*)$', self.makefile, re.M).group(1).split()
         self.assertIn('gpui-linux-binary', gated)
-        self.assertEqual(self.makefile.count('gpui-$*-release-binary'), 1)
+        self.assertEqual(self.makefile.count('$(DAGGER_RUN) gpui-linux-release-binary'), 1)
 
     def test_make_target_resolves_for_linux(self):
         result = subprocess.run(['make', '-pn', 'gpui-linux-binary'], cwd=ROOT, capture_output=True, text=True)

@@ -769,30 +769,36 @@ tauri-bundle:
 	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "$$destination"; \
 	echo "Tauri $$kind bundle exported to $$destination"
 
-GPUI_PLATFORMS := macos linux
-GPUI_BINARY_TARGETS := $(GPUI_PLATFORMS:%=gpui-%-binary)
-
-gpui-macos-binary: GPUI_PREPARE = sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
-	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'gpui-macos-binary: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; };
-gpui-macos-binary: GPUI_CALL_ARGUMENTS = --macos-sdk="$$sdk"
-
-.PHONY: $(GPUI_BINARY_TARGETS)
-$(GPUI_BINARY_TARGETS): gpui-%-binary:
-	@set -eu; \
-	$(GPUI_PREPARE) \
-	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-$*-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
+override define GPUI_BINARY_BEGIN
+set -eu; \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-$(1)-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
-	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-$*-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
-	test "$${#revision}" -eq 40 || { echo 'gpui-$*-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-$(1)-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'gpui-$(1)-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
 	$(GATE_PRECOMMAND) mkdir -p dist; \
-	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-$*.XXXXXX); \
-	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
-	$(DAGGER_RUN) gpui-$*-release-binary --source=. $(GPUI_CALL_ARGUMENTS) --source-revision="$$revision" export --path="$$temporary/binary"; \
+	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-$(1).XXXXXX); \
+	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT;
+endef
+
+override define GPUI_BINARY_END
 	test -x "$$temporary/binary/gitvane-gpui"; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/binary/source-revision.txt")" = "$$revision"; \
-	if [ -e "dist/gpui-$*" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-$*" "$$temporary/previous"; fi; \
-	$(GATE_PRECOMMAND) mv "$$temporary/binary" "dist/gpui-$*"; \
-	echo "GPUI $* binary exported to dist/gpui-$*"
+	if [ -e "dist/gpui-$(1)" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-$(1)" "$$temporary/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$temporary/binary" "dist/gpui-$(1)"; \
+	echo "GPUI $(1) binary exported to dist/gpui-$(1)"
+endef
+
+override define GPUI_MACOS_PREPARE
+sdk="$${MACOS_SDK:-}"; \
+	if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'gpui-macos-binary: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; };
+endef
+
+.PHONY: gpui-macos-binary gpui-linux-binary
+gpui-macos-binary:
+	@$(GPUI_MACOS_PREPARE) $(call GPUI_BINARY_BEGIN,macos) $(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,macos)
+
+gpui-linux-binary:
+	@$(call GPUI_BINARY_BEGIN,linux) $(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" export --path="$$temporary/binary"; $(call GPUI_BINARY_END,linux)
 
 endif

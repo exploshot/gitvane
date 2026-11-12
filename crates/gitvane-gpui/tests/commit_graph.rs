@@ -1814,50 +1814,46 @@ fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {
     assert_eq!(first.delay_ms, theme::COMMIT_CARD_OPEN_DELAY_MS);
     assert!(first.show);
     assert!(card.hover("a", false).is_none());
-    assert!(card.settle(first, "a".to_owned()).is_none());
+    card.settle(first, "a".to_owned());
     assert!(card.open().is_none());
     let second = card.hover("a", true).unwrap();
-    let pin = card.settle(second, "a".to_owned()).unwrap();
+    card.settle(second, "a".to_owned());
     assert_eq!(card.open(), Some("a"));
     assert!(!card.pinned());
-    assert!(card.pin(pin));
-    assert!(card.pinned());
 }
 #[test]
-fn leaving_closes_after_the_delay_unless_the_card_is_pinned_or_re_entered() {
+fn leaving_closes_after_the_delay_unless_the_card_is_re_entered() {
     let mut card = CommitCard::default();
     let open = card.hover("a", true).unwrap();
-    let pin = card.settle(open, "a".to_owned()).unwrap();
+    card.settle(open, "a".to_owned());
     assert!(card.hover("a", true).is_none());
     let close = card.hover("a", false).unwrap();
     assert_eq!(close.delay_ms, theme::COMMIT_CARD_CLOSE_DELAY_MS);
     assert!(!close.show);
     assert!(card.hover("a", true).is_none());
-    assert!(card.settle(close, "a".to_owned()).is_none());
+    card.settle(close, "a".to_owned());
     assert_eq!(card.open(), Some("a"));
-    assert!(card.pin(pin));
-    assert!(card.hover("a", false).is_some());
-    assert_eq!(card.open(), Some("a"));
-    assert!(card.dismiss());
-    assert!(card.open().is_none() && !card.pinned());
+    let leave = card.hover("a", false).unwrap();
+    card.settle(leave, "a".to_owned());
+    assert!(card.open().is_none());
     assert!(!card.dismiss());
 }
 #[test]
 fn a_keyboard_opened_card_stays_open_when_the_pointer_leaves() {
     let mut card = CommitCard::default();
     card.open_pinned("a".to_owned());
+    assert!(card.pinned());
     assert!(card.hover("a", false).is_none());
     assert_eq!(card.open(), Some("a"));
     assert!(card.dismiss());
-    assert!(card.open().is_none());
+    assert!(card.open().is_none() && !card.pinned());
 }
 #[test]
-fn a_dismissed_card_never_pins_from_an_earlier_open() {
+fn a_dismissed_card_is_no_longer_pinned_and_a_later_keyboard_open_pins_again() {
     let mut card = CommitCard::default();
-    let timer = card.hover("a", true).unwrap();
-    let pin = card.settle(timer, "a".to_owned()).unwrap();
+    card.open_pinned("a".to_owned());
     card.dismiss();
-    assert!(!card.pin(pin));
+    assert!(!card.pinned());
     card.open_pinned("b".to_owned());
     assert_eq!((card.open(), card.pinned()), (Some("b"), true));
 }

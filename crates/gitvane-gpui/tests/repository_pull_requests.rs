@@ -297,3 +297,17 @@ fn sync_outcomes_cover_every_summary_variant() {
     assert!(checked > 0);
     assert_eq!(checked, cases.len());
 }
+
+#[test]
+fn closing_drops_a_load_that_was_started_before_and_its_failure() {
+    let mut model = RepositoryPullRequestsModel::default();
+    let generation = model.begin_load();
+    model.close();
+    model.apply_loaded(generation, &linked(true, true), NOW).expect("stale load is dropped");
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    assert!(!model.fail_load(generation));
+    assert!(matches!(model.body(), Some(RepositoryPullRequestsBody::Loading)));
+    let current = model.begin_load();
+    assert!(model.fail_load(current));
+    assert!(model.body().is_none());
+}

@@ -222,7 +222,6 @@ fn a_page_cannot_start_while_refreshing_and_closing_drops_inflight_results() {
     assert!(model.begin_more().is_none());
     model.close();
     assert!(!model.apply(generation, listing(true), false));
-    assert!(!model.is_open());
 }
 
 #[test]

@@ -120,9 +120,7 @@ pub struct CardTimer {
 pub struct CommitCard {
     open: Option<String>,
     pinned: bool,
-    keyboard_pinned: bool,
     epoch: u64,
-    pin_generation: u64,
     cursor: Option<String>,
     copied: bool,
 }
@@ -155,7 +153,7 @@ impl CommitCard {
     pub fn hover(&mut self, sha: &str, entered: bool) -> Option<CardTimer> {
         self.epoch += 1;
         let open = self.open.as_deref() == Some(sha);
-        if entered && open || !entered && (!open || self.keyboard_pinned) {
+        if entered && open || !entered && (!open || self.pinned) {
             return None;
         }
         let delay_ms = if entered {
@@ -166,39 +164,26 @@ impl CommitCard {
         Some(CardTimer { epoch: self.epoch, delay_ms, show: entered })
     }
 
-    pub fn settle(&mut self, timer: CardTimer, sha: String) -> Option<u64> {
+    pub fn settle(&mut self, timer: CardTimer, sha: String) {
         if timer.epoch != self.epoch {
-            return None;
+            return;
         }
         self.copied = false;
         self.pinned = false;
-        self.keyboard_pinned = false;
-        self.pin_generation += 1;
         self.open = timer.show.then_some(sha);
-        timer.show.then_some(self.pin_generation)
     }
 
     pub fn open_pinned(&mut self, sha: String) {
         self.epoch += 1;
-        self.pin_generation += 1;
         self.copied = false;
         self.open = Some(sha);
         self.pinned = true;
-        self.keyboard_pinned = true;
-    }
-
-    pub fn pin(&mut self, generation: u64) -> bool {
-        let due = generation == self.pin_generation && self.open.is_some() && !self.pinned;
-        self.pinned |= due;
-        due
     }
 
     pub fn dismiss(&mut self) -> bool {
         let was_open = self.open.take().is_some();
         self.epoch += 1;
-        self.pin_generation += 1;
         self.pinned = false;
-        self.keyboard_pinned = false;
         self.copied = false;
         was_open
     }

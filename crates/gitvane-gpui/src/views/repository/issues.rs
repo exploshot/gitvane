@@ -14,7 +14,7 @@ use crate::copy;
 use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{IssuesAction, IssuesBody, IssuesModel, RepositorySubview, failure_detail};
+use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{IssuesHandler, issues_panel};
 
 struct IssuesInput {
@@ -28,12 +28,6 @@ struct IssuesInput {
 impl RepositoryView {
     pub(super) fn issues_action(&mut self, action: IssuesAction, cx: &mut Context<Self>) {
         match action {
-            IssuesAction::Open => {
-                self.close_panels();
-                self.subview = RepositorySubview::Issues;
-                self.issues.open();
-                self.refresh_issues(cx);
-            }
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::LoadMore => {
                 if let Some((generation, cursor)) = self.issues.begin_more() {

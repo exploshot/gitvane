@@ -169,12 +169,12 @@ pub fn insights_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::INSIGHTS_HEADING))
-                .child(div().flex().gap_3().child(text_action(
+                .child(text_action(
                     INSIGHTS_REFRESH_ID,
                     copy::INSIGHTS_REFRESH,
                     true,
                     action_click(on_action, InsightsAction::Refresh),
-                ))),
+                )),
         )
         .child(controls(preset, grouping, fields, on_action))
         .child(

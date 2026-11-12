@@ -111,7 +111,6 @@ fn data(operations: Vec<StackOperation>) -> StackPanelData {
 
 fn model(operations: Vec<StackOperation>) -> StackModel {
     let mut model = StackModel::default();
-    model.open();
     model.set_data(data(operations));
     model
 }
@@ -304,7 +303,6 @@ fn listed_model(truncated: bool) -> StackModel {
     panel.summaries[1].commits = vec![commit("first"), commit("second")];
     panel.summaries[1].commits_truncated = truncated;
     let mut model = StackModel::default();
-    model.open();
     model.set_data(panel);
     model
 }
@@ -342,7 +340,6 @@ fn rejected_candidates_are_listed_with_their_reason() {
         reason: "ambiguous parent".to_owned(),
     }];
     let mut model = StackModel::default();
-    model.open();
     model.set_data(panel);
     let sections = sections(&model);
     assert_eq!(sections.rejected.len(), 1);
@@ -359,7 +356,6 @@ fn lane_rails_fork_a_second_lane_for_sibling_branches() {
     panel.selected = Some(forked);
     panel.summaries.push(summary(THIRD_BRANCH, false));
     let mut model = StackModel::default();
-    model.open();
     model.set_data(panel);
     let rows = sections(&model).branches;
     assert_eq!(rows.len(), 3);
@@ -379,7 +375,6 @@ fn stack_rails_name_their_own_display_row_for_both_ends() {
     panel.selected = Some(forked);
     panel.summaries.push(summary(THIRD_BRANCH, false));
     let mut model = StackModel::default();
-    model.open();
     model.set_data(panel);
     let rows = sections(&model).branches;
     let segments: Vec<(usize, &workspace_runtime::graph_rows::RailSegment)> = rows

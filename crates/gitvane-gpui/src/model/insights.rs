@@ -101,7 +101,6 @@ pub enum InsightsPick {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightsAction {
-    Open,
     Refresh,
     Preset(InsightsPreset),
     Group(ActivityGrouping),

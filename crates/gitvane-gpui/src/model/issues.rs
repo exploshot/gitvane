@@ -79,7 +79,6 @@ impl IssueSort {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssuesAction {
-    Open,
     Refresh,
     CycleState,
     CycleSort,
@@ -120,7 +119,6 @@ enum LoadStatus {
 
 #[derive(Debug, Default)]
 pub struct IssuesModel {
-    open: bool,
     draft: String,
     prefix: String,
     state: IssueStateFilter,
@@ -169,17 +167,11 @@ fn detail(issue: &TrackerIssuePreview) -> String {
 }
 
 impl IssuesModel {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
     pub fn open(&mut self) {
-        self.open = true;
         self.status = LoadStatus::Loading;
     }
 
     pub fn close(&mut self) {
-        self.open = false;
         self.status = LoadStatus::Idle;
         self.loads.begin();
     }

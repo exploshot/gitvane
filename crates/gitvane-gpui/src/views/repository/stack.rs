@@ -11,20 +11,12 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
-use crate::model::{
-    RepositorySubview, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
-};
+use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
 use crate::organisms::{StackHandler, stack_panel};
 
 impl RepositoryView {
     pub(super) fn stack_action(&mut self, action: StackAction, cx: &mut Context<Self>) {
         match action {
-            StackAction::Open => {
-                self.close_panels();
-                self.subview = RepositorySubview::Stacks;
-                self.stack.open();
-                self.load_stacks(None, cx);
-            }
             StackAction::Refresh => {
                 let wanted = self.stack.selected_id();
                 self.load_stacks(wanted, cx);

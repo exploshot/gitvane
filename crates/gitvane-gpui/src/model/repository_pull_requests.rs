@@ -106,7 +106,6 @@ pub enum RepositoryPullRequestsBody {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
-    Open,
     Refresh,
     Sync,
     Select(u64),
@@ -139,7 +138,6 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     gate: LoadGate,
-    open: bool,
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
@@ -148,16 +146,8 @@ pub struct RepositoryPullRequestsModel {
 }
 
 impl RepositoryPullRequestsModel {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn open(&mut self) {
-        self.open = true;
-    }
-
     pub fn close(&mut self) {
-        self.open = false;
+        self.gate.begin();
     }
 
     pub fn body(&self) -> Option<&RepositoryPullRequestsBody> {
@@ -196,10 +186,12 @@ impl RepositoryPullRequestsModel {
         self.syncing = false;
     }
 
-    pub fn fail_load(&mut self, generation: u64) {
-        if self.gate.admits(generation) {
+    pub fn fail_load(&mut self, generation: u64) -> bool {
+        let admitted = self.gate.admits(generation);
+        if admitted {
             self.body = None;
         }
+        admitted
     }
 
     pub fn apply_loaded(

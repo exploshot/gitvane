@@ -24,12 +24,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            RepositoryPullRequestsAction::Open | RepositoryPullRequestsAction::Refresh => {
-                self.close_panels();
-                self.subview = RepositorySubview::PullRequests;
-                self.repository_pull_requests.open();
-                self.load_repository_pull_requests(cx);
-            }
+            RepositoryPullRequestsAction::Refresh => self.load_repository_pull_requests(cx),
             RepositoryPullRequestsAction::Sync => {
                 if let Some(repository) = self.repository_pull_requests.begin_sync() {
                     self.sync_repository_pull_requests(repository, cx);
@@ -69,8 +64,9 @@ impl RepositoryView {
                         view.repository_pull_requests.apply_loaded(generation, &loaded, now)
                     });
                     if let Err(error) = applied {
-                        view.repository_pull_requests.fail_load(generation);
-                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                        if view.repository_pull_requests.fail_load(generation) {
+                            view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                        }
                     }
                     cx.notify();
                 });
@@ -106,7 +102,7 @@ impl RepositoryView {
                                     )
                                 });
                             }
-                            if outcome.reload {
+                            if outcome.reload && view.subview == RepositorySubview::PullRequests {
                                 view.load_repository_pull_requests(cx);
                             }
                         }

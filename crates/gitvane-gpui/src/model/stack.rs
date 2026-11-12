@@ -11,7 +11,6 @@ use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
-    Open,
     Refresh,
     Select(usize),
     Preview,
@@ -170,7 +169,6 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct StackModel {
-    open: bool,
     loading: bool,
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
@@ -337,16 +335,7 @@ fn first_paused_branch(operation: &StackOperation) -> Option<String> {
 }
 
 impl StackModel {
-    pub fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub fn open(&mut self) {
-        self.open = true;
-    }
-
     pub fn close(&mut self) {
-        self.open = false;
         self.expanded.clear();
         self.preview = None;
         self.pending = None;

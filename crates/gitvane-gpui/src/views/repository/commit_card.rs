@@ -35,21 +35,9 @@ impl RepositoryView {
             let Some(view) = this.upgrade() else {
                 return;
             };
-            let pin = view.update(cx, |view, cx| {
-                let pin = view.card.settle(timer, sha);
-                cx.notify();
-                pin
-            });
-            let Some(generation) = pin else {
-                return;
-            };
-            cx.background_executor()
-                .timer(Duration::from_millis(theme::COMMIT_CARD_PIN_AFTER_MS))
-                .await;
             view.update(cx, |view, cx| {
-                if view.card.pin(generation) {
-                    cx.notify();
-                }
+                view.card.settle(timer, sha);
+                cx.notify();
             });
         })
         .detach();

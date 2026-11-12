@@ -5,7 +5,7 @@ use gitvane_gpui::model::RefRowKind;
 use gitvane_gpui::theme;
 use gpui::AssetSource;
 
-const VUE_ICON_COUNT: usize = 60;
+const VUE_ICON_COUNT: usize = 59;
 const FIRST_SIZE_PX: f32 = 10.0;
 
 const REF_KINDS: [RefRowKind; 8] = [
@@ -49,7 +49,6 @@ const VUE_ICONS: [IconName; VUE_ICON_COUNT] = [
     IconName::FolderDown,
     IconName::FolderGit2,
     IconName::FolderTree,
-    IconName::Gauge,
     IconName::GitBranch,
     IconName::GitCompareArrows,
     IconName::GitMerge,

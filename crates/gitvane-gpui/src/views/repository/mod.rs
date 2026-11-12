@@ -48,17 +48,16 @@ use crate::model::{
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
     GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
-    InsightsAction, InsightsModel, InspectionEffect, InspectionMode, IssuesAction, IssuesModel,
-    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
-    MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction,
-    StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
-    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView,
-    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect, worktree_rows,
+    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
+    LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
+    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, RowView, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
+    SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
+    unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -523,18 +522,20 @@ impl RepositoryView {
             .update(cx, |messages, cx| messages.push(copy::HISTORY_LOAD_FAILED, Some(detail), cx));
     }
 
+    fn close_subviews(&mut self) {
+        self.issues.close();
+        self.stack.close();
+        self.repository_pull_requests.close();
+        self.insights.close();
+    }
+
     fn close_panels(&mut self) {
-        self.subview = RepositorySubview::History;
         self.card.dismiss();
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
             management: &mut self.management,
-            issues: &mut self.issues,
-            stack: &mut self.stack,
-            pull_requests: &mut self.repository_pull_requests,
             history_purge: &mut self.history_purge,
-            insights: &mut self.insights,
         }
         .close();
         self.settings.close();
@@ -542,6 +543,8 @@ impl RepositoryView {
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         self.close_panels();
+        self.close_subviews();
+        self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
     }
 
@@ -1673,10 +1676,10 @@ impl RepositoryView {
         }
         match surface {
             RepositorySurface::PullRequests => {
-                self.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
+                self.show_subview(RepositorySubview::PullRequests, cx)
             }
-            RepositorySurface::Issues => self.issues_action(IssuesAction::Open, cx),
-            RepositorySurface::Stack => self.stack_action(StackAction::Open, cx),
+            RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
+            RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
             RepositorySurface::Branches => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
@@ -2248,18 +2251,26 @@ impl RepositoryView {
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
-        match subview {
-            RepositorySubview::History => {
-                self.close_panels();
-                cx.notify();
-            }
-            RepositorySubview::PullRequests => {
-                self.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
-            }
-            RepositorySubview::Stacks => self.stack_action(StackAction::Open, cx),
-            RepositorySubview::Issues => self.issues_action(IssuesAction::Open, cx),
-            RepositorySubview::Insights => self.insights_action(InsightsAction::Open, cx),
+        if subview == self.subview {
+            return;
         }
+        self.close_panels();
+        self.close_subviews();
+        self.subview = subview;
+        match subview {
+            RepositorySubview::History => {}
+            RepositorySubview::PullRequests => self.load_repository_pull_requests(cx),
+            RepositorySubview::Stacks => self.load_stacks(None, cx),
+            RepositorySubview::Issues => {
+                self.issues.open();
+                self.refresh_issues(cx);
+            }
+            RepositorySubview::Insights => {
+                self.insights.open();
+                self.load_insights(true, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn segment(
@@ -2767,9 +2778,9 @@ impl RepositoryView {
             .child(detail)
     }
 
-    fn subview_body(panel: Div) -> Stateful<Div> {
+    fn subview_body(subview: RepositorySubview, panel: Div) -> Stateful<Div> {
         div()
-            .id(REPOSITORY_SUBVIEW_ID)
+            .id((REPOSITORY_SUBVIEW_ID, subview as usize))
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
             .flex()
             .flex_col()
@@ -2783,16 +2794,16 @@ impl RepositoryView {
         let content = match self.subview {
             RepositorySubview::History => self.history_columns(data, window, cx).into_any_element(),
             RepositorySubview::PullRequests => {
-                Self::subview_body(self.pull_requests_panel(cx)).into_any_element()
+                Self::subview_body(self.subview, self.pull_requests_panel(cx)).into_any_element()
             }
             RepositorySubview::Stacks => {
-                Self::subview_body(self.stack_panel(window, cx)).into_any_element()
+                Self::subview_body(self.subview, self.stack_panel(window, cx)).into_any_element()
             }
             RepositorySubview::Issues => {
-                Self::subview_body(self.issues_panel(window, cx)).into_any_element()
+                Self::subview_body(self.subview, self.issues_panel(window, cx)).into_any_element()
             }
             RepositorySubview::Insights => {
-                Self::subview_body(self.insights_panel(window, cx)).into_any_element()
+                Self::subview_body(self.subview, self.insights_panel(window, cx)).into_any_element()
             }
         };
         div()

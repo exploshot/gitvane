@@ -14,7 +14,7 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::track;
-use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
+use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
 
@@ -42,12 +42,6 @@ static THROUGH_FIELD: FieldSpec = FieldSpec {
 impl RepositoryView {
     pub(super) fn insights_action(&mut self, action: InsightsAction, cx: &mut Context<Self>) {
         match action {
-            InsightsAction::Open => {
-                self.close_panels();
-                self.subview = RepositorySubview::Insights;
-                self.insights.open();
-                self.load_insights(true, cx);
-            }
             InsightsAction::Refresh => self.load_insights(true, cx),
             InsightsAction::Preset(preset) => {
                 self.insights.set_preset(preset);

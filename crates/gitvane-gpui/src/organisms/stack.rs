@@ -227,12 +227,12 @@ pub fn stack_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::STACK_TOGGLE))
-                .child(div().flex().gap_3().child(text_action(
+                .child(text_action(
                     STACK_REFRESH_ID,
                     copy::STACK_REFRESH,
                     true,
                     action_click(on_action, StackAction::Refresh),
-                ))),
+                )),
         )
         .child(
             div()

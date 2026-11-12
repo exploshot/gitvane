@@ -6,8 +6,7 @@ use shared_types::{
 
 use crate::copy;
 use crate::model::{
-    CommandsModel, ContextTarget, HistoryPurgeModel, InsightsModel, IssuesModel, ManagementModel,
-    OperationsModel, RepositoryPullRequestsModel, StackModel,
+    CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
 };
 
 const BRANCH_ID_PREFIX: &str = "branch:";
@@ -527,11 +526,7 @@ pub struct RepositorySurfaces<'a> {
     pub commands: &'a mut CommandsModel,
     pub operations: &'a mut OperationsModel,
     pub management: &'a mut ManagementModel,
-    pub issues: &'a mut IssuesModel,
-    pub stack: &'a mut StackModel,
-    pub pull_requests: &'a mut RepositoryPullRequestsModel,
     pub history_purge: &'a mut HistoryPurgeModel,
-    pub insights: &'a mut InsightsModel,
 }
 
 impl RepositorySurfaces<'_> {
@@ -539,11 +534,7 @@ impl RepositorySurfaces<'_> {
         self.commands.close();
         self.operations.close_all();
         self.management.close();
-        self.issues.close();
-        self.stack.close();
-        self.pull_requests.close();
         self.history_purge.close();
-        self.insights.close();
     }
 }
 

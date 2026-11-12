@@ -2,11 +2,10 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{DISCARD_CONFIRMATION, UNDO_CONFIRMATION};
 use gitvane_gpui::model::{
     CommandKind, CommandsModel, ConflictScope, ConflictSide, ConflictsModel, HistoryPurgeModel,
-    HunkState, InsightsModel, IntegrationDialog, IssuesModel, Listing, ManagementModel,
-    ManagementTab, OperationAction, OperationContext, OperationKind, OperationOutcome,
-    OperationRefusal, OperationsModel, PaneText, RebaseDraft, RepositoryData,
-    RepositoryPullRequestsModel, RepositorySurfaces, StackModel, StepMove, classify_results,
-    finish_plan, integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
+    HunkState, IntegrationDialog, Listing, ManagementModel, ManagementTab, OperationAction,
+    OperationContext, OperationKind, OperationOutcome, OperationRefusal, OperationsModel, PaneText,
+    RebaseDraft, RepositoryData, RepositorySurfaces, StepMove, classify_results, finish_plan,
+    integration_slug, mutation_unavailable_reason, recovery_plan, recovery_rows,
     session_from_outcome, session_rows, submit_plan, unavailable_reason, undo_offer,
 };
 use shared_errors::{Error, PreviewSourceUnavailableReason};
@@ -657,93 +656,26 @@ fn closing_surfaces_closes_commands_operations_management_and_history_purge() {
     };
     let mut management = ManagementModel::default();
     management.open(ManagementTab::Stashes);
-    let mut issues = IssuesModel::default();
-    issues.open();
-    let mut stack = StackModel::default();
-    stack.open();
-    let mut pull_requests = RepositoryPullRequestsModel::default();
-    pull_requests.open();
     let mut history_purge = HistoryPurgeModel::default();
-    let mut insights = InsightsModel::default();
     history_purge.open();
-    insights.open();
     let open_surfaces = [
         commands.open().is_some(),
         operations.panel_open(),
         management.tab().is_some(),
-        issues.is_open(),
-        stack.is_open(),
-        pull_requests.is_open(),
         history_purge.is_open(),
-        insights.is_open(),
     ];
     assert_eq!(open_surfaces.iter().filter(|open| **open).count(), open_surfaces.len());
     RepositorySurfaces {
         commands: &mut commands,
         operations: &mut operations,
         management: &mut management,
-        issues: &mut issues,
-        stack: &mut stack,
-        pull_requests: &mut pull_requests,
         history_purge: &mut history_purge,
-        insights: &mut insights,
     }
     .close();
-    assert!(!stack.is_open());
-    assert!(!issues.is_open());
-    assert!(!pull_requests.is_open());
     assert!(!history_purge.is_open());
-    assert!(!insights.is_open());
     assert!(commands.open().is_none());
     assert!(!operations.panel_open());
     assert!(management.tab().is_none());
-}
-
-#[test]
-fn opening_the_pull_request_surface_closes_the_others_and_the_reverse() {
-    let mut commands = CommandsModel::default();
-    let mut operations = OperationsModel::default();
-    let mut management = ManagementModel::default();
-    let mut issues = IssuesModel::default();
-    let mut stack = StackModel::default();
-    let mut pull_requests = RepositoryPullRequestsModel::default();
-    let mut history_purge = HistoryPurgeModel::default();
-    let mut insights = InsightsModel::default();
-    issues.open();
-    stack.open();
-    history_purge.open();
-    insights.open();
-    let before = [issues.is_open(), stack.is_open(), history_purge.is_open(), insights.is_open()];
-    assert_eq!(before.iter().filter(|open| **open).count(), before.len());
-    RepositorySurfaces {
-        commands: &mut commands,
-        operations: &mut operations,
-        management: &mut management,
-        issues: &mut issues,
-        stack: &mut stack,
-        pull_requests: &mut pull_requests,
-        history_purge: &mut history_purge,
-        insights: &mut insights,
-    }
-    .close();
-    pull_requests.open();
-    let after = [issues.is_open(), stack.is_open(), history_purge.is_open(), insights.is_open()];
-    assert_eq!(after.iter().filter(|open| **open).count(), 0);
-    assert!(pull_requests.is_open());
-    RepositorySurfaces {
-        commands: &mut commands,
-        operations: &mut operations,
-        management: &mut management,
-        issues: &mut issues,
-        stack: &mut stack,
-        pull_requests: &mut pull_requests,
-        history_purge: &mut history_purge,
-        insights: &mut insights,
-    }
-    .close();
-    issues.open();
-    assert!(!pull_requests.is_open());
-    assert!(issues.is_open());
 }
 
 #[test]

@@ -117,6 +117,9 @@ fn every_status_has_its_own_headline() {
     }
     assert_eq!(headlines.len(), count);
     headlines.sort_unstable();
+    let mut distinct = headlines.clone();
+    distinct.dedup();
+    assert_eq!(distinct.len(), count);
     assert_eq!(headlines, expected);
 }
 

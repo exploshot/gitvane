@@ -7,13 +7,16 @@ use std::time::Duration;
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
-    INSIGHTS_CHURN_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_VOLUME_BARS_SELECTOR,
-    INSIGHTS_VOLUME_SELECTOR, REPOSITORY_SUBVIEW_ID,
+    INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
+    INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_LARGEST_SELECTOR, INSIGHTS_PANEL_SELECTOR,
+    INSIGHTS_VOLUME_BARS_SELECTOR, REPOSITORY_SUBVIEW_ID, insights_bar_selector,
+    insights_calendar_column_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview};
+use gitvane_gpui::model::{
+    CALENDAR_CELLS, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview,
+};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -117,8 +120,28 @@ fn mount_insights<'a>(
     window_cx
 }
 
+fn present(cx: &mut VisualTestContext, selector: impl Fn(usize) -> String) -> Vec<Bounds<Pixels>> {
+    (0..).map_while(|index| support::bounds(cx, selector(index))).collect()
+}
+
+fn assert_spans(items: &[Bounds<Pixels>], left: f32, content_width: f32, what: &str) {
+    let first = items.first().expect(what);
+    let last = items.last().expect(what);
+    assert!(
+        (f32::from(first.left()) - left).abs() <= FILL_TOLERANCE_PX,
+        "{what}: first starts at {}, expected {left}",
+        first.left()
+    );
+    assert!(
+        (f32::from(last.right()) - left - content_width).abs() <= FILL_TOLERANCE_PX,
+        "{what}: last ends at {}, expected {}",
+        last.right(),
+        left + content_width
+    );
+}
+
 #[test]
-fn charts_and_calendar_fill_the_body_width_and_no_calendar_row_is_clipped() {
+fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
     let root = tempfile::tempdir().expect("directory");
     git(root.path(), &["init", "--quiet", "repository"]);
     for index in 0..FIXTURE_COMMITS {
@@ -138,32 +161,45 @@ fn charts_and_calendar_fill_the_body_width_and_no_calendar_row_is_clipped() {
     );
     let body = bounds_of(window, REPOSITORY_SUBVIEW_ID);
     let panel = bounds_of(window, INSIGHTS_PANEL_SELECTOR);
+    let content_left = f32::from(body.left()) + theme::PANEL_PADDING_X_PX;
     let content_width = width(body) - 2.0 * theme::PANEL_PADDING_X_PX;
     assert!(content_width > 0.0);
     assert!((width(panel) - width(body)).abs() <= FILL_TOLERANCE_PX);
-    let filled = [
-        INSIGHTS_CALENDAR_GRID_SELECTOR,
-        INSIGHTS_VOLUME_BARS_SELECTOR,
-        INSIGHTS_CHURN_BARS_SELECTOR,
-    ];
-    for selector in filled {
-        let chart = bounds_of(window, selector);
-        assert!(
-            (width(chart) - content_width).abs() <= FILL_TOLERANCE_PX,
-            "{selector}: {} vs {content_width}",
-            width(chart)
-        );
-    }
-    let rows = copy::INSIGHTS_WEEKDAYS.len();
+    assert!(height(panel) + FILL_TOLERANCE_PX >= height(body));
+
+    let columns = present(window, insights_calendar_column_selector);
+    let fewest_columns = CALENDAR_CELLS.div_ceil(copy::INSIGHTS_WEEKDAYS.len());
+    assert!(
+        (fewest_columns..=fewest_columns + 1).contains(&columns.len()),
+        "{} calendar columns",
+        columns.len()
+    );
+    assert_spans(&columns, content_left, content_width, "calendar columns");
+
+    let cell = bounds_of(window, INSIGHTS_CALENDAR_CELL_SELECTOR);
+    assert!((width(cell) - height(cell)).abs() <= FILL_TOLERANCE_PX, "cell is not square");
+    assert!(width(cell) > theme::INSIGHTS_PUNCH_CELL_PX / 2.0);
+
     let grid = bounds_of(window, INSIGHTS_CALENDAR_GRID_SELECTOR);
-    let rows_height = rows as f32 * theme::INSIGHTS_CELL_HEIGHT_PX
-        + (rows - 1) as f32 * theme::INSIGHTS_CELL_GAP_PX;
-    assert!(height(grid) + FILL_TOLERANCE_PX >= rows_height);
-    let sections = [INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_VOLUME_SELECTOR, INSIGHTS_CHURN_SELECTOR];
-    for selector in sections {
-        let section = bounds_of(window, selector);
-        assert!(section.bottom() <= panel.bottom() + gpui::px(FILL_TOLERANCE_PX), "{selector}");
+    let controls = bounds_of(window, INSIGHTS_CONTROLS_SELECTOR);
+    assert!(f32::from(grid.top()) >= f32::from(controls.bottom()));
+    let rows = copy::INSIGHTS_WEEKDAYS.len() as f32;
+    let rows_height = rows * height(cell) + (rows - 1.0) * theme::INSIGHTS_CELL_GAP_PX;
+    assert!((height(grid) - rows_height).abs() <= FILL_TOLERANCE_PX);
+
+    let largest = bounds_of(window, INSIGHTS_LARGEST_SELECTOR);
+    assert!(f32::from(panel.bottom()) - f32::from(largest.bottom()) <= height(body) / 2.0);
+    assert!(f32::from(largest.bottom()) <= f32::from(panel.bottom()) + FILL_TOLERANCE_PX);
+
+    let volume =
+        present(window, |index| insights_bar_selector(INSIGHTS_VOLUME_BARS_SELECTOR, index));
+    let churn = present(window, |index| insights_bar_selector(INSIGHTS_CHURN_BARS_SELECTOR, index));
+    assert!(!volume.is_empty());
+    assert_eq!(volume.len(), churn.len());
+    assert_spans(&volume, content_left, content_width, "volume bars");
+    assert_spans(&churn, content_left, content_width, "churn bars");
+    for bar in volume.iter().chain(&churn) {
+        assert!(height(*bar) >= theme::INSIGHTS_BAR_MIN_HEIGHT_PX - FILL_TOLERANCE_PX);
+        assert!(width(*bar) >= theme::INSIGHTS_BAR_MIN_WIDTH_PX);
     }
-    assert!(grid.bottom() <= panel.bottom() + gpui::px(FILL_TOLERANCE_PX));
-    assert_eq!(filled.len() + sections.len(), 6);
 }

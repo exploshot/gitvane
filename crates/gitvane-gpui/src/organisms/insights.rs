@@ -6,10 +6,11 @@ use crate::atoms::{action_click, muted_text, section_title, tab_pill, text_actio
 use crate::copy;
 use crate::element_ids::{
     INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
-    INSIGHTS_CLEAR_ID, INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR,
-    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
-    INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
-    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
+    INSIGHTS_CLEAR_ID, INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_LARGEST_SELECTOR,
+    INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
+    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID,
+    INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
+    insights_group_id, insights_range_id,
 };
 use crate::model::{
     GROUPINGS, InsightsAction, InsightsBody, InsightsPreset, InsightsReady, PUNCH_HOURS,
@@ -32,10 +33,6 @@ fn chart_section(title: &'static str, selector: &'static str, chart: Div) -> Div
         .child(chart)
 }
 
-fn growing_section(title: &'static str, selector: &'static str, chart: Div) -> Div {
-    chart_section(title, selector, chart).flex_1()
-}
-
 fn controls(
     preset: Option<InsightsPreset>,
     grouping: ActivityGrouping,
@@ -43,6 +40,7 @@ fn controls(
     on_action: &InsightsHandler,
 ) -> Div {
     div()
+        .debug_selector(|| INSIGHTS_CONTROLS_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_2()
@@ -102,16 +100,22 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
             INSIGHTS_PUNCH_SELECTOR,
             punch_grid(&ready.punch, PUNCH_HOURS, on_action),
         ))
-        .child(growing_section(
-            copy::INSIGHTS_VOLUME,
-            INSIGHTS_VOLUME_SELECTOR,
-            bar_chart(&ready.volume, volume_segments, INSIGHTS_VOLUME_BARS_SELECTOR, on_action),
-        ))
-        .child(growing_section(
-            copy::INSIGHTS_CHURN,
-            INSIGHTS_CHURN_SELECTOR,
-            bar_chart(&ready.volume, churn_segments, INSIGHTS_CHURN_BARS_SELECTOR, on_action),
-        ))
+        .child(
+            chart_section(
+                copy::INSIGHTS_VOLUME,
+                INSIGHTS_VOLUME_SELECTOR,
+                bar_chart(&ready.volume, volume_segments, INSIGHTS_VOLUME_BARS_SELECTOR, on_action),
+            )
+            .flex_1(),
+        )
+        .child(
+            chart_section(
+                copy::INSIGHTS_CHURN,
+                INSIGHTS_CHURN_SELECTOR,
+                bar_chart(&ready.volume, churn_segments, INSIGHTS_CHURN_BARS_SELECTOR, on_action),
+            )
+            .flex_1(),
+        )
         .child(chart_section(
             copy::INSIGHTS_LARGEST,
             INSIGHTS_LARGEST_SELECTOR,

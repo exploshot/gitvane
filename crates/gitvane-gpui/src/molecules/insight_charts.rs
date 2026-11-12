@@ -4,7 +4,8 @@ use gpui::{Div, SharedString, div, px, rgb};
 use crate::atoms::{ActionHandler, action_click, muted_text, pressable, text_action};
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_CALENDAR_GRID_SELECTOR, insights_day_id, insights_period_id, insights_punch_id,
+    INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, insights_bar_selector,
+    insights_calendar_column_selector, insights_day_id, insights_period_id, insights_punch_id,
 };
 use crate::model::{
     BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, StatTile,
@@ -30,8 +31,9 @@ pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &Insights
         .w_full()
         .flex()
         .gap(px(theme::INSIGHTS_CELL_GAP_PX))
-        .children(columns.iter().map(|column| {
+        .children(columns.iter().enumerate().map(|(index, column)| {
             div()
+                .debug_selector(move || insights_calendar_column_selector(index))
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -41,8 +43,9 @@ pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &Insights
                     match cell {
                         Some(cell) => pressable(
                             div()
+                                .debug_selector(|| INSIGHTS_CALENDAR_CELL_SELECTOR.to_owned())
                                 .w_full()
-                                .h(px(theme::INSIGHTS_CELL_HEIGHT_PX))
+                                .aspect_square()
                                 .rounded_sm()
                                 .border_1()
                                 .border_color(rgb(if cell.selected {
@@ -64,9 +67,7 @@ pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &Insights
                             ),
                         )
                         .into_any_element(),
-                        None => {
-                            div().w_full().h(px(theme::INSIGHTS_CELL_HEIGHT_PX)).into_any_element()
-                        }
+                        None => div().w_full().aspect_square().into_any_element(),
                     }
                 }))
         }))
@@ -120,16 +121,16 @@ pub fn bar_chart(
         .flex_1()
         .min_h(px(theme::INSIGHTS_BAR_MIN_HEIGHT_PX))
         .flex()
-        .items_end()
-        .gap(px(theme::INSIGHTS_BAR_GAP_PX))
-        .children(bars.iter().map(|bar| {
+        .overflow_hidden()
+        .children(bars.iter().enumerate().map(|(index, bar)| {
             let stack = segments(bar);
             let filled: f32 = stack.iter().map(|(fraction, _)| fraction).sum();
             pressable(
                 div()
+                    .debug_selector(move || insights_bar_selector(selector, index))
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
+                    .min_w(px(theme::INSIGHTS_BAR_MIN_WIDTH_PX))
+                    .px(px(theme::INSIGHTS_BAR_INSET_PX))
                     .flex()
                     .flex_col()
                     .border_b_1()

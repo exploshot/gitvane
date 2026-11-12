@@ -239,7 +239,7 @@ fn mount<'a>(
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         });
-        if ready {
+        if ready && support::bounds(mounted.cx, GRAPH_LIST_SELECTOR.to_owned()).is_some() {
             return mounted;
         }
         sleep(READY_POLL_INTERVAL);
@@ -249,8 +249,8 @@ fn mount<'a>(
 
 #[test]
 fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_stays_reachable() {
-    let mut cx = TestAppContext::single();
     let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
     let repository = root.path().join("repository");
     let population: usize =
         git(&repository, &["rev-list", "--all", "--count"]).parse().expect("commit count");

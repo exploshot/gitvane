@@ -468,7 +468,8 @@ impl RepositoryView {
             }
             LoadEffect::Unavailable(reason) => {
                 self.mark_unavailable(reason);
-                RepositoryState::Unavailable(reason)
+                cx.notify();
+                return;
             }
             LoadEffect::Failed(detail) => {
                 self.messages.update(cx, |messages, cx| {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use shared_types::{Worktree, WorktreeUnavailableReason};
+use shared_types::Worktree;
 
 use crate::model::ChangeCounts;
 
@@ -12,22 +12,15 @@ pub struct WorktreeRowView {
     pub name: Option<String>,
     pub counts: ChangeCounts,
     pub current: bool,
-    pub unavailable: Option<WorktreeUnavailableReason>,
 }
 
 impl WorktreeRowView {
-    fn of(
-        path: &str,
-        counts: ChangeCounts,
-        current: bool,
-        unavailable: Option<WorktreeUnavailableReason>,
-    ) -> Self {
+    fn of(path: &str, counts: ChangeCounts, current: bool) -> Self {
         Self {
             path: path.to_owned(),
             name: Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned),
             counts,
             current,
-            unavailable,
         }
     }
 }
@@ -52,17 +45,10 @@ pub fn worktree_rows(
     listing: &[Worktree],
     loaded: &BTreeMap<String, ChangeCounts>,
 ) -> Vec<WorktreeRowView> {
-    let others =
-        other_worktrees(repository, listing).filter_map(|tree| match tree.unavailable_reason {
-            Some(reason) => {
-                Some(WorktreeRowView::of(&tree.path, ChangeCounts::default(), false, Some(reason)))
-            }
-            None => loaded
-                .get(&tree.path)
-                .map(|counts| WorktreeRowView::of(&tree.path, *counts, false, None)),
-        });
-    let current = current.and_then(|counts| {
-        repository.to_str().map(|path| WorktreeRowView::of(path, counts, true, None))
+    let others = other_worktrees(repository, listing).filter_map(|tree| {
+        loaded.get(&tree.path).map(|counts| WorktreeRowView::of(&tree.path, *counts, false))
     });
+    let current = current
+        .and_then(|counts| repository.to_str().map(|path| WorktreeRowView::of(path, counts, true)));
     current.into_iter().chain(others).collect()
 }

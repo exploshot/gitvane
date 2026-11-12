@@ -16,7 +16,7 @@ use gitvane_gpui::element_ids::{
     commit_ref_chip_selector, commit_row_selector, graph_ref_action_selector,
     graph_ref_row_selector, uncommitted_count_selector, uncommitted_counts_selector,
     uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_selector,
-    uncommitted_row_selector, uncommitted_unavailable_selector,
+    uncommitted_row_selector,
 };
 use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
@@ -1103,7 +1103,6 @@ fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
         name: path.rsplit('/').next().map(str::to_owned),
         counts,
         current,
-        unavailable: None,
     }
 }
 fn mount_wip(
@@ -1713,7 +1712,7 @@ fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_status() {
 }
 
 #[test]
-fn an_unavailable_worktree_gets_a_typed_row_and_no_status_read() {
+fn an_unavailable_worktree_is_left_out_of_the_graph_and_gets_no_status_read() {
     let mut gone = worktree_of(SPARE, "heads/spare");
     gone.unavailable_reason = Some(WorktreeUnavailableReason::Missing);
     let listing = [worktree_of(CHECKOUT, "heads/main"), worktree_of(LINKED, "heads/linked"), gone];
@@ -1721,19 +1720,8 @@ fn an_unavailable_worktree_gets_a_typed_row_and_no_status_read() {
     assert_eq!(targets, vec![LINKED.to_owned()]);
     let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
     let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
-    assert_eq!(rows.len(), listing.len());
-    let reasons: Vec<_> = rows.iter().map(|row| row.unavailable).collect();
-    assert_eq!(reasons, vec![None, None, Some(WorktreeUnavailableReason::Missing)]);
-    let mut cx = TestAppContext::single();
-    let window = mount_wip(&mut cx, rows.clone(), Rc::default(), false);
-    let mounted =
-        rows.iter().filter(|row| present(window, &uncommitted_row_selector(&row.path))).count();
-    assert_eq!(mounted, rows.len());
-    assert!(present(window, &uncommitted_unavailable_selector(SPARE)));
-    assert!(!present(window, &uncommitted_unavailable_selector(LINKED)));
-    assert!(!present(window, &uncommitted_open_selector(SPARE)));
-    assert!(!present(window, &uncommitted_counts_selector(SPARE)));
-    assert!(present(window, &uncommitted_open_selector(LINKED)));
+    let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, vec![CHECKOUT, LINKED]);
 }
 
 fn card_for(model: &GraphModel, index: usize) -> CommitCardView {

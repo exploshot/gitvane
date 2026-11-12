@@ -57,7 +57,8 @@ use crate::model::{
     SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu,
     ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
+    worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -1119,6 +1120,7 @@ impl RepositoryView {
             Ok(status) => {
                 self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
             }
+            Err(error) if unavailable_reason(&error).is_some() => {}
             Err(error) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
             }),

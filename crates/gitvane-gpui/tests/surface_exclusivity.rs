@@ -10,10 +10,11 @@ use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR,
     DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
-    PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_OVERLAY_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_VIEW_SELECTOR, SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR,
-    SLUG_REFRESH, STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
+    PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
+    SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
+    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -41,13 +42,15 @@ const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
 const SINGLE_COMMIT: usize = 1;
+const CORRUPT_INDEX: &str = "not an index";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
-const OVERLAY_SURFACES: [RepositorySurface; 4] = [
-    RepositorySurface::HistoryPurge,
-    RepositorySurface::Branches,
-    RepositorySurface::Stashes,
-    RepositorySurface::Worktrees,
+const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
+    (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
+    (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
+    (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
+    (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
 const SUBVIEWS: [(RepositorySubview, &str); 4] = [
     (RepositorySubview::PullRequests, REPO_PR_PANEL_SELECTOR),
@@ -55,11 +58,12 @@ const SUBVIEWS: [(RepositorySubview, &str); 4] = [
     (RepositorySubview::Issues, ISSUES_PANEL_SELECTOR),
     (RepositorySubview::Insights, INSIGHTS_PANEL_SELECTOR),
 ];
-const SURFACES: [(RepositorySurface, &str); 7] = [
+const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
     (RepositorySurface::Stack, STACK_PANEL_SELECTOR),
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
+    (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
@@ -373,7 +377,7 @@ fn an_overlay_keeps_the_active_subview() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     for (subview, panel) in subviews() {
-        for overlay in OVERLAY_SURFACES {
+        for (overlay, _) in OVERLAY_SURFACES {
             mounted.show(subview);
             mounted.open(overlay);
             assert_eq!(mounted.subview(), subview, "{subview:?} then {overlay:?}");
@@ -491,13 +495,26 @@ impl Mounted<'_> {
 }
 
 #[test]
+fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
+    let (root, tokio) = fixture(SINGLE_COMMIT);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    mounted.open(RepositorySurface::Branches);
+    assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR));
+    std::fs::write(root.path().join("repository").join(".git").join("index"), CORRUPT_INDEX)
+        .expect("corrupt index");
+    let started = mounted.jobs_started();
+    click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
+    mounted.wait_for_jobs_after(started);
+    assert!(mounted.settle(|mounted| mounted.present(REPOSITORY_FAILED_SELECTOR)));
+}
+
+#[test]
 fn every_subview_and_overlay_fills_the_repository_body_area() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     let panels = subviews();
-    let covered = 1 + panels.len();
-    assert_eq!(covered, declared_variants("RepositorySubview"));
     mounted.show(RepositorySubview::History);
     mounted.assert_reaches_view_bottom(REPOSITORY_CENTRE_SELECTOR, "History");
     for (subview, selector) in panels {
@@ -506,10 +523,13 @@ fn every_subview_and_overlay_fills_the_repository_body_area() {
         let panel = mounted.bounds(selector).expect("panel");
         assert_eq!(panel.size, body.size, "{subview:?}");
     }
-    assert!(!OVERLAY_SURFACES.is_empty());
-    for overlay in OVERLAY_SURFACES {
+    assert_eq!(OVERLAY_SURFACES.len() + panels.len() - 1, declared_variants("RepositorySurface"));
+    for (overlay, selector) in OVERLAY_SURFACES {
         mounted.open(overlay);
-        mounted.assert_fills_view(REPOSITORY_OVERLAY_ID, &format!("{overlay:?}"));
+        let body = mounted.assert_fills_view(REPOSITORY_OVERLAY_ID, &format!("{overlay:?}"));
+        let panel = mounted.bounds(selector).expect("overlay panel");
+        assert_eq!(panel.bottom(), body.bottom(), "{overlay:?}");
+        assert_eq!(panel.size.width, body.size.width, "{overlay:?}");
         mounted.show(RepositorySubview::History);
     }
 }

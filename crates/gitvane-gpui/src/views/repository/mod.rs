@@ -561,11 +561,11 @@ impl RepositoryView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .children(self.command_panel(cx))
-                .children(self.operation_panels(window, cx))
-                .children(self.settings_panel(cx))
-                .children(self.management_panel(window, cx))
-                .children(self.history_purge_panel(cx))
+                .children(self.command_panel(cx).map(fill_overlay))
+                .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
+                .children(self.settings_panel(cx).map(fill_overlay))
+                .children(self.management_panel(window, cx).map(fill_overlay))
+                .children(self.history_purge_panel(cx).map(fill_overlay))
         })
     }
 
@@ -1708,6 +1708,10 @@ impl RepositoryView {
             RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::Settings => self.settings_action(
+                RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                cx,
+            ),
             RepositorySurface::Branches => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
@@ -2865,6 +2869,10 @@ impl RepositoryView {
     }
 }
 
+fn fill_overlay<E: Styled>(panel: E) -> E {
+    panel.flex_1()
+}
+
 fn workbench(
     bar: Div,
     body: Div,
@@ -2943,9 +2951,6 @@ impl Render for RepositoryView {
             RepositoryState::Ready(data) => {
                 let data = data.clone();
                 self.ready(&data, window, cx)
-            }
-            _ if self.overlay_open() => {
-                div().flex().flex_col().flex_1().min_h_0().children(self.overlay_stack(window, cx))
             }
             RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_LOADING,

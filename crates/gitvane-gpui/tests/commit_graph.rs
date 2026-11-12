@@ -65,6 +65,7 @@ const PAGE_ROWS: usize = 50;
 const VIEWPORT_ROWS: usize = 10;
 const VIEWPORT_PX: f32 = 900.0;
 const RESTART_LIMIT: usize = 4;
+const REPLACEMENT_FIRST: usize = 1_000;
 const NULL_DEVICE: &str = "/dev/null";
 
 fn sha(index: usize) -> String {
@@ -238,10 +239,10 @@ fn window_clamps_at_both_ends_of_the_list() {
 #[test]
 fn stale_page_never_overwrites_a_newer_load() {
     let mut model = GraphModel::default();
-    let first = model.begin_reload(None);
+    let first = model.begin_reload();
     let stale = issue(&mut model);
     assert_eq!(stale.generation, first);
-    let second = model.begin_reload(None);
+    let second = model.begin_reload();
     assert_ne!(first, second);
     assert_eq!(model.apply(first, Ok(page(SNAPSHOT, 0, 5, false))), PageEffect::Stale);
     assert!(model.is_empty());
@@ -252,9 +253,56 @@ fn stale_page_never_overwrites_a_newer_load() {
 }
 
 #[test]
+fn a_reload_swaps_in_only_when_the_staged_rows_reach_the_old_length() {
+    let old = PAGE_ROWS * 2;
+    let mut model = loaded(old);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let first = page(SNAPSHOT, REPLACEMENT_FIRST, PAGE_ROWS, true);
+    assert_eq!(model.apply(generation, Ok(first)), PageEffect::Applied);
+    assert!(model.staging());
+    assert_eq!(model.len(), old);
+    assert!(model.locate(&sha(0)).is_some());
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_none());
+    issue(&mut model);
+    let second = page(SNAPSHOT, REPLACEMENT_FIRST + PAGE_ROWS, PAGE_ROWS, true);
+    assert_eq!(model.apply(generation, Ok(second)), PageEffect::Applied);
+    assert!(!model.staging());
+    assert_eq!(model.len(), old);
+    assert!(model.locate(&sha(0)).is_none());
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_some());
+}
+
+#[test]
+fn a_reload_of_a_shorter_history_swaps_in_when_the_history_ends() {
+    let mut model = loaded(PAGE_ROWS * 2);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let shorter = page(SNAPSHOT, REPLACEMENT_FIRST, PAGE_ROWS, false);
+    assert_eq!(model.apply(generation, Ok(shorter)), PageEffect::Applied);
+    assert!(!model.staging());
+    assert_eq!(model.len(), PAGE_ROWS);
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_some());
+}
+
+#[test]
+fn a_failed_staged_reload_keeps_the_old_rows_and_reports_failure() {
+    let mut model = loaded(PAGE_ROWS);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let effect = model.apply(generation, Err(Error::Validation { reason: "boom".to_owned() }));
+    assert!(matches!(effect, PageEffect::Failed(_)));
+    assert_eq!(model.status(), GraphStatus::Failed);
+    assert_eq!(model.len(), PAGE_ROWS);
+    assert!(model.locate(&sha(0)).is_some());
+    model.begin_reload();
+    assert_ne!(model.status(), GraphStatus::Failed);
+}
+
+#[test]
 fn pages_append_in_order_and_stop_when_the_history_ends() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     let request = issue(&mut model);
     assert!(request.cursor.is_none());
     assert_eq!(model.status(), GraphStatus::Loading);
@@ -278,7 +326,7 @@ fn pages_append_in_order_and_stop_when_the_history_ends() {
 #[test]
 fn locate_returns_the_row_and_parents_of_a_loaded_commit_only() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
     assert_eq!(model.len(), PAGE_ROWS);
@@ -299,7 +347,7 @@ fn the_scroll_offset_of_a_row_is_its_index_times_the_row_height() {
 #[test]
 fn a_page_from_another_snapshot_is_rejected() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, 5, true)));
     issue(&mut model);
@@ -322,7 +370,7 @@ fn errors_map_to_typed_effects() {
     let mut mapped = 0;
     for (error, expected) in cases {
         let mut model = GraphModel::default();
-        let generation = model.begin_reload(None);
+        let generation = model.begin_reload();
         issue(&mut model);
         let effect = model.apply(generation, Err(error));
         match (&effect, &expected) {
@@ -342,7 +390,7 @@ fn a_cursor_that_keeps_expiring_ends_in_a_failure() {
     let mut model = GraphModel::default();
     let mut restarts = 0;
     let effect = loop {
-        let generation = model.begin_reload(None);
+        let generation = model.begin_reload();
         issue(&mut model);
         match model.apply(generation, Err(expired())) {
             PageEffect::Restart => restarts += 1,
@@ -426,7 +474,7 @@ fn an_engine_edge_past_the_loaded_rows_spans_the_whole_window() {
 #[test]
 fn visible_rows_pair_each_commit_with_its_rail() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, false)));
     let window = 2..6;
@@ -444,7 +492,7 @@ fn visible_rows_pair_each_commit_with_its_rail() {
 #[test]
 fn a_page_with_an_invalid_timestamp_fails_typed_and_stops_loading() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     let mut broken = page(SNAPSHOT, 0, 3, false);
     broken.nodes[1].author.offset_minutes = i32::MAX;
@@ -457,7 +505,7 @@ fn a_page_with_an_invalid_timestamp_fails_typed_and_stops_loading() {
 #[test]
 fn rows_carry_their_parents_for_root_and_merge_commits() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     let mut loaded = page(SNAPSHOT, 0, 3, false);
     loaded.nodes[0].parents = Vec::new();
@@ -471,7 +519,7 @@ fn rows_carry_their_parents_for_root_and_merge_commits() {
 
 fn loaded(count: usize) -> GraphModel {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, count, false)));
     model
@@ -629,7 +677,7 @@ fn the_when_column_is_a_relative_short_age() {
 #[test]
 fn an_active_query_keeps_paging_until_the_history_is_searched() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     let rows = theme::COMMIT_PREFETCH_VIEWPORTS * VIEWPORT_ROWS + PAGE_ROWS;
     model.apply(generation, Ok(page(SNAPSHOT, 0, rows, true)));
@@ -644,7 +692,7 @@ fn an_active_query_keeps_paging_until_the_history_is_searched() {
 #[test]
 fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
     assert_eq!(model.match_count("commit 7"), 1);
@@ -870,7 +918,7 @@ fn the_first_page_of_three_branches_fills_the_page_and_carries_head() {
             .unwrap();
     assert_eq!(page.nodes.len(), page_size as usize);
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     assert_eq!(model.apply(generation, Ok(page)), PageEffect::Applied);
     assert_eq!(model.len(), total);
@@ -884,13 +932,13 @@ fn the_limit_notice_appears_only_when_the_node_bound_is_reached() {
     let below = PAGE_ROWS;
     let bound = DEFAULT_GRAPH_NODE_LIMIT as usize;
     let mut partial = GraphModel::default();
-    let generation = partial.begin_reload(None);
+    let generation = partial.begin_reload();
     issue(&mut partial);
     partial.apply(generation, Ok(page(SNAPSHOT, 0, below, true)));
     assert_eq!(partial.len(), below);
     assert_ne!(partial.status(), GraphStatus::Limited);
     let mut full = GraphModel::default();
-    let generation = full.begin_reload(None);
+    let generation = full.begin_reload();
     issue(&mut full);
     full.apply(generation, Ok(page(SNAPSHOT, 0, bound, true)));
     assert_eq!(full.len(), bound);
@@ -1152,7 +1200,7 @@ fn a_completed_search_without_matches_shows_the_empty_state_with_no_rows() {
 #[test]
 fn a_partial_search_keeps_the_list_and_a_matching_one_hides_the_empty_state() {
     let mut partial = GraphModel::default();
-    let generation = partial.begin_reload(None);
+    let generation = partial.begin_reload();
     issue(&mut partial);
     partial.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
     let mut cx = TestAppContext::single();
@@ -1932,7 +1980,7 @@ fn the_mounted_card_is_380_wide_and_copies_the_sha_a_parent_and_a_ref() {
 #[test]
 fn a_pinned_card_shows_the_pin_and_a_root_commit_has_no_parent_copy() {
     let mut model = GraphModel::default();
-    let generation = model.begin_reload(None);
+    let generation = model.begin_reload();
     issue(&mut model);
     let mut root = page(SNAPSHOT, 0, 1, false);
     root.nodes[0].parents.clear();

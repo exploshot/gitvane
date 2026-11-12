@@ -63,6 +63,10 @@ impl CommitSelection {
         self.end.as_deref()
     }
 
+    pub fn members(&self) -> &[String] {
+        &self.members
+    }
+
     pub fn contains(&self, sha: &str) -> bool {
         self.members.iter().any(|member| member == sha)
     }

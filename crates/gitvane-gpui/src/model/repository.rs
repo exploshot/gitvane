@@ -173,6 +173,12 @@ impl<T> Listing<T> {
     }
 }
 
+#[derive(PartialEq, Eq)]
+struct GraphSeeds<'a> {
+    refs: Vec<(&'a str, &'a str, bool)>,
+    heads: Vec<(&'a str, &'a str)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct RepositoryData {
     pub branches: Vec<BranchRef>,
@@ -189,17 +195,25 @@ pub struct RepositoryData {
 
 impl RepositoryData {
     pub fn moves_graph(&self, previous: &Self) -> bool {
-        self.graph_refs() != previous.graph_refs()
+        self.graph_seeds() != previous.graph_seeds()
     }
 
-    fn graph_refs(&self) -> Vec<(&str, &str, bool)> {
+    fn graph_seeds(&self) -> GraphSeeds<'_> {
         let mut refs: Vec<_> = self
             .branches
             .iter()
             .map(|branch| (branch.full_name.as_str(), branch.target_sha.as_str(), branch.is_head))
             .collect();
+        let mut heads: Vec<_> = self
+            .worktrees
+            .listed()
+            .into_iter()
+            .flatten()
+            .filter_map(|worktree| Some((worktree.path.as_str(), worktree.head_oid.as_deref()?)))
+            .collect();
         refs.sort_unstable();
-        refs
+        heads.sort_unstable();
+        GraphSeeds { refs, heads }
     }
 
     pub fn operation(&self) -> Option<OperationKind> {

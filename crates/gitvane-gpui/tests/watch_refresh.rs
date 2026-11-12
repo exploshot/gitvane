@@ -28,7 +28,6 @@ mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
-const SETTLE_POLLS: usize = 20;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const HISTORY_COMMITS: usize = 80;
 const PAGE_COMMITS: usize = DEFAULT_GRAPH_PAGE_SIZE as usize;
@@ -169,11 +168,19 @@ impl Mounted<'_> {
         panic!("{what}");
     }
 
-    fn settle(&mut self) {
-        for _ in 0..SETTLE_POLLS {
-            self.redraw();
-            sleep(POLL_INTERVAL);
-        }
+    fn wait_retaining(
+        &mut self,
+        ready: impl Fn(&mut Self) -> bool,
+        retained_state: &Retained,
+        what: &str,
+    ) {
+        self.wait_until(
+            |mounted| {
+                assert_eq!(&mounted.observe(retained), retained_state);
+                ready(mounted)
+            },
+            what,
+        );
     }
 
     fn scroll_by(&mut self, pixels: f32) {
@@ -288,12 +295,11 @@ fn a_file_change_refreshes_the_working_count_and_keeps_the_selection() {
     assert!(!before.diff.is_empty());
     assert_eq!(rows, HISTORY_COMMITS);
     std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
-    mounted.wait_until(
+    mounted.wait_retaining(
         |mounted| mounted.observe(RepositoryView::working_changes) > changes,
+        &before,
         "working count never rose",
     );
-    mounted.settle();
-    assert_eq!(mounted.observe(retained), before);
     assert_eq!(mounted.observe(RepositoryView::graph_len), rows);
 }
 
@@ -310,8 +316,11 @@ fn moving_a_branch_updates_its_label_without_resetting_the_selection() {
     let chip = commit_ref_chip_selector(&departed);
     assert!(mounted.present(chip.clone()));
     git(&repository, &["branch", "--force", MOVED_BRANCH, "HEAD"]);
-    mounted.wait_until(|mounted| !mounted.present(chip.clone()), "ref label never moved");
-    mounted.settle();
+    mounted.wait_retaining(
+        |mounted| !mounted.present(chip.clone()),
+        &before,
+        "ref label never moved",
+    );
     assert_eq!(mounted.observe(retained), before);
 }
 
@@ -344,14 +353,13 @@ fn a_file_change_keeps_the_scroll_anchor_past_the_first_page() {
     mounted.select(&selected);
     let before = mounted.observe(retained);
     let changes = mounted.observe(RepositoryView::working_changes);
-    assert!(before.scroll < px(-(PAGE_COMMITS as f32)));
+    assert!(f32::from(before.scroll) <= -(PAGE_COMMITS as f32) * COMMIT_ROW_HEIGHT_PX);
     std::fs::write(repository.join(ADDED_FILE), "new\n").expect("write");
-    mounted.wait_until(
+    mounted.wait_retaining(
         |mounted| mounted.observe(RepositoryView::working_changes) > changes,
+        &before,
         "working count never rose",
     );
-    mounted.settle();
-    assert_eq!(mounted.observe(retained), before);
     assert_eq!(mounted.observe(RepositoryView::graph_len), PAGED_COMMITS);
 }
 
@@ -370,11 +378,48 @@ fn a_ref_change_keeps_the_scroll_anchor_past_the_first_page() {
         |mounted| mounted.observe(RepositoryView::graph_len) == PAGED_COMMITS + 1,
         "history never reloaded",
     );
-    mounted.settle();
     let after = mounted.observe(retained);
     assert_eq!(after.selected, before.selected);
     assert_eq!(after.detail, before.detail);
     assert_eq!(after.diff, before.diff);
     let shifted = f32::from(before.scroll) - COMMIT_ROW_HEIGHT_PX;
     assert!((f32::from(after.scroll) - shifted).abs() < SCROLL_TOLERANCE_PIXELS);
+}
+
+#[test]
+fn a_commit_on_a_detached_head_reloads_the_graph() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    git(&repository, &["checkout", "--quiet", "--detach"]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS,
+        "history never loaded",
+    );
+    git(&repository, &["commit", "--allow-empty", "--quiet", "-m", "detached"]);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS + 1,
+        "detached head commit never appeared",
+    );
+}
+
+#[test]
+fn a_commit_in_a_detached_linked_worktree_reloads_the_graph() {
+    let (root, tokio) = fixture(HISTORY_COMMITS);
+    let repository = root.path().join("repository");
+    let linked = root.path().join("linked");
+    let linked_argument = linked.to_str().expect("utf8 path");
+    git(&repository, &["worktree", "add", "--quiet", "--detach", linked_argument]);
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS,
+        "history never loaded",
+    );
+    git(&linked, &["commit", "--allow-empty", "--quiet", "-m", "linked"]);
+    mounted.wait_until(
+        |mounted| mounted.observe(RepositoryView::graph_len) == HISTORY_COMMITS + 1,
+        "linked worktree commit never appeared",
+    );
 }

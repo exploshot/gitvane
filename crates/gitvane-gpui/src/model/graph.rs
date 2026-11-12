@@ -84,18 +84,12 @@ struct Staged {
     rows: GraphRows,
     dates: Vec<String>,
     target: usize,
-    pin: Option<String>,
 }
 
 impl Staged {
     fn settled(&self, limit: usize) -> bool {
         let len = self.rows.nodes().len();
-        let exhausted = !self.rows.has_more() || len >= limit;
-        let pinned = self
-            .pin
-            .as_deref()
-            .is_none_or(|sha| self.rows.nodes().iter().any(|node| node.sha == sha));
-        exhausted || (len >= self.target && pinned)
+        !self.rows.has_more() || len >= limit || len >= self.target
     }
 }
 
@@ -179,12 +173,11 @@ impl GraphModel {
         self.staged.is_some()
     }
 
-    pub fn begin_reload(&mut self, pin: Option<String>) -> u64 {
+    pub fn begin_reload(&mut self) -> u64 {
         self.staged = (!self.is_empty()).then(|| Staged {
             rows: GraphRows::default(),
             dates: Vec::new(),
             target: self.len(),
-            pin,
         });
         self.fresh = true;
         self.loading = false;

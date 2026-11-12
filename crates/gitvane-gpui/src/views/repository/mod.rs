@@ -47,17 +47,17 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
-    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RowView, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
+    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HeadChip, HistoryPurgeModel,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
+    MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
     worktree_status_targets,
 };
 use crate::molecules::{
@@ -469,10 +469,11 @@ impl RepositoryView {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                if self.moves_graph(&data) {
+                if self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
-                    self.graph.begin_reload(self.graph_selected.clone());
+                    self.graph.begin_reload();
                     self.load_page(cx);
+                    self.verify_selection(cx);
                 }
                 RepositoryState::Ready(data)
             }
@@ -515,35 +516,60 @@ impl RepositoryView {
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         match self.graph.apply(generation, outcome) {
             PageEffect::Restart => {
-                self.graph.begin_reload(self.graph_selected.clone());
+                self.graph.begin_reload();
                 self.load_page(cx);
             }
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
-            PageEffect::Applied => {
-                self.clear_unreachable_selection();
-                self.restore_scroll();
-            }
+            PageEffect::Applied => self.restore_scroll(),
             PageEffect::Stale => {}
         }
         cx.notify();
     }
 
-    fn clear_unreachable_selection(&mut self) {
-        let unreachable =
-            self.graph_selected.as_deref().is_some_and(|sha| self.graph.locate(sha).is_none());
-        if unreachable {
-            self.clear_selection();
+    fn verify_selection(&mut self, cx: &mut Context<Self>) {
+        let selected = self.graph_members.members().to_vec();
+        if selected.is_empty() {
+            return;
         }
+        let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_CHECKING_SELECTION, checking, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_selection_check(&selected, outcome, cx));
+            }
+        })
+        .detach();
     }
 
-    fn moves_graph(&self, data: &RepositoryData) -> bool {
-        match &self.state {
-            RepositoryState::Ready(previous) => data.moves_graph(previous),
-            _ => true,
+    fn apply_selection_check(
+        &mut self,
+        checked: &[String],
+        outcome: Result<Vec<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        match outcome {
+            Ok(unreachable)
+                if !unreachable.is_empty() && self.graph_members.members() == checked =>
+            {
+                self.clear_selection();
+            }
+            Ok(_) => {}
+            Err(error) => self.report_history_failure(error.to_string(), cx),
         }
+        cx.notify();
+    }
+
+    fn reloads_graph(&self, data: &RepositoryData) -> bool {
+        self.graph.status() == GraphStatus::Failed
+            || match &self.state {
+                RepositoryState::Ready(previous) => data.moves_graph(previous),
+                _ => true,
+            }
     }
 
     fn first_visible_anchor(&self) -> Option<ScrollAnchor> {
@@ -1207,9 +1233,7 @@ impl RepositoryView {
         };
         let side = row.group;
         self.pending_file = Some(row.entry.title.clone());
-        self.graph_selected = None;
-        self.graph_members.clear();
-        self.detail.reset();
+        self.clear_selection();
         self.load_working_diff(side, cx);
         cx.notify();
     }

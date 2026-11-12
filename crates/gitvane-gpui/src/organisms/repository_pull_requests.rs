@@ -1,9 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
-};
+use crate::atoms::{ActionHandler, action_button, action_click, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{
     REPO_PR_LIST_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR,

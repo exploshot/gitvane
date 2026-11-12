@@ -2771,7 +2771,7 @@ impl RepositoryView {
             .child(detail)
     }
 
-    fn subview_body(panel: Div) -> Div {
+    fn subview_body(panel: Div) -> Stateful<Div> {
         div()
             .id(REPOSITORY_SUBVIEW_ID)
             .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
@@ -2785,11 +2785,19 @@ impl RepositoryView {
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
         let content = match self.subview {
-            RepositorySubview::History => self.history_columns(data, window, cx),
-            RepositorySubview::PullRequests => Self::subview_body(self.pull_requests_panel(cx)),
-            RepositorySubview::Stacks => Self::subview_body(self.stack_panel(window, cx)),
-            RepositorySubview::Issues => Self::subview_body(self.issues_panel(window, cx)),
-            RepositorySubview::Insights => Self::subview_body(self.insights_panel(window, cx)),
+            RepositorySubview::History => self.history_columns(data, window, cx).into_any_element(),
+            RepositorySubview::PullRequests => {
+                Self::subview_body(self.pull_requests_panel(cx)).into_any_element()
+            }
+            RepositorySubview::Stacks => {
+                Self::subview_body(self.stack_panel(window, cx)).into_any_element()
+            }
+            RepositorySubview::Issues => {
+                Self::subview_body(self.issues_panel(window, cx)).into_any_element()
+            }
+            RepositorySubview::Insights => {
+                Self::subview_body(self.insights_panel(window, cx)).into_any_element()
+            }
         };
         div()
             .flex()

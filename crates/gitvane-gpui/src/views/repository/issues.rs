@@ -80,7 +80,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn refresh_issues(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_issues(&mut self, cx: &mut Context<Self>) {
         let generation = self.issues.begin_refresh();
         self.load_issues(generation, IssueCursor::new(), cx);
     }

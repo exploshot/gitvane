@@ -68,7 +68,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_insights(&mut self, tracked: bool, cx: &mut Context<Self>) {
+    pub(super) fn load_insights(&mut self, tracked: bool, cx: &mut Context<Self>) {
         let generation = self.insights.begin_load();
         let query = self.insights.query(epoch_day(SystemTime::now()));
         let reading = self.runtime.activity(self.path.clone(), query);

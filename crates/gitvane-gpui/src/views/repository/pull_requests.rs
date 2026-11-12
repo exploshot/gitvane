@@ -44,7 +44,7 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
         let generation = self.repository_pull_requests.begin_load();
         let loading = self.runtime.repository_pull_requests(self.path.clone());
         let messages = self.messages.clone();

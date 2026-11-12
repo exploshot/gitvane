@@ -55,6 +55,7 @@ use crate::model::{
 use crate::remote::RemoteRuntime;
 
 const WATCH_OWNER: &str = "gitvane-gpui";
+const HISTORY_PROGRESS_POLL: std::time::Duration = std::time::Duration::from_millis(25);
 const WATCH_OPERATION: &str = "repository_watch";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -638,6 +639,57 @@ impl RepositoryRuntime {
                 limit: request.limit,
             };
             session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
+        })
+    }
+
+    pub fn unreachable_commits(
+        &self,
+        path: PathBuf,
+        shas: Vec<String>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let started = session
+                .read(
+                    path.clone(),
+                    ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+                )
+                .await?
+                .into_commit_index_status()?;
+            let mut unreachable = Vec::new();
+            for sha in shas {
+                loop {
+                    let complete = session
+                        .read(
+                            path.clone(),
+                            ReadOperation::CommitIndexProgress {
+                                snapshot: started.snapshot.clone(),
+                            },
+                        )
+                        .await?
+                        .into_commit_index_progress()?
+                        .is_complete;
+                    let position = session
+                        .read(
+                            path.clone(),
+                            ReadOperation::CommitPosition {
+                                snapshot: started.snapshot.clone(),
+                                sha: sha.clone(),
+                            },
+                        )
+                        .await?
+                        .into_commit_position()?;
+                    if position.is_some() {
+                        break;
+                    }
+                    if complete {
+                        unreachable.push(sha);
+                        break;
+                    }
+                    tokio::time::sleep(HISTORY_PROGRESS_POLL).await;
+                }
+            }
+            Ok(unreachable)
         })
     }
 

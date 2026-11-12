@@ -70,6 +70,12 @@ impl Anchored {
         self
     }
 
+    /// Switch the anchor corner vertically only, then snap horizontally to the window edge.
+    pub fn switch_vertically(mut self) -> Self {
+        self.fit_mode = AnchoredFitMode::SwitchVertical;
+        self
+    }
+
     /// Snap to window edge and leave some margins.
     pub fn snap_to_window_with_margin(mut self, edges: impl Into<Edges<Pixels>>) -> Self {
         self.fit_mode = AnchoredFitMode::SnapToWindowWithMargin(edges.into());
@@ -152,10 +158,15 @@ impl Element for Anchored {
             size: window.viewport_size(),
         };
 
-        if self.fit_mode == AnchoredFitMode::SwitchAnchor {
+        if matches!(
+            self.fit_mode,
+            AnchoredFitMode::SwitchAnchor | AnchoredFitMode::SwitchVertical
+        ) {
             let mut anchor = self.anchor;
 
-            if desired.left() < limits.left() || desired.right() > limits.right() {
+            if self.fit_mode == AnchoredFitMode::SwitchAnchor
+                && (desired.left() < limits.left() || desired.right() > limits.right())
+            {
                 let switched = Bounds::from_anchor_and_size(
                     anchor.other_side_along(Axis::Horizontal),
                     origin,
@@ -247,6 +258,8 @@ pub enum AnchoredFitMode {
     SnapToWindowWithMargin(Edges<Pixels>),
     /// Switch which corner anchor this anchored element is attached to.
     SwitchAnchor,
+    /// Switch the anchor corner along the vertical axis only, then snap horizontally.
+    SwitchVertical,
 }
 
 /// Which algorithm to use when positioning the anchored element.

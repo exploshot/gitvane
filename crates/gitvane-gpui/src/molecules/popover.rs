@@ -40,13 +40,15 @@ pub fn popover_host(
 }
 
 pub fn hovercard_host(panel: AnyElement, width_px: f32) -> Div {
-    div().absolute().bottom_0().left_0().child(floating(
-        panel,
-        Anchor::TopLeft,
-        theme::MENU_GAP_PX,
-        width_px,
-        SurfaceVariant::Island,
-    ))
+    div().absolute().top_0().left_0().child(
+        deferred(
+            anchored()
+                .anchor(Anchor::TopLeft)
+                .offset(point(px(0.), px(theme::COMMIT_ROW_HEIGHT_PX + theme::COMMIT_CARD_GAP_PX)))
+                .child(surface(SurfaceVariant::Island).occlude().w(px(width_px)).child(panel)),
+        )
+        .with_priority(1),
+    )
 }
 
 pub fn dropdown_host(

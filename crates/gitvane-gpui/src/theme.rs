@@ -748,6 +748,7 @@ pub const CI_NAME_WIDTH_PX: f32 = 220.0;
 pub const CI_COLUMN_WIDTH_PX: f32 = 120.0;
 
 pub const COMMIT_CARD_WIDTH_PX: f32 = 380.0;
+pub const COMMIT_CARD_GAP_PX: f32 = 8.0;
 pub const COMMIT_CARD_OPEN_DELAY_MS: u64 = 300;
 pub const COMMIT_CARD_CLOSE_DELAY_MS: u64 = 120;
 pub const COMMIT_CARD_BODY_MAX_HEIGHT_PX: f32 = 144.0;

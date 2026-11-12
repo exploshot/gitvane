@@ -40,8 +40,8 @@ use gitvane_gpui::organisms::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
+    Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
+    Pixels, Render, ScrollHandle, Size, Styled, TestAppContext, VisualTestContext, Window, div, px,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -1911,6 +1911,43 @@ fn a_pinned_card_shows_the_pin_and_a_root_commit_has_no_parent_copy() {
     assert!(present(window, &commit_card_copy_selector(&sha(0))));
     assert!(!present(window, &commit_card_copy_selector(&sha(1))));
     assert!(!present(window, COMMIT_CARD_STATUS_SELECTOR));
+}
+fn visible_row_bands(count: usize) -> Vec<Bounds<Pixels>> {
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, loaded(count), None, false, Rc::default());
+    (0..count)
+        .filter_map(|index| support::bounds(window, commit_row_selector(&sha(index))))
+        .collect()
+}
+fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
+    let model = loaded(PAGE_ROWS);
+    let view = card_for(&model, index);
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, model, Some(view), false, Rc::default());
+    let band = support::bounds(window, commit_row_selector(&sha(index))).unwrap();
+    let card = support::bounds(window, COMMIT_CARD_ROOT_SELECTOR.to_owned()).unwrap();
+    let viewport = window.update(|window, _| window.viewport_size());
+    (band, card, viewport)
+}
+#[test]
+fn the_card_anchors_beside_the_hovered_row_and_flips_to_stay_in_the_window() {
+    let bands = visible_row_bands(PAGE_ROWS);
+    assert!(bands.len() >= 2);
+    let slack = px(theme::COMMIT_CARD_GAP_PX + 2.0 * theme::PANEL_BORDER_PX + 1.0);
+    let top_index = 0;
+    let bottom_index = bands.len() - 1;
+    for index in [top_index, bottom_index] {
+        let (band, card, viewport) = card_beside_row(index);
+        assert!(card.top() <= band.bottom() + slack, "row {index}");
+        assert!(card.bottom() >= band.top() - slack, "row {index}");
+        assert!(card.left() >= px(0.) && card.right() <= viewport.width, "row {index}");
+        assert!(card.top() >= px(0.) && card.bottom() <= viewport.height, "row {index}");
+        if index == top_index {
+            assert!(card.top() >= band.bottom(), "row {index}");
+        } else {
+            assert!(card.bottom() <= band.top() + slack, "row {index}");
+        }
+    }
 }
 #[test]
 fn without_an_open_card_nothing_is_floated() {

@@ -47,17 +47,17 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, HeadChip, HistoryPurgeModel, HunkAction as HunkKind,
-    InsightsModel, InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect,
-    LoadGate, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RowView, SelectionGesture, SourceEditModel, SourceEffect, SourcePhase,
-    SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections,
-    unavailable_line, watch_start_effect, worktree_rows,
+    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HeadChip, HistoryPurgeModel,
+    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
+    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
+    MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
+    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
+    WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -461,7 +461,6 @@ impl RepositoryView {
                     self.graph.set_worktrees(&self.path, worktrees);
                     self.load_worktree_counts(worktrees, cx);
                 }
-                self.clear_selection();
                 self.graph.begin_reload();
                 self.load_page(cx);
                 RepositoryState::Ready(data)
@@ -505,16 +504,26 @@ impl RepositoryView {
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         match self.graph.apply(generation, outcome) {
             PageEffect::Restart => {
-                self.clear_selection();
                 self.graph.begin_reload();
                 self.load_page(cx);
             }
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
             }
-            PageEffect::Stale | PageEffect::Applied => {}
+            PageEffect::Applied => self.clear_unreachable_selection(),
+            PageEffect::Stale => {}
         }
         cx.notify();
+    }
+
+    fn clear_unreachable_selection(&mut self) {
+        let unreachable = self.graph_selected.as_deref().is_some_and(|sha| {
+            self.graph.locate(sha).is_none()
+                && matches!(self.graph.status(), GraphStatus::Complete | GraphStatus::Limited)
+        });
+        if unreachable {
+            self.clear_selection();
+        }
     }
 
     fn report_history_failure(&self, detail: String, cx: &mut Context<Self>) {
@@ -664,6 +673,8 @@ impl RepositoryView {
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
+        self.diff.reset();
+        self.dependencies.clear();
     }
 
     fn select_commit(
@@ -696,9 +707,7 @@ impl RepositoryView {
         }
         self.graph_selected = self.graph_members.end().map(str::to_owned);
         let Some(end) = self.graph_selected.clone() else {
-            self.detail.reset();
-            self.diff.reset();
-            self.dependencies.clear();
+            self.clear_selection();
             cx.notify();
             return false;
         };
@@ -2256,6 +2265,26 @@ impl RepositoryView {
 
     pub fn subview(&self) -> RepositorySubview {
         self.subview
+    }
+
+    pub fn selected_commit(&self) -> Option<&str> {
+        self.graph_selected.as_deref()
+    }
+
+    pub fn detail_sha(&self) -> Option<&str> {
+        self.detail.header().map(|header| header.sha.as_str())
+    }
+
+    pub fn diff_paths(&self) -> Vec<String> {
+        self.diff.new_paths()
+    }
+
+    pub fn graph_scroll_offset(&self) -> gpui::Pixels {
+        self.graph_scroll.offset().y
+    }
+
+    pub fn working_changes(&self) -> Option<usize> {
+        self.working.change_counts().map(ChangeCounts::total)
     }
 
     pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {

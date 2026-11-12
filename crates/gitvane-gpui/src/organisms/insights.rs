@@ -10,7 +10,8 @@ use crate::element_ids::{
     INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSIGHTS_PROGRESS_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
     INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
-    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id, insights_range_id,
+    INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR, insights_group_id,
+    insights_group_selector, insights_range_id, insights_range_selector,
 };
 use crate::model::{
     GROUPINGS, InsightsAction, InsightsBody, InsightsPreset, InsightsReady, PUNCH_HOURS,
@@ -45,8 +46,9 @@ fn controls(
         .items_center()
         .gap_2()
         .children(InsightsPreset::ALL.map(|option| {
+            let selector = insights_range_selector(&option.slug());
             tab_pill(
-                div().child(text_action(
+                div().debug_selector(move || selector.clone()).child(text_action(
                     insights_range_id(&option.slug()),
                     option.label(),
                     true,
@@ -58,8 +60,9 @@ fn controls(
         .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.0))
         .child(div().w(px(theme::INSIGHTS_FIELD_WIDTH_PX)).child(fields.1))
         .children(GROUPINGS.map(|option| {
+            let selector = insights_group_selector(grouping_slug(option));
             tab_pill(
-                div().child(text_action(
+                div().debug_selector(move || selector.clone()).child(text_action(
                     insights_group_id(grouping_slug(option)),
                     grouping_label(option),
                     true,

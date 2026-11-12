@@ -1,31 +1,37 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::mpsc::{Sender, channel};
 use std::thread::sleep;
 use std::time::{Duration, SystemTime};
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
     INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR,
-    INSIGHTS_LARGEST_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PROGRESS_SELECTOR,
-    INSIGHTS_VOLUME_BARS_SELECTOR, REPOSITORY_SUBVIEW_ID, insights_bar_selector,
-    insights_calendar_column_selector,
+    INSIGHTS_FROM_ID, INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG,
+    INSIGHTS_LARGEST_SELECTOR, INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR,
+    INSIGHTS_PROGRESS_SELECTOR, INSIGHTS_THROUGH_ID, INSIGHTS_VOLUME_BARS_SELECTOR,
+    REPOSITORY_SUBVIEW_ID, insights_bar_selector, insights_calendar_column_selector,
+    insights_group_selector, insights_range_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    CALENDAR_CELLS, InsightsPreset, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview,
-    epoch_day, weekday_row,
+    CALENDAR_CELLS, InsightsModel, InsightsPreset, POLL_INTERVAL as INSIGHTS_POLL_INTERVAL,
+    RepositorySubview, day_label, epoch_day, period_start,
 };
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
-use gpui::{AppContext, Bounds, Pixels, TestAppContext, VisualTestContext};
+use gpui::{AppContext, BackgroundExecutor, Bounds, Pixels, TestAppContext, VisualTestContext};
 use shared_types::recent_repositories::RecentRepositoryProfile;
+use shared_types::repository_insights::ActivityGrouping;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
+mod click_support;
 mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
@@ -33,7 +39,8 @@ const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const FILL_TOLERANCE_PX: f32 = 2.0;
 const FIXTURE_COMMITS: usize = 3;
-const WEEK_DAYS: i64 = 7;
+const FEW_PERIODS_TOLERANCE_PX: f32 = 1.0;
+const REJECTED_FROM_DAY: &str = "0001-01-01";
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -65,7 +72,7 @@ fn mount_insights<'a>(
     tokio: &Runtime,
     data: &Path,
     repository: &Path,
-) -> &'a mut VisualTestContext {
+) -> (&'a mut VisualTestContext, BackgroundExecutor) {
     let executor = cx.executor();
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
     let session = Arc::new(
@@ -107,20 +114,49 @@ fn mount_insights<'a>(
         .read_with(&*window_cx, |shell, _| shell.repository_view().cloned())
         .expect("repository view");
     view.update(window_cx, |view, cx| view.show_subview(RepositorySubview::Insights, cx));
-    let mut calendar_ready = false;
+    wait_until(window_cx, &executor, "insights never became ready", |window| {
+        support::bounds(window, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_some()
+            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
+    });
+    (window_cx, executor)
+}
+
+fn wait_until(
+    window: &mut VisualTestContext,
+    executor: &BackgroundExecutor,
+    what: &str,
+    done: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    let mut reached = false;
     for _ in 0..POLLS {
         executor.advance_clock(INSIGHTS_POLL_INTERVAL);
-        support::redraw(window_cx);
-        calendar_ready = support::bounds(window_cx, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned())
-            .is_some()
-            && support::bounds(window_cx, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none();
-        if calendar_ready {
+        support::redraw(window);
+        reached = done(window);
+        if reached {
             break;
         }
         sleep(POLL_INTERVAL);
     }
-    assert!(calendar_ready, "insights never became ready");
-    window_cx
+    assert!(reached, "{what}");
+}
+
+fn single_worker_runtime() -> Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("tokio runtime")
+}
+
+fn hold_runtime(tokio: &Runtime) -> Sender<()> {
+    let (release, held) = channel::<()>();
+    let (started, running) = channel::<()>();
+    tokio.spawn(async move {
+        started.send(()).expect("started");
+        let _ = held.recv();
+    });
+    running.recv().expect("runtime held");
+    release
 }
 
 fn present(cx: &mut VisualTestContext, selector: impl Fn(usize) -> String) -> Vec<Bounds<Pixels>> {
@@ -149,27 +185,60 @@ fn assert_spans(
     );
 }
 
-fn weekly_periods_in_year() -> usize {
-    let today = epoch_day(SystemTime::now());
-    let from = today - InsightsPreset::Year.days();
-    let week_start = |day: i64| day - weekday_row(day) as i64;
-    usize::try_from((week_start(today) - week_start(from)) / WEEK_DAYS + 1).expect("period count")
+fn period_count(from: i64, through: i64, grouping: ActivityGrouping) -> usize {
+    (from..=through).map(|day| period_start(day, grouping)).collect::<BTreeSet<_>>().len()
+}
+
+fn default_query_periods(today: i64) -> usize {
+    let query = InsightsModel::default().query(today);
+    period_count(query.from_day, query.through_day, query.grouping)
+}
+
+fn preset_periods(today: i64, preset: InsightsPreset, grouping: ActivityGrouping) -> usize {
+    period_count(today - preset.days(), today, grouping)
+}
+
+fn volume_bars(window: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    present(window, |index| insights_bar_selector(INSIGHTS_VOLUME_BARS_SELECTOR, index))
+}
+
+fn churn_bars(window: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+    present(window, |index| insights_bar_selector(INSIGHTS_CHURN_BARS_SELECTOR, index))
+}
+
+fn commit_fixture(root: &Path) {
+    git(root, &["init", "--quiet", "repository"]);
+    for index in 0..FIXTURE_COMMITS {
+        let message = format!("commit {index}");
+        git(&root.join("repository"), &["commit", "--quiet", "--allow-empty", "-m", &message]);
+    }
+}
+
+fn pick_pill(window: &mut VisualTestContext, selector: String) {
+    click_support::click(window, selector);
+}
+
+fn wait_for_bars(
+    window: &mut VisualTestContext,
+    executor: &BackgroundExecutor,
+    expected: usize,
+    what: &str,
+) {
+    wait_until(window, executor, what, |window| {
+        volume_bars(window).len() == expected
+            && churn_bars(window).len() == expected
+            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
+    });
 }
 
 #[test]
 fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
     let root = tempfile::tempdir().expect("directory");
-    git(root.path(), &["init", "--quiet", "repository"]);
-    for index in 0..FIXTURE_COMMITS {
-        let message = format!("commit {index}");
-        git(
-            &root.path().join("repository"),
-            &["commit", "--quiet", "--allow-empty", "-m", &message],
-        );
-    }
+    commit_fixture(root.path());
+    let today = epoch_day(SystemTime::now());
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let window = mount_insights(
+    let (window, _) = mount_insights(
         &mut cx,
         &tokio,
         &root.path().join("state"),
@@ -201,15 +270,16 @@ fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
     assert!((height(grid) - rows_height).abs() <= FILL_TOLERANCE_PX);
 
     let largest = bounds_of(window, INSIGHTS_LARGEST_SELECTOR);
+    let overflow = f32::from(largest.bottom()) - f32::from(panel.bottom());
+    assert!(overflow <= FILL_TOLERANCE_PX, "largest overflows the panel by {overflow}");
     assert!(
         f32::from(panel.bottom()) - f32::from(largest.bottom())
             <= theme::INSIGHTS_PANEL_PADDING_Y_PX + FILL_TOLERANCE_PX
     );
 
-    let volume =
-        present(window, |index| insights_bar_selector(INSIGHTS_VOLUME_BARS_SELECTOR, index));
-    let churn = present(window, |index| insights_bar_selector(INSIGHTS_CHURN_BARS_SELECTOR, index));
-    let periods = weekly_periods_in_year();
+    let volume = volume_bars(window);
+    let churn = churn_bars(window);
+    let periods = default_query_periods(today);
     assert_eq!(volume.len(), periods);
     assert_eq!(churn.len(), periods);
     let slot_width = content_width / periods as f32;
@@ -220,4 +290,109 @@ fn cells_and_bars_fill_the_panel_and_the_panel_fills_the_body() {
         assert!(width(*bar) > 0.0);
         assert!(width(*bar) <= theme::INSIGHTS_BAR_MAX_WIDTH_PX + FILL_TOLERANCE_PX);
     }
+}
+
+#[test]
+fn bars_hit_the_width_cap_for_few_periods_and_fit_a_dense_series() {
+    let root = tempfile::tempdir().expect("directory");
+    commit_fixture(root.path());
+    let today = epoch_day(SystemTime::now());
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (window, executor) = mount_insights(
+        &mut cx,
+        &tokio,
+        &root.path().join("state"),
+        &root.path().join("repository"),
+    );
+    let body = bounds_of(window, REPOSITORY_SUBVIEW_ID);
+    let content_left = f32::from(body.left()) + theme::PANEL_PADDING_X_PX;
+    let content_width = width(body) - 2.0 * theme::PANEL_PADDING_X_PX;
+
+    pick_pill(window, insights_range_selector(&InsightsPreset::Month.slug()));
+    let weekly = preset_periods(today, InsightsPreset::Month, ActivityGrouping::Week);
+    wait_for_bars(window, &executor, weekly, "weekly month bars");
+    assert!(content_width / (weekly as f32) > theme::INSIGHTS_BAR_MAX_WIDTH_PX);
+    for bar in volume_bars(window).iter().chain(&churn_bars(window)) {
+        assert!((width(*bar) - theme::INSIGHTS_BAR_MAX_WIDTH_PX).abs() <= FEW_PERIODS_TOLERANCE_PX);
+    }
+
+    pick_pill(window, insights_group_selector(INSIGHTS_GROUP_DAY_SLUG));
+    let daily = preset_periods(today, InsightsPreset::Month, ActivityGrouping::Day);
+    wait_for_bars(window, &executor, daily, "daily month bars");
+    assert!(content_width / (daily as f32) > theme::INSIGHTS_BAR_MAX_WIDTH_PX);
+    for bar in volume_bars(window).iter().chain(&churn_bars(window)) {
+        assert!((width(*bar) - theme::INSIGHTS_BAR_MAX_WIDTH_PX).abs() <= FEW_PERIODS_TOLERANCE_PX);
+    }
+
+    pick_pill(window, insights_range_selector(&InsightsPreset::Year.slug()));
+    let dense = preset_periods(today, InsightsPreset::Year, ActivityGrouping::Day);
+    wait_for_bars(window, &executor, dense, "daily year bars");
+    let slot_width = content_width / dense as f32;
+    assert!(slot_width < theme::INSIGHTS_BAR_MAX_WIDTH_PX);
+    for bars in [volume_bars(window), churn_bars(window)] {
+        assert_spans(&bars, content_left, content_width, slot_width, "dense bars");
+        assert!(
+            bars.iter()
+                .all(|bar| width(*bar) > 0.0 && width(*bar) <= slot_width + FILL_TOLERANCE_PX)
+        );
+    }
+}
+
+#[test]
+fn bars_stay_on_the_loaded_grouping_while_a_regrouped_load_is_pending() {
+    let root = tempfile::tempdir().expect("directory");
+    commit_fixture(root.path());
+    let today = epoch_day(SystemTime::now());
+    let tokio = single_worker_runtime();
+    let mut cx = TestAppContext::single();
+    let (window, executor) = mount_insights(
+        &mut cx,
+        &tokio,
+        &root.path().join("state"),
+        &root.path().join("repository"),
+    );
+    let weekly = default_query_periods(today);
+    let monthly = preset_periods(today, InsightsPreset::Year, ActivityGrouping::Month);
+    assert_ne!(weekly, monthly);
+
+    let release = hold_runtime(&tokio);
+    pick_pill(window, insights_group_selector(INSIGHTS_GROUP_MONTH_SLUG));
+    for _ in 0..POLLS / 10 {
+        executor.advance_clock(INSIGHTS_POLL_INTERVAL);
+        support::redraw(window);
+        assert_eq!(volume_bars(window).len(), weekly, "volume bars left the loaded grouping");
+        assert_eq!(churn_bars(window).len(), weekly, "churn bars left the loaded grouping");
+        sleep(POLL_INTERVAL);
+    }
+    drop(release);
+    wait_for_bars(window, &executor, monthly, "monthly bars after the load");
+}
+
+#[test]
+fn a_rejected_range_shows_a_notice_and_builds_no_bars() {
+    let root = tempfile::tempdir().expect("directory");
+    commit_fixture(root.path());
+    let today = epoch_day(SystemTime::now());
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (window, executor) = mount_insights(
+        &mut cx,
+        &tokio,
+        &root.path().join("state"),
+        &root.path().join("repository"),
+    );
+    assert!(!volume_bars(window).is_empty());
+    assert!(support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_none());
+
+    click_support::click(window, INSIGHTS_THROUGH_ID.to_owned());
+    window.simulate_input(&day_label(today).expect("today label"));
+    click_support::click(window, INSIGHTS_FROM_ID.to_owned());
+    window.simulate_input(REJECTED_FROM_DAY);
+    wait_until(window, &executor, "no failure notice appeared", |window| {
+        support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_some()
+    });
+    assert!(volume_bars(window).is_empty());
+    assert!(churn_bars(window).is_empty());
+    assert!(support::bounds(window, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_none());
 }

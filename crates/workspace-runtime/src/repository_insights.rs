@@ -100,7 +100,7 @@ fn month_start(day: i64) -> i64 {
     era * DAYS_PER_ERA + day_of_era - CIVIL_EPOCH_OFFSET
 }
 
-fn period_start(day: i64, grouping: ActivityGrouping) -> i64 {
+pub fn period_start(day: i64, grouping: ActivityGrouping) -> i64 {
     match grouping {
         ActivityGrouping::Day => day,
         ActivityGrouping::Week => day - (day + WEEKDAY_EPOCH_OFFSET).rem_euclid(DAYS_PER_WEEK),

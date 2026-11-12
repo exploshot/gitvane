@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CALENDAR_CELLS, InsightsBody, InsightsModel, InsightsPick, InsightsPreset, day_label,
-    epoch_day, heat_level, parse_day, period_start, period_through, weekday_row,
+    epoch_day, heat_level, parse_day, period_start, weekday_row,
 };
 use shared_types::repository_insights::{
     ActivityCommit, ActivityDay, ActivityGrouping, ActivityMatches, ActivityPunch, ActivityVolume,
@@ -11,6 +11,8 @@ use shared_types::repository_insights::{
 const TODAY: i64 = 20_400;
 const BUSY_DAY: i64 = TODAY - 3;
 const WEEK_START: i64 = TODAY - 5;
+const PRIOR_WEEK_DAY: i64 = WEEK_START - 5;
+const WEEK_DAYS: usize = 7;
 const PUNCH_CELLS: usize = 7 * 24;
 const LARGEST_COMMITS: usize = 14;
 const MATCHED_COMMITS: usize = 3;
@@ -37,7 +39,7 @@ fn ready(is_complete: bool, lines_complete: bool) -> RepositoryActivity {
         lines_complete,
         calendar: vec![
             ActivityDay { day: BUSY_DAY, commits: 8, additions: 80, deletions: 16 },
-            ActivityDay { day: TODAY, commits: 1, additions: 5, deletions: 1 },
+            ActivityDay { day: PRIOR_WEEK_DAY, commits: 1, additions: 5, deletions: 1 },
         ],
         punch_card: (0..PUNCH_CELLS)
             .map(|index| ActivityPunch {
@@ -61,8 +63,8 @@ fn ready(is_complete: bool, lines_complete: bool) -> RepositoryActivity {
 fn open_with(activity: RepositoryActivity) -> InsightsModel {
     let mut model = InsightsModel::default();
     model.open();
-    let generation = model.begin_load();
-    assert!(model.apply(generation, Some(activity)));
+    let generation = model.begin_load(TODAY);
+    assert!(model.apply(generation, activity));
     model
 }
 
@@ -171,13 +173,14 @@ fn polling_runs_while_building_or_incomplete_only() {
 fn stale_generation_is_ignored_and_closed_panel_drops_results() {
     let mut model = InsightsModel::default();
     model.open();
-    let first = model.begin_load();
-    let second = model.begin_load();
-    assert!(!model.apply(first, Some(ready(true, true))));
-    assert!(model.apply(second, Some(ready(true, true))));
+    let first = model.begin_load(TODAY);
+    let second = model.begin_load(TODAY);
+    assert!(!model.apply(first, ready(true, true)));
+    assert!(model.apply(second, ready(true, true)));
     model.close();
-    let third = model.begin_load();
-    assert!(!model.apply(third, Some(ready(true, true))));
+    let third = model.begin_load(TODAY);
+    assert!(!model.apply(third, ready(true, true)));
+    assert!(!model.fail(third));
 }
 
 #[test]
@@ -233,14 +236,13 @@ fn stacked_churn_never_exceeds_the_bar_height() {
     let model = open_with(ready(true, true));
     let body = expect_ready(&model);
     let query = model.query(TODAY);
-    let expected_starts: Vec<i64> =
-        std::iter::successors(period_start(query.from_day, query.grouping), |&start| {
-            period_through(start, query.grouping).map(|last| last + 1)
-        })
-        .take_while(|&start| start <= query.through_day)
+    assert_eq!(query.grouping, ActivityGrouping::Week);
+    let expected_starts: Vec<i64> = (period_start(query.from_day, query.grouping)
+        ..=query.through_day)
+        .step_by(WEEK_DAYS)
         .collect();
     let starts: Vec<i64> = body.volume.iter().map(|bar| bar.start_day).collect();
-    assert_eq!(period_start(WEEK_START, query.grouping), Some(WEEK_START));
+    assert_eq!(period_start(WEEK_START, query.grouping), WEEK_START);
     assert!(expected_starts.len() > 2);
     assert_eq!(starts, expected_starts);
     let quiet: Vec<_> = body
@@ -258,4 +260,58 @@ fn stacked_churn_never_exceeds_the_bar_height() {
         body.volume.iter().map(|bar| bar.additions_fraction + bar.deletions_fraction).collect();
     assert!(stacks.iter().all(|stack| *stack <= 1.0 + f32::EPSILON));
     assert!(stacks.iter().any(|stack| (*stack - 1.0).abs() <= f32::EPSILON));
+}
+
+fn bar_starts(model: &InsightsModel) -> Vec<i64> {
+    expect_ready(model).volume.iter().map(|bar| bar.start_day).collect()
+}
+
+#[test]
+fn bars_follow_the_loaded_window_while_a_regrouped_load_is_pending() {
+    let mut model = open_with(ready(true, true));
+    let loaded = bar_starts(&model);
+    assert!(loaded.iter().all(|start| weekday_row(*start) == 0));
+    model.set_grouping(ActivityGrouping::Month);
+    let pending = model.begin_load(TODAY);
+    assert_eq!(bar_starts(&model), loaded);
+    assert!(model.apply(pending, ready(true, true)));
+    let monthly = bar_starts(&model);
+    assert!(monthly.len() < loaded.len());
+    assert!(monthly.iter().all(|start| day_label(*start).is_some_and(|d| d.ends_with("-01"))));
+}
+
+#[test]
+fn bars_follow_the_loaded_window_while_a_new_range_is_pending() {
+    let mut model = open_with(ready(true, true));
+    let loaded = bar_starts(&model);
+    model.set_preset(InsightsPreset::Month);
+    model.begin_load(TODAY);
+    assert_eq!(bar_starts(&model), loaded);
+}
+
+#[test]
+fn a_rejected_range_is_a_typed_failure_without_bars() {
+    let mut model = open_with(ready(true, true));
+    let loaded = bar_starts(&model);
+    model.set_through_draft(day_label(TODAY).expect("today label"));
+    model.set_from_draft("0001-01-01".to_owned());
+    assert!(model.preset().is_none());
+    let rejected = model.begin_load(TODAY);
+    assert_eq!(bar_starts(&model), loaded);
+    assert!(model.fail(rejected));
+    assert_eq!(model.body(TODAY), InsightsBody::Notice(copy::INSIGHTS_FAILED));
+    assert!(!model.needs_poll());
+}
+
+#[test]
+fn a_first_load_that_fails_is_a_typed_failure_not_loading() {
+    let mut model = InsightsModel::default();
+    model.open();
+    assert_eq!(model.body(TODAY), InsightsBody::Loading);
+    let generation = model.begin_load(TODAY);
+    assert!(model.fail(generation));
+    assert_eq!(model.body(TODAY), InsightsBody::Notice(copy::INSIGHTS_FAILED));
+    let retry = model.begin_load(TODAY);
+    assert!(model.apply(retry, ready(true, true)));
+    assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
 }

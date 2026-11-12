@@ -1063,6 +1063,12 @@ const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
 pub fn insights_range_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INSIGHTS_RANGE_PREFIX}{slug}"))
 }
+pub fn insights_range_selector(slug: &str) -> String {
+    format!("{INSIGHTS_RANGE_PREFIX}{slug}")
+}
+pub fn insights_group_selector(slug: &str) -> String {
+    format!("{INSIGHTS_GROUP_PREFIX}{slug}")
+}
 pub fn insights_group_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INSIGHTS_GROUP_PREFIX}{slug}"))
 }

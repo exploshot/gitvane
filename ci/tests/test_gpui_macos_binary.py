@@ -49,9 +49,10 @@ class GpuiMacosBinaryTests(unittest.TestCase):
         self.assertIn('this.fetchCargoRegistry(source)', method(self.module, 'gpuiMacosReleaseBinary'))
 
     def test_make_target_calls_function_and_exports_to_dist(self):
-        recipe = self.makefile.split('\ngpui-macos-binary:\n', 1)[1].split('\n\n', 1)[0]
-        self.assertIn('$(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision"', recipe)
-        self.assertIn('GPUI_MACOS_DESTINATION := dist/gpui-macos', self.makefile)
+        recipe = self.makefile.split('\n$(GPUI_BINARY_TARGETS): gpui-%-binary:\n', 1)[1].split('\n\n', 1)[0]
+        self.assertIn('$(DAGGER_RUN) gpui-$*-release-binary --source=. $(GPUI_CALL_ARGUMENTS) --source-revision="$$revision"', recipe)
+        self.assertIn('gpui-macos-binary: GPUI_CALL_ARGUMENTS = --macos-sdk="$$sdk"', self.makefile)
+        self.assertIn('GPUI_PLATFORMS := macos linux', self.makefile)
         gated = re.search(r'^override GATED_TARGETS :=(.*)$', self.makefile, re.M).group(1).split()
         self.assertIn('gpui-macos-binary', gated)
 

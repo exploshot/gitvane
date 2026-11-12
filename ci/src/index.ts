@@ -48,6 +48,7 @@ const GPUI_FEATURES = ['runtime-shaders']
 const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
 const GPUI_LINUX_TARGET = 'x86_64-unknown-linux-gnu'
 const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
+const GPUI_LINUX_HOST_MISMATCH = 'gpui-linux-release-binary requires an x86_64 Linux engine host'
 const GPUI_METADATA_FILE = 'build-metadata.json'
 const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
@@ -2385,6 +2386,7 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const cargoJobs = await this.probedReleaseCargoJobs(source)
     const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
     const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`))
+      .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${GPUI_LINUX_TARGET}' || { echo '${GPUI_LINUX_HOST_MISMATCH}' >&2; exit 1; }`])
       .withExec(['cargo', 'build', '--locked', '--release', '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
       .withExec(['sh', '-ec', `file target/release/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
     const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: 'release', features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }

@@ -7,6 +7,9 @@ let
   };
   package = "gitvane-gpui";
   features = "runtime-shaders";
+  driverRoot = "/run/opengl-driver";
+  libraries = runtimeLibraries ++ [ pkgs.libglvnd ];
+  mesa = pkgs.mesa;
 in
 rustPlatform.buildRustPackage {
   pname = package;
@@ -16,11 +19,17 @@ rustPlatform.buildRustPackage {
   buildFeatures = [ features ];
   cargoBuildFlags = [ "--package" package ];
   doCheck = false;
-  nativeBuildInputs = [ pkgs.pkg-config pkgs.cmake pkgs.clang pkgs.makeWrapper ];
+  nativeBuildInputs = [ pkgs.pkg-config pkgs.makeWrapper pkgs.patchelf pkgs.addDriverRunpath ];
   buildInputs = runtimeLibraries ++ [ pkgs.openssl pkgs.zlib ];
-  postInstall = ''
-    wrapProgram $out/bin/${package} \
-      --prefix LD_LIBRARY_PATH : ${pkgs.lib.makeLibraryPath runtimeLibraries}
+  postFixup = ''
+    patchelf --add-rpath ${pkgs.lib.makeLibraryPath libraries} $out/bin/${package}
+    addDriverRunpath $out/bin/${package}
+    wrapProgram $out/bin/${package} --run '
+      if [ ! -d ${driverRoot} ]; then
+        export VK_DRIVER_FILES="''${VK_DRIVER_FILES:-${mesa}/share/vulkan/icd.d}"
+        export __EGL_VENDOR_LIBRARY_FILENAMES="''${__EGL_VENDOR_LIBRARY_FILENAMES:-${mesa}/share/glvnd/egl_vendor.d/50_mesa.json}"
+        export LIBGL_DRIVERS_PATH="''${LIBGL_DRIVERS_PATH:-${mesa}/lib/dri}"
+      fi'
   '';
   meta.mainProgram = package;
 }

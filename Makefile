@@ -769,45 +769,30 @@ tauri-bundle:
 	$(GATE_PRECOMMAND) mv "$$temporary/bundle" "$$destination"; \
 	echo "Tauri $$kind bundle exported to $$destination"
 
-GPUI_MACOS_DESTINATION := dist/gpui-macos
+GPUI_PLATFORMS := macos linux
+GPUI_BINARY_TARGETS := $(GPUI_PLATFORMS:%=gpui-%-binary)
 
-.PHONY: gpui-macos-binary
-gpui-macos-binary:
-	@set -eu; \
-	sdk="$${MACOS_SDK:-}"; \
+gpui-macos-binary: GPUI_PREPARE = sdk="$${MACOS_SDK:-}"; \
 	if [ -z "$$sdk" ]; then sdk=$$(python3 tools/ci/gate.py precommand --label macos-sdk --silence-seconds "$${GATE_SILENCE_SECONDS}" -- xcrun --sdk macosx --show-sdk-path); fi; \
-	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'gpui-macos-binary: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-macos-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
-	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
-	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-macos-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
-	test "$${#revision}" -eq 40 || { echo 'gpui-macos-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
-	$(GATE_PRECOMMAND) mkdir -p dist; \
-	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-macos.XXXXXX); \
-	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
-	$(DAGGER_RUN) gpui-macos-release-binary --source=. --macos-sdk="$$sdk" --source-revision="$$revision" export --path="$$temporary/binary"; \
-	test -x "$$temporary/binary/gitvane-gpui"; \
-	test "$$($(GATE_PRECOMMAND) cat "$$temporary/binary/source-revision.txt")" = "$$revision"; \
-	if [ -e "$(GPUI_MACOS_DESTINATION)" ]; then $(GATE_PRECOMMAND) mv "$(GPUI_MACOS_DESTINATION)" "$$temporary/previous"; fi; \
-	$(GATE_PRECOMMAND) mv "$$temporary/binary" "$(GPUI_MACOS_DESTINATION)"; \
-	echo "GPUI macOS binary exported to $(GPUI_MACOS_DESTINATION)"
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'gpui-macos-binary: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; };
+gpui-macos-binary: GPUI_CALL_ARGUMENTS = --macos-sdk="$$sdk"
 
-GPUI_LINUX_DESTINATION := dist/gpui-linux
-
-.PHONY: gpui-linux-binary
-gpui-linux-binary:
+.PHONY: $(GPUI_BINARY_TARGETS)
+$(GPUI_BINARY_TARGETS): gpui-%-binary:
 	@set -eu; \
-	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-linux-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	$(GPUI_PREPARE) \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-$*-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
 	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
-	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-linux-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
-	test "$${#revision}" -eq 40 || { echo 'gpui-linux-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-$*-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'gpui-$*-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
 	$(GATE_PRECOMMAND) mkdir -p dist; \
-	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-linux.XXXXXX); \
+	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-$*.XXXXXX); \
 	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
-	$(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" export --path="$$temporary/binary"; \
+	$(DAGGER_RUN) gpui-$*-release-binary --source=. $(GPUI_CALL_ARGUMENTS) --source-revision="$$revision" export --path="$$temporary/binary"; \
 	test -x "$$temporary/binary/gitvane-gpui"; \
 	test "$$($(GATE_PRECOMMAND) cat "$$temporary/binary/source-revision.txt")" = "$$revision"; \
-	if [ -e "$(GPUI_LINUX_DESTINATION)" ]; then $(GATE_PRECOMMAND) mv "$(GPUI_LINUX_DESTINATION)" "$$temporary/previous"; fi; \
-	$(GATE_PRECOMMAND) mv "$$temporary/binary" "$(GPUI_LINUX_DESTINATION)"; \
-	echo "GPUI Linux binary exported to $(GPUI_LINUX_DESTINATION)"
+	if [ -e "dist/gpui-$*" ]; then $(GATE_PRECOMMAND) mv "dist/gpui-$*" "$$temporary/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$temporary/binary" "dist/gpui-$*"; \
+	echo "GPUI $* binary exported to dist/gpui-$*"
 
 endif

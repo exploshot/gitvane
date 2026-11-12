@@ -67,9 +67,13 @@ nix run git+ssh://<remote>/next-git-gui#gitvane-gpui
 ```
 
 The package builds `gitvane-gpui` in release mode with `runtime-shaders` and the
-flake's pinned Rust toolchain; the runtime libraries GPUI loads (Vulkan,
-Wayland, X11/XCB, xkbcommon, fontconfig, freetype) are on the wrapper's
-`LD_LIBRARY_PATH`.
+flake's pinned Rust toolchain. The binary's RUNPATH carries the libraries GPUI
+loads (Vulkan loader, libglvnd, Wayland, X11/XCB, xkbcommon, fontconfig,
+freetype) and `/run/opengl-driver/lib`; no `LD_LIBRARY_PATH` is exported. On a
+host without `/run/opengl-driver` (Ubuntu) the wrapper points the Vulkan ICD,
+EGL vendor and DRI lookups at the Nix Mesa (lavapipe and llvmpipe are the
+software fallback) unless the caller already set `VK_DRIVER_FILES`,
+`__EGL_VENDOR_LIBRARY_FILENAMES` or `LIBGL_DRIVERS_PATH`.
 
 The `linux` job for `x86_64-unknown-linux-gnu` also runs
 `Ci.gpuiLinuxReleaseBinary` (`make gpui-linux-binary` from a desk, clean tree,

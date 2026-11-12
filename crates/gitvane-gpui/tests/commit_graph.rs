@@ -1912,11 +1912,15 @@ fn a_pinned_card_shows_the_pin_and_a_root_commit_has_no_parent_copy() {
     assert!(!present(window, &commit_card_copy_selector(&sha(1))));
     assert!(!present(window, COMMIT_CARD_STATUS_SELECTOR));
 }
-fn visible_row_bands(count: usize) -> Vec<Bounds<Pixels>> {
+fn rows_inside_viewport(count: usize) -> Vec<usize> {
     let mut cx = TestAppContext::single();
     let window = mount_card(&mut cx, loaded(count), None, false, Rc::default());
+    let viewport = window.update(|window, _| window.viewport_size());
     (0..count)
-        .filter_map(|index| support::bounds(window, commit_row_selector(&sha(index))))
+        .filter(|index| {
+            support::bounds(window, commit_row_selector(&sha(*index)))
+                .is_some_and(|band| band.top() >= px(0.) && band.bottom() <= viewport.height)
+        })
         .collect()
 }
 fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
@@ -1931,11 +1935,12 @@ fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels
 }
 #[test]
 fn the_card_anchors_beside_the_hovered_row_and_flips_to_stay_in_the_window() {
-    let bands = visible_row_bands(PAGE_ROWS);
-    assert!(bands.len() >= 2);
+    let rows = rows_inside_viewport(PAGE_ROWS);
+    assert!(rows.len() >= 2);
     let slack = px(theme::COMMIT_CARD_GAP_PX + 2.0 * theme::PANEL_BORDER_PX + 1.0);
-    let top_index = 0;
-    let bottom_index = bands.len() - 1;
+    let top_index = rows[0];
+    let bottom_index = rows[rows.len() - 1];
+    assert!(bottom_index > top_index);
     for index in [top_index, bottom_index] {
         let (band, card, viewport) = card_beside_row(index);
         assert!(card.top() <= band.bottom() + slack, "row {index}");

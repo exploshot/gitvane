@@ -11,8 +11,8 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
-    GraphRefView, SelectionGesture, WorktreeRowView,
+    CommitCardView, CommitRowView, CommitSelection, GraphColumn, GraphColumns, GraphHover,
+    GraphModel, GraphRefView, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
@@ -101,7 +101,12 @@ fn card_panel(
         on_copy: handlers.on_copy,
         on_hover: Box::new(move |hovered, _, cx| hover(&sha, *hovered, cx)),
     });
-    Some(hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX))
+    Some(hovercard_host(
+        panel.into_any_element(),
+        theme::COMMIT_CARD_WIDTH_PX,
+        props.columns.width(GraphColumn::Refs),
+        theme::COMMIT_ROW_HEIGHT_PX,
+    ))
 }
 
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {

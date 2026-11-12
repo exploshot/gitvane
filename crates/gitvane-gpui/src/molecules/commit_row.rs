@@ -162,6 +162,7 @@ pub fn commit_row(
         selected,
         member,
     )
+    .h_full()
     .when(cursor, |element| element.border_1().border_color(rgb(palette.accent)))
     .on_hover(move |hovered, window, cx| focus(hovered, window, cx))
 }

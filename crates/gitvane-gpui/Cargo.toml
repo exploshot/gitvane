@@ -209,6 +209,10 @@ name = "repository_insights"
 path = "tests/repository_insights.rs"
 
 [[test]]
+name = "insights_view"
+path = "tests/insights_view.rs"
+
+[[test]]
 name = "ci_insights"
 path = "tests/ci_insights.rs"
 

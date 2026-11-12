@@ -3,7 +3,10 @@ use gpui::{Div, SharedString, div, px, rgb};
 
 use crate::atoms::{ActionHandler, action_click, muted_text, pressable, text_action};
 use crate::copy;
-use crate::element_ids::{insights_day_id, insights_period_id, insights_punch_id};
+use crate::element_ids::{
+    INSIGHTS_CALENDAR_CELL_SELECTOR, INSIGHTS_CALENDAR_GRID_SELECTOR, insights_bar_selector,
+    insights_calendar_column_selector, insights_day_id, insights_period_id, insights_punch_id,
+};
 use crate::model::{
     BarCell, CalendarCell, CommitLine, InsightsAction, InsightsPick, PunchCell, StatTile,
 };
@@ -13,6 +16,8 @@ pub type InsightsHandler = ActionHandler<InsightsAction>;
 
 pub fn stat_tile(tile: &StatTile) -> Div {
     div()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap_1()
@@ -21,44 +26,61 @@ pub fn stat_tile(tile: &StatTile) -> Div {
 }
 
 pub fn heat_calendar(columns: &[Vec<Option<CalendarCell>>], on_action: &InsightsHandler) -> Div {
-    div().flex().gap(px(theme::INSIGHTS_CELL_GAP_PX)).children(columns.iter().map(|column| {
-        div().flex().flex_col().gap(px(theme::INSIGHTS_CELL_GAP_PX)).children(column.iter().map(
-            |cell| {
-                match cell {
-                    Some(cell) => pressable(
-                        div()
-                            .size(px(theme::INSIGHTS_CELL_PX))
-                            .rounded_sm()
-                            .border_1()
-                            .border_color(rgb(if cell.selected {
-                                theme::palette().text
-                            } else {
-                                theme::palette().border
-                            }))
-                            .child(
-                                div()
-                                    .size_full()
-                                    .bg(rgb(theme::palette().success))
-                                    .opacity(cell.opacity),
+    div()
+        .debug_selector(|| INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned())
+        .w_full()
+        .flex()
+        .gap(px(theme::INSIGHTS_CELL_GAP_PX))
+        .children(columns.iter().enumerate().map(|(index, column)| {
+            div()
+                .debug_selector(move || insights_calendar_column_selector(index))
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(theme::INSIGHTS_CELL_GAP_PX))
+                .children(column.iter().map(|cell| {
+                    match cell {
+                        Some(cell) => pressable(
+                            div()
+                                .debug_selector(|| INSIGHTS_CALENDAR_CELL_SELECTOR.to_owned())
+                                .w_full()
+                                .aspect_square()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(rgb(if cell.selected {
+                                    theme::palette().text
+                                } else {
+                                    theme::palette().border
+                                }))
+                                .child(
+                                    div()
+                                        .size_full()
+                                        .bg(rgb(theme::palette().success))
+                                        .opacity(cell.opacity),
+                                ),
+                            insights_day_id(cell.day),
+                            cell.commits > 0,
+                            action_click(
+                                on_action,
+                                InsightsAction::Pick(InsightsPick::Day(cell.day)),
                             ),
-                        insights_day_id(cell.day),
-                        cell.commits > 0,
-                        action_click(on_action, InsightsAction::Pick(InsightsPick::Day(cell.day))),
-                    )
-                    .into_any_element(),
-                    None => div().size(px(theme::INSIGHTS_CELL_PX)).into_any_element(),
-                }
-            },
-        ))
-    }))
+                        )
+                        .into_any_element(),
+                        None => div().w_full().aspect_square().into_any_element(),
+                    }
+                }))
+        }))
 }
 
 pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler) -> Div {
-    div().flex().flex_col().children(cells.chunks(hours).map(|row| {
-        div().flex().children(row.iter().map(|cell| {
+    div().w_full().flex().flex_col().children(cells.chunks(hours).map(|row| {
+        div().w_full().flex().children(row.iter().map(|cell| {
             pressable(
                 div()
-                    .size(px(theme::INSIGHTS_PUNCH_CELL_PX))
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(theme::INSIGHTS_PUNCH_CELL_PX))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -90,32 +112,36 @@ pub fn punch_grid(cells: &[PunchCell], hours: usize, on_action: &InsightsHandler
 pub fn bar_chart(
     bars: &[BarCell],
     segments: fn(&BarCell) -> Vec<(f32, u32)>,
+    selector: &'static str,
     on_action: &InsightsHandler,
 ) -> Div {
     div()
+        .debug_selector(move || selector.to_owned())
+        .w_full()
+        .flex_1()
+        .min_h(px(theme::INSIGHTS_BAR_MIN_HEIGHT_PX))
         .flex()
-        .items_end()
-        .gap(px(theme::INSIGHTS_BAR_GAP_PX))
-        .h(px(theme::INSIGHTS_BAR_AREA_HEIGHT_PX))
-        .children(bars.iter().map(|bar| {
+        .overflow_hidden()
+        .children(bars.iter().enumerate().map(|(index, bar)| {
+            let stack = segments(bar);
+            let filled: f32 = stack.iter().map(|(fraction, _)| fraction).sum();
             pressable(
                 div()
-                    .w(px(theme::INSIGHTS_BAR_WIDTH_PX))
-                    .h_full()
+                    .debug_selector(move || insights_bar_selector(selector, index))
+                    .flex_1()
+                    .min_w(px(theme::INSIGHTS_BAR_MIN_WIDTH_PX))
+                    .px(px(theme::INSIGHTS_BAR_INSET_PX))
                     .flex()
                     .flex_col()
-                    .justify_end()
                     .border_b_1()
                     .border_color(rgb(if bar.selected {
                         theme::palette().text
                     } else {
                         theme::palette().border
                     }))
-                    .children(segments(bar).into_iter().map(|(fraction, color)| {
-                        div()
-                            .w_full()
-                            .h(px(theme::INSIGHTS_BAR_AREA_HEIGHT_PX * fraction))
-                            .bg(rgb(color))
+                    .child(div().flex_basis(px(0.0)).flex_grow((1.0 - filled).max(0.0)))
+                    .children(stack.into_iter().map(|(fraction, color)| {
+                        div().w_full().flex_basis(px(0.0)).flex_grow(fraction).bg(rgb(color))
                     })),
                 insights_period_id(bar.start_day),
                 true,
@@ -148,12 +174,7 @@ fn commit_row(line: &CommitLine) -> Div {
                 .child(SharedString::from(line.sha.clone())),
         )
         .child(div().flex_1().min_w_0().truncate().child(SharedString::from(line.summary.clone())))
-        .child(muted_text(format!(
-            "{}{}{}",
-            line.author,
-            copy::INSIGHTS_AUTHOR_SEPARATOR,
-            line.date
-        )))
+        .child(muted_text(line.byline.clone()))
         .child(div().text_color(rgb(theme::palette().success)).child(format!(
             "{}{}",
             copy::INSIGHTS_LINES_ADDED_SIGN,

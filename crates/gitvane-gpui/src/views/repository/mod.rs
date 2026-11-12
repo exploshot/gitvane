@@ -555,6 +555,7 @@ impl RepositoryView {
         self.overlay_open().then(|| {
             div()
                 .id(REPOSITORY_OVERLAY_ID)
+                .debug_selector(|| REPOSITORY_OVERLAY_ID.to_owned())
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -2818,21 +2819,30 @@ impl RepositoryView {
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
-        let content = (!self.overlay_open()).then(|| match self.subview {
-            RepositorySubview::History => self.history_columns(data, window, cx).into_any_element(),
-            RepositorySubview::PullRequests => {
-                Self::subview_body(self.subview, self.pull_requests_panel(cx)).into_any_element()
-            }
-            RepositorySubview::Stacks => {
-                Self::subview_body(self.subview, self.stack_panel(window, cx)).into_any_element()
-            }
-            RepositorySubview::Issues => {
-                Self::subview_body(self.subview, self.issues_panel(window, cx)).into_any_element()
-            }
-            RepositorySubview::Insights => {
-                Self::subview_body(self.subview, self.insights_panel(window, cx)).into_any_element()
-            }
-        });
+        let content = match self.overlay_stack(window, cx) {
+            Some(overlay) => overlay.into_any_element(),
+            None => match self.subview {
+                RepositorySubview::History => {
+                    self.history_columns(data, window, cx).into_any_element()
+                }
+                RepositorySubview::PullRequests => {
+                    Self::subview_body(self.subview, self.pull_requests_panel(cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Stacks => {
+                    Self::subview_body(self.subview, self.stack_panel(window, cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Issues => {
+                    Self::subview_body(self.subview, self.issues_panel(window, cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Insights => {
+                    Self::subview_body(self.subview, self.insights_panel(window, cx))
+                        .into_any_element()
+                }
+            },
+        };
         div()
             .flex()
             .flex_col()
@@ -2851,7 +2861,7 @@ impl RepositoryView {
             }))
             .children(self.workers_panel(window, cx))
             .children(self.dependency_banner())
-            .children(content)
+            .child(content)
     }
 }
 
@@ -2930,6 +2940,13 @@ impl Render for RepositoryView {
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         let body = match &self.state {
+            RepositoryState::Ready(data) => {
+                let data = data.clone();
+                self.ready(&data, window, cx)
+            }
+            _ if self.overlay_open() => {
+                div().flex().flex_col().flex_1().min_h_0().children(self.overlay_stack(window, cx))
+            }
             RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_LOADING,
                 None,
@@ -2946,10 +2963,6 @@ impl Render for RepositoryView {
                 REPOSITORY_UNAVAILABLE_SELECTOR,
             )),
             RepositoryState::Remote => self.remote_body(window, cx),
-            RepositoryState::Ready(data) => {
-                let data = data.clone();
-                self.ready(&data, window, cx)
-            }
         };
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -2972,8 +2985,7 @@ impl Render for RepositoryView {
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
-            .children(self.overlay_stack(window, cx))
-            .child(body.when(self.overlay_open(), |body| body.flex_none()))
+            .child(body)
             .children(self.context_panel(window, cx))
     }
 }

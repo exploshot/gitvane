@@ -4,8 +4,8 @@ use gpui::{Div, Stateful, div, px, rgb};
 use crate::atoms::{ActionHandler, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_LIST_ID, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
-    ISSUES_REFRESH_ID, ISSUES_SORT_ID, ISSUES_STATE_ID, issue_action_id, issue_row_id,
+    ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID,
+    ISSUES_SORT_ID, ISSUES_STATE_ID, issue_action_id, issue_row_id,
 };
 use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssuesAction, IssuesBody};
 use crate::molecules::{action_row, empty_state};
@@ -14,18 +14,16 @@ use crate::theme;
 pub type IssuesHandler = ActionHandler<IssuesAction>;
 
 fn issue_rows(rows: &[IssueRow], on_action: &IssuesHandler) -> Div {
-    div().child(div().id(ISSUES_LIST_ID).flex().flex_col().gap_1().children(
-        rows.iter().enumerate().map(|(index, entry)| {
-            action_row(
-                issue_row_id(index),
-                &entry.label,
-                &entry.detail,
-                &entry.actions,
-                |label| issue_action_id(index, label),
-                on_action,
-            )
-        }),
-    ))
+    div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
+        action_row(
+            issue_row_id(index),
+            &entry.label,
+            &entry.detail,
+            &entry.actions,
+            |label| issue_action_id(index, label),
+            on_action,
+        )
+    }))
 }
 
 pub fn issues_panel(

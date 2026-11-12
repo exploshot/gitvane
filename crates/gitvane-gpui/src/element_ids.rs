@@ -876,7 +876,6 @@ pub fn setting_reset_id(key: &str) -> SharedString {
 }
 pub const ISSUES_BUTTON_ID: &str = "issues-button";
 pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
-pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
 pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
@@ -886,14 +885,12 @@ pub const ISSUES_MORE_ID: &str = "issues-more";
 pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
 pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
-pub const MANAGEMENT_LIST_ID: &str = "management-list";
 pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
 pub const REPO_SETTINGS_BAR_SELECTOR: &str = "repo-settings-bar";
-pub const REPO_SETTINGS_LIST_ID: &str = "repo-settings-list";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
 pub const REPO_SETTINGS_SLUG_GENERAL: &str = "general";
@@ -1167,7 +1164,6 @@ pub fn stack_restore_action_id(index: usize, slug: &str) -> SharedString {
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
-pub const REPO_PR_LIST_ID: &str = "repo-pr-list";
 pub const REPO_PR_PANEL_SELECTOR: &str = "repo-pr-panel";
 pub const REPO_PR_NOTICE_SELECTOR: &str = "repo-pr-notice";
 pub const REPO_PR_LOCAL_SELECTOR: &str = "repo-pr-local";

@@ -5,8 +5,8 @@ use crate::atoms::{ActionHandler, action_button, action_click, section_title, te
 use crate::copy;
 use crate::element_ids::{
     DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_INPUT_ID,
-    MANAGEMENT_LIST_ID, MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
-    MANAGEMENT_SUBMIT_ID, management_action_id, management_row_id, management_tab_id,
+    MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
+    management_action_id, management_row_id, management_tab_id,
 };
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
@@ -56,20 +56,18 @@ pub fn management_panel(
         ManagementBody::Notice(line) => {
             div().child(empty_state(line, None, MANAGEMENT_NOTICE_SELECTOR))
         }
-        ManagementBody::Rows(rows) => {
-            div().child(div().id(MANAGEMENT_LIST_ID).flex().flex_col().gap_1().children(
-                rows.iter().enumerate().map(|(index, entry)| {
-                    action_row(
-                        management_row_id(index),
-                        &entry.label,
-                        &entry.detail,
-                        &entry.actions,
-                        |label| management_action_id(index, label),
-                        on_action,
-                    )
-                }),
-            ))
-        }
+        ManagementBody::Rows(rows) => div().flex().flex_col().gap_1().children(
+            rows.iter().enumerate().map(|(index, entry)| {
+                action_row(
+                    management_row_id(index),
+                    &entry.label,
+                    &entry.detail,
+                    &entry.actions,
+                    |label| management_action_id(index, label),
+                    on_action,
+                )
+            }),
+        ),
     };
     div()
         .debug_selector(|| MANAGEMENT_PANEL_SELECTOR.to_owned())

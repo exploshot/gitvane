@@ -11,9 +11,9 @@ use gitvane_gpui::element_ids::{
     DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
     PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
-    SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
-    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
+    REPOSITORY_OVERLAY_ID, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_VIEW_SELECTOR, SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR,
+    SLUG_REFRESH, STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -474,15 +474,42 @@ fn history_returns_whole_after_the_settings_overlay_closes() {
     mounted.assert_selection_agrees();
 }
 
+impl Mounted<'_> {
+    fn assert_reaches_view_bottom(&mut self, selector: &str, label: &str) -> Bounds<Pixels> {
+        let view = self.bounds(REPOSITORY_VIEW_SELECTOR).expect("view");
+        let area = self.bounds(selector).expect(label);
+        assert_eq!(area.bottom(), view.bottom(), "{label}");
+        area
+    }
+
+    fn assert_fills_view(&mut self, selector: &str, label: &str) -> Bounds<Pixels> {
+        let view = self.bounds(REPOSITORY_VIEW_SELECTOR).expect("view");
+        let area = self.assert_reaches_view_bottom(selector, label);
+        assert_eq!(area.size.width, view.size.width, "{label}");
+        area
+    }
+}
+
 #[test]
-fn each_subview_panel_fills_the_body_area() {
+fn every_subview_and_overlay_fills_the_repository_body_area() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
-    for (subview, selector) in subviews() {
+    let panels = subviews();
+    let covered = 1 + panels.len();
+    assert_eq!(covered, declared_variants("RepositorySubview"));
+    mounted.show(RepositorySubview::History);
+    mounted.assert_reaches_view_bottom(REPOSITORY_CENTRE_SELECTOR, "History");
+    for (subview, selector) in panels {
         mounted.show(subview);
-        let body = mounted.bounds(REPOSITORY_SUBVIEW_ID).expect("body");
+        let body = mounted.assert_fills_view(REPOSITORY_SUBVIEW_ID, &format!("{subview:?}"));
         let panel = mounted.bounds(selector).expect("panel");
         assert_eq!(panel.size, body.size, "{subview:?}");
+    }
+    assert!(!OVERLAY_SURFACES.is_empty());
+    for overlay in OVERLAY_SURFACES {
+        mounted.open(overlay);
+        mounted.assert_fills_view(REPOSITORY_OVERLAY_ID, &format!("{overlay:?}"));
+        mounted.show(RepositorySubview::History);
     }
 }

@@ -48,7 +48,7 @@ async fn queued_read_behind_a_stuck_holder_fails_with_a_typed_deadline_error() {
     assert!(matches!(
         failure,
         Error::JobQueueDeadlineExceeded { ref query_key, seconds }
-            if query_key == queued_id.query_key && seconds == READ_QUEUE_DEADLINE.as_secs()
+            if *query_key == queued_id.query_key && seconds == READ_QUEUE_DEADLINE.as_secs()
     ));
     release.send(()).unwrap();
     holder.await.unwrap().unwrap();
@@ -142,7 +142,7 @@ async fn running_read_that_never_completes_fails_and_frees_its_admission() {
     assert!(matches!(
         failure,
         Error::JobRunDeadlineExceeded { ref query_key, seconds }
-            if query_key == stuck_id.query_key && seconds == ASYNC_READ_RUN_DEADLINE.as_secs()
+            if *query_key == stuck_id.query_key && seconds == ASYNC_READ_RUN_DEADLINE.as_secs()
     ));
     assert_eq!(waiting.await.unwrap().unwrap(), "admitted");
 }

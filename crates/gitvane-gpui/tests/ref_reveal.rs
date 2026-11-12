@@ -201,6 +201,25 @@ fn index_position(
 }
 
 fn open_session(tokio: &Runtime, data: &Path) -> Arc<DashboardSession> {
+    let database = Arc::new(store::open_app_sql_store(data).expect("app store"));
+    let session = tokio
+        .block_on(async {
+            DashboardSession::open(
+                database,
+                RecentRepositoryProfile::Development,
+                Arc::new(UnsupportedRemoteReopener),
+            )
+        })
+        .expect("dashboard session");
+    Arc::new(session)
+}
+
+fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    session: Arc<DashboardSession>,
+    repository: &Path,
+) -> Mounted<'a> {
     let canonical =
         tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));

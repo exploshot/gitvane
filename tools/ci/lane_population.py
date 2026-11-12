@@ -186,6 +186,7 @@ SERIAL_BUDGET_TESTS = {
         'jobs::queued_interactive_read_precedes_background_stream_with_one_permit',
         'guarded_transport::blocked_credential_phase_does_not_hold_the_lease_against_an_independent_gate',
         'lease_gate::idle_runtime_admission_does_not_block_a_second_runtime_mutation',
+        'indexed_history_reads::revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget',
     ),
     'ngg/ngg_integration': (
         'ipc_dispatch::warm_registered_ipc_reads_serialize_under_budget_while_background_analysis_runs',

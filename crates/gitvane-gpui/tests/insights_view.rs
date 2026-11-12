@@ -13,7 +13,7 @@ use gitvane_gpui::element_ids::{
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::RepositorySubview;
+use gitvane_gpui::model::{POLL_INTERVAL as INSIGHTS_POLL_INTERVAL, RepositorySubview};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -61,6 +61,7 @@ fn mount_insights<'a>(
     data: &Path,
     repository: &Path,
 ) -> &'a mut VisualTestContext {
+    let executor = cx.executor();
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
     let session = Arc::new(
         tokio
@@ -103,6 +104,7 @@ fn mount_insights<'a>(
     view.update(window_cx, |view, cx| view.show_subview(RepositorySubview::Insights, cx));
     let mut calendar_ready = false;
     for _ in 0..POLLS {
+        executor.advance_clock(INSIGHTS_POLL_INTERVAL);
         support::redraw(window_cx);
         calendar_ready =
             support::bounds(window_cx, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_some();

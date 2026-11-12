@@ -138,7 +138,8 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let fetch = |snapshot: String, start: u64| async move {
-        wait_indexed(read, &snapshot, start.saturating_add(1)).await?;
+        let window_end = start.saturating_add(u64::from(limit));
+        wait_indexed(read, &snapshot, window_end.saturating_add(1)).await?;
         read(ReadOperation::CommitRange { snapshot, start, count: limit, pinned_sha: None })
             .await?
             .into_commit_range()

@@ -325,7 +325,7 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
         |mounted| mounted.observe(|view| view.selected_commit().is_none()),
         "selection never cleared",
     );
-    assert_eq!(mounted.observe(RepositoryView::detail_sha), None);
+    assert_eq!(mounted.observe(|view| view.detail_sha().map(str::to_owned)), None);
     assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
 }
 

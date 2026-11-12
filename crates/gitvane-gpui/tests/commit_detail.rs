@@ -72,7 +72,7 @@ fn graph() -> GraphModel {
         })
         .collect();
     let mut model = GraphModel::default();
-    model.begin_reload();
+    model.begin_reload(None);
     let request = model.request().unwrap().unwrap();
     let page = GraphPage {
         snapshot_id: SNAPSHOT.to_owned(),

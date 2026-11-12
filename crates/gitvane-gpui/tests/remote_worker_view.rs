@@ -1480,7 +1480,8 @@ fn a_deleted_linked_worktree_shows_an_unavailable_row_and_raises_no_toast() {
             && support::bounds(cx, deleted_row.clone()).is_some()
     });
     let rows = [&linked_row, &deleted_row];
-    let mounted_rows = rows.iter().filter(|row| support::bounds(window, (*row).clone()).is_some());
+    let mounted_rows =
+        rows.iter().filter(|row| support::bounds(window, String::clone(row)).is_some());
     assert_eq!(mounted_rows.count(), WORKTREE_ROWS_EXPECTED);
     assert!(
         support::bounds(window, uncommitted_unavailable_selector(deleted.to_str().unwrap()))

@@ -1006,7 +1006,7 @@ impl Render for GraphHost {
         let select: CommitSelect = Rc::new(|_, _, _, _| {});
         let menu: CommitAction = Rc::new(|_, _| {});
         let selects = Rc::clone(&self.selects);
-        let uncommitted: UncommittedSelect = Rc::new(move |_| *selects.borrow_mut() += 1);
+        let uncommitted: UncommittedSelect = Rc::new(move |_, _| *selects.borrow_mut() += 1);
         let opened = Rc::clone(&self.opened);
         let open: WorktreeOpen = Rc::new(move |path, _| opened.borrow_mut().push(path.to_owned()));
         let column: ColumnDragStart = Rc::new(|_, _, _| {});
@@ -1029,7 +1029,7 @@ impl Render for GraphHost {
             menu: self.menu.as_deref(),
             hover: self.hover.as_ref(),
             worktrees: &self.worktrees,
-            uncommitted_selected: self.wip_selected,
+            uncommitted_selected: self.wip_selected.then_some(CHECKOUT),
             card: self.card.as_ref(),
             card_pinned: self.pinned,
             card_copied: false,

@@ -550,6 +550,7 @@ pub fn inspection_before_id(index: usize) -> SharedString {
 
 pub const WORKING_LIST_ID: &str = "working-list";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
+pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
 pub const WORKING_PANEL_SELECTOR: &str = "working-panel";
 const WORKING_ROW_PREFIX: &str = "working-row-";

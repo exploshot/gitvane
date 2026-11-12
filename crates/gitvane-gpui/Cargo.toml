@@ -215,3 +215,7 @@ path = "tests/dependency_insights.rs"
 [[test]]
 name = "surface_exclusivity"
 path = "tests/surface_exclusivity.rs"
+
+[[test]]
+name = "worktree_inspection"
+path = "tests/worktree_inspection.rs"

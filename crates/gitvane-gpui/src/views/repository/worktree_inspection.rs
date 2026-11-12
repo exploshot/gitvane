@@ -1,0 +1,202 @@
+use std::path::{Path, PathBuf};
+
+use gpui::{AsyncApp, Context, Entity, SharedString, WeakEntity};
+
+use shared_types::RepositoryUnavailableReason;
+use workspace_runtime::repository_watch::RepositoryWatchEvent;
+
+use super::{CentreTab, RepositoryView};
+use crate::copy;
+use crate::messages::{MessageCentre, deliver_from_task};
+use crate::model::{WorkingTreeModel, watch_start_effect};
+use crate::runtime::{RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop};
+
+pub(super) struct InspectedWorktree {
+    path: PathBuf,
+    stop: WatchStop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WorkingTarget {
+    Current,
+    Inspected,
+}
+
+enum WatchSignal {
+    Unavailable(RepositoryUnavailableReason),
+    Failed(String),
+    Changed,
+}
+
+impl WatchSignal {
+    fn of(event: RepositoryWatchEvent) -> Self {
+        match (event.unavailable_reason, event.error) {
+            (Some(reason), _) => Self::Unavailable(reason),
+            (None, Some(detail)) => Self::Failed(detail),
+            (None, None) => Self::Changed,
+        }
+    }
+}
+
+pub(super) fn end_watch(stop: &WatchStop) {
+    match stop.stop() {
+        StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
+    }
+}
+
+impl InspectedWorktree {
+    pub(super) fn end(&self) {
+        end_watch(&self.stop);
+    }
+}
+
+impl RepositoryView {
+    pub(super) fn working_target(&self) -> WorkingTarget {
+        match &self.inspected {
+            Some(_) => WorkingTarget::Inspected,
+            None => WorkingTarget::Current,
+        }
+    }
+
+    pub(super) fn working_model_mut(&mut self, target: WorkingTarget) -> &mut WorkingTreeModel {
+        match target {
+            WorkingTarget::Current => &mut self.working,
+            WorkingTarget::Inspected => &mut self.inspected_working,
+        }
+    }
+
+    pub(super) fn shown(&self) -> &WorkingTreeModel {
+        match self.working_target() {
+            WorkingTarget::Current => &self.working,
+            WorkingTarget::Inspected => &self.inspected_working,
+        }
+    }
+
+    pub(super) fn shown_mut(&mut self) -> &mut WorkingTreeModel {
+        self.working_model_mut(self.working_target())
+    }
+
+    pub(super) fn shown_path(&self) -> PathBuf {
+        match &self.inspected {
+            Some(inspected) => inspected.path.clone(),
+            None => self.path.clone(),
+        }
+    }
+
+    pub(super) fn working_title(&self) -> SharedString {
+        match &self.inspected {
+            Some(inspected) => {
+                SharedString::from(copy::worktree_title(&inspected.path.display().to_string()))
+            }
+            None => SharedString::from(copy::WORKING_TITLE),
+        }
+    }
+
+    pub(super) fn selected_worktree(&self) -> Option<&str> {
+        if self.graph_selected.is_some() {
+            return None;
+        }
+        match &self.inspected {
+            Some(inspected) => inspected.path.to_str(),
+            None => self.working_side.and(self.path.to_str()),
+        }
+    }
+
+    pub(super) fn close_inspection(&mut self) {
+        if let Some(inspected) = self.inspected.take() {
+            inspected.end();
+            self.inspected_working.reset();
+        }
+    }
+
+    pub(super) fn select_worktree(&mut self, path: &str, cx: &mut Context<Self>) {
+        if !self.release_source(cx) {
+            return;
+        }
+        let target = PathBuf::from(path);
+        if target == self.path {
+            self.close_inspection();
+            self.select_working(0, cx);
+            return;
+        }
+        self.close_inspection();
+        self.inspected_working.reset();
+        let (stop, watching) = self.runtime.watch(target.clone());
+        self.inspected = Some(InspectedWorktree { path: target.clone(), stop });
+        self.working_side = None;
+        self.pending_file = None;
+        self.pending_discard = None;
+        self.graph_selected = None;
+        self.graph_members.clear();
+        self.detail.reset();
+        self.centre_tab = CentreTab::Changes;
+        self.load_working(WorkingTarget::Inspected, cx);
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            follow_inspection(&this, &messages, watching, target, cx).await;
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn inspects(&self, path: &Path) -> bool {
+        self.inspected.as_ref().is_some_and(|inspected| inspected.path == path)
+    }
+
+    fn apply_inspection_watch(&mut self, path: &Path, signal: WatchSignal, cx: &mut Context<Self>) {
+        if !self.inspects(path) {
+            return;
+        }
+        match signal {
+            WatchSignal::Unavailable(reason) => {
+                self.inspected_working.mark_unavailable(reason);
+                cx.notify();
+            }
+            WatchSignal::Failed(detail) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::REPOSITORY_WATCH_FAILED, Some(detail), cx)
+            }),
+            WatchSignal::Changed => self.refresh_working(cx),
+        }
+    }
+}
+
+async fn follow_inspection(
+    view: &WeakEntity<RepositoryView>,
+    messages: &Entity<MessageCentre>,
+    watching: RuntimeFuture<RepositoryWatch>,
+    path: PathBuf,
+    cx: &mut AsyncApp,
+) {
+    let mut watch = match watching.await {
+        Ok(watch) => watch,
+        Err(error) => {
+            let effect = watch_start_effect(&error);
+            match effect.unavailable {
+                Some(reason) => {
+                    if let Some(entity) = view.upgrade() {
+                        entity.update(cx, |view, cx| {
+                            view.apply_inspection_watch(&path, WatchSignal::Unavailable(reason), cx)
+                        });
+                    }
+                }
+                None => deliver_from_task(
+                    messages,
+                    copy::REPOSITORY_WATCH_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
+            }
+            return;
+        }
+    };
+    while let Some(WatchMessage::Event(event)) = watch.next().await {
+        let Some(entity) = view.upgrade() else {
+            break;
+        };
+        let signal = WatchSignal::of(event);
+        entity.update(cx, |view, cx| view.apply_inspection_watch(&path, signal, cx));
+    }
+    if let Err(error) = watch.close().await {
+        deliver_from_task(messages, copy::REPOSITORY_WATCH_FAILED, Some(error.to_string()), cx);
+    }
+}

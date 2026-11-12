@@ -16,6 +16,26 @@ pub enum DropdownAlign {
     End,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fit {
+    Snap,
+    SwitchVertical,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Placement {
+    anchor: Anchor,
+    offset_y_px: f32,
+    inset_px: f32,
+    fit: Fit,
+}
+
+impl Placement {
+    fn snap(anchor: Anchor, offset_y_px: f32) -> Self {
+        Self { anchor, offset_y_px, inset_px: 0.0, fit: Fit::Snap }
+    }
+}
+
 pub fn popover_host(
     trigger: impl IntoElement,
     panel: Option<AnyElement>,
@@ -25,8 +45,7 @@ pub fn popover_host(
     let popover = panel.map(|panel| {
         floating(
             panel,
-            Anchor::BottomLeft,
-            -theme::MESSAGE_POPOVER_GAP_PX,
+            Placement::snap(Anchor::BottomLeft, -theme::MESSAGE_POPOVER_GAP_PX),
             width_px,
             SurfaceVariant::Island,
         )
@@ -39,14 +58,32 @@ pub fn popover_host(
         .children(popover.map(|popover| div().absolute().top_0().left_0().child(popover)))
 }
 
-pub fn hovercard_host(panel: AnyElement, width_px: f32) -> Div {
-    div().absolute().bottom_0().left_0().child(floating(
-        panel,
-        Anchor::TopLeft,
-        theme::MENU_GAP_PX,
-        width_px,
-        SurfaceVariant::Island,
-    ))
+pub fn hovercard_host(
+    panel: AnyElement,
+    width_px: f32,
+    anchor_x_px: f32,
+    row_height_px: f32,
+) -> Div {
+    let card_inset_px = theme::COMMIT_CARD_WINDOW_MARGIN_PX + theme::PANEL_BORDER_PX;
+    let host_top_px = card_inset_px - theme::COMMIT_CARD_GAP_PX;
+    let below_offset_px = row_height_px - theme::PANEL_BORDER_PX + theme::COMMIT_CARD_GAP_PX
+        - host_top_px
+        - card_inset_px;
+    div()
+        .absolute()
+        .top(px(host_top_px))
+        .left(px(anchor_x_px - theme::COMMIT_CARD_WINDOW_MARGIN_PX))
+        .child(floating(
+            panel,
+            Placement {
+                anchor: Anchor::TopLeft,
+                offset_y_px: below_offset_px,
+                inset_px: theme::COMMIT_CARD_WINDOW_MARGIN_PX,
+                fit: Fit::SwitchVertical,
+            },
+            width_px,
+            SurfaceVariant::Island,
+        ))
 }
 
 pub fn dropdown_host(
@@ -73,7 +110,7 @@ pub fn dropdown_host(
             )
             .child(panel)
             .into_any_element();
-        floating(panel, anchor, theme::MENU_GAP_PX, width_px, SurfaceVariant::Menu)
+        floating(panel, Placement::snap(anchor, theme::MENU_GAP_PX), width_px, SurfaceVariant::Menu)
     });
     div()
         .relative()
@@ -91,17 +128,22 @@ pub fn dropdown_host(
 
 fn floating(
     panel: AnyElement,
-    anchor: Anchor,
-    offset_y_px: f32,
+    placement: Placement,
     width_px: f32,
     variant: SurfaceVariant,
 ) -> Deferred {
+    let placed =
+        anchored().anchor(placement.anchor).offset(point(px(0.), px(placement.offset_y_px)));
+    let placed = match placement.fit {
+        Fit::Snap => placed.snap_to_window(),
+        Fit::SwitchVertical => placed.switch_vertically(),
+    };
     deferred(
-        anchored()
-            .anchor(anchor)
-            .offset(point(px(0.), px(offset_y_px)))
-            .snap_to_window()
-            .child(surface(variant).occlude().w(px(width_px)).child(panel)),
+        placed.child(
+            div()
+                .p(px(placement.inset_px))
+                .child(surface(variant).occlude().w(px(width_px)).child(panel)),
+        ),
     )
     .with_priority(1)
 }

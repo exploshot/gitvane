@@ -7,9 +7,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    CENTRE_TAB_CHANGES_ID, CENTRE_TAB_COMMITS_ID, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR,
-    WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR, commit_row_selector, uncommitted_row_selector,
-    working_row_selector,
+    CENTRE_TAB_COMMITS_ID, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
+    WORKING_TITLE_SELECTOR, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -41,15 +40,6 @@ fn git(directory: &Path, args: &[&str]) {
         .output()
         .expect("git");
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
-
-fn head_selector(repository: &Path) -> String {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repository)
-        .output()
-        .expect("git");
-    commit_row_selector(String::from_utf8(output.stdout).expect("utf8").trim())
 }
 
 struct Fixture {
@@ -193,9 +183,8 @@ fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
     mounted.click(CENTRE_TAB_COMMITS_ID);
-    mounted.wait_for(&head_selector(&fixture.main));
-    mounted.click(&head_selector(&fixture.main));
-    mounted.click(CENTRE_TAB_CHANGES_ID);
+    mounted.wait_for(&main_row(&fixture));
+    mounted.click(&main_row(&fixture));
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert!(!mounted.present(DIFF_HUNK_SELECTOR));
     assert_eq!(mounted.file_rows(), 0);

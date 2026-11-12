@@ -44,10 +44,12 @@ const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const GPUI_PACKAGE = 'gitvane-gpui'
-const GPUI_MACOS_FEATURES = ['runtime-shaders']
+const GPUI_FEATURES = ['runtime-shaders']
 const GPUI_MACOS_OUTPUT = '/gpui-macos-output'
-const GPUI_MACOS_METADATA_FILE = 'build-metadata.json'
-const GPUI_MACOS_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
+const GPUI_LINUX_TARGET = 'x86_64-unknown-linux-gnu'
+const GPUI_LINUX_OUTPUT = '/gpui-linux-output'
+const GPUI_METADATA_FILE = 'build-metadata.json'
+const GPUI_CHECKSUM_FILE = `${GPUI_PACKAGE}.sha256`
 const DAEMON_MACOS_TARGET = CLI_MACOS_TARGET
 const DAEMON_BINARY = 'gitvane-daemon'
 const DAEMON_PROBE_TIMEOUT_SECONDS = '15'
@@ -2362,21 +2364,42 @@ exec cargo-zigbuild zig cc -- -target ${zigTarget} "$@"
     const target = TAURI_MACOS_EXPERIMENTAL_TARGET
     const architecture = TAURI_MACOS_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
-    const features = GPUI_MACOS_FEATURES.join(',')
+    const features = GPUI_FEATURES.join(',')
     const container = this.macosCrossToolchain(source, macosSdk, cargoJobs, target)
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
     const builder = this.withCargoTargetCache(container, `${CARGO_MACOS_BUILD_VOLUME_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`)
       .withExec(['cargo', 'zigbuild', '--locked', '--release', '-p', GPUI_PACKAGE, '--target', target, '--features', features])
       .withExec(['sh', '-ec', `file target/${target}/release/${GPUI_PACKAGE} | grep -E 'Mach-O 64-bit ${architecture} executable'`])
-      .withExec(['install', '-D', '-m', '0755', `target/${target}/release/${GPUI_PACKAGE}`, `${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE}`])
-      .withWorkdir(GPUI_MACOS_OUTPUT)
-      .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_MACOS_CHECKSUM_FILE}`])
-    const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: 'release', features: GPUI_MACOS_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
+    const metadata = { sourceRevision, target, package: GPUI_PACKAGE, profile: 'release', features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN, macosDeploymentTarget: MACOS_DEPLOYMENT_TARGET }
+    return this.gpuiReleaseOutput(builder, `target/${target}/release/${GPUI_PACKAGE}`, GPUI_MACOS_OUTPUT, metadata, sourceRevision)
+  }
+
+  @func()
+  async gpuiLinuxReleaseBinary(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    sourceRevision: string,
+  ): Promise<Directory> {
+    await this.fetchCargoRegistry(source)
+    this.requireSourceRevision(sourceRevision)
+    const cargoJobs = await this.probedReleaseCargoJobs(source)
+    const architecture = CLI_LINUX_ARCHITECTURES[GPUI_LINUX_TARGET]
+    const builder = this.withGnuGateLinker(this.rustToolchainContainer(source, cargoJobs, `${CARGO_CACHE_PREFIX}-gpui-${CARGO_RELEASE_DEFAULT_PROFILE}`))
+      .withExec(['cargo', 'build', '--locked', '--release', '-p', GPUI_PACKAGE, '--features', GPUI_FEATURES.join(',')])
+      .withExec(['sh', '-ec', `file target/release/${GPUI_PACKAGE} | grep -E 'ELF 64-bit LSB.*${architecture}'`])
+    const metadata = { sourceRevision, target: GPUI_LINUX_TARGET, package: GPUI_PACKAGE, profile: 'release', features: GPUI_FEATURES, toolchain: RUST_TOOLCHAIN }
+    return this.gpuiReleaseOutput(builder, `target/release/${GPUI_PACKAGE}`, GPUI_LINUX_OUTPUT, metadata, sourceRevision)
+  }
+
+  private gpuiReleaseOutput(builder: Container, binaryPath: string, output: string, metadata: object, sourceRevision: string): Directory {
+    const installed = builder
+      .withExec(['install', '-D', '-m', '0755', binaryPath, `${output}/${GPUI_PACKAGE}`])
+      .withWorkdir(output)
+      .withExec(['sh', '-ec', `sha256sum ${GPUI_PACKAGE} > ${GPUI_CHECKSUM_FILE}`])
     return dag.directory()
-      .withFile(GPUI_PACKAGE, builder.file(`${GPUI_MACOS_OUTPUT}/${GPUI_PACKAGE}`))
-      .withFile(GPUI_MACOS_CHECKSUM_FILE, builder.file(`${GPUI_MACOS_OUTPUT}/${GPUI_MACOS_CHECKSUM_FILE}`))
-      .withNewFile(GPUI_MACOS_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
+      .withFile(GPUI_PACKAGE, installed.file(`${output}/${GPUI_PACKAGE}`))
+      .withFile(GPUI_CHECKSUM_FILE, installed.file(`${output}/${GPUI_CHECKSUM_FILE}`))
+      .withNewFile(GPUI_METADATA_FILE, `${JSON.stringify(metadata, null, 2)}\n`)
       .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
   }
 

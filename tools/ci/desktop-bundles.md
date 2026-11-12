@@ -56,3 +56,23 @@ Caveat: the cross-build has no Xcode, so Metal shaders are not precompiled.
 `runtime-shaders` forwards to the vendored GPUI `runtime_shaders` feature and
 compiles the shaders when the first window is created. A GPUI cold start
 measured from this binary includes that compile; record it with the result.
+
+## GPUI Linux (NGG-2540)
+
+On x86_64 Linux with Nix, from a checkout or without one:
+
+```
+nix run .#gitvane-gpui
+nix run git+ssh://<remote>/next-git-gui#gitvane-gpui
+```
+
+The package builds `gitvane-gpui` in release mode with `runtime-shaders` and the
+flake's pinned Rust toolchain; the runtime libraries GPUI loads (Vulkan,
+Wayland, X11/XCB, xkbcommon, fontconfig, freetype) are on the wrapper's
+`LD_LIBRARY_PATH`.
+
+The `linux` job for `x86_64-unknown-linux-gnu` also runs
+`Ci.gpuiLinuxReleaseBinary` (`make gpui-linux-binary` from a desk, clean tree,
+result in `dist/gpui-linux`) and publishes `gitvane-gpui`, `gitvane-gpui.sha256`,
+`build-metadata.json` and `source-revision.txt` to `gitvane-bundles` under
+`<GITHUB_SHA>-gpui-x86_64-unknown-linux-gnu`.

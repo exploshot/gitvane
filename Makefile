@@ -96,7 +96,7 @@ ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
 $(error VERIFY_REPORT_ALL must be 0 or 1)
 endif
 
-override GATED_TARGETS := install-cli build-cli fmt lint test generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-desktop-leases test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-fe test-cargo-snapshot license-audit test-ci guest-image sidecars test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus typecheck lint-fe verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary
+override GATED_TARGETS := install-cli build-cli fmt lint test generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile test-store-sql lint-musl generate-tauri-mcp-lockfile generate-tauri-mcp-cargo-lockfile test-tauri-mcp check-tauri-mcp test-history-index test-package soak test-desktop-leases test-review-integration test-review-scale test-tauri-wdio test-watch-recovery test-lease-contracts test-repository-leases test-review-contracts test-daemon-lifecycle test-daemon-bootstrap-contract test-runtime-ownership measure-restack-representative measure-restack-renames test-owned-worker test-fe test-cargo-snapshot license-audit test-ci guest-image sidecars test-e2e-auto-fast-fixtures test-e2e-auto-fast test-e2e-auto-scale-fixture test-e2e-driver-fast test-e2e-driver-incus typecheck lint-fe verify-fast verify test-youtrack test-hooks test-agentq test-agentq-web _ci-failure-session _ci-inspect-failure-session build-daemon bench-history-index-range remote-live-testbin microvm-measurement-testbin microvm-measurement-macos-testbin build-e2e-fixtures build tauri-build _tauri-build tauri-macos-experimental-build _tauri-macos-experimental-build tauri-bundle gpui-macos-binary gpui-linux-binary
 override GATE_WRAP :=
 ifneq ($(filter $(GATED_TARGETS),$(MAKECMDGOALS)),)
 ifneq ($(shell $(GATE_PRECOMMAND) python3 $(GATE_SCRIPT) lock-held --lock "$(GATE_LOCK)" --evidence-lock "$(GATE_EVIDENCE_LOCK)" && echo held),held)
@@ -790,5 +790,24 @@ gpui-macos-binary:
 	if [ -e "$(GPUI_MACOS_DESTINATION)" ]; then $(GATE_PRECOMMAND) mv "$(GPUI_MACOS_DESTINATION)" "$$temporary/previous"; fi; \
 	$(GATE_PRECOMMAND) mv "$$temporary/binary" "$(GPUI_MACOS_DESTINATION)"; \
 	echo "GPUI macOS binary exported to $(GPUI_MACOS_DESTINATION)"
+
+GPUI_LINUX_DESTINATION := dist/gpui-linux
+
+.PHONY: gpui-linux-binary
+gpui-linux-binary:
+	@set -eu; \
+	status=$$($(GATE_PRECOMMAND) git status --porcelain); test -z "$$status" || { echo 'gpui-linux-binary: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$($(GATE_PRECOMMAND) git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'gpui-linux-binary: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'gpui-linux-binary: HEAD must be a full commit ID' >&2; exit 1; }; \
+	$(GATE_PRECOMMAND) mkdir -p dist; \
+	temporary=$$($(GATE_PRECOMMAND) mktemp -d dist/.gpui-linux.XXXXXX); \
+	trap '$(GATE_PRECOMMAND) rm -rf "$$temporary"' EXIT; \
+	$(DAGGER_RUN) gpui-linux-release-binary --source=. --source-revision="$$revision" export --path="$$temporary/binary"; \
+	test -x "$$temporary/binary/gitvane-gpui"; \
+	test "$$($(GATE_PRECOMMAND) cat "$$temporary/binary/source-revision.txt")" = "$$revision"; \
+	if [ -e "$(GPUI_LINUX_DESTINATION)" ]; then $(GATE_PRECOMMAND) mv "$(GPUI_LINUX_DESTINATION)" "$$temporary/previous"; fi; \
+	$(GATE_PRECOMMAND) mv "$$temporary/binary" "$(GPUI_LINUX_DESTINATION)"; \
+	echo "GPUI Linux binary exported to $(GPUI_LINUX_DESTINATION)"
 
 endif

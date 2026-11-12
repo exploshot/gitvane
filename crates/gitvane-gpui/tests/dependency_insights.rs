@@ -4,13 +4,12 @@ use gitvane_core::dependency_local::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::model::DependencyInsightsModel;
-use shared_types::{DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
+use shared_types::{DEPENDENCY_ECOSYSTEMS, DEPENDENCY_INSIGHT_STATUSES, DependencyInsightStatus};
 
 const HEAD: &str = "abc";
 const PARENT: &str = "def";
 const MANIFEST: &str = "Cargo.toml";
-const MIN_SOURCE_FILES: usize = 4;
-const MIN_STATUSES: usize = 7;
+const FILES_PER_ECOSYSTEM: usize = 2;
 
 fn scoped() -> DependencyInsightsModel {
     let mut model = DependencyInsightsModel::default();
@@ -49,7 +48,7 @@ fn every_source_file_name_is_recognised() {
         assert!(is_dependency_source(&format!("nested/dir/{name}")), "{name}");
         recognised += 1;
     }
-    assert!(recognised >= MIN_SOURCE_FILES);
+    assert_eq!(recognised, DEPENDENCY_ECOSYSTEMS.len() * FILES_PER_ECOSYSTEM);
     assert!(!is_dependency_source("README.md"));
 }
 
@@ -93,8 +92,19 @@ fn a_failed_load_leaves_no_banner() {
 fn every_status_has_its_own_headline() {
     let statuses: Vec<Option<DependencyInsightStatus>> =
         DEPENDENCY_INSIGHT_STATUSES.into_iter().map(Some).chain([None]).collect();
+    let mut expected = vec![
+        copy::DEPENDENCY_STATUS_CLEAR,
+        copy::DEPENDENCY_STATUS_VULNERABLE,
+        copy::DEPENDENCY_STATUS_UNKNOWN,
+        copy::DEPENDENCY_STATUS_UNSUPPORTED,
+        copy::DEPENDENCY_STATUS_STALE,
+        copy::DEPENDENCY_STATUS_OFFLINE,
+        copy::DEPENDENCY_STATUS_FAILED,
+        copy::DEPENDENCY_STATUS_ABSENT,
+    ];
+    expected.sort_unstable();
     let count = statuses.len();
-    assert!(count > MIN_STATUSES);
+    assert_eq!(count, expected.len());
     let mut headlines = Vec::new();
     for status in statuses {
         let mut model = scoped();
@@ -107,8 +117,19 @@ fn every_status_has_its_own_headline() {
     }
     assert_eq!(headlines.len(), count);
     headlines.sort_unstable();
-    headlines.dedup();
-    assert_eq!(headlines.len(), count);
+    let mut distinct = headlines.clone();
+    distinct.dedup();
+    assert_eq!(distinct.len(), count);
+    assert_eq!(headlines, expected);
+}
+
+#[test]
+fn rescoping_to_another_commit_discards_a_pending_summary() {
+    let mut model = scoped();
+    let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
+    model.set_commit("other", &[PARENT.to_owned()]);
+    assert!(!model.apply(load.generation, summary(None)));
+    assert!(model.view().is_none());
 }
 
 #[test]

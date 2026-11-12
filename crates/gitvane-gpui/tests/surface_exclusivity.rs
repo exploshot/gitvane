@@ -19,7 +19,7 @@ use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
-    AppContext, Bounds, Entity, Pixels, ScrollDelta, ScrollWheelEvent, TestAppContext,
+    AppContext, Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
     VisualTestContext, point, px,
 };
 use shared_types::recent_repositories::RecentRepositoryProfile;
@@ -143,10 +143,10 @@ impl Mounted<'_> {
 
     fn scroll_graph_to_the_end(&mut self) {
         let list = self.bounds(GRAPH_LIST_SELECTOR).expect("graph list");
-        self.cx.simulate_event(ScrollWheelEvent {
+        self.cx.simulate_event(ScrollEvent {
             position: list.center(),
             delta: ScrollDelta::Pixels(point(px(0.0), px(-SCROLL_PIXELS))),
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         });
         self.redraw();
     }

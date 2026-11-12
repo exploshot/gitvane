@@ -24,7 +24,7 @@ use gitvane_gpui::model::{
     CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
     GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
     RefTone, SelectionGesture, WorktreeRowView, cursor_target, rail_width, row_scroll_offset_px,
-    scroll_into_view, short_ref_label, worktree_rows,
+    scroll_into_view, short_ref_label, worktree_rows, worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -40,8 +40,9 @@ use gitvane_gpui::organisms::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    ScrollHandle, Styled, TestAppContext, VisualTestContext, Window, div,
+    Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
+    ParentElement, Pixels, Render, ScrollHandle, Size, Styled, TestAppContext, VisualTestContext,
+    Window, div, px, size,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -49,6 +50,7 @@ use shared_types::recent_repositories::RecentRepositoryProfile;
 use shared_types::{
     BranchRef, CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage,
     HistorySearchHit, HistorySearchMode, HistorySearchOutcome, RefKind, Signature, Worktree,
+    WorktreeUnavailableReason,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
@@ -1002,7 +1004,7 @@ struct GraphHost {
     pinned: bool,
 }
 impl Render for GraphHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let select: CommitSelect = Rc::new(|_, _, _, _| {});
         let menu: CommitAction = Rc::new(|_, _| {});
         let selects = Rc::clone(&self.selects);
@@ -1017,7 +1019,13 @@ impl Render for GraphHost {
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let copied = Rc::clone(&self.acts);
         let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
-        let on_card: RefHover = Rc::new(|_, _, _| {});
+        let host = cx.entity();
+        let on_card: RefHover = Rc::new(move |target, hovered, app| {
+            host.update(app, |host, cx| {
+                host.card = card_of(&host.model, target).filter(|_| hovered);
+                cx.notify();
+            })
+        });
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -1694,7 +1702,7 @@ fn the_selected_wip_row_carries_the_accent_bar_and_an_unselected_one_does_not() 
     assert!(!present(idle, GRAPH_ROW_ACCENT_BAR_SELECTOR));
 }
 #[test]
-fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status() {
+fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_status() {
     let listing = [
         worktree_of(CHECKOUT, "heads/main"),
         worktree_of(LINKED, "heads/linked"),
@@ -1710,10 +1718,26 @@ fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status(
     );
 }
 
+fn card_of(model: &GraphModel, target: &str) -> Option<CommitCardView> {
+    let (node, date) = model.detail(target)?;
+    Some(CommitCardView::new(node, date, model.refs_for(target), 1_700_000_000 + 7_200))
+}
+
+#[test]
+fn an_unavailable_worktree_is_left_out_of_the_graph_and_gets_no_status_read() {
+    let mut gone = worktree_of(SPARE, "heads/spare");
+    gone.unavailable_reason = Some(WorktreeUnavailableReason::Missing);
+    let listing = [worktree_of(CHECKOUT, "heads/main"), worktree_of(LINKED, "heads/linked"), gone];
+    let targets = worktree_status_targets(Path::new(CHECKOUT), &listing);
+    assert_eq!(targets, vec![LINKED.to_owned()]);
+    let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
+    let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
+    let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
+    assert_eq!(paths, vec![CHECKOUT, LINKED]);
+}
+
 fn card_for(model: &GraphModel, index: usize) -> CommitCardView {
-    let target = sha(index);
-    let (node, date) = model.detail(&target).unwrap();
-    CommitCardView::new(node, date, model.refs_for(&target), 1_700_000_000 + 7_200)
+    card_of(model, &sha(index)).unwrap()
 }
 fn mount_card(
     cx: &mut TestAppContext,
@@ -1722,6 +1746,16 @@ fn mount_card(
     pinned: bool,
     acts: Rc<RefCell<Vec<String>>>,
 ) -> &mut VisualTestContext {
+    mount_card_with(cx, model, card, pinned, acts, GraphColumns::default())
+}
+fn mount_card_with(
+    cx: &mut TestAppContext,
+    model: GraphModel,
+    card: Option<CommitCardView>,
+    pinned: bool,
+    acts: Rc<RefCell<Vec<String>>>,
+    columns: GraphColumns,
+) -> &mut VisualTestContext {
     let host = GraphHost {
         acts,
         model,
@@ -1729,7 +1763,7 @@ fn mount_card(
         query: "",
         scroll: ScrollHandle::new(),
         members: CommitSelection::default(),
-        columns: GraphColumns::default(),
+        columns,
         hover: None,
         worktrees: Vec::new(),
         opened: Rc::default(),
@@ -1911,6 +1945,88 @@ fn a_pinned_card_shows_the_pin_and_a_root_commit_has_no_parent_copy() {
     assert!(present(window, &commit_card_copy_selector(&sha(0))));
     assert!(!present(window, &commit_card_copy_selector(&sha(1))));
     assert!(!present(window, COMMIT_CARD_STATUS_SELECTOR));
+}
+fn rows_inside_viewport(count: usize) -> Vec<usize> {
+    let mut cx = TestAppContext::single();
+    let window = mount_card(&mut cx, loaded(count), None, false, Rc::default());
+    let viewport = window.update(|window, _| window.viewport_size());
+    (0..count)
+        .filter(|index| {
+            support::bounds(window, commit_row_selector(&sha(*index)))
+                .is_some_and(|band| band.top() >= px(0.) && band.bottom() <= viewport.height)
+        })
+        .collect()
+}
+fn card_beside_row(
+    index: usize,
+    columns: GraphColumns,
+    window_width: Option<Pixels>,
+) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
+    let mut cx = TestAppContext::single();
+    let window = mount_card_with(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default(), columns);
+    if let Some(width) = window_width {
+        let height = window.update(|window, _| window.viewport_size().height);
+        window.simulate_resize(size(width, height));
+        support::redraw(window);
+    }
+    let band = support::bounds(window, commit_row_selector(&sha(index))).unwrap();
+    window.simulate_mouse_move(band.center(), None, Modifiers::none());
+    support::redraw(window);
+    let card = support::bounds(window, COMMIT_CARD_ROOT_SELECTOR.to_owned()).unwrap();
+    let viewport = window.update(|window, _| window.viewport_size());
+    (band, card, viewport)
+}
+fn assert_clear_of_row(
+    band: Bounds<Pixels>,
+    card: Bounds<Pixels>,
+    viewport: Size<Pixels>,
+    flipped: bool,
+) {
+    let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
+    let gap = px(theme::COMMIT_CARD_GAP_PX);
+    let tolerance = px(1.);
+    let separation = if flipped { band.top() - card.bottom() } else { card.top() - band.bottom() };
+    assert!((separation - gap).abs() <= tolerance, "{separation:?}");
+    assert!(card.left() >= margin && card.right() <= viewport.width - margin);
+    assert!(card.top() >= margin && card.bottom() <= viewport.height - margin);
+}
+fn rows_at_both_edges() -> [usize; 2] {
+    let rows = rows_inside_viewport(PAGE_ROWS);
+    assert!(rows.len() >= 2);
+    let top_index = rows[0];
+    let bottom_index = rows[rows.len() - 1];
+    assert!(bottom_index > top_index);
+    [top_index, bottom_index]
+}
+#[test]
+fn the_card_anchors_at_the_hovered_selection_cell_and_flips_to_stay_in_the_window() {
+    let columns = GraphColumns::default();
+    let refs_width = px(columns.width(GraphColumn::Refs));
+    let [top_index, bottom_index] = rows_at_both_edges();
+    for index in [top_index, bottom_index] {
+        let (band, card, viewport) = card_beside_row(index, columns, None);
+        assert!((card.left() - (band.left() + refs_width)).abs() <= px(1.), "row {index}");
+        assert_clear_of_row(band, card, viewport, index == bottom_index);
+    }
+}
+#[test]
+fn the_card_clamps_to_the_window_edge_and_never_overlaps_the_hovered_row() {
+    let mut columns = GraphColumns::default();
+    let default_refs = columns.width(GraphColumn::Refs);
+    columns.begin(GraphColumn::Refs, 0.0);
+    columns.drag_to(f32::MAX);
+    let refs_width = px(columns.width(GraphColumn::Refs));
+    assert!(refs_width > px(default_refs));
+    let narrow = refs_width + px(theme::COMMIT_CARD_WIDTH_PX) / 2.0;
+    let [top_index, bottom_index] = rows_at_both_edges();
+    for index in [top_index, bottom_index] {
+        let (band, card, viewport) = card_beside_row(index, columns, Some(narrow));
+        assert_eq!(viewport.width, narrow);
+        assert!(card.left() < band.left() + refs_width, "row {index}");
+        let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
+        assert!((card.right() - (viewport.width - margin)).abs() <= px(1.), "row {index}");
+        assert_clear_of_row(band, card, viewport, index == bottom_index);
+    }
 }
 #[test]
 fn without_an_open_card_nothing_is_floated() {

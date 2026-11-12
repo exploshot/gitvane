@@ -208,3 +208,31 @@ fn heat_levels_are_monotonic_and_bounded() {
     assert!(levels.windows(2).all(|pair| pair[0] <= pair[1]));
     assert!(levels[1..].iter().all(|level| (1..=4).contains(level)));
 }
+
+#[test]
+fn a_commit_without_a_date_keeps_its_row_with_the_author_only() {
+    let dateless = ActivityCommit { timestamp: i64::MAX, ..commit(0) };
+    let dated = commit(1);
+    let mut activity = ready(true, true);
+    if let RepositoryActivity::Ready { largest, .. } = &mut activity {
+        *largest = vec![dateless, dated];
+    }
+    let body = expect_ready(&open_with(activity));
+    assert_eq!(body.largest.len(), 2);
+    let mut bylines: Vec<&str> = body.largest.iter().map(|line| line.byline.as_str()).collect();
+    bylines.sort_unstable();
+    let dated_byline = copy::insights_byline("author", day_label(BUSY_DAY).as_deref());
+    let mut expected = vec!["author", dated_byline.as_str()];
+    expected.sort_unstable();
+    assert_eq!(bylines, expected);
+}
+
+#[test]
+fn stacked_churn_never_exceeds_the_bar_height() {
+    let body = expect_ready(&open_with(ready(true, true)));
+    assert_eq!(body.volume.len(), 2);
+    let stacks: Vec<f32> =
+        body.volume.iter().map(|bar| bar.additions_fraction + bar.deletions_fraction).collect();
+    assert!(stacks.iter().all(|stack| *stack <= 1.0 + f32::EPSILON));
+    assert!(stacks.iter().any(|stack| (*stack - 1.0).abs() <= f32::EPSILON));
+}

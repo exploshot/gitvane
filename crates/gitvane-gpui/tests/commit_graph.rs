@@ -40,8 +40,9 @@ use gitvane_gpui::organisms::{
 use gitvane_gpui::runtime::RepositoryRuntime;
 use gitvane_gpui::theme;
 use gpui::{
-    Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Render, ScrollHandle, Size, Styled, TestAppContext, VisualTestContext, Window, div, px,
+    Bounds, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
+    ParentElement, Pixels, Render, ScrollHandle, Size, Styled, TestAppContext, VisualTestContext,
+    Window, div, px,
 };
 use shared_errors::Error;
 use shared_types::durable::DEFAULT_GRAPH_NODE_LIMIT;
@@ -1002,7 +1003,7 @@ struct GraphHost {
     pinned: bool,
 }
 impl Render for GraphHost {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let select: CommitSelect = Rc::new(|_, _, _, _| {});
         let menu: CommitAction = Rc::new(|_, _| {});
         let selects = Rc::clone(&self.selects);
@@ -1017,7 +1018,13 @@ impl Render for GraphHost {
         let act: RefAct = Rc::new(move |entry, _| acts.borrow_mut().push(entry.id.clone()));
         let copied = Rc::clone(&self.acts);
         let on_copy: HashAction = Rc::new(move |text, _| copied.borrow_mut().push(text.to_owned()));
-        let on_card: RefHover = Rc::new(|_, _, _| {});
+        let host = cx.entity();
+        let on_card: RefHover = Rc::new(move |target, hovered, app| {
+            host.update(app, |host, cx| {
+                host.card = card_of(&host.model, target).filter(|_| hovered);
+                cx.notify();
+            })
+        });
         let props = CommitGraph {
             model: &self.model,
             query: self.query,
@@ -1710,10 +1717,12 @@ fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_and_missing_status(
     );
 }
 
+fn card_of(model: &GraphModel, target: &str) -> Option<CommitCardView> {
+    let (node, date) = model.detail(target)?;
+    Some(CommitCardView::new(node, date, model.refs_for(target), 1_700_000_000 + 7_200))
+}
 fn card_for(model: &GraphModel, index: usize) -> CommitCardView {
-    let target = sha(index);
-    let (node, date) = model.detail(&target).unwrap();
-    CommitCardView::new(node, date, model.refs_for(&target), 1_700_000_000 + 7_200)
+    card_of(model, &sha(index)).unwrap()
 }
 fn mount_card(
     cx: &mut TestAppContext,
@@ -1924,33 +1933,33 @@ fn rows_inside_viewport(count: usize) -> Vec<usize> {
         .collect()
 }
 fn card_beside_row(index: usize) -> (Bounds<Pixels>, Bounds<Pixels>, Size<Pixels>) {
-    let model = loaded(PAGE_ROWS);
-    let view = card_for(&model, index);
     let mut cx = TestAppContext::single();
-    let window = mount_card(&mut cx, model, Some(view), false, Rc::default());
+    let window = mount_card(&mut cx, loaded(PAGE_ROWS), None, false, Rc::default());
     let band = support::bounds(window, commit_row_selector(&sha(index))).unwrap();
+    window.simulate_mouse_move(band.center(), None, Modifiers::none());
+    support::redraw(window);
     let card = support::bounds(window, COMMIT_CARD_ROOT_SELECTOR.to_owned()).unwrap();
     let viewport = window.update(|window, _| window.viewport_size());
     (band, card, viewport)
 }
 #[test]
-fn the_card_anchors_beside_the_hovered_row_and_flips_to_stay_in_the_window() {
+fn the_card_anchors_at_the_hovered_selection_cell_and_flips_to_stay_in_the_window() {
     let rows = rows_inside_viewport(PAGE_ROWS);
     assert!(rows.len() >= 2);
-    let slack = px(theme::COMMIT_CARD_GAP_PX + 2.0 * theme::PANEL_BORDER_PX + 1.0);
+    let margin = px(theme::COMMIT_CARD_WINDOW_MARGIN_PX);
+    let refs_width = px(GraphColumns::default().width(GraphColumn::Refs));
     let top_index = rows[0];
     let bottom_index = rows[rows.len() - 1];
     assert!(bottom_index > top_index);
     for index in [top_index, bottom_index] {
         let (band, card, viewport) = card_beside_row(index);
-        assert!(card.top() <= band.bottom() + slack, "row {index}");
-        assert!(card.bottom() >= band.top() - slack, "row {index}");
-        assert!(card.left() >= px(0.) && card.right() <= viewport.width, "row {index}");
-        assert!(card.top() >= px(0.) && card.bottom() <= viewport.height, "row {index}");
+        assert!(card.left() >= band.left() + refs_width, "row {index}");
+        assert!(card.left() >= margin && card.right() <= viewport.width - margin, "row {index}");
+        assert!(card.top() >= margin && card.bottom() <= viewport.height - margin, "row {index}");
         if index == top_index {
             assert!(card.top() >= band.bottom(), "row {index}");
         } else {
-            assert!(card.bottom() <= band.top() + slack, "row {index}");
+            assert!(card.bottom() <= band.top(), "row {index}");
         }
     }
 }

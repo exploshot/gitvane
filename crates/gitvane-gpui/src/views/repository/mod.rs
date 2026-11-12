@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -58,7 +58,8 @@ use crate::model::{
     SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
     ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
     WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
+    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
+    worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -1106,8 +1107,7 @@ impl RepositoryView {
 
     fn load_worktree_counts(&mut self, worktrees: &[Worktree], cx: &mut Context<Self>) {
         self.worktree_counts.clear();
-        for tree in worktrees.iter().filter(|tree| Path::new(&tree.path) != self.path.as_path()) {
-            let path = tree.path.clone();
+        for path in worktree_status_targets(&self.path, worktrees) {
             let loading = self.runtime.status(PathBuf::from(&path));
             let messages = self.messages.clone();
             let jobs = self.jobs.clone();
@@ -1132,6 +1132,7 @@ impl RepositoryView {
             Ok(status) => {
                 self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
             }
+            Err(error) if unavailable_reason(&error).is_some() => {}
             Err(error) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
             }),

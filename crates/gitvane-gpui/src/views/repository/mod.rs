@@ -17,6 +17,7 @@ use shared_types::{
     ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead,
     WorkingFileSave, Worktree,
 };
+use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -596,15 +597,7 @@ impl RepositoryView {
         let Some(sha) = data.ref_target(id).map(str::to_owned) else {
             return;
         };
-        let Some((_, parents)) = self.graph.locate(&sha) else {
-            self.messages.update(cx, |messages, cx| {
-                messages.push(copy::REF_COMMIT_NOT_LOADED, Some(id.to_owned()), cx)
-            });
-            return;
-        };
-        if self.select_commit(&sha, parents, SelectionGesture::Replace, cx) {
-            self.scroll_graph_to_sha(&sha);
-        }
+        self.reveal_commit(&sha, cx);
     }
 
     fn scroll_graph_to_sha(&mut self, sha: &str) {
@@ -2076,13 +2069,53 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, sha: &str, cx: &mut Context<Self>) {
-        let Some((_, parents)) = self.graph.locate(sha) else {
-            self.messages
-                .update(cx, |messages, cx| messages.push(copy::CODE_SEARCH_NOT_LOADED, None, cx));
+        if self.show_revealed(sha, cx) {
             return;
+        }
+        let revealing = self.runtime.reveal_commit(self.path.clone(), sha.to_owned());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        let sha = sha.to_owned();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_REVEALING_COMMIT, revealing, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| view.apply_reveal(&sha, outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn apply_reveal(&mut self, sha: &str, outcome: Result<RevealOutcome>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(RevealOutcome::Window(range)) => match self.graph.show_window(range) {
+                PageEffect::Applied => {
+                    self.show_revealed(sha, cx);
+                }
+                PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
+                    self.report_history_failure(detail, cx)
+                }
+                PageEffect::Stale | PageEffect::Restart => {}
+            },
+            Ok(RevealOutcome::Unreachable) => self.messages.update(cx, |messages, cx| {
+                messages.push(copy::COMMIT_UNREACHABLE, Some(sha.to_owned()), cx)
+            }),
+            Err(error) => self.report_history_failure(error.to_string(), cx),
+        }
+        cx.notify();
+    }
+
+    fn show_revealed(&mut self, sha: &str, cx: &mut Context<Self>) -> bool {
+        let Some((_, parents)) = self.graph.locate(sha) else {
+            return false;
         };
-        self.scroll_graph_to_sha(sha);
-        self.select_commit(sha, parents, SelectionGesture::Replace, cx);
+        if self.select_commit(sha, parents, SelectionGesture::Replace, cx) {
+            self.scroll_graph_to_sha(sha);
+        }
+        true
+    }
+
+    pub fn selected_commit(&self) -> Option<&str> {
+        self.graph_selected.as_deref()
     }
 
     fn begin_column_drag(&mut self, column: GraphColumn, pointer_x: f32, cx: &mut Context<Self>) {

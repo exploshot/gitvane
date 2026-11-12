@@ -41,6 +41,7 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
+use workspace_runtime::history_reveal::{RevealOutcome, locate_window, open_index};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
@@ -638,6 +639,15 @@ impl RepositoryRuntime {
                 limit: request.limit,
             };
             session.read(path, ReadOperation::GraphPage { request }).await?.into_graph_page()
+        })
+    }
+
+    pub fn reveal_commit(&self, path: PathBuf, sha: String) -> RuntimeFuture<RevealOutcome> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.read(path.clone(), operation);
+            let snapshot = open_index(&read).await?;
+            locate_window(&read, &snapshot, &sha).await
         })
     }
 

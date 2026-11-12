@@ -7,8 +7,11 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset};
 use shared_errors::{Error, PreviewSourceUnavailableReason, Result};
 use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
-use shared_types::{BranchRef, CommitNode, GraphCursor, GraphPage, Signature, Worktree};
+use shared_types::{
+    BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, Signature, Worktree,
+};
 use workspace_runtime::graph_rows::{GraphRows, RowRail};
+use workspace_runtime::history_reveal::window_page;
 
 use crate::copy;
 use crate::model::{GraphHover, GraphRefView, LoadGate};
@@ -41,6 +44,7 @@ pub enum GraphStatus {
     Empty,
     Complete,
     Limited,
+    Windowed,
     Failed,
 }
 
@@ -51,6 +55,7 @@ impl GraphStatus {
             Self::Empty => copy::HISTORY_EMPTY,
             Self::Complete => copy::HISTORY_COMPLETE,
             Self::Limited => copy::HISTORY_LIMITED,
+            Self::Windowed => copy::HISTORY_WINDOWED,
             Self::Failed => copy::HISTORY_LOAD_FAILED,
         }
     }
@@ -89,6 +94,7 @@ pub struct GraphModel {
     fresh: bool,
     loading: bool,
     failed: bool,
+    windowed: bool,
     restarts: u32,
 }
 
@@ -158,7 +164,15 @@ impl GraphModel {
         self.fresh = true;
         self.loading = false;
         self.failed = false;
+        self.windowed = false;
         self.gate.begin()
+    }
+
+    pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
+        let generation = self.begin_reload();
+        let effect = self.apply(generation, window_page(range));
+        self.windowed = effect == PageEffect::Applied;
+        effect
     }
 
     fn node_limit() -> usize {
@@ -225,6 +239,8 @@ impl GraphModel {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty
+        } else if self.windowed {
+            GraphStatus::Windowed
         } else if self.len() >= Self::node_limit() {
             GraphStatus::Limited
         } else if self.rows.has_more() {

@@ -13,6 +13,7 @@ use shared_types::provider::ProviderKind;
 use shared_types::repository_insights::OwnershipGaps;
 use workspace_runtime::file_hotspots::FileHotspots;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
+use workspace_runtime::history_reveal::{RevealOutcome, locate_window, open_index};
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
     ReadAuthority, ReadOperation, ReadResult, ReadServices, execute_admitted_read, execute_read,
@@ -22,6 +23,7 @@ use workspace_runtime::repository_scope::{
 };
 
 const COMMITS: usize = 12;
+const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
 const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
 const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -1340,4 +1342,46 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
         )
         .await;
     assert!(progress.is_ok(), "the prefix-colliding owner keeps its snapshot");
+}
+
+#[tokio::test]
+async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
+    let fixture = Fixture::build();
+    let read = |operation| fixture.read(operation);
+    let snapshot = open_index(&read).await.unwrap();
+    local_completed(&fixture, &snapshot).await;
+    let oldest = revision_shas_oldest(&fixture.path);
+    let started = Instant::now();
+    let outcome = locate_window(&read, &snapshot, &oldest).await.unwrap();
+    let elapsed = started.elapsed();
+    let RevealOutcome::Window(range) = outcome else {
+        panic!("an indexed commit must resolve to a window");
+    };
+    assert_eq!(range.nodes.len(), COMMITS, "the window must hold the whole fixture");
+    assert!(range.nodes.iter().any(|node| node.sha == oldest));
+    assert!(
+        elapsed <= REVEAL_LATENCY_BUDGET,
+        "position plus page took {elapsed:?}, budget {REVEAL_LATENCY_BUDGET:?}"
+    );
+}
+
+#[tokio::test]
+async fn revealing_an_absent_commit_over_a_complete_index_is_unreachable() {
+    let fixture = Fixture::build();
+    let read = |operation| fixture.read(operation);
+    let snapshot = open_index(&read).await.unwrap();
+    local_completed(&fixture, &snapshot).await;
+    let outcome = locate_window(&read, &snapshot, ABSENT_SHA).await.unwrap();
+    assert!(matches!(outcome, RevealOutcome::Unreachable));
+}
+
+fn revision_shas_oldest(path: &Path) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-list", "--max-parents=0", "HEAD"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }

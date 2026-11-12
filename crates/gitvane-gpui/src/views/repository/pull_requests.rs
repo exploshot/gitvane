@@ -63,10 +63,10 @@ impl RepositoryView {
                     let applied = outcome.and_then(|(loaded, now)| {
                         view.repository_pull_requests.apply_loaded(generation, &loaded, now)
                     });
-                    if let Err(error) = applied {
-                        if view.repository_pull_requests.fail_load(generation) {
-                            view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
-                        }
+                    if let Err(error) = applied
+                        && view.repository_pull_requests.fail_load(generation)
+                    {
+                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
                     }
                     cx.notify();
                 });

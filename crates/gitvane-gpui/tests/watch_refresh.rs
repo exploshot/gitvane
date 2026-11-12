@@ -79,7 +79,11 @@ fn git(directory: &Path, args: &[&str]) {
 
 fn revision(directory: &Path, name: &str) -> String {
     let output = git_command(directory).args(["rev-parse", name]).output().expect("git");
-    assert!(output.status.success(), "git rev-parse {name}: {}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "git rev-parse {name}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
 

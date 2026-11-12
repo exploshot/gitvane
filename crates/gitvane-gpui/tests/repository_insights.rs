@@ -1,7 +1,7 @@
 use gitvane_gpui::copy;
 use gitvane_gpui::model::{
     CALENDAR_CELLS, InsightsBody, InsightsModel, InsightsPick, InsightsPreset, day_label,
-    epoch_day, heat_level, parse_day, weekday_row,
+    epoch_day, heat_level, parse_day, period_start, period_through, weekday_row,
 };
 use shared_types::repository_insights::{
     ActivityCommit, ActivityDay, ActivityGrouping, ActivityMatches, ActivityPunch, ActivityVolume,
@@ -10,6 +10,7 @@ use shared_types::repository_insights::{
 
 const TODAY: i64 = 20_400;
 const BUSY_DAY: i64 = TODAY - 3;
+const WEEK_START: i64 = TODAY - 5;
 const PUNCH_CELLS: usize = 7 * 24;
 const LARGEST_COMMITS: usize = 14;
 const MATCHED_COMMITS: usize = 3;
@@ -46,8 +47,8 @@ fn ready(is_complete: bool, lines_complete: bool) -> RepositoryActivity {
             })
             .collect(),
         volume: vec![
-            ActivityVolume { start_day: BUSY_DAY, commits: 8, additions: 80, deletions: 16 },
-            ActivityVolume { start_day: TODAY, commits: 1, additions: 5, deletions: 1 },
+            ActivityVolume { start_day: WEEK_START, commits: 8, additions: 80, deletions: 16 },
+            ActivityVolume { start_day: WEEK_START - 7, commits: 1, additions: 5, deletions: 1 },
         ],
         largest: (0..LARGEST_COMMITS).map(commit).collect(),
         matches: Some(ActivityMatches {
@@ -229,8 +230,30 @@ fn a_commit_without_a_date_keeps_its_row_with_the_author_only() {
 
 #[test]
 fn stacked_churn_never_exceeds_the_bar_height() {
-    let body = expect_ready(&open_with(ready(true, true)));
-    assert_eq!(body.volume.len(), 2);
+    let model = open_with(ready(true, true));
+    let body = expect_ready(&model);
+    let query = model.query(TODAY);
+    let expected_starts: Vec<i64> =
+        std::iter::successors(period_start(query.from_day, query.grouping), |&start| {
+            period_through(start, query.grouping).map(|last| last + 1)
+        })
+        .take_while(|&start| start <= query.through_day)
+        .collect();
+    let starts: Vec<i64> = body.volume.iter().map(|bar| bar.start_day).collect();
+    assert_eq!(period_start(WEEK_START, query.grouping), Some(WEEK_START));
+    assert!(expected_starts.len() > 2);
+    assert_eq!(starts, expected_starts);
+    let quiet: Vec<_> = body
+        .volume
+        .iter()
+        .filter(|bar| bar.start_day != WEEK_START && bar.start_day != WEEK_START - 7)
+        .collect();
+    assert_eq!(quiet.len(), expected_starts.len() - 2);
+    assert!(quiet.iter().all(|bar| {
+        bar.commits_fraction == 0.0
+            && bar.additions_fraction == 0.0
+            && bar.deletions_fraction == 0.0
+    }));
     let stacks: Vec<f32> =
         body.volume.iter().map(|bar| bar.additions_fraction + bar.deletions_fraction).collect();
     assert!(stacks.iter().all(|stack| *stack <= 1.0 + f32::EPSILON));

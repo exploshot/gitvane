@@ -174,7 +174,7 @@ pub fn parse_day(text: &str) -> Option<i64> {
     NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok().map(day_from_date)
 }
 
-fn period_start(day: i64, grouping: ActivityGrouping) -> Option<i64> {
+pub fn period_start(day: i64, grouping: ActivityGrouping) -> Option<i64> {
     match grouping {
         ActivityGrouping::Day => Some(day),
         ActivityGrouping::Week => Some(day - weekday_row(day) as i64),
@@ -182,7 +182,7 @@ fn period_start(day: i64, grouping: ActivityGrouping) -> Option<i64> {
     }
 }
 
-fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
+pub fn period_through(start: i64, grouping: ActivityGrouping) -> Option<i64> {
     match grouping {
         ActivityGrouping::Day => Some(start),
         ActivityGrouping::Week => Some(start + WEEK_LAST_OFFSET),

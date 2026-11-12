@@ -130,7 +130,7 @@ pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
     InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
     PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
-    parse_day, weekday_row,
+    parse_day, period_start, period_through, weekday_row,
 };
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,

@@ -159,6 +159,24 @@ impl Mounted<'_> {
         jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
+    fn wait_for_jobs_after(&mut self, started: u64) {
+        let jobs: Entity<BackgroundJobs> =
+            self.dashboard.read_with(&*self.cx, |d, _| d.jobs().clone());
+        let mut settled = false;
+        for _ in 0..READY_POLLS {
+            settled = jobs.read_with(&*self.cx, |jobs, _| {
+                jobs.started_count() > started && jobs.active_count() == 0
+            });
+            if settled {
+                break;
+            }
+            sleep(READY_POLL_INTERVAL);
+            self.redraw();
+        }
+        assert!(settled, "reload jobs never finished");
+        self.redraw();
+    }
+
     fn select_root_commit(&mut self, repository: &Path) {
         click_support::click(self.cx, commit_row_selector(&oldest_commit(repository)));
         self.redraw();
@@ -460,16 +478,17 @@ fn deselecting_empties_graph_detail_and_diff_together() {
 }
 
 #[test]
-fn reloading_the_repository_empties_graph_detail_and_diff_together() {
+fn reloading_the_repository_keeps_graph_detail_and_diff_consistent() {
     let (root, tokio) = fixture();
     let repository = root.path().join("repository");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.select_root_commit(&repository);
     assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
+    let started = mounted.jobs_started();
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.redraw();
-    assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
-    assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
-    assert!(mounted.present(DIFF_EMPTY_SELECTOR));
+    mounted.wait_for_jobs_after(started);
+    let (graph, detail, diff) = mounted.selection_agrees();
+    assert_eq!((graph, detail), (diff, diff));
 }

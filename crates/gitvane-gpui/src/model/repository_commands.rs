@@ -375,14 +375,6 @@ pub fn command_unavailable(error: &Error) -> Option<RepositoryUnavailableReason>
         .filter(|reason| !matches!(reason, RepositoryUnavailableReason::InvalidRepository))
 }
 
-pub fn settle_command_failure(
-    commands: &mut CommandsModel,
-    error: &Error,
-) -> Option<RepositoryUnavailableReason> {
-    let reason = command_unavailable(error)?;
-    Some(reason)
-}
-
 fn valid_oid(value: &str) -> bool {
     matches!(value.len(), SHA1_HEX_LENGTH | SHA256_HEX_LENGTH)
         && value.bytes().all(|byte| byte.is_ascii_hexdigit())

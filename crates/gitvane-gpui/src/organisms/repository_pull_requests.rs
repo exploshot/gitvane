@@ -6,8 +6,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_CLOSE_ID, REPO_PR_LIST_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
+    REPO_PR_LIST_ID, REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR,
+    REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalRowView, PullRequestRowView, RepositoryPullRequestsAction,
@@ -154,13 +154,7 @@ pub fn repository_pull_requests_panel(
                                 !view.syncing,
                                 action_click(on_action, RepositoryPullRequestsAction::Sync),
                             )
-                        }))
-                        .child(text_action(
-                            REPO_PR_CLOSE_ID,
-                            copy::REPO_PR_CLOSE,
-                            true,
-                            action_click(on_action, RepositoryPullRequestsAction::Close),
-                        )),
+                        })),
                 ),
         )
         .children(view.body.map(|body| body_content(body, view.selected, on_action)))

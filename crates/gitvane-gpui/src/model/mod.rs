@@ -178,9 +178,9 @@ pub use remote_workers::{
 };
 pub use repository::{
     HeadChip, Listing, LoadEffect, LoadGate, OperationKind, RefGroup, RefRowKind, RefRowView,
-    RefSection, RefSectionKind, RepositoryData, RepositorySurface, RepositorySurfaces,
-    StickySection, WatchStartEffect, mutation_unavailable_reason, sidebar_sections, sticky_section,
-    unavailable_line, unavailable_reason, watch_start_effect,
+    RefSection, RefSectionKind, RepositoryData, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, StickySection, WatchStartEffect, mutation_unavailable_reason,
+    sidebar_sections, sticky_section, unavailable_line, unavailable_reason, watch_start_effect,
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,

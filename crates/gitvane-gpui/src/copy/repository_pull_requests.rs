@@ -1,5 +1,4 @@
 pub const REPO_PR_OPEN: &str = "Pull requests";
-pub const REPO_PR_CLOSE: &str = "Close pull requests";
 pub const REPO_PR_LOADING: &str = "Loading pull requests…";
 pub const REPO_PR_EMPTY: &str = "No open pull requests.";
 pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";

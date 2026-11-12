@@ -48,7 +48,7 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
 pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
     let palette = theme::palette();
     let (background, text) = if selected {
-        (palette.accent_bg, palette.accent)
+        (palette.accent_bg, palette.text)
     } else {
         (palette.background, palette.text_secondary)
     };

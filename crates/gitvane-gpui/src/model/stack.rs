@@ -12,7 +12,6 @@ use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
     Open,
-    Close,
     Refresh,
     Select(usize),
     Preview,

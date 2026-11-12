@@ -6,13 +6,14 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_PANEL_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_SIDEBAR_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, STACK_PANEL_SELECTOR,
+    COMMIT_CARD_ROOT_SELECTOR, GRAPH_LIST_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR,
+    ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SHELL_STAGE_SELECTOR, STACK_PANEL_SELECTOR,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::RepositorySurface;
+use gitvane_gpui::model::{RepositorySubview, RepositorySurface};
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -28,6 +29,12 @@ const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
+const SUBVIEWS: [(RepositorySubview, &str); 4] = [
+    (RepositorySubview::PullRequests, REPO_PR_PANEL_SELECTOR),
+    (RepositorySubview::Stacks, STACK_PANEL_SELECTOR),
+    (RepositorySubview::Issues, ISSUES_PANEL_SELECTOR),
+    (RepositorySubview::Insights, INSIGHTS_PANEL_SELECTOR),
+];
 const SURFACES: [(RepositorySurface, &str); 7] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
@@ -75,6 +82,18 @@ impl Mounted<'_> {
             .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
             .expect("repository view");
         view.update(&mut *self.cx, |view, cx| view.open_surface(surface, cx));
+        self.redraw();
+    }
+
+    fn repository(&mut self) -> Entity<gitvane_gpui::views::RepositoryView> {
+        self.shell
+            .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
+            .expect("repository view")
+    }
+
+    fn show(&mut self, subview: RepositorySubview) {
+        let view = self.repository();
+        view.update(&mut *self.cx, |view, cx| view.show_subview(subview, cx));
         self.redraw();
     }
 
@@ -197,4 +216,67 @@ fn three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap() 
         assert_eq!(stage.right() - view.right(), gap);
         assert_eq!(stage.bottom() - view.bottom(), gap);
     }
+}
+
+#[test]
+fn each_subview_renders_exactly_its_own_surface_and_no_graph() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted =
+        mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
+    assert!(mounted.present(GRAPH_LIST_SELECTOR));
+    let mut checked = 0;
+    for (subview, selector) in SUBVIEWS {
+        mounted.show(subview);
+        assert_eq!(mounted.repository().read_with(&*mounted.cx, |view, _| view.subview()), subview);
+        let rendered: Vec<_> = SUBVIEWS
+            .iter()
+            .map(|(_, panel)| *panel)
+            .filter(|panel| mounted.present(panel))
+            .collect();
+        assert_eq!(rendered, [selector], "{subview:?}");
+        assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
+        assert!(ISLANDS.iter().all(|island| !mounted.present(island)), "{subview:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, SUBVIEWS.len());
+}
+
+#[test]
+fn history_restores_the_graph_after_any_subview() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted =
+        mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
+    let mut checked = 0;
+    for (subview, _) in SUBVIEWS {
+        mounted.show(subview);
+        mounted.show(RepositorySubview::History);
+        assert!(mounted.present(GRAPH_LIST_SELECTOR), "{subview:?}");
+        assert!(ISLANDS.iter().all(|island| mounted.present(island)), "{subview:?}");
+        assert!(mounted.visible_panels().is_empty(), "{subview:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, SUBVIEWS.len());
+}
+
+#[test]
+fn the_commit_card_is_gone_after_a_subview_switch() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted =
+        mount(&mut cx, &tokio, &root.path().join("state"), &root.path().join("repository"));
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root.path().join("repository"))
+        .output()
+        .expect("git");
+    let sha = String::from_utf8(head.stdout).expect("utf8").trim().to_owned();
+    let view = mounted.repository();
+    view.update(&mut *mounted.cx, |view, cx| view.pin_commit_card(sha, cx));
+    mounted.redraw();
+    assert!(mounted.present(COMMIT_CARD_ROOT_SELECTOR));
+    mounted.show(RepositorySubview::PullRequests);
+    mounted.show(RepositorySubview::History);
+    assert!(!mounted.present(COMMIT_CARD_ROOT_SELECTOR));
 }

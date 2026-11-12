@@ -6,8 +6,8 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_APPLY_ID, STACK_CLOSE_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID,
-    STACK_LIST_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
+    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_LIST_ID,
+    STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
     STACK_RENAME_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
     stack_candidate_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
     stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
@@ -227,23 +227,12 @@ pub fn stack_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::STACK_TOGGLE))
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(text_action(
-                            STACK_REFRESH_ID,
-                            copy::STACK_REFRESH,
-                            true,
-                            action_click(on_action, StackAction::Refresh),
-                        ))
-                        .child(text_action(
-                            STACK_CLOSE_ID,
-                            copy::STACK_CLOSE,
-                            true,
-                            action_click(on_action, StackAction::Close),
-                        )),
-                ),
+                .child(div().flex().gap_3().child(text_action(
+                    STACK_REFRESH_ID,
+                    copy::STACK_REFRESH,
+                    true,
+                    action_click(on_action, StackAction::Refresh),
+                ))),
         )
         .child(
             div()

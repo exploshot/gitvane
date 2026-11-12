@@ -17,6 +17,11 @@ impl RepositoryView {
         Some(CommitCardView::new(node, date, self.graph.refs_for(sha), now))
     }
 
+    pub fn pin_commit_card(&mut self, sha: String, cx: &mut Context<Self>) {
+        self.card.open_pinned(sha);
+        cx.notify();
+    }
+
     pub(super) fn hover_commit_card(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
         let Some(timer) = self.card.hover(sha, entered) else {
             return;
@@ -77,8 +82,7 @@ impl RepositoryView {
         match (key, focused) {
             (CardKey::Dismiss, _) => self.dismiss_commit_card(cx),
             (CardKey::Open, Some(sha)) => {
-                self.card.open_pinned(sha);
-                cx.notify();
+                self.pin_commit_card(sha, cx);
             }
             (CardKey::Select, Some(sha)) => {
                 if let Some((_, parents)) = self.graph.locate(&sha) {

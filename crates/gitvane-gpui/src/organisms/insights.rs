@@ -5,7 +5,7 @@ use shared_types::repository_insights::ActivityGrouping;
 use crate::atoms::{action_click, muted_text, section_title, tab_pill, text_action};
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_CLEAR_ID, INSIGHTS_CLOSE_ID,
+    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_CLEAR_ID,
     INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR,
     INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
     INSIGHTS_REFRESH_ID, INSIGHTS_SCROLL_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR,
@@ -169,23 +169,12 @@ pub fn insights_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::INSIGHTS_HEADING))
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .child(text_action(
-                            INSIGHTS_REFRESH_ID,
-                            copy::INSIGHTS_REFRESH,
-                            true,
-                            action_click(on_action, InsightsAction::Refresh),
-                        ))
-                        .child(text_action(
-                            INSIGHTS_CLOSE_ID,
-                            copy::INSIGHTS_CLOSE,
-                            true,
-                            action_click(on_action, InsightsAction::Close),
-                        )),
-                ),
+                .child(div().flex().gap_3().child(text_action(
+                    INSIGHTS_REFRESH_ID,
+                    copy::INSIGHTS_REFRESH,
+                    true,
+                    action_click(on_action, InsightsAction::Refresh),
+                ))),
         )
         .child(controls(preset, grouping, fields, on_action))
         .child(

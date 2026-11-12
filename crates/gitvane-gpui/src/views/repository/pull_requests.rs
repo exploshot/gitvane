@@ -6,12 +6,12 @@ use gpui::{
 };
 use shared_types::provider::ProviderRepository;
 
-use super::{RepositoryState, RepositoryView};
+use super::RepositoryView;
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{RepositoryPullRequestsAction, sync_outcome};
+use crate::model::{RepositoryPullRequestsAction, RepositorySubview, sync_outcome};
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
@@ -26,10 +26,10 @@ impl RepositoryView {
         match action {
             RepositoryPullRequestsAction::Open | RepositoryPullRequestsAction::Refresh => {
                 self.close_panels();
+                self.subview = RepositorySubview::PullRequests;
                 self.repository_pull_requests.open();
                 self.load_repository_pull_requests(cx);
             }
-            RepositoryPullRequestsAction::Close => self.repository_pull_requests.close(),
             RepositoryPullRequestsAction::Sync => {
                 if let Some(repository) = self.repository_pull_requests.begin_sync() {
                     self.sync_repository_pull_requests(repository, cx);
@@ -148,37 +148,29 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.repository_pull_requests.is_open()
-            || !matches!(self.state, RepositoryState::Ready(_))
-        {
-            return None;
-        }
+    pub(super) fn pull_requests_panel(&self, cx: &mut Context<Self>) -> Div {
         let model = &self.repository_pull_requests;
-        Some(
-            repository_pull_requests_panel(
-                &RepositoryPullRequestsView {
-                    body: model.body(),
-                    syncing: model.syncing(),
-                    selected: model.selected(),
-                    ci: model.ci(),
-                },
-                &self.pull_requests_handler(cx),
-            )
-            .track_focus(&self.pull_requests_focus)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                    window.focus(&this.pull_requests_focus, cx)
-                }),
-            )
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == KEY_ESCAPE {
-                    this.repository_pull_requests.close();
-                    cx.notify();
-                }
-            })),
+        repository_pull_requests_panel(
+            &RepositoryPullRequestsView {
+                body: model.body(),
+                syncing: model.syncing(),
+                selected: model.selected(),
+                ci: model.ci(),
+            },
+            &self.pull_requests_handler(cx),
         )
+        .track_focus(&self.pull_requests_focus)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                window.focus(&this.pull_requests_focus, cx)
+            }),
+        )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == KEY_ESCAPE {
+                this.show_history(cx);
+            }
+        }))
     }
 
     fn pull_requests_handler(&self, cx: &mut Context<Self>) -> RepositoryPullRequestsHandler {

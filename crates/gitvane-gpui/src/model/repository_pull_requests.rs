@@ -107,7 +107,6 @@ pub enum RepositoryPullRequestsBody {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositoryPullRequestsAction {
     Open,
-    Close,
     Refresh,
     Sync,
     Select(u64),

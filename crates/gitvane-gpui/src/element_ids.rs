@@ -879,7 +879,6 @@ pub const ISSUES_PANEL_SELECTOR: &str = "issues-panel";
 pub const ISSUES_LIST_ID: &str = "issues-list";
 pub const ISSUES_INPUT_ID: &str = "issues-input";
 pub const ISSUES_PREFIX_INPUT_ID: &str = "issues-prefix-input";
-pub const ISSUES_CLOSE_ID: &str = "issues-close";
 pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_STATE_ID: &str = "issues-state";
 pub const ISSUES_SORT_ID: &str = "issues-sort";
@@ -1028,8 +1027,8 @@ const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
 }
+pub const REPOSITORY_SUBVIEW_ID: &str = "repository-subview";
 pub const INSIGHTS_OPEN_ID: &str = "insights-open";
-pub const INSIGHTS_CLOSE_ID: &str = "insights-close";
 pub const INSIGHTS_REFRESH_ID: &str = "insights-refresh";
 pub const INSIGHTS_PANEL_SELECTOR: &str = "insights-panel";
 pub const INSIGHTS_NOTICE_SELECTOR: &str = "insights-notice";
@@ -1080,7 +1079,6 @@ pub const STACK_LIST_ID: &str = "stack-list";
 pub const STACK_INPUT_ID: &str = "stack-input";
 pub const STACK_TRUNK_INPUT_ID: &str = "stack-trunk-input";
 pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";
-pub const STACK_CLOSE_ID: &str = "stack-close";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_APPLY_ID: &str = "stack-apply";
@@ -1152,7 +1150,6 @@ pub fn stack_restore_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_RESTORE_PREFIX}{index}-{slug}"))
 }
 pub const REPO_PR_OPEN_ID: &str = "repo-pr-open";
-pub const REPO_PR_CLOSE_ID: &str = "repo-pr-close";
 pub const REPO_PR_REFRESH_ID: &str = "repo-pr-refresh";
 pub const REPO_PR_SYNC_ID: &str = "repo-pr-sync";
 pub const REPO_PR_LIST_ID: &str = "repo-pr-list";

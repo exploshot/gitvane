@@ -1,7 +1,6 @@
 pub const JOB_LOADING_INSIGHTS: &str = "Loading repository insights";
 pub const INSIGHTS_FAILED: &str = "Could not load repository insights";
 pub const INSIGHTS_OPEN: &str = "Insights";
-pub const INSIGHTS_CLOSE: &str = "Close";
 pub const INSIGHTS_REFRESH: &str = "Refresh";
 pub const INSIGHTS_HEADING: &str = "Repository insights";
 pub const INSIGHTS_LOADING: &str = "Indexing repository history\u{2026}";

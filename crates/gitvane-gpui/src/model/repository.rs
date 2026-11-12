@@ -547,6 +547,16 @@ impl RepositorySurfaces<'_> {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum RepositorySubview {
+    #[default]
+    History,
+    PullRequests,
+    Stacks,
+    Issues,
+    Insights,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepositorySurface {
     PullRequests,

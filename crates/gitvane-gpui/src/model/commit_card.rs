@@ -120,6 +120,7 @@ pub struct CardTimer {
 pub struct CommitCard {
     open: Option<String>,
     pinned: bool,
+    keyboard_pinned: bool,
     epoch: u64,
     pin_generation: u64,
     cursor: Option<String>,
@@ -154,7 +155,7 @@ impl CommitCard {
     pub fn hover(&mut self, sha: &str, entered: bool) -> Option<CardTimer> {
         self.epoch += 1;
         let open = self.open.as_deref() == Some(sha);
-        if entered && open || !entered && (!open || self.pinned) {
+        if entered && open || !entered && (!open || self.keyboard_pinned) {
             return None;
         }
         let delay_ms = if entered {
@@ -171,6 +172,7 @@ impl CommitCard {
         }
         self.copied = false;
         self.pinned = false;
+        self.keyboard_pinned = false;
         self.pin_generation += 1;
         self.open = timer.show.then_some(sha);
         timer.show.then_some(self.pin_generation)
@@ -182,6 +184,7 @@ impl CommitCard {
         self.copied = false;
         self.open = Some(sha);
         self.pinned = true;
+        self.keyboard_pinned = true;
     }
 
     pub fn pin(&mut self, generation: u64) -> bool {
@@ -195,6 +198,7 @@ impl CommitCard {
         self.epoch += 1;
         self.pin_generation += 1;
         self.pinned = false;
+        self.keyboard_pinned = false;
         self.copied = false;
         was_open
     }

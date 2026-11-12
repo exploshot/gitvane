@@ -9,12 +9,12 @@ use gpui::{
 use shared_errors::Result;
 use shared_types::repository_insights::RepositoryActivity;
 
-use super::{RepositoryState, RepositoryView};
+use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{INSIGHTS_FROM_ID, INSIGHTS_THROUGH_ID};
 use crate::jobs::track;
-use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, epoch_day};
+use crate::model::{InsightsAction, InsightsModel, POLL_INTERVAL, RepositorySubview, epoch_day};
 use crate::molecules::InsightsHandler;
 use crate::organisms::insights_panel;
 
@@ -44,10 +44,10 @@ impl RepositoryView {
         match action {
             InsightsAction::Open => {
                 self.close_panels();
+                self.subview = RepositorySubview::Insights;
                 self.insights.open();
                 self.load_insights(true, cx);
             }
-            InsightsAction::Close => self.insights.close(),
             InsightsAction::Refresh => self.load_insights(true, cx),
             InsightsAction::Preset(preset) => {
                 self.insights.set_preset(preset);
@@ -124,23 +124,14 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.insights.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
-            return None;
-        }
+    pub(super) fn insights_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let handler = self.insights_handler(cx);
         let fields = (
             self.insights_field(&FROM_FIELD, &self.insights_from_focus, window, cx),
             self.insights_field(&THROUGH_FIELD, &self.insights_through_focus, window, cx),
         );
         let body = self.insights.body(epoch_day(SystemTime::now()));
-        Some(insights_panel(
-            self.insights.preset(),
-            self.insights.grouping(),
-            &body,
-            fields,
-            &handler,
-        ))
+        insights_panel(self.insights.preset(), self.insights.grouping(), &body, fields, &handler)
     }
 
     fn insights_field(

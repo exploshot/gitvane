@@ -1,5 +1,4 @@
 pub const STACK_TOGGLE: &str = "Stacks";
-pub const STACK_CLOSE: &str = "Close";
 pub const STACK_REFRESH: &str = "Refresh";
 pub const STACK_LOADING: &str = "Loading stacks";
 pub const STACK_UNAVAILABLE: &str = "Stacks cannot be read for this repository";

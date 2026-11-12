@@ -8,13 +8,13 @@ use gpui::{
 };
 use workspace_runtime::mutations::MutationOperation;
 
-use super::{RepositoryState, RepositoryView};
+use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
+use crate::model::{IssuesAction, IssuesBody, IssuesModel, RepositorySubview, failure_detail};
 use crate::organisms::{IssuesHandler, issues_panel};
 
 struct IssuesInput {
@@ -30,10 +30,10 @@ impl RepositoryView {
         match action {
             IssuesAction::Open => {
                 self.close_panels();
+                self.subview = RepositorySubview::Issues;
                 self.issues.open();
                 self.refresh_issues(cx);
             }
-            IssuesAction::Close => self.issues.close(),
             IssuesAction::Refresh => self.refresh_issues(cx),
             IssuesAction::LoadMore => {
                 if let Some((generation, cursor)) = self.issues.begin_more() {
@@ -190,10 +190,7 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn issues_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.issues.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
-            return None;
-        }
+    pub(super) fn issues_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let body = self.issues.body();
         let input = if matches!(body, IssuesBody::Unlinked(_)) {
             self.issues_input(
@@ -220,14 +217,14 @@ impl RepositoryView {
                 },
             )
         };
-        Some(issues_panel(
+        issues_panel(
             &body,
             self.issues.state(),
             self.issues.sort(),
             input,
             self.issues.has_more(),
             &self.issues_handler(cx),
-        ))
+        )
     }
 
     fn issues_input(

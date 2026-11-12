@@ -1836,11 +1836,20 @@ fn leaving_closes_after_the_delay_unless_the_card_is_pinned_or_re_entered() {
     assert!(card.settle(close, "a".to_owned()).is_none());
     assert_eq!(card.open(), Some("a"));
     assert!(card.pin(pin));
-    assert!(card.hover("a", false).is_none());
+    assert!(card.hover("a", false).is_some());
     assert_eq!(card.open(), Some("a"));
     assert!(card.dismiss());
     assert!(card.open().is_none() && !card.pinned());
     assert!(!card.dismiss());
+}
+#[test]
+fn a_keyboard_opened_card_stays_open_when_the_pointer_leaves() {
+    let mut card = CommitCard::default();
+    card.open_pinned("a".to_owned());
+    assert!(card.hover("a", false).is_none());
+    assert_eq!(card.open(), Some("a"));
+    assert!(card.dismiss());
+    assert!(card.open().is_none());
 }
 #[test]
 fn a_dismissed_card_never_pins_from_an_earlier_open() {

@@ -4,7 +4,7 @@ use gpui::{Div, Stateful, div, px, rgb};
 use crate::atoms::{ActionHandler, action_click, section_title, text_action};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_CLOSE_ID, ISSUES_LIST_ID, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
+    ISSUES_LIST_ID, ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR,
     ISSUES_REFRESH_ID, ISSUES_SORT_ID, ISSUES_STATE_ID, issue_action_id, issue_row_id,
 };
 use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssuesAction, IssuesBody};
@@ -90,12 +90,6 @@ pub fn issues_panel(
                             copy::ISSUES_REFRESH,
                             true,
                             action_click(on_action, IssuesAction::Refresh),
-                        ))
-                        .child(text_action(
-                            ISSUES_CLOSE_ID,
-                            copy::MANAGE_CLOSE,
-                            true,
-                            action_click(on_action, IssuesAction::Close),
                         )),
                 ),
         )

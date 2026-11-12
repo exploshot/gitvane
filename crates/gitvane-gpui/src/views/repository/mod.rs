@@ -20,10 +20,9 @@ use shared_types::{
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button,
-    control_button, edited_query, edited_text, gutter_handle, icon_button, muted_text,
-    scrolled_rows, search_field, split_gutter, split_handle, surface, text_input, toolbar_divider,
-    viewport_rows,
+    ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
+    edited_text, gutter_handle, icon_button, muted_text, scrolled_rows, search_field, split_gutter,
+    split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -33,7 +32,7 @@ use crate::element_ids::{
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
     VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
@@ -54,11 +53,12 @@ use crate::model::{
     MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
     RemoteHostState, RepositoryData, RepositoryPullRequestsAction, RepositoryPullRequestsModel,
     RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction, StackModel,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackAction,
+    StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect,
+    WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect, worktree_rows,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -154,6 +154,7 @@ pub struct RepositoryView {
     graph_hover: Option<GraphHover>,
     graph_hover_epoch: u64,
     centre_tab: CentreTab,
+    subview: RepositorySubview,
     history_menu_open: bool,
     context: ContextMenu,
     toolbar_menu: Option<ToolbarMenu>,
@@ -287,6 +288,7 @@ impl RepositoryView {
             graph_hover: None,
             graph_hover_epoch: 0,
             centre_tab: CentreTab::default(),
+            subview: RepositorySubview::default(),
             history_menu_open: false,
             context: ContextMenu::default(),
             toolbar_menu: None,
@@ -448,7 +450,7 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
-                if self.stack.is_open() {
+                if self.subview == RepositorySubview::Stacks {
                     let wanted = self.stack.selected_id();
                     self.load_stacks(wanted, cx);
                 }
@@ -522,6 +524,8 @@ impl RepositoryView {
     }
 
     fn close_panels(&mut self) {
+        self.subview = RepositorySubview::History;
+        self.card.dismiss();
         RepositorySurfaces {
             commands: &mut self.commands,
             operations: &mut self.operations,
@@ -2236,16 +2240,30 @@ impl RepositoryView {
     }
 
     fn show_history(&mut self, cx: &mut Context<Self>) {
-        self.close_panels();
-        cx.notify();
+        self.show_subview(RepositorySubview::History, cx);
+    }
+
+    pub fn subview(&self) -> RepositorySubview {
+        self.subview
+    }
+
+    pub fn show_subview(&mut self, subview: RepositorySubview, cx: &mut Context<Self>) {
+        match subview {
+            RepositorySubview::History => {
+                self.close_panels();
+                cx.notify();
+            }
+            RepositorySubview::PullRequests => {
+                self.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
+            }
+            RepositorySubview::Stacks => self.stack_action(StackAction::Open, cx),
+            RepositorySubview::Issues => self.issues_action(IssuesAction::Open, cx),
+            RepositorySubview::Insights => self.insights_action(InsightsAction::Open, cx),
+        }
     }
 
     fn history_active(&self) -> bool {
-        !self.issues.is_open()
-            && !self.stack.is_open()
-            && !self.repository_pull_requests.is_open()
-            && !self.insights.is_open()
-            && self.settings.tab().is_none()
+        self.subview == RepositorySubview::History && self.settings.tab().is_none()
     }
 
     fn segment(
@@ -2266,31 +2284,57 @@ impl RepositoryView {
         }
     }
 
-    fn view_segments(&self, cx: &mut Context<Self>) -> Vec<Segment> {
-        let stack_action =
-            if self.stack.is_open() { StackAction::Close } else { StackAction::Open };
-        let history = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.show_history(cx)));
-        let pull_requests = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.pull_requests_action(RepositoryPullRequestsAction::Open, cx)
-        }));
-        let stacks = Box::new(
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.stack_action(stack_action, cx)),
+    fn subview_segment(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        subview: RepositorySubview,
+        cx: &mut Context<Self>,
+    ) -> Segment {
+        let on_click = Box::new(
+            cx.listener(move |this, _: &ClickEvent, _, cx| this.show_subview(subview, cx)),
         );
-        let issues =
-            Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.issues_action(IssuesAction::Open, cx)
-            }));
+        self.segment(
+            id,
+            label,
+            self.subview == subview && self.settings.tab().is_none(),
+            on_click,
+            cx,
+        )
+    }
+
+    fn view_segments(&self, cx: &mut Context<Self>) -> Vec<Segment> {
         vec![
-            self.segment(VIEW_HISTORY_ID, copy::VIEW_HISTORY, self.history_active(), history, cx),
-            self.segment(
-                REPO_PR_OPEN_ID,
-                copy::VIEW_PRS,
-                self.repository_pull_requests.is_open(),
-                pull_requests,
+            self.subview_segment(
+                VIEW_HISTORY_ID,
+                copy::VIEW_HISTORY,
+                RepositorySubview::History,
                 cx,
             ),
-            self.segment(STACK_TOGGLE_ID, copy::STACK_TOGGLE, self.stack.is_open(), stacks, cx),
-            self.segment(ISSUES_BUTTON_ID, copy::ISSUES_TITLE, self.issues.is_open(), issues, cx),
+            self.subview_segment(
+                REPO_PR_OPEN_ID,
+                copy::VIEW_PRS,
+                RepositorySubview::PullRequests,
+                cx,
+            ),
+            self.subview_segment(
+                STACK_TOGGLE_ID,
+                copy::STACK_TOGGLE,
+                RepositorySubview::Stacks,
+                cx,
+            ),
+            self.subview_segment(
+                ISSUES_BUTTON_ID,
+                copy::ISSUES_TITLE,
+                RepositorySubview::Issues,
+                cx,
+            ),
+            self.subview_segment(
+                INSIGHTS_OPEN_ID,
+                copy::INSIGHTS_OPEN,
+                RepositorySubview::Insights,
+                cx,
+            ),
         ]
     }
 
@@ -2350,8 +2394,7 @@ impl RepositoryView {
             .child(repository)
             .child(branch)
             .child(toolbar_divider())
-            .child(segmented_control(self.view_segments(cx)))
-            .child(self.panel_buttons(cx));
+            .child(segmented_control(self.view_segments(cx)));
         surface(SurfaceVariant::Island)
             .debug_selector(|| REPOSITORY_TOOLBAR_SELECTOR.to_owned())
             .flex_row()
@@ -2365,29 +2408,12 @@ impl RepositoryView {
             .child(self.toolbar_actions(compact, cx))
     }
 
-    fn panel_button(
+    fn history_columns(
         &self,
-        id: &'static str,
-        glyph: IconName,
-        label: &'static str,
-        on_click: ClickHandler,
+        data: &RepositoryData,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let enabled = matches!(self.state, RepositoryState::Ready(_));
-        let button = control_button(id, glyph, Some(label.into()), label.into(), enabled, on_click)
-            .debug_selector(move || id.to_owned())
-            .h(px(theme::SEGMENT_TRACK_HEIGHT_PX));
-        self.toolbar_focus.wrap(button, &id.into(), cx)
-    }
-
-    fn panel_buttons(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let insights = Box::new(cx.listener(|this, _: &ClickEvent, _, cx| {
-            this.insights_action(InsightsAction::Open, cx)
-        }));
-        self.panel_button(INSIGHTS_OPEN_ID, IconName::Gauge, copy::INSIGHTS_OPEN, insights, cx)
-    }
-
-    fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
+    ) -> Div {
         let entity = cx.entity();
         let select_entity = entity.clone();
         let on_select: SelectRef = Rc::new(move |id: &str, cx: &mut App| {
@@ -2736,6 +2762,37 @@ impl RepositoryView {
             .then(|| self.split_handle(INSPECTOR_SPLIT_HANDLE_ID, SplitSide::Inspector, cx));
         div()
             .flex()
+            .flex_1()
+            .min_h_0()
+            .child(sidebar)
+            .child(split_gutter(handle))
+            .child(workbench(bar, body, diff, diff_handle, self.diff_focused, self.diff_height))
+            .child(split_gutter(inspector_handle))
+            .child(detail)
+    }
+
+    fn subview_body(panel: Div) -> Div {
+        div()
+            .id(REPOSITORY_SUBVIEW_ID)
+            .debug_selector(|| REPOSITORY_SUBVIEW_ID.to_owned())
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(panel)
+    }
+
+    fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
+        let content = match self.subview {
+            RepositorySubview::History => self.history_columns(data, window, cx),
+            RepositorySubview::PullRequests => Self::subview_body(self.pull_requests_panel(cx)),
+            RepositorySubview::Stacks => Self::subview_body(self.stack_panel(window, cx)),
+            RepositorySubview::Issues => Self::subview_body(self.issues_panel(window, cx)),
+            RepositorySubview::Insights => Self::subview_body(self.insights_panel(window, cx)),
+        };
+        div()
+            .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
@@ -2752,24 +2809,7 @@ impl RepositoryView {
             }))
             .children(self.workers_panel(window, cx))
             .children(self.dependency_banner())
-            .child(
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .child(sidebar)
-                    .child(split_gutter(handle))
-                    .child(workbench(
-                        bar,
-                        body,
-                        diff,
-                        diff_handle,
-                        self.diff_focused,
-                        self.diff_height,
-                    ))
-                    .child(split_gutter(inspector_handle))
-                    .child(detail),
-            )
+            .child(content)
     }
 }
 
@@ -2893,12 +2933,8 @@ impl Render for RepositoryView {
             .children(self.command_panel(cx))
             .children(self.operation_panels(window, cx))
             .children(self.settings_panel(cx))
-            .children(self.pull_requests_panel(cx))
             .children(self.management_panel(window, cx))
-            .children(self.insights_panel(window, cx))
             .children(self.history_purge_panel(cx))
-            .children(self.stack_panel(window, cx))
-            .children(self.issues_panel(window, cx))
             .child(body)
             .children(self.context_panel(window, cx))
     }

@@ -6,12 +6,14 @@ use gpui::{
     WeakEntity, Window,
 };
 
-use super::{RepositoryState, RepositoryView};
+use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
-use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
+use crate::model::{
+    RepositorySubview, StackAction, StackField, StackOutcome, StackPlan, StackRefusal,
+};
 use crate::organisms::{StackHandler, stack_panel};
 
 impl RepositoryView {
@@ -19,10 +21,10 @@ impl RepositoryView {
         match action {
             StackAction::Open => {
                 self.close_panels();
+                self.subview = RepositorySubview::Stacks;
                 self.stack.open();
                 self.load_stacks(None, cx);
             }
-            StackAction::Close => self.stack.close(),
             StackAction::Refresh => {
                 let wanted = self.stack.selected_id();
                 self.load_stacks(wanted, cx);
@@ -153,10 +155,7 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
-        if !self.stack.is_open() || !matches!(self.state, RepositoryState::Ready(_)) {
-            return None;
-        }
+    pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let inputs = vec![
             self.stack_input(
                 StackField::Name,
@@ -183,12 +182,7 @@ impl RepositoryView {
                 cx,
             ),
         ];
-        Some(stack_panel(
-            &self.stack.body(),
-            inputs,
-            self.stack.confirmation(),
-            &self.stack_handler(cx),
-        ))
+        stack_panel(&self.stack.body(), inputs, self.stack.confirmation(), &self.stack_handler(cx))
     }
 
     fn stack_input(

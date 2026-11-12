@@ -80,7 +80,6 @@ impl IssueSort {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IssuesAction {
     Open,
-    Close,
     Refresh,
     CycleState,
     CycleSort,

@@ -37,11 +37,25 @@ pub const INSIGHTS_WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sa
 pub const INSIGHTS_SELECTED_DAYS_MID: &str = " to ";
 pub const INSIGHTS_SELECTED_WEEKDAY_LEAD: &str = " \u{b7} ";
 pub const INSIGHTS_SELECTED_HOUR_SUFFIX: &str = ":00";
-pub const INSIGHTS_COMMITS_NOUN: &str = " commits";
 pub const INSIGHTS_LINES_ADDED_SIGN: &str = "+";
 pub const INSIGHTS_LINES_DELETED_SIGN: &str = "-";
 pub const INSIGHTS_AUTHOR_SEPARATOR: &str = " \u{b7} ";
 
 pub fn insights_progress(indexed: u64) -> String {
     format!("{INSIGHTS_INCOMPLETE} ({indexed})")
+}
+
+pub fn insights_selected_days(from: &str, through: &str) -> String {
+    format!("{from}{INSIGHTS_SELECTED_DAYS_MID}{through}")
+}
+
+pub fn insights_selected_slot(weekday: &str, hour: u8) -> String {
+    format!("{INSIGHTS_SELECTED_WEEKDAY_LEAD}{weekday} {hour:02}{INSIGHTS_SELECTED_HOUR_SUFFIX}")
+}
+
+pub fn insights_byline(author: &str, date: Option<&str>) -> String {
+    match date {
+        Some(date) => format!("{author}{INSIGHTS_AUTHOR_SEPARATOR}{date}"),
+        None => author.to_owned(),
+    }
 }

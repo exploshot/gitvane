@@ -1039,6 +1039,13 @@ pub const INSIGHTS_VOLUME_SELECTOR: &str = "insights-volume";
 pub const INSIGHTS_CHURN_SELECTOR: &str = "insights-churn";
 pub const INSIGHTS_LARGEST_SELECTOR: &str = "insights-largest";
 pub const INSIGHTS_MATCHES_SELECTOR: &str = "insights-matches";
+pub const INSIGHTS_CALENDAR_GRID_SELECTOR: &str = "insights-calendar-grid";
+pub const INSIGHTS_VOLUME_BARS_SELECTOR: &str = "insights-volume-bars";
+pub const INSIGHTS_CHURN_BARS_SELECTOR: &str = "insights-churn-bars";
+pub const INSIGHTS_GROUP_DAY_SLUG: &str = "day";
+pub const INSIGHTS_GROUP_WEEK_SLUG: &str = "week";
+pub const INSIGHTS_GROUP_MONTH_SLUG: &str = "month";
+pub const INSIGHTS_PRESET_ALL_SLUG: &str = "all";
 pub const INSIGHTS_FROM_ID: &str = "insights-from";
 pub const INSIGHTS_THROUGH_ID: &str = "insights-through";
 pub const INSIGHTS_CLEAR_ID: &str = "insights-clear-selection";
@@ -1064,7 +1071,6 @@ pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }
-pub const INSIGHTS_SCROLL_ID: &str = "insights-scroll";
 pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 

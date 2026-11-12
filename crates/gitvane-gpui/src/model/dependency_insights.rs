@@ -74,6 +74,7 @@ fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
 
 impl DependencyInsightsModel {
     pub fn set_commit(&mut self, head: &str, parents: &[String]) {
+        self.generation += 1;
         self.scope = Some((head.to_owned(), parents.first().cloned()));
         self.summary = None;
     }

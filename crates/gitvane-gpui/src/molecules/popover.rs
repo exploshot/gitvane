@@ -64,16 +64,20 @@ pub fn hovercard_host(
     anchor_x_px: f32,
     row_height_px: f32,
 ) -> Div {
-    let overhang_px = theme::COMMIT_CARD_WINDOW_MARGIN_PX - theme::COMMIT_CARD_GAP_PX;
+    let card_inset_px = theme::COMMIT_CARD_WINDOW_MARGIN_PX + theme::PANEL_BORDER_PX;
+    let host_top_px = card_inset_px - theme::COMMIT_CARD_GAP_PX;
+    let below_offset_px = row_height_px - theme::PANEL_BORDER_PX + theme::COMMIT_CARD_GAP_PX
+        - host_top_px
+        - card_inset_px;
     div()
         .absolute()
-        .top(px(overhang_px))
+        .top(px(host_top_px))
         .left(px(anchor_x_px - theme::COMMIT_CARD_WINDOW_MARGIN_PX))
         .child(floating(
             panel,
             Placement {
                 anchor: Anchor::TopLeft,
-                offset_y_px: row_height_px - overhang_px - overhang_px,
+                offset_y_px: below_offset_px,
                 inset_px: theme::COMMIT_CARD_WINDOW_MARGIN_PX,
                 fit: Fit::SwitchVertical,
             },

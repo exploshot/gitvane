@@ -2262,10 +2262,6 @@ impl RepositoryView {
         }
     }
 
-    fn history_active(&self) -> bool {
-        self.subview == RepositorySubview::History && self.settings.tab().is_none()
-    }
-
     fn segment(
         &self,
         id: &'static str,

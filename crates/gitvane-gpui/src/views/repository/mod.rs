@@ -2814,7 +2814,7 @@ impl RepositoryView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(panel)
+            .child(panel.flex_1())
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {

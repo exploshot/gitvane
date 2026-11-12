@@ -214,6 +214,8 @@ fn switching_from_the_active_checkout_diff_to_a_linked_worktree_shows_only_its_s
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
+    mounted.click(CENTRE_TAB_COMMITS_ID);
+    mounted.wait_for(&linked_row(&fixture));
     mounted.click(&linked_row(&fixture));
     mounted.wait_for(&working_row_selector(1));
     assert_eq!(mounted.file_rows(), TRACKED_FILES.len());

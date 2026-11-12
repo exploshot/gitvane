@@ -79,8 +79,23 @@ struct MatchCount {
     indices: Rc<[usize]>,
 }
 
+#[derive(Debug)]
+struct Staged {
+    rows: GraphRows,
+    dates: Vec<String>,
+    target: usize,
+}
+
+impl Staged {
+    fn settled(&self, limit: usize) -> bool {
+        let len = self.rows.nodes().len();
+        !self.rows.has_more() || len >= limit || len >= self.target
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
+    staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     rows: GraphRows,
     dates: Vec<String>,
@@ -154,7 +169,16 @@ impl GraphModel {
         self.match_count.take();
     }
 
+    pub fn staging(&self) -> bool {
+        self.staged.is_some()
+    }
+
     pub fn begin_reload(&mut self) -> u64 {
+        self.staged = (!self.is_empty()).then(|| Staged {
+            rows: GraphRows::default(),
+            dates: Vec::new(),
+            target: self.len(),
+        });
         self.fresh = true;
         self.loading = false;
         self.failed = false;
@@ -173,13 +197,17 @@ impl GraphModel {
         if self.loading || self.failed || self.exhausted() {
             return Ok(None);
         }
-        let loaded = if self.fresh { 0 } else { self.len() };
+        let (loaded, cursor) = match &self.staged {
+            Some(staged) => (staged.rows.nodes().len(), staged.rows.cursor().cloned()),
+            None if self.fresh => (0, None),
+            None => (self.len(), self.rows.cursor().cloned()),
+        };
         let remaining = u32::try_from(Self::node_limit().saturating_sub(loaded))
             .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })?;
         self.loading = true;
         Ok(Some(PageRequest {
             generation: self.gate.current(),
-            cursor: if self.fresh { None } else { self.rows.cursor().cloned() },
+            cursor,
             limit: remaining.min(DEFAULT_GRAPH_PAGE_SIZE),
         }))
     }
@@ -196,17 +224,11 @@ impl GraphModel {
                 .iter()
                 .map(|node| commit_date(&node.author))
                 .collect::<Result<Vec<_>>>()?;
-            if self.fresh {
-                self.rows = GraphRows::default();
-                self.dates.clear();
-            }
-            self.rows.append(page, Self::node_limit())?;
-            self.dates.extend(dates);
-            Ok(())
+            self.absorb(page, dates)
         });
         match appended {
             Ok(()) => {
-                self.fresh = false;
+                self.fresh = self.staged.is_some();
                 self.restarts = 0;
                 PageEffect::Applied
             }
@@ -218,10 +240,31 @@ impl GraphModel {
         }
     }
 
+    fn absorb(&mut self, page: GraphPage, dates: Vec<String>) -> Result<()> {
+        let Some(mut staged) = self.staged.take() else {
+            if self.fresh {
+                self.rows = GraphRows::default();
+                self.dates.clear();
+            }
+            self.rows.append(page, Self::node_limit())?;
+            self.dates.extend(dates);
+            return Ok(());
+        };
+        staged.rows.append(page, Self::node_limit())?;
+        staged.dates.extend(dates);
+        if staged.settled(Self::node_limit()) {
+            self.rows = staged.rows;
+            self.dates = staged.dates;
+        } else {
+            self.staged = Some(staged);
+        }
+        Ok(())
+    }
+
     pub fn status(&self) -> GraphStatus {
         if self.failed {
             GraphStatus::Failed
-        } else if self.loading || self.fresh && self.is_empty() {
+        } else if self.loading && !self.fresh || self.fresh && self.is_empty() {
             GraphStatus::Loading
         } else if self.is_empty() {
             GraphStatus::Empty

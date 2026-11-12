@@ -264,7 +264,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'repository_model', 57),
     ('gitvane-gpui', 'repository_pull_requests', 9),
     ('gitvane-core', 'repository_pull_requests', 4),
-    ('gitvane-gpui', 'commit_graph', 95),
+    ('gitvane-gpui', 'commit_graph', 98),
     ('gitvane-gpui', 'diff_viewer', 24),
     ('gitvane-gpui', 'diff_presentation', 18),
     ('gitvane-gpui', 'diff_context', 12),
@@ -293,6 +293,7 @@ ADDITIONAL_TESTS = (
     ('gitvane-gpui', 'remote_worker_panel', 8),
     ('gitvane-gpui', 'remote_worker_view', 37),
     ('gitvane-gpui', 'messages_tracing', 1),
+    ('gitvane-gpui', 'watch_refresh', 7),
 )
 TOOLS_CI_TEST_COUNT = 905
 TOOLS_CI_TEST_DIGEST = 'edee46477540a2aa245ca4be676fe5dc43721924c891bd2fbd4e7187c0730c90'
@@ -374,9 +375,10 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/settings_view': '0c7769f0e597cc1645dca308496e7b674d9e4b58088cada9b91327069f6fbe53',
     'gitvane-gpui/commit_detail': 'c64a2b7313bc242180a0a65665f20a12f640d7a01d3f080f0b9784f0b74d79e3',
     'gitvane-gpui/changed_files': '5c309af59c7a020c56e57daa88b4864f6c65f4a35015a2e9438bd5d09650676d',
-    'gitvane-gpui/commit_graph': '1dbecd98dfbad9ccdfc3a5fb78fa78a991f233c5992acd3f9521f6dd25bde316',
+    'gitvane-gpui/commit_graph': 'df798fd16bba3b808fcde80749270660d043161ff95ee894a472188101d5b449',
     'gitvane-gpui/working_tree': '28740de8b2b5b5aa4003505a1dbb3bb1867d74735bb129f094b0ee421c673e22',
     'gitvane-gpui/repository_commands': '769321c89564feb597674f67f670a3d63108500d14323dc12873b53d0184e7f2',
+    'gitvane-gpui/watch_refresh': 'ce663264ef0dd2e5b3f273f07600686fa59ef914e3fa8e99ffe95558905d9f08',
     'gitvane-gpui/messages_tracing': '6ac923bf43571caad7002b4d8b49ae70c0599744fb8ecff2693f44c5c4fbb86c',
     'gitvane-gpui/remote_worker_view': 'd0ba4fa15c7352919bdd949aaf68a7ba6326650b1925856274af0390fa123e28',
     'gitvane-gpui/remote_workers': '226c0ca3545ee2859c5cc4ab04e04272524f3f720d10d37cfe1739b6832c98f1',

@@ -65,6 +65,7 @@ const PAGE_ROWS: usize = 50;
 const VIEWPORT_ROWS: usize = 10;
 const VIEWPORT_PX: f32 = 900.0;
 const RESTART_LIMIT: usize = 4;
+const REPLACEMENT_FIRST: usize = 1_000;
 const NULL_DEVICE: &str = "/dev/null";
 
 fn sha(index: usize) -> String {
@@ -249,6 +250,53 @@ fn stale_page_never_overwrites_a_newer_load() {
     assert_eq!(current.generation, second);
     assert_eq!(model.apply(second, Ok(page(SNAPSHOT, 0, 7, false))), PageEffect::Applied);
     assert_eq!(model.len(), 7);
+}
+
+#[test]
+fn a_reload_swaps_in_only_when_the_staged_rows_reach_the_old_length() {
+    let old = PAGE_ROWS * 2;
+    let mut model = loaded(old);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let first = page(SNAPSHOT, REPLACEMENT_FIRST, PAGE_ROWS, true);
+    assert_eq!(model.apply(generation, Ok(first)), PageEffect::Applied);
+    assert!(model.staging());
+    assert_eq!(model.len(), old);
+    assert!(model.locate(&sha(0)).is_some());
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_none());
+    issue(&mut model);
+    let second = page(SNAPSHOT, REPLACEMENT_FIRST + PAGE_ROWS, PAGE_ROWS, true);
+    assert_eq!(model.apply(generation, Ok(second)), PageEffect::Applied);
+    assert!(!model.staging());
+    assert_eq!(model.len(), old);
+    assert!(model.locate(&sha(0)).is_none());
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_some());
+}
+
+#[test]
+fn a_reload_of_a_shorter_history_swaps_in_when_the_history_ends() {
+    let mut model = loaded(PAGE_ROWS * 2);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let shorter = page(SNAPSHOT, REPLACEMENT_FIRST, PAGE_ROWS, false);
+    assert_eq!(model.apply(generation, Ok(shorter)), PageEffect::Applied);
+    assert!(!model.staging());
+    assert_eq!(model.len(), PAGE_ROWS);
+    assert!(model.locate(&sha(REPLACEMENT_FIRST)).is_some());
+}
+
+#[test]
+fn a_failed_staged_reload_keeps_the_old_rows_and_reports_failure() {
+    let mut model = loaded(PAGE_ROWS);
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let effect = model.apply(generation, Err(Error::Validation { reason: "boom".to_owned() }));
+    assert!(matches!(effect, PageEffect::Failed(_)));
+    assert_eq!(model.status(), GraphStatus::Failed);
+    assert_eq!(model.len(), PAGE_ROWS);
+    assert!(model.locate(&sha(0)).is_some());
+    model.begin_reload();
+    assert_ne!(model.status(), GraphStatus::Failed);
 }
 
 #[test]

@@ -7,6 +7,10 @@ use shared_types::repository_insights::{
 };
 
 use crate::copy;
+use crate::element_ids::{
+    INSIGHTS_GROUP_DAY_SLUG, INSIGHTS_GROUP_MONTH_SLUG, INSIGHTS_GROUP_WEEK_SLUG,
+    INSIGHTS_PRESET_ALL_SLUG,
+};
 use crate::theme;
 
 pub const DAY_SECONDS: i64 = 86_400;
@@ -27,7 +31,6 @@ const QUIET_DAY_COMMITS: u64 = 0;
 const PRESET_MONTH_DAYS: i64 = 30;
 const PRESET_QUARTER_DAYS: i64 = 90;
 const PRESET_YEAR_DAYS: i64 = 365;
-const PRESET_ALL_SLUG: &str = "all";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InsightsPreset {
@@ -42,7 +45,7 @@ impl InsightsPreset {
 
     pub fn slug(self) -> String {
         match self {
-            Self::All => PRESET_ALL_SLUG.to_owned(),
+            Self::All => INSIGHTS_PRESET_ALL_SLUG.to_owned(),
             _ => self.days().to_string(),
         }
     }
@@ -75,9 +78,9 @@ impl InsightsPreset {
 
 pub fn grouping_slug(grouping: ActivityGrouping) -> &'static str {
     match grouping {
-        ActivityGrouping::Day => "day",
-        ActivityGrouping::Week => "week",
-        ActivityGrouping::Month => "month",
+        ActivityGrouping::Day => INSIGHTS_GROUP_DAY_SLUG,
+        ActivityGrouping::Week => INSIGHTS_GROUP_WEEK_SLUG,
+        ActivityGrouping::Month => INSIGHTS_GROUP_MONTH_SLUG,
     }
 }
 
@@ -229,8 +232,7 @@ pub struct BarCell {
 pub struct CommitLine {
     pub sha: String,
     pub summary: String,
-    pub author: String,
-    pub date: String,
+    pub byline: String,
     pub additions: u64,
     pub deletions: u64,
 }
@@ -256,15 +258,15 @@ pub enum InsightsBody {
     Ready(Box<InsightsReady>),
 }
 
-fn commit_line(commit: &ActivityCommit) -> Option<CommitLine> {
-    Some(CommitLine {
+fn commit_line(commit: &ActivityCommit) -> CommitLine {
+    let date = day_label(commit.timestamp.div_euclid(DAY_SECONDS));
+    CommitLine {
         sha: commit.sha.chars().take(theme::SHORT_SHA_LEN).collect(),
         summary: commit.summary.clone(),
-        author: commit.author.clone(),
-        date: day_label(commit.timestamp.div_euclid(DAY_SECONDS))?,
+        byline: copy::insights_byline(&commit.author, date.as_deref()),
         additions: commit.additions,
         deletions: commit.deletions,
-    })
+    }
 }
 
 fn unavailable_line(reason: ActivityUnavailableReason) -> &'static str {
@@ -467,16 +469,12 @@ impl InsightsModel {
                     calendar: self.calendar_grid(calendar, today),
                     punch: self.punch_cells(punch_card),
                     volume: self.volume_bars(volume),
-                    largest: largest
-                        .iter()
-                        .take(self.largest_limit)
-                        .filter_map(commit_line)
-                        .collect(),
+                    largest: largest.iter().take(self.largest_limit).map(commit_line).collect(),
                     largest_more: largest.len() > self.largest_limit,
                     selection: self.selection_label(today),
                     matches: matches
                         .as_ref()
-                        .map(|found| found.commits.iter().filter_map(commit_line).collect()),
+                        .map(|found| found.commits.iter().map(commit_line).collect()),
                     matches_more: matches.as_ref().is_some_and(|found| found.has_more),
                 }))
             }
@@ -549,7 +547,7 @@ impl InsightsModel {
         };
         let peak_commits = volume.iter().map(|period| period.commits).fold(0, u64::max);
         let peak_lines =
-            volume.iter().map(|period| period.additions.max(period.deletions)).fold(0, u64::max);
+            volume.iter().map(|period| period.additions + period.deletions).fold(0, u64::max);
         volume
             .iter()
             .map(|period| BarCell {
@@ -564,20 +562,17 @@ impl InsightsModel {
 
     fn selection_label(&self, today: i64) -> Option<String> {
         let selection = self.selection(today)?;
+        let from = day_label(selection.from_day)?;
         let mut label = if selection.from_day == selection.through_day {
-            day_label(selection.from_day)?
+            from
         } else {
-            format!(
-                "{}{}{}",
-                day_label(selection.from_day)?,
-                copy::INSIGHTS_SELECTED_DAYS_MID,
-                day_label(selection.through_day)?
-            )
+            copy::insights_selected_days(&from, &day_label(selection.through_day)?)
         };
         if let (Some(weekday), Some(hour)) = (selection.weekday, selection.hour) {
-            label.push_str(copy::INSIGHTS_SELECTED_WEEKDAY_LEAD);
-            label.push_str(copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS]);
-            label.push_str(&format!(" {hour:02}{}", copy::INSIGHTS_SELECTED_HOUR_SUFFIX));
+            label.push_str(&copy::insights_selected_slot(
+                copy::INSIGHTS_WEEKDAYS[usize::from(weekday) % WEEKDAYS],
+                hour,
+            ));
         }
         Some(label)
     }

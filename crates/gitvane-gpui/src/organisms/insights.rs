@@ -1,14 +1,15 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px, rgb};
+use gpui::{Div, Stateful, div, px};
 use shared_types::repository_insights::ActivityGrouping;
 
 use crate::atoms::{action_click, muted_text, section_title, tab_pill, text_action};
 use crate::copy;
 use crate::element_ids::{
-    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_SELECTOR, INSIGHTS_CLEAR_ID,
-    INSIGHTS_LARGEST_SELECTOR, INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR,
-    INSIGHTS_NOTICE_SELECTOR, INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR,
-    INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID, INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
+    INSIGHTS_CALENDAR_SELECTOR, INSIGHTS_CHURN_BARS_SELECTOR, INSIGHTS_CHURN_SELECTOR,
+    INSIGHTS_CLEAR_ID, INSIGHTS_CONTROLS_SELECTOR, INSIGHTS_LARGEST_SELECTOR,
+    INSIGHTS_LOAD_MORE_ID, INSIGHTS_MATCHES_SELECTOR, INSIGHTS_NOTICE_SELECTOR,
+    INSIGHTS_PANEL_SELECTOR, INSIGHTS_PUNCH_SELECTOR, INSIGHTS_REFRESH_ID, INSIGHTS_SHOW_MORE_ID,
+    INSIGHTS_STATS_SELECTOR, INSIGHTS_VOLUME_BARS_SELECTOR, INSIGHTS_VOLUME_SELECTOR,
     insights_group_id, insights_range_id,
 };
 use crate::model::{
@@ -24,6 +25,7 @@ use crate::theme;
 fn chart_section(title: &'static str, selector: &'static str, chart: Div) -> Div {
     div()
         .debug_selector(move || selector.to_owned())
+        .w_full()
         .flex()
         .flex_col()
         .gap_1()
@@ -38,6 +40,7 @@ fn controls(
     on_action: &InsightsHandler,
 ) -> Div {
     div()
+        .debug_selector(|| INSIGHTS_CONTROLS_SELECTOR.to_owned())
         .flex()
         .items_center()
         .gap_2()
@@ -73,6 +76,8 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
     let matches_more =
         ready.matches_more.then_some((copy::INSIGHTS_LOAD_MORE, InsightsAction::LoadMoreMatches));
     div()
+        .w_full()
+        .flex_1()
         .flex()
         .flex_col()
         .gap_3()
@@ -80,6 +85,7 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
         .child(
             div()
                 .debug_selector(|| INSIGHTS_STATS_SELECTOR.to_owned())
+                .w_full()
                 .flex()
                 .gap_4()
                 .children(ready.stats.iter().map(stat_tile)),
@@ -94,16 +100,22 @@ fn ready_body(ready: &InsightsReady, on_action: &InsightsHandler) -> Div {
             INSIGHTS_PUNCH_SELECTOR,
             punch_grid(&ready.punch, PUNCH_HOURS, on_action),
         ))
-        .child(chart_section(
-            copy::INSIGHTS_VOLUME,
-            INSIGHTS_VOLUME_SELECTOR,
-            bar_chart(&ready.volume, volume_segments, on_action),
-        ))
-        .child(chart_section(
-            copy::INSIGHTS_CHURN,
-            INSIGHTS_CHURN_SELECTOR,
-            bar_chart(&ready.volume, churn_segments, on_action),
-        ))
+        .child(
+            chart_section(
+                copy::INSIGHTS_VOLUME,
+                INSIGHTS_VOLUME_SELECTOR,
+                bar_chart(&ready.volume, volume_segments, INSIGHTS_VOLUME_BARS_SELECTOR, on_action),
+            )
+            .flex_1(),
+        )
+        .child(
+            chart_section(
+                copy::INSIGHTS_CHURN,
+                INSIGHTS_CHURN_SELECTOR,
+                bar_chart(&ready.volume, churn_segments, INSIGHTS_CHURN_BARS_SELECTOR, on_action),
+            )
+            .flex_1(),
+        )
         .child(chart_section(
             copy::INSIGHTS_LARGEST,
             INSIGHTS_LARGEST_SELECTOR,
@@ -156,13 +168,13 @@ pub fn insights_panel(
     };
     div()
         .debug_selector(|| INSIGHTS_PANEL_SELECTOR.to_owned())
+        .w_full()
+        .flex_1()
         .flex()
         .flex_col()
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .child(
             div()
                 .flex()

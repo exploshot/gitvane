@@ -2,7 +2,7 @@ use std::path::Path;
 
 use git2::{Repository, Signature, Time};
 use gitvane_core::dependency_local::{DEPENDENCY_SOURCE_FILES, diff_summary, is_dependency_source};
-use shared_types::DependencyInsightSettings;
+use shared_types::{DEPENDENCY_ECOSYSTEMS, DependencyInsightSettings};
 
 const MANIFEST: &str = "Cargo.toml";
 const UNTOUCHED_MANIFEST: &str = "package.json";
@@ -10,7 +10,7 @@ const BASE_MANIFEST: &str = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\
 const HEAD_MANIFEST: &str =
     "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
 const COMMIT_TIME: i64 = 1_700_000_000;
-const MIN_SOURCE_FILES: usize = 4;
+const FILES_PER_ECOSYSTEM: usize = 2;
 
 fn commit(repository: &Repository, content: &str, parent: Option<git2::Oid>) -> String {
     let root = repository.workdir().expect("fixture workdir");
@@ -89,6 +89,6 @@ fn source_files_match_at_any_depth_and_nothing_else() {
         assert!(!is_dependency_source(&format!("nested/not-{name}")), "{name}");
         recognised += 1;
     }
-    assert!(recognised >= MIN_SOURCE_FILES);
+    assert_eq!(recognised, DEPENDENCY_ECOSYSTEMS.len() * FILES_PER_ECOSYSTEM);
     assert!(!is_dependency_source("README.md"));
 }

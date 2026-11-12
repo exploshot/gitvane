@@ -1040,6 +1040,15 @@ pub const INSIGHTS_VOLUME_SELECTOR: &str = "insights-volume";
 pub const INSIGHTS_CHURN_SELECTOR: &str = "insights-churn";
 pub const INSIGHTS_LARGEST_SELECTOR: &str = "insights-largest";
 pub const INSIGHTS_MATCHES_SELECTOR: &str = "insights-matches";
+pub const INSIGHTS_CALENDAR_GRID_SELECTOR: &str = "insights-calendar-grid";
+pub const INSIGHTS_VOLUME_BARS_SELECTOR: &str = "insights-volume-bars";
+pub const INSIGHTS_CHURN_BARS_SELECTOR: &str = "insights-churn-bars";
+pub const INSIGHTS_CONTROLS_SELECTOR: &str = "insights-controls";
+pub const INSIGHTS_CALENDAR_CELL_SELECTOR: &str = "insights-calendar-cell";
+pub const INSIGHTS_GROUP_DAY_SLUG: &str = "day";
+pub const INSIGHTS_GROUP_WEEK_SLUG: &str = "week";
+pub const INSIGHTS_GROUP_MONTH_SLUG: &str = "month";
+pub const INSIGHTS_PRESET_ALL_SLUG: &str = "all";
 pub const INSIGHTS_FROM_ID: &str = "insights-from";
 pub const INSIGHTS_THROUGH_ID: &str = "insights-through";
 pub const INSIGHTS_CLEAR_ID: &str = "insights-clear-selection";
@@ -1049,6 +1058,7 @@ const INSIGHTS_RANGE_PREFIX: &str = "insights-range-";
 const INSIGHTS_GROUP_PREFIX: &str = "insights-group-";
 const INSIGHTS_DAY_PREFIX: &str = "insights-day-";
 const INSIGHTS_PUNCH_PREFIX: &str = "insights-punch-";
+const INSIGHTS_CALENDAR_COLUMN_PREFIX: &str = "insights-calendar-column-";
 const INSIGHTS_PERIOD_PREFIX: &str = "insights-period-";
 pub fn insights_range_id(slug: &str) -> SharedString {
     SharedString::from(format!("{INSIGHTS_RANGE_PREFIX}{slug}"))
@@ -1061,6 +1071,12 @@ pub fn insights_day_id(day: i64) -> SharedString {
 }
 pub fn insights_punch_id(weekday: u8, hour: u8) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PUNCH_PREFIX}{weekday}-{hour}"))
+}
+pub fn insights_calendar_column_selector(index: usize) -> String {
+    format!("{INSIGHTS_CALENDAR_COLUMN_PREFIX}{index}")
+}
+pub fn insights_bar_selector(chart: &str, index: usize) -> String {
+    format!("{chart}-bar-{index}")
 }
 pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))

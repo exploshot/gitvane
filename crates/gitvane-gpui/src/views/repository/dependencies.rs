@@ -41,9 +41,7 @@ impl RepositoryView {
             }
             Err(error) => {
                 if self.dependencies.fail(generation) {
-                    self.messages.update(cx, |messages, cx| {
-                        messages.push(copy::DEPENDENCY_FAILED, Some(error.to_string()), cx)
-                    });
+                    self.report_operation_error(copy::DEPENDENCY_FAILED, &error, cx);
                 }
             }
         }

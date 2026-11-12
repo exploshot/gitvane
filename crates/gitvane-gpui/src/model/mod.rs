@@ -121,7 +121,7 @@ pub use graph::{
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
-pub use graph_worktrees::{WorktreeRowView, worktree_rows};
+pub use graph_worktrees::{WorktreeRowView, worktree_rows, worktree_status_targets};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,

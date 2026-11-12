@@ -380,7 +380,6 @@ pub fn settle_command_failure(
     error: &Error,
 ) -> Option<RepositoryUnavailableReason> {
     let reason = command_unavailable(error)?;
-    commands.close();
     Some(reason)
 }
 

@@ -10,8 +10,8 @@ use gitvane_gpui::element_ids::{
     DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
     PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR,
-    STACK_PANEL_SELECTOR, commit_row_selector,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_SETTINGS,
+    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
@@ -32,6 +32,7 @@ mod click_support;
 mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
+const TRACKED_FILE: &str = "a.txt";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ISLANDS: [&str; 3] =
@@ -156,8 +157,37 @@ impl Mounted<'_> {
         let jobs: Entity<BackgroundJobs> =
             self.dashboard.read_with(&*self.cx, |d, _| d.jobs().clone());
         jobs.read_with(&*self.cx, |jobs, _| {
-            jobs.running().count() + jobs.queued().count() + jobs.finished().len()
+            let running = jobs.running().map(|job| job.id);
+            let queued = jobs.queued().map(|job| job.id);
+            let finished = jobs.finished().iter().map(|job| job.id);
+            running.chain(queued).chain(finished).max().map_or(0, |newest| newest + 1)
         })
+    }
+
+    fn select_root_commit(&mut self, repository: &Path) {
+        click_support::click(self.cx, commit_row_selector(&oldest_commit(repository)));
+        self.redraw();
+    }
+
+    fn selection_agrees(&mut self) -> (bool, bool, bool) {
+        (
+            self.present(GRAPH_ROW_ACCENT_BAR_SELECTOR),
+            self.present(DETAIL_HEADER_SELECTOR) && !self.present(DETAIL_EMPTY_SELECTOR),
+            self.present(DIFF_HEADER_SELECTOR) && !self.present(DIFF_EMPTY_SELECTOR),
+        )
+    }
+
+    fn selection_settles_to(&mut self, expected: (bool, bool, bool)) -> (bool, bool, bool) {
+        let mut observed = self.selection_agrees();
+        for _ in 0..READY_POLLS {
+            if observed == expected {
+                break;
+            }
+            sleep(READY_POLL_INTERVAL);
+            self.redraw();
+            observed = self.selection_agrees();
+        }
+        observed
     }
 
     fn scroll_graph_to_the_end(&mut self) {
@@ -228,12 +258,12 @@ fn fixture() -> (tempfile::TempDir, Runtime) {
 fn fixture_with_commits(count: usize) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
     git(root.path(), &["init", "--quiet", "repository"]);
+    let repository = root.path().join("repository");
     for index in 0..count {
         let message = format!("commit {index}");
-        git(
-            &root.path().join("repository"),
-            &["commit", "--quiet", "--allow-empty", "-m", &message],
-        );
+        std::fs::write(repository.join(TRACKED_FILE), format!("{index}\n")).expect("file");
+        git(&repository, &["add", TRACKED_FILE]);
+        git(&repository, &["commit", "--quiet", "-m", &message]);
     }
     (root, Runtime::new().expect("tokio runtime"))
 }
@@ -418,62 +448,35 @@ fn the_commit_card_is_gone_after_a_subview_switch() {
     assert!(!mounted.present(COMMIT_CARD_ROOT_SELECTOR));
 }
 
-fn file_fixture() -> (tempfile::TempDir, Runtime) {
-    let root = tempfile::tempdir().expect("directory");
-    git(root.path(), &["init", "--quiet", "repository"]);
-    let repository = root.path().join("repository");
-    std::fs::write(repository.join("a.txt"), "a\n").expect("file");
-    git(&repository, &["add", "a.txt"]);
-    git(&repository, &["commit", "--quiet", "-m", "first"]);
-    (root, Runtime::new().expect("tokio runtime"))
-}
-
-impl Mounted<'_> {
-    fn select_root_commit(&mut self, repository: &Path) {
-        click_support::click(self.cx, commit_row_selector(&oldest_commit(repository)));
-        self.redraw();
-    }
-
-    fn selection_agrees(&mut self) -> (bool, bool, bool) {
-        (
-            self.present(GRAPH_ROW_ACCENT_BAR_SELECTOR),
-            self.present(DETAIL_HEADER_SELECTOR) && !self.present(DETAIL_EMPTY_SELECTOR),
-            self.present(DIFF_HEADER_SELECTOR) && !self.present(DIFF_EMPTY_SELECTOR),
-        )
-    }
-}
-
 #[test]
-fn clearing_the_selection_empties_graph_detail_and_diff_together() {
-    let (root, tokio) = file_fixture();
+fn deselecting_empties_graph_detail_and_diff_together() {
+    let (root, tokio) = fixture();
     let repository = root.path().join("repository");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.select_root_commit(&repository);
-    assert_eq!(mounted.selection_agrees(), (true, true, true));
-    git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "second"]);
-    for _ in 0..READY_POLLS {
-        mounted.redraw();
-        if !mounted.present(GRAPH_ROW_ACCENT_BAR_SELECTOR) {
-            break;
-        }
-        sleep(READY_POLL_INTERVAL);
+    assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
+    let row = mounted.bounds(&commit_row_selector(&oldest_commit(&repository)));
+    assert!(row.is_some());
+    if let Some(row) = row {
+        mounted.cx.simulate_click(row.center(), gpui::Modifiers::secondary_key());
     }
-    assert_eq!(mounted.selection_agrees(), (false, false, false));
+    assert_eq!(mounted.selection_settles_to((false, false, false)), (false, false, false));
     assert!(mounted.present(DETAIL_EMPTY_SELECTOR));
     assert!(mounted.present(DIFF_EMPTY_SELECTOR));
 }
 
 #[test]
-fn history_restored_after_an_overlay_keeps_selection_detail_and_diff_in_agreement() {
-    let (root, tokio) = file_fixture();
+fn history_restored_after_the_settings_overlay_keeps_selection_detail_and_diff_in_agreement() {
+    let (root, tokio) = fixture();
     let repository = root.path().join("repository");
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
     mounted.select_root_commit(&repository);
-    assert_eq!(mounted.selection_agrees(), (true, true, true));
-    mounted.open(RepositorySurface::Branches);
+    assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
+    click_support::click(mounted.cx, toolbar_action_id(SLUG_SETTINGS).to_string());
+    mounted.redraw();
     assert_eq!(mounted.selection_agrees(), (false, false, false));
     mounted.show(RepositorySubview::History);
-    assert_eq!(mounted.selection_agrees(), (true, true, true));
+    assert_eq!(mounted.selection_settles_to((true, true, true)), (true, true, true));
 }

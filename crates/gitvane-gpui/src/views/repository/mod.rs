@@ -682,6 +682,7 @@ impl RepositoryView {
         self.graph_members.clear();
         self.detail.reset();
         self.diff.reset();
+        self.dependencies.clear();
     }
 
     fn select_commit(
@@ -714,9 +715,7 @@ impl RepositoryView {
         }
         self.graph_selected = self.graph_members.end().map(str::to_owned);
         let Some(end) = self.graph_selected.clone() else {
-            self.detail.reset();
-            self.diff.reset();
-            self.dependencies.clear();
+            self.clear_selection();
             cx.notify();
             return false;
         };

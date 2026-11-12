@@ -158,8 +158,6 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .max_h(px(theme::STACK_PANEL_MAX_HEIGHT_PX))
-                .overflow_y_scroll()
                 .children(section(
                     copy::STACK_TOGGLE,
                     &sections.stacks,

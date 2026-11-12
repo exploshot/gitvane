@@ -8,7 +8,7 @@ use std::time::Duration;
 use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
     INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
-    PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
+    PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
     REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_VIEW_SELECTOR, SHELL_STAGE_SELECTOR,
     STACK_PANEL_SELECTOR, commit_row_selector,
 };
@@ -358,7 +358,13 @@ fn an_overlay_keeps_the_active_subview() {
             mounted.show(subview);
             mounted.open(overlay);
             assert_eq!(mounted.subview(), subview, "{subview:?} then {overlay:?}");
-            assert!(mounted.present(panel), "{subview:?} then {overlay:?}");
+            assert!(!mounted.present(panel), "{subview:?} then {overlay:?}");
+            assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?} then {overlay:?}");
+            if overlay == RepositorySurface::HistoryPurge {
+                click_support::click(mounted.cx, PURGE_CLOSE_ID.to_owned());
+                assert_eq!(mounted.subview(), subview, "{subview:?} after closing");
+                assert!(mounted.present(panel), "{subview:?} after closing");
+            }
             mounted.show(RepositorySubview::History);
             checked += 1;
         }
@@ -380,7 +386,7 @@ fn selecting_the_active_subview_again_changes_nothing() {
         assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
         mounted.show(subview);
         assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR), "{subview:?}");
-        assert!(mounted.present(panel), "{subview:?}");
+        assert!(!mounted.present(panel), "{subview:?}");
         mounted.show(RepositorySubview::History);
         checked += 1;
     }

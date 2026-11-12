@@ -541,6 +541,14 @@ impl RepositoryView {
         self.settings.close();
     }
 
+    fn overlay_open(&self) -> bool {
+        self.commands.open().is_some()
+            || self.operations.panel_open()
+            || self.management.tab().is_some()
+            || self.history_purge.is_open()
+            || self.settings.tab().is_some()
+    }
+
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         self.close_panels();
         self.close_subviews();
@@ -2791,7 +2799,7 @@ impl RepositoryView {
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
-        let content = match self.subview {
+        let content = (!self.overlay_open()).then(|| match self.subview {
             RepositorySubview::History => self.history_columns(data, window, cx).into_any_element(),
             RepositorySubview::PullRequests => {
                 Self::subview_body(self.subview, self.pull_requests_panel(cx)).into_any_element()
@@ -2805,7 +2813,7 @@ impl RepositoryView {
             RepositorySubview::Insights => {
                 Self::subview_body(self.subview, self.insights_panel(window, cx)).into_any_element()
             }
-        };
+        });
         div()
             .flex()
             .flex_col()
@@ -2824,7 +2832,7 @@ impl RepositoryView {
             }))
             .children(self.workers_panel(window, cx))
             .children(self.dependency_banner())
-            .child(content)
+            .children(content)
     }
 }
 

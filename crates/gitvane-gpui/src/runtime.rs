@@ -6,7 +6,7 @@ use std::sync::Arc;
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
-use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
+use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing, read_tracker_bindings};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
@@ -626,7 +626,12 @@ impl RepositoryRuntime {
 
     pub fn issue_listing(&self, path: PathBuf, cursor: IssueCursor) -> RuntimeFuture<IssueListing> {
         let issues = self.issue_intake();
-        run_on(&self.handle, async move { issues?.list(repository_text(&path)?, &cursor).await })
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            issues.list(repository, &cursor, configured).await
+        })
     }
 
     pub fn open_issue(
@@ -637,7 +642,10 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<()> {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
-            issues?.open(repository_text(&path)?, &connection_id, &issue_id).await
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            issues.open(repository, &connection_id, &issue_id, configured).await
         })
     }
 
@@ -650,7 +658,10 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<JiraTransition>> {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
-            issues?.jira(repository_text(&path)?, &connection_id, &issue_id, action).await
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            issues.jira(repository, &connection_id, &issue_id, action, configured).await
         })
     }
 

@@ -8,8 +8,8 @@ use shared_types::{
 };
 
 use crate::issue_trackers::{
-    JiraIssueAction, TrackerService, jira_action_admitted, list_connections_impl, list_open_admitted, open_issue_admitted,
-    put_binding_impl,
+    JiraIssueAction, TrackerService, jira_action_admitted, list_connections_impl,
+    list_open_admitted, open_issue_admitted, put_binding_impl,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -81,10 +81,12 @@ pub fn work_branch_name(issue_id: &str, summary: &str) -> Result<String> {
     Ok(format!("{WORK_BRANCH_PREFIX}{prefix}{KEY_SEPARATOR}{number}{SLUG_SEPARATOR}{slug}"))
 }
 
-async fn bindings(
-    store: Arc<store::SqlStore>,
-    repo_path: String,
+pub async fn read_tracker_bindings(
+    intake: &IssueIntake,
+    repo_path: &str,
 ) -> Result<Vec<RepositoryTrackerBinding>> {
+    let store = Arc::clone(&intake.store);
+    let repo_path = repo_path.to_owned();
     tokio::task::spawn_blocking(move || {
         crate::issue_trackers::get_bindings_impl(&store, &repo_path)
     })
@@ -115,9 +117,13 @@ impl IssueIntake {
         Self { service: TrackerService::new(Arc::clone(&store)), store }
     }
 
-    pub async fn list(&self, repo_path: &str, cursor: &IssueCursor) -> Result<IssueListing> {
+    pub async fn list(
+        &self,
+        repo_path: &str,
+        cursor: &IssueCursor,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<IssueListing> {
         let connections = list_connections_impl(&self.service).await?;
-        let configured = bindings(Arc::clone(&self.store), repo_path.to_owned()).await?;
         let mut listing = IssueListing {
             issues: Vec::new(),
             connections,
@@ -142,13 +148,19 @@ impl IssueIntake {
         Ok(listing)
     }
 
-    pub async fn open(&self, repo_path: &str, connection_id: &str, issue_id: &str) -> Result<()> {
+    pub async fn open(
+        &self,
+        repo_path: &str,
+        connection_id: &str,
+        issue_id: &str,
+        configured: Vec<RepositoryTrackerBinding>,
+    ) -> Result<()> {
         open_issue_admitted(
             &self.service,
             repo_path.to_owned(),
             connection_id.to_owned(),
             issue_id.to_owned(),
-            bindings,
+            move |_, _| async move { Ok::<_, Error>(configured) },
             |url| {
                 open::that(url).map_err(|error| Error::Validation {
                     reason: format!("{OPEN_FAILED}: {error}"),
@@ -164,6 +176,7 @@ impl IssueIntake {
         connection_id: &str,
         issue_id: &str,
         action: JiraIssueAction,
+        configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<Vec<JiraTransition>> {
         jira_action_admitted(
             &self.service,
@@ -171,7 +184,7 @@ impl IssueIntake {
             connection_id.to_owned(),
             issue_id.to_owned(),
             action,
-            bindings,
+            move |_, _| async move { Ok::<_, Error>(configured) },
         )
         .await
     }

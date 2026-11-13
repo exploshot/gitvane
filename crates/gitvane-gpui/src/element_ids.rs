@@ -319,11 +319,20 @@ pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
 const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
+const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 
 pub fn job_row_selector(id: u64) -> String {
     format!("{JOB_ROW_PREFIX}{id}")
+}
+
+pub fn job_cancel_selector(id: u64) -> String {
+    format!("{JOB_CANCEL_PREFIX}{id}")
+}
+
+pub fn job_cancel_id(id: u64) -> SharedString {
+    SharedString::from(job_cancel_selector(id))
 }
 
 pub fn shortcut_row_selector(id: &str) -> String {

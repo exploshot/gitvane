@@ -7,17 +7,19 @@ mod summary;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use chrono::Local;
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, PathPromptOptions, Render,
-    SharedString, Subscription, WeakEntity, Window, div, px,
+    App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, PathPromptOptions,
+    Render, SharedString, Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
 use shared_types::remote_clone::{CloneCompletion, CloneJobUpdate, RemoteCloneRequest};
+use shared_types::remote_protocol::RemoteCloneJobId;
 use tokio::runtime::Handle;
 use workspace_runtime::dashboard::{DashboardSnapshot, RowFailureSource, UnavailableReason};
 use workspace_runtime::dashboard_actions::{
@@ -33,7 +35,7 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
-use crate::jobs::{BackgroundJobs, JobOutcome, track};
+use crate::jobs::{BackgroundJobs, JobCancel, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch, RowView};
 use crate::remote::RemoteRuntime;
@@ -310,8 +312,9 @@ impl DashboardView {
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
-            Ok((_, updates)) => {
-                let outcome = follow_clone(&jobs, &messages, updates, cx).await;
+            Ok((outcome, updates)) => {
+                let cancel = clone_cancel(&runtime, &messages, outcome.job_id);
+                let outcome = follow_clone(&jobs, &messages, updates, cancel, cx).await;
                 finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
@@ -537,13 +540,41 @@ fn undo_action(
     })
 }
 
+fn clone_cancel(
+    runtime: &DashboardRuntime,
+    messages: &Entity<MessageCentre>,
+    job_id: RemoteCloneJobId,
+) -> JobCancel {
+    let runtime = runtime.clone();
+    let messages = messages.clone();
+    Rc::new(move |cx: &mut App| {
+        let cancelling = runtime.cancel_clone(job_id.clone());
+        let messages = messages.clone();
+        cx.spawn(async move |cx: &mut AsyncApp| {
+            if let Err(error) = cancelling.await {
+                deliver_from_task(
+                    &messages,
+                    copy::CLONE_CANCEL_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        })
+        .detach();
+    })
+}
+
 async fn follow_clone(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     mut updates: CloneUpdates,
+    cancel: JobCancel,
     cx: &mut AsyncApp,
 ) -> Option<CloneCompletion> {
     let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CLONING, cx));
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.set_cancel(id, cancel, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
     let completion = loop {
         match updates.recv().await {
             Some(CloneJobUpdate::Progress(progress)) => {

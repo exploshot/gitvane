@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::future::Future;
+use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, Entity, SharedString};
+use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::{JobPhase, JobProgress};
 
@@ -12,6 +14,8 @@ use crate::theme;
 pub const SUPERSEDED_RETRY_LIMIT: u32 = 4;
 
 const PERCENT_SCALE: u64 = 100;
+
+pub type JobCancel = Rc<dyn Fn(&mut App)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobStage {
@@ -53,12 +57,13 @@ pub struct FinishedJob {
 pub struct BackgroundJobs {
     active: Vec<ActiveJob>,
     finished: Vec<FinishedJob>,
+    cancels: HashMap<u64, JobCancel>,
     next_id: u64,
 }
 
 impl BackgroundJobs {
     pub fn new() -> Self {
-        Self { active: Vec::new(), finished: Vec::new(), next_id: 0 }
+        Self { active: Vec::new(), finished: Vec::new(), cancels: HashMap::new(), next_id: 0 }
     }
 
     pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
@@ -107,6 +112,21 @@ impl BackgroundJobs {
         self.active.push(ActiveJob { id, label, stage, completed: 0, total: None });
         cx.notify();
         id
+    }
+
+    pub fn set_cancel(&mut self, id: u64, cancel: JobCancel, cx: &mut Context<Self>) -> Result<()> {
+        self.job_mut(id)?;
+        self.cancels.insert(id, cancel);
+        cx.notify();
+        Ok(())
+    }
+
+    pub fn cancellable(&self, id: u64) -> bool {
+        self.cancels.contains_key(&id)
+    }
+
+    pub fn cancel_handler(&self, id: u64) -> Option<JobCancel> {
+        self.cancels.get(&id).cloned()
     }
 
     fn untracked() -> Error {
@@ -163,6 +183,7 @@ impl BackgroundJobs {
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
         let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
         let job = self.active.remove(index);
+        self.cancels.remove(&job.id);
         self.finished.push(FinishedJob { id: job.id, label: job.label, outcome });
         let overflow = self.finished.len().saturating_sub(theme::JOB_HISTORY_LIMIT);
         self.finished.drain(..overflow);

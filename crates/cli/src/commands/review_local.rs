@@ -4,7 +4,7 @@ use std::sync::Arc;
 use clap::Subcommand;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::Error;
 use shared_types::local_agent_review::{
     ListLocalAgentReviewsRequest, LocalAgentReviewAvailability, LocalAgentReviewListOutcome,
     LocalAgentReviewOutcome, LocalAgentSuggestionOutcome, SettleLocalAgentSuggestionRequest,
@@ -15,12 +15,9 @@ use shared_types::{
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffRequest, ResolveLocalReviewThreadRequest,
     RunLocalChecksRequest,
 };
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
-use workspace_runtime::agent_tooling::{
-    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
-};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
-use workspace_runtime::local_agent_review::{self, LocalReviewer, PreparedLocalAgentReview};
+use workspace_runtime::local_agent_review::{self, LocalReviewer};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
 use workspace_runtime::local_review_quality;
 use workspace_runtime::repository_scope::RepositoryAdmission;
@@ -204,49 +201,16 @@ pub(crate) fn services(
     store: Arc<store::SqlStore>,
     resource_dir: Option<PathBuf>,
 ) -> Result<Arc<RunServices>, Error> {
-    let root = data_dir::app_data_dir()?;
-    let scope = local.scope();
-    let scheduler = GitScheduler::new(Default::default())?;
-    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
-    let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
-    let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
-    let mcp_host = Arc::new(gitvane_core::agent_tooling::SharedMcpHost::new(
-        tooling.tooling(),
-        Arc::clone(&scope),
-        scheduler.clone(),
-        Arc::clone(&store),
-        None,
-    ));
-    let leases =
-        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+    gitvane_core::agent_run_setup::build_local_run_services(
         store,
-        &root,
+        local.scope(),
+        GitScheduler::new(Default::default())?,
         resource_directory(resource_dir),
-        scope,
-        scheduler,
-        Arc::new(leases),
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host,
-            bus: None,
-            isolation_probe: None,
-        },
-    )?;
-    Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
+    )
 }
 
 fn review_admission_unavailability(error: Error) -> Result<LocalAgentReviewAvailability, Failure> {
-    match error {
-        Error::LeaseSettlement { primary, cleanup, .. } => {
-            review_admission_unavailability(*primary)?;
-            review_admission_unavailability(*cleanup)
-        }
-        other => match local_agent_review::admission_unavailability(&other) {
-            Some(reason) => Ok(reason),
-            None => Err(other.into()),
-        },
-    }
+    Ok(local_agent_review::review_unavailability(error)?)
 }
 
 fn unavailable_review_admission(error: Error) -> Result<LocalAgentReviewOutcome, Failure> {
@@ -311,31 +275,11 @@ pub async fn latest_admitted_local_check(
     }
 }
 
-fn prepare_bound_review(
-    admission: &RepositoryAdmission,
-    request: StartLocalAgentReviewRequest,
-) -> Result<Result<PreparedLocalAgentReview, LocalAgentReviewAvailability>, Failure> {
-    match admission.with_binding(|| Ok(local_agent_review::prepare_local_agent_review(request))) {
-        Ok(prepared) => Ok(prepared?),
-        Err(error) => Ok(Err(review_admission_unavailability(error)?)),
-    }
-}
-
-fn complete_bound_review(
-    admission: &RepositoryAdmission,
-    operation: impl FnOnce() -> Result<LocalAgentReviewOutcome, Error>,
-) -> Result<LocalAgentReviewOutcome, Failure> {
-    match admission.with_binding(|| Ok(operation())) {
-        Ok(outcome) => Ok(outcome?),
-        Err(error) => unavailable_review_admission(error),
-    }
-}
-
 pub async fn start_admitted_local_agent_review(
     local: &Local,
     reviewer: &dyn LocalReviewer,
     store: Arc<store::SqlStore>,
-    mut request: StartLocalAgentReviewRequest,
+    request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, Failure> {
     if let Err(error) = check_repository(local, &request.repository_path) {
         return match error {
@@ -345,34 +289,14 @@ pub async fn start_admitted_local_agent_review(
             other => Err(other.into()),
         };
     }
-    request.repository_path = repository(local)?.to_owned();
-    let scope = local.scope();
-    let admission = match scope.admit(local.path()) {
-        Ok(admission) => admission,
-        Err(error) => return unavailable_review_admission(error),
-    };
-    if let Err(error) = scope.validate_repository_admission(&admission) {
-        return unavailable_review_admission(error);
-    }
-    let prepared = match prepare_bound_review(&admission, request)? {
-        Ok(prepared) => prepared,
-        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-    };
-    let reviewed = reviewer.review(prepared.run_request()).await?;
-    tokio::task::spawn_blocking(move || {
-        if let Err(error) = scope.validate_repository_admission(&admission) {
-            return unavailable_review_admission(error);
-        }
-        complete_bound_review(&admission, || {
-            gitvane_core::stack_journal::block_on(local_agent_review::complete_local_agent_review(
-                store.as_ref(),
-                prepared,
-                Ok(reviewed),
-            ))
-        })
-    })
-    .await
-    .map_err(|error| Error::Ipc { detail: error.to_string() })?
+    Ok(local_agent_review::start_bound_local_agent_review(
+        local.scope(),
+        local.path(),
+        reviewer,
+        store,
+        request,
+    )
+    .await?)
 }
 
 #[cfg(all(test, unix))]

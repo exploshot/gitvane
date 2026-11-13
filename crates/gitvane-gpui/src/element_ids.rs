@@ -1102,6 +1102,14 @@ pub fn local_review_resolve_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_RESOLVE_PREFIX}{index}"))
 }
 
+pub fn local_review_accept_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_ACCEPT_PREFIX}{index}"))
+}
+
+pub fn local_review_reject_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_REJECT_PREFIX}{index}"))
+}
+
 pub fn local_review_file_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_FILE_PREFIX}{index}"))
 }
@@ -1392,6 +1400,7 @@ pub const LOCAL_REVIEW_ADVANCE_ID: &str = "local-review-advance";
 pub const LOCAL_REVIEW_RUN_CHECKS_ID: &str = "local-review-run-checks";
 pub const LOCAL_REVIEW_MERGE_ID: &str = "local-review-merge";
 pub const LOCAL_REVIEW_SQUASH_ID: &str = "local-review-squash";
+pub const LOCAL_REVIEW_REVISE_ID: &str = "local-review-revise";
 pub const LOCAL_REVIEW_SEND_REPLY_ID: &str = "local-review-send-reply";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_SELECTOR: &str = "local-review-merge-confirmation";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_ID: &str = "local-review-merge-confirm";
@@ -1400,6 +1409,8 @@ const LOCAL_REVIEW_FIELD_PREFIX: &str = "local-review-field-";
 const LOCAL_REVIEW_THREAD_PREFIX: &str = "local-review-thread-";
 const LOCAL_REVIEW_RESOLVE_PREFIX: &str = "local-review-resolve-";
 const LOCAL_REVIEW_FILE_PREFIX: &str = "local-review-file-";
+const LOCAL_REVIEW_ACCEPT_PREFIX: &str = "local-review-accept-";
+const LOCAL_REVIEW_REJECT_PREFIX: &str = "local-review-reject-";
 pub const PR_PREVIEW_PANEL_SELECTOR: &str = "pr-preview-panel";
 pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";

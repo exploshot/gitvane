@@ -122,6 +122,10 @@ impl RepositoryView {
             LocalReviewAction::ToggleResolved(index) => self.resolve_local_review_thread(index, cx),
             LocalReviewAction::SendReply => self.reply_local_review_thread(cx),
             LocalReviewAction::SelectFile(index) => self.select_local_review_file(index, cx),
+            LocalReviewAction::ReviseWithAgent => self.revise_local_review_with_agent(cx),
+            LocalReviewAction::SettleSuggestion(index, accept) => {
+                self.settle_local_agent_suggestion(index, accept, cx);
+            }
         }
         cx.notify();
     }
@@ -185,6 +189,40 @@ impl RepositoryView {
             copy::JOB_RUNNING_LOCAL_CHECKS,
             copy::LOCAL_REVIEW_CHECKS_FAILED,
             |view, record| view.runtime.run_local_checks(view.path.clone(), record),
+            cx,
+        );
+    }
+
+    fn revise_local_review_with_agent(&mut self, cx: &mut Context<Self>) {
+        let draft = self.local_review.checks_draft();
+        self.mutate_local_review(
+            draft,
+            copy::JOB_REVISING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_REVISE_FAILED,
+            |view, record| view.runtime.revise_local_review_with_agent(view.path.clone(), record),
+            cx,
+        );
+    }
+
+    fn settle_local_agent_suggestion(
+        &mut self,
+        index: usize,
+        accept: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.local_review.settle_draft(index, accept);
+        self.mutate_local_review(
+            draft,
+            copy::JOB_SETTLING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_SETTLE_FAILED,
+            |view, (record, suggestion, accept)| {
+                view.runtime.settle_local_agent_suggestion(
+                    view.path.clone(),
+                    record,
+                    suggestion,
+                    accept,
+                )
+            },
             cx,
         );
     }

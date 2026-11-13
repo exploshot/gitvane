@@ -1,7 +1,7 @@
-use super::{complete_bound_review, prepare_bound_review};
 use shared_types::local_agent_review::{
     LocalAgentReviewAvailability, LocalAgentReviewOutcome, StartLocalAgentReviewRequest,
 };
+use workspace_runtime::local_agent_review::{complete_bound_review, prepare_bound_review};
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 const REVIEW_ID: &str = "missing-review";
@@ -69,7 +69,6 @@ async fn completion_binding_preserves_operation_failure() {
     });
     assert!(matches!(
         result,
-        Err(crate::reply::Failure::Local(shared_errors::Error::Validation { reason }))
-            if reason == OPERATION_FAILURE
+        Err(shared_errors::Error::Validation { reason }) if reason == OPERATION_FAILURE
     ));
 }

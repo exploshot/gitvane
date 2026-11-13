@@ -131,6 +131,11 @@ fn microvm_display_names_residue_kind_and_identifier() {
         teardown,
         Error::RepositoryPathUnavailable { path: "/private/secret/token".into() },
         settings_file,
+        Error::TagTargetInvalid {
+            tag_name: "v1".to_owned(),
+            target_oid: "0".repeat(40),
+            detail: "/private/secret".to_owned(),
+        },
     ];
     for error in &wire {
         let message = error.user_message(shared_errors::MessageAudience::Remote);
@@ -220,4 +225,24 @@ fn microvm_boot_failure_keeps_typed_cause_without_guest_text() {
     ));
     assert!(error.to_string().contains("code: 42"));
     assert!(error.to_string().contains("TaskFailed"));
+}
+
+#[test]
+fn remote_wire_withholds_host_derived_detail_and_keeps_static_reasons() {
+    const SECRET: &str = "/private/secret/token";
+    let redacted = [
+        Error::Validation { reason: format!("path {SECRET} is not valid UTF-8") },
+        Error::Validation { reason: "Corrupt(Detail { path: \"x\" })".to_owned() },
+    ];
+    for error in &redacted {
+        let message = error.user_message(shared_errors::MessageAudience::Remote);
+        assert!(!message.contains("private"), "{message}");
+        assert!(!message.contains("Corrupt"), "{message}");
+        assert!(message.contains(error.code()), "{message}");
+    }
+    let static_reason = Error::Validation { reason: "invalid remote input".to_owned() };
+    assert_eq!(
+        static_reason.user_message(shared_errors::MessageAudience::Remote),
+        "validation rejected input: invalid remote input"
+    );
 }

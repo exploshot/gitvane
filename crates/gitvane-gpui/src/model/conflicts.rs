@@ -313,7 +313,10 @@ impl ConflictsModel {
         let known = editor.pick(hunk, side);
         if known {
             file.choice = None;
-            file.hunk = editor.next_unresolved(hunk).unwrap_or(hunk);
+            file.hunk = match editor.next_unresolved(hunk) {
+                Some(next) => next,
+                None => hunk,
+            };
         }
         known
     }

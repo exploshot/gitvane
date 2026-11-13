@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use gpui::prelude::*;
 use gpui::{
-    Div, HighlightStyle, Hsla, SharedString, StyledText, UnderlineStyle, div, px, rgb, rgba,
+    Div, HighlightStyle, Hsla, SharedString, StyledText, UnderlineStyle, div, px, rgb,
     transparent_black,
 };
 use shared_types::DiffLineOrigin;
@@ -83,7 +83,7 @@ fn highlights(
                 let style = HighlightStyle {
                     color: run.syntax.map(|kind| rgb(syntax_color(kind)).into()),
                     background_color: marked.map(|color| {
-                        rgba(theme::tint(color, theme::DIFF_WORD_CHANGE_PERCENT)).into()
+                        theme::tint(color, theme::DIFF_WORD_CHANGE_PERCENT).rgba().into()
                     }),
                     underline: marked.map(|color| UnderlineStyle {
                         thickness: px(theme::DIFF_WORD_CHANGE_UNDERLINE_PX),

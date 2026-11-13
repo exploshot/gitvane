@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Rgba, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::theme;
@@ -33,15 +33,15 @@ pub fn icon_button(
             enabled,
         ),
         IconButtonKind::Toggle { pressed } => {
-            let (background, color) = if pressed {
-                (palette.accent_bg, palette.accent)
+            let (background, color): (Rgba, u32) = if pressed {
+                (palette.accent_bg.rgba(), palette.accent)
             } else {
-                (palette.background, palette.text_secondary)
+                (rgb(palette.background), palette.text_secondary)
             };
             let frame = div()
                 .p(px(theme::ICON_BUTTON_PADDING_PX))
                 .rounded(px(theme::CENTRE_TAB_RADIUS_PX))
-                .bg(rgb(background));
+                .bg(background);
             (frame, color, true, false)
         }
     };

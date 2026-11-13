@@ -1,10 +1,10 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb, rgba};
+use gpui::{Div, FontWeight, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon_sized};
 use crate::copy;
 use crate::model::{RefRowKind, RefTone};
-use crate::theme;
+use crate::theme::{self, Tint};
 
 pub fn ref_glyph(kind: RefRowKind) -> IconName {
     match kind {
@@ -21,8 +21,8 @@ pub fn ref_glyph(kind: RefRowKind) -> IconName {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChipColors {
     pub text: u32,
-    pub fill: u32,
-    pub edge: u32,
+    pub fill: Tint,
+    pub edge: Tint,
 }
 
 pub fn tone_colors(tone: RefTone) -> ChipColors {
@@ -64,8 +64,8 @@ pub fn ref_chip(label: impl Into<SharedString>, tone: RefTone, kind: RefRowKind)
         .px(px(theme::REF_CHIP_PADDING_X_PX))
         .rounded(px(theme::REF_CHIP_RADIUS_PX))
         .border_1()
-        .border_color(rgba(colors.edge))
-        .bg(rgba(colors.fill))
+        .border_color(colors.edge.rgba())
+        .bg(colors.fill.rgba())
         .text_size(px(theme::REF_CHIP_TEXT_PX))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(rgb(colors.text))

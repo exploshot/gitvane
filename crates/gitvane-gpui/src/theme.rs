@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use gpui::{App, BoxShadow, WindowAppearance, point, px, rgb, rgba};
+use gpui::{App, BoxShadow, Rgba, WindowAppearance, point, px, rgb, rgba};
 use shared_types::durable::{
     AppearanceAccent, AppearanceSettings, AppearanceTheme, DEFAULT_UI_FONT_SIZE_PX, SurfaceDensity,
 };
@@ -21,17 +21,30 @@ const RGB_CHANNELS: u32 = 3;
 const BYTE_BITS: u32 = 8;
 const BYTE_MASK: u32 = 0xff;
 
-pub const fn tint(rgb: u32, percent: u32) -> u32 {
-    (rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Tint(u32);
+
+impl Tint {
+    pub const fn bits(self) -> u32 {
+        self.0
+    }
+
+    pub fn rgba(self) -> Rgba {
+        rgba(self.0)
+    }
+}
+
+pub const fn tint(rgb: u32, percent: u32) -> Tint {
+    Tint((rgb << BYTE_BITS) | ((percent * ALPHA_MAX + ALPHA_ROUNDING) / PERCENT))
 }
 
 pub const fn solid(rgb: u32) -> u32 {
-    tint(rgb, PERCENT)
+    tint(rgb, PERCENT).bits()
 }
 
-pub fn composite(base: u32, overlay: u32) -> u32 {
-    let alpha = overlay & BYTE_MASK;
-    let source = overlay >> BYTE_BITS;
+pub fn composite(base: u32, overlay: Tint) -> u32 {
+    let alpha = overlay.0 & BYTE_MASK;
+    let source = overlay.0 >> BYTE_BITS;
     (0..RGB_CHANNELS).fold(0, |color, channel| {
         let shift = channel * BYTE_BITS;
         let over = (source >> shift) & BYTE_MASK;
@@ -53,7 +66,7 @@ pub struct Palette {
     pub text_secondary: u32,
     pub panel_background: u32,
     pub panel_border: u32,
-    pub island_background: u32,
+    pub island_background: Tint,
     pub island_border: u32,
     pub success: u32,
     pub danger: u32,
@@ -62,31 +75,31 @@ pub struct Palette {
     pub teal: u32,
     pub pink: u32,
     pub diff_surface: u32,
-    pub diff_addition_bg: u32,
-    pub diff_deletion_bg: u32,
-    pub diff_hunk_bg: u32,
+    pub diff_addition_bg: Tint,
+    pub diff_deletion_bg: Tint,
+    pub diff_hunk_bg: Tint,
     pub diff_addition_text: u32,
     pub diff_deletion_text: u32,
     pub diff_hunk_text: u32,
-    pub ref_green: u32,
-    pub ref_green_edge: u32,
-    pub ref_teal: u32,
-    pub ref_teal_edge: u32,
-    pub ref_blue: u32,
-    pub ref_blue_edge: u32,
-    pub ref_pink: u32,
-    pub ref_pink_edge: u32,
-    pub ref_amber: u32,
-    pub ref_amber_edge: u32,
-    pub ref_accent: u32,
-    pub ref_accent_edge: u32,
-    pub passed_bg: u32,
-    pub running_bg: u32,
-    pub failed_bg: u32,
-    pub branch_current: u32,
+    pub ref_green: Tint,
+    pub ref_green_edge: Tint,
+    pub ref_teal: Tint,
+    pub ref_teal_edge: Tint,
+    pub ref_blue: Tint,
+    pub ref_blue_edge: Tint,
+    pub ref_pink: Tint,
+    pub ref_pink_edge: Tint,
+    pub ref_amber: Tint,
+    pub ref_amber_edge: Tint,
+    pub ref_accent: Tint,
+    pub ref_accent_edge: Tint,
+    pub passed_bg: Tint,
+    pub running_bg: Tint,
+    pub failed_bg: Tint,
+    pub branch_current: Tint,
     pub accent: u32,
-    pub accent_bg: u32,
-    pub row_divider: u32,
+    pub accent_bg: Tint,
+    pub row_divider: Tint,
     pub row_padding_y_px: f32,
     pub status_bar_padding_x_px: f32,
     pub font_size_px: f32,
@@ -96,7 +109,7 @@ pub struct Palette {
 #[derive(Debug, Clone, Copy)]
 struct AccentTone {
     color: u32,
-    background: u32,
+    background: Tint,
 }
 
 const ISLAND_BACKGROUND_PERCENT: u32 = 94;

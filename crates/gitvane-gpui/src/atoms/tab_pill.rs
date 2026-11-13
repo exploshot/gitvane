@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{FontWeight, px, rgb};
+use gpui::{FontWeight, Rgba, px, rgb};
 
 use crate::theme;
 
@@ -35,7 +35,7 @@ fn tab_weight(selected: bool) -> FontWeight {
 pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
     let palette = theme::palette();
     let (background, text) = if selected {
-        (rgb(palette.accent_bg).into(), palette.text)
+        (palette.accent_bg.rgba().into(), palette.text)
     } else {
         (gpui::transparent_black(), palette.text_muted)
     };
@@ -47,13 +47,13 @@ pub fn toolbar_tab<E: Styled>(element: E, selected: bool) -> E {
 
 pub fn compact_tab<E: Styled>(element: E, selected: bool) -> E {
     let palette = theme::palette();
-    let (background, text) = if selected {
-        (palette.accent_bg, palette.text)
+    let (background, text): (Rgba, u32) = if selected {
+        (palette.accent_bg.rgba(), palette.text)
     } else {
-        (palette.background, palette.text_secondary)
+        (rgb(palette.background), palette.text_secondary)
     };
     tab_frame(element, theme::CENTRE_TAB_TEXT_PX)
         .font_weight(tab_weight(selected))
         .text_color(rgb(text))
-        .bg(rgb(background))
+        .bg(background)
 }

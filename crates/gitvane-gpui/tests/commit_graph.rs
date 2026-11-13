@@ -1318,7 +1318,7 @@ fn model_with_actions() -> GraphModel {
 fn chip_colours_are_distinct_for_each_of_the_five_tones() {
     let tones =
         [RefTone::Head, RefTone::Tracked, RefTone::Untracked, RefTone::Remote, RefTone::Tag];
-    let fills: HashSet<u32> = tones.iter().map(|tone| tone_colors(*tone).fill).collect();
+    let fills: HashSet<u32> = tones.iter().map(|tone| tone_colors(*tone).fill.bits()).collect();
     let texts: HashSet<u32> = tones.iter().map(|tone| tone_colors(*tone).text).collect();
     assert_eq!(fills.len(), tones.len());
     assert_eq!(texts.len(), tones.len());

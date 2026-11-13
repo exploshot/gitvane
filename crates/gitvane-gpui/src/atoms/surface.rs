@@ -30,7 +30,7 @@ pub fn surface_style(variant: SurfaceVariant) -> SurfaceStyle {
         SurfaceVariant::Island => SurfaceStyle {
             radius_px: theme::ISLAND_RADIUS_PX,
             border: palette.island_border,
-            background: palette.island_background,
+            background: palette.island_background.bits(),
             padding_px: 0.0,
         },
         SurfaceVariant::Menu => SurfaceStyle {

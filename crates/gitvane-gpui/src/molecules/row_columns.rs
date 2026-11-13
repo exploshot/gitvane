@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb, rgba};
+use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::copy;
 use crate::element_ids::{
@@ -34,9 +34,9 @@ pub fn graph_row_states(row: Stateful<Div>, selected: bool, member: bool) -> Sta
     let palette = theme::palette();
     row.relative()
         .border_b_1()
-        .border_color(rgba(palette.row_divider))
+        .border_color(palette.row_divider.rgba())
         .when(selected, |row| {
-            row.bg(rgba(palette.accent_bg)).child(
+            row.bg(palette.accent_bg.rgba()).child(
                 div()
                     .debug_selector(|| GRAPH_ROW_ACCENT_BAR_SELECTOR.to_owned())
                     .absolute()

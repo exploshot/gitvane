@@ -288,7 +288,7 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .px_2()
         .py_1()
         .text_sm()
-        .when(row.focused, |element| element.bg(rgb(palette.accent_bg)))
+        .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
         .child(marked("branch", grow_cell()).child(row.branch.clone()))
         .child(marked("state", cell(theme::STACK_STATE_COLUMN_PX)).child(pill(&row.state)))

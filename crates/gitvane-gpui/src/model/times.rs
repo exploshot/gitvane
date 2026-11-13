@@ -47,6 +47,13 @@ where
     DateTime::<Utc>::from(at).with_timezone(zone).format(copy::MESSAGE_TIME_FORMAT).to_string()
 }
 
+pub fn fetched_label(millis: Option<i64>) -> String {
+    match millis.and_then(DateTime::<Utc>::from_timestamp_millis) {
+        Some(at) => at.format(copy::FETCHED_FORMAT).to_string(),
+        None => copy::FETCHED_UNAVAILABLE.to_owned(),
+    }
+}
+
 struct RelativeUnit {
     divisor_seconds: i64,
     singular: Option<&'static str>,

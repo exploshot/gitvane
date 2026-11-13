@@ -106,6 +106,13 @@ pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> Strin
     format!("Freshness: {freshness}{DEPENDENCY_SEPARATOR}Revision: {}", version_or_none(revision))
 }
 
+pub const FETCHED_FORMAT: &str = "%b %-d, %Y, %-I:%M %p";
+pub const FETCHED_UNAVAILABLE: &str = "timestamp unavailable";
+
+pub fn dependency_corpus_fetched(label: &str) -> String {
+    format!("Fetched at: {label}")
+}
+
 pub fn dependency_sync_failure(ecosystem: &str, message: &str) -> String {
     format!("{ecosystem}: {message}")
 }

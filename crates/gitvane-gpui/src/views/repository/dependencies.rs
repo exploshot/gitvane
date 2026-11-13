@@ -1,16 +1,18 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
-use gpui::{App, AsyncApp, Context, Div, WeakEntity};
+use gpui::{App, AsyncApp, Context, Deferred, Div, Pixels, Point, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 
-use crate::atoms::ActionHandler;
+use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::DependencyAction;
+use crate::molecules::{dependency_hovercard, hovercard_host};
 use crate::organisms::dependency_banner;
 use crate::runtime::DependencyDetailRequest;
+use crate::theme;
 
 use super::{RepositoryEvent, RepositoryView};
 
@@ -62,6 +64,27 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.dependency_action(action, cx))
             });
         Some(dependency_banner(&view, &handler))
+    }
+
+    pub(super) fn dependency_token_hover(&self, cx: &mut Context<Self>) -> TokenHover {
+        let entity = cx.entity();
+        Rc::new(move |key: Option<&str>, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |this, cx| this.hover_dependency_token(key, pointer, cx))
+        })
+    }
+
+    pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {
+        let key = self.dependency_card.open()?.to_owned();
+        let card = self.dependencies.token_card(&key)?;
+        let entity = cx.entity();
+        let on_hover: HoverHandler = Box::new(move |hovered, window, cx| {
+            let pointer = window.mouse_position();
+            entity.update(cx, |this, cx| {
+                this.hover_card(|view| &mut view.dependency_card, &key, *hovered, pointer, cx)
+            })
+        });
+        let panel = dependency_hovercard(card, on_hover).into_any_element();
+        Some(hovercard_host(panel, theme::COMMIT_CARD_WIDTH_PX, self.dependency_card.anchor()))
     }
 
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {

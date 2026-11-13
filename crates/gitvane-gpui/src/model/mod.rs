@@ -13,6 +13,7 @@ mod consequence;
 mod context_menu;
 mod coupling;
 mod dependency_insights;
+mod dependency_tokens;
 mod detail;
 mod diff;
 mod diff_context;
@@ -117,6 +118,7 @@ pub use dependency_insights::{
     DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,
     DependencyRowView,
 };
+pub use dependency_tokens::{DependencyCardView, LineToken};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, StatusCode, Unavailable,

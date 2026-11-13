@@ -71,6 +71,7 @@ pub struct LineAnchor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffLineView {
+    pub file: usize,
     pub anchor: Option<LineAnchor>,
     pub old_lineno: Option<u32>,
     pub new_lineno: Option<u32>,
@@ -215,8 +216,14 @@ fn blob_oids(file: &DiffFile) -> impl Iterator<Item = &String> {
     [&file.old_blob, &file.new_blob].into_iter().filter(|_| previewable(file)).filter_map(blob_oid)
 }
 
-fn line_view(line: &DiffLine, anchor: Option<LineAnchor>, emphasis: &Emphasis) -> DiffLineView {
+fn line_view(
+    file: usize,
+    line: &DiffLine,
+    anchor: Option<LineAnchor>,
+    emphasis: &Emphasis,
+) -> DiffLineView {
     DiffLineView {
+        file,
         emphasis: emphasis.clone(),
         anchor,
         old_lineno: line.old_lineno,
@@ -262,6 +269,7 @@ fn emphases(file: &DiffFile, body: &DiffHunk) -> Vec<Emphasis> {
 
 fn push_split(
     rows: &mut Vec<DiffRow>,
+    file: usize,
     body: &DiffHunk,
     anchors: &[Option<LineAnchor>],
     emphases: &[Emphasis],
@@ -269,7 +277,7 @@ fn push_split(
     let mut removed = Vec::new();
     let mut added = Vec::new();
     for ((entry, anchor), emphasis) in body.lines.iter().zip(anchors).zip(emphases) {
-        let view = line_view(entry, *anchor, emphasis);
+        let view = line_view(file, entry, *anchor, emphasis);
         match entry.origin {
             DiffLineOrigin::Context => {
                 flush_pairs(rows, &mut removed, &mut added);
@@ -284,12 +292,13 @@ fn push_split(
 
 fn push_context(
     rows: &mut Vec<DiffRow>,
+    file: usize,
     lines: &[DiffLine],
     emphasis: &Emphasis,
     layout: DiffLayout,
 ) {
     rows.extend(lines.iter().map(|line| {
-        let view = line_view(line, None, emphasis);
+        let view = line_view(file, line, None, emphasis);
         match layout {
             DiffLayout::Unified => DiffRow::Unified(view),
             DiffLayout::Split => DiffRow::Split { old: Some(view.clone()), new: Some(view) },
@@ -308,7 +317,7 @@ fn push_gap(
         return;
     }
     let emphasis = Emphasis { language: language(file), changed: None };
-    push_context(rows, &gap.head, &emphasis, layout);
+    push_context(rows, position.0, &gap.head, &emphasis, layout);
     rows.push(DiffRow::Gap(GapRow {
         file: position.0,
         gap: position.1,
@@ -318,7 +327,7 @@ fn push_gap(
         loading: gap.is_loading(),
         expanded: gap.expanded(),
     }));
-    push_context(rows, &gap.tail, &emphasis, layout);
+    push_context(rows, position.0, &gap.tail, &emphasis, layout);
 }
 
 pub fn flatten(
@@ -359,10 +368,12 @@ pub fn flatten(
             match layout {
                 DiffLayout::Unified => {
                     rows.extend(body.lines.iter().zip(&anchors).zip(&emphases).map(
-                        |((line, anchor), shown)| DiffRow::Unified(line_view(line, *anchor, shown)),
+                        |((line, anchor), shown)| {
+                            DiffRow::Unified(line_view(file, line, *anchor, shown))
+                        },
                     ))
                 }
-                DiffLayout::Split => push_split(&mut rows, body, &anchors, &emphases),
+                DiffLayout::Split => push_split(&mut rows, file, body, &anchors, &emphases),
             }
         }
         push_gap_at(&mut rows, entry.hunks.len());
@@ -603,6 +614,10 @@ impl DiffModel {
 
     pub fn subject(&self) -> Option<&str> {
         self.subject.as_deref()
+    }
+
+    pub fn new_path(&self, file: usize) -> Option<&str> {
+        self.files.get(file)?.new_path.as_deref()
     }
 
     pub fn new_paths(&self) -> Vec<String> {

@@ -68,7 +68,8 @@ pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{
-    CloseAction, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer,
+    CloseAction, DependencyLens, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction,
+    diff_viewer,
 };
 pub use discard_confirmation::{consequence_confirmation, danger_panel, discard_confirmation};
 pub use flow_library::flow_library;

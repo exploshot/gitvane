@@ -5,8 +5,9 @@ use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, SharedString, Window
 use shared_types::DiffLineOrigin;
 
 use crate::atoms::{
-    IconButtonKind, IconName, diff_line, focus_ring, icon_button, muted_text, pressable,
-    scrolled_rows, scrolled_top, text_action, virtual_list,
+    IconButtonKind, IconName, LineDecoration, TokenHover, decorated_diff_line, diff_line,
+    focus_ring, icon_button, muted_text, pressable, scrolled_rows, scrolled_top, text_action,
+    virtual_list,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -15,8 +16,8 @@ use crate::element_ids::{
     DIFF_PINNED_SELECTOR, diff_line_id, diff_line_selector,
 };
 use crate::model::{
-    DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis, FileHeader, ImagePreview,
-    LineAnchor,
+    DependencyInsightsModel, DiffLayout, DiffLineView, DiffModel, DiffRow, DiffStatus, Emphasis,
+    FileHeader, ImagePreview, LineAnchor, LineToken,
 };
 use crate::molecules::{GapAction, context_gap, empty_state, hunk_header, image_compare};
 use crate::theme;
@@ -26,6 +27,12 @@ pub type FocusAction = Rc<dyn Fn(&mut App)>;
 pub type CloseAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub type HunkAction = Rc<dyn Fn(usize, usize, usize) -> Option<AnyElement>>;
 pub type LineAction = Rc<dyn Fn(LineAnchor, &mut App)>;
+
+#[derive(Clone, Copy)]
+pub struct DependencyLens<'a> {
+    pub model: &'a DependencyInsightsModel,
+    pub on_token: &'a TokenHover,
+}
 
 pub struct DiffViewer<'a> {
     pub model: &'a DiffModel,
@@ -39,6 +46,7 @@ pub struct DiffViewer<'a> {
     pub on_edit: Option<&'a FocusAction>,
     pub on_context: &'a GapAction,
     pub on_less_all: &'a FocusAction,
+    pub dependencies: Option<DependencyLens<'a>>,
 }
 
 fn file_row(file: &FileHeader) -> Div {
@@ -93,24 +101,40 @@ fn selectable(body: Div, view: &DiffLineView, props: &DiffViewer) -> AnyElement 
     }
 }
 
-fn line(view: &DiffLineView, old: bool, model: &DiffModel, props: &DiffViewer) -> AnyElement {
+fn line_tokens(view: &DiffLineView, props: &DiffViewer) -> Vec<LineToken> {
+    match (props.dependencies, props.model.new_path(view.file)) {
+        (Some(lens), Some(path)) => lens.model.line_tokens(path, view.new_lineno, &view.text),
+        _ => Vec::new(),
+    }
+}
+
+fn body_line(
+    view: &DiffLineView,
+    numbers: &[Option<u32>],
+    origin: Option<DiffLineOrigin>,
+    tokens: &[LineToken],
+    props: &DiffViewer,
+) -> Div {
+    let chosen = view.anchor.is_some_and(|anchor| props.model.is_chosen(anchor));
+    let decoration = props.dependencies.and_then(|lens| {
+        Some(LineDecoration { tokens, line: view.new_lineno?, on_token: lens.on_token })
+    });
+    decorated_diff_line(numbers, origin, chosen, view.text.clone(), &view.emphasis, decoration)
+}
+
+fn line(view: &DiffLineView, old: bool, props: &DiffViewer) -> AnyElement {
     let number = if old { view.old_lineno } else { view.new_lineno };
     let origin = match view.origin {
         DiffLineOrigin::Context => None,
         other => Some(other),
     };
-    let chosen = view.anchor.is_some_and(|anchor| model.is_chosen(anchor));
-    selectable(diff_line(&[number], origin, chosen, view.text.clone(), &view.emphasis), view, props)
+    let tokens = if old { Vec::new() } else { line_tokens(view, props) };
+    selectable(body_line(view, &[number], origin, &tokens, props), view, props)
 }
 
-fn side(
-    view: &Option<DiffLineView>,
-    old: bool,
-    model: &DiffModel,
-    props: &DiffViewer,
-) -> AnyElement {
+fn side(view: &Option<DiffLineView>, old: bool, props: &DiffViewer) -> AnyElement {
     match view {
-        Some(view) => line(view, old, model, props),
+        Some(view) => line(view, old, props),
         None => diff_line(&[None], None, false, SharedString::default(), &Emphasis::default())
             .into_any_element(),
     }
@@ -128,18 +152,16 @@ fn row(model: &DiffModel, view: &DiffRow, props: &DiffViewer) -> AnyElement {
                 .into_any_element()
         }
         DiffRow::Unified(body) => {
-            let chosen = body.anchor.is_some_and(|anchor| model.is_chosen(anchor));
-            let origin = Some(body.origin);
-            let text = body.text.clone();
             let numbers = [body.old_lineno, body.new_lineno];
-            selectable(diff_line(&numbers, origin, chosen, text, &body.emphasis), body, props)
+            let tokens = line_tokens(body, props);
+            selectable(body_line(body, &numbers, Some(body.origin), &tokens, props), body, props)
         }
         DiffRow::Split { old, new } => div()
             .flex()
             .flex_1()
             .h_full()
-            .child(side(old, true, model, props))
-            .child(side(new, false, model, props))
+            .child(side(old, true, props))
+            .child(side(new, false, props))
             .into_any_element(),
         DiffRow::Binary => div()
             .px(px(theme::PANEL_PADDING_X_PX))

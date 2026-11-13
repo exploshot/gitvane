@@ -126,15 +126,20 @@ fn directory_rows(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         )
     });
     let directories = form.directories();
-    let entries = directories.iter().enumerate().map(|(index, entry)| {
-        list_row(
-            source_row_id(index),
-            entry.name.clone(),
-            SourceDialogAction::OpenDirectory(index),
-            on_action,
-        )
+    let truncation = (directories.len() > theme::SOURCE_LIST_MAX_ROWS).then(|| {
+        empty_state(copy::REMOTE_DIRECTORIES_TRUNCATED, None, SOURCE_EMPTY_SELECTOR)
+            .into_any_element()
     });
-    parent.into_iter().chain(entries).collect()
+    let entries =
+        directories.iter().take(theme::SOURCE_LIST_MAX_ROWS).enumerate().map(|(index, entry)| {
+            list_row(
+                source_row_id(index),
+                entry.name.clone(),
+                SourceDialogAction::OpenDirectory(index),
+                on_action,
+            )
+        });
+    parent.into_iter().chain(entries).chain(truncation).collect()
 }
 
 fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {

@@ -37,6 +37,10 @@ pub fn entry(action: &str, entry: &SubtreeEntry, requested_remote: &str) -> Stri
     )
 }
 
+pub fn pushed(action: &str, prefix: &str, remote: &str, commit: &str) -> String {
+    format!("{action} {} to {} at {}\n", sanitize(prefix), sanitize(remote), sanitize(commit))
+}
+
 fn row(entry: &SubtreeEntry) -> [String; 3] {
     [sanitize(&entry.prefix), sanitize(remote(entry)), sanitize(&entry.last_sync_commit)]
 }

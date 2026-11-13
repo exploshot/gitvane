@@ -35,6 +35,8 @@ const REMOTE_FILE: &str = "library.txt";
 const REMOTE_FIRST: &str = "first\n";
 const REMOTE_SECOND: &str = "second\n";
 const REMOTE_REF: &str = "HEAD";
+const PUSH_BRANCH: &str = "split-target";
+const PUSH_BRANCH_REF: &str = "refs/heads/split-target";
 const FIRST_COMMIT: &str = "first remote commit";
 const SECOND_COMMIT: &str = "second remote commit";
 const SUBPROJECT_COMMIT: &str = "record submodule";
@@ -446,6 +448,43 @@ fn subtree_add_and_pull_show_local_source_in_human_output_and_return_typed_entri
         std::fs::read_to_string(parent.path.join(SUBTREE_PREFIX).join(REMOTE_FILE)).unwrap(),
         REMOTE_SECOND
     );
+}
+
+#[test]
+fn subtree_push_publishes_the_prefix_history_to_a_file_remote_branch() {
+    let remote = remote_repository();
+    let parent = common::repository();
+    let mut config = parent.repo.config().unwrap();
+    config.set_str("user.name", common::AUTHOR).unwrap();
+    config.set_str("user.email", common::EMAIL).unwrap();
+    drop(config);
+    let url = remote.path.to_str().unwrap();
+    let (exit, added) = json_in(&parent.path, ["subtree", "add", SUBTREE_PREFIX, url, REMOTE_REF]);
+    assert_eq!(exit, 0, "{added}");
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let destination_url = destination_directory.path().to_str().unwrap();
+    assert!(destination.find_reference(PUSH_BRANCH_REF).is_err());
+
+    let (exit, pushed) = json_in(
+        &parent.path,
+        [
+            "subtree",
+            "push",
+            "--prefix",
+            SUBTREE_PREFIX,
+            "--remote",
+            destination_url,
+            "--branch",
+            PUSH_BRANCH,
+        ],
+    );
+    assert_eq!(exit, 0, "{pushed}");
+    let commit: String = assert_typed_result(&pushed, "subtree.push", "pushSubtree");
+    let tip = destination.find_reference(PUSH_BRANCH_REF).unwrap().peel_to_commit().unwrap();
+    assert_eq!(tip.id().to_string(), commit);
+    assert!(tip.tree().unwrap().get_name(REMOTE_FILE).is_some());
 }
 
 #[test]

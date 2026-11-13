@@ -69,7 +69,7 @@ pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
 pub use status::{engine_metrics, profile_writer, render as status};
 pub use submodule::{inspect as submodule_inspect, list as submodules};
-pub use subtree::{entry as subtree_entry, list as subtrees};
+pub use subtree::{entry as subtree_entry, list as subtrees, pushed as subtree_pushed};
 pub use tag::render as tag_created;
 pub use tag::{deleted as tag_deleted, list as tags};
 pub use transport::{fetch, pull, push, push_delete};

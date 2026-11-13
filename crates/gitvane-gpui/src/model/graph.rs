@@ -14,13 +14,13 @@ use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle
 use workspace_runtime::history_reveal::page_from_range;
 
 use crate::copy;
+use crate::jobs::{SUPERSEDED_RETRY_LIMIT, is_superseded};
 use crate::model::{
     GraphHover, GraphRefView, LoadGate, WorktreeReadout, WorktreeRowView, pass_through,
 };
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
-const SNAPSHOT_RESTART_LIMIT: u32 = 4;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
 const BACKWARD_SHRINK_LIMIT: u32 = 12;
@@ -117,6 +117,8 @@ pub enum PageEffect {
     Applied,
     Prepended,
     Restart,
+    Retry { before: bool },
+    Abandoned,
     Unavailable(String),
     Failed(String),
 }
@@ -167,6 +169,7 @@ pub struct GraphModel {
     backward_shrink: u32,
     fresh_origin: usize,
     restarts: u32,
+    reload_pending: bool,
     retired: Option<(GraphRows, VecDeque<String>)>,
 }
 
@@ -182,10 +185,10 @@ fn commit_date(signature: &Signature) -> Result<String> {
     timestamp_label(signature.timestamp, signature.offset_minutes)
 }
 
-fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
+fn classify(error: &Error, restarts: &mut u32, before: bool) -> PageEffect {
     match error {
         Error::GraphCursorExpired { .. } | Error::GraphCursorRejected { .. }
-            if *restarts < SNAPSHOT_RESTART_LIMIT =>
+            if *restarts < SUPERSEDED_RETRY_LIMIT =>
         {
             *restarts += 1;
             PageEffect::Restart
@@ -196,6 +199,14 @@ fn classify(error: &Error, restarts: &mut u32) -> PageEffect {
             reason: PreviewSourceUnavailableReason::PermissionDenied,
             ..
         } => PageEffect::Unavailable(error.to_string()),
+        _ if is_superseded(error) && *restarts < SUPERSEDED_RETRY_LIMIT => {
+            *restarts += 1;
+            PageEffect::Retry { before }
+        }
+        _ if is_superseded(error) => {
+            *restarts = 0;
+            PageEffect::Abandoned
+        }
         _ => PageEffect::Failed(error.to_string()),
     }
 }
@@ -253,6 +264,10 @@ impl GraphModel {
         self.match_count.take();
     }
 
+    pub fn reload_pending(&self) -> bool {
+        self.reload_pending
+    }
+
     pub fn staging(&self) -> bool {
         self.staged.is_some()
     }
@@ -266,6 +281,7 @@ impl GraphModel {
         self.fresh = true;
         self.loading = false;
         self.failed = false;
+        self.reload_pending = false;
         self.backward = None;
         self.backward_shrink = 0;
         self.fresh_origin = 0;
@@ -282,7 +298,7 @@ impl GraphModel {
             });
         let (origin, page) = match validated {
             Ok(validated) => validated,
-            Err(error) => return classify(&error, &mut self.restarts),
+            Err(error) => return classify(&error, &mut self.restarts, false),
         };
         let generation = self.begin_reload();
         self.staged = None;
@@ -313,7 +329,7 @@ impl GraphModel {
     }
 
     pub fn request(&mut self) -> Result<Option<PageRequest>> {
-        if self.loading || self.failed || self.exhausted() {
+        if self.loading || self.failed || self.reload_pending || self.exhausted() {
             return Ok(None);
         }
         let (loaded, cursor) = match &self.staged {
@@ -334,6 +350,7 @@ impl GraphModel {
     fn can_page_before(&self) -> bool {
         !self.loading
             && !self.failed
+            && !self.reload_pending
             && !self.fresh
             && self.rows.origin() > 0
             && self.len() < Self::node_limit()
@@ -399,8 +416,12 @@ impl GraphModel {
                 effect
             }
             Err(error) => {
-                let effect = classify(&error, &mut self.restarts);
-                self.failed = effect != PageEffect::Restart;
+                let effect = classify(&error, &mut self.restarts, prepending.is_some());
+                self.failed = matches!(effect, PageEffect::Failed(_) | PageEffect::Unavailable(_));
+                if effect == PageEffect::Abandoned {
+                    self.staged = None;
+                    self.reload_pending = true;
+                }
                 effect
             }
         }

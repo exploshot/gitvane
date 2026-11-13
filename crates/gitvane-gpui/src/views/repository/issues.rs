@@ -12,7 +12,7 @@ use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
-use crate::jobs::track;
+use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{IssuesHandler, issues_panel};
@@ -87,7 +87,9 @@ impl RepositoryView {
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
         let appended = !cursor.is_empty();
-        let reading = self.runtime.issue_listing(self.path.clone(), cursor);
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let reading = retry_superseded(move || runtime.issue_listing(path.clone(), cursor.clone()));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

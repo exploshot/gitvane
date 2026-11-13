@@ -9,7 +9,7 @@ use shared_types::provider::ProviderRepository;
 use super::RepositoryView;
 use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
-use crate::jobs::track;
+use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{
     RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySubview, sync_outcome,
@@ -65,7 +65,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.repository_pull_requests.begin_load();
-        let loading = self.runtime.repository_pull_requests(self.path.clone());
+        let runtime = self.runtime.clone();
+        let path = self.path.clone();
+        let loading = retry_superseded(move || runtime.repository_pull_requests(path.clone()));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {

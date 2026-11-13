@@ -93,8 +93,7 @@ impl RepositoryView {
         if let Some(reason) = command_unavailable(error) {
             self.mark_unavailable(reason);
         }
-        self.messages
-            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+        self.messages.update(cx, |messages, cx| messages.push_error(summary, error, cx));
         cx.notify();
     }
 

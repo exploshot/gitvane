@@ -405,6 +405,40 @@ fn a_cursor_that_keeps_expiring_ends_in_a_failure() {
 }
 
 #[test]
+fn a_page_that_keeps_being_superseded_leaves_a_pending_reload_and_no_error() {
+    let mut model = GraphModel::default();
+    let generation = model.begin_reload();
+    issue(&mut model);
+    model.apply(generation, Ok(page(SNAPSHOT, 0, PAGE_ROWS, true)));
+    let generation = model.begin_reload();
+    issue(&mut model);
+    let superseded = || Error::JobCancelled {
+        query_key: "gitvane:get_commit_index_status".to_owned(),
+        sequence: 1,
+        reason: "SupersededByNewerRequest".to_owned(),
+        cause: shared_errors::JobCancellationCause::SupersededByNewerRequest,
+    };
+    let mut retries = 0;
+    let effect = loop {
+        match model.apply(generation, Err(superseded())) {
+            PageEffect::Retry { .. } => {
+                retries += 1;
+                issue(&mut model);
+            }
+            other => break other,
+        }
+    };
+    assert_eq!(retries, RESTART_LIMIT);
+    assert_eq!(effect, PageEffect::Abandoned);
+    assert!(model.reload_pending());
+    assert!(!model.in_flight());
+    assert_ne!(model.status(), GraphStatus::Failed);
+    assert!(model.request().unwrap().is_none());
+    model.begin_reload();
+    assert!(!model.reload_pending());
+}
+
+#[test]
 fn rails_cover_exactly_the_requested_window() {
     let mut rows = GraphRows::default();
     rows.append(page(SNAPSHOT, 0, PAGE_ROWS, true), HUGE_HISTORY).unwrap();

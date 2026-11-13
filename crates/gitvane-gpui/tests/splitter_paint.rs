@@ -1,14 +1,17 @@
 use gitvane_gpui::element_ids::{
-    DIFF_RESIZE_HANDLE_ID, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID,
+    DIFF_RESIZE_HANDLE_ID, INSPECTOR_SPLIT_HANDLE_ID, SPLIT_HANDLE_ID, detail_file_selector,
     graph_column_handle_selector, split_hit_selector, split_line_selector,
 };
-use gitvane_gpui::model::GraphColumn;
+use gitvane_gpui::model::{GraphColumn, GraphColumns};
 use gitvane_gpui::theme;
+use gitvane_gpui::views::AppShell;
 use gpui::{
-    Bounds, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point, px, rgb,
+    Bounds, Entity, Hsla, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, point,
+    px, rgb,
 };
 use tokio::runtime::Runtime;
 
+mod click_support;
 mod repository_mount;
 mod support;
 
@@ -17,7 +20,6 @@ const VUE_GC_SIZE_11_PX: f32 = 11.0;
 const DRAG_DISTANCE_PX: f32 = 40.0;
 const TOLERANCE_PX: f32 = 0.5;
 const QUAD_TOLERANCE: f32 = 1.5;
-const FIXED_HANDLES: usize = 3;
 const FIXTURE_FILE: &str = "a.txt";
 const COMMIT_MESSAGE: &str = "add file";
 
@@ -36,22 +38,47 @@ fn handle(id: &str, direction: Direction) -> Handle {
     Handle { id: id.to_owned(), direction }
 }
 
-fn mounted_handles(window: &mut VisualTestContext) -> Vec<Handle> {
-    support::redraw(window);
+fn fixed_handles(window: &mut VisualTestContext) -> Vec<Handle> {
     let fixed = [
         handle(SPLIT_HANDLE_ID, Direction::Width),
         handle(INSPECTOR_SPLIT_HANDLE_ID, Direction::Width),
         handle(DIFF_RESIZE_HANDLE_ID, Direction::Height),
     ];
-    let columns = GraphColumn::ALL
-        .map(|column| handle(&graph_column_handle_selector(column.label()), Direction::Width));
-    let mut mounted = Vec::new();
-    for candidate in fixed.into_iter().chain(columns) {
-        if support::bounds(window, split_hit_selector(&candidate.id)).is_some() {
-            mounted.push(candidate);
-        }
+    for candidate in &fixed {
+        bounds_of(window, split_hit_selector(&candidate.id));
     }
+    fixed.into()
+}
+
+fn column_handles(window: &mut VisualTestContext, columns: GraphColumns) -> Vec<Handle> {
+    let expected = GraphColumn::ALL.iter().filter(|column| columns.width(**column) > 0.0).count();
+    assert!(expected > 0, "the view has no graph column with a width");
+    let mounted: Vec<Handle> = GraphColumn::ALL
+        .map(|column| handle(&graph_column_handle_selector(column.label()), Direction::Width))
+        .into_iter()
+        .filter(|candidate| support::bounds(window, split_hit_selector(&candidate.id)).is_some())
+        .collect();
+    assert_eq!(mounted.len(), expected, "column handles mounted against columns with a width");
     mounted
+}
+
+fn mounted_handles(window: &mut VisualTestContext, shell: &Entity<AppShell>) -> Vec<Handle> {
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    let reference = view
+        .read_with(&*window, |view, _| view.palette_refs().into_iter().next())
+        .expect("a reference");
+    view.update(window, |view, cx| view.select(&reference.id, cx));
+    repository_mount::wait_until(window, "the changed files never listed", |window| {
+        support::bounds(window, detail_file_selector(0)).is_some()
+    });
+    click_support::click(window, detail_file_selector(0));
+    support::redraw(window);
+    let columns = view.read_with(&*window, |view, _| view.graph_columns());
+    let mut handles = fixed_handles(window);
+    handles.extend(column_handles(window, columns));
+    handles
 }
 
 fn bounds_of(window: &mut VisualTestContext, selector: String) -> Bounds<Pixels> {
@@ -107,11 +134,9 @@ fn every_splitter_has_the_vue_metrics() {
     );
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let (_, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
-    support::redraw(window);
+    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    let handles = mounted_handles(window);
-    assert!(handles.len() > FIXED_HANDLES, "no graph column handle is mounted");
+    let handles = mounted_handles(window, &shell);
     for handle in &handles {
         let line = extent(bounds_of(window, split_line_selector(&handle.id)), handle.direction);
         let hit = extent(bounds_of(window, split_hit_selector(&handle.id)), handle.direction);
@@ -131,10 +156,9 @@ fn the_line_is_accent_only_on_hover_and_while_dragging() {
     );
     let tokio = Runtime::new().expect("tokio runtime");
     let mut cx = TestAppContext::single();
-    let (_, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
+    let (shell, _, window) = repository_mount::mount(&mut cx, &tokio, root.path());
 
-    let handles = mounted_handles(window);
-    assert!(handles.len() > FIXED_HANDLES, "no graph column handle is mounted");
+    let handles = mounted_handles(window, &shell);
     for handle in &handles {
         assert_line(window, &handle.id, false, "at rest");
         let hit = bounds_of(window, split_hit_selector(&handle.id));

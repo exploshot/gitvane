@@ -1817,6 +1817,10 @@ impl RepositoryView {
         }
     }
 
+    pub fn graph_columns(&self) -> GraphColumns {
+        self.graph_columns
+    }
+
     pub fn palette_refs(&self) -> Vec<RefRowView> {
         let RepositoryState::Ready(data) = &self.state else {
             return Vec::new();

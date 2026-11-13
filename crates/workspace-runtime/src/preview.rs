@@ -319,7 +319,7 @@ impl PreviewService {
         let job = mutation_submission_job(named_job_for_scope(PREVIEW_REPOSITORY_JOB, &path)?)?;
         let scope = Arc::clone(scope);
         scheduler
-            .run(GitOperationKind::Read, Some(path.clone()), Some(job), move |_| {
+            .run(GitOperationKind::ExclusiveRead, Some(path.clone()), Some(job), move |_| {
                 let admission = scope.admit(&path)?;
                 scope.with_valid_admission(&admission, || admission.with_binding(operation))
             })

@@ -1451,6 +1451,45 @@ async fn refresh_keeps_mutation_exclusion_without_reserving_global_reads_while_q
 }
 
 #[tokio::test]
+async fn exclusive_read_waits_for_a_mutation_on_the_same_repository_only() {
+    let scheduler = GitScheduler::new(Default::default()).unwrap();
+    let (mutation, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Mutation, "a", "mutation-a");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    let executed = Arc::new(AtomicBool::new(false));
+    let called = Arc::clone(&executed);
+    let exclusive_job = job("exclusive-a");
+    let mut exclusive = Box::pin(scheduler.run(
+        GitOperationKind::ExclusiveRead,
+        Some(PathBuf::from("a")),
+        Some(exclusive_job.clone()),
+        move |_| {
+            called.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    ));
+    assert_pending(exclusive.as_mut()).await;
+    assert!(matches!(scheduler.poll(&exclusive_job).unwrap().phase, JobPhase::Queued));
+    for (kind, repository, name) in [
+        (GitOperationKind::ExclusiveRead, "b", "exclusive-b"),
+        (GitOperationKind::Read, "a", "plain-a"),
+    ] {
+        tokio::time::timeout(
+            DEADLINE,
+            scheduler.run(kind, Some(PathBuf::from(repository)), Some(job(name)), |_| Ok(())),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    }
+    assert!(!executed.load(Ordering::SeqCst));
+    release.send(()).unwrap();
+    mutation.await.unwrap().unwrap();
+    tokio::time::timeout(DEADLINE, exclusive).await.unwrap().unwrap();
+    assert!(executed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
 async fn shutdown_cancels_both_repository_and_global_read_waiters() {
     let scheduler = GitScheduler::new(Default::default()).unwrap();
     let (first, started, release_first) =

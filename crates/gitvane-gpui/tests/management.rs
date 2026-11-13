@@ -79,8 +79,11 @@ fn worktree_rows_offer_removal_except_locked() {
     ]));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].actions.len(), 1);
-    assert!(rows[1].actions.is_empty());
+    assert_eq!(rows[0].actions[0].1, copy::WORKTREE_REMOVE);
+    assert_eq!(
+        rows[1].actions,
+        vec![(ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK)]
+    );
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
         rows[2].detail,

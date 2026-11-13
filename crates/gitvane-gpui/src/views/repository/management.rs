@@ -5,6 +5,7 @@ use gpui::{
     App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
     Window,
 };
+use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, search_field};
@@ -58,6 +59,16 @@ impl RepositoryView {
                 self.spawn_management_plan(plan, cx);
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
+            ManagementAction::RemoveWorktreeWithBranch(index) => {
+                self.management.request_removal_with_branch(index)
+            }
+            ManagementAction::PruneWorktrees => self.management.request_prune(),
+            ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
+            ManagementAction::SetWorktreeLock(index, locked) => {
+                if let Some(plan) = self.management.lock_plan(index, locked) {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
             ManagementAction::DropStash(index) => self.management.request_drop(index),
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
             ManagementAction::ApplyStash(index) => {
@@ -109,6 +120,11 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::Confirm => {
+                if let Some(lease_id) = self.management.take_lease_break() {
+                    self.spawn_lease_break(lease_id, cx);
+                    cx.notify();
+                    return;
+                }
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => self.management.confirm(&data.stashes),
                     _ => None,
@@ -124,8 +140,17 @@ impl RepositoryView {
 
     pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
+            ManagementTab::Worktrees => {
+                let reading = self.runtime.agent_leases(self.path.clone());
+                self.spawn_management_read(
+                    copy::JOB_LOADING_LEASES,
+                    copy::LEASES_LOAD_FAILED,
+                    reading,
+                    ManagementModel::set_leases,
+                    cx,
+                );
+            }
             ManagementTab::Stashes
-            | ManagementTab::Worktrees
             | ManagementTab::Submodules
             | ManagementTab::Subtrees
             | ManagementTab::Branches
@@ -199,6 +224,30 @@ impl RepositoryView {
         .detach();
     }
 
+    fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
+        let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_BREAKING_LEASE, working, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(()) => {
+                            view.announce(copy::MANAGEMENT_DONE, cx);
+                            view.load_management(ManagementTab::Worktrees, cx);
+                        }
+                        Err(error) => {
+                            view.report_operation_error(copy::LEASE_BREAK_FAILED, &error, cx)
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn spawn_management_plan(&mut self, plan: ManagementPlan, cx: &mut Context<Self>) {
         let ManagementPlan { operation, job, failure } = plan;
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
@@ -208,7 +257,10 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, job, working, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| match outcome {
-                    Ok(_) => {
+                    Ok(results) => {
+                        if results.iter().any(left_staged_paths) {
+                            view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
+                        }
                         view.announce(copy::MANAGEMENT_DONE, cx);
                         view.management.set_draft(String::new());
                         view.reload(cx);
@@ -276,4 +328,8 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.management_action(action, cx))
         })
     }
+}
+
+fn left_staged_paths(result: &MutationResult) -> bool {
+    matches!(result, MutationResult::PruneWorktrees(pruned) if !pruned.unrecovered_staged_paths.is_empty())
 }

@@ -49,6 +49,7 @@ use crate::views::{
 };
 use shared_errors::Error;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
+use shared_types::settings_schema::SettingCategory;
 use shared_types::{WorkspaceSession, WorkspaceTab};
 use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
@@ -980,6 +981,9 @@ impl AppShell {
             RepositoryEvent::AccountsChanged => {
                 this.provider_accounts_changed(cx);
                 this.reload_settings_accounts(cx);
+            }
+            RepositoryEvent::OpenDependencySettings => {
+                this.open_settings(SettingsDestination::Category(SettingCategory::Dependencies), cx)
             }
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))

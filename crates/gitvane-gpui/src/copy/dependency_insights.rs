@@ -13,7 +13,42 @@ pub const DEPENDENCY_STATUS_OFFLINE: &str = "Advisory data is unavailable offlin
 pub const DEPENDENCY_STATUS_FAILED: &str = "Dependency analysis failed";
 pub const DEPENDENCY_STATUS_ABSENT: &str = "Advisory data is unavailable";
 pub const DEPENDENCY_NO_ADVISORIES: &str = "no advisories";
+pub const JOB_LOADING_DEPENDENCY_DETAIL: &str = "Loading dependency details";
+pub const JOB_SCANNING_DEPENDENCIES: &str = "Scanning dependencies online";
+pub const JOB_SYNCING_ADVISORY_CORPUS: &str = "Syncing advisory corpus";
+pub const DEPENDENCY_DETAIL_FAILED: &str = "Dependency details could not be loaded";
+pub const DEPENDENCY_SYNC_FAILED: &str = "Advisory corpus sync failed";
+pub const DEPENDENCY_DETAILS_SHOW: &str = "Details";
+pub const DEPENDENCY_DETAILS_HIDE: &str = "Hide details";
+pub const DEPENDENCY_SETTINGS: &str = "Dependency settings";
+pub const DEPENDENCY_REFRESH: &str = "Refresh";
+pub const DEPENDENCY_SCAN: &str = "Analyze online";
+pub const DEPENDENCY_SYNC: &str = "Sync corpus";
+pub const DEPENDENCY_MAJOR_UPGRADE: &str = "Major upgrade available";
+pub const DEPENDENCY_COMPARE_TITLE: &str = "Compared with parent revision";
+pub const DEPENDENCY_CORPUS_TITLE: &str = "Advisory corpus";
+pub const DEPENDENCY_UNRESOLVED: &str = "unresolved";
+pub const DEPENDENCY_NONE: &str = "none";
+pub const DEPENDENCY_WITHDRAWN: &str = "withdrawn";
+pub const DEPENDENCY_RELEASE_UNKNOWN: &str = "Release information unavailable";
+pub const DEPENDENCY_RELEASE_OFFLINE: &str = "Release information unavailable offline";
+pub const DEPENDENCY_RELEASE_UNSUPPORTED: &str = "Release information unsupported";
+pub const DEPENDENCY_SEVERITY_UNAVAILABLE: &str = "Severity unavailable";
+pub const DEPENDENCY_SCALE_CVSS3: &str = "CVSS 3";
+pub const DEPENDENCY_SCALE_CVSS4: &str = "CVSS 4";
+pub const DEPENDENCY_SCALE_ECOSYSTEM: &str = "Ecosystem severity";
+pub const DEPENDENCY_FRESH: &str = "fresh";
+pub const DEPENDENCY_STALE: &str = "stale";
+pub const DEPENDENCY_ABSENT: &str = "absent";
+pub const DEPENDENCY_INVALID: &str = "invalid";
+pub const DEPENDENCY_INTRODUCED: &str = "Introduced advisories";
+pub const DEPENDENCY_FIXED: &str = "Fixed advisories";
+pub const DEPENDENCY_UNCHANGED: &str = "Unchanged advisories";
+pub const DEPENDENCY_ADDED: &str = "Added dependencies";
+pub const DEPENDENCY_REMOVED: &str = "Removed dependencies";
+pub const DEPENDENCY_INCOMPARABLE: &str = "Incomparable dependencies";
 const DEPENDENCY_SEPARATOR: &str = " · ";
+const DEPENDENCY_ARROW: &str = "→";
 
 fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
@@ -27,4 +62,46 @@ pub fn dependency_summary_line(dependencies: usize, advisories: usize, clear: bo
         parts.push(DEPENDENCY_NO_ADVISORIES.to_owned());
     }
     parts.join(DEPENDENCY_SEPARATOR)
+}
+
+pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
+    match resolved {
+        Some(version) => format!("{declared} {DEPENDENCY_ARROW} {version}"),
+        None => format!("{declared} ({DEPENDENCY_UNRESOLVED})"),
+    }
+}
+
+pub fn dependency_release(within: Option<&str>, overall: Option<&str>) -> String {
+    format!(
+        "Within constraint: {} {DEPENDENCY_SEPARATOR} Latest stable: {}",
+        version_or_none(within),
+        version_or_none(overall)
+    )
+}
+
+fn version_or_none(version: Option<&str>) -> String {
+    match version {
+        Some(version) => version.to_owned(),
+        None => DEPENDENCY_NONE.to_owned(),
+    }
+}
+
+pub fn dependency_finding_fixed(fixed: &[String]) -> String {
+    if fixed.is_empty() {
+        format!("Fixed in: {DEPENDENCY_NONE}")
+    } else {
+        format!("Fixed in: {}", fixed.join(", "))
+    }
+}
+
+pub fn dependency_count_line(label: &str, count: impl std::fmt::Display) -> String {
+    format!("{label}: {count}")
+}
+
+pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> String {
+    format!("{records} records {DEPENDENCY_SEPARATOR} {bytes} of {budget} bytes")
+}
+
+pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
+    format!("Freshness: {freshness} {DEPENDENCY_SEPARATOR} Revision: {}", version_or_none(revision))
 }

@@ -5,7 +5,11 @@ use std::sync::{Arc, OnceLock};
 
 use git_engine::GitEnvironmentPolicy;
 use gitvane_core::conflict_host::{HostClient, HostDispatchError};
-use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
+use gitvane_core::dependency_corpus::AdvisoryCorpusSync;
+use gitvane_core::dependency_local::{
+    DependencyDetail, DependencyDiffSummary, analyze_pair, configured_settings, detail_from,
+    diff_scope, diff_summary, online_selectors, require_online, scan_prepared,
+};
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing, read_tracker_bindings};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -38,8 +42,8 @@ use shared_types::{
     JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
     LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, StashEntry, SubmoduleInspection, WorkingFileRead,
-    WorkingFileSave, WorkingFileSaveRequest,
+    RepositorySettings, RepositoryStatus, StashEntry, SubmoduleInspection,
+    SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -84,6 +88,8 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const DEPENDENCY_DETAIL_OPERATION: &str = "dependency_detail";
+const DEPENDENCY_SYNC_OPERATION: &str = "dependency_corpus_sync";
 const LOCAL_PR_ID_PREFIX: &str = "local-";
 const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
@@ -411,6 +417,15 @@ struct DependencySource {
 struct RepositoryProviders {
     environment: Arc<ProviderEnvironment>,
     cache: Arc<store::StoreHandle>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DependencyDetailRequest {
+    pub path: PathBuf,
+    pub head: String,
+    pub base: Option<String>,
+    pub manifest: String,
+    pub scan: bool,
 }
 
 pub enum WatchMessage {
@@ -1460,6 +1475,66 @@ impl RepositoryRuntime {
                 diff_summary(&path, &head, base.as_deref(), &paths, &source.directory, &settings)
             })
             .await
+        })
+    }
+
+    pub fn dependency_detail(
+        &self,
+        request: DependencyDetailRequest,
+    ) -> RuntimeFuture<DependencyDetail> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let analysed = {
+                let source = source.clone();
+                let request = request.clone();
+                run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
+                    let settings = configured_settings(&source.store)?;
+                    let scope = diff_scope(&request.head, request.base.as_deref(), &settings);
+                    let (base, head) =
+                        analyze_pair(&request.path, &scope, &source.directory, &settings)?;
+                    Ok((settings, scope, base, head))
+                })
+                .await?
+            };
+            let (settings, scope, base, head) = analysed;
+            let head = if request.scan {
+                require_online(&settings)?;
+                let visible = online_selectors(&request.manifest, &head);
+                scan_prepared(scope, head, &visible, &settings, &source.store, false)
+                    .await?
+                    .insights
+            } else {
+                head
+            };
+            run_blocking(DEPENDENCY_DETAIL_OPERATION, move || {
+                detail_from(&request.manifest, &settings, &source.directory, &base, &head)
+            })
+            .await
+        })
+    }
+
+    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<()> {
+        let source = self.dependencies.clone();
+        run_on(&self.handle, async move {
+            let source = source
+                .ok_or_else(|| Error::Ipc { detail: DEPENDENCY_SOURCE_MISSING.to_owned() })?;
+            let store = Arc::clone(&source.store);
+            let settings = run_blocking(DEPENDENCY_SYNC_OPERATION, move || {
+                let settings = configured_settings(&store)?;
+                require_online(&settings)?;
+                Ok(settings)
+            })
+            .await?;
+            let request = SyncAdvisoryCorpusRequest {
+                ecosystems: settings.enabled_ecosystems.clone(),
+                budget_bytes: settings.corpus_budget_bytes,
+                force: false,
+            };
+            let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await?;
+            Ok(())
         })
     }
 

@@ -1,11 +1,18 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, rgb};
 
-use crate::atoms::{BadgeTone, badge, muted_text, section_title};
+use crate::atoms::{
+    ActionHandler, BadgeTone, action_click, badge, compact_button, muted_text, section_title,
+};
 use crate::copy;
-use crate::element_ids::{DEPENDENCY_BANNER_SELECTOR, dependency_row_selector};
-use crate::model::{DependencyBannerView, DependencyRowView};
+use crate::element_ids::{
+    DEPENDENCY_BANNER_SELECTOR, DEPENDENCY_DETAIL_TOGGLE_ID, DEPENDENCY_SETTINGS_ID,
+    dependency_row_selector,
+};
+use crate::model::{DependencyAction, DependencyBannerView, DependencyRowView};
 use crate::theme;
+
+use super::dependency_detail::dependency_detail_pane;
 
 fn row(row: &DependencyRowView) -> Div {
     let selector = dependency_row_selector(&row.path);
@@ -19,7 +26,15 @@ fn row(row: &DependencyRowView) -> Div {
         .child(muted_text(SharedString::from(row.summary.clone())))
 }
 
-pub fn dependency_banner(view: &DependencyBannerView) -> Div {
+pub fn dependency_banner(
+    view: &DependencyBannerView,
+    on_action: &ActionHandler<DependencyAction>,
+) -> Div {
+    let toggle = if view.detail_open {
+        copy::DEPENDENCY_DETAILS_HIDE
+    } else {
+        copy::DEPENDENCY_DETAILS_SHOW
+    };
     div()
         .debug_selector(|| DEPENDENCY_BANNER_SELECTOR.to_owned())
         .flex()
@@ -37,7 +52,27 @@ pub fn dependency_banner(view: &DependencyBannerView) -> Div {
                 .gap_2()
                 .child(section_title(copy::DEPENDENCY_TITLE))
                 .child(badge(copy::DEPENDENCY_HISTORY_TAG, BadgeTone::Neutral))
-                .child(div().ml_auto().child(badge(view.online, BadgeTone::Neutral))),
+                .child(
+                    div()
+                        .ml_auto()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(badge(view.online, BadgeTone::Neutral))
+                        .child(compact_button(
+                            DEPENDENCY_DETAIL_TOGGLE_ID,
+                            toggle,
+                            true,
+                            action_click(on_action, DependencyAction::ToggleDetail),
+                        ))
+                        .child(compact_button(
+                            DEPENDENCY_SETTINGS_ID,
+                            copy::DEPENDENCY_SETTINGS,
+                            true,
+                            action_click(on_action, DependencyAction::OpenSettings),
+                        )),
+                ),
         )
         .children(view.rows.iter().map(row))
+        .children(view.detail.as_ref().map(|detail| dependency_detail_pane(detail, on_action)))
 }

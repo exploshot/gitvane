@@ -109,7 +109,9 @@ pub use context_menu::{
 };
 pub use coupling::{CouplingNotice, coupling_notices};
 pub use dependency_insights::{
-    DependencyBannerView, DependencyInsightsModel, DependencyLoad, DependencyRowView,
+    DependencyAction, DependencyBannerView, DependencyDetailLoad, DependencyDetailRowView,
+    DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,
+    DependencyRowView,
 };
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,

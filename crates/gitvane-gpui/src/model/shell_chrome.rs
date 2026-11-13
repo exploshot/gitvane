@@ -33,6 +33,7 @@ pub enum TabStatus {
     Local,
     Remote { host: String },
     Unresolved,
+    Restoring,
     Unavailable,
 }
 

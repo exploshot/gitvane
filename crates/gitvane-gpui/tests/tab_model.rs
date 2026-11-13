@@ -100,3 +100,12 @@ fn moving_another_tab_past_the_active_one_keeps_the_same_repository_active() {
     model.move_tab(2, 0);
     assert_eq!(model.active(), Some(&path("b")));
 }
+
+#[test]
+fn deactivating_keeps_every_tab_and_clears_the_active_one() {
+    let mut model = model(&["a", "b"]);
+    model.deactivate();
+    assert_eq!(model.len(), 2);
+    assert_eq!(model.active_index(), None);
+    assert_eq!(model.active(), None);
+}

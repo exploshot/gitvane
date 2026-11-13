@@ -69,8 +69,10 @@ const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
 const TAB_LOCAL_PREFIX: &str = "tab-local-";
 const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
 const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
+const TAB_RESTORING_PREFIX: &str = "tab-restoring-";
 pub const TAB_STRIP_SELECTOR: &str = "tab-strip";
 pub const TAB_UNAVAILABLE_BODY_ID: &str = "tab-unavailable-body";
+pub const TAB_RESTORING_BODY_ID: &str = "tab-restoring-body";
 pub const WINDOW_MINIMIZE_ID: &str = "window-minimize";
 pub const WINDOW_MAXIMIZE_ID: &str = "window-maximize";
 pub const WINDOW_CLOSE_ID: &str = "window-close";
@@ -238,6 +240,10 @@ pub fn tab_remote_host_selector(index: usize) -> String {
 
 pub fn tab_unavailable_selector(index: usize) -> String {
     format!("{TAB_UNAVAILABLE_PREFIX}{index}")
+}
+
+pub fn tab_restoring_selector(index: usize) -> String {
+    format!("{TAB_RESTORING_PREFIX}{index}")
 }
 
 pub fn summary_tab_selector(filter: ViewFilter) -> String {

@@ -224,7 +224,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
             .items_center()
             .gap_2()
             .px_3()
-            .flex_shrink()
+            .flex_shrink_1()
             .min_w_0()
             .max_w(px(theme::SEARCH_TRIGGER_MAX_WIDTH_PX))
             .h(px(theme::CHROME_BUTTON_PX))

@@ -44,8 +44,9 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    AccountsRestored, DashboardEvent, DashboardView, ProviderAccountsChanged, RepositoryEvent,
-    RepositoryHeader, RepositoryView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AccountsRestored, AgentsView, DashboardEvent, DashboardView, ProviderAccountsChanged,
+    RepositoryEvent, RepositoryHeader, RepositoryView, SettingsApplied, SettingsClosed,
+    SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
@@ -128,6 +129,8 @@ pub struct AppShell {
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
+    agents: Option<Entity<AgentsView>>,
+    focus_agents: bool,
     store: Option<Arc<SqlStore>>,
     backend: Option<ManagedBackend>,
     palette: CommandPalette,
@@ -184,6 +187,8 @@ impl AppShell {
             focus_source: false,
             settings: None,
             focus_settings: false,
+            agents: None,
+            focus_agents: false,
             store: None,
             backend: None,
             palette: CommandPalette::default(),
@@ -226,6 +231,14 @@ impl AppShell {
         let applied_store = Arc::clone(&store);
         let store_handle = Arc::clone(&store);
         let shared_backend = backend.clone();
+        let flow_backend = backend.flow_backend();
+        let agents_messages = messages.clone();
+        let agents_jobs = jobs.clone();
+        let agents = cx.new(|cx| {
+            let mut view = AgentsView::new(flow_backend, agents_messages, agents_jobs, cx);
+            view.load(cx);
+            view
+        });
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
@@ -245,6 +258,7 @@ impl AppShell {
         })
         .detach();
         self.settings = Some(settings);
+        self.agents = Some(agents);
         self.store = Some(store_handle);
         self.backend = Some(shared_backend);
         self
@@ -946,6 +960,7 @@ impl AppShell {
 
     fn show_page(&mut self, cx: &mut Context<Self>) {
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
+        self.focus_agents = self.navigation.page() == ShellPage::Agents;
         cx.notify();
     }
 
@@ -1218,9 +1233,10 @@ impl Render for AppShell {
             window.focus(&self.root_focus, cx);
         }
         let content: AnyElement =
-            match (&self.navigation.page(), &self.settings, self.tabs.active()) {
-                (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
-                (ShellPage::Workspace, _, Some(open)) => match open.view() {
+            match (&self.navigation.page(), &self.settings, &self.agents, self.tabs.active()) {
+                (ShellPage::Settings, Some(settings), _, _) => settings.clone().into_any_element(),
+                (ShellPage::Agents, _, Some(agents), _) => agents.clone().into_any_element(),
+                (ShellPage::Workspace, _, _, Some(open)) => match open.view() {
                     Some(view) => view.clone().into_any_element(),
                     None => {
                         let (body, id) = match open.content {
@@ -1251,6 +1267,12 @@ impl Render for AppShell {
         {
             settings.update(cx, |view, cx| view.focus(window, cx));
             self.focus_settings = false;
+        }
+        if self.focus_agents
+            && let Some(agents) = &self.agents
+        {
+            agents.update(cx, |view, cx| view.focus(window, cx));
+            self.focus_agents = false;
         }
         let shell = cx.entity();
         let on_page: ActionHandler<ShellPage> =

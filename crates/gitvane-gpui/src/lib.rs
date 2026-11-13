@@ -1,6 +1,7 @@
 pub mod atoms;
 pub mod copy;
 pub mod element_ids;
+pub mod flow_backend;
 pub mod instrumentation;
 pub mod jobs;
 pub mod managed;

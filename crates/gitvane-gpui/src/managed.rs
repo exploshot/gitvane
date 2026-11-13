@@ -26,6 +26,7 @@ use workspace_runtime::transport::TransportResult;
 use workspace_runtime::{guest_layers, user_layers};
 
 use crate::copy;
+use crate::flow_backend::FlowBackend;
 use crate::model::{
     CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
     ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows, fetch_outcome_rows,
@@ -197,6 +198,10 @@ impl ManagedBackend {
             agent_status_loader: Arc::new(core_agent_status),
             connect_transport: Arc::new(provider_accounts::connect_transport),
         }
+    }
+
+    pub fn flow_backend(&self) -> FlowBackend {
+        FlowBackend::new(self.handle.clone(), Arc::clone(&self.store))
     }
 
     pub fn with_engine(mut self, engine: RepositoryRuntime) -> Self {

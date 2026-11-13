@@ -10,6 +10,7 @@ use shared_types::flow::{
 use tauri::{AppHandle, Manager, Runtime, State, Window};
 use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::flow_execution::FlowNodeRunner;
+use workspace_runtime::flow_library;
 use workspace_runtime::flow_live::LiveFlowRunner;
 use workspace_runtime::flow_remote::{FlowOperation, FlowResult};
 use workspace_runtime::flow_service::{
@@ -334,8 +335,7 @@ pub async fn get_flow_execution_for_run(
 pub async fn list_flows(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<FlowSummary>, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    store.list_flows().await.map_err(IpcError::from)
+    flow_library::list(&store).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -367,13 +367,7 @@ pub async fn duplicate_flow(
     new_id: String,
     name: String,
 ) -> Result<FlowRecord, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    let source = store.get_flow(id).await?;
-    let mut definition = source.draft;
-    definition.id = new_id;
-    definition.name = name;
-    flows::validate(&definition)?;
-    store.create_flow(definition).await.map_err(IpcError::from)
+    flow_library::duplicate(&store, id, new_id, name).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -382,8 +376,7 @@ pub async fn archive_flow(
     store: State<'_, Arc<store::SqlStore>>,
     id: String,
 ) -> Result<FlowSummary, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    store.set_flow_archived(id, true).await.map_err(IpcError::from)
+    flow_library::set_archived(&store, id, true).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -392,8 +385,7 @@ pub async fn restore_flow(
     store: State<'_, Arc<store::SqlStore>>,
     id: String,
 ) -> Result<FlowSummary, IpcError> {
-    flows::ensure_builtin(&store).await?;
-    store.set_flow_archived(id, false).await.map_err(IpcError::from)
+    flow_library::set_archived(&store, id, false).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -423,9 +415,7 @@ pub async fn import_flow_yaml(
     store: State<'_, Arc<store::SqlStore>>,
     yaml: String,
 ) -> Result<FlowRecord, IpcError> {
-    let definition = flows::import_yaml(&yaml)?;
-    flows::ensure_builtin(&store).await?;
-    store.create_flow(definition).await.map_err(IpcError::from)
+    flow_library::import_yaml(&store, &yaml).await.map_err(IpcError::from)
 }
 
 #[tauri::command]

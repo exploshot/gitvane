@@ -1581,3 +1581,30 @@ pub fn saved_clause_id(index: usize, part: &str) -> SharedString {
 pub fn saved_clause_option_id(index: usize, label: &str) -> SharedString {
     SharedString::from(format!("saved-clause-{index}-option-{label}"))
 }
+
+pub const RAIL_AGENTS_ID: &str = "rail-agents";
+pub const AGENTS_VIEW_SELECTOR: &str = "agents-view";
+pub const AGENTS_TAB_FLOWS_ID: &str = "agents-tab-flows";
+pub const FLOW_SEARCH_ID: &str = "flow-search";
+pub const FLOW_NEW_ID: &str = "flow-new";
+pub const FLOW_IMPORT_ID: &str = "flow-import";
+pub const FLOW_NAME_ID: &str = "flow-new-name";
+pub const FLOW_CREATE_ID: &str = "flow-create";
+pub const FLOW_IMPORT_TEXT_ID: &str = "flow-import-text";
+pub const FLOW_IMPORT_SUBMIT_ID: &str = "flow-import-submit";
+pub const FLOW_DIALOG_CANCEL_ID: &str = "flow-dialog-cancel";
+pub const FLOW_DIALOG_SELECTOR: &str = "flow-dialog";
+pub const FLOW_EMPTY_SELECTOR: &str = "flow-empty";
+pub const FLOW_SELECTED_SELECTOR: &str = "flow-selected";
+const FLOW_ROW_PREFIX: &str = "flow-row-";
+const FLOW_ACTION_PREFIX: &str = "flow-action-";
+
+pub const FLOW_LIST_ID: &str = "flow-list";
+
+pub fn flow_row_selector(id: &str) -> String {
+    format!("{FLOW_ROW_PREFIX}{id}")
+}
+
+pub fn flow_action_id(id: &str, action: &str) -> SharedString {
+    SharedString::from(format!("{FLOW_ACTION_PREFIX}{action}-{id}"))
+}

@@ -18,6 +18,7 @@ use shared_types::{
     WorkingFileRead, WorkingFileSave, Worktree,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -835,13 +836,16 @@ impl RepositoryView {
     }
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.selected = Some(id.to_owned());
         match &self.state {
             RepositoryState::Ready(data) if data.names_stash(id) => {
                 let stash = data.stash_entry(id).cloned();
-                self.show_stash(stash, cx);
+                self.show_stash(id, stash, cx);
             }
-            _ => self.focus_graph_on_ref(id, cx),
+            _ => {
+                self.selected = Some(id.to_owned());
+                self.shown_stash = None;
+                self.focus_graph_on_ref(id, cx);
+            }
         }
         cx.notify();
     }
@@ -853,33 +857,31 @@ impl RepositoryView {
         match data.stash_id_for_oid(&oid) {
             Some(id) => self.selected = Some(id),
             None => {
-                self.shown_stash = None;
                 self.selected = None;
                 self.clear_selection();
-                self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(
-                        MessageSeverity::Warning,
-                        copy::REFUSAL_STASH_GONE,
-                        None,
-                        None,
-                        cx,
-                    )
-                });
+                self.refuse_management(copy::REFUSAL_STASH_GONE, cx);
             }
         }
     }
 
-    fn show_stash(&mut self, stash: Option<StashEntry>, cx: &mut Context<Self>) {
+    fn release_shown_stash(&mut self, operations: &[MutationOperation]) {
+        let Some(shown) = self.shown_stash.as_deref() else {
+            return;
+        };
+        let removes_shown = operations.iter().any(|operation| match operation {
+            MutationOperation::PopStash { request } => request.oid == shown,
+            MutationOperation::DropStash { request } => request.oid == shown,
+            _ => false,
+        });
+        if removes_shown {
+            self.selected = None;
+            self.clear_selection();
+        }
+    }
+
+    fn show_stash(&mut self, id: &str, stash: Option<StashEntry>, cx: &mut Context<Self>) {
         let Some(stash) = stash else {
-            self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REFUSAL_TARGET_CHANGED,
-                    None,
-                    None,
-                    cx,
-                )
-            });
+            self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
             return;
         };
         if !self.release_source(cx) {
@@ -888,6 +890,7 @@ impl RepositoryView {
         self.supersede_reveal();
         self.close_inspection();
         self.clear_selection();
+        self.selected = Some(id.to_owned());
         self.shown_stash = Some(stash.oid.clone());
         let loading = self.runtime.stash_diff(self.path.clone(), &stash);
         self.load_diff_with(&stash_label(&stash), loading, cx);
@@ -1031,6 +1034,7 @@ impl RepositoryView {
 
     fn clear_selection(&mut self) {
         self.context.close();
+        self.shown_stash = None;
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();

@@ -231,3 +231,7 @@ path = "tests/worktree_inspection.rs"
 [[test]]
 name = "tab_model"
 path = "tests/tab_model.rs"
+
+[[test]]
+name = "tab_drag"
+path = "tests/tab_drag.rs"

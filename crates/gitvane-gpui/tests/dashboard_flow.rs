@@ -51,8 +51,8 @@ use gitvane_gpui::views::{
     AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel, StatusFooter,
 };
 use gpui::{
-    AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, ParentElement,
-    Render, Styled, TestAppContext, VisualTestContext, Window, div,
+    AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, Modifiers,
+    MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div,
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -2071,6 +2071,8 @@ fn the_tab_strip_hosts_window_controls_only_off_macos() {
 
 const THIRD_PATH: &str = "/work/gone-third";
 const SESSION_SURFACE: &str = "history";
+const DRAG_STEP_PX: f32 = 12.0;
+const DRAG_STEPS: usize = 40;
 
 impl Mounted<'_> {
     fn open_second_repository_tab(&mut self, fixture: &Fixture) {
@@ -2091,6 +2093,22 @@ impl Mounted<'_> {
 
     fn active_tab(&mut self) -> Option<usize> {
         self.shell.read_with(&*self.cx, |shell, _| shell.active_tab_index())
+    }
+
+    fn drag_tab(&mut self, from: String, to: String) {
+        let start = self.bounds(from).expect("dragged tab").center();
+        let target = self.bounds(to).expect("target tab");
+        let distance = f32::from(target.origin.x - start.x);
+        self.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        for step in 1..=DRAG_STEPS {
+            let travelled = (step as f32 * DRAG_STEP_PX).min(distance.abs());
+            let position = gpui::point(start.x + gpui::px(distance.signum() * travelled), start.y);
+            self.cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
+            self.redraw();
+        }
+        let release = gpui::point(target.origin.x, start.y);
+        self.cx.simulate_mouse_up(release, MouseButton::Left, Modifiers::none());
+        self.redraw();
     }
 }
 
@@ -2145,6 +2163,49 @@ fn opening_an_open_repository_again_activates_its_tab() {
     mounted.redraw();
     assert_eq!(mounted.tab_paths().len(), 2);
     assert_eq!(mounted.active_tab(), Some(0));
+}
+
+#[test]
+fn dragging_a_repository_tab_over_its_neighbour_reorders_and_persists_the_tabs() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    assert_eq!(mounted.tab_paths().len(), 2);
+    mounted.drag_tab(tab_repository_id(1).to_string(), tab_repository_id(0).to_string());
+    let expected = vec![PathBuf::from(SECOND_PRESENT), PathBuf::from(PRESENT)];
+    assert_eq!(mounted.tab_paths(), expected);
+    assert_eq!(mounted.active_tab(), Some(0));
+}
+
+#[test]
+fn a_press_on_a_tab_without_movement_does_not_reorder() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    mounted.click(tab_repository_id(0).to_string());
+    let expected = vec![PathBuf::from(PRESENT), PathBuf::from(SECOND_PRESENT)];
+    assert_eq!(mounted.tab_paths(), expected);
+    assert_eq!(mounted.active_tab(), Some(0));
+}
+
+#[test]
+fn the_dashboard_tab_cannot_be_dragged_or_displaced() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    let before = mounted.bounds(TAB_DASHBOARD_ID.to_owned()).expect("dashboard tab");
+    let first = mounted.bounds(tab_repository_id(0).to_string()).expect("first tab");
+    assert!(first.origin.x > before.origin.x);
+    mounted.drag_tab(tab_repository_id(1).to_string(), TAB_DASHBOARD_ID.to_owned());
+    let after = mounted.bounds(TAB_DASHBOARD_ID.to_owned()).expect("dashboard tab");
+    assert_eq!(after.origin.x, before.origin.x);
+    let expected = vec![PathBuf::from(SECOND_PRESENT), PathBuf::from(PRESENT)];
+    assert_eq!(mounted.tab_paths(), expected);
+    let strip_first = mounted.bounds(tab_repository_id(0).to_string()).expect("first tab");
+    assert!(strip_first.origin.x > after.origin.x);
 }
 
 fn session_tab(path: &str) -> SessionTab {

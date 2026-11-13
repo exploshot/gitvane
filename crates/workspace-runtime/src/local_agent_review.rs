@@ -27,6 +27,7 @@ const MAX_BODY_BYTES: usize = git_engine::MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES;
 const MAX_REPLACEMENT_BYTES: usize = 8192;
 const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MILLIS_PER_SECOND: i64 = 1000;
+const NO_TOKIO_RUNTIME: &str = "local agent review requires an active Tokio runtime";
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const QUEUED_POLL: Duration = Duration::from_millis(500);
 const CANCEL_ATTEMPTS: usize = 3;
@@ -570,6 +571,8 @@ pub async fn start_bound_local_agent_review(
     store: Arc<store::SqlStore>,
     mut request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome> {
+    let runtime = tokio::runtime::Handle::try_current()
+        .map_err(|_| Error::Ipc { detail: NO_TOKIO_RUNTIME.to_owned() })?;
     let unavailable =
         |error| review_unavailability(error).map(LocalAgentReviewOutcome::Unavailable);
     let admission = match scope.admit(path) {
@@ -589,7 +592,6 @@ pub async fn start_bound_local_agent_review(
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
     let reviewed = reviewer.review(prepared.run_request()).await?;
-    let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         if let Err(error) = scope.validate_repository_admission(&admission) {
             return review_unavailability(error).map(LocalAgentReviewOutcome::Unavailable);

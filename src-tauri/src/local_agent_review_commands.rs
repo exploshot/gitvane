@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_types::local_agent_review::{
@@ -11,8 +12,8 @@ use workspace_runtime::local_agent_review::{self, LocalReviewer};
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    GitOperationKind, run_custom_repository_mutation, run_repository_operation,
-    run_repository_workdir_operation,
+    GitOperationKind, repository_scope_handle, run_custom_repository_mutation,
+    run_repository_operation, run_repository_workdir_operation,
 };
 use gitvane_core::stack_journal::block_on;
 
@@ -64,49 +65,18 @@ pub async fn start_local_agent_review(
 pub async fn start_admitted_local_agent_review(
     reviewer: &dyn LocalReviewer,
     store: Arc<store::SqlStore>,
-    mut request: StartLocalAgentReviewRequest,
+    request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, IpcError> {
-    if let Err(error) =
-        run_repository_operation(request.repository_path.clone(), GitOperationKind::Read, || Ok(()))
-            .await
-    {
-        return Ok(LocalAgentReviewOutcome::Unavailable(classify_local_agent_review_admission(
-            error,
-        )?));
-    }
-    let path = match admitted_path(request.repository_path.clone()).await? {
-        Ok(path) => path,
-        Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-    };
-    request.repository_path = path;
-    let repository_path = request.repository_path.clone();
-    let prepared =
-        match run_repository_operation(repository_path.clone(), GitOperationKind::Read, move || {
-            local_agent_review::prepare_local_agent_review(request)
-        })
-        .await
-        {
-            Ok(Ok(prepared)) => prepared,
-            Ok(Err(reason)) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
-            Err(error) => return unavailable_review(error),
-        };
-    let reviewed = reviewer.review(prepared.run_request()).await?;
-    match run_repository_operation(repository_path, GitOperationKind::Read, move || {
-        block_on(local_agent_review::complete_local_agent_review(
-            store.as_ref(),
-            prepared,
-            Ok(reviewed),
-        ))
-    })
+    let path = PathBuf::from(&request.repository_path);
+    local_agent_review::start_bound_local_agent_review(
+        repository_scope_handle(),
+        &path,
+        reviewer,
+        store,
+        request,
+    )
     .await
-    {
-        Ok(outcome) => Ok(outcome),
-        Err(error) => unavailable_review(error),
-    }
-}
-
-fn unavailable_review(error: IpcError) -> Result<LocalAgentReviewOutcome, IpcError> {
-    classify_local_agent_review_operation_failure(error).map(LocalAgentReviewOutcome::Unavailable)
+    .map_err(IpcError::from)
 }
 
 fn storage_failure(error: &shared_errors::Error) -> bool {

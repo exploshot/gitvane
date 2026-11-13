@@ -65,3 +65,6 @@ pub const LOCAL_REVIEW_THREAD_MISSING: &str = "The review thread no longer exist
 pub const LOCAL_REVIEW_DUPLICATE: &str = "The thread or comment already exists.";
 pub const LOCAL_REVIEW_LIMIT: &str = "A review thread or comment limit was reached.";
 pub const LOCAL_REVIEW_ANCHOR_OUTSIDE: &str = "The anchor is outside the diff.";
+pub const LOCAL_REVIEW_FILES_TITLE: &str = "Files";
+pub const LOCAL_REVIEW_FILES_EMPTY: &str = "No changed files.";
+pub const LOCAL_REVIEW_FILE_MISSING: &str = "The selected file is no longer in the diff.";

@@ -5,13 +5,15 @@ use git_engine::GitEnvironmentPolicy;
 use gitvane_core::stack_journal::block_on;
 use shared_errors::{Error, Result};
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest,
+    AdvanceLocalPullRequestHeadRequest, DiffFile, GetLatestLocalCheckRunRequest,
     ListLocalReviewThreadsRequest, LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy,
-    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestId,
-    LocalPullRequestRecord, LocalPullRequestSource, LocalRepositoryIdentity, LocalReviewAuthor,
-    LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
-    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+    LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal,
+    LocalPullRequestId, LocalPullRequestRecord, LocalPullRequestSource, LocalRepositoryIdentity,
+    LocalReviewAuthor, LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
+    RunLocalChecksRequest,
 };
 use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::jobs::MutationInterruption;
@@ -33,6 +35,14 @@ fn advance_refusal(reason: &LocalPullRequestAdvanceRefusal) -> &'static str {
         LocalPullRequestAdvanceRefusal::Busy => copy::LOCAL_REVIEW_BUSY,
         LocalPullRequestAdvanceRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
         LocalPullRequestAdvanceRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
+    }
+}
+
+fn diff_refusal(reason: &LocalPullRequestDiffRefusal) -> &'static str {
+    match reason {
+        LocalPullRequestDiffRefusal::Changed { .. } => copy::LOCAL_REVIEW_CHANGED,
+        LocalPullRequestDiffRefusal::Missing => copy::LOCAL_REVIEW_MISSING,
+        LocalPullRequestDiffRefusal::Corrupt { .. } => copy::LOCAL_REVIEW_CORRUPT,
     }
 }
 
@@ -175,6 +185,34 @@ impl RepositoryRuntime {
                 })
                 .await?;
             Ok(LocalReviewSnapshot { record: parts.0, threads: parts.1, check: parts.2 })
+        })
+    }
+
+    pub fn local_review_diff(
+        &self,
+        path: PathBuf,
+        record: LocalPullRequestRecord,
+    ) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let outcome = session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+                    local_review_quality::diff(
+                        &canonical,
+                        ReadLocalPullRequestDiffRequest {
+                            repository_path: repository_text(&canonical)?.to_owned(),
+                            id: record.id,
+                            expected_revision_oid: record.revision_oid,
+                        },
+                    )
+                })
+                .await?;
+            match outcome {
+                ReadLocalPullRequestDiffOutcome::Found { diff } => Ok(diff.files),
+                ReadLocalPullRequestDiffOutcome::Refused { reason } => {
+                    Err(refused(diff_refusal(&reason)))
+                }
+            }
         })
     }
 

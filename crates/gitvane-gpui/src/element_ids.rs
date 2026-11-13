@@ -1102,6 +1102,10 @@ pub fn local_review_resolve_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_RESOLVE_PREFIX}{index}"))
 }
 
+pub fn local_review_file_id(index: usize) -> SharedString {
+    SharedString::from(format!("{LOCAL_REVIEW_FILE_PREFIX}{index}"))
+}
+
 pub fn layer_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
 }
@@ -1421,6 +1425,7 @@ pub const LOCAL_REVIEW_MERGE_CANCEL_ID: &str = "local-review-merge-cancel";
 const LOCAL_REVIEW_FIELD_PREFIX: &str = "local-review-field-";
 const LOCAL_REVIEW_THREAD_PREFIX: &str = "local-review-thread-";
 const LOCAL_REVIEW_RESOLVE_PREFIX: &str = "local-review-resolve-";
+const LOCAL_REVIEW_FILE_PREFIX: &str = "local-review-file-";
 pub const PR_PREVIEW_PANEL_SELECTOR: &str = "pr-preview-panel";
 pub const PR_PREVIEW_OPEN_ID: &str = "pr-preview-open";
 pub const PR_PREVIEW_APPROVE_ID: &str = "pr-preview-approve";

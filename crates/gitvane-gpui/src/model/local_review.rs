@@ -1,3 +1,4 @@
+use gpui::SharedString;
 use shared_errors::{Error, Result};
 use shared_types::{
     LocalCheckRun, LocalCheckVerdict, LocalPullRequestRecord, LocalReviewAuthor, LocalReviewThread,
@@ -59,6 +60,7 @@ pub enum LocalReviewAction {
     SelectThread(usize),
     ToggleResolved(usize),
     SendReply,
+    SelectFile(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +82,8 @@ pub struct LocalReviewView<'a> {
     pub header: String,
     pub check_line: String,
     pub threads: Vec<ThreadView>,
+    pub files: Vec<SharedString>,
+    pub selected_file: Option<usize>,
     pub head: &'a str,
     pub target: &'a str,
     pub reply: &'a str,
@@ -98,6 +102,7 @@ pub struct LocalReviewModel {
     reply: String,
     focus: FieldFocus<LocalReviewField>,
     selected: Option<usize>,
+    file: Option<usize>,
     pending: Option<MergeChoice>,
     busy: bool,
 }
@@ -242,6 +247,10 @@ impl LocalReviewModel {
         self.selected = Some(index);
     }
 
+    pub fn select_file(&mut self, index: Option<usize>) {
+        self.file = index;
+    }
+
     pub fn ask(&mut self, choice: MergeChoice) {
         self.pending = Some(choice);
     }
@@ -295,7 +304,7 @@ impl LocalReviewModel {
         })
     }
 
-    pub fn view(&self) -> Option<LocalReviewView<'_>> {
+    pub fn view(&self, files: Vec<SharedString>) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             header: format!(
@@ -311,6 +320,8 @@ impl LocalReviewModel {
                 .enumerate()
                 .map(|(index, thread)| thread_view(thread, self.selected == Some(index)))
                 .collect(),
+            files,
+            selected_file: self.file,
             head: &self.head,
             target: &self.target,
             reply: &self.reply,

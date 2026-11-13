@@ -1,6 +1,8 @@
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity};
+use gpui::{
+    App, AsyncApp, Context, Div, KeyDownEvent, ParentElement, Styled, WeakEntity, Window, div, px,
+};
 use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
 
@@ -32,7 +34,35 @@ impl RepositoryView {
     }
 
     pub(super) fn close_local_review(&mut self) {
+        if self.local_review.is_open() {
+            self.diff.reset();
+        }
         self.local_review.close();
+    }
+
+    fn load_local_review_diff(&mut self, cx: &mut Context<Self>) {
+        let Some(record) = self.local_review.record().cloned() else {
+            return;
+        };
+        self.working_side = None;
+        self.pending_discard = None;
+        self.pending_file = None;
+        self.dependencies.clear();
+        self.local_review.select_file(None);
+        let subject = record.title.clone();
+        let loading = self.runtime.local_review_diff(self.path.clone(), record);
+        self.load_diff_with(&subject, loading, cx);
+    }
+
+    fn select_local_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(title) = self.diff.file_titles().get(index).cloned() else {
+            let error = Error::Validation { reason: copy::LOCAL_REVIEW_FILE_MISSING.to_owned() };
+            self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
+            return;
+        };
+        self.local_review.select_file(Some(index));
+        self.open_diff(cx);
+        self.scroll_to_file(&title, cx);
     }
 
     fn reload_local_review(&mut self, cx: &mut Context<Self>) {
@@ -50,7 +80,9 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     match outcome {
                         Ok(snapshot) => {
-                            view.local_review.apply(generation, snapshot);
+                            if view.local_review.apply(generation, snapshot) {
+                                view.load_local_review_diff(cx);
+                            }
                         }
                         Err(error) => {
                             if view.local_review.fail(generation) {
@@ -92,6 +124,7 @@ impl RepositoryView {
             LocalReviewAction::SelectThread(index) => self.local_review.select_thread(index),
             LocalReviewAction::ToggleResolved(index) => self.resolve_local_review_thread(index, cx),
             LocalReviewAction::SendReply => self.reply_local_review_thread(cx),
+            LocalReviewAction::SelectFile(index) => self.select_local_review_file(index, cx),
         }
         cx.notify();
     }
@@ -235,7 +268,7 @@ impl RepositoryView {
     }
 
     pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let view = self.local_review.view()?;
+        let view = self.local_review.view(self.diff.file_titles())?;
         Some(local_review_panel(&view, &self.local_review_handler(cx)))
     }
 
@@ -244,5 +277,18 @@ impl RepositoryView {
         Rc::new(move |action: LocalReviewAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.local_review_action(action, cx))
         })
+    }
+
+    pub(super) fn pull_requests_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let panel = Self::subview_body(self.subview, self.pull_requests_panel(cx));
+        let shown =
+            self.local_review.is_open() && !self.diff_closed && self.diff.subject().is_some();
+        let diff = shown.then(|| self.diff_surface(window, cx));
+        let surface = div().flex().flex_col().flex_1().min_h_0();
+        match diff {
+            Some(diff) if self.diff_focused => surface.child(diff),
+            Some(diff) => surface.child(panel).child(diff.flex_none().h(px(self.diff_height))),
+            None => surface.child(panel),
+        }
     }
 }

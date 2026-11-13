@@ -10,7 +10,7 @@ use crate::element_ids::{
     LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CHECK_SELECTOR, LOCAL_REVIEW_CLOSE_ID,
     LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_PANEL_SELECTOR,
     LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID,
-    local_review_field_id, local_review_resolve_id, local_review_thread_id,
+    local_review_field_id, local_review_file_id, local_review_resolve_id, local_review_thread_id,
 };
 use crate::model::{
     LocalReviewAction, LocalReviewField, LocalReviewView, MergeChoice, ThreadCommentView,
@@ -77,6 +77,37 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
                 ),
         )
         .children(view.comments.iter().map(comment))
+}
+
+fn file_row(
+    index: usize,
+    title: &SharedString,
+    selected: bool,
+    on_action: &LocalReviewHandler,
+) -> Div {
+    let id = local_review_file_id(index);
+    let selector_id = id.clone();
+    div().when(selected, |row| row.bg(rgb(theme::palette().surface_raised))).child(
+        pressable(
+            div().truncate().child(title.clone()),
+            id,
+            true,
+            action_click(on_action, LocalReviewAction::SelectFile(index)),
+        )
+        .debug_selector(move || selector_id.to_string()),
+    )
+}
+
+fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))
+        .children(view.files.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_FILES_EMPTY)))
+        .children(view.files.iter().enumerate().map(|(index, title)| {
+            file_row(index, title, view.selected_file == Some(index), on_action)
+        }))
 }
 
 fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> Div {
@@ -180,6 +211,7 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         .child(field(view, 0, LocalReviewField::Head, on_action))
         .child(field(view, 1, LocalReviewField::Target, on_action))
         .child(actions(view.busy, on_action))
+        .child(files(view, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))

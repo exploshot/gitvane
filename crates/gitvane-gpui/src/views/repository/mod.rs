@@ -769,7 +769,7 @@ impl RepositoryView {
         self.issues.close();
         self.stack.close();
         self.repository_pull_requests.close();
-        self.local_review.close();
+        self.close_local_review();
         self.insights.close();
     }
 
@@ -3664,8 +3664,7 @@ impl RepositoryView {
                     self.history_columns(data, window, cx).into_any_element()
                 }
                 RepositorySubview::PullRequests => {
-                    Self::subview_body(self.subview, self.pull_requests_panel(cx))
-                        .into_any_element()
+                    self.pull_requests_surface(window, cx).into_any_element()
                 }
                 RepositorySubview::Stacks => {
                     Self::subview_body(self.subview, self.stack_panel(window, cx))

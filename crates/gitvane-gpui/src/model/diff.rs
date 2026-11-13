@@ -609,6 +609,16 @@ impl DiffModel {
         self.files.iter().filter_map(|file| file.new_path.clone()).collect()
     }
 
+    pub fn file_titles(&self) -> Vec<SharedString> {
+        self.rows
+            .iter()
+            .filter_map(|row| match row {
+                DiffRow::File(header) => Some(header.title.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn file_count(&self) -> usize {
         self.files.len()
     }

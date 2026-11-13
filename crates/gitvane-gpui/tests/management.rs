@@ -676,7 +676,10 @@ fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
     fill(&mut model, &["topic", "v1.0"]);
     assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "v1.0");
     fill(&mut model, &["topic", "v1.0 extra"]);
-    assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::InvalidName);
+    assert_eq!(
+        model.create_branch(BranchStart::Head).unwrap_err(),
+        ManagementRefusal::InvalidStartPoint
+    );
 }
 
 #[test]

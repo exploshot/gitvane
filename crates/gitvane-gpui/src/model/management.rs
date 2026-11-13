@@ -14,6 +14,7 @@ use shared_types::{
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::Listing;
+use super::form_focus::FieldFocus;
 use super::rebase::short_oid;
 use crate::copy;
 use crate::element_ids;
@@ -199,6 +200,7 @@ pub enum ManagementBody {
 pub enum ManagementRefusal {
     EmptyName,
     InvalidName,
+    InvalidStartPoint,
     NoParent,
     NoSubtreeRemote,
     SubtreeIndex,
@@ -214,6 +216,7 @@ impl ManagementRefusal {
         match self {
             Self::EmptyName => copy::REFUSAL_NAME_EMPTY,
             Self::InvalidName => copy::REFUSAL_NAME_INVALID,
+            Self::InvalidStartPoint => copy::REFUSAL_START_POINT_INVALID,
             Self::NoParent => copy::REFUSAL_NO_PARENT,
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
@@ -299,7 +302,7 @@ impl BranchStart {
 pub struct ManagementModel {
     tab: Option<ManagementTab>,
     drafts: [String; MANAGEMENT_FIELD_COUNT],
-    focused_field: usize,
+    focus: FieldFocus<usize>,
     squash: bool,
     worktrees: Option<Listing<Vec<Worktree>>>,
     leases: Option<Listing<Vec<AgentWorktreeLease>>>,
@@ -356,8 +359,12 @@ impl ManagementModel {
         &self.drafts
     }
 
-    pub fn focused_field(&self) -> usize {
-        self.focused_field
+    pub fn focused_field(&self) -> Option<usize> {
+        self.focus.current()
+    }
+
+    pub fn focused_text(&self) -> Option<&str> {
+        self.drafts.get(self.focus.current()?).map(String::as_str)
     }
 
     pub fn squash(&self) -> bool {
@@ -374,23 +381,23 @@ impl ManagementModel {
 
     pub fn clear_drafts(&mut self) {
         self.drafts = Default::default();
-        self.focused_field = PRIMARY_FIELD;
+        self.focus = FieldFocus::on(PRIMARY_FIELD);
         self.squash = false;
     }
 
     pub fn focus_field(&mut self, field: usize) {
-        self.focused_field = field.min(MANAGEMENT_FIELD_COUNT - 1);
+        self.focus.set(Some(field));
     }
 
     pub fn focus_next(&mut self, count: usize) {
-        if let Some(next) = (self.focused_field + 1).checked_rem(count) {
-            self.focused_field = next;
-        }
+        let order: Vec<usize> = (0..count).collect();
+        self.focus.advance(&order);
     }
 
     pub fn edit_focused(&mut self, edit: impl FnOnce(&str) -> Option<String>) -> bool {
-        self.drafts
-            .get_mut(self.focused_field)
+        self.focus
+            .current()
+            .and_then(|index| self.drafts.get_mut(index))
             .and_then(|slot| edit(slot).map(|text| *slot = text))
             .is_some()
     }
@@ -783,7 +790,7 @@ impl ManagementModel {
         let name = single_word(name).ok_or(ManagementRefusal::InvalidName)?;
         let start_point = match self.drafts[SECONDARY_FIELD].trim() {
             "" => start.render(),
-            typed => single_word(typed).ok_or(ManagementRefusal::InvalidName)?.to_owned(),
+            typed => single_word(typed).ok_or(ManagementRefusal::InvalidStartPoint)?.to_owned(),
         };
         Ok(ManagementPlan {
             operation: MutationOperation::CreateBranch {

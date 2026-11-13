@@ -6,9 +6,8 @@ use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
 use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::edited_query;
+use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_TAB};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
@@ -190,8 +189,9 @@ impl RepositoryView {
             ManagementAction::FocusField(field) => self.management.focus_field(field),
             ManagementAction::ToggleSquash => self.management.toggle_squash(),
             ManagementAction::OpenWorktree(index) => {
-                if let Some(path) = self.management.worktree_path(index).map(PathBuf::from) {
-                    cx.emit(RepositoryEvent::Open(path));
+                match self.management.worktree_path(index).map(PathBuf::from) {
+                    Some(path) => cx.emit(RepositoryEvent::Open(path)),
+                    None => self.refuse_management(copy::REFUSAL_WORKTREE_MISSING, cx),
                 }
             }
             ManagementAction::Cancel => self.management.cancel(),
@@ -399,7 +399,7 @@ impl RepositoryView {
     pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
         let spec = self.form_spec()?;
         let focus = self.management_focus.clone();
-        let focused = focus.is_focused(window).then_some(self.management.focused_field());
+        let focused = self.management.focused_field().filter(|_| focus.is_focused(window));
         let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
             cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
         );
@@ -417,17 +417,20 @@ impl RepositoryView {
         let Some(spec) = self.form_spec() else {
             return;
         };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER => self.management_action(spec.submit, cx),
-            KEY_TAB => {
+        let Some(text) = self.management.focused_text() else {
+            return;
+        };
+        match field_key(text, &event.keystroke, false) {
+            FieldKey::Submit => self.management_action(spec.submit, cx),
+            FieldKey::Next => {
                 self.management.focus_next(spec.fields.len());
                 cx.notify();
             }
-            _ => {
-                if self.management.edit_focused(|text| edited_query(text, &event.keystroke)) {
-                    cx.notify();
-                }
+            FieldKey::Edit(edited) => {
+                self.management.edit_focused(|_| Some(edited));
+                cx.notify();
             }
+            FieldKey::Leave | FieldKey::Idle => {}
         }
     }
 

@@ -75,8 +75,8 @@ pub use issues::{IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
 pub use layer_build::layer_build;
 pub use local_review::{LocalReviewHandler, local_review_panel};
 pub use management::{
-    ManagementForm, ManagementHandler, management_confirmation, management_form, management_panel,
-    management_section, management_toolbar,
+    ManagementForm, ManagementHandler, management_form, management_page, management_panel,
+    management_toolbar,
 };
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;

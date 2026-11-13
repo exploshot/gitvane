@@ -50,6 +50,26 @@ pub fn cycle_row(
     )
 }
 
+pub fn field_row(
+    id: SharedString,
+    label: &'static str,
+    text: &str,
+    placeholder: &'static str,
+    focused: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let selector = id.to_string();
+    div().debug_selector(move || selector).min_w_0().child(labeled_input(
+        id,
+        label,
+        text,
+        placeholder,
+        focused,
+        FIELD_MIN_HEIGHT_PX,
+        on_click,
+    ))
+}
+
 pub fn labeled_input(
     id: impl Into<ElementId>,
     label: &'static str,

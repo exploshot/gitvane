@@ -9,25 +9,20 @@ use crate::element_ids::{
     source_field_id, source_row_id,
 };
 use crate::model::{RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind};
-use crate::molecules::{
-    FIELD_MIN_HEIGHT_PX, empty_state, labeled_input, menu_row, searched_empty_state,
-};
+use crate::molecules::{empty_state, field_row, menu_row, searched_empty_state};
 use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
 
 fn field_row(form: &SourceForm, field: SourceField, on_action: &Handler) -> Div {
-    let id = source_field_id(field.slug());
-    let selector = id.to_string();
-    div().debug_selector(move || selector).child(labeled_input(
-        id,
+    field_row(
+        source_field_id(field.slug()),
         field.label(),
         form.text(field),
         field.placeholder(),
         form.focused() == Some(field),
-        FIELD_MIN_HEIGHT_PX,
         action_click(on_action, SourceDialogAction::Focus(field)),
-    ))
+    )
 }
 
 fn button(

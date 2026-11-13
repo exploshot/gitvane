@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window, div};
+use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window};
 use shared_errors::Result;
 
 use super::{RepositoryState, RepositoryView};
@@ -11,10 +11,7 @@ use crate::model::{
     ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
     RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
 };
-use crate::organisms::{
-    RepositorySettingsHandler, management_confirmation, management_section,
-    repository_settings_panel,
-};
+use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
 
 pub(super) fn stored<T>(
@@ -190,29 +187,15 @@ impl RepositoryView {
             return None;
         };
         let handler = self.management_handler(cx);
-        Some(
-            div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .children(
-                    self.management
-                        .confirmation(&data.stashes)
-                        .map(|text| management_confirmation(text, &handler)),
-                )
-                .child(management_section(
-                    ManagementTab::Submodules,
-                    &self.management.submodules_body(),
-                    None,
-                    &handler,
-                ))
-                .child(management_section(
-                    ManagementTab::Subtrees,
-                    &self.management.subtrees_body(),
-                    self.management_form(window, cx),
-                    &handler,
-                )),
-        )
+        let sections = vec![
+            (ManagementTab::Submodules, self.management.submodules_body(), None),
+            (
+                ManagementTab::Subtrees,
+                self.management.subtrees_body(),
+                self.management_form(window, cx),
+            ),
+        ];
+        Some(management_page(sections, self.management.confirmation(&data.stashes), &handler))
     }
 
     fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {

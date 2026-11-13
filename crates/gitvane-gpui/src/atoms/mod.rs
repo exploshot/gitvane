@@ -46,7 +46,7 @@ pub use status_dot::status_dot;
 pub use stepper::stepper;
 pub use surface::{SurfaceStyle, SurfaceVariant, surface, surface_style, toolbar_divider};
 pub use tab_pill::{compact_tab, tab_pill, toolbar_tab};
-pub use text_input::{edited_text, text_input};
+pub use text_input::{FieldKey, edited_text, field_key, text_input};
 pub use toggle::toggle;
 pub use tooltip::text_tooltip;
 pub use virtual_list::{scrolled_rows, scrolled_top, viewport_rows, virtual_list, visible_rows};

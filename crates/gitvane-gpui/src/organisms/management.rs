@@ -13,7 +13,7 @@ use crate::element_ids::{
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
 };
-use crate::molecules::{FIELD_MIN_HEIGHT_PX, action_row, empty_state, labeled_input, option_row};
+use crate::molecules::{action_row, empty_state, field_row, option_row};
 use crate::organisms::{discard_confirmation, settings_card};
 use crate::theme;
 
@@ -115,22 +115,19 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
         .flex_col()
         .gap_2()
         .children(spec.fields.iter().zip(drafts).enumerate().map(|(index, (field, draft))| {
-            let id = management_field_id(index);
-            let selector = id.clone();
             let focus = focus.clone();
             let handler = on_action.clone();
-            div().debug_selector(move || selector).min_w_0().child(labeled_input(
-                SharedString::from(id),
+            field_row(
+                SharedString::from(management_field_id(index)),
                 field.label,
                 draft,
                 field.placeholder,
                 focused == Some(index),
-                FIELD_MIN_HEIGHT_PX,
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
                     window.focus(&focus, cx);
                     handler(ManagementAction::FocusField(index), cx);
                 },
-            ))
+            )
         }))
         .children(spec.squash.map(|label| {
             option_row(
@@ -155,7 +152,7 @@ pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementH
         ))
 }
 
-pub fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
+fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
     discard_confirmation(
         DISCARD_CONFIRMATION,
         text.title,
@@ -167,11 +164,21 @@ pub fn management_confirmation(text: ManagementConfirmation, on_action: &Managem
     )
 }
 
-pub fn management_section(
-    tab: ManagementTab,
-    body: &ManagementBody,
-    form: Option<Div>,
+pub fn management_page(
+    sections: Vec<(ManagementTab, ManagementBody, Option<Div>)>,
+    confirmation: Option<ManagementConfirmation>,
     on_action: &ManagementHandler,
 ) -> Div {
-    settings_card(tab.label()).children(form).child(management_list(body, tab.slug(), on_action))
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .children(confirmation.map(|text| management_confirmation(text, on_action)))
+        .children(sections.into_iter().map(|(tab, body, form)| {
+            settings_card(tab.label()).children(form).child(management_list(
+                &body,
+                tab.slug(),
+                on_action,
+            ))
+        }))
 }

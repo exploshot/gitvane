@@ -41,6 +41,7 @@ const REVIEW_TAB_STALE_LINK_CHANGED: &str = "stale repository provider link chan
 const REVIEW_TAB_RELINK_CHANGED: &str = "repository provider link changed during automatic relink";
 pub const REVIEW_TAB_REPOSITORY_IDENTITY_CHANGED: &str =
     "review tab repository identity changed during inspection";
+const ORIGIN_REMOTE_NAME: &str = "origin";
 const MALFORMED_PROVIDER_ORIGIN: &str = "stored provider origin is malformed";
 const DEFAULT_SSH_PORT: u16 = 22;
 const DEFAULT_HTTPS_PORT: u16 = 443;
@@ -94,6 +95,7 @@ fn repository_path_exists(path: &Path) -> Result<bool, Error> {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RemoteRepositoryIdentitySnapshot {
+    pub remote_name: String,
     pub host: String,
     pub port: u16,
     pub is_ssh: bool,
@@ -649,6 +651,7 @@ pub fn partition_remote_identities(
     for remote in remotes {
         match providers::parse_remote_repository_identity(&remote.sanitized_url) {
             Ok(identity) => identities.push(RemoteRepositoryIdentitySnapshot {
+                remote_name: remote.name.clone(),
                 host: identity.host().to_string(),
                 port: identity.port(),
                 is_ssh: identity.is_ssh(),
@@ -1040,6 +1043,7 @@ async fn resolve_forward_link_with_target(
     let mut candidates: Vec<(store::RecordId, LinkedProviderRepository)> = Vec::new();
     let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
         Vec::new();
+    let mut origin_record_ids: Vec<store::RecordId> = Vec::new();
     for identity in &identities {
         let lookup_host = store::ProviderHost::parse(&identity.host)?;
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
@@ -1077,6 +1081,9 @@ async fn resolve_forward_link_with_target(
             }
         }
         for record in cached {
+            if identity.remote_name == ORIGIN_REMOTE_NAME {
+                origin_record_ids.push(record.id.clone());
+            }
             if cached_matches.iter().any(|(existing, _)| existing.id == record.id) {
                 continue;
             }
@@ -1105,6 +1112,19 @@ async fn resolve_forward_link_with_target(
             unrecognized_remotes: failures,
             unconnected_hosts,
         });
+    }
+
+    let origin_positions: Vec<usize> = cached_matches
+        .iter()
+        .enumerate()
+        .filter(|(_, (record, _))| origin_record_ids.contains(&record.id))
+        .map(|(position, _)| position)
+        .collect();
+    if cached_matches.len() > 1
+        && let [position] = origin_positions[..]
+    {
+        let preferred = cached_matches.swap_remove(position);
+        cached_matches = vec![preferred];
     }
 
     // see NGG-344: the cache check is mandatory on every path, single

@@ -11,7 +11,9 @@ use crate::copy;
 use crate::element_ids::KEY_ESCAPE;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
-use crate::model::{RepositoryPullRequestsAction, RepositorySubview, sync_outcome};
+use crate::model::{
+    RepositoryPullRequestsAction, RepositoryPullRequestsBody, RepositorySubview, sync_outcome,
+};
 use crate::organisms::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
@@ -24,7 +26,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         match action {
-            RepositoryPullRequestsAction::Refresh => self.load_repository_pull_requests(cx),
+            RepositoryPullRequestsAction::Refresh => self.load_repository_pull_requests(true, cx),
             RepositoryPullRequestsAction::Sync => {
                 if let Some(repository) = self.repository_pull_requests.begin_sync() {
                     self.sync_repository_pull_requests(repository, cx);
@@ -44,7 +46,24 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn load_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+    pub fn pull_requests_body(&self) -> Option<&RepositoryPullRequestsBody> {
+        self.repository_pull_requests.body()
+    }
+
+    pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        if self.subview == RepositorySubview::PullRequests {
+            self.load_repository_pull_requests(true, cx);
+        } else {
+            self.repository_pull_requests.clear();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn load_repository_pull_requests(
+        &mut self,
+        auto_sync: bool,
+        cx: &mut Context<Self>,
+    ) {
         let generation = self.repository_pull_requests.begin_load();
         let loading = self.runtime.repository_pull_requests(self.path.clone());
         let messages = self.messages.clone();
@@ -63,10 +82,20 @@ impl RepositoryView {
                     let applied = outcome.and_then(|(loaded, now)| {
                         view.repository_pull_requests.apply_loaded(generation, &loaded, now)
                     });
-                    if let Err(error) = applied
-                        && view.repository_pull_requests.fail_load(generation)
-                    {
-                        view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                    match applied {
+                        Err(error) => {
+                            if view.repository_pull_requests.fail_load(generation) {
+                                view.report_operation_error(copy::REPO_PR_LOAD_FAILED, &error, cx);
+                            }
+                        }
+                        Ok(()) if auto_sync => {
+                            if let Some(repository) =
+                                view.repository_pull_requests.begin_auto_sync()
+                            {
+                                view.sync_repository_pull_requests(repository, cx);
+                            }
+                        }
+                        Ok(()) => {}
                     }
                     cx.notify();
                 });
@@ -87,7 +116,7 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, copy::JOB_SYNCING_REPO_PRS, syncing, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.repository_pull_requests.finish_sync();
+                    let resync = view.repository_pull_requests.finish_sync();
                     match outcome {
                         Ok(summary) => {
                             let outcome = sync_outcome(&summary);
@@ -103,12 +132,15 @@ impl RepositoryView {
                                 });
                             }
                             if outcome.reload && view.subview == RepositorySubview::PullRequests {
-                                view.load_repository_pull_requests(cx);
+                                view.load_repository_pull_requests(false, cx);
                             }
                         }
                         Err(error) => {
                             view.report_operation_error(copy::REPO_PR_SYNC_FAILED, &error, cx)
                         }
+                    }
+                    if let Some(repository) = resync {
+                        view.sync_repository_pull_requests(repository, cx);
                     }
                     cx.notify();
                 });

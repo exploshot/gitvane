@@ -6,6 +6,7 @@ use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
 use gitvane_core::provider_service::ProviderService;
 use providers::oauth::attempt::{ConnectFuture, SignInCompletion, SignInRegistry, SignInSink};
+use providers::transport::HttpTransport;
 use shared_errors::{Error, Result};
 use shared_types::account_registry::{AccountId, AccountToolKind};
 use shared_types::provider::{
@@ -31,6 +32,9 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub type AgentStatusLoader =
     Arc<dyn Fn(Arc<SqlStore>, PathBuf) -> RuntimeFuture<AgentSettingsStatus> + Send + Sync>;
+
+pub type ConnectTransportLoader =
+    Arc<dyn Fn(&ProviderConnectRequest) -> Result<Arc<dyn HttpTransport>> + Send + Sync>;
 
 fn core_agent_status(
     store: Arc<SqlStore>,
@@ -114,6 +118,7 @@ pub struct ManagedBackend {
     engine: Option<RepositoryRuntime>,
     cache: Option<Arc<StoreHandle>>,
     agent_status_loader: AgentStatusLoader,
+    connect_transport: ConnectTransportLoader,
     sign_in: Option<Arc<SignInRegistry>>,
     logins: Arc<LoginBook>,
 }
@@ -181,6 +186,7 @@ impl ManagedBackend {
             sign_in: None,
             logins: Arc::default(),
             agent_status_loader: Arc::new(core_agent_status),
+            connect_transport: Arc::new(provider_accounts::connect_transport),
         }
     }
 
@@ -196,6 +202,11 @@ impl ManagedBackend {
 
     pub fn with_agent_status_loader(mut self, loader: AgentStatusLoader) -> Self {
         self.agent_status_loader = loader;
+        self
+    }
+
+    pub fn with_connect_transport(mut self, loader: ConnectTransportLoader) -> Self {
+        self.connect_transport = loader;
         self
     }
 
@@ -284,8 +295,9 @@ impl ManagedBackend {
 
     pub fn connect(&self, request: ProviderConnectRequest) -> RuntimeFuture<()> {
         let provider = Arc::clone(&self.provider);
+        let loader = Arc::clone(&self.connect_transport);
         run_on(&self.handle, async move {
-            let transport = provider_accounts::connect_transport(&request)?;
+            let transport = loader(&request)?;
             provider.connect_with_transport(request, transport).await.map(|_| ())
         })
     }

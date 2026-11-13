@@ -19,7 +19,11 @@ impl ProviderEnvironment {
 
     pub fn from_store(store: Arc<store::SqlStore>) -> Result<Self, Error> {
         let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store))?);
-        Ok(Self { store, provider, inbox_gate: Arc::new(PullRequestInboxGate::default()) })
+        Ok(Self::with_provider(store, provider))
+    }
+
+    pub fn with_provider(store: Arc<store::SqlStore>, provider: Arc<ProviderService>) -> Self {
+        Self { store, provider, inbox_gate: Arc::new(PullRequestInboxGate::default()) }
     }
 
     pub fn store(&self) -> &Arc<store::SqlStore> {

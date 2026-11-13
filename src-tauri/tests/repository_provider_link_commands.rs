@@ -411,6 +411,7 @@ fn discovery_at(canonical_git_dir: &str, identities: Vec<(&str, &str)>) -> Repos
         identities: identities
             .into_iter()
             .map(|(host, full_path)| RemoteRepositoryIdentitySnapshot {
+                remote_name: "origin".to_owned(),
                 host: host.to_string(),
                 port: DEFAULT_HTTPS_PORT,
                 is_ssh: false,

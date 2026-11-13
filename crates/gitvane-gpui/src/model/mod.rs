@@ -193,7 +193,7 @@ pub use repository_commands::{
 };
 pub use repository_pull_requests::{
     LinkedView, LocalRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,
-    RepositoryPullRequestsModel, SyncOutcome, sync_outcome,
+    RepositoryPullRequestsModel, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
     RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,

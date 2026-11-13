@@ -164,6 +164,7 @@ tempfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 store = { workspace = true, features = ["test-fixtures"] }
+reqwest = { workspace = true }
 
 [[test]]
 name = "appearance_palette"
@@ -264,3 +265,15 @@ path = "tests/worktree_health.rs"
 [[test]]
 name = "worktree_health_mounted"
 path = "tests/worktree_health_mounted.rs"
+
+[[test]]
+name = "account_change_sync"
+path = "tests/account_change_sync.rs"
+
+[[test]]
+name = "account_change_pull_requests"
+path = "tests/account_change_pull_requests.rs"
+
+[[test]]
+name = "pull_request_poll_backoff"
+path = "tests/pull_request_poll_backoff.rs"

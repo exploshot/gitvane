@@ -46,7 +46,8 @@ fn next_not_linked(reason: NotLinkedReason) -> Option<NotLinkedReason> {
         NotLinkedReason::UnrecognizedRemotes => Some(NotLinkedReason::UnconnectedHost),
         NotLinkedReason::UnconnectedHost => Some(NotLinkedReason::UnconnectedAccount),
         NotLinkedReason::UnconnectedAccount => Some(NotLinkedReason::UnverifiedCandidate),
-        NotLinkedReason::UnverifiedCandidate => None,
+        NotLinkedReason::UnverifiedCandidate => Some(NotLinkedReason::SignInRequired),
+        NotLinkedReason::SignInRequired => None,
     }
 }
 
@@ -195,6 +196,48 @@ fn not_linked_reasons_have_distinct_copy() {
         .collect();
     assert!(!reasons.is_empty());
     assert_eq!(lines.len(), reasons.len());
+}
+
+fn offline_linked() -> RepositoryPullRequests {
+    let RepositoryPullRequests::Linked(mut linked) = linked(false, false) else {
+        panic!("linked fixture");
+    };
+    linked.page.freshness = PrCacheFreshness::Offline;
+    RepositoryPullRequests::Linked(linked)
+}
+
+#[test]
+fn a_load_that_lands_mid_sync_starts_one_more_sync_when_it_ends() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &offline_linked());
+    assert!(model.begin_sync().is_some());
+    load(&mut model, &offline_linked());
+    assert!(model.begin_auto_sync().is_none());
+    assert!(model.syncing());
+    assert!(model.finish_sync().is_some());
+    assert!(model.syncing());
+    assert!(model.finish_sync().is_none());
+    assert!(!model.syncing());
+}
+
+#[test]
+fn a_sync_that_ends_without_a_pending_load_starts_nothing() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &offline_linked());
+    assert!(model.begin_sync().is_some());
+    assert!(model.finish_sync().is_none());
+    assert!(!model.syncing());
+}
+
+#[test]
+fn beginning_a_load_drops_the_stale_repository_at_once() {
+    let mut model = RepositoryPullRequestsModel::default();
+    load(&mut model, &linked(false, false));
+    assert!(model.begin_sync().is_some());
+    model.finish_sync();
+    model.begin_load();
+    assert!(model.begin_sync().is_none());
+    assert!(model.select(FIRST_KEY).is_none());
 }
 
 #[test]

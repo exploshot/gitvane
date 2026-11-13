@@ -162,3 +162,29 @@ fn rejects_percent_encoded_traversal_segments_as_a_traversal_error() {
         }
     }
 }
+
+#[test]
+fn github_remote_forms_agree_on_host_and_case_folded_path() {
+    const FORMS: [&str; 8] = [
+        "git@github.com:Octo/Widgets.git",
+        "git@github.com:octo/widgets",
+        "ssh://git@github.com/Octo/Widgets.git",
+        "ssh://git@github.com/octo/widgets",
+        "https://github.com/Octo/Widgets.git",
+        "https://github.com/OCTO/WIDGETS",
+        "https://GITHUB.COM/octo/widgets.git",
+        "git@GitHub.com:Octo/Widgets",
+    ];
+    let mut agreed = std::collections::BTreeSet::new();
+    for url in FORMS {
+        match parse_remote_repository_identity(url) {
+            Ok(identity) => {
+                agreed.insert((identity.host().to_owned(), identity.full_path().to_lowercase()));
+            }
+            Err(error) => panic!("expected {url} to parse, got {error:?}"),
+        }
+    }
+    let expected =
+        std::collections::BTreeSet::from([("github.com".to_owned(), "octo/widgets".to_owned())]);
+    assert_eq!(agreed, expected);
+}

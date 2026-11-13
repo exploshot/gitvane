@@ -10,6 +10,7 @@ use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
 use crate::sql::records::{
     ProviderRepositoryHistoryRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
 };
+use crate::sql::repositories::pull_request::REGISTERED_CACHE_REVISION;
 use crate::sql::subjects::{PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE};
 use crate::sql::types::RecordId;
 
@@ -92,7 +93,11 @@ pub(crate) fn stage_upsert(
     }
     match prior {
         Some(prior) => stage_release(writes, &prior.repository)?,
-        None => writes.put(&PULL_REQUEST_CACHE_REVISIONS, &repository_key(&record.id), &0)?,
+        None => writes.put(
+            &PULL_REQUEST_CACHE_REVISIONS,
+            &repository_key(&record.id),
+            &REGISTERED_CACHE_REVISION,
+        )?,
     }
     writes.put(
         &PROVIDER_REPOSITORIES,

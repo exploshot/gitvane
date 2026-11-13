@@ -4,7 +4,9 @@ use gitvane_core::repository_pull_requests::{
 };
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderRepository;
-use shared_types::pull_request_ipc::{NormalizedPullRequest, PrSyncStatus, PrSyncSummary};
+use shared_types::pull_request_ipc::{
+    NormalizedPullRequest, PrCacheFreshness, PrStaleReason, PrSyncStatus, PrSyncSummary,
+};
 use shared_types::{CiInsights, StaleRemoteUrl};
 
 use super::ci_insights::CiInsightsBody;
@@ -23,6 +25,7 @@ pub fn not_linked_line(reason: NotLinkedReason) -> &'static str {
         NotLinkedReason::UnconnectedHost => copy::REPO_PR_NOT_LINKED_HOST,
         NotLinkedReason::UnconnectedAccount => copy::REPO_PR_NOT_LINKED_ACCOUNT,
         NotLinkedReason::UnverifiedCandidate => copy::REPO_PR_NOT_LINKED_UNVERIFIED,
+        NotLinkedReason::SignInRequired => copy::REPO_PR_NOT_LINKED_SIGN_IN,
     }
 }
 
@@ -135,12 +138,24 @@ pub fn sync_outcome(summary: &PrSyncSummary) -> SyncOutcome {
     }
 }
 
+pub fn needs_sync(freshness: &PrCacheFreshness) -> bool {
+    match freshness {
+        PrCacheFreshness::Fresh { .. } => false,
+        PrCacheFreshness::Offline => true,
+        PrCacheFreshness::Stale { fetched_at, reason } => {
+            fetched_at.is_none() && *reason != PrStaleReason::RefreshInProgress
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct RepositoryPullRequestsModel {
     gate: LoadGate,
     body: Option<RepositoryPullRequestsBody>,
     repository: Option<ProviderRepository>,
     syncing: bool,
+    sync_wanted: bool,
+    resync: bool,
     selected: Option<u64>,
     ci: Option<CiInsightsBody>,
 }
@@ -168,6 +183,8 @@ impl RepositoryPullRequestsModel {
 
     pub fn begin_load(&mut self) -> u64 {
         self.body = Some(RepositoryPullRequestsBody::Loading);
+        self.repository = None;
+        self.sync_wanted = false;
         self.selected = None;
         self.ci = None;
         self.gate.begin()
@@ -182,8 +199,33 @@ impl RepositoryPullRequestsModel {
         Some(repository)
     }
 
-    pub fn finish_sync(&mut self) {
+    pub fn begin_auto_sync(&mut self) -> Option<ProviderRepository> {
+        if !std::mem::take(&mut self.sync_wanted) {
+            return None;
+        }
+        if self.syncing {
+            self.resync = true;
+            return None;
+        }
+        self.begin_sync()
+    }
+
+    pub fn clear(&mut self) {
+        self.gate.begin();
+        self.body = None;
+        self.repository = None;
+        self.sync_wanted = false;
+        self.resync = false;
+        self.selected = None;
+        self.ci = None;
+    }
+
+    pub fn finish_sync(&mut self) -> Option<ProviderRepository> {
         self.syncing = false;
+        if !std::mem::take(&mut self.resync) {
+            return None;
+        }
+        self.begin_sync()
     }
 
     pub fn fail_load(&mut self, generation: u64) -> bool {
@@ -204,6 +246,7 @@ impl RepositoryPullRequestsModel {
             return Ok(());
         }
         self.repository = None;
+        self.sync_wanted = false;
         self.body = Some(match loaded {
             RepositoryPullRequests::NotLinked(reason) => RepositoryPullRequestsBody::Notice {
                 line: copy::REPO_PR_NOT_LINKED,
@@ -237,6 +280,7 @@ impl RepositoryPullRequestsModel {
             .map(|item| linked_row(item, &linked.repository, now_seconds))
             .collect::<Result<Vec<_>>>()?;
         self.repository = Some(linked.repository.clone());
+        self.sync_wanted = needs_sync(&linked.page.freshness);
         Ok(RepositoryPullRequestsBody::Linked(LinkedView {
             rows,
             stale_remote: linked.stale_remote_url.as_ref().map(stale_remote_line),

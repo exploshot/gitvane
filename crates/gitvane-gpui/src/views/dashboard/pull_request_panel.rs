@@ -3,7 +3,10 @@ use std::sync::Arc;
 use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, DashboardPullRequests};
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
-use gpui::{AsyncApp, ClickEvent, Context, Entity, IntoElement, Render, WeakEntity, Window, div};
+use gpui::{
+    AsyncApp, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, WeakEntity, Window,
+    div,
+};
 use shared_errors::Result;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -12,7 +15,9 @@ use crate::copy;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
 use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
 use crate::organisms::{PullRequestCardHandlers, pull_request_card};
-use crate::pull_requests::{PullRequestRuntime, now_seconds};
+use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+
+pub struct AccountsRestored;
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
@@ -55,7 +60,10 @@ impl PullRequestPanel {
                 );
             }
             if let Some(panel) = this.upgrade() {
-                panel.update(cx, |panel, cx| panel.reload(true, cx));
+                panel.update(cx, |panel, cx| {
+                    panel.reload(true, cx);
+                    cx.emit(AccountsRestored);
+                });
             }
         })
         .detach();
@@ -82,15 +90,36 @@ impl PullRequestPanel {
             }
         })
         .detach();
-        let (failures, mut failed) = unbounded_channel();
-        runtime.start_polling(failures);
+        let (health, mut polled) = unbounded_channel();
+        runtime.start_polling(health);
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            while let Some(error) = failed.recv().await {
-                deliver_from_task(&messages, copy::PR_POLL_FAILED, Some(error.to_string()), cx);
+            let key = MessageKey {
+                group: copy::PR_POLL_GROUP.to_owned(),
+                kind: MessageKind::PullRequestPollFailed,
+                code: None,
+            };
+            while let Some(event) = polled.recv().await {
+                messages.update(cx, |messages, cx| match event {
+                    PollHealth::Failed(error) => messages.push_keyed(
+                        key.clone(),
+                        copy::PR_POLL_FAILED,
+                        Some(error.to_string()),
+                        cx,
+                    ),
+                    PollHealth::Recovered => messages.dismiss_key(&key, cx),
+                });
             }
         })
         .detach();
         panel
+    }
+
+    pub fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        self.pull_requests = None;
+        self.state = PullRequestCardState::Loading;
+        self.runtime.wake_poller();
+        self.reload(true, cx);
+        cx.notify();
     }
 
     fn rebuild(&mut self) {
@@ -233,6 +262,8 @@ impl PullRequestPanel {
         }
     }
 }
+
+impl EventEmitter<AccountsRestored> for PullRequestPanel {}
 
 impl Render for PullRequestPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

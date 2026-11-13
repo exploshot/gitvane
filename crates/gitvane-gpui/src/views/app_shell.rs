@@ -35,8 +35,8 @@ use crate::shortcuts::{
 };
 use crate::theme;
 use crate::views::{
-    DashboardEvent, DashboardView, RepositoryEvent, RepositoryHeader, RepositoryView,
-    SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
+    AccountsRestored, DashboardEvent, DashboardView, ProviderAccountsChanged, RepositoryEvent,
+    RepositoryHeader, RepositoryView, SettingsApplied, SettingsClosed, SettingsView, StatusFooter,
 };
 use shared_errors::Error;
 use store::SqlStore;
@@ -126,6 +126,12 @@ impl AppShell {
             DashboardEvent::Opened(path) => this.open_repository(path.clone(), cx),
         })
         .detach();
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            cx.subscribe(&panel, |this, _, _: &AccountsRestored, cx| {
+                this.relink_open_repositories(cx)
+            })
+            .detach();
+        }
         cx.observe(&self.dashboard, |this, dashboard, cx| {
             if let Some(repository) = &this.repository {
                 let recents = dashboard.read(cx).every_recent();
@@ -156,6 +162,10 @@ impl AppShell {
             this.apply_settings(&applied_store, cx)
         })
         .detach();
+        cx.subscribe(&settings, |this, _, _: &ProviderAccountsChanged, cx| {
+            this.provider_accounts_changed(cx)
+        })
+        .detach();
         cx.subscribe(&settings, |this, _, _: &SettingsClosed, cx| {
             this.navigation.close_settings();
             this.show_page(cx)
@@ -164,6 +174,23 @@ impl AppShell {
         self.settings = Some(settings);
         self.store = Some(store_handle);
         self
+    }
+
+    fn open_repository_views(&self) -> Vec<Entity<RepositoryView>> {
+        self.repository.iter().map(|open| open.view.clone()).collect()
+    }
+
+    fn relink_open_repositories(&self, cx: &mut Context<Self>) {
+        for view in self.open_repository_views() {
+            view.update(cx, |view, cx| view.provider_accounts_changed(cx));
+        }
+    }
+
+    fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
+        self.relink_open_repositories(cx);
+        if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
+            panel.update(cx, |panel, cx| panel.provider_accounts_changed(cx));
+        }
     }
 
     fn apply_settings(&mut self, store: &SqlStore, cx: &mut Context<Self>) {
@@ -579,6 +606,10 @@ impl AppShell {
 
     pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {
         self.repository.as_ref().map(|open| &open.view)
+    }
+
+    pub fn settings_view(&self) -> Option<&Entity<SettingsView>> {
+        self.settings.as_ref()
     }
 
     pub fn footer(&self) -> &Entity<StatusFooter> {

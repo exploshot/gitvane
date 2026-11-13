@@ -14,7 +14,8 @@ use workspace_runtime::blocking::run_blocking;
 
 use crate::provider_adapter::{resolve_sync_scope, sync_pull_requests_for_adapter};
 use crate::provider_commands::{
-    LinkedRepositoryRequest, map_linked_provider_repository_impl, repository_identity,
+    LinkedRepositoryRequest, map_linked_provider_repository_impl,
+    map_provider_repository_and_cache_impl, repository_identity,
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::list_cached_pull_requests_for_scope;
@@ -24,6 +25,7 @@ pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 const FIRST_PAGE: u32 = 0;
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LINK_DISCOVERY_OPERATION: &str = "repository_pull_requests_link";
+const CANDIDATE_NOT_VISIBLE_STATUS_CODES: [u16; 2] = [403, 404];
 const LOCAL_LIST_OPERATION: &str = "repository_pull_requests_local";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +37,7 @@ pub enum NotLinkedReason {
     UnconnectedHost,
     UnconnectedAccount,
     UnverifiedCandidate,
+    SignInRequired,
 }
 
 #[derive(Debug, Clone)]
@@ -170,18 +173,120 @@ async fn link_connected(
     })))
 }
 
-async fn resolve(
+pub fn candidate_not_visible(error: &Error) -> bool {
+    match error {
+        Error::ProviderResponse { status_code, .. } => {
+            CANDIDATE_NOT_VISIBLE_STATUS_CODES.contains(status_code)
+        }
+        Error::ProviderPermissionDenied { .. } => true,
+        _ => false,
+    }
+}
+
+fn unverified_candidates(
+    resolution: &ForwardRepositoryLinkResolution,
+) -> Vec<LinkedProviderRepository> {
+    match resolution {
+        ForwardRepositoryLinkResolution::Unverified { repository, linked_remote_id: None } => {
+            vec![repository.clone()]
+        }
+        ForwardRepositoryLinkResolution::Ambiguous { candidates } => candidates.clone(),
+        _ => Vec::new(),
+    }
+}
+
+async fn is_cached(
     environment: &ProviderEnvironment,
-    path: PathBuf,
-) -> Result<RepositoryPullRequests> {
-    let discovered = path.clone();
+    candidate: &LinkedProviderRepository,
+) -> Result<bool> {
+    let account_id = store::RecordId::parse(&candidate.provider_account_id)?;
+    let cached = environment
+        .store()
+        .find_provider_repositories_by_accounts_and_full_path(
+            vec![account_id],
+            candidate.full_path.clone(),
+        )
+        .await?;
+    Ok(!cached.is_empty())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CandidateCheck {
+    Cached,
+    Unchanged,
+    AccountOutsideSession,
+}
+
+async fn cache_unverified_candidate(
+    environment: &ProviderEnvironment,
+    candidate: &LinkedProviderRepository,
+) -> Result<CandidateCheck> {
+    if is_cached(environment, candidate).await? {
+        return Ok(CandidateCheck::Unchanged);
+    }
+    let listing = environment.provider().accounts().await?;
+    let Some(account) = listing
+        .accounts
+        .iter()
+        .find(|view| view.provider_account_id == candidate.provider_account_id)
+    else {
+        return Ok(CandidateCheck::AccountOutsideSession);
+    };
+    let mapped = map_provider_repository_and_cache_impl(
+        environment.provider().as_ref(),
+        environment.store(),
+        account.connection_id.clone(),
+        candidate.full_path.clone(),
+        None,
+    )
+    .await;
+    match mapped {
+        Ok(_) => Ok(CandidateCheck::Cached),
+        Err(error) if candidate_not_visible(&error) => Ok(CandidateCheck::Unchanged),
+        Err(error) => Err(error),
+    }
+}
+
+struct Discovery {
+    resolution: ForwardRepositoryLinkResolution,
+    unchecked_candidates: bool,
+}
+
+async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Discovery> {
+    let discovered = path.to_path_buf();
     let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
         let identity = git_engine::repository_identity(utf8(&discovered)?)?;
         repository_link_discovery(&discovered, &identity)
     })
     .await?;
-    let outcome = resolve_forward_link(environment.store(), discovery).await?;
-    match plan_link(outcome.resolution) {
+    let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;
+    let mut newly_cached = false;
+    let mut unchecked_candidates = false;
+    for candidate in unverified_candidates(&outcome.resolution) {
+        match cache_unverified_candidate(environment, &candidate).await? {
+            CandidateCheck::Cached => newly_cached = true,
+            CandidateCheck::AccountOutsideSession => unchecked_candidates = true,
+            CandidateCheck::Unchanged => {}
+        }
+    }
+    if !newly_cached {
+        return Ok(Discovery { resolution: outcome.resolution, unchecked_candidates });
+    }
+    let resolution = resolve_forward_link(environment.store(), discovery).await?.resolution;
+    Ok(Discovery { resolution, unchecked_candidates })
+}
+
+async fn resolve(
+    environment: &ProviderEnvironment,
+    path: PathBuf,
+) -> Result<RepositoryPullRequests> {
+    let discovery = discover(environment, &path).await?;
+    match plan_link(discovery.resolution) {
+        LinkPlan::NotLinked(NotLinkedReason::UnverifiedCandidate)
+            if discovery.unchecked_candidates =>
+        {
+            Ok(RepositoryPullRequests::NotLinked(NotLinkedReason::SignInRequired))
+        }
         LinkPlan::NotLinked(reason) => Ok(RepositoryPullRequests::NotLinked(reason)),
         LinkPlan::Local => Ok(RepositoryPullRequests::Local(list_local(path).await?)),
         LinkPlan::Ambiguous(candidates) => Ok(RepositoryPullRequests::Ambiguous(candidates)),

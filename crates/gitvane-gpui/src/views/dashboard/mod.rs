@@ -41,7 +41,7 @@ use crate::runtime::{CloneUpdates, DashboardRuntime};
 use crate::theme;
 
 pub use consent::{ConsentDialog, ConsentOutcome};
-pub use pull_request_panel::PullRequestPanel;
+pub use pull_request_panel::{AccountsRestored, PullRequestPanel};
 
 pub struct DashboardView {
     runtime: DashboardRuntime,

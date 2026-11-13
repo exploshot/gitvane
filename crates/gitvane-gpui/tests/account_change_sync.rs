@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_core::provider_accounts;
 use gitvane_core::provider_adapter::ProviderTransportFactory;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::provider_service::ProviderService;
@@ -14,12 +15,14 @@ use gitvane_gpui::copy;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
-use gitvane_gpui::model::{ManagedCommand, RepositoryPullRequestsBody, RepositorySubview};
+use gitvane_gpui::model::{
+    AccountAction, AccountField, ManagedCommand, ManagedPage, RepositoryPullRequestsBody,
+    RepositorySubview, SettingsDestination,
+};
 use gitvane_gpui::pull_requests::PullRequestRuntime;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{
-    AppShell, DashboardView, ProviderAccountsChanged, PullRequestPanel, RepositoryView,
-    SettingsView,
+    AppShell, DashboardView, PullRequestPanel, RepositoryView, SettingsView,
 };
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use providers::contract::auth::{ApiCredentialStore, ApiToken};
@@ -31,9 +34,7 @@ use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
 use serde_json::{Value, json};
 use shared_errors::{Error, Result};
-use shared_types::provider::{
-    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
-};
+use shared_types::provider::ProviderProfile;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
@@ -216,10 +217,11 @@ fn git(directory: &Path, args: &[&str]) {
 
 struct Mounted<'a> {
     window: &'a mut VisualTestContext,
+    shell: Entity<AppShell>,
     view: Entity<RepositoryView>,
     settings: Entity<SettingsView>,
     dashboard: Entity<DashboardView>,
-    provider: Arc<ProviderService>,
+    database: Arc<store::SqlStore>,
     double: Arc<GithubDouble>,
 }
 
@@ -231,6 +233,7 @@ fn mount<'a>(
 ) -> Mounted<'a> {
     cx.executor().allow_parking();
     let database = Arc::new(store::open_app_sql_store(data).expect("store"));
+    let store_handle = Arc::clone(&database);
     let double = Arc::new(GithubDouble::default());
     let provider = Arc::new(
         ProviderService::with_dependencies(
@@ -268,7 +271,11 @@ fn mount<'a>(
         Arc::clone(&database),
         Arc::clone(&provider),
         data.to_path_buf(),
-    );
+    )
+    .with_connect_transport({
+        let double = Arc::clone(&double);
+        Arc::new(move |_| Ok(Arc::clone(&double) as Arc<dyn HttpTransport>))
+    });
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
@@ -300,7 +307,7 @@ fn mount<'a>(
     let settings = shell
         .read_with(&*window, |shell, _| shell.settings_view().cloned())
         .expect("settings view");
-    Mounted { window, view, settings, dashboard, provider, double }
+    Mounted { window, shell, view, settings, dashboard, database: store_handle, double }
 }
 
 fn body(
@@ -363,28 +370,23 @@ fn repository_with_github_remote() -> (tempfile::TempDir, tempfile::TempDir) {
     (data, repository)
 }
 
-fn connect_request() -> ProviderConnectRequest {
-    ProviderConnectRequest {
-        kind: ProviderKind::GitHub,
-        deployment: ProviderDeployment::Cloud,
-        api_origin: API_ORIGIN.to_owned(),
-        web_origin: WEB_ORIGIN.to_owned(),
-        token: TEST_TOKEN.to_owned(),
-        token_kind: ProviderTokenKind::PersonalAccess,
-        proxy: None,
-        trusted_root_pem: None,
-    }
+fn sign_in(mounted: &mut Mounted<'_>) {
+    mounted.shell.update(mounted.window, |shell, cx| {
+        shell.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+    });
+    redraw(mounted.window);
+    mounted.settings.update_in(mounted.window, |settings, window, cx| {
+        settings.focus(window, cx);
+        settings.account_action(AccountAction::Focus(AccountField::Token), cx);
+    });
+    mounted.window.simulate_input(TEST_TOKEN);
+    mounted.window.simulate_keystrokes("enter");
 }
 
-fn sign_in(mounted: &mut Mounted<'_>, tokio: &Runtime) -> String {
-    let account = tokio
-        .block_on(mounted.provider.connect_with_transport(
-            connect_request(),
-            Arc::clone(&mounted.double) as Arc<dyn HttpTransport>,
-        ))
-        .expect("connect");
-    mounted.settings.update(mounted.window, |_, cx| cx.emit(ProviderAccountsChanged));
-    account.connection_id
+fn connection_id(mounted: &Mounted<'_>) -> String {
+    let listing = provider_accounts::list(&mounted.database).expect("accounts");
+    assert_eq!(listing.accounts.len(), 1);
+    listing.accounts[0].account.connection_id.clone()
 }
 
 fn linked_titles(body: &RepositoryPullRequestsBody) -> Vec<String> {
@@ -408,7 +410,7 @@ fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reop
     wait_until(mounted.window, &mounted.view, is_unconnected);
     assert_eq!(mounted.double.graphql_calls.load(Ordering::SeqCst), 0);
 
-    sign_in(&mut mounted, &tokio);
+    sign_in(&mut mounted);
 
     let linked = wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
     let titles = linked_titles(&linked);
@@ -426,8 +428,9 @@ fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
         .view
         .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
     wait_until(mounted.window, &mounted.view, is_unconnected);
-    let connection_id = sign_in(&mut mounted, &tokio);
+    sign_in(&mut mounted);
     wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+    let connection_id = connection_id(&mounted);
     let panel = mounted
         .dashboard
         .read_with(&*mounted.window, |dashboard, _| dashboard.pull_request_panel().cloned())

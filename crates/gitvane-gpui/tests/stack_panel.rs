@@ -21,7 +21,7 @@ use shared_types::{
     StackListing, StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict,
     StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
     StackPauseReason, StackPreview, StackProvenance, StackReconciliation, StackRestorePoint,
-    StackRestorePointStatus,
+    StackRestorePointBranch, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
 mod support;

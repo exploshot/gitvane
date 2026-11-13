@@ -71,9 +71,9 @@ pub fn commit_composer(
                         .then(|| div().flex().gap_2().child(author.name).child(author.email)),
                 )
                 .child(
-                    div()
-                        .debug_selector(|| COMPOSER_STAGED_SELECTOR.to_owned())
-                        .child(muted_text(SharedString::from(copy::staged_count_line(props.staged)))),
+                    div().debug_selector(|| COMPOSER_STAGED_SELECTOR.to_owned()).child(muted_text(
+                        SharedString::from(copy::staged_count_line(props.staged)),
+                    )),
                 )
                 .children(guidance(props).map(|line| {
                     div()

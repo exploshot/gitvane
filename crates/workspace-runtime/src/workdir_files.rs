@@ -1,5 +1,7 @@
 use std::fmt::Display;
 use std::path::Path;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::process::{Command, Stdio};
 #[cfg(unix)]
 use std::{fs::File, os::unix::fs::MetadataExt};
 #[cfg(all(debug_assertions, unix))]
@@ -12,6 +14,18 @@ const OPEN_WORKDIR_FILE_FAILED: &str =
     "the file could not be opened with the system default application";
 const REVEAL_WORKDIR_FILE_FAILED: &str =
     "the file could not be revealed in the system file manager";
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+const OPENER_EXIT_FAILURE: &str = "system opener exited unsuccessfully";
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+const OPENER_UNSUPPORTED: &str = "system opener is unavailable on this platform";
+#[cfg(target_os = "linux")]
+const REVEAL_PARENT_MISSING: &str = "working file has no parent directory";
+#[cfg(target_os = "macos")]
+const SYSTEM_OPEN_COMMAND: &str = "open";
+#[cfg(target_os = "macos")]
+const SYSTEM_REVEAL_FLAG: &str = "-R";
+#[cfg(target_os = "linux")]
+const SYSTEM_OPEN_COMMAND: &str = "xdg-open";
 #[cfg(all(debug_assertions, unix))]
 const TEST_FILE_HANDOFF_GATE: &str = "GITVANE_TEST_FILE_HANDOFF_GATE";
 #[cfg(all(debug_assertions, unix))]
@@ -44,6 +58,41 @@ pub fn wait_for_test_gate(key: &str) -> Result<(), Error> {
         detail: error.to_string(),
     })?;
     Ok(())
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn run_opener(command: &mut Command) -> std::io::Result<()> {
+    let status = command.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
+    if status.success() { Ok(()) } else { Err(std::io::Error::other(OPENER_EXIT_FAILURE)) }
+}
+
+pub fn open_in_system(path: &Path) -> std::io::Result<()> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(path))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = path;
+        Err(std::io::Error::other(OPENER_UNSUPPORTED))
+    }
+}
+
+pub fn reveal_in_system(path: &Path) -> std::io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(SYSTEM_REVEAL_FLAG).arg(path))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let parent = path.parent().ok_or_else(|| std::io::Error::other(REVEAL_PARENT_MISSING))?;
+        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(parent))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = path;
+        Err(std::io::Error::other(OPENER_UNSUPPORTED))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

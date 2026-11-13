@@ -106,5 +106,6 @@ pub use status_bar::{FooterWidgets, StatusBarState, repository_label, status_bar
 pub use summary_tabs::summary_tabs;
 pub use tab_strip::{RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, tab_strip};
 pub use working_tree::{
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree, working_tree,
+    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
+    working_tree,
 };

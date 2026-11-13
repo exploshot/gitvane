@@ -2,9 +2,11 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, WeakEntity, Window,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, WeakEntity, Window,
 };
+
+use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, placeholder_field, search_field, typed_query};
@@ -16,7 +18,6 @@ use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, items as context_items,
 };
 use crate::organisms::{ContextHandler, ContextMenuView, context_menu};
-use crate::runtime::WorkdirFileUse;
 
 impl RepositoryView {
     pub(super) fn open_ref_menu(
@@ -67,24 +68,22 @@ impl RepositoryView {
     fn open_working_file(
         &mut self,
         path: String,
-        usage: WorkdirFileUse,
+        action: WorkdirFileAction,
         cx: &mut Context<Self>,
     ) {
-        let resolving = self.runtime.verified_workdir_file(self.shown_path(), path, usage);
+        let opening = self.runtime.open_workdir_file(self.shown_path(), path, action);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
-            match track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, resolving, cx).await {
-                Ok(target) => cx.update(|cx| match usage {
-                    WorkdirFileUse::Open => cx.open_with_system(&target),
-                    WorkdirFileUse::Reveal => cx.reveal_path(&target),
-                }),
-                Err(error) => deliver_from_task(
+            if let Err(error) =
+                track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
+            {
+                deliver_from_task(
                     &messages,
                     copy::WORKDIR_FILE_FAILED,
                     Some(error.to_string()),
                     cx,
-                ),
+                );
             }
         })
         .detach();
@@ -140,17 +139,18 @@ impl RepositoryView {
             ContextEffect::Rebase { upstream, head } => self.spawn_rebase_build(upstream, head, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
             ContextEffect::SelectWorkingFile { path, group } => {
-                if let Some(index) = self.shown().index_of(&path, group) {
-                    self.select_working(index, cx);
+                match self.shown().index_of(&path, group) {
+                    Some(index) => self.select_working(index, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
                 }
             }
             ContextEffect::OpenWorkingFile(path) => {
-                self.open_working_file(path, WorkdirFileUse::Open, cx)
+                self.open_working_file(path, WorkdirFileAction::Open, cx)
             }
             ContextEffect::RevealWorkingFile(path) => {
-                self.open_working_file(path, WorkdirFileUse::Reveal, cx)
+                self.open_working_file(path, WorkdirFileAction::Reveal, cx)
             }
-            ContextEffect::PurgeFromHistory(path) => self.open_history_purge_for_path(&path, cx),
+            ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
         }
     }
 

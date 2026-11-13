@@ -74,8 +74,8 @@ use crate::organisms::{
     DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
     LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
     SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
+    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
     commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
     repository_toolbar_actions, source_editor, working_tree,
 };

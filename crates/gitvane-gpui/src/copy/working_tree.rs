@@ -50,7 +50,6 @@ pub const DISCARD_TITLE: &str = "Discard this hunk?";
 pub const DISCARD_WARNING: &str =
     "The changes in this hunk are removed from the working tree and cannot be recovered.";
 pub const COMPOSER_TITLE: &str = "Commit";
-pub const WORKING_COLUMN_STATE: &str = "State";
 pub const WORKING_COLUMN_STATUS: &str = "Status";
 pub const WORKING_COLUMN_PATH: &str = "Path";
 pub const WORKING_COLUMN_ACTION: &str = "Action";

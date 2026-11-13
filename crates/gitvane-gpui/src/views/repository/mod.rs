@@ -479,8 +479,8 @@ impl RepositoryView {
                     self.graph.begin_reload();
                     self.load_page(cx);
                     self.verify_selection(cx);
-                } else {
-                    self.release_held_clear();
+                } else if self.selection_checks.take_deferred() {
+                    self.check_selection(cx);
                 }
                 RepositoryState::Ready(data)
             }
@@ -493,17 +493,10 @@ impl RepositoryView {
                 self.messages.update(cx, |messages, cx| {
                     messages.push(copy::REPOSITORY_LOAD_FAILED, Some(detail), cx)
                 });
-                self.release_held_clear();
                 RepositoryState::Failed
             }
         };
         cx.notify();
-    }
-
-    fn release_held_clear(&mut self) {
-        if self.selection_checks.release(self.graph_members.members()) {
-            self.clear_selection();
-        }
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -560,7 +553,7 @@ impl RepositoryView {
         if selected.is_empty() {
             return;
         }
-        let generation = self.selection_checks.begin(self.loads.current());
+        let generation = self.selection_checks.begin();
         let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -583,12 +576,12 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let unchanged = self.graph_members.members() == checked;
-        match self.selection_checks.resolve(generation, self.loads.current(), unchanged, outcome) {
+        match self.selection_checks.resolve(generation, self.loads.in_flight(), unchanged, outcome)
+        {
             CheckEffect::Clear => self.clear_selection(),
-            CheckEffect::Defer => self.selection_checks.hold(checked.to_vec()),
             CheckEffect::Recheck => self.check_selection(cx),
             CheckEffect::Report(reason) => self.report_history_failure(reason, cx),
-            CheckEffect::Stale | CheckEffect::Keep => {}
+            CheckEffect::Defer | CheckEffect::Stale | CheckEffect::Keep => {}
         }
         cx.notify();
     }

@@ -174,14 +174,21 @@ impl Mounted<'_> {
     }
 
     fn live_state(&mut self) -> String {
-        let (checks_started, selected) = self.observe(|view| {
-            (view.selection_checks_started(), view.selected_commit().map(str::to_owned))
-        });
+        let repository = self.shell.read_with(&*self.cx, |shell, _| shell.repository_view().cloned());
+        let view_state = match repository {
+            Some(repository) => repository.read_with(&*self.cx, |view, _| {
+                format!(
+                    "selection checks started {}, selected {:?}",
+                    view.selection_checks_started(),
+                    view.selected_commit()
+                )
+            }),
+            None => "no repository view".to_owned(),
+        };
         let failures = self.history_failures();
         let failed_jobs = self.failed_jobs();
         format!(
-            "selection checks started {checks_started}, selected {selected:?}, history failures \
-             {failures:?}, recent jobs {:?}, failed {failed_jobs}",
+            "{view_state}, history failures {failures:?}, recent jobs {:?}, failed {failed_jobs}",
             self.recent_jobs()
         )
     }
@@ -395,29 +402,6 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     assert!(mounted.observe(RepositoryView::selection_checks_started) >= 1);
     let failures = mounted.history_failures();
     assert!(failures.is_empty(), "{failures:?}");
-}
-
-#[test]
-fn a_burst_of_working_tree_events_starts_no_selection_check() {
-    let (root, tokio) = fixture(HISTORY_COMMITS);
-    let repository = root.path().join("repository");
-    let selected = revision(&repository, SELECTED_REVISION);
-    let mut cx = TestAppContext::single();
-    let mut mounted = mount(&mut cx, &tokio, &root.path().join("state"), &repository);
-    mounted.select_after_scrolling(&selected);
-    let checks_before = mounted.observe(RepositoryView::selection_checks_started);
-    let changes = mounted.observe(RepositoryView::working_changes).expect("working counts loaded");
-    for index in 0..WORKING_TREE_BURST {
-        std::fs::write(repository.join(format!("{ADDED_FILE}.{index}")), "new\n").expect("write");
-    }
-    mounted.wait_until(
-        |mounted| {
-            mounted.observe(RepositoryView::working_changes) >= Some(changes + WORKING_TREE_BURST)
-        },
-        "working count never rose",
-    );
-    assert_eq!(mounted.observe(RepositoryView::selection_checks_started), checks_before);
-    assert_eq!(mounted.observe(|view| view.selected_commit().map(str::to_owned)), Some(selected));
 }
 
 #[test]

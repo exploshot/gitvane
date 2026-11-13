@@ -8,8 +8,7 @@ pub const SELECTION_RECHECK_LIMIT: u32 = 3;
 pub struct SelectionChecks {
     gate: LoadGate,
     rechecks: u32,
-    started_at_load: u64,
-    held: Option<Vec<String>>,
+    deferred: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,30 +30,25 @@ impl SelectionChecks {
         self.gate.current()
     }
 
-    pub fn begin(&mut self, load_generation: u64) -> u64 {
-        self.started_at_load = load_generation;
-        self.held = None;
+    pub fn begin(&mut self) -> u64 {
+        self.deferred = false;
         self.gate.begin()
     }
 
     pub fn cancel(&mut self) {
-        self.held = None;
+        self.deferred = false;
         self.rechecks = 0;
         self.gate.begin();
     }
 
-    pub fn hold(&mut self, members: Vec<String>) {
-        self.held = Some(members);
-    }
-
-    pub fn release(&mut self, current: &[String]) -> bool {
-        self.held.take().is_some_and(|held| held == current)
+    pub fn take_deferred(&mut self) -> bool {
+        std::mem::take(&mut self.deferred)
     }
 
     pub fn resolve(
         &mut self,
         generation: u64,
-        load_generation: u64,
+        load_in_flight: bool,
         members_unchanged: bool,
         outcome: Result<Vec<String>>,
     ) -> CheckEffect {
@@ -67,7 +61,10 @@ impl SelectionChecks {
                 self.rechecks = 0;
                 CheckEffect::Keep
             }
-            Ok(_) if load_generation != self.started_at_load => CheckEffect::Defer,
+            Ok(_) if load_in_flight => {
+                self.deferred = true;
+                CheckEffect::Defer
+            }
             Ok(_) => {
                 self.rechecks = 0;
                 CheckEffect::Clear

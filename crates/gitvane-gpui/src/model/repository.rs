@@ -236,6 +236,12 @@ impl RepositoryData {
             .find(|branch| matches!(branch.kind, RefKind::LocalBranch) && branch.name == name)
     }
 
+    pub fn names_ref(&self, id: &str) -> bool {
+        [TAG_ID_PREFIX, WORKTREE_ID_PREFIX, BRANCH_ID_PREFIX, REMOTE_ID_PREFIX]
+            .iter()
+            .any(|prefix| id.starts_with(prefix))
+    }
+
     pub fn ref_target(&self, id: &str) -> Option<String> {
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
             let tags = self.tags.listed()?;

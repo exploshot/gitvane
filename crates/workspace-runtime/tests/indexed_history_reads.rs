@@ -29,6 +29,7 @@ const COMMITS: usize = 12;
 const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
 const LARGE_COMMITS: usize = 10_000;
 const REVEAL_LATENCY_SAMPLES: usize = 9;
+const REVEAL_READS_PER_LOCATE: usize = 2;
 const LARGE_BASE_TIMESTAMP: u64 = 1_500_000_000;
 const SETTLE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
@@ -1390,21 +1391,39 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
     let middle = revision_at(&fixture.path, &format!("HEAD~{}", LARGE_COMMITS / 2));
     let warm = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
     assert!(matches!(warm, RevealOutcome::Window(_)));
-    let mut fastest = Duration::MAX;
+    let reads = AtomicUsize::new(0);
+    let counted = |operation| {
+        reads.fetch_add(1, Ordering::SeqCst);
+        fixture.read(operation)
+    };
+    let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
     let mut outcome = warm;
     for _ in 0..REVEAL_LATENCY_SAMPLES {
         let started = Instant::now();
-        outcome = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
-        fastest = fastest.min(started.elapsed());
+        let resolved = read(ReadOperation::ResolveRevision { revision: middle.clone() })
+            .await
+            .unwrap()
+            .into_resolve_revision()
+            .unwrap();
+        outcome = locate_window(&counted, Some(&snapshot), &resolved).await.unwrap();
+        samples.push(started.elapsed());
     }
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        REVEAL_LATENCY_SAMPLES * REVEAL_READS_PER_LOCATE,
+        "a warm reveal reads one position and one window"
+    );
     let RevealOutcome::Window(range) = outcome else {
         panic!("an indexed commit must resolve to a window");
     };
     assert_eq!(range.nodes.len(), REVEAL_WINDOW_ROWS as usize, "the window must be full");
     assert!(range.nodes.iter().any(|node| node.sha == middle));
+    samples.sort();
+    let median = samples[samples.len() / 2];
+    let slowest = samples[samples.len() - 1];
     assert!(
-        fastest <= REVEAL_LATENCY_BUDGET,
-        "fastest of {REVEAL_LATENCY_SAMPLES} position plus page reads took {fastest:?}, budget {REVEAL_LATENCY_BUDGET:?}"
+        median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
+        "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads, budget {REVEAL_LATENCY_BUDGET:?}"
     );
 }
 

@@ -1,6 +1,6 @@
 use gitvane_gpui::model::{GraphModel, PageEffect};
 use shared_types::{
-    CommitNode, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
+    CommitNode, CommitRange, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
 };
 
 const SNAPSHOT: &str = "snapshot";
@@ -107,4 +107,40 @@ fn ui_thread_work_per_delivered_page_does_not_grow_with_the_loaded_total() {
         many.loaded
     );
     assert!(many.work_of_last_page < many.loaded);
+}
+
+fn deep_window(pages: usize) -> CommitRange {
+    let parts: Vec<GraphPage> = (1..pages).map(|index| page(index, pages)).collect();
+    CommitRange {
+        snapshot: SNAPSHOT.to_owned(),
+        start: PAGE_ROWS as u64,
+        nodes: parts.iter().flat_map(|part| part.nodes.clone()).collect(),
+        layout: parts.iter().flat_map(|part| part.layout.clone()).collect(),
+        indexed_count: (pages * PAGE_ROWS) as u64,
+        is_complete: true,
+        layout_pending: false,
+    }
+}
+
+#[test]
+fn prepending_a_page_into_a_deep_window_costs_work_proportional_to_the_page() {
+    let mut model = GraphModel::default();
+    assert_eq!(model.show_window(deep_window(MANY_PAGES)), PageEffect::Applied);
+    let loaded = model.len();
+    assert_eq!(loaded, (MANY_PAGES - 1) * PAGE_ROWS);
+    assert_eq!(model.match_count(QUERY), loaded);
+    assert!(model.take_work() >= loaded);
+    let request = model.request_before().expect("request").expect("a page above is due");
+    assert_eq!(request.limit as usize, PAGE_ROWS);
+    assert_eq!(model.apply(request.generation, Ok(page(0, MANY_PAGES))), PageEffect::Prepended);
+    assert_eq!(model.len(), loaded + PAGE_ROWS);
+    assert_eq!(model.origin(), 0);
+    assert_eq!(model.match_count(QUERY), model.len());
+    assert_eq!(model.visible(0..WINDOW_ROWS, "").len(), WINDOW_ROWS);
+    let work = model.take_work();
+    assert!(work > 0);
+    assert!(
+        work <= 3 * PAGE_ROWS + WINDOW_ROWS,
+        "prepending {PAGE_ROWS} rows into {loaded} loaded rows did {work} units of work"
+    );
 }

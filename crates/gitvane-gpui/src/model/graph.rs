@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
@@ -21,6 +21,7 @@ const SECONDS_PER_MINUTE: i32 = 60;
 const SNAPSHOT_RESTART_LIMIT: u32 = 4;
 const INVALID_COMMIT_DATE: &str = "history page carries an invalid commit timestamp";
 const PAGE_REQUEST_OVERFLOW: &str = "history page request exceeds the page size range";
+const BACKWARD_SHRINK_LIMIT: u32 = 12;
 const SNAPSHOT_NOT_LOADED: &str = "history has no loaded snapshot to page backwards from";
 
 pub fn row_scroll_offset_px(row: usize) -> f32 {
@@ -80,14 +81,15 @@ pub struct PageRequest {
 #[derive(Debug)]
 struct MatchCount {
     query: String,
-    len: usize,
-    indices: Rc<Vec<usize>>,
+    first: usize,
+    end: usize,
+    indices: Rc<VecDeque<usize>>,
 }
 
 #[derive(Debug)]
 struct Staged {
     rows: GraphRows,
-    dates: Vec<String>,
+    dates: VecDeque<String>,
     target: usize,
 }
 
@@ -98,21 +100,29 @@ impl Staged {
     }
 }
 
+#[derive(Debug)]
+pub struct Retired {
+    rows: GraphRows,
+    dates: VecDeque<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
     matched: Cell<usize>,
     rows: GraphRows,
-    dates: Vec<String>,
+    dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
     gate: LoadGate,
     fresh: bool,
     loading: bool,
     failed: bool,
-    backward: bool,
+    backward: Option<usize>,
+    backward_shrink: u32,
     fresh_origin: usize,
     restarts: u32,
+    retired: Option<Retired>,
 }
 
 pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
@@ -197,13 +207,14 @@ impl GraphModel {
     pub fn begin_reload(&mut self) -> u64 {
         self.staged = (!self.is_empty()).then(|| Staged {
             rows: GraphRows::default(),
-            dates: Vec::new(),
+            dates: VecDeque::new(),
             target: self.len(),
         });
         self.fresh = true;
         self.loading = false;
         self.failed = false;
-        self.backward = false;
+        self.backward = None;
+        self.backward_shrink = 0;
         self.fresh_origin = 0;
         self.gate.begin()
     }
@@ -211,6 +222,11 @@ impl GraphModel {
     pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
         let generation = self.begin_reload();
         self.staged = None;
+        self.retired = Some(Retired {
+            rows: std::mem::take(&mut self.rows),
+            dates: std::mem::take(&mut self.dates),
+        });
+        self.match_count.take();
         let page = usize::try_from(range.start)
             .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
             .and_then(|origin| {
@@ -218,6 +234,10 @@ impl GraphModel {
                 page_from_range(range)
             });
         self.apply(generation, page)
+    }
+
+    pub fn take_retired(&mut self) -> Option<Retired> {
+        self.retired.take()
     }
 
     pub fn origin(&self) -> usize {
@@ -267,7 +287,8 @@ impl GraphModel {
         if !self.can_page_before() {
             return Ok(None);
         }
-        let count = self.rows.origin().min(DEFAULT_GRAPH_PAGE_SIZE as usize);
+        let sized = (DEFAULT_GRAPH_PAGE_SIZE as usize >> self.backward_shrink).max(1);
+        let count = self.rows.origin().min(sized);
         let snapshot = self
             .rows
             .snapshot()
@@ -279,7 +300,7 @@ impl GraphModel {
             position: (self.rows.origin() - count).to_string(),
         };
         self.loading = true;
-        self.backward = true;
+        self.backward = Some(count);
         Ok(Some(PageRequest { generation: self.gate.current(), cursor: Some(cursor), limit }))
     }
 
@@ -293,19 +314,22 @@ impl GraphModel {
             return PageEffect::Stale;
         }
         self.loading = false;
-        let prepending = std::mem::take(&mut self.backward);
-        if prepending {
-            self.match_count.take();
-        }
+        let prepending = self.backward.take();
         let appended = outcome.and_then(|page| {
             let dates = page
                 .nodes
                 .iter()
                 .map(|node| commit_date(&node.author))
                 .collect::<Result<Vec<_>>>()?;
-            if prepending {
+            if let Some(requested) = prepending {
+                if page.nodes.len() < requested {
+                    self.backward_shrink = (self.backward_shrink + 1).min(BACKWARD_SHRINK_LIMIT);
+                    return Ok(PageEffect::Prepended);
+                }
                 self.rows.prepend(page, Self::node_limit())?;
-                self.dates.splice(0..0, dates);
+                for date in dates.into_iter().rev() {
+                    self.dates.push_front(date);
+                }
                 return Ok(PageEffect::Prepended);
             }
             self.absorb(page, dates)?;
@@ -379,26 +403,32 @@ impl GraphModel {
                 .is_some_and(|refs| refs.iter().any(|row| row.name.to_lowercase().contains(query)))
     }
 
-    fn matching(&self, query: &str) -> Rc<Vec<usize>> {
+    fn matching(&self, query: &str) -> Rc<VecDeque<usize>> {
         let query = query.trim().to_lowercase();
-        let len = self.len();
+        let origin = self.rows.origin();
+        let end = origin + self.len();
         let mut cached = self.match_count.borrow_mut();
         let mut entry = match cached.take() {
-            Some(entry) if entry.query == query && entry.len <= len => entry,
-            _ => MatchCount { query, len: 0, indices: Rc::default() },
+            Some(entry) if entry.query == query && entry.first >= origin && entry.end <= end => {
+                entry
+            }
+            _ => MatchCount { query, first: end, end, indices: Rc::default() },
         };
-        let found: Vec<usize> = self
-            .rows
-            .nodes()
-            .iter()
-            .enumerate()
-            .skip(entry.len)
-            .filter(|(_, node)| self.matches_query(node, &entry.query))
-            .map(|(index, _)| index)
-            .collect();
-        self.matched.set(self.matched.get() + (len - entry.len));
-        Rc::make_mut(&mut entry.indices).extend(found);
-        entry.len = len;
+        let nodes = self.rows.nodes();
+        let matches = |absolute: usize| {
+            let node = &nodes[absolute - origin];
+            self.matches_query(node, &entry.query).then_some(absolute)
+        };
+        let tail: Vec<usize> = (entry.end..end).filter_map(matches).collect();
+        let head: Vec<usize> = (origin..entry.first).filter_map(matches).collect();
+        self.matched.set(self.matched.get() + (end - entry.end) + (entry.first - origin));
+        let indices = Rc::make_mut(&mut entry.indices);
+        indices.extend(tail);
+        for absolute in head.into_iter().rev() {
+            indices.push_front(absolute);
+        }
+        entry.first = origin;
+        entry.end = end;
         let indices = Rc::clone(&entry.indices);
         *cached = Some(entry);
         indices
@@ -413,7 +443,7 @@ impl GraphModel {
         if query.trim().is_empty() {
             return Some(index);
         }
-        self.matching(query).binary_search(&index).ok()
+        self.matching(query).binary_search(&(index + self.rows.origin())).ok()
     }
 
     pub fn is_filtered_out(&self, query: &str) -> bool {
@@ -444,8 +474,11 @@ impl GraphModel {
     }
 
     pub fn sha_at(&self, display: usize, query: &str) -> Option<&str> {
-        let index =
-            if query.trim().is_empty() { display } else { *self.matching(query).get(display)? };
+        let index = if query.trim().is_empty() {
+            display
+        } else {
+            *self.matching(query).get(display)? - self.rows.origin()
+        };
         self.rows.nodes().get(index).map(|node| node.sha.as_str())
     }
 
@@ -460,16 +493,17 @@ impl GraphModel {
     pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {
         let (first, second) = (self.index_of(from)?, self.index_of(to)?);
         let (start, end) = (first.min(second), first.max(second));
-        Some(self.rows.nodes()[start..=end].iter().map(|node| node.sha.clone()).collect())
+        Some(self.rows.nodes().range(start..=end).map(|node| node.sha.clone()).collect())
     }
 
     pub fn visible(&self, window: Range<usize>, query: &str) -> Vec<(CommitRowView, RowRail)> {
         let nodes = self.rows.nodes();
+        let origin = self.rows.origin();
         let filtered = !query.trim().is_empty();
         let shown: Vec<usize> = if filtered {
             let matching = self.matching(query);
             let end = window.end.min(matching.len());
-            matching[window.start.min(end)..end].to_vec()
+            matching.range(window.start.min(end)..end).map(|absolute| absolute - origin).collect()
         } else {
             let end = window.end.min(nodes.len());
             (window.start.min(end)..end).collect()

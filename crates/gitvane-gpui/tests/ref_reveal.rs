@@ -36,6 +36,10 @@ const TAGGED_BRANCH: &str = "feature-a";
 const LINKED_WORKTREE_BRANCH: &str = "feature-c";
 const LINKED_WORKTREE_DIRECTORY: &str = "linked";
 const WORKTREE_ID_PREFIX: &str = "worktree:";
+const REFRESH_BEFORE_BRANCH: &str = "refresh-before";
+const REFRESH_AFTER_BRANCH: &str = "refresh-after";
+const BRANCH_ID_PREFIX: &str = "branch:";
+const SETTLE_ROUNDS: usize = 40;
 const TAG_ID_PREFIX: &str = "tag:";
 const SCROLL_PIXELS: f32 = 400_000.0;
 const BASE_TIMESTAMP: u64 = 1_000_000_000;
@@ -145,6 +149,40 @@ impl Mounted<'_> {
         })
     }
 
+    fn wait_until(&mut self, ready: impl Fn(&mut Self) -> bool, what: &str) {
+        for _ in 0..READY_POLLS {
+            self.redraw();
+            if ready(self) {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("{what}");
+    }
+
+    fn has_ref(&mut self, prefix: &str, label: &str) -> bool {
+        self.shell.read_with(&*self.cx, |shell, cx| {
+            shell.repository_view().is_some_and(|view| {
+                view.read(cx)
+                    .palette_refs()
+                    .iter()
+                    .any(|row| row.label == label && row.id.starts_with(prefix))
+            })
+        })
+    }
+
+    fn reveal_lands(&mut self, sha: &str, what: &str) {
+        let expected = Some(sha.to_owned());
+        self.wait_until(
+            |mounted| mounted.selected() == expected,
+            &format!("{what}: never selected"),
+        );
+        self.wait_until(
+            |mounted| mounted.visible(sha),
+            &format!("{what}: selected but not visible"),
+        );
+    }
+
     fn scroll(&mut self, pixels: f32) {
         let list = support::bounds(self.cx, GRAPH_LIST_SELECTOR.to_owned()).expect("graph list");
         self.cx.simulate_event(ScrollEvent {
@@ -162,14 +200,13 @@ impl Mounted<'_> {
     }
 
     fn scroll_until_visible(&mut self, sha: &str, pixels: f32) {
-        for _ in 0..READY_POLLS {
-            if self.visible(sha) {
-                return;
-            }
-            self.scroll(pixels);
-            sleep(READY_POLL_INTERVAL);
-        }
-        panic!("{sha} never became visible");
+        self.wait_until(
+            |mounted| {
+                mounted.scroll(pixels);
+                mounted.visible(sha)
+            },
+            &format!("{sha} never became visible by scrolling"),
+        );
     }
 }
 
@@ -288,20 +325,41 @@ fn clicking_any_ref_beyond_the_first_window_reveals_it_and_the_whole_history_sta
     assert!(!mounted.visible(&targets[0].1), "target is already inside the first window");
     for (id, (name, sha)) in ids.iter().zip(&targets) {
         click_support::click(mounted.cx, ref_row_selector(id));
-        let mut selected = None;
-        for _ in 0..READY_POLLS {
-            mounted.redraw();
-            selected = mounted.selected();
-            if selected.as_deref() == Some(sha.as_str()) {
-                break;
-            }
-            sleep(READY_POLL_INTERVAL);
-        }
-        assert_eq!(selected.as_deref(), Some(sha.as_str()), "clicking {name}");
-        mounted.redraw();
+        mounted.reveal_lands(sha, name);
         assert!(mounted.visible(sha), "{name} row is outside the list");
     }
     mounted.scroll_until_visible(&first, SCROLL_PIXELS);
     mounted.scroll_until_visible(&last, -SCROLL_PIXELS);
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn a_watch_refresh_before_and_after_a_reveal_lands_keeps_the_target_selected_and_visible() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    assert!(!mounted.visible(&target), "target is already inside the first window");
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    git(&repository, &["branch", "--force", REFRESH_BEFORE_BRANCH, "main~1"]);
+    mounted.wait_until(
+        |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_BEFORE_BRANCH),
+        "refresh before the reveal landed never arrived",
+    );
+    mounted.reveal_lands(&target, "after the refresh before landing");
+    git(&repository, &["branch", "--force", REFRESH_AFTER_BRANCH, "main~2"]);
+    mounted.wait_until(
+        |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
+        "refresh after the reveal landed never arrived",
+    );
+    for _ in 0..SETTLE_ROUNDS {
+        mounted.redraw();
+        sleep(READY_POLL_INTERVAL);
+    }
+    mounted.reveal_lands(&target, "after the refresh after landing");
     assert_eq!(mounted.message_count(), 0);
 }

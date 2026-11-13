@@ -1862,32 +1862,6 @@ pub fn finish_commit_index(
     Ok(status)
 }
 
-fn row_holds_oid(
-    db: &Database,
-    key: &[u8; 32],
-    snapshot: &str,
-    position: u64,
-    sha: &str,
-) -> Result<bool, Error> {
-    let read = db.begin_read().map_err(failure)?;
-    let metadata = read.open_table(META).map_err(failure)?;
-    let value = metadata
-        .get(key.as_slice())
-        .map_err(failure)?
-        .ok_or_else(|| failure("commit index has not begun"))?;
-    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-    require_snapshot(&status, snapshot)?;
-    let mapping = row_order(&read, key)?;
-    let rows = read.open_table(ROWS).map_err(failure)?;
-    let content = read.open_table(NODES).map_err(failure)?;
-    let Some(value) = rows.get((key.as_slice(), mapping.physical(position)?)).map_err(failure)?
-    else {
-        return Ok(false);
-    };
-    let oid = row_oid(value.value())?;
-    Ok(oid == sha && content.get((key.as_slice(), oid)).map_err(failure)?.is_some())
-}
-
 pub fn get_commit_position<C>(
     db: &Database,
     repo_id: &str,
@@ -1904,7 +1878,7 @@ where
     let sha = sha.to_ascii_lowercase();
     checkpoint()?;
     let key = key(repo_id)?;
-    let (candidate, covered, indexed) = {
+    let (confirmed, covered, indexed) = {
         let read = db.begin_read().map_err(failure)?;
         let metadata = read.open_table(META).map_err(failure)?;
         let value = metadata
@@ -1922,21 +1896,42 @@ where
                     .map(|value| value.value());
                 let covered =
                     table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
-                (
-                    candidate.map(|physical| mapping.logical(physical)).transpose()?.flatten(),
-                    covered,
-                    status.indexed_count,
-                )
+                let position = candidate
+                    .map(|physical| mapping.logical(physical))
+                    .transpose()?
+                    .flatten()
+                    .filter(|position| *position < status.indexed_count);
+                let confirmed = match position {
+                    Some(position) => {
+                        let rows = read.open_table(ROWS).map_err(failure)?;
+                        let content = read.open_table(NODES).map_err(failure)?;
+                        let held = match rows
+                            .get((key.as_slice(), mapping.physical(position)?))
+                            .map_err(failure)?
+                        {
+                            Some(value) => {
+                                let oid = row_oid(value.value())?;
+                                oid == sha
+                                    && content
+                                        .get((key.as_slice(), oid))
+                                        .map_err(failure)?
+                                        .is_some()
+                            }
+                            None => false,
+                        };
+                        held.then_some(position)
+                    }
+                    None => None,
+                };
+                (confirmed, covered, status.indexed_count)
             }
             Err(redb::TableError::TableDoesNotExist(_)) => (None, None, status.indexed_count),
             Err(error) => return Err(failure(error)),
         }
     };
-    if let Some(position) = candidate.filter(|position| *position < indexed) {
+    if confirmed.is_some() {
         checkpoint()?;
-        if row_holds_oid(db, &key, snapshot, position, &sha)? {
-            return Ok(Some(position));
-        }
+        return Ok(confirmed);
     }
     let mut start = covered.map_or(0, |count| count.min(indexed));
     while start < indexed {

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -147,7 +147,8 @@ pub struct RepositoryView {
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
-    history_job: Option<u64>,
+    revealing: Option<String>,
+    history_job: Rc<Cell<Option<u64>>>,
     graph_query: String,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
@@ -284,7 +285,8 @@ impl RepositoryView {
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
-            history_job: None,
+            revealing: None,
+            history_job: Rc::default(),
             scroll_anchor: None,
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
@@ -500,9 +502,18 @@ impl RepositoryView {
 
     fn restart_history(&mut self, cx: &mut Context<Self>) {
         self.reveal_generation += 1;
+        let target = self
+            .revealing
+            .take()
+            .or_else(|| self.graph_selected.clone().filter(|_| self.graph.origin() > 0));
         self.graph.begin_reload();
-        self.load_page(cx);
-        self.verify_selection(cx);
+        match target {
+            Some(revision) => self.reveal_window(&revision, cx),
+            None => {
+                self.load_page(cx);
+                self.verify_selection(cx);
+            }
+        }
     }
 
     fn load_page(&mut self, cx: &mut Context<Self>) {
@@ -526,7 +537,8 @@ impl RepositoryView {
         };
         let generation = request.generation;
         let loading = self.runtime.graph_page(self.path.clone(), request);
-        let job = self.history_job_id(cx);
+        self.history_job_id(cx);
+        let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -536,6 +548,9 @@ impl RepositoryView {
                     view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
                 }
                 None => {
+                    let Some(job) = job.take() else {
+                        return;
+                    };
                     if let Err(error) =
                         jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx))
                     {
@@ -553,16 +568,16 @@ impl RepositoryView {
     }
 
     fn history_job_id(&mut self, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = self.history_job {
+        if let Some(id) = self.history_job.get() {
             return id;
         }
         let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_HISTORY, cx));
-        self.history_job = Some(id);
+        self.history_job.set(Some(id));
         id
     }
 
     fn sync_history_job(&mut self, cx: &mut Context<Self>) {
-        let Some(id) = self.history_job else {
+        let Some(id) = self.history_job.get() else {
             return;
         };
         let settled = if self.graph.status() == GraphStatus::Failed {
@@ -573,7 +588,7 @@ impl RepositoryView {
             Some(JobOutcome::Finished)
         };
         if settled.is_some() {
-            self.history_job = None;
+            self.history_job.set(None);
         }
         let progress = match settled {
             Some(outcome) => self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)),
@@ -765,6 +780,11 @@ impl RepositoryView {
             return;
         };
         let Some(revision) = data.ref_target(id) else {
+            if data.names_ref(id) {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::REF_TARGET_UNAVAILABLE, Some(id.to_owned()), cx)
+                });
+            }
             return;
         };
         self.reveal_commit(&revision, cx);
@@ -2270,7 +2290,12 @@ impl RepositoryView {
             return;
         }
         self.reveal_generation += 1;
+        self.reveal_window(revision, cx);
+    }
+
+    fn reveal_window(&mut self, revision: &str, cx: &mut Context<Self>) {
         let generation = self.reveal_generation;
+        self.revealing = Some(revision.to_owned());
         let revealing = self.runtime.reveal_commit(
             self.path.clone(),
             revision.to_owned(),
@@ -2298,23 +2323,37 @@ impl RepositoryView {
         if generation != self.reveal_generation {
             return;
         }
+        self.revealing = None;
         match outcome {
             Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
-                match self.graph.show_window(range) {
+                let effect = self.graph.show_window(range);
+                if let Some(retired) = self.graph.take_retired() {
+                    cx.background_executor().spawn(async move { drop(retired) }).detach();
+                }
+                match effect {
                     PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                         self.report_history_failure(detail, cx)
                     }
-                    PageEffect::Restart => self.restart_history(cx),
+                    PageEffect::Restart => {
+                        self.revealing = Some(revision.to_owned());
+                        self.restart_history(cx)
+                    }
                     PageEffect::Applied | PageEffect::Stale | PageEffect::Prepended => {
                         self.show_revealed(&sha, cx);
                     }
                 }
             }
-            Ok((_, RevealOutcome::Window(_))) => {}
-            Ok((_, RevealOutcome::Unreachable)) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx)
-            }),
-            Err(error) => self.report_history_failure(error.to_string(), cx),
+            Ok((_, RevealOutcome::Window(_))) => self.load_page(cx),
+            Ok((_, RevealOutcome::Unreachable)) => {
+                self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::COMMIT_UNREACHABLE, Some(revision.to_owned()), cx)
+                });
+                self.load_page(cx);
+            }
+            Err(error) => {
+                self.report_history_failure(error.to_string(), cx);
+                self.load_page(cx);
+            }
         }
         cx.notify();
     }

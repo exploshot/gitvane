@@ -91,11 +91,13 @@ impl RepositoryView {
             ManagementAction::SetHealthBase(index) => {
                 let chosen = match &self.state {
                     RepositoryState::Ready(data) => {
-                        self.management.choose_base(index, &data.branches)
+                        Some(self.management.choose_base(index, &data.branches))
                     }
-                    _ => false,
+                    _ => None,
                 };
-                if chosen {
+                if chosen.is_none() {
+                    self.refuse_management(copy::DETAIL_REPOSITORY_UNAVAILABLE, cx);
+                } else if chosen == Some(true) {
                     self.management_action(ManagementAction::Open(ManagementTab::BranchHealth), cx);
                 } else {
                     self.refuse_management(copy::HEALTH_BASE_UNKNOWN, cx);
@@ -210,6 +212,7 @@ impl RepositoryView {
                     RepositoryState::Ready(data) => self
                         .management
                         .health_base()
+                        .filter(|base| data.branches.iter().any(|branch| branch.full_name == *base))
                         .map(str::to_owned)
                         .or_else(|| data.head_branch().map(|branch| branch.full_name.clone())),
                     _ => None,

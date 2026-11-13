@@ -52,6 +52,7 @@ pub enum MessageKind {
     PullRequestPollFailed,
     PreviewUnavailable,
     FlowLibraryFailed,
+    CompareRevisionTooLong,
 }
 
 impl MessageKind {
@@ -69,7 +70,8 @@ impl MessageKind {
             | Self::WorktreeStatusFailed
             | Self::PullRequestPollFailed
             | Self::PreviewUnavailable
-            | Self::FlowLibraryFailed => copy::MESSAGE_SOURCE_OPERATION,
+            | Self::FlowLibraryFailed
+            | Self::CompareRevisionTooLong => copy::MESSAGE_SOURCE_OPERATION,
             Self::ProfileWriterRefreshFailed
             | Self::ProfileWriterTransition
             | Self::CopyUnavailable

@@ -201,11 +201,31 @@ impl LocalReviewer for RunServices {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ReviewCancel(Arc<tokio::sync::Notify>);
+pub struct ReviewCancel(Arc<ReviewCancelState>);
+
+#[derive(Debug, Default)]
+struct ReviewCancelState {
+    wake: tokio::sync::Notify,
+    requested: std::sync::atomic::AtomicBool,
+}
 
 impl ReviewCancel {
     pub fn cancel(&self) {
-        self.0.notify_one();
+        self.0.requested.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.0.wake.notify_one();
+    }
+
+    fn requested(&self) -> bool {
+        self.0.requested.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn review_cancelled() -> Error {
+    Error::JobCancelled {
+        query_key: REVIEW_CANCEL_KEY.to_owned(),
+        sequence: 0,
+        reason: REVIEW_CANCEL_REASON.to_owned(),
+        cause: JobCancellationCause::RequestedByUser,
     }
 }
 
@@ -228,18 +248,18 @@ impl LocalReviewer for CancellableReviewer {
         Box::pin(async move {
             let services = self.services.as_ref();
             let run_id = submit_review(services, request).await?;
-            tokio::select! {
-                output = await_review_output(services, run_id, RUN_WAIT, QUEUED_POLL) => output,
-                () = self.cancel.0.notified() => {
+            let output = tokio::select! {
+                biased;
+                () = self.cancel.0.wake.notified() => {
                     cancel_review_run(services, run_id, QUEUED_POLL).await?;
-                    Err(Error::JobCancelled {
-                        query_key: REVIEW_CANCEL_KEY.to_owned(),
-                        sequence: 0,
-                        reason: REVIEW_CANCEL_REASON.to_owned(),
-                        cause: JobCancellationCause::RequestedByUser,
-                    })
+                    return Err(review_cancelled());
                 }
+                output = await_review_output(services, run_id, RUN_WAIT, QUEUED_POLL) => output?,
+            };
+            if self.cancel.requested() {
+                return Err(review_cancelled());
             }
+            Ok(output)
         })
     }
 }
@@ -637,7 +657,13 @@ pub async fn start_bound_local_agent_review(
         .to_str()
         .ok_or_else(|| Error::RepositoryPathUnavailable { path: admission.canonical().into() })?
         .to_owned();
-    let prepared = match prepare_bound_review(&admission, request)? {
+    let prepare_admission = admission.clone();
+    let prepared = match tokio::task::spawn_blocking(move || {
+        prepare_bound_review(&prepare_admission, request)
+    })
+    .await
+    .map_err(join_failure)??
+    {
         Ok(prepared) => prepared,
         Err(reason) => return Ok(LocalAgentReviewOutcome::Unavailable(reason)),
     };
@@ -651,7 +677,11 @@ pub async fn start_bound_local_agent_review(
         })
     })
     .await
-    .map_err(|error| Error::Ipc { detail: error.to_string() })?
+    .map_err(join_failure)?
+}
+
+fn join_failure(error: tokio::task::JoinError) -> Error {
+    Error::Ipc { detail: error.to_string() }
 }
 
 pub async fn list_admitted_local_agent_reviews(

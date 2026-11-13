@@ -68,7 +68,7 @@ pub async fn start_admitted_local_agent_review(
     request: StartLocalAgentReviewRequest,
 ) -> Result<LocalAgentReviewOutcome, IpcError> {
     let path = PathBuf::from(&request.repository_path);
-    local_agent_review::start_bound_local_agent_review(
+    match local_agent_review::start_bound_local_agent_review(
         repository_scope_handle(),
         &path,
         reviewer,
@@ -76,7 +76,11 @@ pub async fn start_admitted_local_agent_review(
         request,
     )
     .await
-    .map_err(IpcError::from)
+    {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => classify_local_agent_review_operation_failure(IpcError::from(error))
+            .map(LocalAgentReviewOutcome::Unavailable),
+    }
 }
 
 fn storage_failure(error: &shared_errors::Error) -> bool {

@@ -38,6 +38,7 @@ const AGENT_TOOLING_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/agen
 const LOCAL_AGENT_REVIEW_SOURCE: &str = "src/local_agent_review_commands.rs";
 const LOCAL_AGENT_REVIEW_START: &str = "start_local_agent_review";
 const LOCAL_AGENT_REVIEW_DELEGATE: &str = "start_admitted_local_agent_review";
+const LOCAL_AGENT_REVIEW_FLOW_MIN_CALLS: usize = 8;
 const LOCAL_AGENT_REVIEW_BOUND_FLOW: &str = "start_bound_local_agent_review";
 const LOCAL_AGENT_REVIEW_RUNTIME_SOURCE: &str =
     "../crates/workspace-runtime/src/local_agent_review.rs";
@@ -1076,13 +1077,28 @@ fn local_agent_review_start_is_bound(universe: &Universe) -> bool {
     let runtime = parse(LOCAL_AGENT_REVIEW_RUNTIME_SOURCE);
     let functions = free_functions(&runtime);
     let flow = functions.get(LOCAL_AGENT_REVIEW_BOUND_FLOW).expect("shared bound review flow");
-    let flow_calls = history_call_names(&flow.block);
+    let flow_calls = ordered_call_names(&flow.block);
+    let first = |name: &str| flow_calls.iter().position(|call| call == name);
+    let last = |name: &str| flow_calls.iter().rposition(|call| call == name);
+    let ordered = match (
+        first("admit"),
+        first("validate_repository_admission"),
+        first("prepare_bound_review"),
+        last("validate_repository_admission"),
+        first("complete_bound_review"),
+    ) {
+        (Some(admit), Some(first_validate), Some(prepare), Some(last_validate), Some(complete)) => {
+            admit < first_validate
+                && first_validate < prepare
+                && prepare < last_validate
+                && last_validate < complete
+        }
+        _ => false,
+    };
+    assert!(flow_calls.len() >= LOCAL_AGENT_REVIEW_FLOW_MIN_CALLS);
     delegate_calls.contains(LOCAL_AGENT_REVIEW_BOUND_FLOW)
         && delegate_calls.contains("repository_scope_handle")
-        && ["admit", "validate_repository_admission", "prepare_bound_review"]
-            .iter()
-            .all(|name| flow_calls.contains(*name))
-        && flow_calls.contains("complete_bound_review")
+        && ordered
 }
 
 fn local_agent_review_command_block(universe: &Universe, command: &str) -> Block {
@@ -5492,21 +5508,25 @@ fn local_repository_endpoints_never_fall_through_to_the_remote_daemon_transport(
 }
 
 fn history_call_names(block: &syn::Block) -> BTreeSet<String> {
-    struct Methods(BTreeSet<String>);
+    ordered_call_names(block).into_iter().collect()
+}
+
+fn ordered_call_names(block: &syn::Block) -> Vec<String> {
+    struct Methods(Vec<String>);
     impl<'ast> syn::visit::Visit<'ast> for Methods {
         fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
             if let Some(name) = called_name(&call.func) {
-                self.0.insert(name);
+                self.0.push(name);
             }
             syn::visit::visit_expr_call(self, call);
         }
 
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            self.0.insert(call.method.to_string());
+            self.0.push(call.method.to_string());
             syn::visit::visit_expr_method_call(self, call);
         }
     }
-    let mut methods = Methods(BTreeSet::new());
+    let mut methods = Methods(Vec::new());
     syn::visit::Visit::visit_block(&mut methods, block);
     methods.0
 }

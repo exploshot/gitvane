@@ -450,6 +450,12 @@ impl AppShell {
     }
 
     fn chrome_action(&mut self, action: ChromeAction, cx: &mut Context<Self>) {
+        let tab_drag_active = self.tab_drag.as_ref().is_some_and(TabDrag::is_active);
+        if tab_drag_active
+            && matches!(action, ChromeAction::SelectTab(_) | ChromeAction::CloseTab(_))
+        {
+            return;
+        }
         let was_open = std::mem::take(&mut self.tab_menu_open);
         let source_was_open = std::mem::take(&mut self.source_menu_open);
         match action {

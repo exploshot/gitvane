@@ -27,6 +27,9 @@ const _: () = assert!(
 );
 const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
+const JSON_SEPARATOR_BYTES: usize = 2;
+const JSON_ESCAPE_EXPANSION_FACTOR: usize = 6;
+const JSON_ROW_FIELD_NAME_BYTES: usize = 1024;
 pub const COMMIT_INDEX_MAX_RANGE: u32 = 5_000;
 pub const COMMIT_INDEX_MAX_CHUNK: usize = 10_000;
 const MAX_NODE_BYTES: u64 = 8 * 1024 * 1024;
@@ -154,6 +157,22 @@ fn json_size<T: serde::Serialize>(value: &T) -> Result<usize, Error> {
     let mut counter = ByteCounter(0);
     serde_json::to_writer(&mut counter, value).map_err(failure)?;
     Ok(counter.0)
+}
+
+fn json_upper_bound(stored_bytes: usize) -> usize {
+    stored_bytes * JSON_ESCAPE_EXPANSION_FACTOR + JSON_ROW_FIELD_NAME_BYTES
+}
+
+fn exact_json_total(
+    envelope_bytes: usize,
+    nodes: &[CommitNode],
+    layout: &[GraphLayoutRow],
+) -> Result<usize, Error> {
+    let mut total = envelope_bytes;
+    for (index, (node, row)) in nodes.iter().zip(layout).enumerate() {
+        total += json_size(node)? + json_size(row)? + JSON_SEPARATOR_BYTES * usize::from(index > 0);
+    }
+    Ok(total)
 }
 
 fn node_json_exceeds_limit(node: &CommitNode) -> Result<bool, Error> {
@@ -1537,7 +1556,10 @@ pub fn get_commit_range(
         is_complete: status.is_complete,
         layout_pending: false,
     };
-    let mut json_bytes = json_size(&envelope)?;
+    let envelope_json_bytes = json_size(&envelope)?;
+    let mut json_bytes = envelope_json_bytes;
+    let mut bound_bytes = envelope_json_bytes;
+    let mut exact_json = false;
     let mut limited = false;
     if start < end {
         let mut expected = start;
@@ -1556,7 +1578,8 @@ pub fn get_commit_range(
                 .get((key.as_slice(), oid))
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit index node content is missing"))?;
-            bytes_total += node_bytes.value().len() as u64;
+            let node_stored = node_bytes.value().len();
+            bytes_total += node_stored as u64;
             if bytes_total > MAX_BATCH_BYTES {
                 return Err(failure("commit range exceeds byte budget"));
             }
@@ -1568,7 +1591,8 @@ pub fn get_commit_range(
                 .get((key.as_slice(), ordinal))
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit index layout is missing"))?;
-            bytes_total += layout_bytes.value().len() as u64;
+            let layout_stored = layout_bytes.value().len();
+            bytes_total += layout_stored as u64;
             if bytes_total > MAX_BATCH_BYTES {
                 return Err(failure("commit range exceeds byte budget"));
             }
@@ -1577,13 +1601,30 @@ pub fn get_commit_range(
             if row.sha != node.sha || row.row as u64 != expected {
                 return Err(failure("commit index layout differs from node"));
             }
+            let row_bound = json_upper_bound(node_stored + layout_stored);
+            if !exact_json
+                && row_bound <= MAX_NODE_JSON_BYTES
+                && bound_bytes + row_bound + JSON_SEPARATOR_BYTES <= MAX_RANGE_JSON_BYTES
+            {
+                bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+                nodes.push(node);
+                layout.push(row);
+                expected += 1;
+                continue;
+            }
+            if !exact_json {
+                json_bytes = exact_json_total(envelope_json_bytes, &nodes, &layout)?;
+                exact_json = true;
+            }
             let node_bytes = json_size(&node)?;
             let layout_json_bytes = json_size(&row)?;
             if node_bytes > MAX_NODE_JSON_BYTES {
                 return Err(failure("commit node exceeds JSON byte budget"));
             }
-            let next_bytes =
-                json_bytes + node_bytes + layout_json_bytes + 2 * usize::from(!nodes.is_empty());
+            let next_bytes = json_bytes
+                + node_bytes
+                + layout_json_bytes
+                + JSON_SEPARATOR_BYTES * usize::from(!nodes.is_empty());
             if next_bytes > MAX_RANGE_JSON_BYTES {
                 if nodes.is_empty() {
                     return Err(failure("commit range envelope exceeds byte budget"));

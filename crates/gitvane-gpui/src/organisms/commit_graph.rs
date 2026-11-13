@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, Stateful, div, px};
+use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::ClickHandler;
 use crate::atoms::{muted_text, scrolled_rows, virtual_list};
@@ -12,12 +13,13 @@ use crate::element_ids::{
 };
 use crate::model::{
     CommitCardView, CommitRowView, CommitSelection, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefView, SelectionGesture, WorktreeRowView,
+    GraphModel, GraphRefView, GraphRow, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
-    HashAction, UncommittedRowHandlers, commit_hovercard, commit_row, empty_state,
-    graph_column_header, hovercard_host, ref_menu_row, searched_empty_state, uncommitted_row,
+    HashAction, UncommittedRowHandlers, UncommittedRowState, commit_hovercard, commit_row,
+    empty_state, graph_column_header, hovercard_host, ref_menu_row, searched_empty_state,
+    uncommitted_row,
 };
 use crate::theme;
 
@@ -43,7 +45,6 @@ pub struct CommitGraph<'a> {
     pub now: i64,
     pub menu: Option<&'a str>,
     pub hover: Option<&'a GraphHover>,
-    pub worktrees: &'a [WorktreeRowView],
     pub card: Option<&'a CommitCardView>,
     pub card_pinned: bool,
     pub card_copied: bool,
@@ -109,65 +110,96 @@ fn card_panel(
     ))
 }
 
+fn commit_item(
+    props: &CommitGraph,
+    handlers: &CommitGraphHandlers,
+    view: CommitRowView,
+    rail: RowRail,
+) -> AnyElement {
+    let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, handlers));
+    let select = Rc::clone(handlers.on_select);
+    let overflow = Rc::clone(handlers.on_menu);
+    let request = Rc::clone(handlers.on_context);
+    let hover = Rc::clone(handlers.on_hover);
+    let focus = Rc::clone(handlers.on_focus);
+    let card = card_panel(props, &view, handlers);
+    let card_hover = Rc::clone(handlers.on_card);
+    let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) =
+        (view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone(), view.sha.clone());
+    let select_parents = view.parents.clone();
+    commit_row(
+        &view,
+        rail,
+        CommitRowState {
+            hover: props.hover,
+            selected: props.selected == Some(view.sha.as_str()),
+            member: props.members.contains(&view.sha),
+            cursor: props.cursor == Some(view.sha.as_str()),
+            now: props.now,
+        },
+        props.columns,
+        menu,
+        CommitRowHandlers {
+            select: Box::new(move |event, _, cx| {
+                let modifiers = event.modifiers();
+                let gesture =
+                    SelectionGesture::of(modifiers.shift, modifiers.control || modifiers.platform);
+                select(&select_sha, &select_parents, gesture, cx)
+            }),
+            overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
+            hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
+            focus: Box::new(move |hovered, _, cx| {
+                focus(&focus_sha, *hovered, cx);
+                card_hover(&focus_sha, *hovered, cx)
+            }),
+            context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
+        },
+    )
+    .relative()
+    .children(card)
+    .into_any_element()
+}
+
+fn wip_item(
+    props: &CommitGraph,
+    handlers: &CommitGraphHandlers,
+    worktree: &WorktreeRowView,
+    rail: RowRail,
+    anchor: Option<usize>,
+) -> AnyElement {
+    let select = Rc::clone(handlers.on_uncommitted);
+    let open = Rc::clone(handlers.on_open_worktree);
+    let target = worktree.path.clone();
+    let chosen = target.clone();
+    uncommitted_row(
+        worktree,
+        rail,
+        UncommittedRowState {
+            selected: props.uncommitted_selected == Some(worktree.path.as_str()),
+            anchor,
+            hover: props.hover,
+        },
+        props.columns,
+        UncommittedRowHandlers {
+            select: Box::new(move |_, _, cx| select(&chosen, cx)),
+            open: Box::new(move |_, _, cx| open(&target, cx)),
+        },
+    )
+    .into_any_element()
+}
+
 fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
     let total = props.model.match_count(props.query);
     let window = scrolled_rows(props.scroll, total, theme::COMMIT_ROW_HEIGHT_PX);
     let rows = props
         .model
-        .visible(window.clone(), props.query)
+        .rows(window.clone(), props.query)
         .into_iter()
-        .map(|(view, rail)| {
-            let menu = (props.menu == Some(view.sha.as_str())).then(|| ref_menu(&view, handlers));
-            let select = Rc::clone(handlers.on_select);
-            let overflow = Rc::clone(handlers.on_menu);
-            let request = Rc::clone(handlers.on_context);
-            let hover = Rc::clone(handlers.on_hover);
-            let focus = Rc::clone(handlers.on_focus);
-            let card = card_panel(props, &view, handlers);
-            let card_hover = Rc::clone(handlers.on_card);
-            let (select_sha, overflow_sha, context_sha, hover_sha, focus_sha) = (
-                view.sha.clone(),
-                view.sha.clone(),
-                view.sha.clone(),
-                view.sha.clone(),
-                view.sha.clone(),
-            );
-            let select_parents = view.parents.clone();
-            commit_row(
-                &view,
-                rail,
-                CommitRowState {
-                    hover: props.hover,
-                    selected: props.selected == Some(view.sha.as_str()),
-                    member: props.members.contains(&view.sha),
-                    cursor: props.cursor == Some(view.sha.as_str()),
-                    now: props.now,
-                },
-                props.columns,
-                menu,
-                CommitRowHandlers {
-                    select: Box::new(move |event, _, cx| {
-                        let modifiers = event.modifiers();
-                        let gesture = SelectionGesture::of(
-                            modifiers.shift,
-                            modifiers.control || modifiers.platform,
-                        );
-                        select(&select_sha, &select_parents, gesture, cx)
-                    }),
-                    overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
-                    hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
-                    focus: Box::new(move |hovered, _, cx| {
-                        focus(&focus_sha, *hovered, cx);
-                        card_hover(&focus_sha, *hovered, cx)
-                    }),
-                    context: Box::new(move |event, _, cx| {
-                        request(&context_sha, event.position, cx)
-                    }),
-                },
-            )
-            .relative()
-            .children(card)
-            .into_any_element()
+        .map(|row| match row {
+            GraphRow::Commit(view, rail) => commit_item(props, handlers, view, rail),
+            GraphRow::Wip { worktree, rail, anchor } => {
+                wip_item(props, handlers, &worktree, rail, anchor)
+            }
         })
         .collect();
     virtual_list(GRAPH_LIST_ID, props.scroll, total, window, theme::COMMIT_ROW_HEIGHT_PX, rows)
@@ -175,21 +207,6 @@ fn list(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Stateful<Div> {
 }
 
 pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div {
-    let working = props.worktrees.iter().map(|worktree| {
-        let select = Rc::clone(handlers.on_uncommitted);
-        let open = Rc::clone(handlers.on_open_worktree);
-        let target = worktree.path.clone();
-        let chosen = target.clone();
-        uncommitted_row(
-            worktree,
-            props.columns,
-            props.uncommitted_selected == Some(worktree.path.as_str()),
-            UncommittedRowHandlers {
-                select: Box::new(move |_, _, cx| select(&chosen, cx)),
-                open: Box::new(move |_, _, cx| open(&target, cx)),
-            },
-        )
-    });
     let body = if props.model.is_filtered_out(props.query) {
         searched_empty_state(copy::HISTORY_NO_MATCHES, GRAPH_NO_MATCHES_SELECTOR).into_any_element()
     } else if props.model.is_empty() {
@@ -207,7 +224,6 @@ pub fn commit_graph(props: &CommitGraph, handlers: &CommitGraphHandlers) -> Div 
         .min_w_0()
         .min_h_0()
         .child(graph_column_header(props.columns, handlers.on_column))
-        .children(working)
         .child(body)
         .children(props.model.status_line(props.query).map(|line| {
             div()

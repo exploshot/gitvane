@@ -247,6 +247,10 @@ name = "dependency_placement"
 path = "tests/dependency_placement.rs"
 
 [[test]]
+name = "worktree_wip_graph"
+path = "tests/worktree_wip_graph.rs"
+
+[[test]]
 name = "splitter_paint"
 path = "tests/splitter_paint.rs"
 

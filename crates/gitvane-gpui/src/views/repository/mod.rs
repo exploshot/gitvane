@@ -48,7 +48,7 @@ use crate::model::{
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
     DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, GraphStatus, HeadChip, HistoryPurgeModel,
+    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
     HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
     LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
     MenuAction, MenuChoice, OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView,
@@ -698,7 +698,8 @@ impl RepositoryView {
         if row == 0 {
             return None;
         }
-        let sha = self.graph.sha_at(row, &self.graph_query)?.to_owned();
+        let sha = self.graph.anchor_sha_at(row, &self.graph_query)?.to_owned();
+        let row = self.graph.display_index(&sha, &self.graph_query)?;
         Some(ScrollAnchor { sha, row })
     }
 
@@ -2806,6 +2807,14 @@ impl RepositoryView {
         self.graph.len()
     }
 
+    pub fn graph_display_rows(&self, window: std::ops::Range<usize>) -> Vec<GraphRow> {
+        self.graph.rows(window, &self.graph_query)
+    }
+
+    pub fn graph_anchor_sha_at(&self, row: usize) -> Option<String> {
+        self.graph.anchor_sha_at(row, &self.graph_query).map(str::to_owned)
+    }
+
     pub fn working_changes(&self) -> Option<usize> {
         self.working.change_counts().map(ChangeCounts::total)
     }
@@ -3078,7 +3087,6 @@ impl RepositoryView {
                 entity.update(cx, |_, cx| cx.emit(RepositoryEvent::Open(PathBuf::from(path))));
             })
         };
-        let worktrees = self.graph_worktrees();
         let on_column: ColumnDragStart = {
             let entity = entity.clone();
             Rc::new(move |column: GraphColumn, pointer_x: f32, cx: &mut App| {
@@ -3178,7 +3186,6 @@ impl RepositoryView {
                 now: epoch_seconds(SystemTime::now()),
                 menu: self.graph_menu.as_deref(),
                 hover: self.graph_hover.as_ref(),
-                worktrees: &worktrees,
                 card: card.as_ref(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
@@ -3441,14 +3448,18 @@ impl Render for RepositoryView {
             });
         }
         if matches!(self.state, RepositoryState::Ready(_)) {
+            self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
             self.graph_columns.set_available(
                 f32::from(window.viewport_size().width)
                     - self.sidebar.rendered_width()
                     - self.inspector.rendered_width(),
             );
-            let window =
-                scrolled_rows(&self.graph_scroll, self.graph.len(), theme::COMMIT_ROW_HEIGHT_PX);
+            let window = scrolled_rows(
+                &self.graph_scroll,
+                self.graph.display_len(),
+                theme::COMMIT_ROW_HEIGHT_PX,
+            );
             let viewport = viewport_rows(&self.graph_scroll, theme::COMMIT_ROW_HEIGHT_PX);
             if self.graph.wants_more(window.end, viewport, &self.graph_query) {
                 self.load_page(cx);

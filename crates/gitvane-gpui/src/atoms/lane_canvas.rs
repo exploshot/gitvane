@@ -1,8 +1,11 @@
 use std::time::Instant;
 
 use gpui::prelude::*;
-use gpui::{Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, point, px, rgb, size};
-use workspace_runtime::graph_rows::{RailSegment, RowRail};
+use gpui::{
+    BorderStyle, Bounds, Canvas, Hsla, Path, Pixels, Point, Window, canvas, fill, outline, point,
+    px, rgb, size,
+};
+use workspace_runtime::graph_rows::{RailSegment, RailStyle, RowRail};
 
 use crate::model::{
     Dimming, GraphHover, NodeShape, Vertex, edge_spans, lane_color, lane_x, node_shape,
@@ -72,7 +75,12 @@ fn paint_segment(
     }
 }
 
-fn paint_node(lane: usize, opacity: f32, area: Bounds<Pixels>, window: &mut Window) {
+fn paint_node(
+    (lane, style): (usize, RailStyle),
+    opacity: f32,
+    area: Bounds<Pixels>,
+    window: &mut Window,
+) {
     let radius = theme::GRAPH_NODE_RADIUS_PX;
     let height = f32::from(area.size.height);
     let center = translated(area, (lane_x(lane), height * HALF));
@@ -84,7 +92,14 @@ fn paint_node(lane: usize, opacity: f32, area: Bounds<Pixels>, window: &mut Wind
                 point(px(center.0 - radius), px(center.1 - radius)),
                 size(px(DIAMETER_PER_RADIUS * radius), px(DIAMETER_PER_RADIUS * radius)),
             );
-            window.paint_quad(fill(bounds, color).corner_radii(px(radius)));
+            match style {
+                RailStyle::Committed => {
+                    window.paint_quad(fill(bounds, color).corner_radii(px(radius)))
+                }
+                RailStyle::Pending => window.paint_quad(
+                    outline(bounds, color, BorderStyle::Solid).corner_radii(px(radius)),
+                ),
+            }
         }
     }
 }
@@ -97,7 +112,7 @@ pub fn lane_canvas(rail: RowRail, width: f32, row: usize, hover: Option<GraphHov
             for segment in &rail.segments {
                 paint_segment(segment, row, dimming.edge(segment), area, window);
             }
-            paint_node(rail.node_lane, dimming.node(), area, window);
+            paint_node((rail.node_lane, rail.style), dimming.node(), area, window);
             if dimming.fading() {
                 window.request_animation_frame();
             }

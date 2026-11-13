@@ -18,15 +18,19 @@ pub struct WorktreeRowView {
     pub name: Option<String>,
     pub readout: WorktreeReadout,
     pub current: bool,
+    pub head: Option<String>,
+    pub branch: Option<String>,
 }
 
 impl WorktreeRowView {
-    fn of(path: &str, readout: WorktreeReadout, current: bool) -> Self {
+    fn of(path: &str, readout: WorktreeReadout, current: bool, listed: Option<&Worktree>) -> Self {
         Self {
             path: path.to_owned(),
             name: Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned),
             readout,
             current,
+            head: listed.and_then(|tree| tree.head_oid.clone()),
+            branch: listed.and_then(|tree| tree.branch_name.clone()),
         }
     }
 }
@@ -64,12 +68,13 @@ pub fn worktree_rows(
             None if is_listed_unavailable(tree) => WorktreeReadout::Unavailable,
             None => return None,
         };
-        Some(WorktreeRowView::of(&tree.path, readout, false))
+        Some(WorktreeRowView::of(&tree.path, readout, false, Some(tree)))
     });
+    let listed = listing.iter().find(|tree| Path::new(&tree.path) == repository);
     let current = current.and_then(|counts| {
         repository
             .to_str()
-            .map(|path| WorktreeRowView::of(path, WorktreeReadout::Counts(counts), true))
+            .map(|path| WorktreeRowView::of(path, WorktreeReadout::Counts(counts), true, listed))
     });
     current.into_iter().chain(others).collect()
 }

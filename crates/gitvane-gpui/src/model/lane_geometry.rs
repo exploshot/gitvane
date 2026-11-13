@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use workspace_runtime::graph_rows::{RailLevel, RailSegment};
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
 use crate::model::GraphHover;
 use crate::theme;
@@ -44,10 +44,9 @@ pub fn lane_color(lane: usize) -> u32 {
 }
 
 pub fn edge_dash(segment: &RailSegment) -> Option<Dash> {
-    [segment.from_lane, segment.to_lane, segment.parent_lane]
-        .into_iter()
-        .any(overflows)
-        .then_some(theme::GRAPH_OVERFLOW_DASH_PX)
+    (segment.style == RailStyle::Pending
+        || [segment.from_lane, segment.to_lane, segment.parent_lane].into_iter().any(overflows))
+    .then_some(theme::GRAPH_OVERFLOW_DASH_PX)
 }
 
 fn lerp(a: Vertex, b: Vertex, t: f32) -> Vertex {
@@ -115,6 +114,13 @@ pub fn spans(points: &[Vertex], dash: Option<Dash>) -> Vec<Span> {
 
 fn spans_the_edge(segment: &RailSegment) -> bool {
     segment.child_row != segment.parent_row && segment.color_lane != segment.parent_lane
+}
+
+pub fn pass_through(segment: &RailSegment) -> Option<RailSegment> {
+    (segment.from == RailLevel::Top
+        && segment.from_lane == segment.to_lane
+        && !spans_the_edge(segment))
+    .then_some(RailSegment { to: RailLevel::Bottom, ..*segment })
 }
 
 pub fn edge_points(segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex> {

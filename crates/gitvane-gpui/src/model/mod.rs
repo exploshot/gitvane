@@ -120,7 +120,7 @@ pub use engine::{engine_rows, fetch_outcome_rows, push_outcome_rows};
 pub use file_tree::DetailRow;
 pub use footer::{FooterBranch, FooterHead};
 pub use graph::{
-    CommitRowView, GraphModel, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
+    CommitRowView, GraphModel, GraphRow, GraphStatus, PageEffect, PageRequest, row_scroll_offset_px,
 };
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
@@ -149,7 +149,7 @@ pub use issues::{
 };
 pub use lane_geometry::{
     Dimming, NodeShape, Span, Vertex, bezier, edge_dash, edge_points, edge_spans, lane_color,
-    lane_x, level_y, node_shape, overflows, spans,
+    lane_x, level_y, node_shape, overflows, pass_through, spans,
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};

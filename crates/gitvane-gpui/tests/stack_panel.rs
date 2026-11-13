@@ -47,9 +47,10 @@ const CHAIN_BRANCHES: usize = 3;
 const STACKS: usize = 2;
 const MODE_TABS: usize = 3;
 const SUMMARY_PILLS: usize = 3;
-const TABLE_COLUMNS: [&str; 7] = ["number", "branch", "state", "pr", "parent", "tip", "ahead"];
+const TABLE_COLUMNS: [&str; 8] =
+    ["number", "lane", "branch", "state", "pr", "parent", "tip", "ahead"];
 const CARD_PARTS: [&str; 4] = ["health", "count", "provenance", "shape"];
-const INSPECTOR_SLUGS: [&str; 4] = ["state", "parent-fork", "tip", "children"];
+const INSPECTOR_SLUGS: [&str; 5] = ["state", "parent", "fork-point", "tip", "children"];
 const TOLERANCE_PX: f32 = 1.0;
 
 fn git(directory: &Path, args: &[&str]) {

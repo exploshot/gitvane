@@ -7,13 +7,19 @@ use gpui::{
     Window,
 };
 
+use shared_types::StackDiscoveryState;
+
 use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
+use crate::messages::MessageSeverity;
 use crate::model::times::epoch_seconds;
-use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
+use crate::model::{
+    StackAction, StackField, StackOutcome, StackPlan, StackRefusal, import_issues,
+    submission_notice,
+};
 use crate::organisms::{StackHandler, stack_panel};
 
 impl RepositoryView {
@@ -33,6 +39,16 @@ impl RepositoryView {
             },
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
             StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
+            StackAction::PreviewSubmission => self.run_stack(self.stack.submission_plan(), cx),
+            StackAction::SubmitSubtree => self.run_stack(self.stack.submit_subtree_plan(), cx),
+            StackAction::Submit => {
+                if let Err(refusal) = self.stack.request_submit() {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::CheckUpstream => self.run_stack(self.stack.upstream_plan(), cx),
+            StackAction::ReparentUpstream => self.run_stack(self.stack.reparent_plan(), cx),
+            StackAction::DismissUpstream => self.stack.dismiss_upstream(),
             StackAction::SetMode(mode) => self.stack.set_mode(mode),
             StackAction::SelectBranch(index) => {
                 if let Err(refusal) = self.stack.focus_branch(index) {
@@ -49,6 +65,12 @@ impl RepositoryView {
             StackAction::DiscardPreview => self.stack.clear_preview(),
             StackAction::Continue(index) => self.run_stack(self.stack.continue_plan(index), cx),
             StackAction::Skip(index) => self.run_stack(self.stack.skip_plan(index), cx),
+            StackAction::Import(index) => {
+                if let Err(refusal) = self.stack.request_import(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::Recover(index) => self.run_stack(self.stack.recover_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
             StackAction::OpenCreate => self.stack.open_create(),
@@ -114,6 +136,35 @@ impl RepositoryView {
         }
     }
 
+    fn load_stack_imports(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let reading = self.runtime.read_stack_imports(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_DETECTING_STACK_IMPORTS, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    if !view.stack.admits(generation) {
+                        return;
+                    }
+                    match outcome {
+                        Ok(offers) => view.stack.set_imports(offers),
+                        Err(error) => {
+                            view.report_operation_error(
+                                copy::STACK_IMPORT_DETECT_FAILED,
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn load_stacks(&mut self, wanted: Option<String>, cx: &mut Context<Self>) {
         let generation = self.stack.begin_load();
         let reading = self.runtime.read_stacks(self.path.clone(), wanted);
@@ -127,7 +178,16 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(data) => view.stack.set_data(data, epoch_seconds(SystemTime::now())),
+                        Ok(data) => {
+                            let available = !matches!(
+                                data.listing.discovery_state,
+                                StackDiscoveryState::RepositoryUnavailable
+                            );
+                            view.stack.set_data(data, epoch_seconds(SystemTime::now()));
+                            if available {
+                                view.load_stack_imports(generation, cx);
+                            }
+                        }
                         Err(error) => {
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
                         }
@@ -144,6 +204,8 @@ impl RepositoryView {
         let failure = plan.failure();
         let generation = self.stack.generation();
         let closes_form = plan.closes_form();
+        let reloads_on_failure =
+            matches!(plan, StackPlan::Submit(_) | StackPlan::RecoverSubmission(_));
         let working = self.runtime.run_stack_plan(self.path.clone(), plan);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -157,6 +219,43 @@ impl RepositoryView {
                                 view.stack.set_preview(*preview);
                             }
                         }
+                        Ok(StackOutcome::SubmissionPreviewed(preview, warnings)) => {
+                            view.warn_credentials(warnings, cx);
+                            if view.stack.admits(generation) {
+                                view.stack.set_submission(*preview);
+                            }
+                        }
+                        Ok(StackOutcome::UpstreamChecked(check)) => {
+                            if check.incomplete {
+                                view.warn_stack(copy::STACK_UPSTREAM_INCOMPLETE, None, cx);
+                            }
+                            if view.stack.admits(generation) {
+                                view.stack.set_upstream(*check);
+                            }
+                        }
+                        Ok(StackOutcome::Submitted(receipt, warnings)) => {
+                            view.warn_credentials(warnings, cx);
+                            match submission_notice(&receipt) {
+                                Some((line, detail)) => view.warn_stack(line, Some(detail), cx),
+                                None => view.announce(copy::STACK_DONE, cx),
+                            }
+                            view.stack.clear_preview();
+                            view.reload(cx);
+                        }
+                        Ok(StackOutcome::Recovered(warnings)) => {
+                            view.warn_credentials(warnings, cx);
+                            view.announce(copy::STACK_RECOVERED, cx);
+                            view.stack.clear_preview();
+                            view.reload(cx);
+                        }
+                        Ok(StackOutcome::Imported(imported)) => {
+                            if let Some(detail) = import_issues(&imported) {
+                                view.warn_stack(copy::STACK_IMPORT_UNVERIFIED, Some(detail), cx);
+                            }
+                            view.announce(copy::STACK_DONE, cx);
+                            view.stack.clear_preview();
+                            view.reload(cx);
+                        }
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);
                             view.stack.clear_preview();
@@ -165,13 +264,31 @@ impl RepositoryView {
                             }
                             view.reload(cx);
                         }
-                        Err(error) => view.report_operation_error(failure, &error, cx),
+                        Err(error) => {
+                            view.report_operation_error(failure, &error, cx);
+                            if reloads_on_failure {
+                                view.stack.clear_preview();
+                                view.reload(cx);
+                            }
+                        }
                     }
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn warn_stack(&mut self, line: &'static str, detail: Option<String>, cx: &mut Context<Self>) {
+        self.messages.update(cx, |messages, cx| {
+            messages.push_severity(MessageSeverity::Warning, line, detail, None, cx)
+        });
+    }
+
+    fn warn_credentials(&mut self, warnings: Vec<String>, cx: &mut Context<Self>) {
+        for warning in warnings {
+            self.warn_stack(copy::STACK_CREDENTIAL_WARNING, Some(warning), cx);
+        }
     }
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {

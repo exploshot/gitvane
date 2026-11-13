@@ -1205,6 +1205,15 @@ pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";
 pub const STACK_REFRESH_ID: &str = "stack-refresh";
 pub const STACK_PREVIEW_ID: &str = "stack-preview";
 pub const STACK_APPLY_ID: &str = "stack-apply";
+pub const STACK_PREVIEW_SUBMISSION_ID: &str = "stack-preview-submission";
+pub const STACK_CHECK_UPSTREAM_ID: &str = "stack-check-upstream";
+pub const STACK_SUBMIT_SUBTREE_ID: &str = "stack-submit-subtree";
+pub const STACK_SUBMIT_ID: &str = "stack-submit";
+pub const STACK_REPARENT_ID: &str = "stack-reparent";
+pub const STACK_DISMISS_UPSTREAM_ID: &str = "stack-dismiss-upstream";
+pub const STACK_UPSTREAM_SELECTOR: &str = "stack-upstream";
+pub const STACK_EMPTY_CREATE_ID: &str = "stack-empty-create";
+pub const STACK_TRUNK_ROW_SELECTOR: &str = "stack-trunk-row";
 pub const STACK_DISCARD_ID: &str = "stack-discard";
 pub const STACK_RENAME_ID: &str = "stack-rename";
 pub const STACK_CREATE_ID: &str = "stack-create";
@@ -1221,10 +1230,12 @@ pub const STACK_CONFIRMATION: ConfirmationIds = ConfirmationIds {
 };
 const STACK_ROW_PREFIX: &str = "stack-row-";
 const STACK_BRANCH_PREFIX: &str = "stack-branch-";
+const STACK_SUBMISSION_PREFIX: &str = "stack-submission-";
 const STACK_PREVIEW_PREFIX: &str = "stack-preview-";
 const STACK_OPERATION_PREFIX: &str = "stack-operation-";
 const STACK_CANDIDATE_PREFIX: &str = "stack-candidate-";
 const STACK_RESTORE_PREFIX: &str = "stack-restore-";
+const STACK_IMPORT_PREFIX: &str = "stack-import-";
 const STACK_REJECTED_PREFIX: &str = "stack-rejected-";
 const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 pub fn stack_row_id(index: usize) -> String {
@@ -1245,6 +1256,12 @@ pub fn stack_preview_id(index: usize) -> String {
 pub fn stack_preview_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_PREVIEW_PREFIX}{index}-{slug}"))
 }
+pub fn stack_submission_id(index: usize) -> String {
+    format!("{STACK_SUBMISSION_PREFIX}{index}")
+}
+pub fn stack_submission_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{STACK_SUBMISSION_PREFIX}{index}-{slug}"))
+}
 pub fn stack_operation_id(index: usize) -> String {
     format!("{STACK_OPERATION_PREFIX}{index}")
 }
@@ -1256,6 +1273,12 @@ pub fn stack_candidate_id(index: usize) -> String {
 }
 pub fn stack_candidate_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_CANDIDATE_PREFIX}{index}-{slug}"))
+}
+pub fn stack_import_id(index: usize) -> String {
+    format!("{STACK_IMPORT_PREFIX}{index}")
+}
+pub fn stack_import_action_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{STACK_IMPORT_PREFIX}{index}-{slug}"))
 }
 pub fn stack_rejected_id(index: usize) -> String {
     format!("{STACK_REJECTED_PREFIX}{index}")

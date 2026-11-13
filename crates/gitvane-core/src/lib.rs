@@ -56,6 +56,7 @@ pub mod stack_panel;
 pub mod stack_provider_binding;
 pub mod stack_submission;
 pub mod stack_submission_recovery;
+pub mod stack_submission_session;
 pub mod stack_submission_sources;
 pub mod user_layers;
 

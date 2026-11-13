@@ -1607,6 +1607,56 @@ pub fn detect_stack_merge_impl(
     detector.detect(&parent_tip_oid, &fork_oid, &upstream_tip_oid, provider_hint)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackUpstreamMergeProbe {
+    pub edge: StackEdge,
+    pub upstream_branch: String,
+    pub parent_tip_oid: String,
+    pub fork_oid: String,
+    pub upstream_tip_oid: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StackUpstreamMergeScan {
+    pub probes: Vec<StackUpstreamMergeProbe>,
+    pub unresolved_edges: usize,
+}
+
+pub const STACK_UPSTREAM_MERGE_SCAN_LIMIT: usize = 24;
+
+pub fn scan_stack_upstream_merges(
+    stack: &Stack,
+    branch_tips: &BTreeMap<String, String>,
+) -> StackUpstreamMergeScan {
+    let recorded: BTreeMap<&str, &str> =
+        stack.nodes.iter().map(|node| (node.branch_name.as_str(), node.tip_oid.as_str())).collect();
+    let tip = |branch: &str| {
+        branch_tips.get(branch).map(String::as_str).or_else(|| recorded.get(branch).copied())
+    };
+    let mut scan = StackUpstreamMergeScan::default();
+    for edge in stack.edges.iter().filter(|edge| edge.primary) {
+        let Some(parent_edge) = stack
+            .edges
+            .iter()
+            .find(|candidate| candidate.primary && candidate.child_branch == edge.parent_branch)
+        else {
+            continue;
+        };
+        let upstream_branch = &parent_edge.parent_branch;
+        match (tip(&edge.parent_branch), tip(upstream_branch)) {
+            (Some(parent_tip), Some(upstream_tip)) => scan.probes.push(StackUpstreamMergeProbe {
+                edge: edge.clone(),
+                upstream_branch: upstream_branch.clone(),
+                parent_tip_oid: parent_tip.to_owned(),
+                fork_oid: parent_edge.fork_oid.clone(),
+                upstream_tip_oid: upstream_tip.to_owned(),
+            }),
+            _ => scan.unresolved_edges += 1,
+        }
+    }
+    scan
+}
+
 fn require_recovery_revision(
     store: &store::SqlStore,
     repository_identity: &str,
@@ -1623,6 +1673,7 @@ fn require_recovery_revision(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReparentStackPlan {
     pub stack_id: String,
     pub edge: StackEdge,

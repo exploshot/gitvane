@@ -1,11 +1,17 @@
-use gitvane_core::stack_panel::StackPanelData;
+use std::collections::BTreeMap;
+
+use gitvane_core::stack_commands::ReparentStackPlan;
+use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
-    PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack, StackBranchSummary,
-    StackBranchUnavailable, StackEdge, StackId, StackNodeOutcome, StackNodePreviewVerdict,
+    ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
+    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
+    StackImportPreview, StackMembershipKeep, StackNodeOutcome, StackNodePreviewVerdict,
     StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
     StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionReceipt, StackSubmissionRejection,
 };
-use workspace_runtime::graph_rows::RowRail;
+use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -20,6 +26,12 @@ pub enum StackAction {
     Select(usize),
     Preview,
     PreviewSubtree,
+    PreviewSubmission,
+    SubmitSubtree,
+    Submit,
+    CheckUpstream,
+    ReparentUpstream,
+    DismissUpstream,
     SetMode(StackMode),
     SelectBranch(usize),
     WalkPrevious,
@@ -30,7 +42,9 @@ pub enum StackAction {
     Skip(usize),
     Abort(usize),
     Restore(usize),
+    Recover(usize),
     Adopt(usize),
+    Import(usize),
     OpenRename,
     OpenCreate,
     CloseForm,
@@ -120,12 +134,18 @@ enum OpenForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
     Preview(Stack, Option<String>),
+    PreviewSubmission(StackId, Option<String>),
+    Submit(Box<StackSubmissionPreview>),
+    CheckUpstream(Box<Stack>, BTreeMap<String, String>),
+    Reparent(Box<ReparentStackPlan>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
     Skip { operation_id: String, branch_name: String },
     Abort(String),
     Restore(String),
+    RecoverSubmission(String),
     Adopt(String),
+    Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
     Create { name: String, trunk_branch: String, initial_branch: String },
     Checkout(String),
@@ -140,12 +160,18 @@ impl StackPlan {
         match self {
             Self::Preview(_, None) => copy::JOB_PREVIEWING_RESTACK,
             Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
+            Self::PreviewSubmission(..) => copy::JOB_PREVIEWING_SUBMISSION,
+            Self::Submit(_) => copy::JOB_SUBMITTING_STACK,
+            Self::CheckUpstream(..) => copy::JOB_CHECKING_UPSTREAM,
+            Self::Reparent(_) => copy::JOB_REPARENTING_STACK,
             Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
             Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
+            Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
             Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
+            Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
             Self::Create { .. } => copy::JOB_CREATING_STACK,
             Self::Checkout(_) => copy::JOB_CHECKING_OUT_STACK_BRANCH,
@@ -155,12 +181,18 @@ impl StackPlan {
     pub fn failure(&self) -> &'static str {
         match self {
             Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
+            Self::PreviewSubmission(..) => copy::STACK_SUBMISSION_PREVIEW_FAILED,
+            Self::Submit(_) => copy::STACK_SUBMIT_FAILED,
+            Self::CheckUpstream(..) => copy::STACK_UPSTREAM_CHECK_FAILED,
+            Self::Reparent(_) => copy::STACK_REPARENT_FAILED,
             Self::Apply(..) => copy::STACK_APPLY_FAILED,
             Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
+            Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
             Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
+            Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
             Self::Create { .. } => copy::STACK_CREATE_FAILED,
             Self::Checkout(_) => copy::STACK_CHECKOUT_FAILED,
@@ -171,6 +203,11 @@ impl StackPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackOutcome {
     Previewed(Box<StackPreview>),
+    SubmissionPreviewed(Box<StackSubmissionPreview>, Vec<String>),
+    Submitted(Box<StackSubmissionReceipt>, Vec<String>),
+    Recovered(Vec<String>),
+    Imported(Box<StackImportOutcome>),
+    UpstreamChecked(Box<StackUpstreamMergeCheck>),
     Done,
 }
 
@@ -182,6 +219,8 @@ pub enum StackRefusal {
     Create,
     NoPause,
     UnknownRow,
+    NoSubmission,
+    NoUpstream,
 }
 
 impl StackRefusal {
@@ -193,6 +232,8 @@ impl StackRefusal {
             Self::Create => copy::STACK_REFUSAL_CREATE,
             Self::NoPause => copy::STACK_REFUSAL_NO_PAUSE,
             Self::UnknownRow => copy::STACK_REFUSAL_UNKNOWN_ROW,
+            Self::NoSubmission => copy::STACK_REFUSAL_NO_SUBMISSION,
+            Self::NoUpstream => copy::STACK_REFUSAL_NO_UPSTREAM,
         }
     }
 }
@@ -251,6 +292,7 @@ pub struct StackModeTab {
 pub struct StackTitle {
     pub name: String,
     pub provenance: StackChip,
+    pub shape: StackChip,
     pub modes: Vec<StackModeTab>,
     pub summary: Vec<StackChip>,
     pub updated: String,
@@ -260,6 +302,7 @@ pub struct StackTitle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackTableRow {
     pub number: String,
+    pub rail: RowRail,
     pub branch: String,
     pub state: StackChip,
     pub pull_request: Option<StackChip>,
@@ -268,6 +311,19 @@ pub struct StackTableRow {
     pub ahead_behind: Option<String>,
     pub focused: bool,
     pub select: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackTrunkRow {
+    pub branch: String,
+    pub rail: RowRail,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackUpstreamNotice {
+    pub line: String,
+    pub tone: BadgeTone,
+    pub reparent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,21 +347,25 @@ pub struct StackSections {
     pub mode: StackMode,
     pub stacks: Vec<StackCard>,
     pub table: Vec<StackTableRow>,
+    pub trunk: Option<StackTrunkRow>,
+    pub upstream: Option<StackUpstreamNotice>,
+    pub submission: Vec<StackEntry>,
     pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
     pub preview: Vec<StackEntry>,
     pub operations: Vec<StackEntry>,
     pub candidates: Vec<StackEntry>,
     pub rejected: Vec<StackEntry>,
+    pub imports: Vec<StackEntry>,
     pub restore_points: Vec<StackEntry>,
     pub can_preview: bool,
     pub can_apply: bool,
+    pub can_submit: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackBody {
     Idle,
-    Empty,
     Unavailable(RepositoryUnavailableReason),
     Sections(Box<StackSections>),
 }
@@ -315,12 +375,17 @@ enum Pending {
     Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
     Restore(String, String),
+    Submit(Box<StackSubmissionPreview>),
+    Import(ForeignStackTool, Box<StackImportPreview>),
 }
 
 #[derive(Debug, Default)]
 pub struct StackModel {
     data: Option<StackPanelData>,
+    imports: Vec<StackImportOffer>,
     preview: Option<StackPreview>,
+    submission: Option<StackSubmissionPreview>,
+    upstream: Option<StackUpstreamMergeCheck>,
     drafts: [String; FIELD_COUNT],
     form: Option<OpenForm>,
     pending: Option<Pending>,
@@ -329,6 +394,15 @@ pub struct StackModel {
     focus: Option<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
+}
+
+fn moved_branches(preview: &StackImportPreview) -> Vec<&str> {
+    preview
+        .membership_choices
+        .iter()
+        .filter(|choice| choice.keep == StackMembershipKeep::Imported)
+        .map(|choice| choice.branch_name.as_str())
+        .collect()
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -570,11 +644,89 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
         }
         StackOperationState::Completed | StackOperationState::Aborted => {}
     }
+    if has_uncertain_submission(operation) {
+        actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
+    }
     StackEntry {
         label: operation_kind_label(operation.kind).to_owned(),
         detail: joined(parts),
         actions,
     }
+}
+
+fn has_uncertain_submission(operation: &StackOperation) -> bool {
+    operation.kind == StackOperationKind::Submit
+        && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+}
+
+fn action_branch(action: &StackSubmissionAction) -> &str {
+    match action {
+        StackSubmissionAction::LeasePush { layer, .. } => &layer.branch_name,
+        StackSubmissionAction::CreateChangeRequest { branch_name, .. }
+        | StackSubmissionAction::RetargetBase { branch_name, .. }
+        | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
+        | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name,
+        StackSubmissionAction::CreateNativeStack { .. } => copy::STACK_SUBMIT_NATIVE_STACK,
+    }
+}
+
+fn action_branches(actions: &[StackSubmissionAction]) -> Vec<&str> {
+    actions.iter().map(action_branch).collect()
+}
+
+pub fn submission_notice(receipt: &StackSubmissionReceipt) -> Option<(&'static str, String)> {
+    match &receipt.outcome {
+        StackSubmissionOutcome::Completed => None,
+        StackSubmissionOutcome::Rejected {
+            first_rejection,
+            inconsistent_provider_bindings,
+            unattempted_actions,
+        } => {
+            let first = match first_rejection {
+                StackSubmissionRejection::LeasePush { layer, .. } => {
+                    format!("{} ({})", layer.branch_name, copy::STACK_SUBMIT_LEASE_REJECTED)
+                }
+                StackSubmissionRejection::Provider { action } => {
+                    format!("{} ({})", action_branch(action), copy::STACK_SUBMIT_PROVIDER_REJECTED)
+                }
+            };
+            let numbers: Vec<u64> = inconsistent_provider_bindings
+                .iter()
+                .map(|binding| binding.change_request_number)
+                .collect();
+            Some((
+                copy::STACK_SUBMIT_REJECTED,
+                copy::stack_submission_rejected_detail(
+                    &first,
+                    &numbers,
+                    &action_branches(unattempted_actions),
+                ),
+            ))
+        }
+        StackSubmissionOutcome::Uncertain { delivery } => Some((
+            copy::STACK_SUBMIT_UNCERTAIN,
+            copy::stack_submission_uncertain_detail(
+                action_branch(&delivery.uncertain_action),
+                &action_branches(&delivery.confirmed_actions),
+                &action_branches(&delivery.unattempted_actions),
+            ),
+        )),
+    }
+}
+
+pub fn import_issues(outcome: &StackImportOutcome) -> Option<String> {
+    let issues: Vec<String> = outcome
+        .verification_issues
+        .iter()
+        .map(|issue| {
+            copy::stack_import_issue(
+                &issue.hint.branch_name,
+                issue.hint.change_request_number,
+                issue.reason,
+            )
+        })
+        .collect();
+    (!issues.is_empty()).then(|| issues.join("; "))
 }
 
 fn primary_parent<'a>(stack: &'a Stack, branch: &str) -> Option<&'a StackEdge> {
@@ -672,6 +824,25 @@ fn drifted(outcome: &StackNodeOutcome) -> bool {
     )
 }
 
+fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
+    match &check.banner {
+        Some(banner) => StackUpstreamNotice {
+            line: copy::stack_upstream_merged(
+                &banner.plan.upstream_branch,
+                &banner.plan.edge.child_branch,
+                &banner.plan.edge.parent_branch,
+            ),
+            tone: BadgeTone::Warning,
+            reparent: true,
+        },
+        None => StackUpstreamNotice {
+            line: copy::STACK_UPSTREAM_NONE.to_owned(),
+            tone: BadgeTone::Success,
+            reparent: false,
+        },
+    }
+}
+
 fn first_paused_branch(operation: &StackOperation) -> Option<String> {
     match &operation.state {
         StackOperationState::Paused { pauses } => {
@@ -717,6 +888,10 @@ impl StackModel {
         if stale {
             self.close_form();
         }
+    }
+
+    pub fn set_imports(&mut self, imports: Vec<StackImportOffer>) {
+        self.imports = imports;
     }
 
     pub fn selected_id(&self) -> Option<String> {
@@ -777,6 +952,20 @@ impl StackModel {
 
     pub fn clear_preview(&mut self) {
         self.preview = None;
+        self.submission = None;
+        self.upstream = None;
+    }
+
+    pub fn set_submission(&mut self, preview: StackSubmissionPreview) {
+        self.submission = Some(preview);
+    }
+
+    pub fn set_upstream(&mut self, check: StackUpstreamMergeCheck) {
+        self.upstream = Some(check);
+    }
+
+    pub fn dismiss_upstream(&mut self) {
+        self.upstream = None;
     }
 
     pub fn mode(&self) -> StackMode {
@@ -860,6 +1049,19 @@ impl StackModel {
                     actions: Vec::new(),
                 })
                 .collect(),
+            imports: self
+                .imports
+                .iter()
+                .enumerate()
+                .map(|(index, offer)| StackEntry {
+                    label: copy::stack_import_label(offer.tool),
+                    detail: copy::stack_import_detail(
+                        offer.preview.stacks.len(),
+                        offer.preview.unimportable.len(),
+                    ),
+                    actions: vec![(StackAction::Import(index), copy::STACK_ACTION_IMPORT)],
+                })
+                .collect(),
             restore_points: data
                 .restore_points
                 .iter()
@@ -876,6 +1078,12 @@ impl StackModel {
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
+            sections.can_submit = self.submission.is_some();
+            sections.trunk = Some(StackTrunkRow {
+                branch: selected.trunk_branch.clone(),
+                rail: RowRail { style: RailStyle::Committed, node_lane: 0, segments: Vec::new() },
+            });
+            sections.upstream = self.upstream.as_ref().map(upstream_notice);
         }
         if let Some(preview) = &self.preview {
             sections.preview = preview
@@ -888,13 +1096,22 @@ impl StackModel {
                 })
                 .collect();
         }
-        let empty = sections.stacks.is_empty()
-            && sections.candidates.is_empty()
-            && sections.rejected.is_empty()
-            && sections.operations.is_empty()
-            && sections.restore_points.is_empty();
-        if empty {
-            return StackBody::Empty;
+        if let Some(submission) = &self.submission {
+            sections.submission = submission
+                .layers_bottom_to_top
+                .iter()
+                .map(|layer| StackEntry {
+                    label: layer.branch_name.clone(),
+                    detail: copy::stack_submission_layer(
+                        &short_oid(&layer.tip_oid),
+                        layer
+                            .provider_binding
+                            .as_ref()
+                            .map(|binding| binding.change_request_number),
+                    ),
+                    actions: Vec::new(),
+                })
+                .collect();
         }
         StackBody::Sections(Box::new(sections))
     }
@@ -910,6 +1127,7 @@ impl StackModel {
         StackTitle {
             name: stack_title(selected),
             provenance: provenance_chip(selected),
+            shape: shape_chip(selected),
             modes: StackMode::ALL
                 .into_iter()
                 .map(|mode| StackModeTab { mode, selected: mode == self.mode })
@@ -933,10 +1151,10 @@ impl StackModel {
 
     fn table_rows(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackTableRow> {
         let focused = self.focused_index(selected);
-        walk_order(selected)
+        stack_rails(selected)
             .into_iter()
             .enumerate()
-            .map(|(position, index)| {
+            .map(|(position, (index, rail))| {
                 let node = &selected.nodes[index];
                 let summary =
                     data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
@@ -969,6 +1187,7 @@ impl StackModel {
                 });
                 StackTableRow {
                     number: (position + 1).to_string(),
+                    rail,
                     branch: node.branch_name.clone(),
                     state,
                     pull_request,
@@ -1002,10 +1221,12 @@ impl StackModel {
         };
         push(
             copy::STACK_FIELD_PARENT,
-            primary_parent(selected, &node.branch_name).map(|edge| {
-                copy::stack_parent_base(&edge.parent_branch, &short_oid(&edge.fork_oid))
+            Some(match primary_parent(selected, &node.branch_name) {
+                Some(edge) => edge.parent_branch.clone(),
+                None => selected.trunk_branch.clone(),
             }),
         );
+        push(copy::STACK_FIELD_FORK_POINT, fork_point(selected, &node.branch_name));
         push(copy::STACK_FIELD_TIP, Some(short_oid(&node.tip_oid)));
         push(
             copy::STACK_FIELD_CHILDREN,
@@ -1184,12 +1405,36 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_ABORT,
                 subject: id.clone(),
             }),
+            Pending::Submit(preview) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_SUBMIT_TITLE,
+                warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
+                confirm: copy::STACK_ACTION_SUBMIT,
+                subject: self.submit_subject(preview),
+            }),
+            Pending::Import(tool, preview) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_IMPORT_TITLE,
+                warning: copy::STACK_CONFIRM_IMPORT_WARNING,
+                confirm: copy::STACK_IMPORTS,
+                subject: copy::stack_import_subject(
+                    &copy::stack_import_label(*tool),
+                    preview.stacks.len(),
+                    &moved_branches(preview),
+                ),
+            }),
             Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
                 warning: copy::STACK_CONFIRM_RESTORE_WARNING,
                 confirm: copy::STACK_ACTION_RESTORE,
                 subject: label.clone(),
             }),
+        }
+    }
+
+    fn submit_subject(&self, preview: &StackSubmissionPreview) -> String {
+        match (&preview.root_branch, self.selected()) {
+            (Some(root), _) => root.clone(),
+            (None, Ok(stack)) => stack_title(stack),
+            (None, Err(_)) => copy::stack_branch_count(preview.layers_bottom_to_top.len()),
         }
     }
 
@@ -1202,6 +1447,8 @@ impl StackModel {
             Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
+            Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
+            Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
         }
     }
 
@@ -1210,6 +1457,23 @@ impl StackModel {
         let stack = self.selected()?.clone();
         self.pending = Some(Pending::Apply(Box::new(stack), Box::new(preview)));
         Ok(())
+    }
+
+    pub fn request_submit(&mut self) -> Result<(), StackRefusal> {
+        let preview = self.submission.clone().ok_or(StackRefusal::NoSubmission)?;
+        self.pending = Some(Pending::Submit(Box::new(preview)));
+        Ok(())
+    }
+
+    pub fn request_import(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pending = Some(Pending::Import(offer.tool, Box::new(offer.preview.clone())));
+        Ok(())
+    }
+
+    pub fn recover_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let operation = self.operation(index)?;
+        Ok(StackPlan::RecoverSubmission(operation.stack_id.as_str().to_owned()))
     }
 
     pub fn request_abort(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -1230,6 +1494,43 @@ impl StackModel {
 
     pub fn preview_plan(&self) -> Result<StackPlan, StackRefusal> {
         Ok(StackPlan::Preview(self.selected()?.clone(), None))
+    }
+
+    pub fn submission_plan(&self) -> Result<StackPlan, StackRefusal> {
+        Ok(StackPlan::PreviewSubmission(self.selected()?.id.clone(), None))
+    }
+
+    pub fn submit_subtree_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?;
+        let index = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::PreviewSubmission(
+            stack.id.clone(),
+            Some(stack.nodes[index].branch_name.clone()),
+        ))
+    }
+
+    pub fn upstream_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?;
+        let summaries = self.data.iter().flat_map(|data| data.summaries.iter());
+        let mut tips = BTreeMap::new();
+        for summary in summaries {
+            if let Some(tip) = &summary.tip_oid {
+                tips.insert(summary.branch_name.clone(), tip.clone());
+            }
+            if let Some(tip) = &summary.parent_tip_oid {
+                tips.entry(summary.parent_branch.clone()).or_insert_with(|| tip.clone());
+            }
+        }
+        Ok(StackPlan::CheckUpstream(Box::new(stack.clone()), tips))
+    }
+
+    pub fn reparent_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let banner = self
+            .upstream
+            .as_ref()
+            .and_then(|check| check.banner.as_ref())
+            .ok_or(StackRefusal::NoUpstream)?;
+        Ok(StackPlan::Reparent(Box::new(banner.plan.clone())))
     }
 
     pub fn subtree_plan(&self) -> Result<StackPlan, StackRefusal> {

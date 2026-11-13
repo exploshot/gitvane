@@ -1,8 +1,7 @@
 pub const STACK_TOGGLE: &str = "Stacks";
 pub const STACK_REFRESH: &str = "Refresh";
 pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
-pub const STACK_EMPTY_REASON: &str =
-    "No native stacks or stacked branches were detected in this repository.";
+pub const STACK_EMPTY_REASON: &str = "A stack is a chain of branches that each build on the one below it, so a large change ships as small linked pull requests. Create one, adopt a discovered candidate or import one from another stack tool.";
 pub const STACK_RAIL_TITLE: &str = "Stacked PRs";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
 pub const STACK_BUILT_ON: &str = "Built on";
@@ -13,6 +12,41 @@ pub const STACK_PREVIEW_TITLE: &str = "Restack preview";
 
 pub const STACK_ACTION_PREVIEW: &str = "Preview restack";
 pub const STACK_ACTION_APPLY: &str = "Apply restack";
+pub const STACK_ACTION_PREVIEW_SUBMISSION: &str = "Preview submission";
+pub const STACK_ACTION_CHECK_UPSTREAM: &str = "Check upstream merges";
+pub const STACK_ACTION_SUBMIT_SUBTREE: &str = "Preview subtree submission";
+pub const STACK_ACTION_SUBMIT: &str = "Submit";
+pub const STACK_ACTION_REPARENT: &str = "Reparent";
+pub const STACK_ACTION_DISMISS: &str = "Dismiss";
+pub const STACK_SUBMISSION_TITLE: &str = "Submission preview";
+pub const STACK_UPSTREAM_NONE: &str = "No upstream merges found";
+pub const STACK_UPSTREAM_INCOMPLETE: &str = "The upstream merge check could not cover every branch";
+pub const STACK_SUBMIT_REJECTED: &str = "The submission was rejected";
+pub const STACK_SUBMIT_UNCERTAIN: &str =
+    "The submission may have partly completed; recover it from the unfinished operations";
+pub const STACK_SUBMIT_NATIVE_STACK: &str = "native stack";
+pub const STACK_SUBMIT_LEASE_REJECTED: &str = "remote branch moved";
+pub const STACK_SUBMIT_PROVIDER_REJECTED: &str = "provider refused";
+pub const STACK_ACTION_RECOVER: &str = "Recover submission";
+pub const JOB_RECOVERING_SUBMISSION: &str = "Recovering submission";
+pub const STACK_RECOVER_FAILED: &str = "Could not recover the submission";
+pub const STACK_RECOVERED: &str = "Submission recovered";
+pub const STACK_CREDENTIAL_WARNING: &str = "Credential warning during stack submission";
+pub const STACK_CONFIRM_IMPORT_TITLE: &str = "Import these stacks?";
+pub const STACK_CONFIRM_IMPORT_WARNING: &str = "Branches moved into an imported stack leave their existing stack, and a stack left empty is removed.";
+pub const STACK_IMPORT_UNVERIFIED: &str = "Some imported branches could not be verified";
+pub const STACK_SUBMISSION_NEW_PULL_REQUEST: &str = "new pull request";
+pub const STACK_CONFIRM_SUBMIT_TITLE: &str = "Submit these branches?";
+pub const STACK_CONFIRM_SUBMIT_WARNING: &str =
+    "Every listed branch is pushed to the remote and its pull request is created or updated.";
+pub const JOB_PREVIEWING_SUBMISSION: &str = "Previewing submission";
+pub const JOB_SUBMITTING_STACK: &str = "Submitting stack";
+pub const JOB_CHECKING_UPSTREAM: &str = "Checking upstream merges";
+pub const JOB_REPARENTING_STACK: &str = "Reparenting stack";
+pub const STACK_SUBMISSION_PREVIEW_FAILED: &str = "Could not preview the submission";
+pub const STACK_SUBMIT_FAILED: &str = "Could not submit the stack";
+pub const STACK_UPSTREAM_CHECK_FAILED: &str = "Could not check for upstream merges";
+pub const STACK_REPARENT_FAILED: &str = "Could not reparent the stack";
 pub const STACK_ACTION_DISCARD: &str = "Discard preview";
 pub const STACK_ACTION_CONTINUE: &str = "Continue";
 pub const STACK_ACTION_SKIP: &str = "Skip branch";
@@ -27,6 +61,15 @@ pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
+pub const STACK_IMPORTS: &str = "Import from another stack tool";
+pub const STACK_ACTION_IMPORT: &str = "Import";
+pub const STACK_TOOL_GH_STACK: &str = "gh-stack";
+pub const STACK_TOOL_GRAPHITE: &str = "Graphite";
+pub const STACK_TOOL_GIT_BUTLER: &str = "GitButler";
+pub const JOB_IMPORTING_STACKS: &str = "Importing stacks";
+pub const JOB_DETECTING_STACK_IMPORTS: &str = "Detecting importable stacks";
+pub const STACK_IMPORT_FAILED: &str = "Could not import the stacks";
+pub const STACK_IMPORT_DETECT_FAILED: &str = "Could not look for importable stacks";
 pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
@@ -35,8 +78,8 @@ pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch";
 pub const STACK_INITIAL_PLACEHOLDER: &str = "Initial branch";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
-pub const STACK_OUTCOME_PARENT_MOVED: &str = "Parent moved";
-pub const STACK_OUTCOME_TIP_MOVED: &str = "Tip moved outside the stack";
+pub const STACK_OUTCOME_PARENT_MOVED: &str = "Needs restack";
+pub const STACK_OUTCOME_TIP_MOVED: &str = "Tip moved externally";
 pub const STACK_OUTCOME_BOTH_MOVED: &str = "Parent and tip moved";
 pub const STACK_OUTCOME_PARENT_MERGED: &str = "Parent merged";
 pub const STACK_OUTCOME_CONFLICTED: &str = "Conflicted";
@@ -110,6 +153,8 @@ pub const STACK_REFUSAL_NO_PREVIEW: &str = "Preview the restack before applying 
 pub const STACK_REFUSAL_RENAME: &str = "Enter the new stack name";
 pub const STACK_REFUSAL_CREATE: &str = "Enter the stack name, trunk branch and first branch";
 pub const STACK_REFUSAL_NO_PAUSE: &str = "The operation has no paused branch";
+pub const STACK_REFUSAL_NO_SUBMISSION: &str = "Preview the submission before submitting it";
+pub const STACK_REFUSAL_NO_UPSTREAM: &str = "No upstream merge is waiting to be applied";
 pub const STACK_REFUSAL_UNKNOWN_ROW: &str = "That row is no longer listed";
 
 pub const JOB_LOADING_STACKS: &str = "Loading stacks";
@@ -145,6 +190,17 @@ pub fn stack_branch_count(count: usize) -> String {
     match count {
         1 => STACK_BRANCH_SINGULAR.to_owned(),
         _ => format!("{count} branches"),
+    }
+}
+
+pub fn stack_upstream_merged(upstream: &str, child: &str, parent: &str) -> String {
+    format!("{upstream} merged upstream: reparent {child} off {parent}")
+}
+
+pub fn stack_submission_layer(tip: &str, pull_request: Option<u64>) -> String {
+    match pull_request {
+        Some(number) => format!("{tip}{STACK_DETAIL_SEPARATOR}#{number}"),
+        None => format!("{tip}{STACK_DETAIL_SEPARATOR}{STACK_SUBMISSION_NEW_PULL_REQUEST}"),
     }
 }
 
@@ -215,6 +271,19 @@ pub fn stack_candidate_label(name: &str, branches: usize) -> String {
     format!("{name} ({})", stack_branch_count(branches))
 }
 
+pub fn stack_import_label(tool: shared_types::ForeignStackTool) -> String {
+    let name = match tool {
+        shared_types::ForeignStackTool::GhStack => STACK_TOOL_GH_STACK,
+        shared_types::ForeignStackTool::Graphite => STACK_TOOL_GRAPHITE,
+        shared_types::ForeignStackTool::GitButler => STACK_TOOL_GIT_BUTLER,
+    };
+    format!("{STACK_IMPORTS}: {name}")
+}
+
+pub fn stack_import_detail(stacks: usize, unimportable: usize) -> String {
+    format!("{stacks} importable, {unimportable} not importable")
+}
+
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
 
 pub const STACK_BRANCH_SINGULAR: &str = "1 branch";
@@ -227,6 +296,7 @@ pub const STACK_SHAPE_LINEAR: &str = "Linear";
 pub const STACK_SHAPE_TREE: &str = "Tree";
 pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
 pub const STACK_BRANCHES_TITLE: &str = "Branches";
+pub const STACK_COLUMN_LANE: &str = "Graph";
 pub const STACK_COLUMN_NUMBER: &str = "#";
 pub const STACK_COLUMN_BRANCH: &str = "Branch";
 pub const STACK_COLUMN_STATE: &str = "State";
@@ -236,7 +306,8 @@ pub const STACK_COLUMN_TIP: &str = "Tip";
 pub const STACK_COLUMN_AHEAD_BEHIND: &str = "Ahead / behind";
 pub const STACK_DETAILS_TITLE: &str = "Branch details";
 pub const STACK_FIELD_STATE: &str = "State";
-pub const STACK_FIELD_PARENT: &str = "Parent fork";
+pub const STACK_FIELD_PARENT: &str = "Parent";
+pub const STACK_FIELD_FORK_POINT: &str = "Fork point";
 pub const STACK_FIELD_TIP: &str = "Tip";
 pub const STACK_FIELD_CHILDREN: &str = "Children";
 pub const STACK_FIELD_DESCENDANTS: &str = "Descendants";
@@ -248,3 +319,69 @@ pub const STACK_WALK_PREVIOUS: &str = "Previous";
 pub const STACK_WALK_NEXT: &str = "Next";
 pub const STACK_TIMELINE_TITLE: &str = "Timeline";
 pub const JOB_PREVIEWING_SUBTREE_RESTACK: &str = "Previewing subtree restack";
+
+pub fn stack_import_subject(label: &str, imported: usize, moved: &[&str]) -> String {
+    format!("{label}: {}, moves {}", stack_count(imported), moved.join(", "))
+}
+
+fn stack_count(count: usize) -> String {
+    match count {
+        1 => "1 stack".to_owned(),
+        _ => format!("{count} stacks"),
+    }
+}
+
+pub fn stack_import_issue(
+    branch: &str,
+    number: u64,
+    reason: shared_types::StackImportVerificationReason,
+) -> String {
+    use shared_types::StackImportVerificationReason as Reason;
+    let label = match reason {
+        Reason::NoRemote => "no remote",
+        Reason::UnsupportedRemote => "unsupported remote",
+        Reason::NoMatchingAccount => "no matching account",
+        Reason::NoMatchingRepository => "no matching repository",
+        Reason::NoMatchingRequest => "no matching request",
+        Reason::BaseMismatch => "base mismatch",
+        Reason::Ambiguous => "ambiguous",
+        Reason::ProviderUnavailable => "provider unavailable",
+        Reason::RateLimited => "rate limited",
+        Reason::Unauthorized => "unauthorized",
+        Reason::Forbidden => "forbidden",
+        Reason::ServerError => "server error",
+        Reason::NotFound => "not found",
+    };
+    format!("{branch} #{number}: {label}")
+}
+
+pub fn stack_submission_rejected_detail(
+    first: &str,
+    inconsistent: &[u64],
+    unattempted: &[&str],
+) -> String {
+    let mut parts = vec![format!("first rejection: {first}")];
+    if !inconsistent.is_empty() {
+        let numbers: Vec<String> = inconsistent.iter().map(|number| format!("#{number}")).collect();
+        parts.push(format!("inconsistent bindings: {}", numbers.join(", ")));
+    }
+    if !unattempted.is_empty() {
+        parts.push(format!("not attempted: {}", unattempted.join(", ")));
+    }
+    parts.join("; ")
+}
+
+pub fn stack_submission_uncertain_detail(
+    uncertain: &str,
+    confirmed: &[&str],
+    unattempted: &[&str],
+) -> String {
+    let mut parts = vec![format!("uncertain: {uncertain}")];
+    if !confirmed.is_empty() {
+        parts.push(format!("confirmed: {}", confirmed.join(", ")));
+    }
+    if !unattempted.is_empty() {
+        parts.push(format!("not attempted: {}", unattempted.join(", ")));
+    }
+    parts.join("; ")
+}

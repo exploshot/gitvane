@@ -7,24 +7,28 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CONFIRMATION,
-    STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID,
-    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR,
-    STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR,
-    STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID,
+    STACK_APPLY_ID, STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR, STACK_CHECK_UPSTREAM_ID,
+    STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_DISMISS_UPSTREAM_ID,
+    STACK_EMPTY_CREATE_ID, STACK_EMPTY_SELECTOR, STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR,
+    STACK_FORM_SUBMIT_ID, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID,
+    STACK_PREVIEW_SUBMISSION_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_COLUMN_ID,
+    STACK_RAIL_SELECTOR, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_REPARENT_ID,
+    STACK_RESTACK_SUBTREE_ID, STACK_SIDE_COLUMN_ID, STACK_SUBMIT_ID, STACK_SUBMIT_SUBTREE_ID,
     STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR,
-    STACK_TITLE_SELECTOR, STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
+    STACK_TITLE_SELECTOR, STACK_TRUNK_ROW_SELECTOR, STACK_UNAVAILABLE_SELECTOR,
+    STACK_UPDATED_SELECTOR, STACK_UPSTREAM_SELECTOR, STACK_WALK_NEXT_ID,
     STACK_WALK_POSITION_SELECTOR, STACK_WALK_PREVIOUS_ID, stack_branch_action_id, stack_branch_id,
     stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
-    stack_commit_id, stack_inspector_field_id, stack_mode_id, stack_operation_action_id,
-    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_id, stack_table_cell_id,
+    stack_commit_id, stack_import_action_id, stack_import_id, stack_inspector_field_id,
+    stack_mode_id, stack_operation_action_id, stack_operation_id, stack_preview_action_id,
+    stack_preview_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
+    stack_restore_id, stack_submission_action_id, stack_submission_id, stack_table_cell_id,
     stack_table_row_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackChip,
     StackEntry, StackFormKind, StackInspector, StackMode, StackModeTab, StackSections,
-    StackTableRow, StackTitle, unavailable_line,
+    StackTableRow, StackTitle, StackTrunkRow, StackUpstreamNotice, unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, name_column, stack_card};
 use crate::organisms::discard_confirmation;
@@ -237,6 +241,7 @@ fn title_block(title: &StackTitle, on_action: &StackHandler) -> Div {
                         .debug_selector(|| STACK_PROVENANCE_SELECTOR.to_owned())
                         .child(pill(&title.provenance)),
                 )
+                .child(pill(&title.shape))
                 .child(mode_tabs(&title.modes, on_action)),
         )
         .child(
@@ -280,6 +285,7 @@ fn table_header() -> Div {
         .gap_2()
         .px_2()
         .child(cell(theme::STACK_NUMBER_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_NUMBER)))
+        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(muted_text(copy::STACK_COLUMN_LANE)))
         .child(grow_cell().child(muted_text(copy::STACK_COLUMN_BRANCH)))
         .child(cell(theme::STACK_STATE_COLUMN_PX).child(muted_text(copy::STACK_COLUMN_STATE)))
         .child(
@@ -308,6 +314,12 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
         .text_sm()
         .when(row.focused, |element| element.bg(palette.accent_bg.rgba()))
         .child(marked("number", cell(theme::STACK_NUMBER_COLUMN_PX)).child(row.number.clone()))
+        .child(marked("lane", cell(theme::GRAPH_RAIL_WIDTH_PX)).child(lane_canvas(
+            row.rail.clone(),
+            theme::GRAPH_RAIL_WIDTH_PX,
+            index,
+            None,
+        )))
         .child(marked("branch", grow_cell()).child(row.branch.clone()))
         .child(marked("state", cell(theme::STACK_STATE_COLUMN_PX)).child(pill(&row.state)))
         .child(
@@ -332,7 +344,30 @@ fn table_row(index: usize, row: &StackTableRow, on_action: &StackHandler) -> Div
     ))
 }
 
-fn branch_table(rows: &[StackTableRow], on_action: &StackHandler) -> Option<Div> {
+fn trunk_row(trunk: &StackTrunkRow, index: usize) -> Div {
+    div()
+        .debug_selector(|| STACK_TRUNK_ROW_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .py_1()
+        .text_sm()
+        .child(cell(theme::STACK_NUMBER_COLUMN_PX))
+        .child(cell(theme::GRAPH_RAIL_WIDTH_PX).child(lane_canvas(
+            trunk.rail.clone(),
+            theme::GRAPH_RAIL_WIDTH_PX,
+            index,
+            None,
+        )))
+        .child(grow_cell().child(trunk.branch.clone()))
+}
+
+fn branch_table(
+    rows: &[StackTableRow],
+    trunk: Option<&StackTrunkRow>,
+    on_action: &StackHandler,
+) -> Option<Div> {
     if rows.is_empty() {
         return None;
     }
@@ -343,7 +378,8 @@ fn branch_table(rows: &[StackTableRow], on_action: &StackHandler) -> Option<Div>
             .flex_col()
             .child(section_title(copy::STACK_BRANCHES_TITLE))
             .child(table_header())
-            .children(rows.iter().enumerate().map(|(index, row)| table_row(index, row, on_action))),
+            .children(rows.iter().enumerate().map(|(index, row)| table_row(index, row, on_action)))
+            .children(trunk.map(|trunk| trunk_row(trunk, rows.len()))),
     )
 }
 
@@ -370,6 +406,12 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
             copy::STACK_ACTION_RESTACK_SUBTREE,
             true,
             action_click(on_action, StackAction::PreviewSubtree),
+        ))
+        .child(stack_button(
+            STACK_SUBMIT_SUBTREE_ID,
+            copy::STACK_ACTION_SUBMIT_SUBTREE,
+            true,
+            action_click(on_action, StackAction::SubmitSubtree),
         ))
         .child(
             div()
@@ -409,6 +451,30 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
                 action_click(on_action, StackAction::Preview),
             )
         }))
+        .children(sections.can_preview.then(|| {
+            stack_button(
+                STACK_PREVIEW_SUBMISSION_ID,
+                copy::STACK_ACTION_PREVIEW_SUBMISSION,
+                true,
+                action_click(on_action, StackAction::PreviewSubmission),
+            )
+        }))
+        .children(sections.can_preview.then(|| {
+            stack_button(
+                STACK_CHECK_UPSTREAM_ID,
+                copy::STACK_ACTION_CHECK_UPSTREAM,
+                true,
+                action_click(on_action, StackAction::CheckUpstream),
+            )
+        }))
+        .children(sections.can_submit.then(|| {
+            stack_button(
+                STACK_SUBMIT_ID,
+                copy::STACK_ACTION_SUBMIT,
+                true,
+                action_click(on_action, StackAction::Submit),
+            )
+        }))
         .children(sections.can_apply.then(|| {
             stack_button(
                 STACK_APPLY_ID,
@@ -427,22 +493,83 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         }))
 }
 
+fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Div {
+    div()
+        .debug_selector(|| STACK_UPSTREAM_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(badge(notice.line.clone(), notice.tone))
+        .children(notice.reparent.then(|| {
+            stack_button(
+                STACK_REPARENT_ID,
+                copy::STACK_ACTION_REPARENT,
+                true,
+                action_click(on_action, StackAction::ReparentUpstream),
+            )
+        }))
+        .child(stack_text_action(
+            STACK_DISMISS_UPSTREAM_ID,
+            copy::STACK_ACTION_DISMISS,
+            true,
+            action_click(on_action, StackAction::DismissUpstream),
+        ))
+}
+
+fn empty_block(on_action: &StackHandler) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(empty_state(
+            copy::STACK_EMPTY_TITLE,
+            Some(copy::STACK_EMPTY_REASON),
+            STACK_EMPTY_SELECTOR,
+        ))
+        .child(stack_button(
+            STACK_EMPTY_CREATE_ID,
+            copy::STACK_ACTION_CREATE,
+            true,
+            action_click(on_action, StackAction::OpenCreate),
+        ))
+}
+
 fn centre_column(sections: &StackSections, on_action: &StackHandler) -> Stateful<Div> {
     let table = !matches!(sections.mode, StackMode::Tree);
     let lanes = !matches!(sections.mode, StackMode::Native);
     scroll_column(STACK_CENTRE_COLUMN_ID, STACK_CENTRE_SELECTOR)
         .flex_1()
         .min_w_0()
+        .children(sections.stacks.is_empty().then(|| empty_block(on_action)))
         .children(sections.title.as_ref().map(|title| title_block(title, on_action)))
-        .children(table.then(|| branch_table(&sections.table, on_action)).flatten())
+        .children(sections.title.as_ref().map(|_| restack_actions(sections, on_action)))
+        .children(sections.upstream.as_ref().map(|notice| upstream_banner(notice, on_action)))
+        .children(
+            table
+                .then(|| branch_table(&sections.table, sections.trunk.as_ref(), on_action))
+                .flatten(),
+        )
         .children(lanes.then(|| branch_section(&sections.branches, on_action)).flatten())
-        .child(restack_actions(sections, on_action))
         .children(preview_section(sections, on_action))
+        .children(section(
+            copy::STACK_SUBMISSION_TITLE,
+            &sections.submission,
+            stack_submission_id,
+            stack_submission_action_id,
+            on_action,
+        ))
         .children(section(
             copy::STACK_CANDIDATES,
             &sections.candidates,
             stack_candidate_id,
             stack_candidate_action_id,
+            on_action,
+        ))
+        .children(section(
+            copy::STACK_IMPORTS,
+            &sections.imports,
+            stack_import_id,
+            stack_import_action_id,
             on_action,
         ))
         .children(section(
@@ -485,11 +612,6 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
             copy::REPOSITORY_UNAVAILABLE,
             Some(unavailable_line(*reason)),
             STACK_UNAVAILABLE_SELECTOR,
-        )),
-        StackBody::Empty => div().child(empty_state(
-            copy::STACK_EMPTY_TITLE,
-            Some(copy::STACK_EMPTY_REASON),
-            STACK_EMPTY_SELECTOR,
         )),
         StackBody::Sections(sections) => div()
             .flex()

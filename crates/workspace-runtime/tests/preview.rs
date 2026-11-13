@@ -17,6 +17,7 @@ use shared_types::preview::{
 use shared_types::preview::{PreviewAdapterCapability, PreviewAdapterStatus};
 use shared_types::repository_configuration::ConfigurationScope;
 use store::open_app_sql_store;
+use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::preview::{
     PREVIEW_IDLE_TIMEOUT, PREVIEW_LOG_CAPACITY_BYTES, PreviewClock, PreviewGuest,
     PreviewGuestLauncher, PreviewGuestLimits, PreviewGuestStop, PreviewLaunchRequest,
@@ -1270,6 +1271,36 @@ async fn preview_start_rechecks_the_repository_grant() {
 }
 
 #[tokio::test]
+async fn scheduled_preview_source_read_reports_an_unresolvable_revision() {
+    let data = tempfile::tempdir().expect("preview data");
+    let repository_path = data.path().join("repository");
+    Repository::init(&repository_path).expect("repository");
+    let identity = repository_identity_from_directory(&repository_path).expect("identity");
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(identity.clone(), &repository_path, GrantSource::UserDialog)
+        .expect("grant");
+    let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let service = PreviewService::new(store).with_repository_scope(scope).with_scheduler(scheduler);
+    let preview_identity = PreviewIdentity {
+        repository_identity: identity.as_str().to_owned(),
+        provider_repository_id: "11111111111111111111111111111111".to_owned(),
+        pull_request_id: "22222222222222222222222222222222".to_owned(),
+        revision: "a".repeat(PREVIEW_OID_BYTES),
+    };
+    let outcome = service
+        .read_configuration(repository_path.to_str().expect("path"), &preview_identity, false)
+        .await
+        .expect("outcome");
+    assert!(matches!(
+        outcome,
+        PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository)
+    ));
+    assert!(scheduler.submitted_job_count() > 0);
+}
+
+#[tokio::test]
 async fn preview_start_reports_a_vanished_granted_repository() {
     let data = tempfile::tempdir().expect("preview data");
     let repository_path = data.path().join("repository");
@@ -1733,6 +1764,7 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
     assert_eq!(
         service
             .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+            .await
             .expect("missing image outcome"),
         PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)
     );
@@ -1742,7 +1774,9 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
     );
     invalid.store(true, Ordering::SeqCst);
     assert!(matches!(
-        service.configuration_source(&fixture.request.repository_path, &identity, &context, true),
+        service
+            .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+            .await,
         Err(Error::MicroVmRefused {
             stage: shared_errors::MicroVmStage::Artifact,
             reason: shared_errors::MicroVmRefusal::InvalidGuestDigest,
@@ -1751,6 +1785,7 @@ async fn preview_image_installed_after_startup_enables_configuration_and_launch(
     installed.store(true, Ordering::SeqCst);
     let configured = service
         .configuration_source(&fixture.request.repository_path, &identity, &context, true)
+        .await
         .expect("installed image configuration");
     let PreviewConfigurationOutcome::Draft(draft) = configured else {
         panic!("installed image did not enable configuration");

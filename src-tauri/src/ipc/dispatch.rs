@@ -149,7 +149,7 @@ fn global_operation_job(name: &str) -> Result<JobId, IpcError> {
     Ok(job)
 }
 
-pub(crate) fn scheduler() -> Result<&'static GitScheduler, shared_errors::Error> {
+pub fn scheduler() -> Result<&'static GitScheduler, shared_errors::Error> {
     SCHEDULER
         .get_or_init(|| GitScheduler::new(SchedulerLimits::default()))
         .as_ref()

@@ -499,7 +499,8 @@ fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Err
         &app_data_dir,
         available_resource_dir.as_deref(),
     )
-    .with_repository_scope(ngg::ipc::dispatch::repository_scope_handle());
+    .with_repository_scope(ngg::ipc::dispatch::repository_scope_handle())
+    .with_scheduler(ngg::ipc::dispatch::scheduler()?.clone());
     #[cfg(feature = "wdio-webdriver")]
     let mut preview_service = preview_service;
     #[cfg(feature = "wdio-webdriver")]

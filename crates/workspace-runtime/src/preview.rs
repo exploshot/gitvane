@@ -11,6 +11,7 @@ pub use agents::microvm::preview::{
     PreviewGuest, PreviewGuestLauncher, PreviewGuestStop, PreviewLaunchRequest,
     UnavailablePreviewLauncher,
 };
+use serde::Serialize;
 use shared_errors::{Error, MicroVmSessionId, Result};
 use shared_types::RepositoryIdentity;
 pub use shared_types::preview::PreviewGuestLimits;
@@ -25,9 +26,11 @@ use shared_types::preview::{
 use shared_types::repository_configuration::ResolutionContext;
 use store::{LocalDirectoryPath, RecordId, SqlStore};
 
+use crate::jobs::{GitOperationKind, GitScheduler, mutation_submission_job, named_job_for_scope};
 use crate::repository_scope::RepositoryScope;
 
 const INVALID_REQUEST: &str = "invalid preview request";
+const PREVIEW_REPOSITORY_JOB: &str = "preview-repository";
 const PREVIEW_STATE_POISONED: &str = "preview state is unavailable";
 const PREVIEW_PROJECT_ROOT_UNAVAILABLE: &str = "preview project root is unavailable";
 pub const PREVIEW_LOG_CAPACITY_BYTES: usize = store::PREVIEW_LOG_CAPACITY_BYTES;
@@ -198,6 +201,7 @@ pub struct PreviewService {
     owner_process_identity: Option<String>,
     peer: bool,
     repository_scope: Option<Arc<RepositoryScope>>,
+    scheduler: Option<GitScheduler>,
     #[cfg(feature = "wdio-preview-fixture")]
     wdio_fixture: Option<PreviewWdioFixture>,
 }
@@ -294,12 +298,43 @@ impl PreviewService {
         scope.with_valid_admission(&admission, || admission.with_binding(operation))
     }
 
-    pub fn admit_repository(&self, repository_path: &str) -> Result<()> {
-        self.with_repository(repository_path, || Ok(()))
+    pub fn with_scheduler(mut self, scheduler: GitScheduler) -> Self {
+        self.scheduler = Some(scheduler);
+        self
     }
 
-    fn admit_start_repository(&self, repository_path: &str) -> Result<Option<PreviewStartOutcome>> {
-        match self.admit_repository(repository_path) {
+    async fn scheduled_repository<T>(
+        &self,
+        repository_path: &str,
+        operation: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> Result<T>
+    where
+        T: Serialize + Clone + Send + 'static,
+    {
+        let (Some(scope), Some(scheduler)) = (&self.repository_scope, &self.scheduler) else {
+            return self.with_repository(repository_path, operation);
+        };
+        let path = PathBuf::from(repository_path);
+        scope.require_granted_repository_path(&path)?;
+        let job = mutation_submission_job(named_job_for_scope(PREVIEW_REPOSITORY_JOB, &path)?)?;
+        let scope = Arc::clone(scope);
+        scheduler
+            .run(GitOperationKind::Read, Some(path.clone()), Some(job), move |_| {
+                let admission = scope.admit(&path)?;
+                scope.with_valid_admission(&admission, || admission.with_binding(operation))
+            })
+            .await
+    }
+
+    pub async fn admit_repository(&self, repository_path: &str) -> Result<()> {
+        self.scheduled_repository(repository_path, || Ok(())).await
+    }
+
+    async fn admit_start_repository(
+        &self,
+        repository_path: &str,
+    ) -> Result<Option<PreviewStartOutcome>> {
+        match self.admit_repository(repository_path).await {
             Ok(()) => Ok(None),
             Err(error) if error.is_repository_unavailable() => {
                 Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
@@ -736,6 +771,7 @@ impl PreviewService {
             owner_process_identity: None,
             peer: true,
             repository_scope: None,
+            scheduler: None,
             #[cfg(feature = "wdio-preview-fixture")]
             wdio_fixture: None,
         }
@@ -761,6 +797,7 @@ impl PreviewService {
             owner_process_identity,
             peer: false,
             repository_scope: None,
+            scheduler: None,
             #[cfg(feature = "wdio-preview-fixture")]
             wdio_fixture: None,
         }
@@ -820,7 +857,7 @@ impl PreviewService {
         Ok(digest)
     }
 
-    pub fn configuration_source(
+    pub async fn configuration_source(
         &self,
         repository_path: &str,
         identity: &PreviewIdentity,
@@ -838,13 +875,19 @@ impl PreviewService {
             }) => return Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest)),
             Err(error) => return Err(error),
         };
-        Ok(crate::preview_configuration::preview_configuration(
-            repository_path,
-            &identity.revision,
-            context,
-            &|toolchain| images.get(toolchain).cloned(),
-            detection_only,
-        ))
+        let path = repository_path.to_owned();
+        let revision = identity.revision.clone();
+        let context = context.clone();
+        self.scheduled_repository(repository_path, move || {
+            Ok(crate::preview_configuration::preview_configuration(
+                &path,
+                &revision,
+                &context,
+                &|toolchain| images.get(toolchain).cloned(),
+                detection_only,
+            ))
+        })
+        .await
     }
 
     pub async fn configuration_context(
@@ -860,18 +903,6 @@ impl PreviewService {
         self.check_source(&request).await
     }
 
-    pub fn read_configuration_source(
-        &self,
-        repository_path: &str,
-        identity: &PreviewIdentity,
-        context: &ResolutionContext,
-        detection_only: bool,
-    ) -> Result<PreviewConfigurationOutcome> {
-        self.with_repository(repository_path, || {
-            self.configuration_source(repository_path, identity, context, detection_only)
-        })
-    }
-
     pub async fn read_configuration(
         &self,
         repository_path: &str,
@@ -882,7 +913,7 @@ impl PreviewService {
             Ok(context) => context,
             Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };
-        match self.read_configuration_source(repository_path, identity, &context, detection_only) {
+        match self.configuration_source(repository_path, identity, &context, detection_only).await {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
             }
@@ -1363,21 +1394,25 @@ impl PreviewService {
         &self,
         request: &StartPreviewRequest,
     ) -> std::result::Result<ResolutionContext, PreviewUnavailable> {
+        let repository_path = request.repository_path.clone();
         let (common, branch_name, worktree_identity, actual) = self
-            .with_repository(&request.repository_path, || {
-                let common = git_engine::repository_identity(&request.repository_path)?;
+            .scheduled_repository(&request.repository_path, move || {
+                let common = git_engine::repository_identity(&repository_path)?;
                 let (worktree_path, branch_name) =
-                    git_engine::preview_source_context(&request.repository_path)?;
+                    git_engine::preview_source_context(&repository_path)?;
                 let worktree_identity = RepositoryIdentity::from_directory(&worktree_path)
-                    .map_err(|_| Error::RepositoryPathUnavailable {
-                        path: worktree_path.clone(),
-                    })?;
+                    .map_err(|_| Error::RepositoryPathUnavailable { path: worktree_path.clone() })?
+                    .as_str()
+                    .to_owned();
                 let actual = RepositoryIdentity::from_directory(&common)
-                    .map_err(|_| Error::RepositoryPathUnavailable { path: common.clone() })?;
+                    .map_err(|_| Error::RepositoryPathUnavailable { path: common.clone() })?
+                    .as_str()
+                    .to_owned();
                 Ok((common, branch_name, worktree_identity, actual))
             })
+            .await
             .map_err(|_| PreviewUnavailable::Repository)?;
-        if actual.as_str() != request.identity.repository_identity {
+        if actual != request.identity.repository_identity {
             return Err(PreviewUnavailable::Repository);
         }
         let Some(common_text) = common.to_str() else {
@@ -1424,10 +1459,7 @@ impl PreviewService {
         ) {
             return Err(PreviewUnavailable::Revision);
         }
-        Ok(ResolutionContext {
-            branch_name,
-            worktree_identity: Some(worktree_identity.as_str().to_owned()),
-        })
+        Ok(ResolutionContext { branch_name, worktree_identity: Some(worktree_identity) })
     }
 
     pub async fn start(&self, request: StartPreviewRequest) -> Result<PreviewStartOutcome> {
@@ -1472,7 +1504,7 @@ impl PreviewService {
         if request.validate().is_err() {
             return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
         }
-        if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+        if let Some(outcome) = self.admit_start_repository(&request.repository_path).await? {
             return Ok(outcome);
         }
         if self.peer {
@@ -1502,13 +1534,14 @@ impl PreviewService {
         let context = match self.check_source(&request).await {
             Ok(context) => context,
             Err(reason) => {
-                if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+                if let Some(outcome) = self.admit_start_repository(&request.repository_path).await?
+                {
                     return Ok(outcome);
                 }
                 return Ok(PreviewStartOutcome::Unavailable(reason));
             }
         };
-        if let Some(outcome) = self.admit_start_repository(&request.repository_path)? {
+        if let Some(outcome) = self.admit_start_repository(&request.repository_path).await? {
             return Ok(outcome);
         }
         let settings = match self.store.get_preview_settings(request.identity.clone()) {
@@ -1635,7 +1668,7 @@ impl PreviewService {
             Ok((Err(error), record_failed)) => {
                 let cleanup_error = matches!(error, Error::LocalCheckCleanupFailed { .. });
                 self.fail_preparation(&session, cleanup_error)?;
-                if let Some(outcome) = self.admit_start_repository(&repository_path)? {
+                if let Some(outcome) = self.admit_start_repository(&repository_path).await? {
                     return Ok(outcome);
                 }
                 if git_engine::repository_metadata(&repository_path).is_err() {

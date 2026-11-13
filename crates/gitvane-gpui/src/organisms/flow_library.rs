@@ -8,11 +8,11 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     FLOW_CREATE_ID, FLOW_DIALOG_CANCEL_ID, FLOW_DIALOG_SELECTOR, FLOW_EMPTY_SELECTOR,
-    FLOW_IMPORT_ID, FLOW_IMPORT_SUBMIT_ID, FLOW_IMPORT_TEXT_ID, FLOW_LIST_ID, FLOW_NAME_ID,
-    FLOW_NEW_ID, FLOW_SEARCH_ID, FLOW_SELECTED_SELECTOR, flow_action_id, flow_row_selector,
+    FLOW_IMPORT_ID, FLOW_LIST_ID, FLOW_NAME_ID, FLOW_NEW_ID, FLOW_SEARCH_ID,
+    FLOW_SELECTED_SELECTOR, flow_action_id, flow_row_selector,
 };
 use crate::model::{
-    FlowAction, FlowDialog, FlowField, FlowLibraryModel, flow_duplicate_name, flow_state_label,
+    FlowAction, FlowField, FlowLibraryModel, flow_duplicate_name, flow_state_label,
 };
 use crate::molecules::{action_row, empty_state};
 use crate::theme;
@@ -34,68 +34,49 @@ fn toolbar(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> D
         .child(action_button(
             FLOW_IMPORT_ID,
             copy::FLOWS_IMPORT,
-            true,
-            action_click(on_action, FlowAction::OpenDialog(FlowDialog::Import)),
+            !model.pending(),
+            action_click(on_action, FlowAction::Import),
         ))
         .child(primary_button(
             FLOW_NEW_ID,
             copy::FLOWS_NEW,
             true,
-            action_click(on_action, FlowAction::OpenDialog(FlowDialog::New)),
+            action_click(on_action, FlowAction::OpenNew),
         ))
 }
 
-fn dialog(
-    model: &FlowLibraryModel,
-    kind: FlowDialog,
-    on_action: &ActionHandler<FlowAction>,
-) -> Div {
-    let (field, input, submit) = match kind {
-        FlowDialog::New => (
-            FlowField::NewName,
-            text_input(
-                FLOW_NAME_ID,
-                model.text(FlowField::NewName),
-                copy::FLOW_NAME_PLACEHOLDER,
-                model.focused() == Some(FlowField::NewName),
-                theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
-            ),
-            primary_button(
-                FLOW_CREATE_ID,
-                copy::FLOW_CREATE,
-                true,
-                action_click(on_action, FlowAction::SubmitDialog),
-            ),
-        ),
-        FlowDialog::Import => (
-            FlowField::ImportText,
-            text_input(
-                FLOW_IMPORT_TEXT_ID,
-                model.text(FlowField::ImportText),
-                copy::FLOW_IMPORT_PLACEHOLDER,
-                model.focused() == Some(FlowField::ImportText),
-                theme::SOURCE_EDITOR_MIN_HEIGHT_PX,
-            ),
-            primary_button(
-                FLOW_IMPORT_SUBMIT_ID,
-                copy::FLOW_IMPORT_SUBMIT,
-                true,
-                action_click(on_action, FlowAction::SubmitDialog),
-            ),
-        ),
-    };
+fn new_flow_form(model: &FlowLibraryModel, on_action: &ActionHandler<FlowAction>) -> Div {
+    let input = text_input(
+        FLOW_NAME_ID,
+        model.text(FlowField::NewName),
+        copy::FLOW_NAME_PLACEHOLDER,
+        model.focused() == Some(FlowField::NewName),
+        theme::SETTINGS_TEXT_MIN_HEIGHT_PX,
+    )
+    .on_click(action_click(on_action, FlowAction::Focus(FlowField::NewName)));
     div()
         .debug_selector(|| FLOW_DIALOG_SELECTOR.to_owned())
         .flex()
         .flex_col()
         .gap_2()
-        .child(input.on_click(action_click(on_action, FlowAction::Focus(field))))
-        .child(div().flex().gap_3().child(submit).child(action_button(
-            FLOW_DIALOG_CANCEL_ID,
-            copy::FLOW_DIALOG_CANCEL,
-            true,
-            action_click(on_action, FlowAction::CloseDialog),
-        )))
+        .child(input)
+        .child(
+            div()
+                .flex()
+                .gap_3()
+                .child(primary_button(
+                    FLOW_CREATE_ID,
+                    copy::FLOW_CREATE,
+                    model.can_create(),
+                    action_click(on_action, FlowAction::Create),
+                ))
+                .child(action_button(
+                    FLOW_DIALOG_CANCEL_ID,
+                    copy::FLOW_DIALOG_CANCEL,
+                    true,
+                    action_click(on_action, FlowAction::CloseNew),
+                )),
+        )
 }
 
 fn row(summary: &FlowSummary, selected: bool, on_action: &ActionHandler<FlowAction>) -> Div {
@@ -155,7 +136,7 @@ pub fn flow_library(model: &FlowLibraryModel, on_action: &ActionHandler<FlowActi
         .gap_3()
         .p(gpui::px(theme::PANEL_PADDING_X_PX))
         .child(toolbar(model, on_action))
-        .children(model.dialog().map(|kind| dialog(model, kind, on_action)))
+        .children(model.creating().then(|| new_flow_form(model, on_action)))
         .children(model.selected().map(selected_header))
         .child(if rows.is_empty() {
             empty_state(copy::FLOWS_EMPTY_LIBRARY, None, FLOW_EMPTY_SELECTOR).into_any_element()

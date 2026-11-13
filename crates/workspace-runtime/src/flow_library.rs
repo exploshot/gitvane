@@ -1,22 +1,37 @@
-use shared_errors::{Error, Result};
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use shared_errors::{Error, FlowRejection, Result};
 use shared_types::flow::{FlowRecord, FlowSummary};
 use store::SqlStore;
 
-use crate::flows;
+use crate::flows::{self, MAX_FLOW_YAML_BYTES};
+use crate::random_hex::random_hex;
 
 const FLOW_ID_PREFIX: &str = "flow-";
 const FLOW_ID_RANDOM_BYTES: usize = 16;
-const FLOW_ID_UNAVAILABLE: &str = "flow id randomness is unavailable";
+
+fn flow_error(reason: FlowRejection) -> Error {
+    Error::Flow { reason }
+}
 
 fn new_flow_id() -> Result<String> {
-    let mut bytes = [0u8; FLOW_ID_RANDOM_BYTES];
-    getrandom::fill(&mut bytes)
-        .map_err(|_| Error::Validation { reason: FLOW_ID_UNAVAILABLE.to_string() })?;
-    let mut id = String::from(FLOW_ID_PREFIX);
-    for byte in bytes {
-        id.push_str(&format!("{byte:02x}"));
+    let random = random_hex::<FLOW_ID_RANDOM_BYTES>()
+        .map_err(|_| flow_error(FlowRejection::IdUnavailable))?;
+    Ok(format!("{FLOW_ID_PREFIX}{random}"))
+}
+
+fn read_flow_file(path: &Path) -> Result<String> {
+    let file = File::open(path).map_err(|_| flow_error(FlowRejection::FileUnreadable))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_FLOW_YAML_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| flow_error(FlowRejection::FileUnreadable))?;
+    if bytes.len() > MAX_FLOW_YAML_BYTES {
+        return Err(flow_error(FlowRejection::Yaml));
     }
-    Ok(id)
+    String::from_utf8(bytes).map_err(|_| flow_error(FlowRejection::Yaml))
 }
 
 pub async fn list(store: &SqlStore) -> Result<Vec<FlowSummary>> {
@@ -56,4 +71,11 @@ pub async fn import_yaml(store: &SqlStore, yaml: &str) -> Result<FlowRecord> {
 pub async fn set_archived(store: &SqlStore, id: String, archived: bool) -> Result<FlowSummary> {
     flows::ensure_builtin(store).await?;
     store.set_flow_archived(id, archived).await
+}
+
+pub async fn import_file(store: &SqlStore, path: PathBuf) -> Result<FlowRecord> {
+    let yaml = tokio::task::spawn_blocking(move || read_flow_file(&path))
+        .await
+        .map_err(|_| flow_error(FlowRejection::FileUnreadable))??;
+    import_yaml(store, &yaml).await
 }

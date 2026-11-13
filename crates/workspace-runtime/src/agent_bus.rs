@@ -1,3 +1,4 @@
+use crate::random_hex::random_hex;
 use serde::Serialize;
 use shared_errors::{AgentBusRejection, Error, Result};
 use shared_types::AgentRunId;
@@ -1223,9 +1224,7 @@ fn delivery_state(state: &str) -> Result<DeliveryState> {
 }
 
 fn new_id() -> Result<String> {
-    let mut bytes = [0_u8; BUS_ID_BYTES];
-    getrandom::fill(&mut bytes).map_err(|_| storage_error())?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    random_hex::<BUS_ID_BYTES>().map_err(|_| storage_error())
 }
 
 fn reject(reason: AgentBusRejection) -> Error {

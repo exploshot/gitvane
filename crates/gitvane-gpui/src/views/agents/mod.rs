@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Div, Entity, FocusHandle, KeyDownEvent,
-    MouseButton, MouseDownEvent, Render, WeakEntity, Window, div,
+    MouseButton, MouseDownEvent, PathPromptOptions, Render, WeakEntity, Window,
 };
 
 use super::settings::report_to;
@@ -15,10 +15,11 @@ use crate::element_ids::{AGENTS_TAB_FLOWS_ID, AGENTS_VIEW_SELECTOR};
 use crate::flow_backend::FlowBackend;
 use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKind};
-use crate::model::{FlowAction, FlowDialog, FlowField, FlowLibraryModel, FlowListing};
+use crate::model::{FlowAction, FlowField, FlowLibraryModel, FlowListing};
 use crate::molecules::{CentreTabView, centre_bar, centre_tab, tab_track, untitled_panel_header};
 use crate::organisms::flow_library;
 use crate::runtime::RuntimeFuture;
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
 pub struct AgentsView {
     backend: FlowBackend,
@@ -26,6 +27,7 @@ pub struct AgentsView {
     jobs: Entity<BackgroundJobs>,
     focus: FocusHandle,
     model: FlowLibraryModel,
+    loaded: bool,
 }
 
 impl AgentsView {
@@ -41,6 +43,7 @@ impl AgentsView {
             jobs,
             focus: cx.focus_handle(),
             model: FlowLibraryModel::default(),
+            loaded: false,
         }
     }
 
@@ -48,7 +51,11 @@ impl AgentsView {
         window.focus(&self.focus, cx);
     }
 
-    pub fn load(&mut self, cx: &mut Context<Self>) {
+    pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.loaded {
+            return;
+        }
+        self.loaded = true;
         let work = self.backend.load();
         self.run(
             copy::JOB_LOADING_FLOWS,
@@ -68,24 +75,86 @@ impl AgentsView {
         cx: &mut Context<Self>,
     ) {
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
+        self.model.set_pending(true);
+        cx.notify();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, label, work, cx).await;
             let Some(view) = this.upgrade() else {
                 return;
             };
-            view.update(cx, |view, cx| match outcome {
-                Ok(listing) => {
-                    view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
-                    view.model.apply(listing);
-                    cx.notify();
+            view.update(cx, |view, cx| {
+                view.model.set_pending(false);
+                match outcome {
+                    Ok(listing) => {
+                        view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
+                        view.model.apply(listing);
+                    }
+                    Err(error) => report_to(
+                        &view.messages,
+                        group,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        failure,
+                        error.to_string(),
+                        cx,
+                    ),
                 }
-                Err(error) => report_to(
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if !self.model.can_create() {
+            return;
+        }
+        let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
+        self.run(
+            copy::JOB_CREATING_FLOW,
+            copy::FLOWS_CREATE_FAILED,
+            copy::FLOWS_ACTION_GROUP,
+            work,
+            cx,
+        );
+    }
+
+    fn pick_import(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(copy::FLOWS_IMPORT_PROMPT.into()),
+        });
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = match picked.await {
+                Ok(Ok(Some(paths))) => Ok(paths.into_iter().next()),
+                Ok(Ok(None)) => Ok(None),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let Some(view) = this.upgrade() else {
+                return;
+            };
+            view.update(cx, |view, cx| match outcome {
+                Ok(Some(path)) if !view.model.pending() => {
+                    let work = view.backend.import(path);
+                    view.run(
+                        copy::JOB_IMPORTING_FLOW,
+                        copy::FLOWS_IMPORT_FAILED,
+                        copy::FLOWS_ACTION_GROUP,
+                        work,
+                        cx,
+                    );
+                }
+                Ok(_) => {}
+                Err(reason) => report_to(
                     &view.messages,
-                    group,
+                    copy::FLOWS_ACTION_GROUP,
                     MessageKind::FlowLibraryFailed,
                     None,
-                    failure,
-                    error.to_string(),
+                    copy::FLOWS_PICK_FAILED,
+                    reason,
                     cx,
                 ),
             });
@@ -93,38 +162,15 @@ impl AgentsView {
         .detach();
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        match self.model.dialog() {
-            Some(FlowDialog::New) => {
-                let work = self.backend.create(self.model.text(FlowField::NewName).to_owned());
-                self.run(
-                    copy::JOB_CREATING_FLOW,
-                    copy::FLOWS_CREATE_FAILED,
-                    copy::FLOWS_ACTION_GROUP,
-                    work,
-                    cx,
-                );
-            }
-            Some(FlowDialog::Import) => {
-                let work = self.backend.import(self.model.text(FlowField::ImportText).to_owned());
-                self.run(
-                    copy::JOB_IMPORTING_FLOW,
-                    copy::FLOWS_IMPORT_FAILED,
-                    copy::FLOWS_ACTION_GROUP,
-                    work,
-                    cx,
-                );
-            }
-            None => {}
-        }
-    }
-
     fn flow_action(&mut self, action: FlowAction, cx: &mut Context<Self>) {
         match action {
+            FlowAction::Import | FlowAction::Duplicate { .. } | FlowAction::SetArchived { .. }
+                if self.model.pending() => {}
             FlowAction::Focus(field) => self.model.focus(Some(field)),
-            FlowAction::OpenDialog(dialog) => self.model.open_dialog(dialog),
-            FlowAction::CloseDialog => self.model.close_dialog(),
-            FlowAction::SubmitDialog => self.submit(cx),
+            FlowAction::OpenNew => self.model.open_new(),
+            FlowAction::CloseNew => self.model.close_new(),
+            FlowAction::Create => self.submit(cx),
+            FlowAction::Import => self.pick_import(cx),
             FlowAction::Open(id) => self.model.select(id),
             FlowAction::Duplicate { id, name } => {
                 let work = self.backend.duplicate(id, name);
@@ -153,11 +199,10 @@ impl AgentsView {
         let Some(field) = self.model.focused() else {
             return;
         };
-        let multiline = field == FlowField::ImportText;
-        match field_key(self.model.text(field), &event.keystroke, multiline) {
+        match field_key(self.model.text(field), &event.keystroke, false) {
             FieldKey::Edit(text) => self.model.set_text(field, text),
             FieldKey::Submit if field == FlowField::NewName => self.submit(cx),
-            FieldKey::Leave if self.model.dialog().is_some() => self.model.close_dialog(),
+            FieldKey::Leave if self.model.creating() => self.model.close_new(),
             FieldKey::Submit | FieldKey::Next | FieldKey::Leave | FieldKey::Idle => return,
         }
         cx.notify();
@@ -197,6 +242,7 @@ impl Render for AgentsView {
             .flex_1()
             .debug_selector(|| AGENTS_VIEW_SELECTOR.to_owned())
             .track_focus(&self.focus)
+            .when(self.model.focused().is_some(), |view| view.key_context(TEXT_FIELD_CONTEXT))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),

@@ -234,11 +234,7 @@ impl AppShell {
         let flow_backend = backend.flow_backend();
         let agents_messages = messages.clone();
         let agents_jobs = jobs.clone();
-        let agents = cx.new(|cx| {
-            let mut view = AgentsView::new(flow_backend, agents_messages, agents_jobs, cx);
-            view.load(cx);
-            view
-        });
+        let agents = cx.new(|cx| AgentsView::new(flow_backend, agents_messages, agents_jobs, cx));
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
@@ -961,6 +957,11 @@ impl AppShell {
     fn show_page(&mut self, cx: &mut Context<Self>) {
         self.focus_settings = self.navigation.page() == ShellPage::Settings;
         self.focus_agents = self.navigation.page() == ShellPage::Agents;
+        if self.focus_agents
+            && let Some(agents) = &self.agents
+        {
+            agents.update(cx, |view, cx| view.ensure_loaded(cx));
+        }
         cx.notify();
     }
 
@@ -1079,7 +1080,7 @@ impl AppShell {
     }
 
     fn repository_shortcut(&mut self, shortcut: RepositoryShortcut, cx: &mut Context<Self>) {
-        if self.navigation.page() == ShellPage::Settings {
+        if self.navigation.page() != ShellPage::Workspace {
             return;
         }
         if let Some(view) = self.repository_view() {

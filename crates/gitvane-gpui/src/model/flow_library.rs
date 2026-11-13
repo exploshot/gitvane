@@ -6,21 +6,15 @@ use crate::copy;
 pub enum FlowField {
     Search,
     NewName,
-    ImportText,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlowDialog {
-    New,
-    Import,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FlowAction {
     Focus(FlowField),
-    OpenDialog(FlowDialog),
-    CloseDialog,
-    SubmitDialog,
+    OpenNew,
+    CloseNew,
+    Create,
+    Import,
     Open(String),
     Duplicate { id: String, name: String },
     SetArchived { id: String, archived: bool },
@@ -36,8 +30,8 @@ pub struct FlowLibraryModel {
     summaries: Vec<FlowSummary>,
     query: String,
     new_name: String,
-    import_text: String,
-    dialog: Option<FlowDialog>,
+    creating: bool,
+    pending: bool,
     focus: Option<FlowField>,
     selected: Option<String>,
 }
@@ -46,7 +40,7 @@ impl FlowLibraryModel {
     pub fn apply(&mut self, listing: FlowListing) {
         if let Some(id) = listing.opened {
             self.selected = Some(id);
-            self.close_dialog();
+            self.close_new();
         }
         self.summaries = listing.summaries;
     }
@@ -83,8 +77,20 @@ impl FlowLibraryModel {
         &self.query
     }
 
-    pub fn dialog(&self) -> Option<FlowDialog> {
-        self.dialog
+    pub fn creating(&self) -> bool {
+        self.creating
+    }
+
+    pub fn pending(&self) -> bool {
+        self.pending
+    }
+
+    pub fn set_pending(&mut self, pending: bool) {
+        self.pending = pending;
+    }
+
+    pub fn can_create(&self) -> bool {
+        !self.pending && !self.new_name.trim().is_empty()
     }
 
     pub fn focused(&self) -> Option<FlowField> {
@@ -99,7 +105,6 @@ impl FlowLibraryModel {
         match field {
             FlowField::Search => &self.query,
             FlowField::NewName => &self.new_name,
-            FlowField::ImportText => &self.import_text,
         }
     }
 
@@ -107,22 +112,17 @@ impl FlowLibraryModel {
         match field {
             FlowField::Search => self.query = text,
             FlowField::NewName => self.new_name = text,
-            FlowField::ImportText => self.import_text = text,
         }
     }
 
-    pub fn open_dialog(&mut self, dialog: FlowDialog) {
-        self.dialog = Some(dialog);
-        self.focus = Some(match dialog {
-            FlowDialog::New => FlowField::NewName,
-            FlowDialog::Import => FlowField::ImportText,
-        });
+    pub fn open_new(&mut self) {
+        self.creating = true;
+        self.focus = Some(FlowField::NewName);
     }
 
-    pub fn close_dialog(&mut self) {
-        self.dialog = None;
+    pub fn close_new(&mut self) {
+        self.creating = false;
         self.new_name.clear();
-        self.import_text.clear();
         self.focus = Some(FlowField::Search);
     }
 }

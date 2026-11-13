@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use shared_types::flow::FlowRecord;
@@ -42,10 +43,10 @@ impl FlowBackend {
         })
     }
 
-    pub fn import(&self, yaml: String) -> RuntimeFuture<FlowListing> {
+    pub fn import(&self, path: PathBuf) -> RuntimeFuture<FlowListing> {
         let store = Arc::clone(&self.store);
         run_on(&self.handle, async move {
-            let created = flow_library::import_yaml(&store, &yaml).await?;
+            let created = flow_library::import_file(&store, path).await?;
             listing(&store, Some(created)).await
         })
     }

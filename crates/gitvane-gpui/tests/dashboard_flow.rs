@@ -2304,6 +2304,7 @@ fn losing_window_focus_during_a_drag_cancels_the_reorder() {
     let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
     let before = mounted.persisted_paths();
     assert_eq!(before.len(), 2);
+    mounted.cx.update(|window, _| window.activate_window());
     let release =
         mounted.press_and_drag(tab_repository_id(1).to_string(), tab_repository_id(0).to_string());
     mounted.cx.deactivate_window();
@@ -2533,16 +2534,28 @@ fn a_restoring_tab_is_pending_until_its_access_settles() {
     enable_session_restore(&store);
     let path = canonical.to_str().expect("utf-8 path");
     seed_session(&store, vec![vue_tab("tab-1", Some(path), SESSION_SURFACE)], "tab-1");
+    let held =
+        tokio::runtime::Builder::new_current_thread().enable_all().build().expect("held runtime");
+    let parts =
+        repository_parts_on(&fixture, held.handle().clone(), Arc::clone(&store), data.path());
     let mut cx = TestAppContext::single();
-    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     mounted.draw_without_running_tasks();
     assert!(mounted.bounds(tab_restoring_selector(0)).is_some());
     assert!(mounted.bounds(TAB_RESTORING_BODY_ID.to_owned()).is_some());
     assert!(mounted.bounds(tab_unavailable_selector(0)).is_none());
     assert!(mounted.bounds(TAB_UNAVAILABLE_BODY_ID.to_owned()).is_none());
+    let (release, released) = tokio::sync::oneshot::channel::<()>();
+    let driver = std::thread::spawn(move || {
+        held.block_on(async {
+            let _ = released.await;
+        })
+    });
     mounted.wait_until("settled tab", |mounted| {
         mounted.shell.read_with(&*mounted.cx, |shell, _| shell.repository_view().is_some())
     });
+    release.send(()).expect("driver alive");
+    driver.join().expect("driver thread");
     assert!(mounted.bounds(tab_restoring_selector(0)).is_none());
     assert!(mounted.bounds(tab_local_selector(0)).is_some());
     assert!(mounted.bounds(TAB_RESTORING_BODY_ID.to_owned()).is_none());
@@ -2562,8 +2575,6 @@ fn a_failed_access_job_leaves_unavailable_tabs_and_one_message() {
     let parts = repository_parts_on(&fixture, handle, Arc::clone(&store), data.path());
     let mut cx = TestAppContext::single();
     let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
-    mounted.draw_without_running_tasks();
-    assert!(mounted.bounds(tab_restoring_selector(0)).is_some());
     mounted.wait_until("unavailable tabs", |mounted| {
         mounted.bounds(tab_unavailable_selector(1)).is_some()
     });

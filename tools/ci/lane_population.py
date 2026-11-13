@@ -367,7 +367,7 @@ EXPECTED_NAME_DIGESTS = {
     'gitvane-gpui/dashboard_flow': 'eae2cce074104f8e0165ac03dde9b20a6789e62af4c2291d1aaaa6c7bb994e1a',
     'gitvane-gpui/footer_parity': '81151dda4badf9740e897b28d885c47b7258c40f9248b26ff8999e5ee53d018e',
     'gitvane-gpui/command_palette': '96e19a63e7234b72107f83dacda5412e42beb73212d476f95b3b06411e14df4c',
-    'gitvane-gpui/surface_exclusivity': '18842705b0b732493111b0a2c32edecfc12dfcc72e9280b398929e1dcc04570c',
+    'gitvane-gpui/surface_exclusivity': '5196f66b60012d0cb22a9f966efd28a2876c6e78f23c18466f12885673e74421',
     'gitvane-gpui/ref_reveal': '4af4366a0a97e66002ff373737f0a4d0550b86a52741f0a51380d5d6a051ec12',
     'gitvane-gpui/worktree_inspection': '0e1b7e492b8bdc557018e6c1a98af54ce94b89405994c663a2ede60914d89488',
     'gitvane-gpui/history_job': '2e9cf2159a00255af9322a8d93118aacb5e60e325d53de2347f193fa64340899',

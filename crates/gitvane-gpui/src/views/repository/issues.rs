@@ -254,23 +254,16 @@ impl RepositoryView {
 
     fn start_issue_work(&mut self, operation: MutationOperation, cx: &mut Context<Self>) {
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
-        let messages = self.messages.clone();
-        let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_STARTING_ISSUE_WORK, working, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| match outcome {
-                    Ok(_) => {
-                        view.announce(copy::ISSUE_BRANCH_CREATED, cx);
-                        view.reload(cx);
-                    }
-                    Err(error) => {
-                        view.report_operation_error(copy::ISSUE_BRANCH_FAILED, &error, cx)
-                    }
-                });
-            }
-        })
-        .detach();
+        self.spawn_issue_write(
+            copy::JOB_STARTING_ISSUE_WORK,
+            copy::ISSUE_BRANCH_FAILED,
+            working,
+            |view, _, cx| {
+                view.announce(copy::ISSUE_BRANCH_CREATED, cx);
+                view.reload(cx);
+            },
+            cx,
+        );
     }
 
     pub(super) fn issues_panel(
@@ -341,8 +334,8 @@ impl RepositoryView {
         };
         let entity = cx.entity();
         let on_hover: CardHover =
-            Rc::new(move |id: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_issue_card(id, entered, pointer, cx))
+            Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_issue_card(key, entered, pointer, cx))
             });
         issues_panel(props, &self.issues_handler(cx), &on_hover)
     }

@@ -105,9 +105,7 @@ impl IssuesAction {
     pub fn writes(self) -> bool {
         matches!(
             self,
-            Self::OpenIssue(_)
-                | Self::Link(_)
-                | Self::LoadTransitions
+            Self::LoadTransitions
                 | Self::ApplyTransition(_)
                 | Self::PostComment
                 | Self::LinkPullRequest

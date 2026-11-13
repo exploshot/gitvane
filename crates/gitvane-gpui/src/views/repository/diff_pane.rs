@@ -104,6 +104,7 @@ impl RepositoryView {
             return;
         }
         self.diff_closed = closed;
+        self.dismiss_dependency_card();
         self.persist_diff_pane(cx);
         cx.notify();
     }

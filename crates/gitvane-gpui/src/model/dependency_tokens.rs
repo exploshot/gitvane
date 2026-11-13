@@ -25,6 +25,12 @@ pub struct DependencyCardView {
     pub row: DependencyDetailRowView,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum TokenPointer<'a> {
+    Over(Option<&'a str>),
+    Left(u32),
+}
+
 #[derive(Debug)]
 struct TokenSite {
     start: usize,
@@ -126,16 +132,25 @@ impl DependencyTokens {
         self.cards.get(key)
     }
 
-    pub fn pointer_over(&mut self, key: Option<&str>) -> Option<(String, bool)> {
-        if self.hovered.as_deref() == key {
-            return None;
-        }
-        match key {
-            Some(entered) => {
+    pub fn pointer(&mut self, pointer: TokenPointer) -> Option<(String, bool)> {
+        match pointer {
+            TokenPointer::Over(key) if self.hovered.as_deref() == key => None,
+            TokenPointer::Over(Some(entered)) => {
                 self.hovered = Some(entered.to_owned());
                 Some((entered.to_owned(), true))
             }
-            None => self.hovered.take().map(|left| (left, false)),
+            TokenPointer::Over(None) => self.hovered.take().map(|left| (left, false)),
+            TokenPointer::Left(line) => {
+                let prefix = format!("{line}:");
+                if !self.hovered.as_deref()?.starts_with(&prefix) {
+                    return None;
+                }
+                self.hovered.take().map(|left| (left, false))
+            }
         }
+    }
+
+    pub fn clear_hover(&mut self) {
+        self.hovered = None;
     }
 }

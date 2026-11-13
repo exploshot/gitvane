@@ -118,7 +118,7 @@ pub use dependency_insights::{
     DependencyDetailView, DependencyFindingView, DependencyInsightsModel, DependencyLoad,
     DependencyRowView,
 };
-pub use dependency_tokens::{DependencyCardView, LineToken};
+pub use dependency_tokens::{DependencyCardView, LineToken, TokenPointer};
 pub use detail::{
     CommitHeader, DetailEffect, DetailModel, DetailStatus, FileEntry, FileStats, LineCounts,
     StatCells, StatsTruncation, StatusCode, Unavailable,

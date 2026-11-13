@@ -800,6 +800,7 @@ impl RepositoryView {
 
     fn close_panels(&mut self) {
         self.card.dismiss();
+        self.dismiss_dependency_card();
         self.toolbar_menu = None;
         RepositorySurfaces {
             commands: &mut self.commands,
@@ -1441,7 +1442,7 @@ impl RepositoryView {
     fn load_diff(&mut self, sha: &str, parents: Vec<String>, cx: &mut Context<Self>) {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         self.dependencies.set_commit(sha, &parents);
-        self.dependency_card.dismiss();
+        self.dismiss_dependency_card();
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
         self.load_diff_with(&short, loading, DiffSlot::History, cx);
     }

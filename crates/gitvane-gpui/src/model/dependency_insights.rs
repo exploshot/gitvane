@@ -8,7 +8,7 @@ use shared_types::{
     ReleaseAvailability, ReleaseState,
 };
 
-use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken};
+use super::dependency_tokens::{DependencyCardView, DependencyTokens, LineToken, TokenPointer};
 use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::times::fetched_label;
@@ -307,8 +307,12 @@ impl DependencyInsightsModel {
         self.tokens.card(key)
     }
 
-    pub fn pointer_over(&mut self, key: Option<&str>) -> Option<(String, bool)> {
-        self.tokens.pointer_over(key)
+    pub fn pointer(&mut self, pointer: TokenPointer) -> Option<(String, bool)> {
+        self.tokens.pointer(pointer)
+    }
+
+    pub fn clear_token_hover(&mut self) {
+        self.tokens.clear_hover();
     }
 
     pub fn fail_detail(&mut self, generation: u64) -> bool {

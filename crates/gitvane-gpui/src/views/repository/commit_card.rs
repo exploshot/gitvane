@@ -5,7 +5,7 @@ use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEn
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, cursor_target,
+    CardKey, CardTimer, CommitCard, CommitCardView, SelectionGesture, TokenPointer, cursor_target,
     scroll_into_view,
 };
 use crate::theme;
@@ -52,11 +52,11 @@ impl RepositoryView {
 
     pub(super) fn hover_dependency_token(
         &mut self,
-        key: Option<&str>,
+        token: TokenPointer,
         pointer: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        let Some((key, entered)) = self.dependencies.pointer_over(key) else {
+        let Some((key, entered)) = self.dependencies.pointer(token) else {
             return;
         };
         self.hover_card(|view| &mut view.dependency_card, &key, entered, pointer, cx);

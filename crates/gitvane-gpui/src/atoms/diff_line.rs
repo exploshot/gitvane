@@ -10,10 +10,10 @@ use shared_types::DiffLineOrigin;
 
 use crate::copy;
 use crate::element_ids::{DIFF_GUTTER_SELECTOR, DIFF_MARKER_SELECTOR, DIFF_TOKEN_TEXT_ID};
-use crate::model::{Emphasis, LineToken, SyntaxKind, text_runs};
+use crate::model::{Emphasis, LineToken, SyntaxKind, TokenPointer, text_runs};
 use crate::theme;
 
-pub type TokenHover = Rc<dyn Fn(Option<&str>, Point<Pixels>, &mut App)>;
+pub type TokenHover = Rc<dyn Fn(TokenPointer, Point<Pixels>, &mut App)>;
 
 pub struct LineDecoration<'a> {
     pub tokens: &'a [LineToken],
@@ -147,7 +147,7 @@ fn with_tokens(
         .filter_map(|pair| {
             let segment = pair[0]..pair[1];
             let base = marks.iter().find(|(range, _)| range.contains(&segment.start));
-            let token = tokens.iter().find(|token| token.range.contains(&segment.start));
+            let token = token_at(tokens, segment.start);
             let style = match (base, token) {
                 (None, None) => return None,
                 (Some((_, style)), None) => *style,
@@ -192,6 +192,7 @@ pub fn decorated_diff_line(
             let tokens = decoration.tokens.to_vec();
             let on_move = Rc::clone(decoration.on_token);
             let on_leave = Rc::clone(decoration.on_token);
+            let line = decoration.line;
             div()
                 .id((DIFF_TOKEN_TEXT_ID, decoration.line as usize))
                 .flex_1()
@@ -202,11 +203,11 @@ pub fn decorated_diff_line(
                         .ok()
                         .and_then(|index| token_at(&tokens, index))
                         .map(|token| token.key.as_str());
-                    on_move(key, event.position, cx)
+                    on_move(TokenPointer::Over(key), event.position, cx)
                 })
                 .on_hover(move |hovered, window, cx| {
                     if !*hovered {
-                        on_leave(None, window.mouse_position(), cx)
+                        on_leave(TokenPointer::Left(line), window.mouse_position(), cx)
                     }
                 })
                 .child(styled)

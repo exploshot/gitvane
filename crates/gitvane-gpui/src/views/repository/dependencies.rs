@@ -8,7 +8,7 @@ use shared_types::AdvisoryCorpusSyncOutcome;
 use crate::atoms::{ActionHandler, HoverHandler, TokenHover};
 use crate::copy;
 use crate::jobs::track;
-use crate::model::DependencyAction;
+use crate::model::{DependencyAction, TokenPointer};
 use crate::molecules::{dependency_hovercard, hovercard_host};
 use crate::organisms::dependency_banner;
 use crate::runtime::DependencyDetailRequest;
@@ -68,9 +68,14 @@ impl RepositoryView {
 
     pub(super) fn dependency_token_hover(&self, cx: &mut Context<Self>) -> TokenHover {
         let entity = cx.entity();
-        Rc::new(move |key: Option<&str>, pointer: Point<Pixels>, cx: &mut App| {
-            entity.update(cx, |this, cx| this.hover_dependency_token(key, pointer, cx))
+        Rc::new(move |token: TokenPointer, pointer: Point<Pixels>, cx: &mut App| {
+            entity.update(cx, |this, cx| this.hover_dependency_token(token, pointer, cx))
         })
+    }
+
+    pub(super) fn dismiss_dependency_card(&mut self) {
+        self.dependency_card.dismiss();
+        self.dependencies.clear_token_hover();
     }
 
     pub(super) fn dependency_card_host(&self, cx: &mut Context<Self>) -> Option<Deferred> {

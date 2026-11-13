@@ -185,6 +185,10 @@ impl RepositoryPullRequestsModel {
         &mut self.local_form
     }
 
+    pub fn preview(&self) -> &PreviewModel {
+        &self.preview
+    }
+
     pub fn preview_mut(&mut self) -> &mut PreviewModel {
         &mut self.preview
     }

@@ -23,7 +23,7 @@ pub fn ci_insights_panel(
     on_action: &ActionHandler<RepositoryPullRequestsAction>,
 ) -> Div {
     let content = match body {
-        CiInsightsBody::Loading => empty_state(copy::CI_LOADING, None, CI_NOTICE_SELECTOR),
+        CiInsightsBody::Loading => div(),
         CiInsightsBody::Notice(line) => empty_state(line, None, CI_NOTICE_SELECTOR),
         CiInsightsBody::Ready(view) => report(view),
     };

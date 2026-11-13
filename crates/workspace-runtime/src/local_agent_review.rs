@@ -3,7 +3,7 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use git_engine::{ListLocalReviewThreadsOutcome, LocalPullRequest, OpenLocalPullRequestOutcome};
 use rustix::fs::{FlockOperation, Mode, OFlags, flock, open, openat};
 use serde::{Deserialize, Serialize};
-use shared_errors::{AgentRunError, Error, Result};
+use shared_errors::{AgentRunError, Error, JobCancellationCause, Result};
 use shared_types::agent_runtime::{
     AgentRun, AgentRunId, AgentRunInput, AgentRunOutput, AgentRunRequest, BoundedText,
     IsolationClass, MAX_AGENT_RUN_TEXT_BYTES, RunFailure, RunKind, RunState, RunTerminal,
@@ -28,6 +28,8 @@ const MAX_REPLACEMENT_BYTES: usize = 8192;
 const RETENTION_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 const MILLIS_PER_SECOND: i64 = 1000;
 const NO_TOKIO_RUNTIME: &str = "local agent review requires an active Tokio runtime";
+const REVIEW_CANCEL_KEY: &str = "local-agent-review";
+const REVIEW_CANCEL_REASON: &str = "cancelled by the user";
 const RUN_WAIT: Duration = Duration::from_secs(3600);
 const QUEUED_POLL: Duration = Duration::from_millis(500);
 const CANCEL_ATTEMPTS: usize = 3;
@@ -181,15 +183,63 @@ pub async fn await_review_output(
     }
 }
 
+async fn submit_review(services: &RunServices, mut request: AgentRunRequest) -> Result<AgentRunId> {
+    request.required_isolation = services.effective_isolation()?;
+    Ok(services.submit(request).await?.run_id)
+}
+
 impl LocalReviewer for RunServices {
     fn review<'a>(
         &'a self,
-        mut request: AgentRunRequest,
+        request: AgentRunRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
         Box::pin(async move {
-            request.required_isolation = self.effective_isolation()?;
-            let run = self.submit(request).await?;
-            await_review_output(self, run.run_id, RUN_WAIT, QUEUED_POLL).await
+            let run_id = submit_review(self, request).await?;
+            await_review_output(self, run_id, RUN_WAIT, QUEUED_POLL).await
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReviewCancel(Arc<tokio::sync::Notify>);
+
+impl ReviewCancel {
+    pub fn cancel(&self) {
+        self.0.notify_one();
+    }
+}
+
+pub struct CancellableReviewer {
+    services: Arc<RunServices>,
+    cancel: ReviewCancel,
+}
+
+impl CancellableReviewer {
+    pub fn new(services: Arc<RunServices>, cancel: ReviewCancel) -> Self {
+        Self { services, cancel }
+    }
+}
+
+impl LocalReviewer for CancellableReviewer {
+    fn review<'a>(
+        &'a self,
+        request: AgentRunRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async move {
+            let services = self.services.as_ref();
+            let run_id = submit_review(services, request).await?;
+            tokio::select! {
+                output = await_review_output(services, run_id, RUN_WAIT, QUEUED_POLL) => output,
+                () = self.cancel.0.notified() => {
+                    cancel_review_run(services, run_id, QUEUED_POLL).await?;
+                    Err(Error::JobCancelled {
+                        query_key: REVIEW_CANCEL_KEY.to_owned(),
+                        sequence: 0,
+                        reason: REVIEW_CANCEL_REASON.to_owned(),
+                        cause: JobCancellationCause::RequestedByUser,
+                    })
+                }
+            }
         })
     }
 }

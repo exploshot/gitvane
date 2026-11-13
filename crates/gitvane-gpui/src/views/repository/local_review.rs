@@ -10,7 +10,7 @@ use super::{DiffSlot, RepositoryView};
 use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_ROW_PREFIX};
-use crate::jobs::track;
+use crate::jobs::{is_cancelled, track};
 use crate::model::{
     DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
 };
@@ -123,6 +123,7 @@ impl RepositoryView {
             LocalReviewAction::SendReply => self.reply_local_review_thread(cx),
             LocalReviewAction::SelectFile(index) => self.select_local_review_file(index, cx),
             LocalReviewAction::ReviseWithAgent => self.revise_local_review_with_agent(cx),
+            LocalReviewAction::CancelAgentRun => self.local_review.cancel_agent_run(),
             LocalReviewAction::SettleSuggestion(index, accept) => {
                 self.settle_local_agent_suggestion(index, accept, cx);
             }
@@ -194,14 +195,37 @@ impl RepositoryView {
     }
 
     fn revise_local_review_with_agent(&mut self, cx: &mut Context<Self>) {
-        let draft = self.local_review.checks_draft();
-        self.mutate_local_review(
-            draft,
-            copy::JOB_REVISING_LOCAL_REVIEW,
-            copy::LOCAL_REVIEW_REVISE_FAILED,
-            |view, record| view.runtime.revise_local_review_with_agent(view.path.clone(), record),
-            cx,
-        );
+        let record = match self.local_review.checks_draft() {
+            Ok(record) => record,
+            Err(error) => {
+                self.report_operation_error(copy::LOCAL_REVIEW_REVISE_FAILED, &error, cx);
+                return;
+            }
+        };
+        let Some(cancel) = self.local_review.begin_agent_run() else {
+            return;
+        };
+        let running =
+            self.runtime.revise_local_review_with_agent(self.path.clone(), record, cancel);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_REVISING_LOCAL_REVIEW, running, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.local_review.finish_agent_run();
+                    if let Err(error) = outcome
+                        && !is_cancelled(&error)
+                    {
+                        view.report_operation_error(copy::LOCAL_REVIEW_REVISE_FAILED, &error, cx);
+                    }
+                    view.reload_local_review(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     fn settle_local_agent_suggestion(

@@ -1401,6 +1401,7 @@ pub const LOCAL_REVIEW_RUN_CHECKS_ID: &str = "local-review-run-checks";
 pub const LOCAL_REVIEW_MERGE_ID: &str = "local-review-merge";
 pub const LOCAL_REVIEW_SQUASH_ID: &str = "local-review-squash";
 pub const LOCAL_REVIEW_REVISE_ID: &str = "local-review-revise";
+pub const LOCAL_REVIEW_CANCEL_AGENT_ID: &str = "local-review-cancel-agent";
 pub const LOCAL_REVIEW_SEND_REPLY_ID: &str = "local-review-send-reply";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_SELECTOR: &str = "local-review-merge-confirmation";
 pub const LOCAL_REVIEW_MERGE_CONFIRM_ID: &str = "local-review-merge-confirm";

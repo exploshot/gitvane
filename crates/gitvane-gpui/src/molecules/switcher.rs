@@ -14,7 +14,7 @@ use crate::theme;
 
 pub struct Segment {
     pub id: SharedString,
-    pub label: &'static str,
+    pub label: SharedString,
     pub active: bool,
     pub enabled: bool,
     pub focus: FocusHandle,

@@ -70,9 +70,9 @@ use crate::molecules::{
     switcher_item_id,
 };
 use crate::organisms::{
-    AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer,
-    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, CompareRun,
-    ComposerHandlers, DetailActions, DetailIntent, DiffViewer, FileAction, FileContext,
+    AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState, CommitAction,
+    CommitComposer, CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect,
+    CompareRun, ComposerHandlers, DetailActions, DetailIntent, DiffViewer, FileAction, FileContext,
     FocusAction, HunkAction, IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover,
     SelectRef, SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar,
     ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions,
@@ -774,8 +774,7 @@ impl RepositoryView {
     }
 
     fn overlay_open(&self) -> bool {
-        self.commands.open().is_some()
-            || self.operations.panel_open()
+        self.operations.panel_open()
             || self.management.tab().is_some()
             || self.history_purge.is_open()
             || self.settings.tab().is_some()
@@ -791,7 +790,6 @@ impl RepositoryView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .children(self.command_panel(cx).map(fill_overlay))
                 .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
                 .children(self.settings_panel(window, cx).map(fill_overlay))
                 .children(self.management_panel(window, cx).map(fill_overlay))
@@ -1971,6 +1969,7 @@ impl RepositoryView {
             entity.update(cx, |view, cx| view.menu_action(action, cx))
         });
         let command = self.command_handler(cx);
+        let remote = self.remote_handler(cx);
         let remotes = self.remotes_switcher(compact, cx);
         let app: &App = cx;
         repository_toolbar_actions(
@@ -1982,11 +1981,19 @@ impl RepositoryView {
                 compact,
                 remote_host: self.remote_host.clone(),
                 open_menu: self.toolbar_menu,
+                command_panel: self.commands.open().and_then(|kind| match &self.state {
+                    RepositoryState::Ready(data) => Some(CommandPanelState {
+                        kind,
+                        draft: self.commands.draft(),
+                        remotes: &data.remotes,
+                    }),
+                    _ => None,
+                }),
                 shortcuts: app.global::<ShortcutRegistry>(),
                 focus: &self.toolbar_focus,
                 cx: app,
             },
-            &ToolbarHandlers { toolbar: &toolbar, command: &command, menu: &menu },
+            &ToolbarHandlers { toolbar: &toolbar, command: &command, remote: &remote, menu: &menu },
             remotes,
         )
     }
@@ -3002,7 +3009,7 @@ impl RepositoryView {
     ) -> Segment {
         Segment {
             id: id.into(),
-            label,
+            label: label.into(),
             active,
             enabled: matches!(self.state, RepositoryState::Ready(_)),
             focus: self.toolbar_focus.handle(&id.into(), cx),

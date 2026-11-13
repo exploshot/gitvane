@@ -740,11 +740,16 @@ pub const COMMAND_TAGS_ID: &str = "command-tags";
 pub const COMMAND_POLICY_ID: &str = "command-policy";
 pub const COMMAND_SUBMIT_ID: &str = "command-submit";
 pub const COMMAND_CLOSE_ID: &str = "command-close";
+const COMMAND_CHOICE_PREFIX: &str = "command-choice-";
 const COMMAND_RUN_PREFIX: &str = "command-run-";
 const COMMAND_OPTIONS_PREFIX: &str = "command-options-";
 
 pub fn command_run_id(slug: &str) -> SharedString {
     SharedString::from(format!("{COMMAND_RUN_PREFIX}{slug}"))
+}
+
+pub fn command_choice_id(group: &str, index: usize) -> SharedString {
+    SharedString::from(format!("{COMMAND_CHOICE_PREFIX}{group}-{index}"))
 }
 
 pub fn command_options_id(slug: &str) -> SharedString {

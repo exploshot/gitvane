@@ -20,6 +20,7 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitOperationKind {
     Read,
+    ExclusiveRead,
     IndexedRead,
     Refresh,
     HeavyRead,
@@ -54,6 +55,10 @@ impl GitOperationKind {
 
     fn excludes_refresh(self) -> bool {
         matches!(self, Self::Mutation | Self::TransportMutation)
+    }
+
+    fn takes_repository_slot(self) -> bool {
+        self.excludes_refresh() || matches!(self, Self::Refresh | Self::ExclusiveRead)
     }
 
     fn is_transport(self) -> bool {
@@ -1101,7 +1106,7 @@ impl GitScheduler {
             }
             (_, GitOperationKind::DiffFiles) => &self.inner.diff_files,
             (JobLane::Background, _) => &self.inner.background,
-            (_, GitOperationKind::Read) => &self.inner.reads,
+            (_, GitOperationKind::Read | GitOperationKind::ExclusiveRead) => &self.inner.reads,
             (_, GitOperationKind::Refresh) => &self.inner.refresh,
             (_, GitOperationKind::IndexedRead) => &self.inner.indexed,
             (_, GitOperationKind::HeavyRead) => &self.inner.heavy,
@@ -1511,9 +1516,12 @@ impl GitScheduler {
         self.inner.submitted_jobs.fetch_add(1, Ordering::AcqRel);
         state.read_slots.retain(|_, slot| slot.strong_count() > 0);
         let read_class = match (lane, kind) {
-            (JobLane::Interactive, GitOperationKind::Read | GitOperationKind::HeavyRead) => {
-                Some(ReadClass::General)
-            }
+            (
+                JobLane::Interactive,
+                GitOperationKind::Read
+                | GitOperationKind::ExclusiveRead
+                | GitOperationKind::HeavyRead,
+            ) => Some(ReadClass::General),
             (JobLane::Interactive, GitOperationKind::Refresh) => Some(ReadClass::Refresh),
             (JobLane::Interactive, GitOperationKind::InitialGraph) => Some(ReadClass::InitialGraph),
             _ => None,
@@ -1552,7 +1560,7 @@ impl GitScheduler {
         } else {
             None
         };
-        let repository_slot = if kind.excludes_refresh() || kind == GitOperationKind::Refresh {
+        let repository_slot = if kind.takes_repository_slot() {
             match repository {
                 None => None,
                 Some(path) => {

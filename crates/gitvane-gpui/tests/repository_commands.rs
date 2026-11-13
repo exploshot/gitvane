@@ -2,8 +2,9 @@ use gitvane_gpui::copy;
 use gitvane_gpui::element_ids;
 use gitvane_gpui::messages::MessageSeverity;
 use gitvane_gpui::model::{
-    CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name, remote_host_label,
+    CommandAction, CommandKind, CommandRefusal, CommandsModel, MenuChoice, PULL_POLICIES,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
+    remote_host_label,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -155,7 +156,7 @@ fn options_panel_edits_a_draft_and_submit_saves_it() {
     commands.toggle(CommandKind::Fetch).unwrap();
     commands.toggle_prune();
     commands.toggle_tags();
-    commands.cycle_remote(&remotes());
+    commands.choose_remote(&remotes(), 0).unwrap();
     let (saved, plan) = commands.submit(&remotes(), Some(BRANCH)).unwrap().unwrap();
     assert!(saved.fetch_prune);
     assert!(!saved.fetch_tags);
@@ -166,23 +167,15 @@ fn options_panel_edits_a_draft_and_submit_saves_it() {
 }
 
 #[test]
-fn options_panel_cycles_the_pull_policy_through_every_policy() {
+fn options_panel_sets_the_pull_policy_to_every_policy() {
     let mut commands = model(RepositoryCommandOptions::default());
     commands.toggle(CommandKind::Pull).unwrap();
-    let mut seen = vec![commands.draft().pull_policy];
-    for _ in 0..3 {
-        commands.cycle_policy();
+    let mut seen = Vec::new();
+    for policy in PULL_POLICIES {
+        commands.set_policy(policy);
         seen.push(commands.draft().pull_policy);
     }
-    assert_eq!(
-        seen,
-        [
-            PullPolicy::FastForwardOnly,
-            PullPolicy::Merge,
-            PullPolicy::Rebase,
-            PullPolicy::FastForwardOnly
-        ]
-    );
+    assert_eq!(seen, PULL_POLICIES);
 }
 
 #[test]

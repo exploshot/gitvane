@@ -303,10 +303,10 @@ pub enum CommandAction {
     Run(CommandKind),
     CancelPull,
     Options(CommandKind),
-    CycleRemote,
+    SetRemote(usize),
     TogglePrune,
     ToggleTags,
-    CyclePolicy,
+    SetPolicy(PullPolicy),
     Submit,
     Close,
 }
@@ -348,22 +348,8 @@ pub fn default_remote_name<'a>(
     }
 }
 
-fn next_remote(remotes: &[RemoteEntry], current: Option<&str>) -> Option<String> {
-    let position = remotes.iter().position(|remote| Some(remote.name.as_str()) == current);
-    let next = match position {
-        Some(index) => remotes.get((index + 1) % remotes.len()),
-        None => remotes.first(),
-    };
-    next.map(|remote| remote.name.clone())
-}
-
-fn next_policy(current: PullPolicy) -> PullPolicy {
-    match current {
-        PullPolicy::FastForwardOnly => PullPolicy::Merge,
-        PullPolicy::Merge => PullPolicy::Rebase,
-        PullPolicy::Rebase => PullPolicy::FastForwardOnly,
-    }
-}
+pub const PULL_POLICIES: [PullPolicy; 3] =
+    [PullPolicy::FastForwardOnly, PullPolicy::Merge, PullPolicy::Rebase];
 
 pub fn policy_label(policy: PullPolicy) -> &'static str {
     match policy {
@@ -594,20 +580,14 @@ impl CommandsModel {
         Ok(())
     }
 
-    pub fn cycle_remote(&mut self, remotes: &[RemoteEntry]) {
+    pub fn choose_remote(&mut self, remotes: &[RemoteEntry], index: usize) -> Planned<()> {
+        let name = remotes.get(index).ok_or(CommandRefusal::NoRemote)?.name.clone();
         match self.open {
-            Some(CommandKind::Fetch) => {
-                let current = self.draft.fetch_remote.as_deref();
-                self.draft.fetch_remote =
-                    next_remote(remotes, default_remote_name(remotes, current));
-            }
-            Some(CommandKind::Push) => {
-                let current = self.draft.push_remote.as_deref();
-                self.draft.push_remote =
-                    next_remote(remotes, default_remote_name(remotes, current));
-            }
+            Some(CommandKind::Fetch) => self.draft.fetch_remote = Some(name),
+            Some(CommandKind::Push) => self.draft.push_remote = Some(name),
             Some(CommandKind::Pull) | None => {}
         }
+        Ok(())
     }
 
     pub fn toggle_prune(&mut self) {
@@ -618,8 +598,8 @@ impl CommandsModel {
         self.draft.fetch_tags = !self.draft.fetch_tags;
     }
 
-    pub fn cycle_policy(&mut self) {
-        self.draft.pull_policy = next_policy(self.draft.pull_policy);
+    pub fn set_policy(&mut self, policy: PullPolicy) {
+        self.draft.pull_policy = policy;
     }
 
     pub fn submit(

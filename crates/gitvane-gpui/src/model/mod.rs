@@ -204,8 +204,9 @@ pub use repository::{
 };
 pub use repository_commands::{
     CommandAction, CommandKind, CommandPlan, CommandRefusal, CommandReport, CommandsModel,
-    MenuAction, MenuChoice, MenuItem, RepositoryShortcut, SwitcherMenu, ToolbarAction, ToolbarMenu,
-    ToolbarReadiness, command_unavailable, default_remote_name, policy_label, remote_host_label,
+    MenuAction, MenuChoice, MenuItem, PULL_POLICIES, RepositoryShortcut, SwitcherMenu,
+    ToolbarAction, ToolbarMenu, ToolbarReadiness, command_unavailable, default_remote_name,
+    policy_label, remote_host_label,
 };
 pub use repository_pull_requests::{
     LinkedView, LocalRowView, RepositoryPullRequestsAction, RepositoryPullRequestsBody,

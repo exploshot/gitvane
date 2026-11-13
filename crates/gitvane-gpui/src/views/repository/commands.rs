@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::{App, AsyncApp, Context, Div, Entity, WeakEntity};
+use gpui::{App, AsyncApp, Context, Entity, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::{JobId, PullStatus, RemoteEntry, RepositoryCommandOptions};
 use workspace_runtime::jobs::named_job_for_scope;
@@ -12,7 +12,7 @@ use crate::copy;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, is_superseded, settle, track};
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{CommandAction, CommandKind, CommandPlan, CommandRefusal, command_unavailable};
-use crate::organisms::{CommandHandler, command_options_panel};
+use crate::organisms::CommandHandler;
 use crate::runtime::RepositoryRuntime;
 
 const PULL_SCHEDULER_JOB: &str = "repository-pull";
@@ -73,10 +73,14 @@ impl RepositoryView {
                     self.refuse_command(refusal, cx);
                 }
             }
-            CommandAction::CycleRemote => self.commands.cycle_remote(&remotes),
+            CommandAction::SetRemote(index) => {
+                if let Err(refusal) = self.commands.choose_remote(&remotes, index) {
+                    self.refuse_command(refusal, cx);
+                }
+            }
             CommandAction::TogglePrune => self.commands.toggle_prune(),
             CommandAction::ToggleTags => self.commands.toggle_tags(),
-            CommandAction::CyclePolicy => self.commands.cycle_policy(),
+            CommandAction::SetPolicy(policy) => self.commands.set_policy(policy),
             CommandAction::Close => self.commands.close(),
             CommandAction::Submit => match self.commands.submit(&remotes, branch.as_deref()) {
                 Some(Ok((options, plan))) => self.spawn_command(vec![plan], Some(options), cx),
@@ -262,19 +266,6 @@ impl RepositoryView {
                 false
             }
         }
-    }
-
-    pub(super) fn command_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let kind = self.commands.open()?;
-        let RepositoryState::Ready(data) = &self.state else {
-            return None;
-        };
-        Some(command_options_panel(
-            kind,
-            self.commands.draft(),
-            &data.remotes,
-            &self.command_handler(cx),
-        ))
     }
 
     pub(super) fn command_handler(&self, cx: &mut Context<Self>) -> CommandHandler {

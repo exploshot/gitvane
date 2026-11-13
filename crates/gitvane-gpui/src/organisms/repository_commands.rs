@@ -1,25 +1,25 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, FocusRing, IconName, action_button, action_click, badge,
-    control_button, muted_text, text_action, toolbar_divider,
+    control_button, muted_text, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR,
+    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, command_choice_id,
     command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
-    CommandAction, CommandKind, MenuAction, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    default_remote_name, policy_label,
+    CommandAction, CommandKind, MenuAction, PULL_POLICIES, ToolbarAction, ToolbarMenu,
+    ToolbarReadiness, default_remote_name, policy_label,
 };
 use crate::molecules::{
-    DropdownAlign, dropdown_host, ghost_split, menu_row, muted_row, option_row,
+    DropdownAlign, dropdown_host, ghost_split, menu_row, mode_pill, muted_row, option_row,
 };
 use crate::shortcuts::ShortcutRegistry;
 use crate::theme;
@@ -30,11 +30,18 @@ pub type ToolbarHandler = ActionHandler<ToolbarAction>;
 
 pub type MenuHandler = ActionHandler<MenuAction>;
 
+pub struct CommandPanelState<'a> {
+    pub kind: CommandKind,
+    pub draft: &'a RepositoryCommandOptions,
+    pub remotes: &'a [RemoteEntry],
+}
+
 pub struct ToolbarState<'a> {
     pub readiness: ToolbarReadiness,
     pub compact: bool,
     pub remote_host: Option<String>,
     pub open_menu: Option<ToolbarMenu>,
+    pub command_panel: Option<CommandPanelState<'a>>,
     pub shortcuts: &'a ShortcutRegistry,
     pub focus: &'a FocusRing,
     pub cx: &'a App,
@@ -142,7 +149,15 @@ fn command_button(kind: CommandKind, state: &ToolbarState, on_action: &CommandHa
         let id = options_id.clone();
         move || id.to_string()
     });
-    ghost_split(command_run_button(kind, state, on_action), state.focusable(options, &options_id))
+    command_host(
+        ghost_split(
+            command_run_button(kind, state, on_action),
+            state.focusable(options, &options_id),
+        ),
+        state,
+        on_action,
+        &[kind],
+    )
 }
 
 fn menu_panel(menu: ToolbarMenu, on_menu: &MenuHandler) -> AnyElement {
@@ -206,11 +221,16 @@ pub fn repository_toolbar_actions(
 ) -> Div {
     let network = if state.compact {
         vec![
-            menu_split(
-                ToolbarMenu::Network,
-                command_run_button(CommandKind::Fetch, state, handlers.command),
+            command_host(
+                menu_split(
+                    ToolbarMenu::Network,
+                    command_run_button(CommandKind::Fetch, state, handlers.command),
+                    state,
+                    handlers.menu,
+                ),
                 state,
-                handlers.menu,
+                handlers.command,
+                &CommandKind::ALL,
             )
             .into_any_element(),
         ]
@@ -244,30 +264,34 @@ pub fn repository_toolbar_actions(
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 
-fn yes_no(value: bool) -> &'static str {
-    if value { copy::COMMAND_YES } else { copy::COMMAND_NO }
-}
-
-pub fn command_options_panel(
-    kind: CommandKind,
-    draft: &RepositoryCommandOptions,
-    remotes: &[RemoteEntry],
-    on_action: &CommandHandler,
-) -> Div {
+fn command_panel(panel: &CommandPanelState, on_action: &CommandHandler) -> AnyElement {
+    let kind = panel.kind;
+    let draft = panel.draft;
     let remembered = match kind {
         CommandKind::Fetch => draft.fetch_remote.as_deref(),
         CommandKind::Push => draft.push_remote.as_deref(),
         CommandKind::Pull => None,
     };
-    let remote_control = match default_remote_name(remotes, remembered) {
-        Some(name) => text_action(
+    let chosen = default_remote_name(panel.remotes, remembered);
+    let remote_control = if panel.remotes.is_empty() {
+        muted_text(copy::COMMAND_NO_REMOTE).into_any_element()
+    } else {
+        choice_group(
             COMMAND_REMOTE_ID,
-            name.to_owned(),
-            true,
-            action_click(on_action, CommandAction::CycleRemote),
+            panel
+                .remotes
+                .iter()
+                .enumerate()
+                .map(|(index, remote)| {
+                    (
+                        remote.name.clone(),
+                        Some(remote.name.as_str()) == chosen,
+                        CommandAction::SetRemote(index),
+                    )
+                })
+                .collect(),
+            on_action,
         )
-        .into_any_element(),
-        None => muted_text(copy::COMMAND_NO_REMOTE).into_any_element(),
     };
     let remote_row = option_row(copy::COMMAND_REMOTE_LABEL, remote_control);
     let rows: Vec<Div> = match kind {
@@ -275,32 +299,40 @@ pub fn command_options_panel(
             remote_row,
             option_row(
                 copy::COMMAND_PRUNE_LABEL,
-                div().child(text_action(
+                option_toggle(
                     COMMAND_PRUNE_ID,
-                    yes_no(draft.fetch_prune),
-                    true,
-                    action_click(on_action, CommandAction::TogglePrune),
-                )),
+                    draft.fetch_prune,
+                    CommandAction::TogglePrune,
+                    on_action,
+                ),
             ),
             option_row(
                 copy::COMMAND_TAGS_LABEL,
-                div().child(text_action(
+                option_toggle(
                     COMMAND_TAGS_ID,
-                    yes_no(draft.fetch_tags),
-                    true,
-                    action_click(on_action, CommandAction::ToggleTags),
-                )),
+                    draft.fetch_tags,
+                    CommandAction::ToggleTags,
+                    on_action,
+                ),
             ),
         ],
         CommandKind::Pull => vec![
             option_row(
                 copy::COMMAND_POLICY_LABEL,
-                div().child(text_action(
+                choice_group(
                     COMMAND_POLICY_ID,
-                    policy_label(draft.pull_policy),
-                    true,
-                    action_click(on_action, CommandAction::CyclePolicy),
-                )),
+                    PULL_POLICIES
+                        .into_iter()
+                        .map(|policy| {
+                            (
+                                policy_label(policy).to_owned(),
+                                policy == draft.pull_policy,
+                                CommandAction::SetPolicy(policy),
+                            )
+                        })
+                        .collect(),
+                    on_action,
+                ),
             ),
             muted_row(copy::PULL_HINT),
         ],
@@ -311,11 +343,8 @@ pub fn command_options_panel(
         .flex()
         .flex_col()
         .gap_2()
-        .w(px(theme::COMMAND_PANEL_WIDTH_PX))
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
         .children(rows)
         .child(
             div()
@@ -334,4 +363,54 @@ pub fn command_options_panel(
                     action_click(on_action, CommandAction::Close),
                 )),
         )
+        .into_any_element()
+}
+
+fn option_toggle(
+    id: &'static str,
+    on: bool,
+    action: CommandAction,
+    on_action: &CommandHandler,
+) -> Stateful<Div> {
+    toggle(id, on, true, action_click(on_action, action)).debug_selector(move || id.to_owned())
+}
+
+type Choice = (String, bool, CommandAction);
+
+fn choice_group(
+    group: &'static str,
+    choices: Vec<Choice>,
+    on_action: &CommandHandler,
+) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .gap_2()
+        .children(choices.into_iter().enumerate().map(|(index, (label, selected, action))| {
+            let id = command_choice_id(group, index);
+            mode_pill(id.clone(), label, selected, action_click(on_action, action))
+                .debug_selector(move || id.to_string())
+        }))
+        .into_any_element()
+}
+
+fn command_host(
+    trigger: Div,
+    state: &ToolbarState,
+    on_action: &CommandHandler,
+    owns: &[CommandKind],
+) -> Div {
+    let panel = state
+        .command_panel
+        .as_ref()
+        .filter(|panel| owns.contains(&panel.kind))
+        .map(|panel| command_panel(panel, on_action));
+    let dismiss = Rc::clone(on_action);
+    dropdown_host(
+        trigger,
+        panel,
+        theme::COMMAND_PANEL_WIDTH_PX,
+        DropdownAlign::Start,
+        move |_, _, cx| dismiss(CommandAction::Close, cx),
+    )
 }

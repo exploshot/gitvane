@@ -678,7 +678,8 @@ impl RepositoryScope {
     ) -> shared_errors::Result<()> {
         let identity = RepositoryIdentity::from_directory(worktree_path)
             .map_err(|_| refuse_repository(worktree_path))?;
-        if self.lookup(&identity)?.is_some() {
+        if self.lookup(&identity)?.is_some_and(|entry| entry.granted != GrantSource::LinkedWorktree)
+        {
             return Ok(());
         }
         let text = worktree_path.to_str().ok_or_else(|| shared_errors::Error::Validation {
@@ -767,6 +768,13 @@ impl RepositoryScope {
         };
         let prepared = Self::prepare_entry(identity, entry, Some(common.to_path_buf()))?;
         let mut entries = self.entries.write().map_err(|_| scope_lock_poisoned())?;
+        let stale_linked = entries
+            .entries
+            .get(&prepared.identity)
+            .is_some_and(|grant| grant.entry.granted == GrantSource::LinkedWorktree);
+        if stale_linked {
+            entries.entries.remove(&prepared.identity);
+        }
         if !entries.entries.contains_key(&prepared.identity) {
             Self::insert_prepared(&mut entries, prepared)?;
         }
@@ -820,13 +828,7 @@ impl RepositoryScope {
                     let common =
                         grant.granted_common.as_deref().ok_or_else(|| refuse_repository(path))?;
                     let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
-                    registered_worktree(common, &canonical).map_err(|error| {
-                        if shared_errors::is_repository_unavailable_code(error.code()) {
-                            error
-                        } else {
-                            refuse_repository(path)
-                        }
-                    })?;
+                    registered_worktree(common, &canonical)?;
                 }
                 Ok(grant)
             }
@@ -883,13 +885,53 @@ impl RepositoryScope {
         }
     }
 
+    fn unresolvable_worktree(&self, path: &Path, error: std::io::Error) -> shared_errors::Error {
+        match self.is_listed_by_a_granted_repository(path) {
+            Ok(true) => classify_authorized_repository_path_error(
+                path,
+                error,
+                REPOSITORY_SCOPE_METADATA_OPERATION,
+            ),
+            Ok(false) => refuse_repository(path),
+            Err(error) => error,
+        }
+    }
+
+    fn is_listed_by_a_granted_repository(&self, path: &Path) -> shared_errors::Result<bool> {
+        for (identity, entry) in self.list()? {
+            match RepositoryIdentity::from_directory(&entry.canonical) {
+                Ok(current) if current == identity => {}
+                _ => continue,
+            }
+            let Some(source) = entry.canonical.to_str() else { continue };
+            let Ok(registered) = git_engine::list_worktrees(source) else { continue };
+            if registered.iter().any(|worktree| Path::new(&worktree.path) == path) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn listed_worktree_unavailable(&self, path: &Path) -> shared_errors::Error {
+        match self.is_listed_by_a_granted_repository(path) {
+            Ok(true) => {
+                shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() }
+            }
+            Ok(false) => refuse_repository(path),
+            Err(error) => error,
+        }
+    }
+
     fn grant_registered_worktree(&self, path: &Path) -> shared_errors::Result<()> {
-        let canonical = path.canonicalize().map_err(|_| refuse_repository(path))?;
+        let canonical = match path.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(error) => return Err(self.unresolvable_worktree(path, error)),
+        };
         let target = canonical.to_str().ok_or_else(|| shared_errors::Error::Validation {
             reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
         })?;
-        let common =
-            git_engine::repository_identity(target).map_err(|_| refuse_repository(path))?;
+        let common = git_engine::repository_identity(target)
+            .map_err(|_| self.listed_worktree_unavailable(&canonical))?;
         let mut lookup_error = None;
         for (identity, entry) in self.list()? {
             let current = match RepositoryIdentity::from_directory(&entry.canonical) {
@@ -927,7 +969,7 @@ impl RepositoryScope {
                     Err(error) => return Err(error),
                 }
             }
-            let registered = git_engine::list_worktrees(source)?;
+            let Ok(registered) = git_engine::list_worktrees(source) else { continue };
             if registered.iter().any(|worktree| {
                 !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
             }) {
@@ -940,7 +982,7 @@ impl RepositoryScope {
                 return Err(error);
             }
         }
-        Err(refuse_repository(path))
+        Err(self.listed_worktree_unavailable(&canonical))
     }
 }
 
@@ -949,13 +991,13 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
     let registered = git_engine::list_worktrees(target)
         .map_err(|error| preserve_repository_loss(canonical, error))?;
-    if !registered
-        .iter()
-        .any(|worktree| !worktree.prunable && Path::new(&worktree.path) == canonical)
-    {
-        return Err(refuse_repository(canonical));
+    match registered.iter().find(|worktree| Path::new(&worktree.path) == canonical) {
+        Some(worktree) if !worktree.prunable => Ok(()),
+        Some(_) => {
+            Err(shared_errors::Error::RepositoryPathUnavailable { path: canonical.to_path_buf() })
+        }
+        None => Err(refuse_repository(canonical)),
     }
-    Ok(())
 }
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
@@ -1296,6 +1338,12 @@ impl RepositoryScope {
         if directory_identity == grant.identity
             && grant.granted_metadata.as_ref().is_some_and(|pinned| pinned != &metadata)
         {
+            if grant.source == GrantSource::LinkedWorktree {
+                self.remove_repository_grant(grant.identity.as_str())?;
+                return Err(shared_errors::Error::RepositoryPathUnavailable {
+                    path: path.to_path_buf(),
+                });
+            }
             return Err(refuse_repository(path));
         }
         Ok(RepositoryAdmission {

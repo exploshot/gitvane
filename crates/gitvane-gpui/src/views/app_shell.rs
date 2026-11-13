@@ -255,6 +255,7 @@ impl AppShell {
     }
 
     fn close_repository(&mut self, cx: &mut Context<Self>) {
+        self.retire_repository_messages(cx);
         self.repository = None;
         self.history.forget(ShellPage::Workspace);
         self.history.record(ShellPage::Dashboard);
@@ -427,9 +428,16 @@ impl AppShell {
             }
         })
         .detach();
+        self.retire_repository_messages(cx);
         self.repository = Some(OpenRepository { view, path, label });
         self.refresh_settings_target(cx);
         self.show_page(cx);
+    }
+
+    fn retire_repository_messages(&mut self, cx: &mut Context<Self>) {
+        if let Some(repository) = &self.repository {
+            repository.view.update(cx, |view, cx| view.retire_worktree_messages(cx));
+        }
     }
 
     pub fn watch_profile_writer(&self, cx: &mut Context<Self>) {

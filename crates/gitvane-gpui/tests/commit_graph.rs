@@ -23,8 +23,9 @@ use gitvane_gpui::model::{
     CardKey, CardMove, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel,
     CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
     GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
-    RefTone, SelectionGesture, WorktreeRowView, cursor_target, rail_width, row_scroll_offset_px,
-    scroll_into_view, short_ref_label, worktree_rows, worktree_status_targets,
+    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, rail_width,
+    row_scroll_offset_px, scroll_into_view, short_ref_label, worktree_rows,
+    worktree_status_targets,
 };
 use gitvane_gpui::model::{
     Dimming, NodeShape, bezier, edge_dash, edge_points, edge_spans, lane_x, node_shape, overflows,
@@ -1144,7 +1145,7 @@ fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
     WorktreeRowView {
         path: path.to_owned(),
         name: path.rsplit('/').next().map(str::to_owned),
-        counts,
+        readout: WorktreeReadout::Counts(counts),
         current,
     }
 }
@@ -1744,7 +1745,8 @@ fn worktree_rows_lead_with_the_current_one_and_skip_unloaded_status() {
         worktree_of(LINKED, "heads/linked"),
         worktree_of(SPARE, "heads/spare"),
     ];
-    let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
+    let loaded =
+        std::collections::BTreeMap::from([(LINKED.to_owned(), WorktreeReadout::Counts(CLEAN))]);
     let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
     let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, vec![CHECKOUT, LINKED]);
@@ -1766,7 +1768,8 @@ fn an_unavailable_worktree_is_left_out_of_the_graph_and_gets_no_status_read() {
     let listing = [worktree_of(CHECKOUT, "heads/main"), worktree_of(LINKED, "heads/linked"), gone];
     let targets = worktree_status_targets(Path::new(CHECKOUT), &listing);
     assert_eq!(targets, vec![LINKED.to_owned()]);
-    let loaded = std::collections::BTreeMap::from([(LINKED.to_owned(), CLEAN)]);
+    let loaded =
+        std::collections::BTreeMap::from([(LINKED.to_owned(), WorktreeReadout::Counts(CLEAN))]);
     let rows = worktree_rows(Path::new(CHECKOUT), Some(ALL_COUNTS), &listing, &loaded);
     let paths: Vec<&str> = rows.iter().map(|row| row.path.as_str()).collect();
     assert_eq!(paths, vec![CHECKOUT, LINKED]);

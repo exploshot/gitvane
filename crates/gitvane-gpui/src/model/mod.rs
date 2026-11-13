@@ -57,6 +57,7 @@ mod stack_lanes;
 mod summary;
 pub mod times;
 mod working_tree;
+mod worktree_health;
 
 use std::fmt::Display;
 
@@ -122,7 +123,9 @@ pub use graph::{
 pub use graph_columns::{GraphColumn, GraphColumns, rail_width};
 pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
-pub use graph_worktrees::{WorktreeRowView, worktree_rows, worktree_status_targets};
+pub use graph_worktrees::{
+    WorktreeReadout, WorktreeRowView, worktree_rows, worktree_status_targets,
+};
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,
     purge_job_id, repository_name,
@@ -219,6 +222,7 @@ pub use working_tree::{
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
 pub use workspace_runtime::repository_insights::period_start;
+pub use worktree_health::{WorktreeFailure, WorktreeHealth};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

@@ -2,24 +2,30 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::Path;
 
-use shared_types::Worktree;
+use shared_types::{Worktree, WorktreeUnavailableReason};
 
 use crate::model::ChangeCounts;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeReadout {
+    Counts(ChangeCounts),
+    Unavailable,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorktreeRowView {
     pub path: String,
     pub name: Option<String>,
-    pub counts: ChangeCounts,
+    pub readout: WorktreeReadout,
     pub current: bool,
 }
 
 impl WorktreeRowView {
-    fn of(path: &str, counts: ChangeCounts, current: bool) -> Self {
+    fn of(path: &str, readout: WorktreeReadout, current: bool) -> Self {
         Self {
             path: path.to_owned(),
             name: Path::new(path).file_name().and_then(OsStr::to_str).map(str::to_owned),
-            counts,
+            readout,
             current,
         }
     }
@@ -32,9 +38,16 @@ fn other_worktrees<'a>(
     listing.iter().filter(move |tree| Path::new(&tree.path) != repository)
 }
 
+fn is_listed_unavailable(tree: &Worktree) -> bool {
+    !tree.prunable
+        && tree
+            .unavailable_reason
+            .is_some_and(|reason| reason != WorktreeUnavailableReason::Missing)
+}
+
 pub fn worktree_status_targets(repository: &Path, listing: &[Worktree]) -> Vec<String> {
     other_worktrees(repository, listing)
-        .filter(|tree| tree.unavailable_reason.is_none())
+        .filter(|tree| tree.unavailable_reason.is_none() && !tree.prunable)
         .map(|tree| tree.path.clone())
         .collect()
 }
@@ -43,12 +56,20 @@ pub fn worktree_rows(
     repository: &Path,
     current: Option<ChangeCounts>,
     listing: &[Worktree],
-    loaded: &BTreeMap<String, ChangeCounts>,
+    loaded: &BTreeMap<String, WorktreeReadout>,
 ) -> Vec<WorktreeRowView> {
     let others = other_worktrees(repository, listing).filter_map(|tree| {
-        loaded.get(&tree.path).map(|counts| WorktreeRowView::of(&tree.path, *counts, false))
+        let readout = match loaded.get(&tree.path) {
+            Some(readout) => *readout,
+            None if is_listed_unavailable(tree) => WorktreeReadout::Unavailable,
+            None => return None,
+        };
+        Some(WorktreeRowView::of(&tree.path, readout, false))
     });
-    let current = current
-        .and_then(|counts| repository.to_str().map(|path| WorktreeRowView::of(path, counts, true)));
+    let current = current.and_then(|counts| {
+        repository
+            .to_str()
+            .map(|path| WorktreeRowView::of(path, WorktreeReadout::Counts(counts), true))
+    });
     current.into_iter().chain(others).collect()
 }

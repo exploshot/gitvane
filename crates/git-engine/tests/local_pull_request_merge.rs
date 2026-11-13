@@ -688,6 +688,28 @@ fn short_target_preserves_dirty_linked_worktree_refusal() -> Result<(), Box<dyn 
 }
 
 #[test]
+fn short_target_with_a_missing_gitdir_pointer_fails_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::linear();
+    let worktree = fixture.linked_target_worktree();
+    fs::rename(worktree.join(".git"), worktree.join(".git.moved"))?;
+    assert!(worktree.is_dir());
+    let before = fixture.target_oid();
+    let mut request = fixture.request(LocalMergeStrategy::Merge);
+    request.target_branch = SHORT_BASE_BRANCH.to_owned();
+    let outcome = merge_local_pull_request(
+        fixture.path(),
+        &request,
+        &green_gate(),
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Disabled,
+    );
+    assert!(outcome.is_err());
+    assert_eq!(fixture.target_oid(), before);
+    Ok(())
+}
+
+#[test]
 fn short_target_preserves_moved_branch_refusal() -> Result<(), Box<dyn std::error::Error>> {
     let fixture = Fixture::linear();
     fixture.repository.reference(BASE_REF, fixture.root, true, TITLE)?;

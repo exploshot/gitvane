@@ -1452,14 +1452,10 @@ impl RepositoryView {
     }
 
     fn report_unavailable_worktrees(&mut self, rows: &[WorktreeRowView], cx: &mut Context<Self>) {
-        let mut groups: Vec<(&str, Vec<String>)> = Vec::new();
+        let mut groups: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for row in rows {
             if let WorktreeReadout::Unavailable(Some(reason)) = row.readout {
-                let line = worktree_unavailable_line(reason);
-                match groups.iter_mut().find(|(present, _)| *present == line) {
-                    Some((_, paths)) => paths.push(row.path.clone()),
-                    None => groups.push((line, vec![row.path.clone()])),
-                }
+                groups.entry(worktree_unavailable_line(reason)).or_default().push(row.path.clone());
             }
         }
         let scope = self.path.display().to_string();

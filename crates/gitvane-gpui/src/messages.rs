@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -524,17 +525,17 @@ impl MessageCentre {
         &mut self,
         scope: &str,
         repository: SharedString,
-        groups: &[(&str, Vec<String>)],
+        groups: &BTreeMap<&str, Vec<String>>,
         cx: &mut Context<Self>,
     ) {
-        let prefix = format!("{scope}{}", copy::WORKTREE_REASON_GROUP_SEPARATOR);
+        let prefix = format!("{scope}{}", copy::WORKTREE_TITLE_SEPARATOR);
         self.dismiss_matching(
             |key| {
                 key.kind == MessageKind::WorktreeStatusFailed
                     && key
                         .group
                         .strip_prefix(&prefix)
-                        .is_some_and(|line| !groups.iter().any(|(present, _)| *present == line))
+                        .is_some_and(|line| !groups.contains_key(line))
             },
             cx,
         );
@@ -550,7 +551,13 @@ impl MessageCentre {
             }
             match self.entries.iter_mut().find(|message| message.key.as_ref() == Some(&key)) {
                 Some(message) => {
-                    message.detail = Some(SharedString::from(detail));
+                    let detail = SharedString::from(detail);
+                    message.detail = Some(detail.clone());
+                    let id = message.id;
+                    for toast in self.toasts.iter_mut().filter(|toast| toast.entries.contains(&id))
+                    {
+                        toast.details = Some(detail.clone());
+                    }
                     cx.notify();
                 }
                 None => self.push_keyed_in(

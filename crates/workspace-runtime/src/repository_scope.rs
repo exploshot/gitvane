@@ -434,8 +434,8 @@ impl RepositoryScope {
         if entries.entries.values().any(|grant| grant.entry.canonical == path) {
             return Ok(());
         }
-        let identity = RepositoryIdentity::from_directory(path)
-            .map_err(|error| refuse_identity_error(path, error))?;
+        let identity =
+            RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
         if entries.entries.contains_key(&identity) {
             return Ok(());
         }
@@ -725,8 +725,8 @@ impl RepositoryScope {
             if !registered.contains(*path) {
                 return Err(refuse_repository(path));
             }
-            let identity =
-                RepositoryIdentity::from_directory(path).map_err(|_| refuse_repository(path))?;
+            let identity = RepositoryIdentity::from_directory(path)
+                .map_err(|error| refuse_identity_error(path, error))?;
             if self.lookup(&identity)?.is_some() || !identities.insert(identity.clone()) {
                 continue;
             }

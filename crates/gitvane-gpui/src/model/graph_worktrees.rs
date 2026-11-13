@@ -13,13 +13,6 @@ pub enum WorktreeReadout {
     Unavailable(Option<WorktreeUnavailableReason>),
 }
 
-pub fn worktree_unavailable_label(reason: Option<WorktreeUnavailableReason>) -> &'static str {
-    match reason {
-        Some(reason) => worktree_unavailable_line(reason),
-        None => copy::GRAPH_WIP_UNAVAILABLE,
-    }
-}
-
 pub fn worktree_tooltip(path: &str, reason: Option<WorktreeUnavailableReason>) -> String {
     match reason {
         Some(reason) => copy::worktree_tooltip(path, worktree_unavailable_line(reason)),

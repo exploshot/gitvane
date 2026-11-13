@@ -1,3 +1,6 @@
+use std::ffi::OsStr;
+use std::path::Path;
+
 use shared_errors::{Error, Result};
 use shared_types::{
     BranchRef, RefKind, RemoteEntry, RepositoryUnavailableReason, StashEntry, SubmoduleEntry,
@@ -418,12 +421,11 @@ fn plain_row(id: String, kind: RefRowKind, label: String) -> RefRowView {
 }
 
 fn worktree_name(worktree: &Worktree) -> &str {
-    match &worktree.branch_name {
-        Some(branch) => branch,
-        None => worktree
-            .path
-            .split(std::path::MAIN_SEPARATOR)
-            .fold(worktree.path.as_str(), |_, segment| segment),
+    let folder = Path::new(&worktree.path).file_name().and_then(OsStr::to_str);
+    match (&worktree.branch_name, folder) {
+        (Some(branch), _) => branch,
+        (None, Some(folder)) => folder,
+        (None, None) => &worktree.path,
     }
 }
 

@@ -134,7 +134,6 @@ pub use graph_hover::GraphHover;
 pub use graph_refs::{GraphRefAction, GraphRefView, RefTone, short_ref_label};
 pub use graph_worktrees::{
     WorktreeReadout, WorktreeRowView, worktree_rows, worktree_status_targets, worktree_tooltip,
-    worktree_unavailable_label,
 };
 pub use history_purge::{
     HistoryPurgeModel, PurgeAction, PurgeField, PurgeRefusal, PurgeStep, PurgeTarget, SizeAudit,

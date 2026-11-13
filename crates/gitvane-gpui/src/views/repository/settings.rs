@@ -106,7 +106,7 @@ impl RepositoryView {
         );
     }
 
-    fn spawn_settings_read<T: Send + 'static>(
+    pub(super) fn spawn_settings_read<T: Send + 'static>(
         &mut self,
         job: &'static str,
         failure: &'static str,

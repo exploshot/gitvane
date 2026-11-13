@@ -494,6 +494,9 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
+                if self.management.tab() == Some(ManagementTab::Worktrees) {
+                    self.load_management(ManagementTab::Worktrees, cx);
+                }
                 if self.subview == RepositorySubview::Stacks {
                     let wanted = self.stack.selected_id();
                     self.load_stacks(wanted, cx);

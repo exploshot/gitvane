@@ -44,6 +44,13 @@ pub const WORKTREE_DETACHED: &str = "Detached";
 pub const WORKTREE_MISSING: &str = "Unavailable: the worktree path no longer exists";
 pub const WORKTREE_DENIED: &str = "Unavailable: permission denied";
 pub const WORKTREE_INVALID: &str = "Unavailable: not a Git repository";
+pub const WORKTREE_LOCK: &str = "Lock";
+pub const WORKTREE_UNLOCK: &str = "Unlock";
+pub const WORKTREE_REMOVE_WITH_BRANCH: &str = "Remove with branch";
+pub const WORKTREES_PRUNE: &str = "Prune worktrees";
+pub const WORKTREES_PRUNE_LABEL: &str = "Stale worktree registrations";
+pub const LEASE_BREAK: &str = "Stop agent";
+pub const LEASE_UNCONFIRMED: &str = "Agent lease status could not be confirmed";
 pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";
 
 pub const STASH_SAVE: &str = "Save stash";
@@ -133,6 +140,12 @@ pub const JOB_INSPECTING_SUBMODULE: &str = "Inspecting submodule";
 pub const JOB_LOADING_BRANCH_HEALTH: &str = "Loading branch health";
 pub const JOB_ADDING_WORKTREE: &str = "Adding worktree";
 pub const JOB_REMOVING_WORKTREE: &str = "Removing worktree";
+pub const JOB_LOCKING_WORKTREE: &str = "Locking worktree";
+pub const JOB_UNLOCKING_WORKTREE: &str = "Unlocking worktree";
+pub const JOB_PRUNING_WORKTREES: &str = "Pruning worktrees";
+pub const JOB_REMOVING_WORKTREE_WITH_BRANCH: &str = "Removing worktree and branch";
+pub const JOB_BREAKING_LEASE: &str = "Stopping agent";
+pub const JOB_LOADING_LEASES: &str = "Loading agent leases";
 pub const JOB_SAVING_STASH: &str = "Saving stash";
 pub const JOB_APPLYING_STASH: &str = "Applying stash";
 pub const JOB_DROPPING_STASH: &str = "Dropping stash";
@@ -141,6 +154,16 @@ pub const SUBMODULE_INSPECT_FAILED: &str = "Could not inspect the submodule";
 pub const BRANCH_HEALTH_LOAD_FAILED: &str = "Could not load branch health";
 pub const WORKTREE_ADD_FAILED: &str = "Could not add the worktree";
 pub const WORKTREE_REMOVE_FAILED: &str = "Could not remove the worktree";
+pub const WORKTREE_LOCK_FAILED: &str = "Could not lock the worktree";
+pub const WORKTREE_UNLOCK_FAILED: &str = "Could not unlock the worktree";
+pub const WORKTREES_PRUNE_FAILED: &str = "Could not prune the worktrees";
+pub const WORKTREES_PRUNE_UNRECOVERED: &str =
+    "Pruning left staged changes that could not be recovered";
+pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the worktree and branch";
+pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
+pub const WORKTREE_LEASE_REFUSAL: &str =
+    "The worktree is reserved by an agent or its lease status is unconfirmed";
+pub const LEASES_LOAD_FAILED: &str = "Could not read the agent leases";
 pub const STASH_SAVE_FAILED: &str = "Could not save the stash";
 pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";
 pub const STASH_DROP_FAILED: &str = "Could not drop the stash";
@@ -157,6 +180,10 @@ pub fn remove_subject(path: &str) -> String {
     format!("{WORKTREE_REMOVE} {path}")
 }
 
+pub fn lease_detail(owner: &str, task_id: &str) -> String {
+    format!("{owner} / {task_id}")
+}
+
 pub fn ahead_behind(ahead: usize, behind: usize) -> String {
     format!("+{ahead} -{behind}")
 }
@@ -171,6 +198,15 @@ pub const BRANCH_REMOVE_FAILED: &str = "Could not remove the branch";
 pub const REMOVE_WORKTREE_TITLE: &str = "Remove this worktree?";
 pub const REMOVE_WORKTREE_WARNING: &str =
     "The worktree directory is deleted. Uncommitted changes in it are lost.";
+pub const REMOVE_WORKTREE_BRANCH_TITLE: &str = "Remove this worktree and its branch?";
+pub const REMOVE_WORKTREE_BRANCH_WARNING: &str =
+    "The worktree directory and its branch are deleted. Uncommitted changes in it are lost.";
+pub const PRUNE_TITLE: &str = "Prune stale worktree registrations?";
+pub const PRUNE_WARNING: &str =
+    "Pruning applies to all stale registrations in the repository. Eligible paths:";
+pub const LEASE_BREAK_TITLE: &str = "Stop this agent?";
+pub const LEASE_BREAK_WARNING: &str =
+    "The agent is fenced from the worktree. The worktree stays reserved until the lease ends.";
 pub const DROP_STASH_TITLE: &str = "Drop this stash?";
 pub const DROP_STASH_WARNING: &str = "The stash entry is deleted and cannot be restored.";
 pub const REMOVE_BRANCH_TITLE: &str = "Remove this branch?";

@@ -77,10 +77,14 @@ fn worktree_rows_offer_removal_except_locked() {
         worktree("/work/b", true, false, false),
         worktree("/work/c", false, false, true),
     ]));
+    model.set_leases(Listing::Listed(Vec::new()));
     let rows = rows(model.body(&[]));
     assert_eq!(rows.len(), EXPECTED_WORKTREES);
-    assert_eq!(rows[0].actions.len(), 1);
-    assert!(rows[1].actions.is_empty());
+    assert_eq!(rows[0].actions[0].1, copy::WORKTREE_REMOVE);
+    assert_eq!(
+        rows[1].actions,
+        vec![(ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK)]
+    );
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
         rows[2].detail,
@@ -103,6 +107,7 @@ fn removal_needs_confirmation() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Worktrees);
     model.set_worktrees(Listing::Listed(vec![worktree("/work/a", false, false, false)]));
+    model.set_leases(Listing::Listed(Vec::new()));
     assert!(model.confirmation(&[]).is_none());
     model.request_removal(0);
     assert!(model.confirmation(&[]).is_some());

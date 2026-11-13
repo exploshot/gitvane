@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use gitvane_core::conflict_host::{HostClient, HostDispatchError};
 use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -14,7 +15,6 @@ use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
-use shared_types::CiInsights;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -23,6 +23,7 @@ use shared_types::remote_clone::{CloneJobUpdate, CloneStartOutcome, RemoteCloneR
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
+use shared_types::{AgentWorktreeLease, CiInsights};
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
@@ -35,6 +36,8 @@ use shared_types::{
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
+use workspace_runtime::agent_leases::parse_agent_lease_id;
+use workspace_runtime::app_data::app_data_dir;
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::clone_operation::CloneProgressPublisher;
 use workspace_runtime::commit_diff::commit_diff_target;
@@ -135,6 +138,24 @@ pub fn run_on<T: Send + 'static>(
             .await
             .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
     })
+}
+
+async fn discover_lease_host() -> Result<Option<HostClient>> {
+    HostClient::discover(app_data_dir()?).await
+}
+
+async fn read_agent_leases(path: PathBuf) -> Result<Vec<AgentWorktreeLease>> {
+    match discover_lease_host().await? {
+        Some(host) => host.agent_leases(path).await.map_err(lease_host_error),
+        None => Ok(Vec::new()),
+    }
+}
+
+fn lease_host_error(error: HostDispatchError) -> Error {
+    match error {
+        HostDispatchError::Unavailable(error) => error,
+        HostDispatchError::Failure(failure) => Error::Validation { reason: failure.message },
+    }
 }
 
 async fn with_configured_refspecs(
@@ -1201,6 +1222,18 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::RepositoryActivity { snapshot: status.snapshot, query })
                 .await?
                 .into_repository_activity()
+        })
+    }
+
+    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
+        run_on(&self.handle, read_agent_leases(path))
+    }
+
+    pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            parse_agent_lease_id(&lease_id)?;
+            let host = discover_lease_host().await?.ok_or(Error::AgentLeaseOwnerStale)?;
+            host.break_agent_lease(path, lease_id).await.map_err(lease_host_error)
         })
     }
 

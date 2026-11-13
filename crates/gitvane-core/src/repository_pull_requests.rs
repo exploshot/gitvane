@@ -183,7 +183,7 @@ pub fn candidate_not_visible(error: &Error) -> bool {
     }
 }
 
-pub fn unverified_candidates(
+fn unverified_candidates(
     resolution: &ForwardRepositoryLinkResolution,
 ) -> Vec<LinkedProviderRepository> {
     match resolution {

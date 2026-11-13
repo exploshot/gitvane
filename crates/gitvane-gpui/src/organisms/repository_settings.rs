@@ -1,52 +1,64 @@
 use gpui::prelude::*;
-use gpui::{Div, div, px, rgb};
+use gpui::{AnyElement, Div, div};
 
-use crate::atoms::{ActionHandler, action_button, action_click, section_title, text_action};
+use crate::atoms::{
+    ActionHandler, SurfaceVariant, action_click, heading, muted_text, pressable, section_title,
+    surface, text_action,
+};
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, REPO_SETTINGS_BAR_SELECTOR, REPO_SETTINGS_CLOSE_ID,
-    REPO_SETTINGS_NOTICE_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id,
-    repo_settings_row_id, repo_settings_tab_id,
+    DISCARD_CONFIRMATION, REPO_SETTINGS_CLOSE_ID, REPO_SETTINGS_NOTICE_SELECTOR,
+    REPO_SETTINGS_PANEL_SELECTOR, repo_settings_action_id, repo_settings_row_id,
+    repo_settings_tab_id,
 };
 use crate::model::{
-    ManagementConfirmation, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsTab,
+    ManagementConfirmation, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsRow, RepositorySettingsTab,
 };
-use crate::molecules::{action_row, empty_state};
-use crate::organisms::discard_confirmation;
-use crate::theme;
+use crate::molecules::{empty_state, settings_row_frame};
+use crate::organisms::{
+    discard_confirmation, settings_page, settings_shell, settings_tree_frame, settings_tree_row,
+};
 
 pub type RepositorySettingsHandler = ActionHandler<RepositorySettingsAction>;
 
-fn tab_bar(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
-    div()
-        .debug_selector(|| REPO_SETTINGS_BAR_SELECTOR.to_owned())
-        .flex()
-        .items_center()
-        .gap_1()
-        .children(RepositorySettingsTab::ALL.map(|tab| {
-            let label = if active == tab {
-                copy::marked(copy::MARK_DONE, tab.label())
-            } else {
-                tab.label().to_owned()
-            };
-            div().debug_selector(|| repo_settings_tab_id(tab.slug()).to_string()).child(
-                action_button(
-                    repo_settings_tab_id(tab.slug()),
-                    label,
-                    true,
-                    action_click(on_action, RepositorySettingsAction::Select(tab)),
-                ),
-            )
-        }))
+fn tree(active: RepositorySettingsTab, on_action: &RepositorySettingsHandler) -> Div {
+    settings_tree_frame().children(RepositorySettingsTab::ALL.map(|tab| {
+        let id = repo_settings_tab_id(tab.slug());
+        let selector = id.to_string();
+        pressable(
+            settings_tree_row(tab.label(), active == tab, None).debug_selector(move || selector),
+            id,
+            true,
+            action_click(on_action, RepositorySettingsAction::Select(tab)),
+        )
+    }))
 }
 
-pub fn repository_settings_panel(
+fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettingsHandler) -> Div {
+    settings_row_frame(
+        repo_settings_row_id(index),
+        [
+            section_title(entry.label.clone()).into_any_element(),
+            muted_text(entry.detail.clone()).into_any_element(),
+        ],
+        entry.actions.iter().map(|(action, label)| {
+            let id = repo_settings_action_id(index, label);
+            let selector = id.to_string();
+            div()
+                .debug_selector(move || selector)
+                .child(text_action(id, *label, true, action_click(on_action, action.clone())))
+                .into_any_element()
+        }),
+    )
+}
+
+fn section(
     tab: RepositorySettingsTab,
-    body: Option<&RepositorySettingsBody>,
-    confirmation: Option<ManagementConfirmation>,
+    body: &RepositorySettingsBody,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
-    let list = body.map(|body| match body {
+    let content = match body {
         RepositorySettingsBody::Loading => div().child(empty_state(
             copy::REPO_SETTINGS_LOADING,
             None,
@@ -55,42 +67,24 @@ pub fn repository_settings_panel(
         RepositorySettingsBody::Notice(line) => {
             div().child(empty_state(line, None, REPO_SETTINGS_NOTICE_SELECTOR))
         }
-        RepositorySettingsBody::Rows(rows) => div().flex().flex_col().gap_1().children(
-            rows.iter().enumerate().map(|(index, entry)| {
-                action_row(
-                    repo_settings_row_id(index),
-                    &entry.label,
-                    &entry.detail,
-                    &entry.actions,
-                    |label| repo_settings_action_id(index, label),
-                    on_action,
-                )
-            }),
-        ),
-    });
-    div()
-        .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
+        RepositorySettingsBody::Rows(rows) => div()
+            .flex()
+            .flex_col()
+            .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
+    };
+    surface(SurfaceVariant::Standard).p_4().gap_2().child(heading(tab.label())).child(content)
+}
+
+pub fn repository_settings_panel(
+    tab: RepositorySettingsTab,
+    body: Option<&RepositorySettingsBody>,
+    confirmation: Option<ManagementConfirmation>,
+    on_action: &RepositorySettingsHandler,
+) -> Div {
+    let page = div()
         .flex()
         .flex_col()
-        .gap_2()
-        .px(px(theme::PANEL_PADDING_X_PX))
-        .py_2()
-        .border_b_1()
-        .border_color(rgb(theme::palette().border))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(section_title(copy::REPO_SETTINGS_TITLE))
-                .child(text_action(
-                    REPO_SETTINGS_CLOSE_ID,
-                    copy::REPO_SETTINGS_CLOSE,
-                    true,
-                    action_click(on_action, RepositorySettingsAction::Close),
-                )),
-        )
-        .child(tab_bar(tab, on_action))
+        .gap_3()
         .children(confirmation.map(|text| {
             discard_confirmation(
                 DISCARD_CONFIRMATION,
@@ -102,5 +96,19 @@ pub fn repository_settings_panel(
                 Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
             )
         }))
-        .children(list)
+        .children(body.map(|body| section(tab, body, on_action)));
+    settings_shell(
+        copy::REPO_SETTINGS_TITLE,
+        None::<Vec<AnyElement>>,
+        text_action(
+            REPO_SETTINGS_CLOSE_ID,
+            copy::REPO_SETTINGS_CLOSE,
+            true,
+            action_click(on_action, RepositorySettingsAction::Close),
+        ),
+        tree(tab, on_action),
+        settings_page(page),
+        div(),
+    )
+    .debug_selector(|| REPO_SETTINGS_PANEL_SELECTOR.to_owned())
 }

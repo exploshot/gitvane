@@ -139,6 +139,7 @@ async fn assert_profile_selected(
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: root.path().join("repo/.git").to_str().expect("git path").to_owned(),
         identities: vec![RemoteRepositoryIdentitySnapshot {
+            remote_name: "origin".to_owned(),
             host: HOST.to_owned(),
             port: remote_port,
             is_ssh: false,

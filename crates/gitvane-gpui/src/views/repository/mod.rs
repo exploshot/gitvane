@@ -93,6 +93,7 @@ use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
+const LEASES_MESSAGE_GROUP: &str = "repository-leases";
 const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
 const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
 const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
@@ -158,6 +159,7 @@ pub struct RepositoryView {
     jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
     loads: LoadGate,
+    lease_loads: LoadGate,
     selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
@@ -321,6 +323,7 @@ impl RepositoryView {
             jobs,
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
+            lease_loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),

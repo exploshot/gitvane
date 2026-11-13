@@ -21,7 +21,7 @@ use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
-use shared_errors::{Error, Result};
+use shared_errors::{Error, RemoteCloneRefusal, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
@@ -276,7 +276,12 @@ impl LocalClones {
     }
 
     fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
-        self.registry.cancel(job_id)
+        match self.registry.cancel(job_id) {
+            Err(Error::RemoteClone { reason: RemoteCloneRefusal::UnknownJob }) => {
+                Ok(CloneCancelOutcome { job_id: job_id.clone(), accepted: false })
+            }
+            outcome => outcome,
+        }
     }
 }
 
@@ -1614,8 +1619,14 @@ impl RepositoryRuntime {
     pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {
         run_on(&self.handle, async move {
             parse_agent_lease_id(&lease_id)?;
-            let host = discover_lease_host().await?.ok_or(Error::AgentLeaseOwnerStale)?;
-            host.break_agent_lease(path, lease_id).await.map_err(lease_host_error)
+            let missing = || Error::AgentLeaseNotFound { lease_id: lease_id.clone() };
+            let host = discover_lease_host().await?.ok_or_else(missing)?;
+            host.break_agent_lease(path, lease_id.clone()).await.map_err(|error| match error {
+                HostDispatchError::Failure(failure) if failure.code == missing().code() => {
+                    missing()
+                }
+                other => lease_host_error(other),
+            })
         })
     }
 

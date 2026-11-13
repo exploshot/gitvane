@@ -4,13 +4,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
 use shared_errors::Result;
+use shared_types::{AgentWorktreeLease, MergeCleanupRecoveryOutcome, StagedPathStatus, StashEntry};
 use workspace_runtime::mutations::MutationResult;
 
-use super::{RepositoryEvent, RepositoryState, RepositoryView};
+use super::{LEASES_MESSAGE_GROUP, RepositoryEvent, RepositoryState, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::jobs::track;
-use crate::messages::MessageSeverity;
+use crate::jobs::{is_superseded, track};
+use crate::messages::{MessageKey, MessageKind, MessageSeverity};
 use crate::model::{
     BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
     ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal, ManagementTab,
@@ -70,15 +71,7 @@ impl RepositoryView {
             ManagementAction::DropStash(index) => self.management.request_drop(index),
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
             ManagementAction::PopStash(index) => {
-                let plan = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        ManagementModel::pop_stash(&data.stashes, index)
-                    }
-                    _ => None,
-                };
-                if let Some(plan) = plan {
-                    self.spawn_management_plan(plan, cx);
-                }
+                self.plan_stash(index, ManagementModel::pop_stash, cx)
             }
             ManagementAction::ToggleHealthSelection(index) => {
                 self.management.toggle_health_selection(index)
@@ -110,15 +103,7 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::ApplyStash(index) => {
-                let plan = match &self.state {
-                    RepositoryState::Ready(data) => {
-                        ManagementModel::apply_stash(&data.stashes, index)
-                    }
-                    _ => None,
-                };
-                if let Some(plan) = plan {
-                    self.spawn_management_plan(plan, cx);
-                }
+                self.plan_stash(index, ManagementModel::apply_stash, cx)
             }
             ManagementAction::InspectSubmodule(index) => {
                 if let Some(path) = self.management.submodule_path(index) {
@@ -241,6 +226,19 @@ impl RepositoryView {
         }
     }
 
+    fn plan_stash(
+        &mut self,
+        index: usize,
+        plan: fn(&[StashEntry], usize) -> Option<ManagementPlan>,
+        cx: &mut Context<Self>,
+    ) {
+        if let RepositoryState::Ready(data) = &self.state
+            && let Some(plan) = plan(&data.stashes, index)
+        {
+            self.spawn_management_plan(plan, cx);
+        }
+    }
+
     fn branch_start(&self) -> BranchStart {
         match &self.graph_selected {
             Some(oid) => BranchStart::Commit(oid.clone()),
@@ -319,19 +317,49 @@ impl RepositoryView {
     }
 
     fn load_leases(&mut self, cx: &mut Context<Self>) {
+        let generation = self.lease_loads.begin();
         let reading = self.runtime.agent_leases(self.path.clone());
         self.spawn_tracked(
             copy::JOB_LOADING_LEASES,
             reading,
-            |view, outcome, cx| match outcome {
-                Ok(leases) => view.management.set_leases(Listing::Listed(leases)),
-                Err(error) => {
-                    view.management.set_leases(Listing::Unavailable(error.clone()));
-                    view.report_operation_error(copy::LEASES_LOAD_FAILED, &error, cx);
+            move |view, outcome, cx| {
+                if view.lease_loads.admits(generation) {
+                    view.apply_leases(outcome, cx);
                 }
             },
             cx,
         );
+    }
+
+    fn apply_leases(&mut self, outcome: Result<Vec<AgentWorktreeLease>>, cx: &mut Context<Self>) {
+        match outcome {
+            Ok(leases) => {
+                self.management.set_leases(Listing::Listed(leases));
+                self.messages
+                    .update(cx, |messages, cx| messages.dismiss_group(LEASES_MESSAGE_GROUP, cx));
+            }
+            Err(error) => {
+                self.management.set_leases(Listing::Unavailable(error.clone()));
+                if !is_superseded(&error) {
+                    let key = MessageKey {
+                        group: LEASES_MESSAGE_GROUP.to_owned(),
+                        kind: MessageKind::RepositoryWorktreesFailed,
+                        code: None,
+                    };
+                    let repository = Some(self.repository_label.clone());
+                    self.messages.update(cx, |messages, cx| {
+                        messages.push_keyed_in(
+                            key,
+                            MessageSeverity::Error,
+                            repository,
+                            copy::LEASES_LOAD_FAILED,
+                            Some(error.to_string()),
+                            cx,
+                        )
+                    });
+                }
+            }
+        }
     }
 
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
@@ -383,10 +411,21 @@ impl RepositoryView {
                     view.report_operation_error(failure, error, cx);
                 }
                 if !failed {
-                    if results.iter().flatten().any(left_staged_paths) {
-                        view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
+                    let attention =
+                        results.iter().flatten().flat_map(prune_attention).collect::<Vec<_>>();
+                    if attention.is_empty() {
+                        view.announce(copy::MANAGEMENT_DONE, cx);
+                    } else {
+                        view.messages.update(cx, |messages, cx| {
+                            messages.push_severity(
+                                MessageSeverity::Error,
+                                copy::WORKTREES_PRUNE_UNRECOVERED,
+                                Some(attention.join("\n")),
+                                None,
+                                cx,
+                            )
+                        });
                     }
-                    view.announce(copy::MANAGEMENT_DONE, cx);
                     view.management.clear_drafts();
                 }
                 view.reload(cx);
@@ -477,6 +516,30 @@ impl RepositoryView {
     }
 }
 
-fn left_staged_paths(result: &MutationResult) -> bool {
-    matches!(result, MutationResult::PruneWorktrees(pruned) if !pruned.unrecovered_staged_paths.is_empty())
+fn prune_attention(result: &MutationResult) -> Vec<String> {
+    let MutationResult::PruneWorktrees(pruned) = result else {
+        return Vec::new();
+    };
+    let staged = pruned
+        .staged_path_outcomes
+        .iter()
+        .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
+        .map(|outcome| format!("{:?}", outcome.path));
+    let cleanup = pruned
+        .cleanup_recovery
+        .iter()
+        .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
+        .map(cleanup_line);
+    staged.chain(cleanup).collect()
+}
+
+fn cleanup_line(outcome: &MergeCleanupRecoveryOutcome) -> String {
+    let mut line = format!("{:?}", outcome.path);
+    if let Some(detail) = &outcome.detail {
+        line.push_str(&format!(": {detail:?}"));
+    }
+    if !outcome.recovery_command.is_empty() {
+        line.push_str(&format!(" ({})", outcome.recovery_command.join(" ")));
+    }
+    line
 }

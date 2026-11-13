@@ -1854,7 +1854,7 @@ pub fn discover_stack_listing(
             repository.discover_local_stacks_auto(repository_identity)?,
             StackDiscoveryState::Available,
         ),
-        Err(Error::RepositoryPathUnavailable { .. }) => (
+        Err(error) if error.is_repository_unavailable() => (
             git_engine::StackDiscovery { stacks: Vec::new(), rejected: Vec::new() },
             StackDiscoveryState::RepositoryUnavailable,
         ),

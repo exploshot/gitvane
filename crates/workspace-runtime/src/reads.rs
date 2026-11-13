@@ -1708,6 +1708,7 @@ pub fn grant_read_worktree_states(
                     Error::RepositoryNotInSession { path: Some(path) }
                     | Error::RepositoryPathUnavailable { path }
                     | Error::RepositoryNotFound { path }
+                    | Error::PreviewSourceUnavailable { path, .. }
                     | Error::Repo { path: Some(path), .. }
                         if linked.contains(path) =>
                     {

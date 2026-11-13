@@ -716,7 +716,8 @@ pub async fn list_with_store(local: &Local, store: &store::SqlStore) -> Result<O
             )
             .await?
         }
-        Err(error @ Failure::Local(Error::RepositoryPathUnavailable { .. })) => {
+        Err(error) if matches!(&error, Failure::Local(local) if local.is_repository_unavailable()) =>
+        {
             let identity = local.scope().granted_common_for_path(local.path())?.ok_or(error)?;
             stack_commands::list_stacks_from_discovery_impl(
                 &STACK_SERVICES,

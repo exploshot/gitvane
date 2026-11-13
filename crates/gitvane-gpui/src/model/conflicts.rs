@@ -140,6 +140,13 @@ impl ResultEditor {
         self.edited.is_some() || (!self.picks.is_empty() && self.picks.iter().all(Option::is_some))
     }
 
+    fn next_unresolved(&self, after: usize) -> Option<usize> {
+        let total = self.picks.len();
+        (1..total)
+            .map(|offset| (after + offset) % total)
+            .find(|index| matches!(self.picks.get(*index), Some(None)))
+    }
+
     fn pick(&mut self, hunk: usize, side: ConflictSide) -> bool {
         let Some(slot) = self.picks.get_mut(hunk) else {
             return false;
@@ -169,6 +176,10 @@ impl ConflictFile {
             ConflictSide::Ours => &self.ours,
             ConflictSide::Theirs => &self.theirs,
         })
+    }
+
+    pub fn hunk_cursor(&self) -> usize {
+        self.hunk
     }
 
     pub fn hunk_position(&self) -> Option<(usize, usize)> {
@@ -302,6 +313,7 @@ impl ConflictsModel {
         let known = editor.pick(hunk, side);
         if known {
             file.choice = None;
+            file.hunk = editor.next_unresolved(hunk).unwrap_or(hunk);
         }
         known
     }

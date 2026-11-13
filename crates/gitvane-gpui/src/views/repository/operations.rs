@@ -14,10 +14,11 @@ use crate::element_ids::CONFLICT_RESULT_EDITOR_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    ConflictScope, ConflictsModel, IntegrationDialog, OperationAction, OperationContext,
-    OperationKind, OperationOutcome, OperationPlan, OperationRefusal, RebaseDraft, ResultEditor,
-    UndoOffer, classify_results, finish_plan, mutation_unavailable_reason, recovery_plan,
-    recovery_rows, session_from_outcome, session_rows, submit_plan, undo_offer,
+    ConflictFile, ConflictScope, ConflictsModel, IntegrationDialog, OperationAction,
+    OperationContext, OperationKind, OperationOutcome, OperationPlan, OperationRefusal,
+    RebaseDraft, ResultEditor, UndoOffer, classify_results, finish_plan,
+    mutation_unavailable_reason, recovery_plan, recovery_rows, session_from_outcome, session_rows,
+    submit_plan, undo_offer,
 };
 use crate::organisms::{
     conflicts_panel, integration_dialog, integration_undo, operations_toolbar, paused_rebases,
@@ -136,6 +137,7 @@ impl RepositoryView {
                 if let Some(conflicts) = self.operations.conflicts.as_mut() {
                     conflicts.choose_hunk(hunk, side);
                 }
+                self.reveal_conflict_hunk();
             }
             OperationAction::ToggleAncestor => {
                 if let Some(conflicts) = self.operations.conflicts.as_mut() {
@@ -146,6 +148,7 @@ impl RepositoryView {
                 if let Some(conflicts) = self.operations.conflicts.as_mut() {
                     conflicts.step_hunk(matches!(action, OperationAction::NextHunk));
                 }
+                self.reveal_conflict_hunk();
             }
             OperationAction::SubmitConflicts => {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
@@ -203,6 +206,18 @@ impl RepositoryView {
             Some(Ok(plan)) => self.spawn_plan(plan, cx),
             Some(Err(refusal)) => self.refuse_operation(refusal, cx),
             None => {}
+        }
+    }
+
+    fn reveal_conflict_hunk(&self) {
+        let cursor = self
+            .operations
+            .conflicts
+            .as_ref()
+            .and_then(ConflictsModel::selected)
+            .map(ConflictFile::hunk_cursor);
+        if let Some(cursor) = cursor {
+            self.conflict_hunk_scroll.scroll_to_item(cursor);
         }
     }
 
@@ -534,6 +549,7 @@ impl RepositoryView {
                 conflicts,
                 &handler,
                 self.conflict_result_field(window, cx),
+                &self.conflict_hunk_scroll,
             ));
         }
         if let Some(draft) = &self.operations.rebase {

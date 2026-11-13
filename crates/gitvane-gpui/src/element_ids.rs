@@ -787,6 +787,7 @@ pub const CONFLICT_THEIRS_ID: &str = "conflict-theirs";
 pub const CONFLICT_ANCESTOR_TOGGLE_ID: &str = "conflict-ancestor-toggle";
 pub const CONFLICT_PREVIOUS_HUNK_ID: &str = "conflict-previous-hunk";
 pub const CONFLICT_NEXT_HUNK_ID: &str = "conflict-next-hunk";
+pub const CONFLICT_HUNK_LIST_ID: &str = "conflict-hunk-list";
 pub const CONFLICT_CASE_SELECTOR: &str = "conflict-case";
 pub const CONFLICT_PANE_ANCESTOR_SLUG: &str = "ancestor";
 pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";

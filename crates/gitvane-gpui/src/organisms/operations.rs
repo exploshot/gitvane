@@ -1,6 +1,6 @@
 use super::discard_confirmation;
 use gpui::prelude::*;
-use gpui::{Div, SharedString, Stateful, div, px, rgb};
+use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 use std::rc::Rc;
 
 use crate::atoms::{
@@ -9,17 +9,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_CASE_SELECTOR, CONFLICT_NEXT_HUNK_ID, CONFLICT_OURS_ID,
-    CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
-    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID,
-    CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID,
-    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG,
-    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG,
-    OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR,
-    RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
-    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
-    integration_choice_id, operation_button_id, recovery_abort_id, recovery_continue_id,
-    session_resume_id,
+    CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_CASE_SELECTOR, CONFLICT_HUNK_LIST_ID,
+    CONFLICT_NEXT_HUNK_ID, CONFLICT_OURS_ID, CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_OURS_SLUG,
+    CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID,
+    CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
+    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG,
+    OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID,
+    REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
+    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
+    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
+    recovery_abort_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
     ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState, IntegrationDialog,
@@ -27,8 +27,8 @@ use crate::model::{
     integration_commits_line, integration_label, integration_slug,
 };
 use crate::molecules::{
-    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, muted_row, panel_header,
-    rebase_step_row, recovery_row,
+    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill, muted_row,
+    panel_header, rebase_step_row, recovery_row,
 };
 use crate::theme;
 
@@ -219,6 +219,7 @@ fn hunk_state_label(state: HunkState) -> &'static str {
 
 fn hunk_rows(
     editor: &ResultEditor,
+    cursor: usize,
     on_action: &ActionHandler<OperationAction>,
 ) -> impl Iterator<Item = Div> {
     (0..editor.hunks()).filter_map(move |index| {
@@ -228,6 +229,7 @@ fn hunk_rows(
                 .flex()
                 .items_center()
                 .gap_3()
+                .when_some(file_row_fill(index == cursor), |row, fill| row.bg(fill.rgba()))
                 .child(muted_text(SharedString::from(copy::conflict_hunk_label(
                     index,
                     hunk_state_label(state),
@@ -308,6 +310,7 @@ pub fn conflicts_panel(
     model: &ConflictsModel,
     on_action: &ActionHandler<OperationAction>,
     result_field: Option<Stateful<Div>>,
+    hunk_scroll: &ScrollHandle,
 ) -> Div {
     let header =
         div().flex().items_center().gap_3().child(section_title(copy::CONFLICTS_TITLE)).child(
@@ -403,12 +406,16 @@ pub fn conflicts_panel(
         .child(case_notice(selected))
         .child(div().flex().gap_2().child(files).child(panes))
         .child(hunk_navigation(model, selected, on_action))
-        .children(
-            selected
-                .editor
-                .as_ref()
-                .map(|editor| div().flex().flex_col().children(hunk_rows(editor, on_action))),
-        )
+        .children(selected.editor.as_ref().map(|editor| {
+            div()
+                .id(CONFLICT_HUNK_LIST_ID)
+                .flex()
+                .flex_col()
+                .max_h(px(theme::CONFLICT_HUNKS_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .track_scroll(hunk_scroll)
+                .children(hunk_rows(editor, selected.hunk_cursor(), on_action))
+        }))
         .child(
             div()
                 .flex()

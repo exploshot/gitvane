@@ -35,8 +35,8 @@ fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
 }
 
-fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
-    match service.admit_repository(repository_text(path)?) {
+async fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
+    match service.admit_repository(repository_text(path)?).await {
         Ok(()) => Ok(None),
         Err(error) if repository_unavailable(&error) => Ok(Some(PreviewUnavailable::Repository)),
         Err(error) => Err(error),
@@ -67,7 +67,8 @@ impl PreviewHost {
                 &self.directory,
                 resources.as_deref(),
             )
-            .with_repository_scope(dashboard.repository_scope()),
+            .with_repository_scope(dashboard.repository_scope())
+            .with_scheduler(dashboard.scheduler()),
         );
         *slot = Some(Arc::clone(&service));
         Ok(Some(service))
@@ -122,11 +123,10 @@ pub async fn stop(
     identity: PreviewIdentity,
     generation: u64,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_STOP_OPERATION, move || match admitted(&service, &path)? {
-        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
-        None => service.stop(identity, generation),
-    })
-    .await
+    if let Some(reason) = admitted(&service, &path).await? {
+        return Ok(PreviewSessionOutcome::Unavailable(reason));
+    }
+    run_blocking(PREVIEW_STOP_OPERATION, move || service.stop(identity, generation)).await
 }
 
 pub async fn session(
@@ -134,9 +134,8 @@ pub async fn session(
     path: PathBuf,
     identity: PreviewIdentity,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_SESSION_OPERATION, move || match admitted(&service, &path)? {
-        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
-        None => service.session(identity),
-    })
-    .await
+    if let Some(reason) = admitted(&service, &path).await? {
+        return Ok(PreviewSessionOutcome::Unavailable(reason));
+    }
+    run_blocking(PREVIEW_SESSION_OPERATION, move || service.session(identity)).await
 }

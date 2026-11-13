@@ -860,6 +860,61 @@ impl PreviewService {
         self.check_source(&request).await
     }
 
+    pub async fn read_configuration(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+        detection_only: bool,
+    ) -> Result<PreviewConfigurationOutcome> {
+        let context = match self.configuration_context(repository_path, identity).await {
+            Ok(context) => context,
+            Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
+        };
+        match self.with_repository(repository_path, || {
+            self.configuration_source(repository_path, identity, &context, detection_only)
+        }) {
+            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
+            }
+            Err(Error::MicroVmRefused { .. }) => {
+                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest))
+            }
+            outcome => outcome,
+        }
+    }
+
+    pub async fn open_review(
+        &self,
+        common: &Path,
+        repository_path: &str,
+        pull_request_id: &str,
+        revision: &str,
+    ) -> Result<PreviewReview> {
+        let identity = match self.resolve_identity(common, pull_request_id, revision).await {
+            PreviewIdentityOutcome::Identity(identity) => identity,
+            PreviewIdentityOutcome::Unavailable(reason) => {
+                return Ok(PreviewReview::Unavailable(reason));
+            }
+        };
+        if self.settings(identity.clone())?.is_none() {
+            match self.read_configuration(repository_path, &identity, false).await? {
+                PreviewConfigurationOutcome::Draft(draft) => {
+                    let draft = *draft;
+                    self.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
+                }
+                PreviewConfigurationOutcome::Rejected(_) => {
+                    return Ok(PreviewReview::Unavailable(PreviewUnavailable::Configuration));
+                }
+                PreviewConfigurationOutcome::Unavailable(reason) => {
+                    return Ok(PreviewReview::Unavailable(reason));
+                }
+            }
+        }
+        let settings = self.settings(identity.clone())?;
+        let session = self.session(identity.clone())?;
+        Ok(PreviewReview::Opened(Box::new(PreviewReviewState { identity, settings, session })))
+    }
+
     pub fn authorize(
         &self,
         identity: PreviewIdentity,
@@ -2177,4 +2232,17 @@ impl PreviewService {
             }
         }
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct PreviewReviewState {
+    pub identity: PreviewIdentity,
+    pub settings: Option<PreviewSettings>,
+    pub session: PreviewSessionOutcome,
+}
+
+#[derive(Debug, Clone)]
+pub enum PreviewReview {
+    Opened(Box<PreviewReviewState>),
+    Unavailable(PreviewUnavailable),
 }

@@ -1,11 +1,12 @@
 use gpui::{AsyncApp, Context, WeakEntity};
 use shared_errors::Result;
 use shared_types::preview::PreviewSessionOutcome;
+use workspace_runtime::preview::PreviewReview;
 
 use super::RepositoryView;
 use crate::copy;
 use crate::jobs::track;
-use crate::model::{PreviewAction, PreviewOpen};
+use crate::model::PreviewAction;
 use crate::runtime::RuntimeFuture;
 
 type SessionRequest = RuntimeFuture<PreviewSessionOutcome>;
@@ -86,7 +87,7 @@ impl RepositoryView {
         number: u64,
         job: &'static str,
         failure: &'static str,
-        request: RuntimeFuture<PreviewOpen>,
+        request: RuntimeFuture<PreviewReview>,
         cx: &mut Context<Self>,
     ) {
         self.finish_preview(

@@ -7,27 +7,17 @@ use shared_types::preview::{
 };
 use shared_types::pull_request_ipc::NormalizedPullRequest;
 
+use workspace_runtime::preview::{PreviewReview, PreviewReviewState};
+
 use crate::copy;
 
 const LOG_TAIL_LINES: usize = 40;
+const LOG_LINE_CHARS: usize = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewTarget {
     pub pull_request_id: String,
     pub revision: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct PreviewOpened {
-    pub identity: PreviewIdentity,
-    pub settings: Option<PreviewSettings>,
-    pub session: PreviewSessionOutcome,
-}
-
-#[derive(Debug, Clone)]
-pub enum PreviewOpen {
-    Opened(Box<PreviewOpened>),
-    Unavailable(PreviewUnavailable),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +45,7 @@ pub struct PreviewPanelView {
     pub can_start: bool,
     pub can_stop: bool,
     pub can_refresh: bool,
+    pub can_close: bool,
     pub retry: bool,
 }
 
@@ -62,7 +53,7 @@ pub struct PreviewPanelView {
 enum PreviewBody {
     Opening,
     Unavailable(PreviewUnavailable),
-    Open(Box<PreviewOpened>),
+    Open(Box<PreviewReviewState>),
 }
 
 pub fn unavailable_line(reason: PreviewUnavailable) -> &'static str {
@@ -120,6 +111,10 @@ fn approved(settings: &PreviewSettings) -> bool {
         .is_some_and(|authorization| authorization.proposal_sha256 == settings.proposal_sha256)
 }
 
+fn launchable(settings: &PreviewSettings) -> bool {
+    approved(settings) && settings.proposal.capabilities.browser
+}
+
 fn startable(session: &PreviewSessionOutcome) -> bool {
     match session {
         PreviewSessionOutcome::Session(session) => {
@@ -131,7 +126,9 @@ fn startable(session: &PreviewSessionOutcome) -> bool {
 
 fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
     match session {
-        PreviewSessionOutcome::Session(session) if session.phase != PreviewPhase::Stopped => {
+        PreviewSessionOutcome::Session(session)
+            if !matches!(session.phase, PreviewPhase::Stopped | PreviewPhase::Failed) =>
+        {
             Some(session)
         }
         _ => None,
@@ -140,8 +137,12 @@ fn stoppable(session: &PreviewSessionOutcome) -> Option<&PreviewSession> {
 
 fn log_tail(session: &PreviewSession) -> Vec<String> {
     let text = String::from_utf8_lossy(&session.logs);
-    let mut lines: Vec<String> =
-        text.lines().rev().take(LOG_TAIL_LINES).map(str::to_owned).collect();
+    let mut lines: Vec<String> = text
+        .lines()
+        .rev()
+        .take(LOG_TAIL_LINES)
+        .map(|line| line.chars().take(LOG_LINE_CHARS).collect())
+        .collect();
     lines.reverse();
     lines
 }
@@ -196,14 +197,14 @@ impl PreviewModel {
         Some(target)
     }
 
-    pub fn apply_open(&mut self, number: u64, opened: PreviewOpen) {
+    pub fn apply_open(&mut self, number: u64, opened: PreviewReview) {
         if self.number != Some(number) {
             return;
         }
         self.busy = false;
         self.body = Some(match opened {
-            PreviewOpen::Opened(opened) => PreviewBody::Open(opened),
-            PreviewOpen::Unavailable(reason) => PreviewBody::Unavailable(reason),
+            PreviewReview::Opened(opened) => PreviewBody::Open(opened),
+            PreviewReview::Unavailable(reason) => PreviewBody::Unavailable(reason),
         });
     }
 
@@ -217,7 +218,7 @@ impl PreviewModel {
         self.busy = false;
     }
 
-    fn opened(&self) -> Option<&PreviewOpened> {
+    fn opened(&self) -> Option<&PreviewReviewState> {
         match self.body.as_ref()? {
             PreviewBody::Open(opened) => Some(opened),
             PreviewBody::Opening | PreviewBody::Unavailable(_) => None,
@@ -236,7 +237,7 @@ impl PreviewModel {
     pub fn begin_start(&mut self) -> Option<(u64, PreviewIdentity)> {
         let number = self.number.filter(|_| !self.busy)?;
         let opened = self.opened()?;
-        if !opened.settings.as_ref().is_some_and(approved) || !startable(&opened.session) {
+        if !opened.settings.as_ref().is_some_and(launchable) || !startable(&opened.session) {
             return None;
         }
         let request = (number, opened.identity.clone());
@@ -265,8 +266,9 @@ impl PreviewModel {
             return;
         }
         self.busy = false;
-        if let Some(PreviewBody::Open(opened)) = self.body.as_mut() {
-            opened.session = session;
+        match self.body.as_mut() {
+            Some(PreviewBody::Open(opened)) => opened.session = session,
+            Some(PreviewBody::Opening | PreviewBody::Unavailable(_)) | None => {}
         }
     }
 
@@ -278,6 +280,7 @@ impl PreviewModel {
             view.can_open = !self.busy;
             return Some(view);
         };
+        view.can_close = true;
         match body {
             PreviewBody::Opening => view.notice = Some(copy::PREVIEW_OPENING),
             PreviewBody::Unavailable(reason) => view.notice = Some(unavailable_line(*reason)),
@@ -286,19 +289,32 @@ impl PreviewModel {
         Some(view)
     }
 
-    fn fill_open(&self, view: &mut PreviewPanelView, opened: &PreviewOpened) {
+    fn fill_open(&self, view: &mut PreviewPanelView, opened: &PreviewReviewState) {
         view.can_refresh = !self.busy;
         match opened.settings.as_ref() {
             None => view.notice = Some(copy::PREVIEW_NO_CONFIGURATION),
             Some(settings) => {
                 let proposal = &settings.proposal;
                 view.commands = vec![
+                    format!("{}{}", copy::PREVIEW_IMAGE_PREFIX, proposal.image),
+                    format!("{}{}", copy::PREVIEW_TOOLCHAIN_PREFIX, proposal.toolchain),
+                    format!("{}{}", copy::PREVIEW_PROJECT_ROOT_PREFIX, proposal.project_root),
                     command_line(copy::PREVIEW_INSTALL_PREFIX, &proposal.install),
                     command_line(copy::PREVIEW_START_PREFIX, &proposal.start),
+                    format!("{}{}", copy::PREVIEW_PORT_PREFIX, proposal.readiness.port),
                     format!("{}{}", copy::PREVIEW_READY_PREFIX, proposal.readiness.route),
                 ];
+                view.commands.extend(proposal.requirements.iter().map(|requirement| {
+                    let seeded =
+                        if requirement.seed_data { copy::PREVIEW_REQUIREMENT_SEEDED } else { "" };
+                    format!("{}{}{seeded}", copy::PREVIEW_REQUIREMENTS_PREFIX, requirement.name)
+                }));
                 if approved(settings) {
-                    view.can_start = !self.busy && startable(&opened.session);
+                    view.can_start =
+                        !self.busy && launchable(settings) && startable(&opened.session);
+                    if !launchable(settings) {
+                        view.notice = Some(copy::PREVIEW_BROWSER_REQUIRED);
+                    }
                 } else {
                     view.notice = Some(copy::PREVIEW_APPROVAL_REQUIRED);
                     view.can_approve = !self.busy;

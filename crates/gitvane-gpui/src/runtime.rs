@@ -49,14 +49,14 @@ use workspace_runtime::history_reveal::{
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
-use workspace_runtime::preview::PreviewService;
+use workspace_runtime::preview::PreviewReview;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, PreviewOpen,
-    PreviewTarget, RepositoryData, StackOutcome, StackPlan,
+    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, PreviewTarget,
+    RepositoryData, StackOutcome, StackPlan,
 };
 use crate::preview_host::{self, PreviewHost};
 use crate::remote::RemoteRuntime;
@@ -443,18 +443,22 @@ impl RepositoryRuntime {
         self
     }
 
-    fn preview_service(&self) -> Result<Arc<PreviewService>> {
+    fn preview_host(&self) -> Result<Arc<PreviewHost>> {
         self.preview
-            .as_ref()
-            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })?
-            .service(&self.session)
+            .clone()
+            .ok_or_else(|| Error::Validation { reason: PREVIEW_SERVICE_UNAVAILABLE.to_owned() })
     }
 
-    pub fn preview_open(&self, path: PathBuf, target: PreviewTarget) -> RuntimeFuture<PreviewOpen> {
-        let service = self.preview_service();
+    pub fn preview_open(
+        &self,
+        path: PathBuf,
+        target: PreviewTarget,
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            preview_host::open(service?, dashboard, path, target.pull_request_id, target.revision)
+            let service = host?.service(&dashboard)?;
+            preview_host::open(service, dashboard, path, target.pull_request_id, target.revision)
                 .await
         })
     }
@@ -464,11 +468,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
         digest: String,
-    ) -> RuntimeFuture<PreviewOpen> {
-        let service = self.preview_service();
+    ) -> RuntimeFuture<PreviewReview> {
+        let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            preview_host::approve(service?, dashboard, path, identity, digest).await
+            let service = host?.service(&dashboard)?;
+            preview_host::approve(service, dashboard, path, identity, digest).await
         })
     }
 
@@ -477,8 +482,12 @@ impl RepositoryRuntime {
         path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        let service = self.preview_service();
-        run_on(&self.handle, async move { preview_host::start(service?, path, identity).await })
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::start(service, path, identity).await
+        })
     }
 
     pub fn preview_stop(
@@ -486,19 +495,24 @@ impl RepositoryRuntime {
         identity: PreviewIdentity,
         generation: u64,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        let service = self.preview_service();
-        run_on(
-            &self.handle,
-            async move { preview_host::stop(service?, identity, generation).await },
-        )
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::stop(service, identity, generation).await
+        })
     }
 
     pub fn preview_session(
         &self,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
-        let service = self.preview_service();
-        run_on(&self.handle, async move { preview_host::session(service?, identity).await })
+        let host = self.preview_host();
+        let dashboard = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let service = host?.service(&dashboard)?;
+            preview_host::session(service, identity).await
+        })
     }
 
     pub fn with_remote(mut self, remote: Arc<RemoteRuntime>) -> Self {

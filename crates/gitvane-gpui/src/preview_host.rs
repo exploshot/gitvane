@@ -1,17 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::agent_run_setup::discover_packaged_gui_resource_directory;
+use gitvane_core::agent_run_setup::discover_packaged_resource_directory;
 use shared_errors::{Error, Result};
 use shared_types::preview::{
-    PreviewConfigurationOutcome, PreviewIdentity, PreviewIdentityOutcome, PreviewSessionOutcome,
-    PreviewStartOutcome, PreviewUnavailable, StartPreviewRequest,
+    PreviewIdentity, PreviewSessionOutcome, PreviewStartOutcome, PreviewUnavailable,
+    StartPreviewRequest,
 };
 use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::preview::PreviewService;
-
-use crate::model::{PreviewOpen, PreviewOpened};
+use workspace_runtime::preview::{PreviewReview, PreviewService};
 
 const PREVIEW_LOCK_POISONED: &str = "pull request preview service lock is poisoned";
 const PREVIEW_PATH_NOT_TEXT: &str = "repository path is not valid text";
@@ -50,7 +48,7 @@ impl PreviewHost {
         if let Some(service) = slot.as_ref() {
             return Ok(Arc::clone(service));
         }
-        let resources = discover_packaged_gui_resource_directory()?;
+        let resources = discover_packaged_resource_directory()?;
         let service = Arc::new(
             PreviewService::from_resources(
                 Arc::clone(&self.store),
@@ -64,75 +62,21 @@ impl PreviewHost {
     }
 }
 
-async fn seed_settings(
-    service: &PreviewService,
-    dashboard: &DashboardSession,
-    repository: &str,
-    identity: &PreviewIdentity,
-) -> Result<Option<PreviewUnavailable>> {
-    let context = match service.configuration_context(repository, identity).await {
-        Ok(context) => context,
-        Err(reason) => return Ok(Some(reason)),
-    };
-    let scope = dashboard.repository_scope();
-    let path = Path::new(repository);
-    let read = scope
-        .require_granted_repository_path(path)
-        .and_then(|()| scope.admit(path))
-        .and_then(|admission| {
-            scope.with_valid_admission(&admission, || {
-                admission.with_binding(|| {
-                    service.configuration_source(repository, identity, &context, false)
-                })
-            })
-        });
-    let outcome = match read {
-        Ok(outcome) => outcome,
-        Err(error) if repository_unavailable(&error) => {
-            return Ok(Some(PreviewUnavailable::Repository));
-        }
-        Err(error) => return Err(error),
-    };
-    match outcome {
-        PreviewConfigurationOutcome::Draft(draft) => {
-            let draft = *draft;
-            service.save_proposals(identity.clone(), draft.layers, draft.context, None)?;
-            Ok(None)
-        }
-        PreviewConfigurationOutcome::Rejected(_) => Ok(Some(PreviewUnavailable::Configuration)),
-        PreviewConfigurationOutcome::Unavailable(reason) => Ok(Some(reason)),
-    }
-}
-
 pub async fn open(
     service: Arc<PreviewService>,
     dashboard: Arc<DashboardSession>,
     path: PathBuf,
     pull_request_id: String,
     revision: String,
-) -> Result<PreviewOpen> {
+) -> Result<PreviewReview> {
     let common = match dashboard.granted_common(&path) {
         Ok(common) => common,
         Err(error) if repository_unavailable(&error) => {
-            return Ok(PreviewOpen::Unavailable(PreviewUnavailable::Repository));
+            return Ok(PreviewReview::Unavailable(PreviewUnavailable::Repository));
         }
         Err(error) => return Err(error),
     };
-    let identity = match service.resolve_identity(&common, &pull_request_id, &revision).await {
-        PreviewIdentityOutcome::Identity(identity) => identity,
-        PreviewIdentityOutcome::Unavailable(reason) => {
-            return Ok(PreviewOpen::Unavailable(reason));
-        }
-    };
-    let repository = repository_text(&path)?;
-    if service.settings(identity.clone())?.is_none()
-        && let Some(reason) = seed_settings(&service, &dashboard, repository, &identity).await?
-    {
-        return Ok(PreviewOpen::Unavailable(reason));
-    }
-    let settings = service.settings(identity.clone())?;
-    let session = session(service, identity.clone()).await?;
-    Ok(PreviewOpen::Opened(Box::new(PreviewOpened { identity, settings, session })))
+    service.open_review(&common, repository_text(&path)?, &pull_request_id, &revision).await
 }
 
 pub async fn approve(
@@ -141,7 +85,7 @@ pub async fn approve(
     path: PathBuf,
     identity: PreviewIdentity,
     digest: String,
-) -> Result<PreviewOpen> {
+) -> Result<PreviewReview> {
     let pull_request_id = identity.pull_request_id.clone();
     let revision = identity.revision.clone();
     service.approve(identity, digest)?;

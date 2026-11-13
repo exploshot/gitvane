@@ -88,13 +88,15 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
                         on_action,
                     )
                 }))
-                .child(control(
-                    PR_PREVIEW_CLOSE_ID,
-                    copy::PREVIEW_CLOSE,
-                    true,
-                    PreviewAction::Close,
-                    on_action,
-                )),
+                .children(view.can_close.then(|| {
+                    control(
+                        PR_PREVIEW_CLOSE_ID,
+                        copy::PREVIEW_CLOSE,
+                        true,
+                        PreviewAction::Close,
+                        on_action,
+                    )
+                })),
         )
         .children(view.notice.map(muted_text))
         .children(view.phase.map(muted_text))

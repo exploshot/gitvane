@@ -1,4 +1,4 @@
-use gitvane_gpui::model::{GraphModel, PageEffect};
+use gitvane_gpui::model::{GraphModel, GraphStatus, PageEffect};
 use shared_types::{
     CommitNode, CommitRange, GraphCursor, GraphLayoutEdge, GraphLayoutRow, GraphPage, Signature,
 };
@@ -143,4 +143,23 @@ fn prepending_a_page_into_a_deep_window_costs_work_proportional_to_the_page() {
         work <= 3 * PAGE_ROWS + WINDOW_ROWS,
         "prepending {PAGE_ROWS} rows into {loaded} loaded rows did {work} units of work"
     );
+}
+
+#[test]
+fn a_rejected_window_keeps_the_rows_on_screen_and_does_not_fail_the_graph() {
+    let mut model = GraphModel::default();
+    assert_eq!(model.show_window(deep_window(FEW_PAGES)), PageEffect::Applied);
+    let shown = model.len();
+    let origin = model.origin();
+    assert!(shown > 0);
+    let mut rejected = deep_window(MANY_PAGES);
+    assert!(!rejected.nodes.is_empty());
+    for node in &mut rejected.nodes {
+        node.author.timestamp = i64::MAX;
+    }
+    assert!(matches!(model.show_window(rejected), PageEffect::Failed(_)));
+    assert_eq!(model.len(), shown);
+    assert_eq!(model.origin(), origin);
+    assert_ne!(model.status(), GraphStatus::Failed);
+    assert_eq!(model.match_count(QUERY), shown);
 }

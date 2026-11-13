@@ -214,17 +214,23 @@ impl GraphModel {
     }
 
     pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
+        let validated = usize::try_from(range.start)
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+            .and_then(|origin| {
+                let page = page_from_range(range)?;
+                page.nodes.iter().try_for_each(|node| commit_date(&node.author).map(drop))?;
+                Ok((origin, page))
+            });
+        let (origin, page) = match validated {
+            Ok(validated) => validated,
+            Err(error) => return classify(&error, &mut self.restarts),
+        };
         let generation = self.begin_reload();
         self.staged = None;
         self.retired = Some((std::mem::take(&mut self.rows), std::mem::take(&mut self.dates)));
         self.match_count.take();
-        let page = usize::try_from(range.start)
-            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
-            .and_then(|origin| {
-                self.fresh_origin = origin;
-                page_from_range(range)
-            });
-        self.apply(generation, page)
+        self.fresh_origin = origin;
+        self.apply(generation, Ok(page))
     }
 
     pub fn take_retired(&mut self) -> Option<(GraphRows, VecDeque<String>)> {
@@ -321,6 +327,7 @@ impl GraphModel {
                 for date in dates.into_iter().rev() {
                     self.dates.push_front(date);
                 }
+                self.backward_shrink = 0;
                 return Ok(PageEffect::Prepended);
             }
             self.absorb(page, dates)?;
@@ -354,8 +361,10 @@ impl GraphModel {
         staged.rows.append(page, Self::node_limit())?;
         staged.dates.extend(dates);
         if staged.settled(Self::node_limit()) {
-            self.rows = staged.rows;
-            self.dates = staged.dates;
+            self.retired = Some((
+                std::mem::replace(&mut self.rows, staged.rows),
+                std::mem::replace(&mut self.dates, staged.dates),
+            ));
             self.match_count.take();
         } else {
             self.staged = Some(staged);

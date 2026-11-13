@@ -508,7 +508,7 @@ impl RepositoryView {
             .or_else(|| self.graph_selected.clone().filter(|_| self.graph.origin() > 0));
         self.graph.begin_reload();
         match target {
-            Some(revision) => self.reveal_window(&revision, cx),
+            Some(revision) => self.reveal_window(&revision, None, cx),
             None => {
                 self.load_page(cx);
                 self.verify_selection(cx);
@@ -547,24 +547,16 @@ impl RepositoryView {
                 Some(view) => {
                     view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
                 }
-                None => {
-                    let Some(job) = job.take() else {
-                        return;
-                    };
-                    if let Err(error) =
-                        jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx))
-                    {
-                        deliver_from_task(
-                            &messages,
-                            copy::JOB_UNTRACKED,
-                            Some(error.to_string()),
-                            cx,
-                        );
-                    }
-                }
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();
+    }
+
+    fn drop_retired_rows(&mut self, cx: &mut Context<Self>) {
+        if let Some(retired) = self.graph.take_retired() {
+            cx.background_executor().spawn(async move { drop(retired) }).detach();
+        }
     }
 
     fn history_job_id(&mut self, cx: &mut Context<Self>) -> u64 {
@@ -605,7 +597,9 @@ impl RepositoryView {
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
         let shown_before = self.graph.match_count(&self.graph_query);
-        match self.graph.apply(generation, outcome) {
+        let effect = self.graph.apply(generation, outcome);
+        self.drop_retired_rows(cx);
+        match effect {
             PageEffect::Restart => self.restart_history(cx),
             PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                 self.report_history_failure(detail, cx)
@@ -861,6 +855,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
+        self.supersede_reveal();
         self.close_inspection();
         self.graph_menu = None;
         self.card.dismiss();
@@ -2286,28 +2281,43 @@ impl RepositoryView {
     }
 
     fn reveal_commit(&mut self, revision: &str, cx: &mut Context<Self>) {
+        self.supersede_reveal();
         if self.show_revealed(revision, cx) {
             return;
         }
-        self.reveal_generation += 1;
-        self.reveal_window(revision, cx);
+        let known_snapshot = self.graph.snapshot().map(str::to_owned);
+        self.reveal_window(revision, known_snapshot, cx);
     }
 
-    fn reveal_window(&mut self, revision: &str, cx: &mut Context<Self>) {
+    fn supersede_reveal(&mut self) {
+        self.reveal_generation += 1;
+        self.revealing = None;
+    }
+
+    fn reveal_window(
+        &mut self,
+        revision: &str,
+        known_snapshot: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.supersede_reveal();
         let generation = self.reveal_generation;
         self.revealing = Some(revision.to_owned());
-        let revealing = self.runtime.reveal_commit(
-            self.path.clone(),
-            revision.to_owned(),
-            self.graph.snapshot().map(str::to_owned),
-        );
+        let revealing =
+            self.runtime.reveal_commit(self.path.clone(), revision.to_owned(), known_snapshot);
+        let job = Rc::clone(&self.history_job);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         let revision = revision.to_owned();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_REVEALING_COMMIT, revealing, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_reveal(generation, &revision, outcome, cx));
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| {
+                        view.apply_reveal(generation, &revision, outcome, cx)
+                    });
+                }
+                None => finish_orphaned_history_job(&job, &jobs, &messages, cx),
             }
         })
         .detach();
@@ -2327,9 +2337,7 @@ impl RepositoryView {
         match outcome {
             Ok((sha, RevealOutcome::Window(range))) if self.release_source(cx) => {
                 let effect = self.graph.show_window(range);
-                if let Some(retired) = self.graph.take_retired() {
-                    cx.background_executor().spawn(async move { drop(retired) }).detach();
-                }
+                self.drop_retired_rows(cx);
                 match effect {
                     PageEffect::Failed(detail) | PageEffect::Unavailable(detail) => {
                         self.report_history_failure(detail, cx)
@@ -2355,6 +2363,7 @@ impl RepositoryView {
                 self.load_page(cx);
             }
         }
+        self.sync_history_job(cx);
         cx.notify();
     }
 
@@ -3172,6 +3181,20 @@ fn workbench(
         return column.child(diff);
     }
     column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(diff_height)))
+}
+
+fn finish_orphaned_history_job(
+    job: &Cell<Option<u64>>,
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    cx: &mut AsyncApp,
+) {
+    let Some(job) = job.take() else {
+        return;
+    };
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
+    }
 }
 
 async fn follow(

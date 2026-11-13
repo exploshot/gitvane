@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector, ref_row_selector};
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::views::{AppShell, DashboardView};
@@ -44,10 +46,18 @@ const TAG_ID_PREFIX: &str = "tag:";
 const SCROLL_PIXELS: f32 = 400_000.0;
 const BASE_TIMESTAMP: u64 = 1_000_000_000;
 const TRUNK_TIMESTAMP: u64 = 1_500_000_000;
+const REFRESH_TIP_BRANCH: &str = "refresh-tip";
+const TIP_COMMITTER_DATE: &str = "1000000010 +0000";
+const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
 const IDENTITY: &str = "Ada <ada@example.com>";
 
 fn git(directory: &Path, args: &[&str]) -> String {
+    git_env(directory, args, &[])
+}
+
+fn git_env(directory: &Path, args: &[&str], environment: &[(&str, &str)]) -> String {
     let output = Command::new("git")
+        .envs(environment.iter().copied())
         .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
         .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
         .args(args)
@@ -114,10 +124,21 @@ fn paged_history() -> (tempfile::TempDir, Runtime) {
 struct Mounted<'a> {
     shell: Entity<AppShell>,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
     cx: &'a mut VisualTestContext,
 }
 
 impl Mounted<'_> {
+    fn active_jobs(&mut self) -> usize {
+        self.jobs.read_with(&*self.cx, |jobs, _| jobs.active_count())
+    }
+
+    fn finished_jobs(&mut self, label: &str) -> usize {
+        self.jobs.read_with(&*self.cx, |jobs, _| {
+            jobs.finished().iter().filter(|job| job.label.as_ref() == label).count()
+        })
+    }
+
     fn redraw(&mut self) {
         support::redraw(self.cx);
     }
@@ -270,7 +291,8 @@ fn mount<'a>(
         AppShell::new(shell_dashboard, shell_messages, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, messages, cx: window_cx };
+    let jobs = dashboard.read_with(&*window_cx, |dashboard, _| dashboard.jobs().clone());
+    let mut mounted = Mounted { shell, messages, jobs, cx: window_cx };
     for _ in 0..READY_POLLS {
         mounted.redraw();
         let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -361,5 +383,98 @@ fn a_watch_refresh_before_and_after_a_reveal_lands_keeps_the_target_selected_and
         sleep(READY_POLL_INTERVAL);
     }
     mounted.reveal_lands(&target, "after the refresh after landing");
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn a_watch_reload_while_revealed_shows_a_commit_added_after_the_reveal() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.reveal_lands(&target, "before the reload");
+    let added = git_env(
+        &repository,
+        &["commit-tree", &format!("{target}^{{tree}}"), "-p", &target, "-m", "added"],
+        &[(COMMITTER_DATE_VARIABLE, TIP_COMMITTER_DATE)],
+    );
+    assert_ne!(added, target);
+    git(&repository, &["branch", "--force", REFRESH_TIP_BRANCH, &added]);
+    mounted.wait_until(
+        |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_TIP_BRANCH),
+        "the reload never arrived",
+    );
+    mounted.wait_until(
+        |mounted| mounted.visible(&added),
+        "the reload kept the pre-refresh history and never showed the added commit",
+    );
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn a_reload_driven_reveal_leaves_no_history_job_running() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.reveal_lands(&target, "before the reload");
+    git(&repository, &["branch", "--force", REFRESH_AFTER_BRANCH, "main~2"]);
+    mounted.wait_until(
+        |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
+        "the reload never arrived",
+    );
+    mounted.reveal_lands(&target, "after the reload");
+    assert!(
+        mounted.finished_jobs(copy::JOB_LOADING_HISTORY) > 0,
+        "no history job was ever recorded"
+    );
+    mounted.wait_until(
+        |mounted| mounted.active_jobs() == 0,
+        "a history job stayed in the background job list",
+    );
+}
+
+#[test]
+fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_local_selection() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let deep = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let local = git(&repository, &["rev-parse", "main"]);
+    assert_ne!(deep, local);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    assert!(mounted.visible(&local), "the local commit is outside the first window");
+    assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
+    let revealed_before = mounted.finished_jobs(copy::JOB_REVEALING_COMMIT);
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    click_support::click(mounted.cx, commit_row_selector(&local));
+    mounted.wait_until(
+        |mounted| mounted.finished_jobs(copy::JOB_REVEALING_COMMIT) > revealed_before,
+        "the slow reveal never finished",
+    );
+    for _ in 0..SETTLE_ROUNDS {
+        mounted.redraw();
+        sleep(READY_POLL_INTERVAL);
+    }
+    assert_eq!(
+        mounted.selected(),
+        Some(local.clone()),
+        "the older reveal replaced the newer local selection"
+    );
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.reveal_lands(&deep, "a reveal after a local selection");
     assert_eq!(mounted.message_count(), 0);
 }

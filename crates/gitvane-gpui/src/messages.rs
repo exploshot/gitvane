@@ -90,6 +90,23 @@ pub struct MessageKey {
     pub code: Option<String>,
 }
 
+fn escape_control(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() {
+                character.escape_debug().to_string()
+            } else {
+                character.to_string()
+            }
+        })
+        .collect()
+}
+
+fn join_lines(lines: &[String]) -> String {
+    let escaped: Vec<String> = lines.iter().map(|line| escape_control(line)).collect();
+    escaped.join(copy::WORKTREE_PATH_LIST_SEPARATOR)
+}
+
 fn is_worktree_status(key: &MessageKey, path: &str) -> bool {
     key.group == path && key.kind == MessageKind::WorktreeStatusFailed
 }
@@ -409,7 +426,28 @@ impl MessageCentre {
         action: Option<ToastAction>,
         cx: &mut Context<Self>,
     ) {
-        let summary = summary.into();
+        let detail = detail.map(|text| escape_control(&text));
+        self.publish(severity, summary.into(), detail, action, cx);
+    }
+
+    pub fn push_lines(
+        &mut self,
+        severity: MessageSeverity,
+        summary: impl Into<SharedString>,
+        lines: &[String],
+        cx: &mut Context<Self>,
+    ) {
+        self.publish(severity, summary.into(), Some(join_lines(lines)), None, cx);
+    }
+
+    fn publish(
+        &mut self,
+        severity: MessageSeverity,
+        summary: SharedString,
+        detail: Option<String>,
+        action: Option<ToastAction>,
+        cx: &mut Context<Self>,
+    ) {
         let details = detail.clone().map(SharedString::from);
         let origin =
             MessageOrigin { key: None, source: copy::MESSAGE_SOURCE_OPERATION, repository: None };
@@ -469,10 +507,22 @@ impl MessageCentre {
         detail: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        let detail = detail.map(|text| escape_control(&text));
+        self.publish_keyed(key, severity, repository, summary.into(), detail, cx);
+    }
+
+    fn publish_keyed(
+        &mut self,
+        key: MessageKey,
+        severity: MessageSeverity,
+        repository: Option<SharedString>,
+        summary: SharedString,
+        detail: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if self.entries.iter().any(|message| message.key.as_ref() == Some(&key)) {
             return;
         }
-        let summary = summary.into();
         let details = detail.clone().map(SharedString::from);
         let origin = MessageOrigin { source: key.kind.source(), key: Some(key), repository };
         let id = self.insert(severity, summary.clone(), detail, origin, None);
@@ -572,7 +622,7 @@ impl MessageCentre {
                 kind: MessageKind::WorktreeStatusFailed,
                 code: None,
             };
-            let detail = paths.join(copy::WORKTREE_PATH_LIST_SEPARATOR);
+            let detail = join_lines(paths);
             if self.acknowledged.contains(&key) {
                 continue;
             }
@@ -587,7 +637,7 @@ impl MessageCentre {
                     }
                     cx.notify();
                 }
-                None => self.push_keyed_in(
+                None => self.publish_keyed(
                     key,
                     MessageSeverity::Error,
                     Some(repository.clone()),

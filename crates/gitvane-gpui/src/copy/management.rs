@@ -191,21 +191,13 @@ pub fn remove_subject(path: &str) -> String {
     format!("{WORKTREE_REMOVE} {path}")
 }
 
-const PRUNE_ATTENTION_SEPARATOR: &str = "\n";
-
-pub fn prune_attention_detail(lines: &[String]) -> String {
-    lines.join(PRUNE_ATTENTION_SEPARATOR)
-}
-
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
-    let mut line = path.escape_debug().to_string();
+    let mut line = path.to_owned();
     if let Some(detail) = detail {
-        line = format!("{line}: {}", detail.escape_debug());
+        line = format!("{line}: {}", detail);
     }
     if !recovery.is_empty() {
-        let command: Vec<String> =
-            recovery.iter().map(|word| word.escape_debug().to_string()).collect();
-        line = format!("{line} ({})", command.join(" "));
+        line = format!("{line} ({})", recovery.join(" "));
     }
     line
 }

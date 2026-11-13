@@ -13,11 +13,12 @@ pub const PREVIEW_APPROVAL_REQUIRED: &str =
 pub const PREVIEW_INSTALL_PREFIX: &str = "Install: ";
 pub const PREVIEW_START_PREFIX: &str = "Start: ";
 pub const PREVIEW_READY_PREFIX: &str = "Ready route: ";
+pub const PREVIEW_REVISION_PREFIX: &str = "Revision: ";
 pub const PREVIEW_IMAGE_PREFIX: &str = "Image: ";
 pub const PREVIEW_TOOLCHAIN_PREFIX: &str = "Toolchain: ";
 pub const PREVIEW_PROJECT_ROOT_PREFIX: &str = "Project root: ";
 pub const PREVIEW_PORT_PREFIX: &str = "Readiness port: ";
-pub const PREVIEW_REQUIREMENTS_PREFIX: &str = "Requirement: ";
+pub const PREVIEW_REQUIREMENTS_PREFIX: &str = "Requirement (not granted): ";
 pub const PREVIEW_REQUIREMENT_SEEDED: &str = " (seeds data)";
 pub const PREVIEW_BROWSER_REQUIRED: &str =
     "This configuration does not allow the browser, so it cannot be started.";

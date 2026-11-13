@@ -19,7 +19,7 @@ use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
-use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome};
+use shared_types::preview::{PreviewIdentity, PreviewSessionOutcome, PreviewUnavailable};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -592,7 +592,9 @@ impl RepositoryRuntime {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let service = host?.service(&dashboard)?;
+            let Some(service) = host?.service(&dashboard)? else {
+                return Ok(PreviewReview::Unavailable(PreviewUnavailable::Guest));
+            };
             preview_host::open(service, dashboard, path, target.pull_request_id, target.revision)
                 .await
         })
@@ -607,7 +609,9 @@ impl RepositoryRuntime {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let service = host?.service(&dashboard)?;
+            let Some(service) = host?.service(&dashboard)? else {
+                return Ok(PreviewReview::Unavailable(PreviewUnavailable::Guest));
+            };
             preview_host::approve(service, dashboard, path, identity, digest).await
         })
     }
@@ -620,33 +624,41 @@ impl RepositoryRuntime {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let service = host?.service(&dashboard)?;
+            let Some(service) = host?.service(&dashboard)? else {
+                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest));
+            };
             preview_host::start(service, path, identity).await
         })
     }
 
     pub fn preview_stop(
         &self,
+        path: PathBuf,
         identity: PreviewIdentity,
         generation: u64,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let service = host?.service(&dashboard)?;
-            preview_host::stop(service, identity, generation).await
+            let Some(service) = host?.service(&dashboard)? else {
+                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest));
+            };
+            preview_host::stop(service, path, identity, generation).await
         })
     }
 
     pub fn preview_session(
         &self,
+        path: PathBuf,
         identity: PreviewIdentity,
     ) -> RuntimeFuture<PreviewSessionOutcome> {
         let host = self.preview_host();
         let dashboard = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let service = host?.service(&dashboard)?;
-            preview_host::session(service, identity).await
+            let Some(service) = host?.service(&dashboard)? else {
+                return Ok(PreviewSessionOutcome::Unavailable(PreviewUnavailable::Guest));
+            };
+            preview_host::session(service, path, identity).await
         })
     }
 

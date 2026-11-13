@@ -860,6 +860,18 @@ impl PreviewService {
         self.check_source(&request).await
     }
 
+    pub fn read_configuration_source(
+        &self,
+        repository_path: &str,
+        identity: &PreviewIdentity,
+        context: &ResolutionContext,
+        detection_only: bool,
+    ) -> Result<PreviewConfigurationOutcome> {
+        self.with_repository(repository_path, || {
+            self.configuration_source(repository_path, identity, context, detection_only)
+        })
+    }
+
     pub async fn read_configuration(
         &self,
         repository_path: &str,
@@ -870,14 +882,9 @@ impl PreviewService {
             Ok(context) => context,
             Err(reason) => return Ok(PreviewConfigurationOutcome::Unavailable(reason)),
         };
-        match self.with_repository(repository_path, || {
-            self.configuration_source(repository_path, identity, &context, detection_only)
-        }) {
+        match self.read_configuration_source(repository_path, identity, &context, detection_only) {
             Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
                 Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Repository))
-            }
-            Err(Error::MicroVmRefused { .. }) => {
-                Ok(PreviewConfigurationOutcome::Unavailable(PreviewUnavailable::Guest))
             }
             outcome => outcome,
         }

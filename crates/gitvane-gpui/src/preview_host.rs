@@ -35,20 +35,32 @@ fn repository_text(path: &Path) -> Result<&str> {
     path.to_str().ok_or_else(|| Error::Validation { reason: PREVIEW_PATH_NOT_TEXT.to_owned() })
 }
 
+fn admitted(service: &PreviewService, path: &Path) -> Result<Option<PreviewUnavailable>> {
+    match service.admit_repository(repository_text(path)?) {
+        Ok(()) => Ok(None),
+        Err(error) if repository_unavailable(&error) => Ok(Some(PreviewUnavailable::Repository)),
+        Err(error) => Err(error),
+    }
+}
+
 impl PreviewHost {
     pub fn new(store: Arc<store::SqlStore>, directory: PathBuf) -> Self {
         Self { store, directory, service: Mutex::new(None) }
     }
 
-    pub fn service(&self, dashboard: &DashboardSession) -> Result<Arc<PreviewService>> {
+    pub fn service(&self, dashboard: &DashboardSession) -> Result<Option<Arc<PreviewService>>> {
         let mut slot = self
             .service
             .lock()
             .map_err(|_| Error::Ipc { detail: PREVIEW_LOCK_POISONED.to_owned() })?;
         if let Some(service) = slot.as_ref() {
-            return Ok(Arc::clone(service));
+            return Ok(Some(Arc::clone(service)));
         }
-        let resources = discover_packaged_resource_directory()?;
+        let resources = match discover_packaged_resource_directory() {
+            Ok(resources) => resources,
+            Err(Error::MicroVmRefused { .. }) => return Ok(None),
+            Err(error) => return Err(error),
+        };
         let service = Arc::new(
             PreviewService::from_resources(
                 Arc::clone(&self.store),
@@ -58,7 +70,7 @@ impl PreviewHost {
             .with_repository_scope(dashboard.repository_scope()),
         );
         *slot = Some(Arc::clone(&service));
-        Ok(service)
+        Ok(Some(service))
     }
 }
 
@@ -106,15 +118,25 @@ pub async fn start(
 
 pub async fn stop(
     service: Arc<PreviewService>,
+    path: PathBuf,
     identity: PreviewIdentity,
     generation: u64,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_STOP_OPERATION, move || service.stop(identity, generation)).await
+    run_blocking(PREVIEW_STOP_OPERATION, move || match admitted(&service, &path)? {
+        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
+        None => service.stop(identity, generation),
+    })
+    .await
 }
 
 pub async fn session(
     service: Arc<PreviewService>,
+    path: PathBuf,
     identity: PreviewIdentity,
 ) -> Result<PreviewSessionOutcome> {
-    run_blocking(PREVIEW_SESSION_OPERATION, move || service.session(identity)).await
+    run_blocking(PREVIEW_SESSION_OPERATION, move || match admitted(&service, &path)? {
+        Some(reason) => Ok(PreviewSessionOutcome::Unavailable(reason)),
+        None => service.session(identity),
+    })
+    .await
 }

@@ -18,14 +18,13 @@ fn lines(rows: &[String]) -> impl Iterator<Item = Div> {
 fn control(
     id: &'static str,
     label: &'static str,
-    enabled: bool,
     action: PreviewAction,
     on_action: &RepositoryPullRequestsHandler,
 ) -> Stateful<Div> {
     action_button(
         id,
         label,
-        enabled,
+        true,
         action_click(on_action, RepositoryPullRequestsAction::Preview(action)),
     )
 }
@@ -53,7 +52,6 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
                     control(
                         PR_PREVIEW_OPEN_ID,
                         copy::PREVIEW_OPEN,
-                        true,
                         PreviewAction::Open(view.number),
                         on_action,
                     )
@@ -62,28 +60,20 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
                     control(
                         PR_PREVIEW_APPROVE_ID,
                         copy::PREVIEW_APPROVE,
-                        true,
                         PreviewAction::Approve,
                         on_action,
                     )
                 }))
                 .children(view.can_start.then(|| {
-                    control(PR_PREVIEW_START_ID, start_label, true, PreviewAction::Start, on_action)
+                    control(PR_PREVIEW_START_ID, start_label, PreviewAction::Start, on_action)
                 }))
                 .children(view.can_stop.then(|| {
-                    control(
-                        PR_PREVIEW_STOP_ID,
-                        copy::PREVIEW_STOP,
-                        true,
-                        PreviewAction::Stop,
-                        on_action,
-                    )
+                    control(PR_PREVIEW_STOP_ID, copy::PREVIEW_STOP, PreviewAction::Stop, on_action)
                 }))
                 .children(view.can_refresh.then(|| {
                     control(
                         PR_PREVIEW_REFRESH_ID,
                         copy::PREVIEW_REFRESH,
-                        true,
                         PreviewAction::Refresh,
                         on_action,
                     )
@@ -92,7 +82,6 @@ pub fn pr_preview_panel(view: &PreviewPanelView, on_action: &RepositoryPullReque
                     control(
                         PR_PREVIEW_CLOSE_ID,
                         copy::PREVIEW_CLOSE,
-                        true,
                         PreviewAction::Close,
                         on_action,
                     )

@@ -482,32 +482,11 @@ impl MessageCentre {
     }
 
     pub fn dismiss_group_except(&mut self, group: &str, code: &str, cx: &mut Context<Self>) {
-        let dismissed = self
-            .entries
-            .iter()
-            .filter(|message| {
-                message
-                    .key
-                    .as_ref()
-                    .is_some_and(|key| key.group == group && key.code.as_deref() != Some(code))
-            })
-            .map(|message| message.id)
-            .collect::<Vec<_>>();
-        self.entries.retain(|message| !dismissed.contains(&message.id));
-        self.forget_toast_entries(&dismissed);
-        cx.notify();
+        self.dismiss_matching(|key| key.group == group && key.code.as_deref() != Some(code), cx);
     }
 
     pub fn dismiss_group(&mut self, group: &str, cx: &mut Context<Self>) {
-        let dismissed = self
-            .entries
-            .iter()
-            .filter(|message| message.key.as_ref().is_some_and(|key| key.group == group))
-            .map(|message| message.id)
-            .collect::<Vec<_>>();
-        self.entries.retain(|message| !dismissed.contains(&message.id));
-        self.forget_toast_entries(&dismissed);
-        cx.notify();
+        self.dismiss_matching(|key| key.group == group, cx);
     }
 
     pub fn report_worktree_status(

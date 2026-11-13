@@ -687,7 +687,6 @@ impl AppShell {
 
     fn load_hosts(&mut self, cx: &mut Context<Self>) {
         let Some(remote) = self.remote_runtime() else {
-            self.report(copy::REMOTE_HOSTS_FAILED, Error::RemoteSessionUnavailable, cx);
             return;
         };
         let listing = remote.ssh_config_hosts();

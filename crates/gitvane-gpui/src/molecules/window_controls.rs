@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, Stateful, Window, div, px, rgb, transparent_black};
+use gpui::{App, Decorations, Div, Stateful, Window, div, px, rgb, transparent_black};
 
 use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::copy;
@@ -41,38 +41,58 @@ fn control(
     .hover(|hover| hover.bg(rgb(palette.surface_raised)).border_color(rgb(palette.accent)))
 }
 
-pub fn window_controls(maximized: bool, on_control: &WindowControlHandler) -> Div {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ControlSpec {
+    pub id: &'static str,
+    pub icon: IconName,
+    pub label: &'static str,
+    pub action: WindowControlAction,
+}
+
+pub fn control_specs(decorations: Decorations, maximized: bool) -> Vec<ControlSpec> {
     let (maximize_icon, maximize_label) = if maximized {
-        (IconName::Maximize2, copy::WINDOW_RESTORE)
+        (IconName::Copy, copy::WINDOW_RESTORE)
     } else {
-        (IconName::Minimize2, copy::WINDOW_MAXIMIZE)
+        (IconName::Square, copy::WINDOW_MAXIMIZE)
     };
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .self_stretch()
-        .child(control(
-            WINDOW_MINIMIZE_ID,
-            IconName::Minimize2,
-            copy::WINDOW_MINIMIZE,
-            WindowControlAction::Minimize,
-            on_control,
-        ))
-        .child(control(
-            WINDOW_MAXIMIZE_ID,
-            maximize_icon,
-            maximize_label,
-            WindowControlAction::ToggleMaximize,
-            on_control,
-        ))
-        .child(control(
-            WINDOW_CLOSE_ID,
-            IconName::X,
-            copy::WINDOW_CLOSE,
-            WindowControlAction::Close,
-            on_control,
-        ))
+    match decorations {
+        Decorations::Server => Vec::new(),
+        Decorations::Client { .. } => vec![
+            ControlSpec {
+                id: WINDOW_MINIMIZE_ID,
+                icon: IconName::Minus,
+                label: copy::WINDOW_MINIMIZE,
+                action: WindowControlAction::Minimize,
+            },
+            ControlSpec {
+                id: WINDOW_MAXIMIZE_ID,
+                icon: maximize_icon,
+                label: maximize_label,
+                action: WindowControlAction::ToggleMaximize,
+            },
+            ControlSpec {
+                id: WINDOW_CLOSE_ID,
+                icon: IconName::X,
+                label: copy::WINDOW_CLOSE,
+                action: WindowControlAction::Close,
+            },
+        ],
+    }
+}
+
+pub fn window_controls(
+    decorations: Decorations,
+    maximized: bool,
+    on_control: &WindowControlHandler,
+) -> Option<Div> {
+    let specs = control_specs(decorations, maximized);
+    (!specs.is_empty()).then(|| {
+        div().flex().flex_none().items_center().self_stretch().children(
+            specs
+                .into_iter()
+                .map(|spec| control(spec.id, spec.icon, spec.label, spec.action, on_control)),
+        )
+    })
 }
 
 pub fn perform_window_control(action: WindowControlAction, window: &mut Window) {

@@ -22,16 +22,16 @@ use gitvane_gpui::element_ids::{
     FOOTER_UNAVAILABLE_SELECTOR, FOOTER_WARNING_ICON_SELECTOR, MESSAGE_CLEAR_SELECTOR,
     MESSAGE_EMPTY_SELECTOR, MESSAGE_LIST_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID,
     NAV_FORWARD_ID, RECENTS_EMPTY_SELECTOR, RECENTS_HEADER_SELECTOR, REFRESH_ACTION_SELECTOR,
-    SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID,
-    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_RESTORING_BODY_ID, TAB_UNAVAILABLE_BODY_ID,
-    WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID, attention_action_selector,
-    column_label_selector, consent_detail_selector, footer_badge_selector, message_copy_selector,
-    message_count_selector, message_dismiss_selector, message_entry_selector,
-    message_time_selector, repository_action_selector, repository_card_selector,
-    repository_current_selector, repository_menu_selector, row_cell_selector, summary_tab_selector,
-    tab_close_id, tab_local_selector, tab_menu_repository_id, tab_remote_host_selector,
-    tab_repository_id, tab_restoring_selector, tab_unavailable_selector, toast_action_selector,
-    unavailable_state_selector,
+    SCOPE_CLEAR_SELECTOR, SEARCH_FIELD_SELECTOR, SOURCE_OPEN_ID, STATUS_BAR_SELECTOR,
+    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_RESTORING_BODY_ID,
+    TAB_UNAVAILABLE_BODY_ID, WINDOW_CLOSE_ID, WINDOW_MAXIMIZE_ID, WINDOW_MINIMIZE_ID,
+    attention_action_selector, column_label_selector, consent_detail_selector,
+    footer_badge_selector, message_copy_selector, message_count_selector, message_dismiss_selector,
+    message_entry_selector, message_time_selector, repository_action_selector,
+    repository_card_selector, repository_current_selector, repository_menu_selector,
+    row_cell_selector, summary_tab_selector, tab_close_id, tab_local_selector,
+    tab_menu_repository_id, tab_remote_host_selector, tab_repository_id, tab_restoring_selector,
+    tab_unavailable_selector, toast_action_selector, unavailable_state_selector,
 };
 use gitvane_gpui::instrumentation::StartupSink;
 use gitvane_gpui::managed::ManagedBackend;
@@ -53,8 +53,9 @@ use gitvane_gpui::views::{
     AppShell, ConsentDialog, ConsentOutcome, DashboardView, PullRequestPanel, StatusFooter,
 };
 use gpui::{
-    AppContext, BackgroundExecutor, ClickEvent, Context, Entity, IntoElement, Modifiers,
-    MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div,
+    AppContext, BackgroundExecutor, ClickEvent, Context, Decorations, Entity, IntoElement,
+    Modifiers, MouseButton, ParentElement, Render, Styled, TestAppContext, Tiling,
+    VisualTestContext, Window, div,
 };
 use shared_errors::{Error, RemoteConnectError};
 use shared_types::daemon_artifact::DaemonArtifactTarget;
@@ -1927,6 +1928,7 @@ const LONG_HOST: &str = "build-host.example.internal";
 const EMPTY_HOST_PATH: &str = "remote:///grant";
 const UNSUPPORTED_SCHEME_PATH: &str = "ftp://host/grant";
 const TAB_LABEL: &str = "project";
+const REMOVED_DASHBOARD_OPEN_SELECTOR: &str = "open-repository";
 const WINDOW_CONTROL_IDS: [&str; 3] = [WINDOW_MINIMIZE_ID, WINDOW_MAXIMIZE_ID, WINDOW_CLOSE_ID];
 
 struct TabHost {
@@ -2047,7 +2049,11 @@ impl Render for ControlsHost {
         let recorded = Rc::clone(&self.recorded);
         let handler: WindowControlHandler =
             Rc::new(move |action, _, _| recorded.borrow_mut().push(action));
-        div().h(gpui::px(theme::CHROME_BUTTON_PX)).child(window_controls(self.maximized, &handler))
+        div().h(gpui::px(theme::CHROME_BUTTON_PX)).children(window_controls(
+            Decorations::Client { tiling: Tiling::default() },
+            self.maximized,
+            &handler,
+        ))
     }
 }
 
@@ -2094,14 +2100,26 @@ fn the_window_controls_are_36_pixels_wide_in_both_maximize_states() {
 }
 
 #[test]
-fn the_tab_strip_hosts_window_controls_only_off_macos() {
+fn the_tab_strip_hides_the_in_app_window_controls_under_server_decorations() {
     let mut cx = TestAppContext::single();
     let fixture = fixture(Vec::new());
     let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), None);
     mounted.redraw();
     assert!(mounted.bounds(TAB_DASHBOARD_ID.to_owned()).is_some());
     let present = WINDOW_CONTROL_IDS.map(|id| mounted.bounds(id.to_owned()).is_some());
-    assert_eq!(present, [cfg!(not(target_os = "macos")); WINDOW_CONTROL_IDS.len()]);
+    assert_eq!(present, [false; WINDOW_CONTROL_IDS.len()]);
+}
+
+#[test]
+fn the_dashboard_offers_exactly_one_open_control() {
+    let mut cx = TestAppContext::single();
+    let fixture = fixture(Vec::new());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), None);
+    mounted.redraw();
+    let controls = [SOURCE_OPEN_ID, REMOVED_DASHBOARD_OPEN_SELECTOR];
+    let present: Vec<bool> =
+        controls.iter().map(|id| mounted.bounds((*id).to_owned()).is_some()).collect();
+    assert_eq!(present, [true, false]);
 }
 
 const NULL_DEVICE: &str = "/dev/null";

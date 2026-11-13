@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Window, div,
-    px, rgb,
+    AnyElement, App, Bounds, Decorations, Div, MouseButton, MouseDownEvent, Pixels, SharedString,
+    Window, div, px, rgb,
 };
 
 use crate::atoms::{
@@ -38,6 +38,7 @@ pub struct TabStrip<'a> {
     pub repositories: Vec<RepositoryTab>,
     pub bounds_sink: TabBoundsSink,
     pub maximized: bool,
+    pub decorations: Decorations,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub tab_menu_open: bool,
@@ -281,7 +282,7 @@ pub fn tab_strip(
             action_click(on_action, ChromeAction::OpenRepository),
         )))
         .child(window_drag_exempt(open_button(props.source_menu_open, on_action)))
-        .when(theme::WINDOW_CONTROLS_VISIBLE, |strip| {
-            strip.child(window_drag_exempt(window_controls(props.maximized, on_window)))
-        })
+        .children(
+            window_controls(props.decorations, props.maximized, on_window).map(window_drag_exempt),
+        )
 }

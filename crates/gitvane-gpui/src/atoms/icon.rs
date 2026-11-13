@@ -11,8 +11,8 @@ gpui_kit_assets::icon_assets!(pub IconAssets, [
     FileSymlink, Folder, FolderDown, FolderGit2, FolderTree, GitBranch, GitCompareArrows,
     GitMerge, GitPullRequest, Globe, GripVertical, House, Info, KeyRound, Keyboard, Layers,
     ListFilter, ListOrdered, Loader, LoaderCircle, Maximize2, MessageSquare, MessageSquarePlus,
-    Minimize2, Palette, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Redo2, RefreshCw,
-    ScanSearch, Search, Server, Settings, Shield, Tag, TriangleAlert, Undo2, Upload, X, ZoomIn,
+    Minimize2, Minus, Palette, PanelRightClose, PanelRightOpen, Pencil, Pin, Plus, Redo2, RefreshCw,
+    ScanSearch, Search, Server, Settings, Shield, Square, Tag, TriangleAlert, Undo2, Upload, X, ZoomIn,
     ZoomOut,
 ]);
 

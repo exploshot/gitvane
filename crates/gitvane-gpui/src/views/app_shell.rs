@@ -27,7 +27,9 @@ use crate::model::{
     SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
     repository_tab_label, shell_entries,
 };
-use crate::molecules::{WindowControlHandler, empty_state, perform_window_control};
+use crate::molecules::{
+    WindowControlHandler, empty_state, perform_window_control, window_resize_edges,
+};
 use crate::organisms::{
     PickHandler, RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, command_palette,
     icon_rail, shortcuts_modal, source_dialog, tab_strip,
@@ -1271,6 +1273,7 @@ impl Render for AppShell {
                     repositories,
                     bounds_sink: Rc::clone(&self.tab_bounds),
                     maximized: window.is_maximized(),
+                    decorations: window.window_decorations(),
                     can_go_back: self.history.can_go_back(),
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
@@ -1300,5 +1303,6 @@ impl Render for AppShell {
             .children(modal)
             .children(palette_overlay)
             .children(source_overlay)
+            .children(window_resize_edges(window))
     }
 }

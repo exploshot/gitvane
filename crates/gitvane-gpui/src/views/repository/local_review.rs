@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
 
 use super::RepositoryView;
@@ -9,24 +9,22 @@ use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_ROW_PREFIX};
 use crate::jobs::track;
-use crate::model::{
-    LocalReviewAction, LocalReviewField, LocalReviewSnapshot, MergeChoice,
-    RepositoryPullRequestsBody,
-};
+use crate::model::{LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody};
 use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
     pub(super) fn open_local_review(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(RepositoryPullRequestsBody::Local(rows)) = self.repository_pull_requests.body()
-        else {
-            return;
+        let id = match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Local(rows)) => rows
+                .get(index)
+                .and_then(|row| row.key.strip_prefix(REPO_PR_ROW_PREFIX))
+                .map(str::to_owned),
+            _ => None,
         };
-        let Some(id) = rows
-            .get(index)
-            .and_then(|row| row.key.strip_prefix(REPO_PR_ROW_PREFIX))
-            .map(str::to_owned)
-        else {
+        let Some(id) = id else {
+            let error = Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() };
+            self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
         };
         self.local_review.open(id);
@@ -51,7 +49,9 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(snapshot) => view.apply_local_review(generation, snapshot),
+                        Ok(snapshot) => {
+                            view.local_review.apply(generation, snapshot);
+                        }
                         Err(error) => {
                             if view.local_review.fail(generation) {
                                 view.report_operation_error(
@@ -69,10 +69,6 @@ impl RepositoryView {
         .detach();
     }
 
-    fn apply_local_review(&mut self, generation: u64, snapshot: LocalReviewSnapshot) {
-        self.local_review.apply(generation, snapshot);
-    }
-
     pub(super) fn local_review_action(
         &mut self,
         action: LocalReviewAction,
@@ -80,7 +76,10 @@ impl RepositoryView {
     ) {
         match action {
             LocalReviewAction::Close => self.close_local_review(),
-            LocalReviewAction::Focus(field) => self.local_review.focus(Some(field)),
+            LocalReviewAction::Focus(field) => {
+                self.repository_pull_requests.local_form_mut().focus(None);
+                self.local_review.focus(Some(field));
+            }
             LocalReviewAction::AdvanceHead => self.advance_local_review(cx),
             LocalReviewAction::RunChecks => self.run_local_checks(cx),
             LocalReviewAction::Ask(choice) => self.local_review.ask(choice),
@@ -104,16 +103,16 @@ impl RepositoryView {
         failure: &'static str,
         start: impl FnOnce(&Self, T) -> RuntimeFuture<()>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let draft = match draft {
             Ok(draft) => draft,
             Err(error) => {
                 self.report_operation_error(failure, &error, cx);
-                return;
+                return false;
             }
         };
         if !self.local_review.begin_busy() {
-            return;
+            return false;
         }
         let running = start(self, draft);
         let messages = self.messages.clone();
@@ -123,8 +122,9 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.local_review.finish_busy();
-                    if let Err(error) = outcome {
-                        view.report_operation_error(failure, &error, cx);
+                    match outcome {
+                        Ok(()) => view.load_repository_pull_requests(false, cx),
+                        Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     view.reload_local_review(cx);
                     cx.notify();
@@ -132,6 +132,7 @@ impl RepositoryView {
             }
         })
         .detach();
+        true
     }
 
     fn advance_local_review(&mut self, cx: &mut Context<Self>) {
@@ -172,8 +173,11 @@ impl RepositoryView {
     }
 
     fn reply_local_review_thread(&mut self, cx: &mut Context<Self>) {
+        if self.local_review.is_busy() {
+            return;
+        }
         let draft = self.local_review.reply_draft();
-        self.mutate_local_review(
+        let started = self.mutate_local_review(
             draft,
             copy::JOB_REPLYING_LOCAL_REVIEW,
             copy::LOCAL_REVIEW_REPLY_FAILED,
@@ -182,7 +186,7 @@ impl RepositoryView {
             },
             cx,
         );
-        if self.local_review.is_busy() {
+        if started {
             self.local_review.set_text(LocalReviewField::Reply, String::new());
         }
     }
@@ -219,9 +223,8 @@ impl RepositoryView {
             KEY_TAB => self.local_review.focus_next(),
             KEY_ESCAPE => self.local_review.focus(None),
             _ => {
-                let multiline = field == LocalReviewField::Reply;
                 if let Some(edited) =
-                    edited_text(self.local_review.text(field), &event.keystroke, multiline)
+                    edited_text(self.local_review.text(field), &event.keystroke, false)
                 {
                     self.local_review.set_text(field, edited);
                 }

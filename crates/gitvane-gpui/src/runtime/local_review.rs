@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use git_engine::GitEnvironmentPolicy;
@@ -140,10 +140,28 @@ async fn read_snapshot(
     Ok(LocalReviewSnapshot { record, threads, check })
 }
 
+fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Option<String> {
+    match outcome {
+        LocalReviewThreadMutationOutcome::Updated { result } => {
+            result.projection_failure.map(|failure| {
+                format!(
+                    "{}{}{}",
+                    copy::LOCAL_REVIEW_PROJECTION_FAILED,
+                    copy::LOCAL_REVIEW_HEADER_SEPARATOR,
+                    failure.detail
+                )
+            })
+        }
+        LocalReviewThreadMutationOutcome::Refused { reason } => {
+            Some(thread_refusal(&reason).to_owned())
+        }
+    }
+}
+
 impl RepositoryRuntime {
     pub fn open_local_review(
         &self,
-        path: std::path::PathBuf,
+        path: PathBuf,
         id: LocalPullRequestId,
     ) -> RuntimeFuture<LocalReviewSnapshot> {
         let session = Arc::clone(&self.session);
@@ -160,90 +178,97 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn advance_local_review(
+    fn review_mutation(
         &self,
-        path: std::path::PathBuf,
-        record: LocalPullRequestRecord,
-        head: String,
+        path: PathBuf,
+        run: impl FnOnce(&Path, &Path, &store::SqlStore) -> Result<Option<String>> + Send + 'static,
     ) -> RuntimeFuture<()> {
         let session = Arc::clone(&self.session);
         let store = session.store();
         run_on(&self.handle, async move {
+            let common = session.stack_identity(&path)?;
+            let refusal = session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+                    run(&canonical, &common, &store)
+                })
+                .await?;
+            match refusal {
+                None => Ok(()),
+                Some(reason) => Err(Error::Validation { reason }),
+            }
+        })
+    }
+
+    pub fn advance_local_review(
+        &self,
+        path: PathBuf,
+        record: LocalPullRequestRecord,
+        head: String,
+    ) -> RuntimeFuture<()> {
+        self.review_mutation(path, move |canonical, _, store| {
             let request = AdvanceLocalPullRequestHeadRequest {
-                repository_path: repository_text(&path)?.to_owned(),
+                repository_path: repository_text(canonical)?.to_owned(),
                 id: record.id,
                 expected_revision_oid: record.revision_oid,
                 head: LocalPullRequestSource::Branch { name: head },
             };
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::advance(
-                        &canonical,
-                        &store,
-                        request,
-                        GitEnvironmentPolicy::ScrubInherited,
-                    ))
-                })
-                .await?;
-            match outcome {
-                LocalPullRequestAdvanceOutcome::Advanced { .. } => Ok(()),
+            let outcome = block_on(local_review_quality::advance(
+                canonical,
+                store,
+                request,
+                GitEnvironmentPolicy::ScrubInherited,
+            ))?;
+            Ok(match outcome {
+                LocalPullRequestAdvanceOutcome::Advanced { .. } => None,
                 LocalPullRequestAdvanceOutcome::Refused { reason } => {
-                    Err(refused(advance_refusal(&reason)))
+                    Some(advance_refusal(&reason).to_owned())
                 }
-            }
+            })
         })
     }
 
     pub fn run_local_checks(
         &self,
-        path: std::path::PathBuf,
+        path: PathBuf,
         record: LocalPullRequestRecord,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
-            let common = session.stack_identity(&path)?;
+        self.review_mutation(path, move |canonical, common, store| {
             let guest = checks_guest()?;
             let request = RunLocalChecksRequest {
-                repository_path: repository_text(&path)?.to_owned(),
+                repository_path: repository_text(canonical)?.to_owned(),
                 id: record.id,
                 expected_head_oid: record.head_oid,
             };
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::run_checks(
-                        &canonical,
-                        &common,
-                        &store,
-                        request,
-                        guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
-                    ))
-                })
-                .await?;
-            match outcome {
-                RunLocalChecksOutcome::Started { .. } => Ok(()),
-                RunLocalChecksOutcome::Refused { reason } => Err(refused(check_refusal(&reason))),
-            }
+            let outcome = block_on(local_review_quality::run_checks(
+                canonical,
+                common,
+                store,
+                request,
+                guest.as_ref().map(|guest| guest as &dyn LocalCheckGuest),
+            ))?;
+            Ok(match outcome {
+                RunLocalChecksOutcome::Started { .. } => None,
+                RunLocalChecksOutcome::Refused { reason } => {
+                    Some(check_refusal(&reason).to_owned())
+                }
+            })
         })
     }
 
     pub fn merge_local_review(
         &self,
-        path: std::path::PathBuf,
+        path: PathBuf,
         record: LocalPullRequestRecord,
         target_branch: String,
         choice: MergeChoice,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
-            let common = session.stack_identity(&path)?;
+        self.review_mutation(path, move |canonical, common, store| {
             let (strategy, squash_message) = match choice {
                 MergeChoice::Merge => (LocalMergeStrategy::Merge, None),
                 MergeChoice::Squash => (LocalMergeStrategy::Squash, Some(record.title.clone())),
             };
             let request = MergeLocalPullRequestRequest {
-                repository_path: repository_text(&path)?.to_owned(),
+                repository_path: repository_text(canonical)?.to_owned(),
                 id: record.id,
                 strategy,
                 expected_head_oid: record.head_oid,
@@ -251,38 +276,32 @@ impl RepositoryRuntime {
                 target_branch,
                 squash_message,
             };
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::merge(
-                        &canonical,
-                        &common,
-                        &store,
-                        request,
-                        GitEnvironmentPolicy::ScrubInherited,
-                    ))
-                })
-                .await?;
-            match outcome {
-                MergeLocalPullRequestOutcome::Merged { .. } => Ok(()),
+            let outcome = block_on(local_review_quality::merge(
+                canonical,
+                common,
+                store,
+                request,
+                GitEnvironmentPolicy::ScrubInherited,
+            ))?;
+            Ok(match outcome {
+                MergeLocalPullRequestOutcome::Merged { .. } => None,
                 MergeLocalPullRequestOutcome::Refused { reason } => {
-                    Err(refused(merge_refusal(&reason)))
+                    Some(merge_refusal(&reason).to_owned())
                 }
-            }
+            })
         })
     }
 
     pub fn reply_local_review_thread(
         &self,
-        path: std::path::PathBuf,
+        path: PathBuf,
         record: LocalPullRequestRecord,
         thread_id: String,
         body: String,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.review_mutation(path, move |canonical, _, store| {
             let request = ReplyLocalReviewThreadRequest {
-                repository_path: repository_text(&path)?.to_owned(),
+                repository_path: repository_text(canonical)?.to_owned(),
                 local_pull_request_id: record.id,
                 expected_revision_oid: record.revision_oid,
                 thread_id,
@@ -291,57 +310,38 @@ impl RepositoryRuntime {
                 body,
                 created_at: now_seconds()?,
             };
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::reply_thread(
-                        &canonical,
-                        &store,
-                        request,
-                        GitEnvironmentPolicy::ScrubInherited,
-                    ))
-                })
-                .await?;
-            thread_mutation(outcome)
+            let outcome = block_on(local_review_quality::reply_thread(
+                canonical,
+                store,
+                request,
+                GitEnvironmentPolicy::ScrubInherited,
+            ))?;
+            Ok(thread_mutation(outcome))
         })
     }
 
     pub fn resolve_local_review_thread(
         &self,
-        path: std::path::PathBuf,
+        path: PathBuf,
         record: LocalPullRequestRecord,
         thread_id: String,
         resolved: bool,
     ) -> RuntimeFuture<()> {
-        let session = Arc::clone(&self.session);
-        let store = session.store();
-        run_on(&self.handle, async move {
+        self.review_mutation(path, move |canonical, _, store| {
             let request = ResolveLocalReviewThreadRequest {
-                repository_path: repository_text(&path)?.to_owned(),
+                repository_path: repository_text(canonical)?.to_owned(),
                 local_pull_request_id: record.id,
                 expected_revision_oid: record.revision_oid,
                 thread_id,
                 resolved,
             };
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(local_review_quality::resolve_thread(
-                        &canonical,
-                        &store,
-                        request,
-                        GitEnvironmentPolicy::ScrubInherited,
-                    ))
-                })
-                .await?;
-            thread_mutation(outcome)
+            let outcome = block_on(local_review_quality::resolve_thread(
+                canonical,
+                store,
+                request,
+                GitEnvironmentPolicy::ScrubInherited,
+            ))?;
+            Ok(thread_mutation(outcome))
         })
-    }
-}
-
-fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<()> {
-    match outcome {
-        LocalReviewThreadMutationOutcome::Updated { .. } => Ok(()),
-        LocalReviewThreadMutationOutcome::Refused { reason } => {
-            Err(refused(thread_refusal(&reason)))
-        }
     }
 }

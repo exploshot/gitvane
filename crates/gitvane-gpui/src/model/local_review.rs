@@ -154,7 +154,12 @@ fn thread_view(thread: &LocalReviewThread, selected: bool) -> ThreadView {
 impl LocalReviewModel {
     pub fn open(&mut self, id: String) -> u64 {
         let generation = self.gate.begin();
-        *self = Self { gate: std::mem::take(&mut self.gate), id: Some(id), ..Self::default() };
+        *self = Self {
+            gate: std::mem::take(&mut self.gate),
+            id: Some(id),
+            busy: self.busy,
+            ..Self::default()
+        };
         generation
     }
 
@@ -182,16 +187,11 @@ impl LocalReviewModel {
         }
         self.selected = self.selected.filter(|index| *index < snapshot.threads.len());
         self.snapshot = Some(snapshot);
-        self.busy = false;
         true
     }
 
-    pub fn fail(&mut self, generation: u64) -> bool {
-        let admitted = self.gate.admits(generation);
-        if admitted {
-            self.busy = false;
-        }
-        admitted
+    pub fn fail(&self, generation: u64) -> bool {
+        self.gate.admits(generation)
     }
 
     pub fn begin_busy(&mut self) -> bool {

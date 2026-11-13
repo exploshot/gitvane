@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AsyncApp, Context, Div, InteractiveElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    WeakEntity,
+    ParentElement, WeakEntity,
 };
 use shared_types::provider::ProviderRepository;
 
@@ -45,6 +45,7 @@ impl RepositoryView {
                 }
             }
             RepositoryPullRequestsAction::FocusLocal(field) => {
+                self.local_review.focus(None);
                 self.repository_pull_requests.local_form_mut().focus(Some(field));
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),

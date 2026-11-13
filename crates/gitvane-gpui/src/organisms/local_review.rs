@@ -126,46 +126,24 @@ fn field(
 }
 
 fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(
-            action_button(
-                LOCAL_REVIEW_ADVANCE_ID,
-                copy::LOCAL_REVIEW_ADVANCE,
-                !busy,
-                action_click(on_action, LocalReviewAction::AdvanceHead),
-            )
-            .debug_selector(|| LOCAL_REVIEW_ADVANCE_ID.to_owned()),
-        )
-        .child(
-            action_button(
-                LOCAL_REVIEW_RUN_CHECKS_ID,
-                copy::LOCAL_REVIEW_RUN_CHECKS,
-                !busy,
-                action_click(on_action, LocalReviewAction::RunChecks),
-            )
-            .debug_selector(|| LOCAL_REVIEW_RUN_CHECKS_ID.to_owned()),
-        )
-        .child(
-            action_button(
-                LOCAL_REVIEW_MERGE_ID,
-                copy::LOCAL_REVIEW_MERGE,
-                !busy,
-                action_click(on_action, LocalReviewAction::Ask(MergeChoice::Merge)),
-            )
-            .debug_selector(|| LOCAL_REVIEW_MERGE_ID.to_owned()),
-        )
-        .child(
-            action_button(
-                LOCAL_REVIEW_SQUASH_ID,
-                copy::LOCAL_REVIEW_SQUASH,
-                !busy,
-                action_click(on_action, LocalReviewAction::Ask(MergeChoice::Squash)),
-            )
-            .debug_selector(|| LOCAL_REVIEW_SQUASH_ID.to_owned()),
-        )
+    let buttons = [
+        (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead),
+        (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
+        (
+            LOCAL_REVIEW_MERGE_ID,
+            copy::LOCAL_REVIEW_MERGE,
+            LocalReviewAction::Ask(MergeChoice::Merge),
+        ),
+        (
+            LOCAL_REVIEW_SQUASH_ID,
+            copy::LOCAL_REVIEW_SQUASH,
+            LocalReviewAction::Ask(MergeChoice::Squash),
+        ),
+    ];
+    div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
+        action_button(id, label, !busy, action_click(on_action, action))
+            .debug_selector(|| id.to_owned())
+    }))
 }
 
 pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {

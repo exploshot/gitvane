@@ -1,6 +1,6 @@
-pub const LOCAL_REVIEW_TITLE: &str = "Local review";
+pub const LOCAL_REVIEW_PROJECTION_FAILED: &str =
+    "The change was saved but the review index could not be updated";
 pub const LOCAL_REVIEW_CLOSE: &str = "Close";
-pub const LOCAL_REVIEW_LOADING: &str = "Loading local review…";
 pub const LOCAL_REVIEW_HEAD_LABEL: &str = "Head branch";
 pub const LOCAL_REVIEW_HEAD_PLACEHOLDER: &str = "Branch to advance the head to";
 pub const LOCAL_REVIEW_TARGET_LABEL: &str = "Target branch";

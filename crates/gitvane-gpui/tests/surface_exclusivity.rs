@@ -1,6 +1,4 @@
 use std::process::Command;
-use std::thread::sleep;
-use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR,
@@ -29,8 +27,6 @@ mod subview_population;
 mod support;
 
 const TRACKED_FILE: &str = "a.txt";
-const READY_POLLS: usize = 200;
-const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ISLANDS: [&str; 3] =
     [REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_CENTRE_SELECTOR, INSPECTOR_SELECTOR];
 const SINGLE_COMMIT: usize = 1;
@@ -104,25 +100,21 @@ impl Mounted<'_> {
         self.jobs().read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
-    fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
-        for _ in 0..READY_POLLS {
-            if done(self) {
-                return true;
-            }
-            sleep(READY_POLL_INTERVAL);
-            self.redraw();
-        }
-        done(self)
+    fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) {
+        let executor = self.cx.executor();
+        support::block_until(&executor, || {
+            support::draw(self.cx);
+            done(self)
+        });
     }
 
     fn wait_for_jobs_after(&mut self, started: u64) {
         let jobs = self.jobs();
-        let settled = self.settle(|mounted| {
+        self.settle(|mounted| {
             jobs.read_with(&*mounted.cx, |jobs, _| {
                 jobs.started_count() > started && jobs.active_count() == 0
             })
         });
-        assert!(settled, "reload jobs never finished");
         self.redraw();
     }
 
@@ -173,8 +165,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
     let (shell, dashboard, window) = repository_mount::mount(cx, tokio, root.path());
     let mut mounted = Mounted { shell, dashboard, cx: window };
     let newest = newest_commit(root);
-    let rows = mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
-    assert!(rows, "history rows never rendered");
+    mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
     mounted
 }
 
@@ -303,7 +294,7 @@ fn history_restores_the_graph_after_any_subview() {
 }
 
 #[test]
-fn an_overlay_keeps_the_active_subview() {
+fn opening_a_management_surface_switches_to_history_and_leaves_exactly_one_surface_panel() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -332,7 +323,7 @@ fn an_overlay_keeps_the_active_subview() {
 }
 
 #[test]
-fn selecting_the_active_subview_dismisses_overlays_and_otherwise_changes_nothing() {
+fn selecting_the_active_subview_closes_the_management_panel_and_starts_no_reload() {
     let (root, tokio) = fixture(SINGLE_COMMIT);
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
@@ -446,7 +437,7 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
     let started = mounted.jobs_started();
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.wait_for_jobs_after(started);
-    assert!(mounted.settle(|mounted| mounted.present(REPOSITORY_FAILED_SELECTOR)));
+    mounted.settle(|mounted| mounted.present(REPOSITORY_FAILED_SELECTOR));
 }
 
 #[test]

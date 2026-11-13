@@ -106,6 +106,7 @@ fn row(summary: &FlowSummary, selected: bool, on_action: &ActionHandler<FlowActi
             &actions,
             action_id,
             on_action,
+            false,
         ))
 }
 

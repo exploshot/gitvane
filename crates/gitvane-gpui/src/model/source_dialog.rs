@@ -67,6 +67,30 @@ impl SourceKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloneTarget {
+    Local,
+    Remote,
+}
+
+impl CloneTarget {
+    pub const ALL: [Self; 2] = [Self::Local, Self::Remote];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => copy::CLONE_TARGET_LOCAL,
+            Self::Remote => copy::CLONE_TARGET_REMOTE,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Remote => "remote",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RemoteStep {
     Hosts,
     Details,
@@ -138,12 +162,16 @@ pub enum SourceDialogAction {
     ListDirectory,
     OpenDirectory(usize),
     ParentDirectory,
+    SelectTarget(CloneTarget),
+    ConnectRemote,
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceForm {
     kind: SourceKind,
     step: RemoteStep,
+    target: CloneTarget,
+    remote_endpoint: Option<String>,
     focus: FieldFocus<SourceField>,
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
@@ -185,6 +213,8 @@ impl SourceForm {
         let mut form = Self {
             kind,
             step,
+            target: CloneTarget::Local,
+            remote_endpoint: None,
             focus: FieldFocus::default(),
             texts: Default::default(),
             hosts: None,
@@ -201,6 +231,28 @@ impl SourceForm {
 
     pub fn step(&self) -> RemoteStep {
         self.step
+    }
+
+    pub fn target(&self) -> CloneTarget {
+        self.target
+    }
+
+    pub fn remote_endpoint(&self) -> Option<&str> {
+        self.remote_endpoint.as_deref()
+    }
+
+    pub fn awaiting_connection(&self) -> bool {
+        self.kind == SourceKind::Clone
+            && self.target == CloneTarget::Remote
+            && self.remote_endpoint.is_none()
+    }
+
+    pub fn select_target(&mut self, target: CloneTarget) {
+        self.target = target;
+    }
+
+    pub fn set_remote_endpoint(&mut self, endpoint: Option<String>) {
+        self.remote_endpoint = endpoint;
     }
 
     pub fn fields(&self) -> &'static [SourceField] {

@@ -1,15 +1,20 @@
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, Stateful, div, px, rgb};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px, rgb};
 
-use crate::atoms::{ActionHandler, action_button, action_click, section_title};
+use crate::atoms::{ActionHandler, FocusRing, action_button, action_click, section_title};
 use crate::copy;
 use crate::element_ids::{
-    SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_DIALOG_CANCEL_ID, SOURCE_DIALOG_SELECTOR,
-    SOURCE_EMPTY_SELECTOR, SOURCE_LIST_ID, SOURCE_MANUAL_ID, SOURCE_PARENT_ID, SOURCE_SUBMIT_ID,
-    source_field_id, source_row_id,
+    SOURCE_BACK_ID, SOURCE_BROWSE_ID, SOURCE_CONNECT_ID, SOURCE_DIALOG_CANCEL_ID,
+    SOURCE_DIALOG_SELECTOR, SOURCE_EMPTY_SELECTOR, SOURCE_LIST_ID, SOURCE_MANUAL_ID,
+    SOURCE_NO_SESSION_SELECTOR, SOURCE_PARENT_ID, SOURCE_SUBMIT_ID, source_field_id, source_row_id,
+    source_target_id,
 };
-use crate::model::{RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind};
-use crate::molecules::{empty_state, field_row, menu_row, searched_empty_state};
+use crate::model::{
+    CloneTarget, RemoteStep, SourceDialogAction, SourceField, SourceForm, SourceKind,
+};
+use crate::molecules::{
+    Segment, empty_state, field_row, menu_row, searched_empty_state, segmented_control,
+};
 use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
@@ -181,7 +186,7 @@ fn cancel(on_action: &Handler) -> Div {
 
 fn submit_row(form: &SourceForm, extra: Option<Div>, on_action: &Handler) -> Div {
     let kind = form.kind();
-    let browse = (kind == SourceKind::Clone).then(|| {
+    let browse = (kind == SourceKind::Clone && form.target() == CloneTarget::Local).then(|| {
         button(SOURCE_BROWSE_ID, copy::CLONE_BROWSE, SourceDialogAction::Browse, on_action)
     });
     div()
@@ -193,7 +198,50 @@ fn submit_row(form: &SourceForm, extra: Option<Div>, on_action: &Handler) -> Div
         .child(cancel(on_action))
 }
 
+fn target_tabs(form: &SourceForm, on_action: &Handler, focus: &FocusRing, cx: &App) -> Div {
+    segmented_control(
+        CloneTarget::ALL
+            .into_iter()
+            .map(|target| {
+                let id = source_target_id(target.slug());
+                Segment {
+                    focus: focus.handle(&id, cx),
+                    id,
+                    label: target.label().into(),
+                    active: form.target() == target,
+                    enabled: true,
+                    on_click: Box::new(action_click(
+                        on_action,
+                        SourceDialogAction::SelectTarget(target),
+                    )),
+                }
+            })
+            .collect(),
+    )
+}
+
+fn connect_body(on_action: &Handler) -> Vec<AnyElement> {
+    vec![
+        empty_state(copy::CLONE_REMOTE_NO_SESSION, None, SOURCE_NO_SESSION_SELECTOR)
+            .into_any_element(),
+        div()
+            .flex()
+            .gap_2()
+            .child(button(
+                SOURCE_CONNECT_ID,
+                copy::CLONE_REMOTE_CONNECT,
+                SourceDialogAction::ConnectRemote,
+                on_action,
+            ))
+            .child(cancel(on_action))
+            .into_any_element(),
+    ]
+}
+
 fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
+    if form.awaiting_connection() {
+        return connect_body(on_action);
+    }
     let back =
         (form.step() == RemoteStep::Manual && form.kind() == SourceKind::Remote).then(|| {
             button(
@@ -210,8 +258,9 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         .collect()
 }
 
-pub fn source_dialog(form: &SourceForm, on_action: &Handler) -> Div {
+pub fn source_dialog(form: &SourceForm, on_action: &Handler, focus: &FocusRing, cx: &App) -> Div {
     let palette = theme::palette();
+    let tabs = (form.kind() == SourceKind::Clone).then(|| target_tabs(form, on_action, focus, cx));
     let body = match (form.kind(), form.step()) {
         (SourceKind::Remote, RemoteStep::Hosts) => hosts_body(form, on_action),
         (SourceKind::Remote, RemoteStep::Details) => details_body(form, on_action),
@@ -229,5 +278,6 @@ pub fn source_dialog(form: &SourceForm, on_action: &Handler) -> Div {
         .border_color(rgb(palette.border))
         .bg(rgb(palette.surface_raised))
         .child(section_title(form.kind().title()))
+        .children(tabs)
         .children(body)
 }

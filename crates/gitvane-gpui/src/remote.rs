@@ -4,11 +4,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gitvane_core::agent_run_setup::discover_daemon_resource_directory;
-use gitvane_core::live_jobs::connection_failure;
+use gitvane_core::live_jobs::{clone_failure, connection_failure};
 use gitvane_core::remote_connections::{
     ReleaseTransportInputs, SshConfigListingFailure, SshProbeFailure, consented_release_transport,
     discover_ssh_binary, list_remote_directory_impl, list_ssh_config_hosts_impl,
-    load_packaged_daemon_catalog, remote_host_specs_impl,
+    load_packaged_daemon_catalog, remote_host_specs_impl, start_remote_clone_impl,
 };
 use gitvane_core::remote_consent::{
     ConsentEnvironment, ConsentPreviewFailure, DeploymentConsentService,
@@ -22,6 +22,7 @@ use gitvane_core::remote_workers::{
     RemoteWorkerSubscription, SendOutput,
 };
 use shared_errors::{Error, RemoteConnectError, Result};
+use shared_types::remote_clone::{CloneStartOutcome, RemoteCloneRequest};
 use shared_types::remote_connect::{
     RemoteDirectoryListing, RemoteDirectoryRequest, SshConfigHosts,
 };
@@ -246,6 +247,21 @@ impl RemoteRuntime {
         let endpoint = endpoint.to_owned();
         run_on(&self.handle, async move {
             launch_session_worker(session?.as_ref(), &endpoint, profile_id, input).await
+        })
+    }
+
+    pub fn start_clone(
+        &self,
+        endpoint: &str,
+        request: RemoteCloneRequest,
+    ) -> RuntimeFuture<CloneStartOutcome> {
+        let session = self.session(endpoint);
+        let endpoint = endpoint.to_owned();
+        run_on(&self.handle, async move {
+            let session = session?;
+            start_remote_clone_impl(request, |operation| session.request(endpoint, operation))
+                .await
+                .map_err(clone_failure)
         })
     }
 

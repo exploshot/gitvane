@@ -97,6 +97,9 @@ pub const SOURCE_LIST_ID: &str = "source-list";
 pub const SOURCE_EMPTY_SELECTOR: &str = "source-empty";
 pub const FILE_LIST_TRUNCATED_SELECTOR: &str = "file-list-truncated";
 pub const SOURCE_PARENT_ID: &str = "source-parent";
+pub const SOURCE_CONNECT_ID: &str = "source-connect";
+pub const SOURCE_NO_SESSION_SELECTOR: &str = "source-no-session";
+const SOURCE_TARGET_PREFIX: &str = "source-target-";
 const SOURCE_ROW_PREFIX: &str = "source-row-";
 
 const COLUMN_LABEL_PREFIX: &str = "column-label-";
@@ -1128,6 +1131,10 @@ pub fn account_field_id(label: &str) -> SharedString {
 
 pub fn source_row_id(index: usize) -> SharedString {
     SharedString::from(format!("{SOURCE_ROW_PREFIX}{index}"))
+}
+
+pub fn source_target_id(slug: &str) -> SharedString {
+    SharedString::from(format!("{SOURCE_TARGET_PREFIX}{slug}"))
 }
 
 pub fn source_field_id(slug: &str) -> SharedString {

@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
-use gpui::{App, AsyncApp, Context, Deferred, Div, Pixels, Point, WeakEntity};
+use gpui::{App, AsyncApp, Context, Deferred, Div, IntoElement, Pixels, Point, WeakEntity};
 use shared_errors::{Error, Result};
 use shared_types::AdvisoryCorpusSyncOutcome;
 

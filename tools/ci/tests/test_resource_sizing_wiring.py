@@ -124,7 +124,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = SOURCE.read_text()
         release_helper = self.method(source, 'probedReleaseCargoJobs')
         self.assertIn('sizeReleaseBuild(await this.engineCapacity(source))', release_helper)
-        release_only = ['daemonBuild', 'daemonMacosBuild', 'gpuiMacosReleaseBinary', 'tauriLinuxBundle',
+        release_only = ['daemonBuild', 'daemonMacosBuild', 'gpuiMacosReleaseBinary', 'gpuiLinuxReleaseBinary', 'tauriLinuxBundle',
                         'restackRenameMeasurement', 'restackRepresentativeMeasurement',
                         'historyIndexRangeBenchmark']
         profile_split = 'await (qaMcp ? this.probedCargoJobs(source) : this.probedReleaseCargoJobs(source))'

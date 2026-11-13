@@ -21,7 +21,7 @@ KNOWN_SITES = (
     (664, 'TAURI_MACOS_SCRIPT', 'xcrun'),
     (666, 'TAURI_MACOS_SCRIPT', 'git'),
     (716, 'tauri-bundle', 'xcrun'),
-    (775, 'gpui-macos-binary', 'xcrun'),
+    (793, 'GPUI_MACOS_PREPARE', 'xcrun'),
 )
 BUILTINS = {
     ':', '.', '[', 'break', 'cd', 'command', 'continue', 'echo', 'eval',
@@ -34,7 +34,7 @@ KEYWORDS = {
     'for', 'in', 'case', 'esac', '!', 'function'
 }
 SUPERVISED = {'DAGGER_RUN', 'WATCH_DAGGER_CALL', 'GATE_DAGGER_RUN'}
-RECIPE_MACROS = {'export-lockfile', 'TAURI_MACOS_SCRIPT'}
+RECIPE_MACROS = {'export-lockfile', 'TAURI_MACOS_SCRIPT', 'GPUI_MACOS_PREPARE', 'GPUI_BINARY_BEGIN', 'GPUI_BINARY_END'}
 PUNCTUATION = set(';&|(){}<>')
 OPERATORS = (';;&', '&>>', '<<<', ';;', ';&', '&&', '||', '>>', '>|',
              '<<', '<>', '>&', '<&', '&>')

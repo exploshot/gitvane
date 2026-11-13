@@ -56,3 +56,27 @@ Caveat: the cross-build has no Xcode, so Metal shaders are not precompiled.
 `runtime-shaders` forwards to the vendored GPUI `runtime_shaders` feature and
 compiles the shaders when the first window is created. A GPUI cold start
 measured from this binary includes that compile; record it with the result.
+
+## GPUI Linux (NGG-2540)
+
+On x86_64 Linux with Nix, from a checkout or without one:
+
+```
+nix run .#gitvane-gpui
+nix run git+ssh://<remote>/next-git-gui#gitvane-gpui
+```
+
+The package builds `gitvane-gpui` in release mode with `runtime-shaders` and the
+flake's pinned Rust toolchain. The binary's RUNPATH carries the libraries GPUI
+loads (Vulkan loader, libglvnd, Wayland, X11/XCB, xkbcommon, fontconfig,
+freetype) and `/run/opengl-driver/lib`; no `LD_LIBRARY_PATH` is exported. On a
+host without `/run/opengl-driver` (Ubuntu) the wrapper points the Vulkan ICD,
+EGL vendor and DRI lookups at the Nix Mesa (lavapipe and llvmpipe are the
+software fallback) unless the caller already set `VK_DRIVER_FILES`,
+`__EGL_VENDOR_LIBRARY_FILENAMES` or `LIBGL_DRIVERS_PATH`.
+
+The `linux` job for `x86_64-unknown-linux-gnu` also runs
+`Ci.gpuiLinuxReleaseBinary` (`make gpui-linux-binary` from a desk, clean tree,
+result in `dist/gpui-linux`) and publishes `gitvane-gpui`, `gitvane-gpui.sha256`,
+`build-metadata.json` and `source-revision.txt` to `gitvane-bundles` under
+`<GITHUB_SHA>-gpui-x86_64-unknown-linux-gnu`.

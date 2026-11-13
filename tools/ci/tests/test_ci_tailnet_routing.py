@@ -8,7 +8,7 @@ WORKFLOWS = Path(__file__).resolve().parents[3] / '.github' / 'workflows'
 EXPECTED_WORKFLOWS = 3
 EXPECTED_JOBS = 6
 EXPECTED_DAGGER_INSTALLS = 4
-EXPECTED_REGISTRY_PROXY_STEPS = 7
+EXPECTED_REGISTRY_PROXY_STEPS = 8
 TAILNET_SCRIPT = 'python3 tools/ci/tailnet_ci.py'
 TAILNET_ACTION = 'tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c'
 FALLBACK_CONDITION = "steps.tailnet_join.outcome == 'failure'"

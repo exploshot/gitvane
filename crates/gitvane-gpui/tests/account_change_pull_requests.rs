@@ -165,5 +165,7 @@ fn adding_an_account_relinks_each_github_remote_form_without_reopening() {
         wait_for_notice(window, &view, copy::REPO_PR_NOT_LINKED_UNVERIFIED);
         relinked += 1;
     }
+    assert!(!REMOTE_URLS.is_empty());
+    assert!(relinked > 0);
     assert_eq!(relinked, REMOTE_URLS.len());
 }

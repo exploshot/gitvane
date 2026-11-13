@@ -194,7 +194,7 @@ pub fn remove_subject(path: &str) -> String {
 pub fn cleanup_recovery_line(path: &str, detail: Option<&str>, recovery: &[String]) -> String {
     let mut line = path.to_owned();
     if let Some(detail) = detail {
-        line = format!("{line}: {}", detail);
+        line = format!("{line}: {detail}");
     }
     if !recovery.is_empty() {
         line = format!("{line} ({})", recovery.join(" "));

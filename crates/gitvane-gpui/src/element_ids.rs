@@ -1496,6 +1496,13 @@ pub const RELEASE_PANEL_SELECTOR: &str = "release-panel";
 pub const RELEASE_CLOSE_ID: &str = "release-close";
 pub const RELEASE_BUILD_ID: &str = "release-build";
 pub const RELEASE_COPY_ID: &str = "release-copy";
+pub const RELEASE_EXPORT_ID: &str = "release-export";
+pub const RELEASE_SLUG_BREAKING: &str = "breaking";
+pub const RELEASE_SLUG_GROUP: &str = "group";
+const RELEASE_KEY_PREFIX: &str = "release-key-";
+pub fn release_key_id(section_slug: &str, oid: &str, key: &str) -> SharedString {
+    SharedString::from(format!("{RELEASE_KEY_PREFIX}{section_slug}-{oid}-{key}"))
+}
 pub const RELEASE_NO_TAGS_SELECTOR: &str = "release-no-tags";
 pub const RELEASE_EMPTY_SELECTOR: &str = "release-empty";
 pub const RELEASE_SLUG_FROM: &str = "from";

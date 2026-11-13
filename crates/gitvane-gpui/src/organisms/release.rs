@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
-use shared_types::ChangelogReport;
+use shared_types::{ChangelogEntry, ChangelogReport};
 
 use crate::atoms::{
     ActionHandler, IconName, action_button, action_click, muted_text, section_title, text_action,
@@ -8,8 +8,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    RELEASE_BUILD_ID, RELEASE_CLOSE_ID, RELEASE_COPY_ID, RELEASE_EMPTY_SELECTOR,
-    RELEASE_NO_TAGS_SELECTOR, RELEASE_PANEL_SELECTOR, release_pick_id,
+    RELEASE_BUILD_ID, RELEASE_CLOSE_ID, RELEASE_COPY_ID, RELEASE_EMPTY_SELECTOR, RELEASE_EXPORT_ID,
+    RELEASE_NO_TAGS_SELECTOR, RELEASE_PANEL_SELECTOR, RELEASE_SLUG_BREAKING, RELEASE_SLUG_GROUP,
+    release_key_id, release_pick_id,
 };
 use crate::model::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel};
 use crate::molecules::{icon_empty_state, option_row};
@@ -39,6 +40,27 @@ fn tag_picker(
     )
 }
 
+fn entry_row(
+    section_slug: &'static str,
+    entry: &ChangelogEntry,
+    on_action: &ReleaseHandler,
+) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(muted_text(entry.subject.clone()))
+        .children(entry.ticket_keys.iter().map(|key| {
+            text_action(
+                release_key_id(section_slug, &entry.oid, key),
+                key.clone(),
+                true,
+                action_click(on_action, ReleaseAction::OpenKey(key.clone())),
+            )
+        }))
+}
+
 fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div {
     div()
         .flex()
@@ -52,7 +74,7 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
                 report
                     .breaking_changes
                     .iter()
-                    .map(|entry| muted_text(copy::release_entry(&entry.subject, &[]))),
+                    .map(|entry| entry_row(RELEASE_SLUG_BREAKING, entry, on_action)),
             )
         }))
         .children(report.groups.iter().map(|group| {
@@ -63,16 +85,30 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
                     &group.kind,
                     group.scope.as_deref(),
                 )))
-                .children(group.commits.iter().map(|entry| {
-                    muted_text(copy::release_entry(&entry.subject, &entry.ticket_keys))
-                }))
+                .children(
+                    group
+                        .commits
+                        .iter()
+                        .map(|entry| entry_row(RELEASE_SLUG_GROUP, entry, on_action)),
+                )
         }))
-        .child(action_button(
-            RELEASE_COPY_ID,
-            copy::RELEASE_COPY,
-            true,
-            action_click(on_action, ReleaseAction::Copy),
-        ))
+        .child(
+            div()
+                .flex()
+                .gap_2()
+                .child(action_button(
+                    RELEASE_COPY_ID,
+                    copy::RELEASE_COPY,
+                    true,
+                    action_click(on_action, ReleaseAction::Copy),
+                ))
+                .child(action_button(
+                    RELEASE_EXPORT_ID,
+                    copy::RELEASE_EXPORT,
+                    true,
+                    action_click(on_action, ReleaseAction::Export),
+                )),
+        )
 }
 
 pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Stateful<Div> {

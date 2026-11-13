@@ -106,6 +106,9 @@ const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const PREVIEW_SERVICE_UNAVAILABLE: &str = "pull request previews are not configured";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
+const ISSUE_PREFIX_UNBOUND: &str = "no tracker is linked to this ticket prefix";
+const ISSUE_KEY_SEPARATOR: char = '-';
+const EXPORT_OPERATION: &str = "export_text";
 const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
@@ -738,6 +741,38 @@ impl RepositoryRuntime {
             let repository = repository_text(&path)?;
             let configured = read_tracker_bindings(&issues, repository).await?;
             issues.open(repository, &connection_id, &issue_id, configured).await
+        })
+    }
+
+    pub fn open_issue_key(&self, path: PathBuf, issue_id: String) -> RuntimeFuture<()> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            let issues = issues?;
+            let repository = repository_text(&path)?;
+            let configured = read_tracker_bindings(&issues, repository).await?;
+            let connection_id = issue_id
+                .split_once(ISSUE_KEY_SEPARATOR)
+                .and_then(|(prefix, _)| {
+                    configured
+                        .iter()
+                        .find(|binding| binding.prefixes.iter().any(|known| known == prefix))
+                })
+                .map(|binding| binding.connection_id.clone())
+                .ok_or_else(|| Error::Validation { reason: ISSUE_PREFIX_UNBOUND.to_owned() })?;
+            issues.open(repository, &connection_id, &issue_id, configured).await
+        })
+    }
+
+    pub fn export_text(&self, destination: PathBuf, contents: String) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            run_blocking(EXPORT_OPERATION, move || {
+                std::fs::write(&destination, contents).map_err(|error| Error::Repo {
+                    operation: EXPORT_OPERATION,
+                    path: Some(destination.clone()),
+                    detail: error.to_string(),
+                })
+            })
+            .await
         })
     }
 

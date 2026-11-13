@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, WeakEntity, Window};
 use shared_errors::Result;
 

@@ -14,7 +14,7 @@ use crate::theme;
 
 type Handler = ActionHandler<SourceDialogAction>;
 
-fn field_row(form: &SourceForm, field: SourceField, on_action: &Handler) -> Div {
+fn source_field(form: &SourceForm, field: SourceField, on_action: &Handler) -> Div {
     field_row(
         source_field_id(field.slug()),
         field.label(),
@@ -95,7 +95,7 @@ fn hosts_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         searched_empty_state(copy::REMOTE_HOSTS_NO_MATCH, SOURCE_EMPTY_SELECTOR).into_any_element()
     };
     vec![
-        field_row(form, SourceField::Search, on_action).into_any_element(),
+        source_field(form, SourceField::Search, on_action).into_any_element(),
         listing,
         div()
             .flex()
@@ -162,14 +162,14 @@ fn details_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
                 on_action,
             ))
             .into_any_element(),
-        field_row(form, SourceField::Path, on_action).into_any_element(),
+        source_field(form, SourceField::Path, on_action).into_any_element(),
         button(SOURCE_BROWSE_ID, copy::REMOTE_BROWSE, SourceDialogAction::ListDirectory, on_action)
             .into_any_element(),
     ]
     .into_iter()
     .chain(browser)
     .chain([
-        field_row(form, SourceField::Label, on_action).into_any_element(),
+        source_field(form, SourceField::Label, on_action).into_any_element(),
         submit_row(form, None, on_action).into_any_element(),
     ])
     .collect()
@@ -205,7 +205,7 @@ fn fields_body(form: &SourceForm, on_action: &Handler) -> Vec<AnyElement> {
         });
     form.fields()
         .iter()
-        .map(|field| field_row(form, *field, on_action).into_any_element())
+        .map(|field| source_field(form, *field, on_action).into_any_element())
         .chain([submit_row(form, back, on_action).into_any_element()])
         .collect()
 }

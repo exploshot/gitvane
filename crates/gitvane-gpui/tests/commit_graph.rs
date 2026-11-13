@@ -698,11 +698,11 @@ fn the_status_line_counts_matches_and_says_when_the_search_is_partial() {
     assert_eq!(model.match_count("commit 7"), 1);
     assert_eq!(model.match_count("commit 1"), 11);
     assert_eq!(model.status_line(""), None);
-    assert_eq!(model.status_line("commit 7"), copy::history_search_status(1, false));
+    assert_eq!(model.status_line("commit 7"), Some(copy::history_search_status(1, false)));
     let next = issue(&mut model);
     model.apply(next.generation, Ok(page(SNAPSHOT, PAGE_ROWS, PAGE_ROWS, false)));
     assert_eq!(model.match_count("commit 7"), 11);
-    assert_eq!(model.status_line("commit 7"), copy::history_search_status(11, true));
+    assert_eq!(model.status_line("commit 7"), Some(copy::history_search_status(11, true)));
 }
 
 struct Fixture {

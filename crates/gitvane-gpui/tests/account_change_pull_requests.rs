@@ -55,9 +55,9 @@ fn git(directory: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-fn notice_line(view: &Entity<RepositoryView>, cx: &VisualTestContext) -> Option<&'static str> {
+fn notice_reason(view: &Entity<RepositoryView>, cx: &VisualTestContext) -> Option<String> {
     view.read_with(cx, |view, _| match view.pull_requests_body() {
-        Some(RepositoryPullRequestsBody::Notice { line, .. }) => Some(*line),
+        Some(RepositoryPullRequestsBody::Notice { detail, .. }) => detail.clone(),
         _ => None,
     })
 }
@@ -70,8 +70,8 @@ fn wait_for_notice(
     let mut seen = None;
     for _ in 0..POLLS {
         redraw(window);
-        seen = notice_line(view, window);
-        if seen == Some(expected) {
+        seen = notice_reason(view, window);
+        if seen.as_deref() == Some(expected) {
             return;
         }
         sleep(POLL_INTERVAL);

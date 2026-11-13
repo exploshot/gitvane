@@ -54,7 +54,7 @@ use shared_types::{
     WorktreeUnavailableReason,
 };
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
-use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
+use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RailStyle, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 mod click_support;
@@ -1653,6 +1653,8 @@ const CHECKOUT: &str = "/work/checkout";
 const LINKED: &str = "/work/linked";
 const SPARE: &str = "/work/spare";
 const ALL_COUNTS: ChangeCounts = ChangeCounts { conflicted: 1, modified: 2, added: 3, deleted: 4 };
+const NO_CONFLICTS: ChangeCounts =
+    ChangeCounts { conflicted: 0, modified: 2, added: 3, deleted: 4 };
 const CLEAN: ChangeCounts = ChangeCounts { conflicted: 0, modified: 0, added: 0, deleted: 0 };
 #[test]
 fn the_wip_row_shows_counts_the_current_marker_and_the_worktree_name() {
@@ -1683,17 +1685,17 @@ fn every_count_symbol_is_shown_and_the_conflict_symbol_hides_at_zero() {
         symbols.iter().filter(|s| present(full, &uncommitted_count_selector(CHECKOUT, s))).count();
     assert_eq!(shown, symbols.len());
     let mut other = TestAppContext::single();
-    let clean = mount_wip(&mut other, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
+    let clean =
+        mount_wip(&mut other, vec![tree(CHECKOUT, NO_CONFLICTS, true)], Rc::default(), false);
     let hidden: Vec<bool> =
         symbols.iter().map(|s| present(clean, &uncommitted_count_selector(CHECKOUT, s))).collect();
     assert_eq!(hidden, vec![false, true, true, true]);
 }
 #[test]
-fn a_clean_worktree_still_shows_the_wip_row_and_a_loading_one_hides_it() {
+fn a_clean_worktree_and_a_loading_one_hide_the_wip_row() {
     let mut cx = TestAppContext::single();
     let clean = mount_wip(&mut cx, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
-    assert!(present(clean, &uncommitted_row_selector(CHECKOUT)));
-    assert!(present(clean, &uncommitted_counts_selector(CHECKOUT)));
+    assert!(!present(clean, &uncommitted_row_selector(CHECKOUT)));
     let mut other = TestAppContext::single();
     let unknown = mount_wip(&mut other, Vec::new(), Rc::default(), false);
     assert!(!present(unknown, &uncommitted_row_selector(CHECKOUT)));
@@ -1703,7 +1705,7 @@ fn a_clean_worktree_still_shows_the_wip_row_and_a_loading_one_hides_it() {
 fn every_worktree_gets_a_row_and_only_the_other_ones_offer_to_open() {
     let rows = vec![
         tree(CHECKOUT, ALL_COUNTS, true),
-        tree(LINKED, CLEAN, false),
+        tree(LINKED, NO_CONFLICTS, false),
         tree(SPARE, ALL_COUNTS, false),
     ];
     let mut cx = TestAppContext::single();
@@ -1723,7 +1725,7 @@ fn clicking_open_worktree_reports_that_worktree_only() {
     let opened = Rc::new(RefCell::new(Vec::new()));
     let rows = vec![
         tree(CHECKOUT, ALL_COUNTS, true),
-        tree(LINKED, CLEAN, false),
+        tree(LINKED, NO_CONFLICTS, false),
         tree(SPARE, ALL_COUNTS, false),
     ];
     let mut cx = TestAppContext::single();
@@ -1735,10 +1737,12 @@ fn clicking_open_worktree_reports_that_worktree_only() {
 #[test]
 fn the_selected_wip_row_carries_the_accent_bar_and_an_unselected_one_does_not() {
     let mut cx = TestAppContext::single();
-    let selected = mount_wip(&mut cx, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), true);
+    let selected =
+        mount_wip(&mut cx, vec![tree(CHECKOUT, NO_CONFLICTS, true)], Rc::default(), true);
     assert!(present(selected, GRAPH_ROW_ACCENT_BAR_SELECTOR));
     let mut other = TestAppContext::single();
-    let idle = mount_wip(&mut other, vec![tree(CHECKOUT, CLEAN, true)], Rc::default(), false);
+    let idle =
+        mount_wip(&mut other, vec![tree(CHECKOUT, NO_CONFLICTS, true)], Rc::default(), false);
     assert!(!present(idle, GRAPH_ROW_ACCENT_BAR_SELECTOR));
 }
 #[test]
@@ -2119,4 +2123,78 @@ fn navigation_keys_typed_in_a_sibling_input_never_reach_the_commit_rows() {
     window.update(|window, cx| window.focus(&input_focus, cx));
     window.simulate_keystrokes("down up home end enter escape");
     assert_eq!(row_keys.borrow().len(), reached_rows);
+}
+
+fn unavailable_tree(path: &str) -> WorktreeRowView {
+    WorktreeRowView {
+        path: path.to_owned(),
+        name: None,
+        readout: WorktreeReadout::Unavailable,
+        current: false,
+        head: None,
+        branch: None,
+    }
+}
+
+fn wip_rows_of(model: &GraphModel) -> Vec<GraphRow> {
+    model
+        .rows(0..model.display_len(""), "")
+        .into_iter()
+        .filter(|row| matches!(row, GraphRow::Wip { .. }))
+        .collect()
+}
+
+#[test]
+fn a_wip_row_is_a_hollow_node_with_a_dashed_edge_and_commit_rows_stay_solid() {
+    let mut model = loaded(3);
+    model.set_wip(vec![tree(CHECKOUT, ALL_COUNTS, true)]);
+    let rows = model.rows(0..model.display_len(""), "");
+    let wip = wip_rows_of(&model);
+    assert_eq!(wip.len(), 1);
+    let GraphRow::Wip { rail, .. } = &wip[0] else { unreachable!("filtered to WIP rows") };
+    assert_eq!(rail.style, RailStyle::Pending);
+    assert!(!rail.segments.is_empty());
+    assert!(rail.segments.iter().all(|segment| edge_dash(segment).is_some()));
+    let committed: Vec<&RowRail> = rows
+        .iter()
+        .filter_map(|row| match row {
+            GraphRow::Commit(_, rail) => Some(rail),
+            GraphRow::Wip { .. } => None,
+        })
+        .collect();
+    assert_eq!(committed.len(), 3);
+    assert!(committed.iter().all(|rail| rail.style == RailStyle::Committed));
+}
+
+#[test]
+fn a_zero_change_worktree_row_is_hidden_and_an_unavailable_one_stays() {
+    let mut model = loaded(3);
+    model.set_wip(vec![
+        tree(CHECKOUT, ALL_COUNTS, true),
+        tree(LINKED, CLEAN, false),
+        unavailable_tree(SPARE),
+    ]);
+    let paths: Vec<String> = wip_rows_of(&model)
+        .into_iter()
+        .filter_map(|row| match row {
+            GraphRow::Wip { worktree, .. } => Some(worktree.path),
+            GraphRow::Commit(..) => None,
+        })
+        .collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.contains(&CHECKOUT.to_owned()));
+    assert!(paths.contains(&SPARE.to_owned()));
+    assert!(!paths.contains(&LINKED.to_owned()));
+}
+
+#[test]
+fn an_unavailable_worktree_without_a_head_keeps_a_row_without_a_node() {
+    let mut model = loaded(3);
+    model.set_wip(vec![unavailable_tree(SPARE)]);
+    let wip = wip_rows_of(&model);
+    assert_eq!(wip.len(), 1);
+    let GraphRow::Wip { anchor, rail, .. } = &wip[0] else { unreachable!("filtered to WIP rows") };
+    assert_eq!(*anchor, None);
+    assert!(rail.segments.is_empty());
+    assert_eq!(model.anchor_sha_at(0, ""), None);
 }

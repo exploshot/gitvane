@@ -112,7 +112,7 @@ fn placed<'a>(rows: &'a [GraphRow], path: &str) -> Placed<'a> {
         segments: rail
             .segments
             .iter()
-            .filter(|segment| segment.parent_row == *anchor)
+            .filter(|segment| Some(segment.parent_row) == *anchor)
             .map(|segment| (segment.to, segment.parent_row))
             .collect(),
         head_lane: head_row.1.node_lane,
@@ -200,4 +200,31 @@ fn a_detached_worktree_wip_row_keeps_its_node_and_edge_without_a_branch_label() 
             .is_some()
     });
     assert!(support::bounds(window, uncommitted_branch_selector(&path)).is_none());
+}
+
+#[test]
+fn a_wip_row_yields_its_head_commit_as_the_scroll_anchor() {
+    let fixture = fixture();
+    let mut cx = TestAppContext::single();
+    let (shell, _, window) = repository_mount::mount(&mut cx, &fixture.tokio, fixture.root.path());
+    repository_mount::wait_until(window, "the WIP rows never joined the graph", |window| {
+        wip_rows(window, &shell).iter().filter(|row| matches!(row, GraphRow::Wip { .. })).count()
+            == EXPECTED_WIP_ROWS
+    });
+    let rows = wip_rows(window, &shell);
+    let anchored: Vec<(usize, Option<String>)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(position, row)| match row {
+            GraphRow::Wip { worktree, .. } => Some((position, worktree.head.clone())),
+            GraphRow::Commit(..) => None,
+        })
+        .collect();
+    assert_eq!(anchored.len(), EXPECTED_WIP_ROWS);
+    for (position, head) in anchored {
+        let anchor = shell.read_with(&*window, |shell, cx| {
+            shell.repository_view().and_then(|view| view.read(cx).graph_anchor_sha_at(position))
+        });
+        assert_eq!(anchor, head);
+    }
 }

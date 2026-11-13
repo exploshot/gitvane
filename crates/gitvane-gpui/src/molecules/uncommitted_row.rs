@@ -140,7 +140,7 @@ pub struct UncommittedRowHandlers {
 #[derive(Clone, Copy)]
 pub struct UncommittedRowState<'a> {
     pub selected: bool,
-    pub anchor: usize,
+    pub anchor: Option<usize>,
     pub hover: Option<&'a GraphHover>,
 }
 
@@ -188,12 +188,11 @@ pub fn uncommitted_row(
                 .child(icon_sized(IconName::FolderTree, IconSize::Tiny, palette.teal))
                 .children(worktree.branch.clone().map(|branch| branch_label(path, branch))),
         )
-        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(lane_canvas(
-            rail,
-            columns.width(GraphColumn::Graph),
-            state.anchor,
-            state.hover.cloned(),
-        )))
+        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().children(
+            state.anchor.map(|anchor| {
+                lane_canvas(rail, columns.width(GraphColumn::Graph), anchor, state.hover.cloned())
+            }),
+        ))
         .child(
             graph_cell(columns, GraphColumn::Message, true)
                 .flex()

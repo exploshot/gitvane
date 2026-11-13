@@ -165,7 +165,7 @@ fn wip_item(
     handlers: &CommitGraphHandlers,
     worktree: &WorktreeRowView,
     rail: RowRail,
-    anchor: usize,
+    anchor: Option<usize>,
 ) -> AnyElement {
     let select = Rc::clone(handlers.on_uncommitted);
     let open = Rc::clone(handlers.on_open_worktree);

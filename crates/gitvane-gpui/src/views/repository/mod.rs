@@ -698,7 +698,8 @@ impl RepositoryView {
         if row == 0 {
             return None;
         }
-        let sha = self.graph.sha_at(row, &self.graph_query)?.to_owned();
+        let sha = self.graph.anchor_sha_at(row, &self.graph_query)?.to_owned();
+        let row = self.graph.display_index(&sha, &self.graph_query)?;
         Some(ScrollAnchor { sha, row })
     }
 
@@ -2806,6 +2807,10 @@ impl RepositoryView {
 
     pub fn graph_display_rows(&self, window: std::ops::Range<usize>) -> Vec<GraphRow> {
         self.graph.rows(window, &self.graph_query)
+    }
+
+    pub fn graph_anchor_sha_at(&self, row: usize) -> Option<String> {
+        self.graph.anchor_sha_at(row, &self.graph_query).map(str::to_owned)
     }
 
     pub fn working_changes(&self) -> Option<usize> {

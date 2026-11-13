@@ -1,5 +1,5 @@
 use shared_types::Stack;
-use workspace_runtime::graph_rows::{RailLevel, RailSegment, RowRail};
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle, RowRail};
 
 fn primary_parent(stack: &Stack, index: usize) -> Option<usize> {
     let name = &stack.nodes[index].branch_name;
@@ -37,6 +37,7 @@ fn segment(
     to: RailLevel,
 ) -> RailSegment {
     RailSegment {
+        style: RailStyle::Committed,
         from_lane,
         to_lane,
         from: flip(from),
@@ -97,7 +98,7 @@ pub fn stack_rails(stack: &Stack) -> Vec<(usize, RowRail)> {
                 RailLevel::Bottom,
             ));
         }
-        rows.push((index, RowRail { node_lane, segments }));
+        rows.push((index, RowRail { style: RailStyle::Committed, node_lane, segments }));
     }
     rows.reverse();
     rows

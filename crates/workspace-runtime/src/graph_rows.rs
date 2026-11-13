@@ -36,7 +36,14 @@ pub enum RailLevel {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RailStyle {
+    Committed,
+    Pending,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RailSegment {
+    pub style: RailStyle,
     pub from_lane: usize,
     pub to_lane: usize,
     pub from: RailLevel,
@@ -55,6 +62,7 @@ pub struct RelatedRows {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowRail {
+    pub style: RailStyle,
     pub node_lane: usize,
     pub segments: Vec<RailSegment>,
 }
@@ -77,6 +85,7 @@ fn edge_segment(
         (child.lane, child.lane, RailLevel::Top, RailLevel::Bottom)
     };
     Some(RailSegment {
+        style: RailStyle::Committed,
         from_lane,
         to_lane,
         from,
@@ -214,7 +223,11 @@ impl GraphRows {
         let mut rails: Vec<RowRail> = self
             .layout
             .range(start..end)
-            .map(|row| RowRail { node_lane: row.lane, segments: Vec::new() })
+            .map(|row| RowRail {
+                style: RailStyle::Committed,
+                node_lane: row.lane,
+                segments: Vec::new(),
+            })
             .collect();
         let first_row = origin + start;
         let last_row = (origin + end).saturating_sub(1);

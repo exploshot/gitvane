@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use workspace_runtime::graph_rows::{RailLevel, RailSegment};
+use workspace_runtime::graph_rows::{RailLevel, RailSegment, RailStyle};
 
 use crate::model::GraphHover;
 use crate::theme;
@@ -44,10 +44,9 @@ pub fn lane_color(lane: usize) -> u32 {
 }
 
 pub fn edge_dash(segment: &RailSegment) -> Option<Dash> {
-    [segment.from_lane, segment.to_lane, segment.parent_lane]
-        .into_iter()
-        .any(overflows)
-        .then_some(theme::GRAPH_OVERFLOW_DASH_PX)
+    (segment.style == RailStyle::Pending
+        || [segment.from_lane, segment.to_lane, segment.parent_lane].into_iter().any(overflows))
+    .then_some(theme::GRAPH_OVERFLOW_DASH_PX)
 }
 
 fn lerp(a: Vertex, b: Vertex, t: f32) -> Vertex {

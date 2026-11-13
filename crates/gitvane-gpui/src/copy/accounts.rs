@@ -4,7 +4,7 @@ use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
 pub const ACCOUNTS_EMPTY: &str =
     "Connect a GitHub or GitLab account to load repository issues and pull requests.";
-pub const ACCOUNT_ADD: &str = "Add account";
+pub const ACCOUNT_ADD: &str = "Add integration";
 pub const ACCOUNT_CLOSE_FORM: &str = "Close connection form";
 pub const ACCOUNT_SIGN_IN_TITLE: &str = "Sign in";
 pub const ACCOUNT_SIGN_IN_HELP: &str = "GitVane opens your browser to authorise this device. \
@@ -47,6 +47,12 @@ pub const ACCOUNT_ADVANCED: &str = "Connect with a token";
 pub const ACCOUNT_PROVIDER: &str = "Provider";
 pub const ACCOUNT_GITHUB: &str = "GitHub";
 pub const ACCOUNT_GITLAB: &str = "GitLab";
+pub const ACCOUNT_YOUTRACK: &str = "YouTrack";
+pub const ACCOUNT_JIRA: &str = "Jira";
+pub const ACCOUNT_BASE_URL: &str = "Host URL";
+pub const ACCOUNT_BASE_URL_PLACEHOLDER: &str = "https://tracker.example.com";
+pub const ACCOUNT_EMAIL: &str = "Account email";
+pub const ACCOUNT_EMAIL_PLACEHOLDER: &str = "you@example.com";
 pub const ACCOUNT_HOSTING: &str = "Hosting";
 pub const ACCOUNT_CLOUD: &str = "Cloud";
 pub const ACCOUNT_SELF_HOSTED: &str = "Self-hosted";

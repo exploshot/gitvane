@@ -13,7 +13,7 @@ use crate::model::{
 use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
 
-fn stored<T>(
+pub(super) fn stored<T>(
     store: fn(&mut RepositorySettingsModel, T),
 ) -> impl FnOnce(&mut RepositorySettingsModel, T) -> Result<()> {
     move |model, value| {
@@ -59,6 +59,11 @@ impl RepositoryView {
                 }
             }
             RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
+            RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote),
+            RepositorySettingsAction::DisconnectRemote(remote) => {
+                self.disconnect_remote(&remote, cx)
+            }
+            RepositorySettingsAction::RemoveTracker(id) => self.remove_tracker(&id, cx),
         }
         cx.notify();
     }
@@ -78,14 +83,7 @@ impl RepositoryView {
                 );
             }
             RepositorySettingsTab::Integrations => {
-                let reading = self.runtime.provider_accounts();
-                self.spawn_settings_read(
-                    copy::JOB_LOADING_ACCOUNTS,
-                    copy::ACCOUNTS_LOAD_FAILED,
-                    reading,
-                    stored(RepositorySettingsModel::set_accounts),
-                    cx,
-                );
+                self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
             RepositorySettingsTab::Rules => {}
@@ -177,6 +175,7 @@ impl RepositoryView {
             tab,
             self.settings.body(context).as_ref(),
             self.settings.confirmation(),
+            self.integrations_sections(cx),
             &self.settings_handler(cx),
         ))
     }

@@ -3,9 +3,115 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderScopeProfile,
     ProviderSignInState, ProviderSignInStatus, ProviderTokenKind,
 };
+use shared_types::{TrackerConnection, TrackerSource};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
+
+const TRACKER_ID_LIMIT: usize = 64;
+const TRACKER_LABEL_LIMIT: usize = 128;
+const TRACKER_SCHEME: &str = "https://";
+const TRACKER_ID_SEPARATOR: char = '-';
+const YOUTRACK_ID_PREFIX: &str = "youtrack";
+const JIRA_ID_PREFIX: &str = "jira";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegrationKind {
+    GitHub,
+    GitLab,
+    YouTrack,
+    Jira,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IntegrationTarget {
+    Provider(ProviderKind),
+    Tracker(TrackerSource),
+}
+
+impl IntegrationKind {
+    const CYCLE: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
+
+    pub fn of_provider(kind: ProviderKind) -> Self {
+        match kind {
+            ProviderKind::GitHub => Self::GitHub,
+            ProviderKind::GitLab => Self::GitLab,
+        }
+    }
+
+    fn target(self) -> IntegrationTarget {
+        match self {
+            Self::GitHub => IntegrationTarget::Provider(ProviderKind::GitHub),
+            Self::GitLab => IntegrationTarget::Provider(ProviderKind::GitLab),
+            Self::YouTrack => IntegrationTarget::Tracker(TrackerSource::YouTrack),
+            Self::Jira => IntegrationTarget::Tracker(TrackerSource::Jira),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => copy::ACCOUNT_GITHUB,
+            Self::GitLab => copy::ACCOUNT_GITLAB,
+            Self::YouTrack => copy::ACCOUNT_YOUTRACK,
+            Self::Jira => copy::ACCOUNT_JIRA,
+        }
+    }
+
+    pub fn is_tracker(self) -> bool {
+        matches!(self.target(), IntegrationTarget::Tracker(_))
+    }
+
+    pub fn fields(self) -> &'static [AccountField] {
+        match self {
+            Self::GitHub | Self::GitLab => &AccountField::PROVIDER,
+            Self::YouTrack => &AccountField::YOUTRACK,
+            Self::Jira => &AccountField::JIRA,
+        }
+    }
+
+    fn next(self) -> Self {
+        let position = Self::CYCLE.iter().position(|kind| *kind == self).map_or(0, |at| at + 1);
+        Self::CYCLE[position % Self::CYCLE.len()]
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrackerRequest {
+    pub connection: TrackerConnection,
+    pub email: Option<String>,
+    pub token: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountRequest {
+    Provider(ProviderConnectRequest),
+    Tracker(TrackerRequest),
+}
+
+fn tracker_connection(source: TrackerSource, base_url: &str) -> TrackerConnection {
+    let host = base_url.trim_start_matches(TRACKER_SCHEME);
+    let prefix = match source {
+        TrackerSource::YouTrack => YOUTRACK_ID_PREFIX,
+        TrackerSource::Jira => JIRA_ID_PREFIX,
+    };
+    let slug: String = host
+        .chars()
+        .map(
+            |character| {
+                if character.is_ascii_alphanumeric() { character } else { TRACKER_ID_SEPARATOR }
+            },
+        )
+        .collect();
+    TrackerConnection {
+        connection_id: format!("{prefix}{TRACKER_ID_SEPARATOR}{slug}")
+            .chars()
+            .take(TRACKER_ID_LIMIT)
+            .collect(),
+        base_url: base_url.to_owned(),
+        label: host.chars().take(TRACKER_LABEL_LIMIT).collect(),
+        source,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountAction {
@@ -29,11 +135,20 @@ pub enum AccountField {
     Token,
     Proxy,
     TrustedRoot,
+    BaseUrl,
+    Email,
 }
 
 impl AccountField {
     pub const ALL: [Self; 5] =
         [Self::ApiOrigin, Self::WebOrigin, Self::Token, Self::Proxy, Self::TrustedRoot];
+    const PROVIDER: [Self; 5] = Self::ALL;
+    const YOUTRACK: [Self; 2] = [Self::BaseUrl, Self::Token];
+    const JIRA: [Self; 3] = [Self::BaseUrl, Self::Email, Self::Token];
+
+    fn required(self) -> bool {
+        !matches!(self, Self::Proxy | Self::TrustedRoot)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -42,6 +157,8 @@ impl AccountField {
             Self::Token => copy::ACCOUNT_TOKEN,
             Self::Proxy => copy::ACCOUNT_PROXY,
             Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT,
+            Self::BaseUrl => copy::ACCOUNT_BASE_URL,
+            Self::Email => copy::ACCOUNT_EMAIL,
         }
     }
 
@@ -52,6 +169,8 @@ impl AccountField {
             Self::Token => copy::ACCOUNT_TOKEN_PLACEHOLDER,
             Self::Proxy => copy::ACCOUNT_PROXY_PLACEHOLDER,
             Self::TrustedRoot => copy::ACCOUNT_TRUSTED_ROOT_PLACEHOLDER,
+            Self::BaseUrl => copy::ACCOUNT_BASE_URL_PLACEHOLDER,
+            Self::Email => copy::ACCOUNT_EMAIL_PLACEHOLDER,
         }
     }
 
@@ -74,7 +193,7 @@ enum Visibility {
 
 pub struct AccountForm {
     visibility: Visibility,
-    kind: ProviderKind,
+    kind: IntegrationKind,
     deployment: ProviderDeployment,
     token_kind: ProviderTokenKind,
     scope: ProviderScopeProfile,
@@ -84,13 +203,15 @@ pub struct AccountForm {
     token: String,
     proxy: String,
     trusted_root: String,
+    base_url: String,
+    email: String,
 }
 
 impl Default for AccountForm {
     fn default() -> Self {
         Self {
             visibility: Visibility::Auto,
-            kind: ProviderKind::GitHub,
+            kind: IntegrationKind::GitHub,
             deployment: ProviderDeployment::Cloud,
             token_kind: ProviderTokenKind::PersonalAccess,
             scope: ProviderScopeProfile::Full,
@@ -100,6 +221,8 @@ impl Default for AccountForm {
             token: String::new(),
             proxy: String::new(),
             trusted_root: String::new(),
+            base_url: String::new(),
+            email: String::new(),
         }
     }
 }
@@ -119,10 +242,19 @@ impl AccountForm {
     }
 
     pub fn kind_label(&self) -> &'static str {
-        match self.kind {
-            ProviderKind::GitHub => copy::ACCOUNT_GITHUB,
-            ProviderKind::GitLab => copy::ACCOUNT_GITLAB,
-        }
+        self.kind.label()
+    }
+
+    pub fn integration(&self) -> IntegrationKind {
+        self.kind
+    }
+
+    pub fn select_kind(&mut self, kind: IntegrationKind) {
+        self.kind = kind;
+        self.deployment = ProviderDeployment::Cloud;
+        self.reset_origins();
+        self.visibility = Visibility::Open;
+        self.focus.set(None);
     }
 
     pub fn deployment_label(&self) -> &'static str {
@@ -166,7 +298,7 @@ impl AccountForm {
     }
 
     pub fn focus_next(&mut self) {
-        self.focus.advance(&AccountField::ALL);
+        self.focus.advance(self.kind.fields());
     }
 
     pub fn text(&self, field: AccountField) -> &str {
@@ -176,6 +308,8 @@ impl AccountForm {
             AccountField::Token => &self.token,
             AccountField::Proxy => &self.proxy,
             AccountField::TrustedRoot => &self.trusted_root,
+            AccountField::BaseUrl => &self.base_url,
+            AccountField::Email => &self.email,
         }
     }
 
@@ -186,14 +320,14 @@ impl AccountForm {
             AccountField::Token => self.token = text,
             AccountField::Proxy => self.proxy = text,
             AccountField::TrustedRoot => self.trusted_root = text,
+            AccountField::BaseUrl => self.base_url = text,
+            AccountField::Email => self.email = text,
         }
     }
 
     pub fn cycle_kind(&mut self) {
-        self.kind = match self.kind {
-            ProviderKind::GitHub => ProviderKind::GitLab,
-            ProviderKind::GitLab => ProviderKind::GitHub,
-        };
+        self.kind = self.kind.next();
+        self.focus.set(None);
         self.reset_origins();
     }
 
@@ -213,21 +347,25 @@ impl AccountForm {
     }
 
     fn reset_origins(&mut self) {
-        let (api, web) = match self.deployment {
-            ProviderDeployment::Cloud => (api_origin(self.kind), web_origin(self.kind)),
-            ProviderDeployment::SelfHosted => ("", ""),
+        let (api, web) = match (self.deployment, self.kind.target()) {
+            (ProviderDeployment::Cloud, IntegrationTarget::Provider(kind)) => {
+                (api_origin(kind), web_origin(kind))
+            }
+            _ => ("", ""),
         };
         self.api_origin = api.to_owned();
         self.web_origin = web.to_owned();
     }
 
     pub fn missing(&self) -> Option<AccountField> {
-        [AccountField::ApiOrigin, AccountField::WebOrigin, AccountField::Token]
-            .into_iter()
-            .find(|field| self.text(*field).trim().is_empty())
+        self.kind
+            .fields()
+            .iter()
+            .copied()
+            .find(|field| field.required() && self.text(*field).trim().is_empty())
     }
 
-    pub fn request(&self) -> Result<ProviderConnectRequest, AccountField> {
+    pub fn request(&self) -> Result<AccountRequest, AccountField> {
         if let Some(field) = self.missing() {
             return Err(field);
         }
@@ -235,15 +373,22 @@ impl AccountForm {
             let trimmed = text.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
-        Ok(ProviderConnectRequest {
-            kind: self.kind,
-            deployment: self.deployment,
-            api_origin: self.api_origin.trim().to_owned(),
-            web_origin: self.web_origin.trim().to_owned(),
-            token: self.token.trim().to_owned(),
-            token_kind: self.token_kind,
-            proxy: optional(&self.proxy),
-            trusted_root_pem: optional(&self.trusted_root),
+        Ok(match self.kind.target() {
+            IntegrationTarget::Provider(kind) => AccountRequest::Provider(ProviderConnectRequest {
+                kind,
+                deployment: self.deployment,
+                api_origin: self.api_origin.trim().to_owned(),
+                web_origin: self.web_origin.trim().to_owned(),
+                token: self.token.trim().to_owned(),
+                token_kind: self.token_kind,
+                proxy: optional(&self.proxy),
+                trusted_root_pem: optional(&self.trusted_root),
+            }),
+            IntegrationTarget::Tracker(source) => AccountRequest::Tracker(TrackerRequest {
+                connection: tracker_connection(source, self.base_url.trim()),
+                email: optional(&self.email),
+                token: self.token.trim().to_owned(),
+            }),
         })
     }
 

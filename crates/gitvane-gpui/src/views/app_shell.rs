@@ -128,6 +128,7 @@ pub struct AppShell {
     settings: Option<Entity<SettingsView>>,
     focus_settings: bool,
     store: Option<Arc<SqlStore>>,
+    backend: Option<ManagedBackend>,
     palette: CommandPalette,
     palette_open: bool,
     palette_focus: FocusHandle,
@@ -182,6 +183,7 @@ impl AppShell {
             settings: None,
             focus_settings: false,
             store: None,
+            backend: None,
             palette: CommandPalette::default(),
             palette_open: false,
             palette_focus: cx.focus_handle(),
@@ -221,6 +223,7 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         let applied_store = Arc::clone(&store);
         let store_handle = Arc::clone(&store);
+        let shared_backend = backend.clone();
         let settings = cx.new(|cx| {
             let mut view = SettingsView::new(store, messages, jobs, RepositoryTarget::None, cx);
             view.attach_managed(backend, cx);
@@ -241,6 +244,7 @@ impl AppShell {
         .detach();
         self.settings = Some(settings);
         self.store = Some(store_handle);
+        self.backend = Some(shared_backend);
         self
     }
 
@@ -938,6 +942,9 @@ impl AppShell {
         let header = RepositoryHeader { label, recents: self.dashboard.read(cx).every_recent() };
         let view =
             cx.new(|cx| RepositoryView::new(runtime, path, header, messages, jobs, drafts, cx));
+        if let Some(backend) = self.backend.clone() {
+            view.update(cx, |view, _| view.attach_managed(backend));
+        }
         cx.subscribe(&view, |this, view, event: &RepositoryEvent, cx| match event {
             RepositoryEvent::Closed => this.close_view(view.entity_id(), cx),
             RepositoryEvent::Open(path) => this.open_repository(path.clone(), cx),

@@ -12,7 +12,7 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, ManagedPage, ManagedState, SignInAvailability,
+    AccountAction, AccountForm, AccountRequest, ManagedPage, ManagedState, SignInAvailability,
     sign_in_failure_detail, sign_in_finished,
 };
 use crate::organisms::account_connect;
@@ -49,8 +49,10 @@ impl SettingsView {
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
-            self.accounts.sign_in.as_ref().map(|progress| &progress.status),
-            SignInAvailability::of(SIGN_IN_KIND, self.accounts.beginning),
+            Some((
+                self.accounts.sign_in.as_ref().map(|progress| &progress.status),
+                SignInAvailability::of(SIGN_IN_KIND, self.accounts.beginning),
+            )),
             &on_action,
         )
     }
@@ -329,7 +331,14 @@ impl SettingsView {
             }
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
-        let connecting = backend.connect(request);
+        let (connecting, failure) = match request {
+            AccountRequest::Provider(request) => {
+                (backend.connect(request), copy::ACCOUNT_CONNECT_FAILED)
+            }
+            AccountRequest::Tracker(request) => {
+                (backend.connect_tracker(request), copy::TRACKER_CONNECT_FAILED)
+            }
+        };
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome =
                 track(&jobs, &messages, copy::JOB_CONNECTING_ACCOUNT, connecting, cx).await;
@@ -343,7 +352,7 @@ impl SettingsView {
                     Err(error) => view.report_account(
                         copy::ACCOUNT_CONNECT_GROUP,
                         None,
-                        copy::ACCOUNT_CONNECT_FAILED,
+                        failure,
                         error.to_string(),
                         cx,
                     ),

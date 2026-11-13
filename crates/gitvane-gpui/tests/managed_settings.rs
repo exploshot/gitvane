@@ -18,10 +18,10 @@ use gitvane_gpui::jobs::{BackgroundJobs, JobOutcome};
 use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{
-    AccountAction, AccountField, AccountForm, LayerField, LayerForm, Listing, ManagedCommand,
-    ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy, RepositoryData,
-    RepositoryTarget, SignInAvailability, about_rows, agent_status_rows, cli_gate, engine_rows,
-    git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
+    AccountAction, AccountField, AccountForm, AccountRequest, LayerField, LayerForm, Listing,
+    ManagedCommand, ManagedDetail, ManagedPage, ManagedRow, ManagedState, ModelBusy,
+    RepositoryData, RepositoryTarget, SignInAvailability, about_rows, agent_status_rows, cli_gate,
+    engine_rows, git_account_rows, guest_layer_rows, layer_rows, model_provider_rows,
 };
 use gitvane_gpui::remote::RemoteRuntime;
 use gitvane_gpui::runtime::RepositoryRuntime;
@@ -1024,7 +1024,9 @@ fn account_form_demands_every_required_field_and_masks_the_token() {
     let mut form = AccountForm::default();
     assert_eq!(form.request().err(), Some(AccountField::Token));
     form.set_text(AccountField::Token, "  secret-value  ".to_owned());
-    let request = form.request().expect("complete form");
+    let Ok(AccountRequest::Provider(request)) = form.request() else {
+        panic!("complete provider form");
+    };
     assert_eq!(request.token, "secret-value");
     assert!(request.proxy.is_none() && request.trusted_root_pem.is_none());
     assert!(AccountField::Token.masked());

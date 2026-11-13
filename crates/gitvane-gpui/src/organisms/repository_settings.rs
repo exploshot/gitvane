@@ -56,6 +56,7 @@ fn row(index: usize, entry: &RepositorySettingsRow, on_action: &RepositorySettin
 fn section(
     tab: RepositorySettingsTab,
     body: &RepositorySettingsBody,
+    sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let content = match body {
@@ -72,13 +73,19 @@ fn section(
             .flex_col()
             .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
     };
-    surface(SurfaceVariant::Standard).p_4().gap_2().child(heading(tab.label())).child(content)
+    surface(SurfaceVariant::Standard)
+        .p_4()
+        .gap_2()
+        .child(heading(tab.label()))
+        .child(content)
+        .children(sections)
 }
 
 pub fn repository_settings_panel(
     tab: RepositorySettingsTab,
     body: Option<&RepositorySettingsBody>,
     confirmation: Option<ManagementConfirmation>,
+    sections: Option<Div>,
     on_action: &RepositorySettingsHandler,
 ) -> Div {
     let page = div()
@@ -96,7 +103,7 @@ pub fn repository_settings_panel(
                 Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
             )
         }))
-        .children(body.map(|body| section(tab, body, on_action)));
+        .children(body.map(|body| section(tab, body, sections, on_action)));
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
         None::<Vec<AnyElement>>,

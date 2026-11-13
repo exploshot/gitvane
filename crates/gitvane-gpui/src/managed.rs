@@ -1,6 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::issue_trackers::{
+    TrackerService, connect_impl, connect_jira_impl, disconnect_impl, list_connections_impl,
+};
 use gitvane_core::model_providers::{self, ModelProviderLoginPhase, ModelProviderLoginStatus};
 use gitvane_core::oauth::{SystemBrowser, sign_in_registry};
 use gitvane_core::provider_accounts;
@@ -13,7 +16,9 @@ use shared_types::provider::{
     ProviderConnectRequest, ProviderKind, ProviderScopeProfile, ProviderSignInStatus,
 };
 use shared_types::user_guest_layer::UserLayerBuildRequest;
-use shared_types::{AgentSettingsStatus, RepositoryCommandOptions};
+use shared_types::{
+    AgentSettingsStatus, RepositoryCommandOptions, TrackerConnection, TrackerSource,
+};
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
 use workspace_runtime::transport::TransportResult;
@@ -22,8 +27,8 @@ use workspace_runtime::{guest_layers, user_layers};
 use crate::copy;
 use crate::model::{
     CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
-    ManagedRow, ModelLogin, about_rows, engine_rows, fetch_outcome_rows, git_account_rows,
-    guest_layer_rows, layer_rows, model_provider_rows, push_outcome_rows,
+    ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows, fetch_outcome_rows,
+    git_account_rows, guest_layer_rows, layer_rows, model_provider_rows, push_outcome_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -114,6 +119,7 @@ pub struct ManagedBackend {
     handle: Handle,
     store: Arc<SqlStore>,
     provider: Arc<ProviderService>,
+    trackers: Arc<TrackerService>,
     data_dir: PathBuf,
     engine: Option<RepositoryRuntime>,
     cache: Option<Arc<StoreHandle>>,
@@ -178,6 +184,7 @@ impl ManagedBackend {
     ) -> Self {
         Self {
             handle,
+            trackers: Arc::new(TrackerService::new(Arc::clone(&store))),
             store,
             provider,
             data_dir,
@@ -299,6 +306,44 @@ impl ManagedBackend {
         run_on(&self.handle, async move {
             let transport = loader(&request)?;
             provider.connect_with_transport(request, transport).await.map(|_| ())
+        })
+    }
+
+    pub fn trackers(&self) -> RuntimeFuture<Vec<TrackerConnection>> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move { list_connections_impl(&service).await })
+    }
+
+    pub fn connect_tracker(&self, request: TrackerRequest) -> RuntimeFuture<()> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            let TrackerRequest { connection, email, token } = request;
+            match (connection.source, email) {
+                (TrackerSource::YouTrack, _) => {
+                    connect_impl(&service, connection, token).await.map(|_| ())
+                }
+                (TrackerSource::Jira, Some(email)) => {
+                    connect_jira_impl(&service, connection, email, token).await.map(|_| ())
+                }
+                (TrackerSource::Jira, None) => {
+                    Err(Error::Validation { reason: copy::TRACKER_EMAIL_REQUIRED.to_owned() })
+                }
+            }
+        })
+    }
+
+    pub fn disconnect_tracker(&self, connection: TrackerConnection) -> RuntimeFuture<()> {
+        let service = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move { disconnect_impl(&service, connection).await })
+    }
+
+    pub fn disconnect_accounts(&self, connection_ids: Vec<String>) -> RuntimeFuture<()> {
+        let provider = Arc::clone(&self.provider);
+        run_on(&self.handle, async move {
+            for id in connection_ids {
+                provider.disconnect(&id).await?;
+            }
+            Ok(())
         })
     }
 

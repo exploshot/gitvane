@@ -6,6 +6,7 @@ use store::{
 };
 
 const HOST: &str = "git.example.test";
+const CANONICAL_ORIGIN: &str = "https://git.example.test:443";
 const ORIGIN_URL: &str = "https://git.example.test/group/primary.git";
 const OTHER_URL: &str = "https://git.example.test/group/secondary.git";
 const PRIMARY_PATH: &str = "group/primary";
@@ -25,7 +26,7 @@ async fn account(sql: &store::SqlStore, number: usize) -> RecordId {
         provider_kind: StoredProviderKind::GitLab,
         deployment: StoredDeployment::SelfHosted,
         host: ProviderHost::parse(HOST).expect("host"),
-        origin: format!("https://{HOST}"),
+        origin: CANONICAL_ORIGIN.to_owned(),
         remote_account_id: number.to_string(),
         credential_reference: CredentialReference::parse(&format!("keychain:{HOST}/{number}"))
             .expect("credential"),

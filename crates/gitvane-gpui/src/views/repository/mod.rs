@@ -141,6 +141,7 @@ pub struct RepositoryView {
     state: RepositoryState,
     loads: LoadGate,
     selection_checks: SelectionChecks,
+    graph_reloads: u32,
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
@@ -277,6 +278,7 @@ impl RepositoryView {
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
             selection_checks: SelectionChecks::default(),
+            graph_reloads: 0,
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
@@ -476,6 +478,7 @@ impl RepositoryView {
                 }
                 if self.reloads_graph(&data) {
                     self.scroll_anchor = self.first_visible_anchor();
+                    self.graph_reloads += 1;
                     self.graph.begin_reload();
                     self.load_page(cx);
                     self.verify_selection(cx);
@@ -520,6 +523,7 @@ impl RepositoryView {
     }
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
+        let was_staging = self.graph.staging();
         match self.graph.apply(generation, outcome) {
             PageEffect::Restart => {
                 self.graph.begin_reload();
@@ -529,7 +533,12 @@ impl RepositoryView {
                 self.report_history_failure(detail, cx)
             }
             PageEffect::Applied if self.graph.staging() => self.load_page(cx),
-            PageEffect::Applied => self.restore_scroll(),
+            PageEffect::Applied => {
+                self.restore_scroll();
+                if was_staging {
+                    self.verify_selection(cx);
+                }
+            }
             PageEffect::Stale => {}
         }
         cx.notify();
@@ -545,7 +554,7 @@ impl RepositoryView {
         if selected.is_empty() {
             return;
         }
-        let generation = self.selection_checks.begin();
+        let generation = self.selection_checks.begin(self.loads.current());
         let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -568,7 +577,7 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let unchanged = self.graph_members.members() == checked;
-        match self.selection_checks.resolve(generation, unchanged, outcome) {
+        match self.selection_checks.resolve(generation, self.loads.current(), unchanged, outcome) {
             CheckEffect::Clear => self.clear_selection(),
             CheckEffect::Recheck => self.check_selection(cx),
             CheckEffect::Report(reason) => self.report_history_failure(reason, cx),
@@ -2401,6 +2410,14 @@ impl RepositoryView {
 
     pub fn graph_scroll_offset(&self) -> gpui::Pixels {
         self.graph_scroll.offset().y
+    }
+
+    pub fn graph_reloads(&self) -> u32 {
+        self.graph_reloads
+    }
+
+    pub fn selection_checks_resolved(&self) -> u32 {
+        self.selection_checks.resolved()
     }
 
     pub fn graph_len(&self) -> usize {

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_gpui::copy::HISTORY_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     GRAPH_LIST_SELECTOR, commit_ref_chip_selector, commit_row_selector,
 };
@@ -135,6 +136,7 @@ fn fixture(commits: usize) -> (tempfile::TempDir, Runtime) {
 
 struct Mounted<'a> {
     shell: Entity<AppShell>,
+    messages: Entity<MessageCentre>,
     cx: &'a mut VisualTestContext,
 }
 
@@ -196,6 +198,16 @@ impl Mounted<'_> {
     fn scroll_to_row(&mut self, row: usize) {
         let current = f32::from(self.observe(RepositoryView::graph_scroll_offset));
         self.scroll_by(-(row as f32) * COMMIT_ROW_HEIGHT_PX - current);
+    }
+
+    fn history_failures(&mut self) -> Vec<String> {
+        let entries = self.messages.read_with(&*self.cx, |messages, _| messages.entries().to_vec());
+        assert!(!entries.is_empty() || self.observe(RepositoryView::graph_len) > 0);
+        entries
+            .into_iter()
+            .filter(|entry| entry.summary.as_ref() == HISTORY_LOAD_FAILED)
+            .map(|entry| format!("{:?}", entry.detail))
+            .collect()
     }
 
     fn select(&mut self, sha: &str) {
@@ -263,11 +275,12 @@ fn mount<'a>(
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
+    let messages_for_shell = messages.clone();
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
+        AppShell::new(shell_dashboard, messages_for_shell, cx).with_repository(runtime, cx)
     });
     dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, cx: window_cx };
+    let mut mounted = Mounted { shell, messages, cx: window_cx };
     mounted.wait_until(
         |mounted| {
             mounted.shell.read_with(&*mounted.cx, |shell, cx| {
@@ -340,6 +353,10 @@ fn amending_the_selected_commit_clears_the_selection_while_history_is_paged() {
     );
     assert_eq!(mounted.observe(|view| view.detail_sha().map(str::to_owned)), None);
     assert!(mounted.observe(RepositoryView::diff_paths).is_empty());
+    assert!(mounted.observe(RepositoryView::graph_reloads) >= 2);
+    assert!(mounted.observe(RepositoryView::selection_checks_resolved) >= 1);
+    let failures = mounted.history_failures();
+    assert!(failures.is_empty(), "{failures:?}");
 }
 
 #[test]

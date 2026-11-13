@@ -115,15 +115,20 @@ impl DependencyInsightsModel {
         true
     }
 
-    pub fn view(&self) -> Option<DependencyBannerView> {
+    pub fn view(&self, selected: &str) -> Option<DependencyBannerView> {
         let summary = self.summary.as_ref()?;
+        let rows: Vec<_> =
+            summary.files.iter().filter(|file| file.path == selected).map(row_view).collect();
+        if rows.is_empty() {
+            return None;
+        }
         Some(DependencyBannerView {
             online: if summary.online {
                 copy::DEPENDENCY_ONLINE_ON
             } else {
                 copy::DEPENDENCY_ONLINE_OFF
             },
-            rows: summary.files.iter().map(row_view).collect(),
+            rows,
         })
     }
 }

@@ -56,7 +56,7 @@ fn every_source_file_name_is_recognised() {
 fn an_unscoped_model_never_loads() {
     let mut model = DependencyInsightsModel::default();
     assert!(model.begin(&[MANIFEST.to_owned()]).is_none());
-    assert!(model.view().is_none());
+    assert!(model.view(MANIFEST).is_none());
 }
 
 #[test]
@@ -65,9 +65,9 @@ fn a_stale_generation_is_discarded() {
     let first = model.begin(&[MANIFEST.to_owned()]).expect("load");
     let second = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(!model.apply(first.generation, summary(None)));
-    assert!(model.view().is_none());
+    assert!(model.view(MANIFEST).is_none());
     assert!(model.apply(second.generation, summary(Some(DependencyInsightStatus::Clear))));
-    assert!(model.view().is_some());
+    assert!(model.view(MANIFEST).is_some());
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn clearing_drops_the_banner() {
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(model.apply(load.generation, summary(None)));
     model.clear();
-    assert!(model.view().is_none());
+    assert!(model.view(MANIFEST).is_none());
     assert!(!model.apply(load.generation, summary(None)));
 }
 
@@ -85,7 +85,7 @@ fn a_failed_load_leaves_no_banner() {
     let mut model = scoped();
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     assert!(model.fail(load.generation));
-    assert!(model.view().is_none());
+    assert!(model.view(MANIFEST).is_none());
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn every_status_has_its_own_headline() {
         let mut model = scoped();
         let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
         assert!(model.apply(load.generation, summary(status)));
-        let view = model.view().expect("view");
+        let view = model.view(MANIFEST).expect("view");
         assert_eq!(view.online, copy::DEPENDENCY_ONLINE_OFF);
         assert_eq!(view.rows.len(), 1);
         headlines.push(view.rows[0].status);
@@ -129,7 +129,7 @@ fn rescoping_to_another_commit_discards_a_pending_summary() {
     let load = model.begin(&[MANIFEST.to_owned()]).expect("load");
     model.set_commit("other", &[PARENT.to_owned()]);
     assert!(!model.apply(load.generation, summary(None)));
-    assert!(model.view().is_none());
+    assert!(model.view(MANIFEST).is_none());
 }
 
 #[test]

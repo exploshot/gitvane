@@ -1,14 +1,16 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
+use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::managed::ManagedBackend;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
+use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
@@ -19,11 +21,8 @@ use crate::support;
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
-const MANIFEST: &str = "Cargo.toml";
-const MANIFEST_BODY: &str =
-    "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
 pub const REPOSITORY_DIRECTORY: &str = "repository";
-pub const STATE_DIRECTORY: &str = "state";
+const STATE_DIRECTORY: &str = "state";
 
 fn git(directory: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -38,12 +37,19 @@ fn git(directory: &Path, args: &[&str]) {
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-pub fn manifest_fixture(root: &Path) {
+pub fn init_repository(root: &Path) -> PathBuf {
     git(root, &["init", "--quiet", REPOSITORY_DIRECTORY]);
-    let repository = root.join(REPOSITORY_DIRECTORY);
-    std::fs::write(repository.join(MANIFEST), MANIFEST_BODY).expect("manifest");
-    git(&repository, &["add", MANIFEST]);
-    git(&repository, &["commit", "--quiet", "-m", "add manifest"]);
+    root.join(REPOSITORY_DIRECTORY)
+}
+
+pub fn commit_files(repository: &Path, files: &[(String, String)], message: &str) {
+    for (path, body) in files {
+        let target = repository.join(path);
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("directory");
+        std::fs::write(target, body).expect("file");
+    }
+    git(repository, &["add", "--all"]);
+    git(repository, &["commit", "--quiet", "-m", message]);
 }
 
 pub fn wait_until(
@@ -67,7 +73,7 @@ pub fn mount<'a>(
     cx: &'a mut TestAppContext,
     tokio: &Runtime,
     root: &Path,
-) -> (&'a mut VisualTestContext, Entity<RepositoryView>) {
+) -> (Entity<AppShell>, Entity<DashboardView>, &'a mut VisualTestContext) {
     let data = root.join(STATE_DIRECTORY);
     let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
     let session = Arc::new(
@@ -85,14 +91,22 @@ pub fn mount<'a>(
         .block_on(session.open_repository(root.join(REPOSITORY_DIRECTORY)))
         .expect("canonical");
     let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
-        .with_dependency_insights(database, data);
+        .with_dependency_insights(Arc::clone(&database), data.clone());
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        Arc::clone(&database),
+        Arc::clone(ProviderEnvironment::from_store(Arc::clone(&database)).expect("env").provider()),
+        data,
+    );
     let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
     let messages = cx.new(|_| MessageCentre::new());
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
     let shell_dashboard = dashboard.clone();
     let (shell, window) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
+        AppShell::new(shell_dashboard, messages, cx)
+            .with_repository(runtime, cx)
+            .with_settings(database, backend, cx)
     });
     dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     wait_until(window, "repository never became ready", |window| {
@@ -100,8 +114,5 @@ pub fn mount<'a>(
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         })
     });
-    let view = shell
-        .read_with(&*window, |shell, _| shell.repository_view().cloned())
-        .expect("repository view");
-    (window, view)
+    (shell, dashboard, window)
 }

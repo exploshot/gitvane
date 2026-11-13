@@ -49,6 +49,7 @@ impl RepositoryView {
     }
 
     pub(super) fn dependency_banner(&self) -> Option<Div> {
-        self.dependencies.view().map(|view| dependency_banner(&view))
+        let selected = self.detail.selected_path()?;
+        self.dependencies.view(selected).map(|view| dependency_banner(&view))
     }
 }

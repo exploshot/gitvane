@@ -1,41 +1,32 @@
-use std::path::Path;
 use std::process::Command;
-use std::rc::Rc;
-use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR,
-    DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR,
-    INSIGHTS_PANEL_SELECTOR, INSPECTOR_SELECTOR, ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR,
-    PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID,
-    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
-    SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
-    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
+    DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, INSPECTOR_SELECTOR,
+    ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR,
+    REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID, REPOSITORY_SIDEBAR_SELECTOR,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR, SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR,
+    SHELL_STAGE_SELECTOR, SLUG_REFRESH, STACK_PANEL_SELECTOR, commit_row_selector,
+    toolbar_action_id,
 };
-use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
-use gitvane_gpui::managed::ManagedBackend;
-use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
-use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
 use gitvane_gpui::theme;
 use gitvane_gpui::views::{AppShell, DashboardView};
 use gpui::{
-    AppContext, Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext,
-    VisualTestContext, point, px,
+    Bounds, Entity, Pixels, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
-use shared_types::recent_repositories::RecentRepositoryProfile;
+use subview_population::{declared_variants, subviews};
 use tokio::runtime::Runtime;
-use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod repository_mount;
+mod subview_population;
 mod support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const TRACKED_FILE: &str = "a.txt";
 const READY_POLLS: usize = 200;
 const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
@@ -52,12 +43,6 @@ const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
-const SUBVIEWS: [(RepositorySubview, &str); 4] = [
-    (RepositorySubview::PullRequests, REPO_PR_PANEL_SELECTOR),
-    (RepositorySubview::Stacks, STACK_PANEL_SELECTOR),
-    (RepositorySubview::Issues, ISSUES_PANEL_SELECTOR),
-    (RepositorySubview::Insights, INSIGHTS_PANEL_SELECTOR),
-];
 const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
@@ -68,33 +53,6 @@ const SURFACES: [(RepositorySurface, &str); 8] = [
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
-
-fn declared_variants(name: &str) -> usize {
-    let source = include_str!("../src/model/repository.rs");
-    let header = format!("pub enum {name} {{");
-    let body = source.split(&header).nth(1).expect("enum declaration");
-    let body = body.split('}').next().expect("enum body");
-    body.lines().map(str::trim).filter(|line| line.ends_with(',') && !line.starts_with('#')).count()
-}
-
-fn subviews() -> [(RepositorySubview, &'static str); 4] {
-    assert_eq!(SUBVIEWS.len() + 1, declared_variants("RepositorySubview"));
-    assert_eq!(RepositorySubview::default(), RepositorySubview::History);
-    SUBVIEWS
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 struct Mounted<'a> {
     shell: Entity<AppShell>,
@@ -211,46 +169,8 @@ impl Mounted<'_> {
 }
 
 fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempDir) -> Mounted<'a> {
-    let data = root.path().join("state");
-    let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
-    let session = Arc::new(
-        tokio
-            .block_on(async {
-                DashboardSession::open(
-                    Arc::clone(&database),
-                    RecentRepositoryProfile::Development,
-                    Arc::new(UnsupportedRemoteReopener),
-                )
-            })
-            .expect("session"),
-    );
-    let canonical =
-        tokio.block_on(session.open_repository(root.path().join("repository"))).expect("path");
-    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
-    let backend = ManagedBackend::new(
-        tokio.handle().clone(),
-        Arc::clone(&database),
-        Arc::clone(ProviderEnvironment::from_store(Arc::clone(&database)).expect("env").provider()),
-        data,
-    );
-    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
-    let messages = cx.new(|_| MessageCentre::new());
-    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
-    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
-    let shell_dashboard = dashboard.clone();
-    let (shell, window_cx) = cx.add_window_view(move |_, cx| {
-        AppShell::new(shell_dashboard, messages, cx)
-            .with_repository(runtime, cx)
-            .with_settings(database, backend, cx)
-    });
-    dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
-    let mut mounted = Mounted { shell, dashboard, cx: window_cx };
-    let ready = mounted.settle(|mounted| {
-        mounted.shell.read_with(&*mounted.cx, |shell, cx| {
-            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
-        })
-    });
-    assert!(ready, "repository never became ready");
+    let (shell, dashboard, window) = repository_mount::mount(cx, tokio, root.path());
+    let mut mounted = Mounted { shell, dashboard, cx: window };
     let newest = newest_commit(root);
     let rows = mounted.settle(|mounted| mounted.present(&commit_row_selector(&newest)));
     assert!(rows, "history rows never rendered");
@@ -260,7 +180,7 @@ fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempD
 fn newest_commit(root: &tempfile::TempDir) -> String {
     let output = Command::new("git")
         .args(["rev-parse", "HEAD"])
-        .current_dir(root.path().join("repository"))
+        .current_dir(root.path().join(repository_mount::REPOSITORY_DIRECTORY))
         .output()
         .expect("git");
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
@@ -268,13 +188,10 @@ fn newest_commit(root: &tempfile::TempDir) -> String {
 
 fn fixture(count: usize) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
-    git(root.path(), &["init", "--quiet", "repository"]);
-    let repository = root.path().join("repository");
+    let repository = repository_mount::init_repository(root.path());
     for index in 0..count {
-        let message = format!("commit {index}");
-        std::fs::write(repository.join(TRACKED_FILE), format!("{index}\n")).expect("file");
-        git(&repository, &["add", TRACKED_FILE]);
-        git(&repository, &["commit", "--quiet", "-m", &message]);
+        let files = [(TRACKED_FILE.to_owned(), format!("{index}\n"))];
+        repository_mount::commit_files(&repository, &files, &format!("commit {index}"));
     }
     (root, Runtime::new().expect("tokio runtime"))
 }
@@ -282,7 +199,7 @@ fn fixture(count: usize) -> (tempfile::TempDir, Runtime) {
 fn oldest_commit(root: &tempfile::TempDir) -> String {
     let output = Command::new("git")
         .args(["rev-list", "--max-parents=0", "HEAD"])
-        .current_dir(root.path().join("repository"))
+        .current_dir(root.path().join(repository_mount::REPOSITORY_DIRECTORY))
         .output()
         .expect("git");
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
@@ -329,9 +246,10 @@ fn three_repository_islands_are_inset_from_the_shell_and_separated_by_the_gap() 
     let stage = mounted.bounds(SHELL_STAGE_SELECTOR).expect("stage");
     let view = mounted.bounds(REPOSITORY_VIEW_SELECTOR).expect("view");
     let gap = gpui::px(theme::ISLAND_GAP_PX);
+    let split = gpui::px(theme::SPLIT_HIT_WIDTH_PX);
     let [sidebar, centre, inspector] = [islands[0], islands[1], islands[2]];
-    assert_eq!(centre.left() - sidebar.right(), gap);
-    assert_eq!(inspector.left() - centre.right(), gap);
+    assert_eq!(centre.left() - sidebar.right(), split);
+    assert_eq!(inspector.left() - centre.right(), split);
     assert_eq!(view.left() - stage.left(), gap);
     assert_eq!(view.top() - stage.top(), gap);
     assert_eq!(stage.right() - view.right(), gap);
@@ -513,8 +431,11 @@ fn a_failed_reload_shows_its_message_while_an_overlay_is_open() {
     let mut mounted = mount(&mut cx, &tokio, &root);
     mounted.open(RepositorySurface::Branches);
     assert!(mounted.present(MANAGEMENT_PANEL_SELECTOR));
-    std::fs::write(root.path().join("repository").join(".git").join("index"), CORRUPT_INDEX)
-        .expect("corrupt index");
+    std::fs::write(
+        root.path().join(repository_mount::REPOSITORY_DIRECTORY).join(".git").join("index"),
+        CORRUPT_INDEX,
+    )
+    .expect("corrupt index");
     let started = mounted.jobs_started();
     click_support::click(mounted.cx, toolbar_action_id(SLUG_REFRESH).to_string());
     mounted.wait_for_jobs_after(started);

@@ -405,11 +405,10 @@ impl RepositoryView {
                         view.announce(copy::MANAGEMENT_DONE, cx);
                     } else {
                         view.messages.update(cx, |messages, cx| {
-                            messages.push_severity(
+                            messages.push_lines(
                                 MessageSeverity::Error,
                                 copy::WORKTREES_PRUNE_UNRECOVERED,
-                                Some(copy::prune_attention_detail(&attention)),
-                                None,
+                                &attention,
                                 cx,
                             )
                         });
@@ -523,7 +522,7 @@ fn prune_attention(result: &MutationResult) -> Vec<String> {
         .staged_path_outcomes
         .iter()
         .filter(|outcome| outcome.status == StagedPathStatus::RequiresAttention)
-        .map(|outcome| outcome.path.escape_debug().to_string());
+        .map(|outcome| outcome.path.clone());
     let cleanup = pruned
         .cleanup_recovery
         .iter()

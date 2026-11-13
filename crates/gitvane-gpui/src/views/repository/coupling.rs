@@ -58,12 +58,12 @@ impl RepositoryView {
                             kind: MessageKind::CouplingWarning,
                             code: Some(notice.summary.clone()),
                         };
-                        messages.push_keyed_in(
+                        messages.push_keyed_lines_in(
                             key,
                             notice.severity,
                             repository.clone(),
                             notice.summary,
-                            notice.detail,
+                            &notice.detail,
                             cx,
                         );
                     }

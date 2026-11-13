@@ -249,9 +249,8 @@ impl RepositoryView {
         }
         match outcome.and_then(|result| plan.report(result)) {
             Ok(report) => {
-                let detail = (!report.details.is_empty()).then(|| report.details.join("\n"));
                 self.messages.update(cx, |messages, cx| {
-                    messages.push_severity(report.tone, report.summary, detail, None, cx)
+                    messages.push_lines(report.tone, report.summary, &report.details, cx)
                 });
                 true
             }

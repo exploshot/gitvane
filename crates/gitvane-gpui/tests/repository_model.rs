@@ -723,7 +723,7 @@ fn coupling_notices_name_each_missing_companion_and_unobserved_files() {
         CouplingNotice {
             severity: MessageSeverity::Warning,
             summary: "Coupling unavailable for 1 file".to_owned(),
-            detail: Some("b.rs".to_owned()),
+            detail: vec!["b.rs".to_owned()],
         }
     );
 }

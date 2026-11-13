@@ -101,8 +101,9 @@ impl Mounted<'_> {
     }
 
     fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) {
-        let executor = self.cx.executor();
-        support::block_until(&executor, || {
+        let background = self.cx.executor();
+        let foreground = self.cx.foreground_executor().clone();
+        support::block_until(&background, &foreground, || {
             support::draw(self.cx);
             done(self)
         });

@@ -11,20 +11,20 @@ use shared_types::local_agent_review::{
 };
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, DiffFile, GetLatestLocalCheckRunRequest,
-    ListLocalReviewThreadsRequest, LocalCheckRun, LocalCheckRunRefusal, LocalMergeRefusal,
-    LocalMergeStrategy, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
-    LocalPullRequestDiffRefusal, LocalPullRequestId, LocalPullRequestRecord,
-    LocalPullRequestSource, LocalRepositoryIdentity, LocalReviewAuthor, LocalReviewThread,
+    LocalCheckRunRefusal, LocalMergeRefusal, LocalMergeStrategy, LocalPullRequestAdvanceOutcome,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestDiffRefusal, LocalPullRequestId,
+    LocalPullRequestRecord, LocalPullRequestSource, LocalReviewAuthor,
     LocalReviewThreadListOutcome, LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal,
     MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
-    ReadLocalPullRequestDiffRequest, ReplyLocalReviewThreadRequest,
-    ResolveLocalReviewThreadRequest, RunLocalChecksOutcome, RunLocalChecksRequest,
+    ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest, RunLocalChecksOutcome,
+    RunLocalChecksRequest,
 };
 use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
-use workspace_runtime::local_review_quality;
+use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
@@ -32,6 +32,7 @@ use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, M
 use crate::pull_requests::now_seconds;
 
 const HISTORY_ID_CHARS: usize = 8;
+const LOCAL_REVIEW_STORE_OPERATION: &str = "local_review_store_read";
 
 fn refused(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -182,68 +183,6 @@ fn checks_guest() -> Result<Option<BackendGuest>> {
         .map(BackendGuest::new))
 }
 
-type RawSnapshot = (
-    LocalPullRequestRecord,
-    Vec<LocalReviewThread>,
-    Option<LocalCheckRun>,
-    Vec<LocalAgentReviewReport>,
-);
-
-async fn read_snapshot(
-    path: &Path,
-    common: &Path,
-    store: &store::SqlStore,
-    id: &LocalPullRequestId,
-) -> Result<RawSnapshot> {
-    let repository = repository_text(path)?;
-    let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
-    let pull_request = match git_engine::open_local_pull_request(repository, &engine_id)? {
-        git_engine::OpenLocalPullRequestOutcome::Found(pull_request) => pull_request,
-        git_engine::OpenLocalPullRequestOutcome::Missing => {
-            return Err(refused(copy::LOCAL_REVIEW_MISSING));
-        }
-        git_engine::OpenLocalPullRequestOutcome::Refused(_) => {
-            return Err(refused(copy::LOCAL_REVIEW_UNREADABLE));
-        }
-    };
-    let record =
-        local_review_quality::record(LocalRepositoryIdentity::new(repository), &pull_request);
-    let listing = local_review_quality::list_threads(
-        path,
-        ListLocalReviewThreadsRequest {
-            repository_path: repository.to_owned(),
-            local_pull_request_id: id.clone(),
-            expected_revision_oid: record.revision_oid.clone(),
-        },
-    )?;
-    let threads = match listing {
-        LocalReviewThreadListOutcome::Listed { result } => result.threads,
-        LocalReviewThreadListOutcome::Refused { reason } => {
-            return Err(refused(thread_refusal(&reason)));
-        }
-    };
-    let check = local_review_quality::latest_check(
-        common,
-        store,
-        GetLatestLocalCheckRunRequest {
-            repository_path: repository.to_owned(),
-            id: id.clone(),
-            head_oid: record.head_oid.clone(),
-        },
-    )
-    .await?;
-    let reports =
-        match local_agent_review::list_admitted_local_agent_reviews(store, repository, id.as_str())
-            .await?
-        {
-            LocalAgentReviewListOutcome::Available { reports } => reports,
-            LocalAgentReviewListOutcome::Unavailable(reason) => {
-                return Err(refused(availability_text(&reason)));
-            }
-        };
-    Ok((record, threads, check, reports))
-}
-
 fn thread_mutation(outcome: LocalReviewThreadMutationOutcome) -> Result<Option<String>> {
     match outcome {
         LocalReviewThreadMutationOutcome::Updated { result } => {
@@ -264,12 +203,60 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let store = session.store();
         run_on(&self.handle, async move {
-            let common = session.stack_identity(&path)?;
-            let (record, threads, check, reports) = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    block_on(read_snapshot(&canonical, &common, &store, &id))
+            let (canonical, common) = {
+                let admission = session.repository_scope().admit(&path)?;
+                (admission.canonical().to_path_buf(), admission.common().to_path_buf())
+            };
+            let (record, threads) = match local_review_quality::local_review_snapshot(
+                &|operation| session.read(path.clone(), operation),
+                id.clone(),
+            )
+            .await?
+            {
+                LocalReviewSnapshotRead::Found { record, threads } => (*record, threads),
+                LocalReviewSnapshotRead::Missing => {
+                    return Err(refused(copy::LOCAL_REVIEW_MISSING));
+                }
+                LocalReviewSnapshotRead::Unreadable => {
+                    return Err(refused(copy::LOCAL_REVIEW_UNREADABLE));
+                }
+            };
+            let threads = match threads {
+                LocalReviewThreadListOutcome::Listed { result } => result.threads,
+                LocalReviewThreadListOutcome::Refused { reason } => {
+                    return Err(refused(thread_refusal(&reason)));
+                }
+            };
+            let head_oid = record.head_oid.clone();
+            let (check, reports) = run_blocking(LOCAL_REVIEW_STORE_OPERATION, move || {
+                block_on(async {
+                    let repository = repository_text(&canonical)?;
+                    let check = local_review_quality::latest_check(
+                        &common,
+                        &store,
+                        GetLatestLocalCheckRunRequest {
+                            repository_path: repository.to_owned(),
+                            id: id.clone(),
+                            head_oid,
+                        },
+                    )
+                    .await?;
+                    let reports = match local_agent_review::list_admitted_local_agent_reviews(
+                        &store,
+                        repository,
+                        id.as_str(),
+                    )
+                    .await?
+                    {
+                        LocalAgentReviewListOutcome::Available { reports } => reports,
+                        LocalAgentReviewListOutcome::Unavailable(reason) => {
+                            return Err(refused(availability_text(&reason)));
+                        }
+                    };
+                    Ok((check, reports))
                 })
-                .await?;
+            })
+            .await?;
             let history = agent_history(&reports);
             let agent = agent_digest(reports, &record);
             Ok(LocalReviewSnapshot { record, threads, check, agent, history })
@@ -353,18 +340,12 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<DiffFile>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let outcome = session
-                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
-                    local_review_quality::diff(
-                        &canonical,
-                        ReadLocalPullRequestDiffRequest {
-                            repository_path: repository_text(&canonical)?.to_owned(),
-                            id: record.id,
-                            expected_revision_oid: record.revision_oid,
-                        },
-                    )
-                })
-                .await?;
+            let outcome = local_review_quality::local_review_diff(
+                &|operation| session.read(path.clone(), operation),
+                record.id,
+                record.revision_oid,
+            )
+            .await?;
             match outcome {
                 ReadLocalPullRequestDiffOutcome::Found { diff } => Ok(diff.files),
                 ReadLocalPullRequestDiffOutcome::Refused { reason } => {

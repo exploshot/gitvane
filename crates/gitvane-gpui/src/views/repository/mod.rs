@@ -107,6 +107,7 @@ mod pull_requests;
 mod ref_menu;
 mod settings;
 mod stack;
+mod submodules;
 mod workers;
 mod worktree_inspection;
 
@@ -758,7 +759,7 @@ impl RepositoryView {
                 .overflow_y_scroll()
                 .children(self.command_panel(cx).map(fill_overlay))
                 .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
-                .children(self.settings_panel(cx).map(fill_overlay))
+                .children(self.settings_panel(window, cx).map(fill_overlay))
                 .children(self.management_panel(window, cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
         })

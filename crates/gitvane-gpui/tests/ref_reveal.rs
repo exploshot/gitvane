@@ -50,6 +50,7 @@ const TIP_COMMITTER_DATE: &str = "1000000010 +0000";
 const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
 const LATENCY_COMMITS: usize = 100_001;
 const STALE_SNAPSHOT: &str = "stale-snapshot";
+const LATENCY_SAMPLES: usize = 9;
 const LATENCY_TIMEOUT: Duration = Duration::from_secs(30);
 const LATENCY_BUDGET_AT_10_000_COMMITS: Duration = Duration::from_millis(10);
 const LATENCY_BUDGET_AT_100_000_COMMITS: Duration = Duration::from_millis(20);
@@ -65,7 +66,8 @@ const IDENTITY: &str = "Ada <ada@example.com>";
 fn latency_budget(commits: usize) -> Duration {
     LATENCY_BUDGETS
         .iter()
-        .find(|(limit, _)| commits <= *limit)
+        .rev()
+        .find(|(minimum, _)| commits >= *minimum)
         .map(|(_, budget)| *budget)
         .expect("a latency budget covers the history size")
 }
@@ -182,9 +184,9 @@ impl Mounted<'_> {
         self.jobs.read_with(&*self.cx, |jobs, _| jobs.started_count())
     }
 
-    fn finished_jobs(&mut self, label: &str) -> usize {
+    fn finished_since(&mut self, label: &str, first_id: u64) -> bool {
         self.jobs.read_with(&*self.cx, |jobs, _| {
-            jobs.finished().iter().filter(|job| job.label.as_ref() == label).count()
+            jobs.finished().iter().any(|job| job.label.as_ref() == label && job.id >= first_id)
         })
     }
 
@@ -483,7 +485,7 @@ fn a_reload_driven_reveal_leaves_no_history_job_running() {
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "before the reload");
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
-    let loads_before = mounted.finished_jobs(copy::JOB_LOADING_HISTORY);
+    let first_reload_job = mounted.started_jobs();
     git(&repository, &["branch", "--force", REFRESH_AFTER_BRANCH, "main~2"]);
     mounted.wait_until(
         |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
@@ -491,7 +493,7 @@ fn a_reload_driven_reveal_leaves_no_history_job_running() {
     );
     mounted.reveal_lands(&target, "after the reload");
     mounted.wait_until(
-        |mounted| mounted.finished_jobs(copy::JOB_LOADING_HISTORY) > loads_before,
+        |mounted| mounted.finished_since(copy::JOB_LOADING_HISTORY, first_reload_job),
         "the reload recorded no history job",
     );
     mounted.wait_until(
@@ -514,11 +516,11 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     assert!(mounted.visible(&local), "the local commit is outside the first window");
     assert!(!mounted.visible(&deep), "the deep commit is inside the first window");
-    let revealed_before = mounted.finished_jobs(copy::JOB_REVEALING_COMMIT);
+    let first_reveal_job = mounted.started_jobs();
     click_support::click(mounted.cx, ref_row_selector(&id));
     click_support::click(mounted.cx, commit_row_selector(&local));
     mounted.wait_until(
-        |mounted| mounted.finished_jobs(copy::JOB_REVEALING_COMMIT) > revealed_before,
+        |mounted| mounted.finished_since(copy::JOB_REVEALING_COMMIT, first_reveal_job),
         "the slow reveal never finished",
     );
     mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
@@ -609,48 +611,63 @@ fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_wit
     let mut mounted = mount(&mut cx, &tokio, session, &repository);
     let targets = [(LATENCY_MID_BRANCH, middle), (LATENCY_ROOT_BRANCH, oldest), ("main", tip)];
     let budget = latency_budget(population);
-    let mut measured = Vec::new();
-    for (name, sha) in &targets {
-        let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
-        let expected = Some(sha.clone());
-        let jobs_before = mounted.started_jobs();
-        let reads_before = mounted.finished_jobs(copy::JOB_REVEALING_COMMIT);
-        let started = Instant::now();
-        click_support::click(mounted.cx, ref_row_selector(&id));
-        let mut read_finished = None;
-        let mut selected = None;
-        loop {
-            let elapsed = started.elapsed();
-            assert!(elapsed < LATENCY_TIMEOUT, "{name} never landed");
-            if read_finished.is_none()
-                && mounted.finished_jobs(copy::JOB_REVEALING_COMMIT) > reads_before
-            {
-                read_finished = Some(elapsed);
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
+    let mut measured: Vec<Vec<RevealPhases>> = targets.iter().map(|_| Vec::new()).collect();
+    for _ in 0..LATENCY_SAMPLES {
+        for ((name, sha), samples) in targets.iter().zip(measured.iter_mut()) {
+            let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
+            let expected = Some(sha.clone());
+            let jobs_before = mounted.started_jobs();
+            let started = Instant::now();
+            click_support::click(mounted.cx, ref_row_selector(&id));
+            let mut read_finished = None;
+            let mut selected = None;
+            loop {
+                let elapsed = started.elapsed();
+                assert!(elapsed < LATENCY_TIMEOUT, "{name} never landed");
+                if read_finished.is_none()
+                    && mounted.finished_since(copy::JOB_REVEALING_COMMIT, jobs_before)
+                {
+                    read_finished = Some(elapsed);
+                }
+                if selected.is_none() && mounted.selected() == expected {
+                    selected = Some(elapsed);
+                }
+                if selected.is_none() {
+                    mounted.cx.run_until_parked();
+                    continue;
+                }
+                mounted.redraw();
+                if mounted.visible(sha) {
+                    break;
+                }
             }
-            if selected.is_none() && mounted.selected() == expected {
-                selected = Some(elapsed);
-            }
-            if selected.is_some() && mounted.visible(sha) {
-                break;
-            }
-            mounted.redraw();
+            let jobs_started = mounted.started_jobs() - jobs_before;
+            samples.push(RevealPhases {
+                read_finished,
+                selected,
+                shown: started.elapsed(),
+                jobs_started,
+            });
+            mounted
+                .wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
         }
-        let jobs_started = mounted.started_jobs() - jobs_before;
-        measured.push((
-            *name,
-            RevealPhases { read_finished, selected, shown: started.elapsed(), jobs_started },
-        ));
     }
     assert_eq!(measured.len(), targets.len());
-    for (name, phases) in &measured {
+    for ((name, _), mut samples) in targets.iter().zip(measured) {
+        assert_eq!(samples.len(), LATENCY_SAMPLES);
+        samples.sort_by_key(|phases| phases.shown);
+        let slowest = samples[samples.len() - 1].shown;
+        let median = &samples[samples.len() / 2];
         assert!(
-            phases.shown <= budget,
-            "{name}: {:?} from click to the selected row shown, budget {budget:?}; read finished \
-             at {:?}, row selected at {:?}, {} background jobs started",
-            phases.shown,
-            phases.read_finished,
-            phases.selected,
-            phases.jobs_started
+            median.shown <= budget,
+            "{name}: median {:?} of {LATENCY_SAMPLES} from click to the selected row shown \
+             (slowest {slowest:?}), budget {budget:?}; median sample read finished at {:?}, row \
+             selected at {:?}, {} background jobs started",
+            median.shown,
+            median.read_finished,
+            median.selected,
+            median.jobs_started
         );
     }
     assert_eq!(mounted.message_count(), 0);

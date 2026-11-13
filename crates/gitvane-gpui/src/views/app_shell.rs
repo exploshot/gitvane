@@ -689,7 +689,7 @@ impl AppShell {
 
     fn load_hosts(&mut self, cx: &mut Context<Self>) {
         let Some(remote) = self.remote_runtime() else {
-            self.hosts_listed(Vec::new(), cx);
+            self.report(copy::REMOTE_HOSTS_FAILED, Error::RemoteSessionUnavailable, cx);
             return;
         };
         let listing = remote.ssh_config_hosts();
@@ -697,20 +697,18 @@ impl AppShell {
         let jobs = self.dashboard.read(cx).jobs().clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LISTING_HOSTS, listing, cx).await;
-            let hosts = match outcome {
-                Ok(listed) => listed.hosts,
-                Err(error) => {
-                    deliver_from_task(
-                        &messages,
-                        copy::REMOTE_HOSTS_FAILED,
-                        Some(error.to_string()),
-                        cx,
-                    );
-                    Vec::new()
+            match outcome {
+                Ok(listed) => {
+                    if let Some(shell) = this.upgrade() {
+                        shell.update(cx, |shell, cx| shell.hosts_listed(listed.hosts, cx));
+                    }
                 }
-            };
-            if let Some(shell) = this.upgrade() {
-                shell.update(cx, |shell, cx| shell.hosts_listed(hosts, cx));
+                Err(error) => deliver_from_task(
+                    &messages,
+                    copy::REMOTE_HOSTS_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
             }
         })
         .detach();
@@ -725,15 +723,12 @@ impl AppShell {
         cx.notify();
     }
 
-    fn list_directory(&mut self, path: Option<String>, cx: &mut Context<Self>) {
-        let Some(form) = self.source_dialog.as_ref() else {
+    fn list_directory(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(form) = self.source_dialog.as_mut() else {
             return;
         };
-        let path = match path {
-            Some(path) => path,
-            None => form.listing_path().to_owned(),
-        };
         let request = form.directory_request(&path);
+        let generation = form.begin_listing();
         let remote = self.remote_runtime().ok_or(Error::RemoteSessionUnavailable);
         let listing = match (request, remote) {
             (Ok(request), Ok(remote)) => remote.list_directory(request),
@@ -748,7 +743,8 @@ impl AppShell {
             match track(&jobs, &messages, copy::JOB_LISTING_DIRECTORY, listing, cx).await {
                 Ok(listed) => {
                     if let Some(shell) = this.upgrade() {
-                        shell.update(cx, |shell, cx| shell.directory_listed(listed, cx));
+                        shell
+                            .update(cx, |shell, cx| shell.directory_listed(generation, listed, cx));
                     }
                 }
                 Err(error) => deliver_from_task(
@@ -762,18 +758,29 @@ impl AppShell {
         .detach();
     }
 
-    fn directory_listed(&mut self, listing: RemoteDirectoryListing, cx: &mut Context<Self>) {
+    fn directory_listed(
+        &mut self,
+        generation: u64,
+        listing: RemoteDirectoryListing,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(form) =
             self.source_dialog.as_mut().filter(|form| form.step() == RemoteStep::Details)
         {
-            form.listed(listing);
+            form.listed(generation, listing);
         }
         cx.notify();
     }
 
+    fn list_current_directory(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.source_dialog.as_ref().map(|form| form.listing_path().to_owned()) {
+            self.list_directory(path, cx);
+        }
+    }
+
     fn select_host(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.source_dialog.as_mut().is_some_and(|form| form.select_host(index)) {
-            self.list_directory(None, cx);
+            self.list_current_directory(cx);
         }
     }
 
@@ -809,7 +816,7 @@ impl AppShell {
                     form.back_to_hosts();
                 }
             }
-            SourceDialogAction::ListDirectory => self.list_directory(None, cx),
+            SourceDialogAction::ListDirectory => self.list_current_directory(cx),
             SourceDialogAction::OpenDirectory(index) => {
                 let child = self.source_dialog.as_ref().and_then(|form| form.child_path(index));
                 if child.is_some() {

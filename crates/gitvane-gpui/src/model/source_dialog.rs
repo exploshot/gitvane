@@ -148,6 +148,7 @@ pub struct SourceForm {
     texts: [String; FIELD_COUNT],
     hosts: Option<Vec<SshConfigHost>>,
     listing: Option<RemoteDirectoryListing>,
+    listing_generation: u64,
 }
 
 fn validation(reason: &str) -> Error {
@@ -188,6 +189,7 @@ impl SourceForm {
             texts: Default::default(),
             hosts: None,
             listing: None,
+            listing_generation: 0,
         };
         form.focus.set(form.fields().first().copied());
         form
@@ -255,6 +257,7 @@ impl SourceForm {
     fn enter(&mut self, step: RemoteStep, focus: SourceField) {
         self.step = step;
         self.listing = None;
+        self.listing_generation += 1;
         self.focus.set(Some(focus));
     }
 
@@ -280,7 +283,15 @@ impl SourceForm {
         .map_err(|error| Error::RemoteConnection { message: error.to_string() })
     }
 
-    pub fn listed(&mut self, listing: RemoteDirectoryListing) {
+    pub fn begin_listing(&mut self) -> u64 {
+        self.listing_generation += 1;
+        self.listing_generation
+    }
+
+    pub fn listed(&mut self, generation: u64, listing: RemoteDirectoryListing) {
+        if generation != self.listing_generation {
+            return;
+        }
         self.set_text(SourceField::Path, listing.path.clone());
         self.listing = Some(listing);
     }

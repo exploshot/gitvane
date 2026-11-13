@@ -44,6 +44,8 @@ pub const REMOTE_BACK_TO_HOSTS: &str = "Back to hosts";
 pub const REMOTE_BROWSE: &str = "Browse";
 pub const REMOTE_PARENT_DIRECTORY: &str = "..";
 pub const REMOTE_DIRECTORIES_EMPTY: &str = "No subdirectories.";
+pub const REMOTE_DIRECTORIES_TRUNCATED: &str =
+    "More subdirectories than shown. Type the path instead.";
 pub const REMOTE_HOSTS_FAILED: &str = "Could not read the SSH config hosts.";
 pub const REMOTE_DIRECTORY_FAILED: &str = "Could not list the remote directory.";
 pub const JOB_LISTING_HOSTS: &str = "Reading SSH config hosts";

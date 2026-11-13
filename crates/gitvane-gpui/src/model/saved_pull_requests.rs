@@ -69,6 +69,13 @@ pub enum SavedKind {
 }
 
 impl SavedKind {
+    pub fn rejected(self, name: &str) -> String {
+        match self {
+            Self::Filter => copy::saved_filter_rejected(name),
+            Self::View => copy::saved_view_rejected(name),
+        }
+    }
+
     pub fn slug(self) -> &'static str {
         match self {
             Self::Filter => copy::SAVED_FILTER_SLUG,
@@ -82,7 +89,20 @@ pub struct SavedRow {
     pub id: String,
     pub name: String,
     pub detail: String,
+    pub applicable: bool,
     pub editable: bool,
+}
+
+impl SavedRow {
+    fn rejected(id: &str, name: &str) -> Self {
+        Self {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            detail: String::new(),
+            editable: false,
+            applicable: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,13 +360,26 @@ impl SavedPullRequests {
             .iter()
             .map(|rejected| (SavedKind::View, &rejected.id, &rejected.name, &rejected.reason));
         let mut fresh = Vec::new();
+        let mut current = HashSet::new();
         for (kind, id, name, reason) in filters.chain(views) {
-            if self.reported.insert(format!("{}-{id}", kind.slug())) {
-                fresh.push((copy::saved_rejected(kind.slug(), name), rejection_detail(reason)));
+            let key = format!("{}-{id}", kind.slug());
+            if !self.reported.contains(&key) {
+                fresh.push((kind.rejected(name), rejection_detail(reason)));
             }
+            current.insert(key);
         }
+        self.reported = current;
         self.snapshot = snapshot;
         fresh
+    }
+
+    pub fn drop_stale_confirmation(&mut self) -> bool {
+        let stale =
+            self.confirming.as_ref().is_some_and(|(kind, id)| self.row_name(*kind, id).is_none());
+        if stale {
+            self.confirming = None;
+        }
+        stale
     }
 
     pub fn account_id(&self) -> Option<&str> {
@@ -402,7 +435,14 @@ impl SavedPullRequests {
                         copy::SAVED_DRAFTS_HIDDEN.to_owned()
                     },
                     editable: false,
+                    applicable: true,
                 })
+                .chain(
+                    self.snapshot
+                        .rejected_filters
+                        .iter()
+                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
+                )
                 .collect(),
             SavedKind::View => self
                 .snapshot
@@ -413,7 +453,14 @@ impl SavedPullRequests {
                     name: entry.view.name.clone(),
                     detail: copy::saved_match_count(entry.matches.matched, entry.matches.truncated),
                     editable: true,
+                    applicable: true,
                 })
+                .chain(
+                    self.snapshot
+                        .rejected_views
+                        .iter()
+                        .map(|rejected| SavedRow::rejected(&rejected.id, &rejected.name)),
+                )
                 .collect(),
         }
     }

@@ -111,6 +111,10 @@ pub fn pr_change_size(additions: i64, deletions: i64) -> String {
     format!("+{additions} −{deletions}")
 }
 
-pub fn saved_rejected(kind: &str, name: &str) -> String {
-    format!("Saved {kind} \"{name}\" is not supported")
+pub fn saved_filter_rejected(name: &str) -> String {
+    format!("Saved filter \"{name}\" is not supported")
+}
+
+pub fn saved_view_rejected(name: &str) -> String {
+    format!("Saved view \"{name}\" is not supported")
 }

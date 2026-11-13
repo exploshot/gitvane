@@ -9,6 +9,7 @@ use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE};
 use crate::jobs::{BackgroundJobs, track};
+use crate::messages::MessageSeverity;
 use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor};
 
 impl PullRequestPanel {
@@ -25,8 +26,18 @@ impl PullRequestPanel {
             |panel, snapshot, cx| {
                 for (summary, detail) in panel.saved.apply_snapshot(snapshot) {
                     panel.messages.update(cx, |messages, cx| {
-                        messages.push(summary, Some(detail), cx);
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            summary,
+                            Some(detail),
+                            None,
+                            cx,
+                        );
                     });
+                }
+                if panel.saved.drop_stale_confirmation() {
+                    let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
+                    panel.report_saved(copy::SAVED_INVALID, &missing, cx);
                 }
                 cx.notify();
             },

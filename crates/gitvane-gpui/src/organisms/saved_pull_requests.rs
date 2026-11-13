@@ -86,11 +86,12 @@ fn field(
     text: &str,
     placeholder: &'static str,
     focused: bool,
+    min_height_px: f32,
     on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
 ) -> Div {
     let id: SharedString = id.into();
     let selector = id.to_string();
-    labeled_input(id, label, text, placeholder, focused, FIELD_MIN_HEIGHT_PX, on_click)
+    labeled_input(id, label, text, placeholder, focused, min_height_px, on_click)
         .debug_selector(move || selector)
 }
 
@@ -110,7 +111,10 @@ fn section_header(
 
 fn saved_row(kind: SavedKind, row: &SavedRow, on_action: &SavedHandler) -> Div {
     let slug = kind.slug();
-    let mut actions = vec![(SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY)];
+    let mut actions = Vec::new();
+    if row.applicable {
+        actions.push((SavedAction::Apply(kind, row.id.clone()), copy::SAVED_APPLY));
+    }
     if row.editable {
         actions.push((SavedAction::Edit(row.id.clone()), copy::SAVED_EDIT));
     }
@@ -148,6 +152,7 @@ fn naming_prompt(text: &str, focused: bool, on_action: &SavedHandler) -> Div {
             text,
             copy::SAVED_NAME_PLACEHOLDER,
             focused,
+            FIELD_MIN_HEIGHT_PX,
             action_click(on_action, SavedAction::Focus(SavedField::FilterName)),
         ))
         .child(button_row([
@@ -295,6 +300,7 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             text,
             copy::SAVED_RAW_PLACEHOLDER,
             saved.focused() == Some(SavedField::Raw),
+            RAW_MIN_HEIGHT_PX,
             action_click(on_action, SavedAction::Focus(SavedField::Raw)),
         )),
         None => builder(saved, editor, on_action),
@@ -316,6 +322,7 @@ fn view_editor(saved: &SavedPullRequests, editor: &ViewEditor, on_action: &Saved
             &editor.name,
             copy::SAVED_NAME_PLACEHOLDER,
             saved.focused() == Some(SavedField::ViewName),
+            FIELD_MIN_HEIGHT_PX,
             action_click(on_action, SavedAction::Focus(SavedField::ViewName)),
         ))
         .child(pills(

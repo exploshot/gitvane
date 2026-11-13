@@ -1,13 +1,21 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gitvane_gpui::atoms::IconName;
 use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::WindowControlAction;
+use gitvane_gpui::molecules::{control_specs, decorations_for, resize_edges};
+use gitvane_gpui::shortcuts::Platform;
 use gitvane_gpui::window_session::resolve_placement as resolve;
 use gitvane_gpui::window_session::{DisplayArea, FIRST_LAUNCH_FRACTION as F, SETTLE};
 use gitvane_gpui::window_session::{WindowBoundsSaver, capture, launch_placement};
-use gpui::{AppContext, Entity, TestAppContext, WindowBounds};
+use gpui::{
+    AppContext, Decorations, Entity, ResizeEdge, TestAppContext, Tiling, WindowBounds,
+    WindowDecorations,
+};
 use shared_errors::Error;
 use store::{DURABLE_RECORD_BUDGET_BYTES, SavedWindowBounds, SqlStore, WindowMode, WindowRect};
 use store::{get_window_bounds, open_app_sql_store, put_window_bounds};
@@ -145,4 +153,58 @@ fn maximized_windows_persist_the_restore_rect_not_the_zoomed_frame() {
     record(h, saved(zoomed, WindowMode::Maximized, "a"), SETTLE);
     let expected = saved(seeded, WindowMode::Maximized, "a");
     assert_eq!(get_window_bounds(&h.1).expect("read"), Some(expected));
+}
+
+const CLIENT_DECORATIONS: Decorations =
+    Decorations::Client { tiling: Tiling { top: false, left: false, right: false, bottom: false } };
+const CONTROL_COUNT: usize = 3;
+const EDGE_AND_CORNER_COUNT: usize = 8;
+
+#[test]
+fn linux_requests_client_decorations_and_macos_keeps_the_default() {
+    assert_eq!(decorations_for(Platform::Other), Some(WindowDecorations::Client));
+    assert_eq!(decorations_for(Platform::Mac), None);
+}
+
+#[test]
+fn client_decorations_show_three_distinct_controls_and_server_decorations_none() {
+    for maximized in [false, true] {
+        let shown = control_specs(CLIENT_DECORATIONS, maximized);
+        assert_eq!(shown.len(), CONTROL_COUNT);
+        let icons: HashSet<IconName> = shown.iter().map(|spec| spec.icon).collect();
+        let ids: HashSet<&str> = shown.iter().map(|spec| spec.id).collect();
+        assert_eq!(icons.len(), shown.len(), "{maximized}");
+        assert_eq!(ids.len(), shown.len(), "{maximized}");
+        assert!(control_specs(Decorations::Server, maximized).is_empty());
+    }
+}
+
+#[test]
+fn the_maximize_control_becomes_restore_when_maximized() {
+    let maximize_icon = |maximized| {
+        control_specs(CLIENT_DECORATIONS, maximized)
+            .into_iter()
+            .find(|spec| spec.action == WindowControlAction::ToggleMaximize)
+            .map(|spec| spec.icon)
+    };
+    assert_eq!(maximize_icon(false), Some(IconName::Square));
+    assert_eq!(maximize_icon(true), Some(IconName::Copy));
+    let minimize = control_specs(CLIENT_DECORATIONS, false)
+        .into_iter()
+        .find(|spec| spec.action == WindowControlAction::Minimize)
+        .map(|spec| spec.icon);
+    assert_eq!(minimize, Some(IconName::Minus));
+}
+
+#[test]
+fn resize_edges_cover_the_untiled_client_frame_only() {
+    let all = resize_edges(CLIENT_DECORATIONS, false);
+    assert_eq!(all.len(), EDGE_AND_CORNER_COUNT);
+    assert!(resize_edges(Decorations::Server, false).is_empty());
+    assert!(resize_edges(CLIENT_DECORATIONS, true).is_empty());
+    let left_tiled = Decorations::Client { tiling: Tiling { left: true, ..Tiling::default() } };
+    let remaining = resize_edges(left_tiled, false);
+    assert_eq!(remaining.len(), EDGE_AND_CORNER_COUNT - 3);
+    let left_side = [ResizeEdge::Left, ResizeEdge::TopLeft, ResizeEdge::BottomLeft];
+    assert!(remaining.iter().all(|edge| !left_side.contains(edge)));
 }

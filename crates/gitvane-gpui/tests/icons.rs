@@ -112,3 +112,12 @@ fn every_ref_kind_has_a_loadable_glyph() {
     assert_eq!(ref_glyph(RefRowKind::Worktree), IconName::FolderTree);
     assert_eq!(ref_glyph(RefRowKind::RemoteBranch), IconName::Server);
 }
+
+#[test]
+fn the_window_control_glyphs_are_loadable_and_distinct() {
+    let glyphs = [IconName::Minus, IconName::Square, IconName::Copy, IconName::X];
+    let distinct: HashSet<IconName> = glyphs.into_iter().collect();
+    assert_eq!(distinct.len(), glyphs.len());
+    let unloadable: Vec<IconName> = glyphs.into_iter().filter(|name| !loads(*name)).collect();
+    assert!(unloadable.is_empty(), "{unloadable:?}");
+}

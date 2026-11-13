@@ -345,7 +345,8 @@ pub const TAB_REMOTE_STATUS_MAX_WIDTH_PX: f32 = 96.0;
 pub const WINDOW_CONTROL_WIDTH_PX: f32 = 36.0;
 pub const WINDOW_CONTROL_RADIUS_PX: f32 = 4.0;
 pub const WINDOW_CONTROL_OUTLINE_PX: f32 = 1.0;
-pub const WINDOW_CONTROLS_VISIBLE: bool = cfg!(not(target_os = "macos"));
+pub const WINDOW_RESIZE_EDGE_PX: f32 = 6.0;
+pub const WINDOW_RESIZE_CORNER_PX: f32 = 12.0;
 pub const SOURCE_MENU_WIDTH_PX: f32 = 258.0;
 
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;

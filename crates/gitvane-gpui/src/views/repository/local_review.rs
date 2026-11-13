@@ -11,22 +11,14 @@ use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::jobs::{JobCanceller, is_cancelled, track, track_cancellable};
-use crate::model::{
-    DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
-};
+use crate::messages::MessageSeverity;
+use crate::model::{DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice};
 use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
 impl RepositoryView {
-    pub(super) fn open_local_review(&mut self, index: usize, cx: &mut Context<Self>) {
-        let id = match self.repository_pull_requests.body() {
-            Some(RepositoryPullRequestsBody::Local(rows)) => rows
-                .get(index)
-                .and_then(|row| row.key.strip_prefix(REPO_PR_ROW_PREFIX))
-                .map(str::to_owned),
-            _ => None,
-        };
-        let Some(id) = id else {
+    pub(super) fn open_local_review(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(id) = key.strip_prefix(REPO_PR_ROW_PREFIX).map(str::to_owned) else {
             let error = Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() };
             self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
@@ -118,14 +110,14 @@ impl RepositoryView {
                     self.merge_local_review(choice, cx);
                 }
             }
-            LocalReviewAction::SelectThread(index) => self.local_review.select_thread(index),
-            LocalReviewAction::ToggleResolved(index) => self.resolve_local_review_thread(index, cx),
+            LocalReviewAction::SelectThread(id) => self.local_review.select_thread(id),
+            LocalReviewAction::ToggleResolved(id) => self.resolve_local_review_thread(&id, cx),
             LocalReviewAction::SendReply => self.reply_local_review_thread(cx),
             LocalReviewAction::SelectFile(index) => self.select_local_review_file(index, cx),
             LocalReviewAction::ReviseWithAgent => self.revise_local_review_with_agent(cx),
             LocalReviewAction::CancelAgentRun => self.local_review.cancel_agent_run(),
-            LocalReviewAction::SettleSuggestion(index, accept) => {
-                self.settle_local_agent_suggestion(index, accept, cx);
+            LocalReviewAction::SettleSuggestion(id, accept) => {
+                self.settle_local_agent_suggestion(&id, accept, cx);
             }
         }
         cx.notify();
@@ -136,7 +128,7 @@ impl RepositoryView {
         draft: Result<T>,
         job: &'static str,
         failure: &'static str,
-        start: impl FnOnce(&Self, T) -> RuntimeFuture<()>,
+        start: impl FnOnce(&Self, T) -> RuntimeFuture<Option<String>>,
         cx: &mut Context<Self>,
     ) -> bool {
         let draft = match draft {
@@ -158,7 +150,20 @@ impl RepositoryView {
                 view.update(cx, |view, cx| {
                     view.local_review.finish_busy();
                     match outcome {
-                        Ok(()) => view.load_repository_pull_requests(false, cx),
+                        Ok(projection_failure) => {
+                            if let Some(detail) = projection_failure {
+                                view.messages.update(cx, |messages, cx| {
+                                    messages.push_severity(
+                                        MessageSeverity::Warning,
+                                        copy::LOCAL_REVIEW_PROJECTION_FAILED,
+                                        Some(detail),
+                                        None,
+                                        cx,
+                                    )
+                                });
+                            }
+                            view.reload_repository_pull_requests(cx);
+                        }
                         Err(error) => view.report_operation_error(failure, &error, cx),
                     }
                     view.reload_local_review(cx);
@@ -239,13 +244,8 @@ impl RepositoryView {
         .detach();
     }
 
-    fn settle_local_agent_suggestion(
-        &mut self,
-        index: usize,
-        accept: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let draft = self.local_review.settle_draft(index, accept);
+    fn settle_local_agent_suggestion(&mut self, id: &str, accept: bool, cx: &mut Context<Self>) {
+        let draft = self.local_review.settle_draft(id, accept);
         self.mutate_local_review(
             draft,
             copy::JOB_SETTLING_LOCAL_REVIEW,
@@ -294,8 +294,8 @@ impl RepositoryView {
         }
     }
 
-    fn resolve_local_review_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        let draft = self.local_review.resolve_draft(index);
+    fn resolve_local_review_thread(&mut self, id: &str, cx: &mut Context<Self>) {
+        let draft = self.local_review.resolve_draft(id);
         self.mutate_local_review(
             draft,
             copy::JOB_RESOLVING_LOCAL_REVIEW,

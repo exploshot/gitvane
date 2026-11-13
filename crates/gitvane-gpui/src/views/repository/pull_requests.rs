@@ -50,7 +50,7 @@ impl RepositoryView {
                 self.repository_pull_requests.local_form_mut().focus(Some(field));
             }
             RepositoryPullRequestsAction::CreateLocal => self.create_local_pull_request(cx),
-            RepositoryPullRequestsAction::OpenLocal(index) => self.open_local_review(index, cx),
+            RepositoryPullRequestsAction::OpenLocal(key) => self.open_local_review(&key, cx),
         }
         cx.notify();
     }
@@ -77,6 +77,20 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let generation = self.repository_pull_requests.begin_load();
+        self.spawn_repository_pull_requests_load(generation, auto_sync, cx);
+    }
+
+    pub(super) fn reload_repository_pull_requests(&mut self, cx: &mut Context<Self>) {
+        let generation = self.repository_pull_requests.begin_reload();
+        self.spawn_repository_pull_requests_load(generation, false, cx);
+    }
+
+    fn spawn_repository_pull_requests_load(
+        &mut self,
+        generation: u64,
+        auto_sync: bool,
+        cx: &mut Context<Self>,
+    ) {
         let runtime = self.runtime.clone();
         let path = self.path.clone();
         let loading = retry_superseded(move || runtime.repository_pull_requests(path.clone()));

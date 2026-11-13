@@ -1,6 +1,12 @@
 pub const SIDEBAR_COLLAPSE: &str = "Collapse Explorer";
 pub const SIDEBAR_EXPAND: &str = "Expand Explorer";
 pub const SIDEBAR_NEW_BRANCH: &str = "New branch";
+pub const SIDEBAR_FETCH_ALL: &str = "Fetch all remotes";
+pub const SIDEBAR_SETTINGS: &str = "Repository settings";
+
+pub fn sidebar_fetch_remote(remote: &str) -> String {
+    format!("Fetch {remote}")
+}
 pub const SIDEBAR_HEAD_CLEAN: &str = "Clean";
 pub const SIDEBAR_COUNT_UNKNOWN: &str = "—";
 pub const SECTION_REMOTE_HOST: &str = "Remote host";

@@ -739,12 +739,18 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
-            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials)).await)
+            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials), job).await)
         })
+    }
+
+    pub fn cancel_job(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {

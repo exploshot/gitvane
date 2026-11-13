@@ -36,6 +36,7 @@ mod popover;
 mod profile_writer_badge;
 mod pull_request_row;
 mod rebase_step_row;
+mod ref_group_rows;
 mod ref_menu_row;
 mod ref_row;
 mod row_columns;
@@ -96,6 +97,7 @@ pub use popover::{DropdownAlign, dropdown_host, hovercard_host, popover_host};
 pub use profile_writer_badge::profile_writer_badge;
 pub use pull_request_row::pull_request_row;
 pub use rebase_step_row::{RebaseStepHandlers, rebase_step_row};
+pub use ref_group_rows::{group_heading, ref_folder_row, remote_fetch_button};
 pub use ref_menu_row::{ref_menu_row, ref_menu_title};
 pub use ref_row::{ref_row, ref_row_highlighted};
 pub use row_columns::{
@@ -106,7 +108,7 @@ pub use settings_row_frame::{
     FIELD_MIN_HEIGHT_PX, cycle_row, label_actions_row, labeled_input, settings_row_frame,
 };
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
-pub use sidebar_header::sidebar_header;
+pub use sidebar_header::{HeaderButton, sidebar_header};
 pub use split_button::{ghost_split, split_button};
 pub use stack_card::stack_card;
 pub use stat_bar::stat_summary;

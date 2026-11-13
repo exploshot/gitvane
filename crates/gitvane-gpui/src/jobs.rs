@@ -1,6 +1,8 @@
+use std::collections::HashMap;
 use std::future::Future;
+use std::rc::Rc;
 
-use gpui::{AsyncApp, Context, Entity, SharedString};
+use gpui::{App, AsyncApp, Context, Entity, SharedString};
 use shared_errors::{Error, JobCancellationCause, Result};
 use shared_types::{JobPhase, JobProgress};
 
@@ -50,15 +52,18 @@ pub struct FinishedJob {
     pub outcome: JobOutcome,
 }
 
+pub type JobCanceller = Rc<dyn Fn(u64, &mut App)>;
+
 pub struct BackgroundJobs {
     active: Vec<ActiveJob>,
     finished: Vec<FinishedJob>,
+    cancellers: HashMap<u64, JobCanceller>,
     next_id: u64,
 }
 
 impl BackgroundJobs {
     pub fn new() -> Self {
-        Self { active: Vec::new(), finished: Vec::new(), next_id: 0 }
+        Self { active: Vec::new(), finished: Vec::new(), cancellers: HashMap::new(), next_id: 0 }
     }
 
     pub fn running(&self) -> impl Iterator<Item = &ActiveJob> {
@@ -95,6 +100,27 @@ impl BackgroundJobs {
 
     pub fn start(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
         self.admit(label.into(), JobStage::Running, cx)
+    }
+
+    pub fn start_cancellable(
+        &mut self,
+        label: impl Into<SharedString>,
+        canceller: JobCanceller,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let id = self.start(label, cx);
+        self.cancellers.insert(id, canceller);
+        id
+    }
+
+    pub fn cancellable(&self, id: u64) -> bool {
+        self.cancellers.contains_key(&id)
+    }
+
+    pub fn cancel(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(canceller) = self.cancellers.get(&id).cloned() {
+            canceller(id, cx);
+        }
     }
 
     pub fn enqueue(&mut self, label: impl Into<SharedString>, cx: &mut Context<Self>) -> u64 {
@@ -163,6 +189,7 @@ impl BackgroundJobs {
     pub fn finish(&mut self, id: u64, outcome: JobOutcome, cx: &mut Context<Self>) -> Result<()> {
         let index = self.active.iter().position(|job| job.id == id).ok_or_else(Self::untracked)?;
         let job = self.active.remove(index);
+        self.cancellers.remove(&job.id);
         self.finished.push(FinishedJob { id: job.id, label: job.label, outcome });
         let overflow = self.finished.len().saturating_sub(theme::JOB_HISTORY_LIMIT);
         self.finished.drain(..overflow);
@@ -174,6 +201,18 @@ impl BackgroundJobs {
 impl Default for BackgroundJobs {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+pub fn settle(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    outcome: JobOutcome,
+    cx: &mut AsyncApp,
+) {
+    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
+        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
     }
 }
 
@@ -191,9 +230,7 @@ pub async fn track<T>(
         Err(error) if is_superseded(error) => JobOutcome::Cancelled,
         Err(_) => JobOutcome::Failed,
     };
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)) {
-        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-    }
+    settle(jobs, messages, id, outcome, cx);
     result
 }
 

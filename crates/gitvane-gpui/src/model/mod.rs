@@ -39,6 +39,7 @@ mod model_form;
 mod operations;
 mod pull_requests;
 mod rebase;
+mod ref_folders;
 mod remote_host;
 mod remote_workers;
 mod repository;
@@ -179,6 +180,7 @@ pub use pull_requests::{
 pub use rebase::{
     BoundsField, PageMove, RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid,
 };
+pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope};
 pub use remote_host::{RemoteHostState, RemoteHostView, remote_host_section};
 pub use remote_workers::{
     MAX_EARLY_LEASES, MAX_LOG_BYTES, MAX_LOG_RECORDS, MAX_RUNS, RemoteWorkersModel, SessionKey,

@@ -90,7 +90,8 @@ pub use repository_pull_requests::{
 pub use repository_row::{RepositoryRowHandlers, repository_row};
 pub use repository_settings::{RepositorySettingsHandler, repository_settings_panel};
 pub use repository_sidebar::{
-    SelectRef, SidebarActions, SidebarFrame, ToggleSection, ToggleSidebar, repository_sidebar,
+    FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
+    ToggleSidebar, repository_sidebar,
 };
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,

@@ -160,6 +160,8 @@ pub const WORKTREES_PRUNE_UNRECOVERED: &str =
     "Pruning left staged changes that could not be recovered";
 pub const WORKTREE_REMOVE_WITH_BRANCH_FAILED: &str = "Could not remove the worktree and branch";
 pub const LEASE_BREAK_FAILED: &str = "Could not stop the agent";
+pub const WORKTREE_LEASE_REFUSAL: &str =
+    "The worktree is reserved by an agent or its lease status is unconfirmed";
 pub const LEASES_LOAD_FAILED: &str = "Could not read the agent leases";
 pub const STASH_SAVE_FAILED: &str = "Could not save the stash";
 pub const STASH_APPLY_FAILED: &str = "Could not apply the stash";

@@ -248,8 +248,8 @@ impl ManagementModel {
         match tab {
             ManagementTab::Submodules => self.inspection = None,
             ManagementTab::BranchHealth => self.hygiene = None,
-            ManagementTab::Worktrees
-            | ManagementTab::Stashes
+            ManagementTab::Worktrees => self.leases = None,
+            ManagementTab::Stashes
             | ManagementTab::Subtrees
             | ManagementTab::Branches
             | ManagementTab::Remotes => {}
@@ -281,6 +281,7 @@ impl ManagementModel {
 
     pub fn set_worktrees(&mut self, worktrees: Listing<Vec<Worktree>>) {
         self.worktrees = Some(worktrees);
+        self.leases = None;
     }
 
     pub fn set_leases(&mut self, leases: Listing<Vec<AgentWorktreeLease>>) {
@@ -327,8 +328,37 @@ impl ManagementModel {
         self.live_lease(index).map(|lease| lease.lease_id.clone())
     }
 
+    pub fn pending_blocked(&self) -> bool {
+        self.pending.is_some_and(|pending| self.blocked(pending))
+    }
+
+    fn blocked(&self, pending: Pending) -> bool {
+        match pending {
+            Pending::RemoveWorktree(index) | Pending::RemoveWorktreeWithBranch(index) => {
+                !self.worktree_clear(index)
+            }
+            Pending::Prune => !self.leases_confirmed(),
+            Pending::BreakLease(_)
+            | Pending::DropStash(_)
+            | Pending::RemoveBranch(_)
+            | Pending::RemoveSubmodule(_)
+            | Pending::RemoveRemote(_) => false,
+        }
+    }
+
+    fn leases_confirmed(&self) -> bool {
+        self.leases.as_ref().is_some_and(|leases| leases.listed().is_some())
+    }
+
+    fn worktree_clear(&self, index: usize) -> bool {
+        self.leases_confirmed() && self.live_lease(index).is_none()
+    }
+
     pub fn lock_plan(&self, index: usize, locked: bool) -> Option<ManagementPlan> {
         let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
+        if !self.worktree_clear(index) {
+            return None;
+        }
         let (job, failure) = if locked {
             (copy::JOB_LOCKING_WORKTREE, copy::WORKTREE_LOCK_FAILED)
         } else {
@@ -459,6 +489,9 @@ impl ManagementModel {
 
     pub fn confirm(&mut self, stashes: &[StashEntry]) -> Option<ManagementPlan> {
         let pending = self.pending.take()?;
+        if self.blocked(pending) {
+            return None;
+        }
         match pending {
             Pending::RemoveWorktree(index) => {
                 self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)
@@ -790,9 +823,11 @@ impl ManagementModel {
                     ManagementBody::Notice(copy::WORKTREES_UNAVAILABLE)
                 }
                 Some(Listing::Listed(worktrees)) => rows_or(
-                    prune_row(worktrees).into_iter().chain(worktrees.iter().enumerate().map(
-                        |(index, worktree)| worktree_row(index, worktree, self.leases.as_ref()),
-                    )),
+                    prune_row(worktrees, self.leases_confirmed()).into_iter().chain(
+                        worktrees.iter().enumerate().map(|(index, worktree)| {
+                            worktree_row(index, worktree, self.leases.as_ref())
+                        }),
+                    ),
                     copy::WORKTREE_EMPTY,
                 ),
             },
@@ -916,11 +951,13 @@ fn live_lease_for<'a>(
     })
 }
 
-fn prune_row(worktrees: &[Worktree]) -> Option<ManagementRow> {
-    worktrees.iter().any(|worktree| worktree.prunable).then(|| ManagementRow {
-        label: copy::WORKTREES_PRUNE_LABEL.to_owned(),
-        detail: String::new(),
-        actions: vec![(ManagementAction::PruneWorktrees, copy::WORKTREES_PRUNE)],
+fn prune_row(worktrees: &[Worktree], leases_confirmed: bool) -> Option<ManagementRow> {
+    (leases_confirmed && worktrees.iter().any(|worktree| worktree.prunable)).then(|| {
+        ManagementRow {
+            label: copy::WORKTREES_PRUNE_LABEL.to_owned(),
+            detail: String::new(),
+            actions: vec![(ManagementAction::PruneWorktrees, copy::WORKTREES_PRUNE)],
+        }
     })
 }
 
@@ -934,20 +971,21 @@ fn worktree_row(
         None => copy::WORKTREE_DETACHED.to_owned(),
     };
     let lease = live_lease_for(leases, worktree);
-    let unconfirmed = leases.is_some_and(|listing| listing.failure().is_some());
+    let confirmed = leases.is_some_and(|listing| listing.listed().is_some());
+    let lease_failed = leases.is_some_and(|listing| listing.failure().is_some());
     let flags = [
         worktree.locked.then(|| copy::WORKTREE_LOCKED.to_owned()),
         worktree.prunable.then(|| copy::WORKTREE_PRUNABLE.to_owned()),
         worktree.unavailable_reason.map(|reason| worktree_unavailable_line(reason).to_owned()),
         lease.map(|lease| copy::lease_detail(&lease.owner, &lease.task_id)),
-        unconfirmed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
+        lease_failed.then(|| copy::LEASE_UNCONFIRMED.to_owned()),
     ];
     let registration_only = worktree.unavailable_reason.is_some() || worktree.prunable;
     let remove_label =
         if registration_only { copy::WORKTREE_REMOVE_REGISTRATION } else { copy::WORKTREE_REMOVE };
     let actions = if lease.is_some() {
         vec![(ManagementAction::BreakLease(index), copy::LEASE_BREAK)]
-    } else if unconfirmed {
+    } else if !confirmed {
         Vec::new()
     } else if worktree.locked {
         vec![(ManagementAction::SetWorktreeLock(index, false), copy::WORKTREE_UNLOCK)]

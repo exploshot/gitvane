@@ -1175,8 +1175,8 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Listing<Vec<AgentWorktreeLease>>> {
-        run_on(&self.handle, async move { Ok(Listing::from_read(read_agent_leases(path).await)) })
+    pub fn agent_leases(&self, path: PathBuf) -> RuntimeFuture<Vec<AgentWorktreeLease>> {
+        run_on(&self.handle, read_agent_leases(path))
     }
 
     pub fn break_agent_lease(&self, path: PathBuf, lease_id: String) -> RuntimeFuture<()> {

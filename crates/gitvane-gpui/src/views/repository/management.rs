@@ -14,8 +14,8 @@ use crate::element_ids::MANAGEMENT_INPUT_ID;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, ManagementAction, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementTab,
+    BranchStart, DEFAULT_STALE_AFTER_DAYS, Listing, ManagementAction, ManagementInput,
+    ManagementModel, ManagementPlan, ManagementTab,
 };
 use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
 use crate::runtime::RuntimeFuture;
@@ -65,8 +65,9 @@ impl RepositoryView {
             ManagementAction::PruneWorktrees => self.management.request_prune(),
             ManagementAction::BreakLease(index) => self.management.request_lease_break(index),
             ManagementAction::SetWorktreeLock(index, locked) => {
-                if let Some(plan) = self.management.lock_plan(index, locked) {
-                    self.spawn_management_plan(plan, cx);
+                match self.management.lock_plan(index, locked) {
+                    Some(plan) => self.spawn_management_plan(plan, cx),
+                    None => self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx),
                 }
             }
             ManagementAction::DropStash(index) => self.management.request_drop(index),
@@ -120,6 +121,12 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::Confirm => {
+                if self.management.pending_blocked() {
+                    self.management.cancel();
+                    self.refuse_management(copy::WORKTREE_LEASE_REFUSAL, cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(lease_id) = self.management.take_lease_break() {
                     self.spawn_lease_break(lease_id, cx);
                     cx.notify();
@@ -140,16 +147,7 @@ impl RepositoryView {
 
     pub(super) fn load_management(&mut self, tab: ManagementTab, cx: &mut Context<Self>) {
         match tab {
-            ManagementTab::Worktrees => {
-                let reading = self.runtime.agent_leases(self.path.clone());
-                self.spawn_management_read(
-                    copy::JOB_LOADING_LEASES,
-                    copy::LEASES_LOAD_FAILED,
-                    reading,
-                    ManagementModel::set_leases,
-                    cx,
-                );
-            }
+            ManagementTab::Worktrees => self.load_leases(cx),
             ManagementTab::Stashes
             | ManagementTab::Submodules
             | ManagementTab::Subtrees
@@ -224,6 +222,28 @@ impl RepositoryView {
         .detach();
     }
 
+    fn load_leases(&mut self, cx: &mut Context<Self>) {
+        let reading = self.runtime.agent_leases(self.path.clone());
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, copy::JOB_LOADING_LEASES, reading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(leases) => view.management.set_leases(Listing::Listed(leases)),
+                        Err(error) => {
+                            view.management.set_leases(Listing::Unavailable(error.clone()));
+                            view.report_operation_error(copy::LEASES_LOAD_FAILED, &error, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn spawn_lease_break(&mut self, lease_id: String, cx: &mut Context<Self>) {
         let working = self.runtime.break_agent_lease(self.path.clone(), lease_id);
         let messages = self.messages.clone();
@@ -264,7 +284,9 @@ impl RepositoryView {
                         view.announce(copy::MANAGEMENT_DONE, cx);
                         view.management.set_draft(String::new());
                         view.reload(cx);
-                        if let Some(tab) = view.management.tab() {
+                        if let Some(tab) =
+                            view.management.tab().filter(|tab| *tab != ManagementTab::Worktrees)
+                        {
                             view.load_management(tab, cx);
                         }
                     }

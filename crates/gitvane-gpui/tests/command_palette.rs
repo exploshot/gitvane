@@ -307,7 +307,7 @@ fn entity_search_matches_refs_and_caps_each_section() {
 }
 
 #[test]
-fn repository_actions_appear_only_with_an_open_repository() {
+fn repository_actions_stay_listed_but_disabled_without_an_open_repository() {
     let registry = ShortcutRegistry::defaults(Platform::Other);
     let sources = |repository_open| PaletteSources {
         registry: &registry,
@@ -320,9 +320,12 @@ fn repository_actions_appear_only_with_an_open_repository() {
         palette_entries(&sources(open), "")
             .into_iter()
             .filter(|entry| matches!(entry.target, PaletteTarget::Action(_)))
-            .count()
+            .collect::<Vec<_>>()
     };
     let closed = actions(false);
-    assert_eq!(closed, 2);
-    assert_eq!(actions(true), 11);
+    let opened = actions(true);
+    assert_eq!(closed.len(), opened.len());
+    assert!(opened.iter().all(|entry| entry.disabled_reason.is_none()));
+    assert_eq!(closed.iter().filter(|entry| entry.disabled_reason.is_none()).count(), 2);
+    assert!(closed.iter().any(|entry| entry.disabled_reason.is_some()));
 }

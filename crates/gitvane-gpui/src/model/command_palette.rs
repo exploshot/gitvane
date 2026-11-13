@@ -142,6 +142,7 @@ pub struct PaletteEntry {
     pub detail: Option<String>,
     pub tokens: Vec<String>,
     pub target: PaletteTarget,
+    pub disabled_reason: Option<&'static str>,
 }
 
 pub struct PaletteSources<'a> {
@@ -163,7 +164,15 @@ fn entity(
     detail: Option<String>,
     target: PaletteTarget,
 ) -> PaletteEntry {
-    PaletteEntry { key: key.to_owned(), section, label, detail, tokens: Vec::new(), target }
+    PaletteEntry {
+        key: key.to_owned(),
+        section,
+        label,
+        detail,
+        tokens: Vec::new(),
+        target,
+        disabled_reason: None,
+    }
 }
 
 pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<PaletteEntry> {
@@ -176,13 +185,13 @@ pub fn palette_entries(sources: &PaletteSources<'_>, query: &str) -> Vec<Palette
         detail: None,
         tokens: command.tokens(platform).iter().map(ToString::to_string).collect(),
         target: PaletteTarget::Command(command.id),
+        disabled_reason: None,
     });
-    let actions = ACTIONS
-        .iter()
-        .filter(|spec| sources.repository_open || !spec.needs_repository)
-        .filter(|spec| matches(&term, &[spec.label]))
-        .map(|spec| {
-            entity(
+    let actions =
+        ACTIONS.iter().filter(|spec| matches(&term, &[spec.label])).map(|spec| PaletteEntry {
+            disabled_reason: (spec.needs_repository && !sources.repository_open)
+                .then_some(copy::PALETTE_REASON_NO_REPOSITORY),
+            ..entity(
                 spec.key,
                 copy::PALETTE_SECTION_ACTIONS,
                 spec.label.to_owned(),

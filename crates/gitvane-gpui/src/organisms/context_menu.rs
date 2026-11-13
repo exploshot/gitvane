@@ -10,7 +10,7 @@ use crate::element_ids::{
     CONTEXT_PROMPT_SUBMIT_ID, context_item_id,
 };
 use crate::model::{ContextAction, ContextCommand, ContextItem};
-use crate::molecules::menu_row;
+use crate::molecules::{menu_separator, reason_menu_row};
 use crate::theme;
 
 pub type ContextHandler = ActionHandler<ContextAction>;
@@ -30,14 +30,16 @@ fn item_label(item: &ContextItem, confirming: Option<ContextCommand>) -> SharedS
 }
 
 fn rows(props: &ContextMenuView, on_action: &ContextHandler) -> Div {
-    div().flex().flex_col().children(props.items.iter().map(|item| {
-        menu_row(
+    div().flex().flex_col().children(props.items.iter().flat_map(|item| {
+        let separator = item.separated.then(menu_separator);
+        let row = reason_menu_row(
             context_item_id(item.command.slug()),
             item_label(item, props.confirming),
-            item.enabled,
+            item.reason.map(SharedString::from),
             item.command.destructive(),
             action_click(on_action, ContextAction::Activate(item.command)),
-        )
+        );
+        separator.into_iter().map(IntoElement::into_any_element).chain([row.into_any_element()])
     }))
 }
 

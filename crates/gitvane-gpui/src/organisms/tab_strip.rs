@@ -226,7 +226,7 @@ fn search_trigger(hint: Option<SharedString>) -> Stateful<Div> {
             .px_3()
             .flex_shrink_1()
             .min_w_0()
-            .max_w(px(theme::SEARCH_TRIGGER_MAX_WIDTH_PX))
+            .w(px(theme::SEARCH_TRIGGER_WIDTH_PX))
             .h(px(theme::CHROME_BUTTON_PX))
             .rounded(px(theme::CHROME_RADIUS_PX))
             .bg(rgb(palette.surface_raised))

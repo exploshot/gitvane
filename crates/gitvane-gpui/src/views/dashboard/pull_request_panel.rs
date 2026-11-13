@@ -11,6 +11,7 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div,
 };
 use shared_errors::Result;
+use shared_types::provider::ProviderKind;
 use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -261,6 +262,23 @@ impl PullRequestPanel {
             }
         })
         .detach();
+    }
+
+    pub fn account_lines(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .pull_requests
+            .iter()
+            .flat_map(|loaded| loaded.account_identities.values())
+            .map(|identity| {
+                let provider = match identity.kind {
+                    ProviderKind::GitHub => copy::ACCOUNT_GITHUB,
+                    ProviderKind::GitLab => copy::ACCOUNT_GITLAB,
+                };
+                copy::account_menu_line(provider, &identity.login)
+            })
+            .collect();
+        lines.sort();
+        lines
     }
 
     pub fn rows(&self) -> Vec<PullRequestRowView> {

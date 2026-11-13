@@ -29,6 +29,11 @@ pub const MENU_OPEN_DEFAULT: &str = "Open in default program";
 pub const MENU_REVEAL_FILE: &str = "Reveal in file manager";
 pub const MENU_PURGE_HISTORY: &str = "Purge from history...";
 pub const WORKDIR_FILE_FAILED: &str = "Could not open the file";
+pub const MENU_REASON_CURRENT_BRANCH: &str = "This is the current branch";
+pub const MENU_REASON_NOT_CURRENT_BRANCH: &str = "Only the current branch";
+pub const MENU_REASON_NO_CURRENT_BRANCH: &str = "No current branch";
+pub const MENU_REASON_NOT_LINEAR: &str = "Needs a single-parent commit";
+pub const MENU_REASON_ROOT_COMMIT: &str = "A root commit has no parent";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
 pub const PROMPT_RENAME: &str = "New branch name";

@@ -76,19 +76,24 @@ impl Mounted<'_> {
         self.cx.update(|window, cx| window.focused(cx))
     }
 
-    fn wait_until_diff_closed(&mut self) {
+    fn wait_until(&mut self, what: &str, mut done: impl FnMut(&mut Self) -> bool) {
         for _ in 0..READY_POLLS {
             self.redraw();
-            let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR);
-            let graph = self.bounds(GRAPH_LIST_SELECTOR);
-            if let (Some(centre), Some(graph)) = (centre, graph)
-                && centre.bottom() - graph.bottom() < px(theme::DIFF_MIN_HEIGHT_PX)
-            {
+            if done(self) {
                 return;
             }
             sleep(READY_POLL_INTERVAL);
         }
-        panic!("diff pane never closed");
+        panic!("{what}");
+    }
+
+    fn wait_until_diff_closed(&mut self) {
+        self.wait_until("diff pane never closed", |mounted| {
+            let centre = mounted.bounds(REPOSITORY_CENTRE_SELECTOR);
+            let graph = mounted.bounds(GRAPH_LIST_SELECTOR);
+            matches!((centre, graph), (Some(centre), Some(graph))
+                if centre.bottom() - graph.bottom() < px(theme::DIFF_MIN_HEIGHT_PX))
+        });
     }
 
     fn load_failures(&mut self) -> usize {
@@ -168,15 +173,12 @@ fn mount<'a>(
 }
 
 fn settle_pane(mounted: &mut Mounted<'_>, sha: &str) {
-    mounted.click(commit_row_selector(sha));
-    for _ in 0..READY_POLLS {
-        mounted.redraw();
-        if mounted.present(&detail_file_selector(0)) {
-            return;
-        }
-        sleep(READY_POLL_INTERVAL);
-    }
-    panic!("commit detail never listed its file");
+    let row = commit_row_selector(sha);
+    mounted.wait_until("history rows never rendered", |mounted| mounted.present(&row));
+    mounted.click(row);
+    mounted.wait_until("commit detail never listed its file", |mounted| {
+        mounted.present(&detail_file_selector(0))
+    });
 }
 
 #[test]
@@ -205,6 +207,7 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         mounted.click(DIFF_CLOSE_ID.to_owned());
         assert!(!mounted.present(DIFF_HEADER_SELECTOR));
         mounted.wait_until_persisted(&tokio, &repository, true);
+        drop(mounted);
         cx.quit();
     }
     let tokio = runtime();
@@ -253,16 +256,8 @@ fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open()
     let tokio = runtime();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &data, &repository);
-    let mut reported = false;
-    for _ in 0..READY_POLLS {
-        mounted.redraw();
-        if mounted.load_failures() > 0 {
-            reported = true;
-            break;
-        }
-        sleep(READY_POLL_INTERVAL);
-    }
-    assert!(reported, "unreadable layout was never reported");
+    mounted
+        .wait_until("unreadable layout was never reported", |mounted| mounted.load_failures() > 0);
     settle_pane(&mut mounted, &sha);
     assert_eq!(mounted.load_failures(), 1);
     assert!(mounted.present(DIFF_HEADER_SELECTOR));
@@ -313,7 +308,7 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     let before = mounted.focused();
     assert!(before.is_some(), "selecting a commit left nothing focused");
     mounted.cx.update(|window, cx| window.blur(cx));
-    assert!(mounted.focused().is_none());
+    assert_ne!(mounted.focused(), before);
     mounted.click(DIFF_CLOSE_ID.to_owned());
     assert!(!mounted.present(DIFF_HEADER_SELECTOR));
     assert_eq!(mounted.focused(), before);

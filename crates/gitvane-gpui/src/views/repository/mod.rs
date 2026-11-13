@@ -56,16 +56,17 @@ use crate::model::{
     GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
     InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
     LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
-    OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind,
-    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionChecks,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
-    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
-    remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    OperationAction, OperationsModel, PageEffect, PageRequest, PurgeAction, RebaseDraft,
+    RefRowView, RefSectionKind, ReleaseModel, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -836,8 +837,14 @@ impl RepositoryView {
         })
     }
 
+    fn open_step_menu(&self) -> Option<usize> {
+        self.operations.rebase.as_ref().and_then(RebaseDraft::open_menu)
+    }
+
     fn close_topmost_surface(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.graph_menu.is_some() {
+        if let Some(index) = self.open_step_menu() {
+            self.operation_action(OperationAction::ToggleStepMenu(index), cx);
+        } else if self.graph_menu.is_some() {
             self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() {
             self.menu_action(MenuAction::Dismiss, cx);
@@ -861,7 +868,8 @@ impl RepositoryView {
     }
 
     fn surface_open(&self) -> bool {
-        self.graph_menu.is_some()
+        self.open_step_menu().is_some()
+            || self.graph_menu.is_some()
             || self.toolbar_menu.is_some()
             || self.switcher_menu.is_some()
             || self.commands.open().is_some()

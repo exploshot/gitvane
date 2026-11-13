@@ -635,7 +635,7 @@ pub fn rebase_panel(
                         OperationAction::ToggleStepMenu(index),
                     )),
                     on_dismiss: Box::new(move |_, _, cx| {
-                        dismiss(OperationAction::CloseStepMenu, cx)
+                        dismiss(OperationAction::ToggleStepMenu(index), cx)
                     }),
                     on_pick,
                     on_up: Box::new(action_click(

@@ -54,16 +54,16 @@ fn action_menu(index: usize, on_pick: &ActionHandler<RebaseAction>) -> AnyElemen
         .p(px(theme::MENU_PADDING_PX))
         .children(REBASE_ACTIONS.into_iter().map(|action| {
             let pick = Rc::clone(on_pick);
-            menu_row(
-                rebase_action_item_id(index, action_label(action)),
-                action_label(action),
-                true,
-                false,
-                move |_, _, cx| {
+            let id = rebase_action_item_id(index, action);
+            div()
+                .debug_selector({
+                    let id = id.clone();
+                    move || id.to_string()
+                })
+                .child(menu_row(id, action_label(action), true, false, move |_, _, cx| {
                     cx.stop_propagation();
                     pick(action, cx)
-                },
-            )
+                }))
         }))
         .into_any_element()
 }
@@ -110,12 +110,14 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .items_center()
                 .gap_3()
                 .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
-                .child(dropdown_host(
-                    trigger,
-                    menu,
-                    theme::REBASE_ACTION_WIDTH_PX,
-                    DropdownAlign::Start,
-                    move |event, window, cx| on_dismiss(event, window, cx),
+                .child(div().w(px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
+                    dropdown_host(
+                        trigger,
+                        menu,
+                        theme::REBASE_ACTION_WIDTH_PX,
+                        DropdownAlign::Start,
+                        move |event, window, cx| on_dismiss(event, window, cx),
+                    ),
                 ))
                 .child(sha_text(
                     graph_cell(&columns, GraphColumn::Sha, true),

@@ -53,10 +53,15 @@ pub struct RebaseRow {
 }
 
 #[derive(Debug, Clone)]
+struct StepLabel {
+    subject: Option<String>,
+    date: Option<String>,
+}
+
+#[derive(Debug, Clone)]
 pub struct RebaseDraft {
     plan: RebasePlan,
-    subjects: HashMap<String, Option<String>>,
-    dates: HashMap<String, Option<String>>,
+    labels: HashMap<String, StepLabel>,
     editing: Option<usize>,
     menu: Option<usize>,
     selected: Option<usize>,
@@ -95,16 +100,16 @@ impl RebaseDraft {
         if plan.steps.is_empty() {
             return Err(OperationRefusal::EmptyRebase);
         }
-        let subjects =
-            plan.steps.iter().map(|step| (step.commit_oid.clone(), step.message.clone())).collect();
-        let dates: HashMap<String, Option<String>> = plan
+        let labels = plan
             .steps
             .iter()
             .map(|step| {
                 step.timestamp
                     .map(|timestamp| timestamp_label(timestamp, step.offset_minutes))
                     .transpose()
-                    .map(|date| (step.commit_oid.clone(), date))
+                    .map(|date| {
+                        (step.commit_oid.clone(), StepLabel { subject: step.message.clone(), date })
+                    })
             })
             .collect::<Result<_, _>>()
             .map_err(|_| OperationRefusal::InvalidRebaseDate)?;
@@ -112,8 +117,7 @@ impl RebaseDraft {
         let head_text = plan.head_oid.clone();
         Ok(Self {
             plan,
-            subjects,
-            dates,
+            labels,
             editing: None,
             menu: None,
             selected: None,
@@ -210,7 +214,8 @@ impl RebaseDraft {
             .take(REBASE_STEP_PAGE_SIZE)
             .map(|(index, step)| {
                 let short = short_oid(&step.commit_oid);
-                let subject = self.subjects.get(&step.commit_oid).cloned().flatten();
+                let subject =
+                    self.labels.get(&step.commit_oid).and_then(|label| label.subject.clone());
                 let preview = match &subject {
                     Some(subject) => subject.clone(),
                     None => short.clone(),
@@ -221,7 +226,7 @@ impl RebaseDraft {
                     subject,
                     preview,
                     author: step.author.clone(),
-                    when: self.dates.get(&step.commit_oid).cloned().flatten(),
+                    when: self.labels.get(&step.commit_oid).and_then(|label| label.date.clone()),
                     selected: self.selected == Some(index),
                     label: action_label(step.action),
                     folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
@@ -240,8 +245,8 @@ impl RebaseDraft {
         self.menu = if self.menu == Some(index) { None } else { Some(index) };
     }
 
-    pub fn close_menu(&mut self) {
-        self.menu = None;
+    pub fn open_menu(&self) -> Option<usize> {
+        self.menu
     }
 
     pub fn set_action(&mut self, index: usize, action: RebaseAction) -> bool {
@@ -253,7 +258,8 @@ impl RebaseDraft {
         if step.action == RebaseAction::Reword {
             step.message.get_or_insert_with(String::new);
         } else {
-            step.message = self.subjects.get(&step.commit_oid).cloned().flatten();
+            step.message =
+                self.labels.get(&step.commit_oid).and_then(|label| label.subject.clone());
             if self.editing == Some(index) {
                 self.editing = None;
             }

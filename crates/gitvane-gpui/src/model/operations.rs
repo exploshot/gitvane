@@ -92,7 +92,6 @@ pub enum OperationAction {
     SubmitConflicts,
     CloseConflicts,
     ToggleStepMenu(usize),
-    CloseStepMenu,
     SetStepAction(usize, RebaseAction),
     EditStep(usize),
     SelectStep(usize),

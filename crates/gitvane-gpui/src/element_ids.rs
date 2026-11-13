@@ -2,6 +2,7 @@ use crate::messages::MessageSeverity;
 use crate::model::{ContextDirection, ContextIntent, LineAnchor};
 use gitvane_core::dashboard_pull_requests::DashboardPullRequestFilter;
 use gpui::SharedString;
+use shared_types::RebaseAction;
 use shared_types::settings_schema::SettingScope;
 use workspace_runtime::dashboard_actions::RecentAction;
 use workspace_runtime::dashboard_view::ViewFilter;
@@ -928,7 +929,15 @@ pub fn rebase_message_id(index: usize) -> SharedString {
     SharedString::from(format!("{REBASE_MESSAGE_PREFIX}{index}"))
 }
 
-pub fn rebase_action_item_id(index: usize, slug: &str) -> SharedString {
+pub fn rebase_action_item_id(index: usize, action: RebaseAction) -> SharedString {
+    let slug = match action {
+        RebaseAction::Pick => "pick",
+        RebaseAction::Reword => "reword",
+        RebaseAction::Edit => "edit",
+        RebaseAction::Squash => "squash",
+        RebaseAction::Fixup => "fixup",
+        RebaseAction::Drop => "drop",
+    };
     SharedString::from(format!("{REBASE_ACTION_ITEM_PREFIX}{index}-{slug}"))
 }
 

@@ -198,40 +198,15 @@ impl RepositoryView {
                 self.run_plan(plan, cx);
             }
             OperationAction::CloseConflicts => self.operations.conflicts = None,
-            OperationAction::ToggleStepMenu(index) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.toggle_menu(index);
-                }
-            }
-            OperationAction::CloseStepMenu => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.close_menu();
-                }
-            }
+            OperationAction::ToggleStepMenu(index) => self.with_rebase(|d| d.toggle_menu(index)),
             OperationAction::SetStepAction(index, action) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.set_action(index, action);
-                }
+                self.with_rebase(|d| d.set_action(index, action))
             }
-            OperationAction::EditStep(index) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.begin_edit(index);
-                }
-            }
-            OperationAction::SelectStep(index) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.select_step(index);
-                }
-            }
-            OperationAction::DropStep(from, to) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.reorder(from, to);
-                }
-            }
+            OperationAction::EditStep(index) => self.with_rebase(|d| d.begin_edit(index)),
+            OperationAction::SelectStep(index) => self.with_rebase(|d| d.select_step(index)),
+            OperationAction::DropStep(from, to) => self.with_rebase(|d| d.reorder(from, to)),
             OperationAction::MoveStep(index, direction) => {
-                if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.move_step(index, direction);
-                }
+                self.with_rebase(|d| d.move_step(index, direction))
             }
             OperationAction::ExecuteRebase => {
                 let plan = self.operations.rebase.as_ref().map(RebaseDraft::execute);
@@ -240,6 +215,12 @@ impl RepositoryView {
             OperationAction::CancelRebase => self.operations.discard_rebase(),
         }
         cx.notify();
+    }
+
+    fn with_rebase<T>(&mut self, apply: impl FnOnce(&mut RebaseDraft) -> T) {
+        if let Some(draft) = self.operations.rebase.as_mut() {
+            apply(draft);
+        }
     }
 
     fn type_rebase_message(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {

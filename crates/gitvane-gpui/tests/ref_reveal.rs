@@ -4,7 +4,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{GRAPH_LIST_SELECTOR, commit_row_selector, ref_row_selector};
@@ -12,7 +12,7 @@ use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::messages::MessageCentre;
 use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
-use gitvane_gpui::views::{AppShell, DashboardView};
+use gitvane_gpui::views::{AppShell, DashboardView, RepositoryEvent};
 use gpui::{
     AppContext, Entity, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
@@ -20,7 +20,7 @@ use shared_types::durable::DEFAULT_GRAPH_PAGE_SIZE;
 use shared_types::recent_repositories::RecentRepositoryProfile;
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
-use workspace_runtime::history_reveal::open_index;
+use workspace_runtime::history_reveal::{RevealOutcome, open_index};
 use workspace_runtime::reads::ReadOperation;
 
 mod click_support;
@@ -41,7 +41,6 @@ const WORKTREE_ID_PREFIX: &str = "worktree:";
 const REFRESH_BEFORE_BRANCH: &str = "refresh-before";
 const REFRESH_AFTER_BRANCH: &str = "refresh-after";
 const BRANCH_ID_PREFIX: &str = "branch:";
-const SETTLE_ROUNDS: usize = 40;
 const TAG_ID_PREFIX: &str = "tag:";
 const SCROLL_PIXELS: f32 = 400_000.0;
 const BASE_TIMESTAMP: u64 = 1_000_000_000;
@@ -49,6 +48,12 @@ const TRUNK_TIMESTAMP: u64 = 1_500_000_000;
 const REFRESH_TIP_BRANCH: &str = "refresh-tip";
 const TIP_COMMITTER_DATE: &str = "1000000010 +0000";
 const COMMITTER_DATE_VARIABLE: &str = "GIT_COMMITTER_DATE";
+const LATENCY_COMMITS: usize = 100_001;
+const STALE_SNAPSHOT: &str = "stale-snapshot";
+const LATENCY_TIMEOUT: Duration = Duration::from_secs(30);
+const LATENCY_BUDGET: Duration = Duration::from_millis(10);
+const LATENCY_MID_BRANCH: &str = "latency-mid";
+const LATENCY_ROOT_BRANCH: &str = "latency-root";
 const IDENTITY: &str = "Ada <ada@example.com>";
 
 fn git(directory: &Path, args: &[&str]) -> String {
@@ -92,7 +97,7 @@ fn history_stream() -> String {
     stream
 }
 
-fn paged_history() -> (tempfile::TempDir, Runtime) {
+fn imported_history(stream: &str) -> (tempfile::TempDir, Runtime) {
     let root = tempfile::tempdir().expect("directory");
     let repository = root.path().join("repository");
     git(root.path(), &["init", "--quiet", "--initial-branch=main", "repository"]);
@@ -108,17 +113,36 @@ fn paged_history() -> (tempfile::TempDir, Runtime) {
         .stdin
         .take()
         .expect("fast-import stdin")
-        .write_all(history_stream().as_bytes())
+        .write_all(stream.as_bytes())
         .expect("history stream");
     assert!(importer.wait().expect("fast-import exit").success());
     git(&repository, &["reset", "--quiet", "--hard", "main"]);
+    (root, Runtime::new().expect("tokio runtime"))
+}
+
+fn linear_history(commits: usize) -> String {
+    let mut stream = String::new();
+    for index in 0..commits {
+        let from = if index == 0 { String::new() } else { format!("from :{index}\n") };
+        stream.push_str(&format!(
+            "commit refs/heads/main\nmark :{}\ncommitter {IDENTITY} {} +0000\ndata 2\nc\n{from}\n",
+            index + 1,
+            TRUNK_TIMESTAMP + index as u64
+        ));
+    }
+    stream
+}
+
+fn paged_history() -> (tempfile::TempDir, Runtime) {
+    let (root, tokio) = imported_history(&history_stream());
+    let repository = root.path().join("repository");
     git(&repository, &["tag", TARGET_TAG, TAGGED_BRANCH]);
     let linked = root.path().join(LINKED_WORKTREE_DIRECTORY);
     git(
         &repository,
         &["worktree", "add", "--detach", linked.to_str().expect("path"), LINKED_WORKTREE_BRANCH],
     );
-    (root, Runtime::new().expect("tokio runtime"))
+    (root, tokio)
 }
 
 struct Mounted<'a> {
@@ -137,6 +161,14 @@ impl Mounted<'_> {
         self.jobs.read_with(&*self.cx, |jobs, _| {
             jobs.finished().iter().filter(|job| job.label.as_ref() == label).count()
         })
+    }
+
+    fn close_repository(&mut self) {
+        self.shell.update(self.cx, |shell, cx| {
+            if let Some(view) = shell.repository_view() {
+                view.update(cx, |_, cx| cx.emit(RepositoryEvent::Closed));
+            }
+        });
     }
 
     fn redraw(&mut self) {
@@ -378,10 +410,7 @@ fn a_watch_refresh_before_and_after_a_reveal_lands_keeps_the_target_selected_and
         |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
         "refresh after the reveal landed never arrived",
     );
-    for _ in 0..SETTLE_ROUNDS {
-        mounted.redraw();
-        sleep(READY_POLL_INTERVAL);
-    }
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
     mounted.reveal_lands(&target, "after the refresh after landing");
     assert_eq!(mounted.message_count(), 0);
 }
@@ -428,15 +457,17 @@ fn a_reload_driven_reveal_leaves_no_history_job_running() {
     let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&target, "before the reload");
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
+    let loads_before = mounted.finished_jobs(copy::JOB_LOADING_HISTORY);
     git(&repository, &["branch", "--force", REFRESH_AFTER_BRANCH, "main~2"]);
     mounted.wait_until(
         |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
         "the reload never arrived",
     );
     mounted.reveal_lands(&target, "after the reload");
-    assert!(
-        mounted.finished_jobs(copy::JOB_LOADING_HISTORY) > 0,
-        "no history job was ever recorded"
+    mounted.wait_until(
+        |mounted| mounted.finished_jobs(copy::JOB_LOADING_HISTORY) > loads_before,
+        "the reload recorded no history job",
     );
     mounted.wait_until(
         |mounted| mounted.active_jobs() == 0,
@@ -465,10 +496,7 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
         |mounted| mounted.finished_jobs(copy::JOB_REVEALING_COMMIT) > revealed_before,
         "the slow reveal never finished",
     );
-    for _ in 0..SETTLE_ROUNDS {
-        mounted.redraw();
-        sleep(READY_POLL_INTERVAL);
-    }
+    mounted.wait_until(|mounted| mounted.active_jobs() == 0, "background jobs never settled");
     assert_eq!(
         mounted.selected(),
         Some(local.clone()),
@@ -476,5 +504,103 @@ fn a_reveal_never_replaces_a_newer_selection_and_a_newer_reveal_wins_over_a_loca
     );
     click_support::click(mounted.cx, ref_row_selector(&id));
     mounted.reveal_lands(&deep, "a reveal after a local selection");
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn a_reveal_against_a_cold_or_stale_index_answers_without_a_store_error() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let target = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let canonical = tokio.block_on(session.open_repository(repository.clone())).expect("canonical");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    for known in [None, Some(STALE_SNAPSHOT.to_owned())] {
+        let (sha, outcome) = tokio
+            .block_on(runtime.reveal_commit(canonical.clone(), target.clone(), known))
+            .expect("a cold or stale index is not an error");
+        assert_eq!(sha, target);
+        assert!(matches!(outcome, RevealOutcome::Window(_)));
+    }
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.reveal_lands(&target, "after a cold index");
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn a_reveal_superseded_during_a_reload_and_a_view_closed_mid_reveal_leave_no_job_running() {
+    let (root, tokio) = paged_history();
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let deep = git(&repository, &["rev-parse", TARGET_BRANCH]);
+    let local = git(&repository, &["rev-parse", "main"]);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let id = mounted.ref_id(BRANCH_ID_PREFIX, TARGET_BRANCH);
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.reveal_lands(&deep, "before the reload");
+    git(&repository, &["branch", "--force", REFRESH_AFTER_BRANCH, "main~2"]);
+    mounted.wait_until(
+        |mounted| mounted.has_ref(BRANCH_ID_PREFIX, REFRESH_AFTER_BRANCH),
+        "the reload never arrived",
+    );
+    click_support::click(mounted.cx, commit_row_selector(&local));
+    mounted.wait_until(
+        |mounted| mounted.active_jobs() == 0,
+        "a superseded reload reveal left a job running",
+    );
+    assert_eq!(mounted.selected(), Some(local));
+    click_support::click(mounted.cx, ref_row_selector(&id));
+    mounted.close_repository();
+    mounted.wait_until(
+        |mounted| mounted.active_jobs() == 0,
+        "closing the view mid-reveal left a job running",
+    );
+    assert_eq!(mounted.message_count(), 0);
+}
+
+#[test]
+fn revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_within_the_budget() {
+    let (root, tokio) = imported_history(&linear_history(LATENCY_COMMITS));
+    let mut cx = TestAppContext::single();
+    let repository = root.path().join("repository");
+    let tip = git(&repository, &["rev-parse", "main"]);
+    let middle = git(&repository, &["rev-parse", &format!("main~{}", LATENCY_COMMITS / 2)]);
+    let oldest = git(&repository, &["rev-list", "--max-parents=0", "main"]);
+    git(&repository, &["branch", LATENCY_MID_BRANCH, &middle]);
+    git(&repository, &["branch", LATENCY_ROOT_BRANCH, &oldest]);
+    let population: usize =
+        git(&repository, &["rev-list", "--count", "main"]).parse().expect("commit count");
+    assert_eq!(population, LATENCY_COMMITS);
+    let data = tempfile::tempdir().expect("data");
+    let session = open_session(&tokio, data.path());
+    let canonical = tokio.block_on(session.open_repository(repository.clone())).expect("canonical");
+    index_position(&tokio, &session, &canonical, &oldest);
+    let mut mounted = mount(&mut cx, &tokio, session, &repository);
+    let targets = [(LATENCY_MID_BRANCH, middle), (LATENCY_ROOT_BRANCH, oldest), ("main", tip)];
+    let mut measured = Vec::new();
+    for (name, sha) in &targets {
+        let id = mounted.ref_id(BRANCH_ID_PREFIX, name);
+        let started = Instant::now();
+        click_support::click(mounted.cx, ref_row_selector(&id));
+        let expected = Some(sha.clone());
+        while mounted.selected() != expected || !mounted.visible(sha) {
+            assert!(started.elapsed() < LATENCY_TIMEOUT, "{name} never landed");
+            mounted.redraw();
+        }
+        measured.push((*name, started.elapsed()));
+    }
+    assert_eq!(measured.len(), targets.len());
+    for (name, elapsed) in &measured {
+        assert!(
+            *elapsed <= LATENCY_BUDGET,
+            "{name}: {elapsed:?} from click to the selected row shown, budget {LATENCY_BUDGET:?}"
+        );
+    }
     assert_eq!(mounted.message_count(), 0);
 }

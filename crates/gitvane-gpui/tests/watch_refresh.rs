@@ -44,7 +44,6 @@ const TRACKED_FILE: &str = "tracked.txt";
 const ADDED_FILE: &str = "added.txt";
 const MOVED_BRANCH: &str = "moved";
 const SELECTED_REVISION: &str = "HEAD~5";
-const WORKING_TREE_BURST: usize = 8;
 
 #[derive(Debug, PartialEq)]
 struct Retained {

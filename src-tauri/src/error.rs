@@ -60,6 +60,8 @@ pub enum IpcErrorCode {
     FlowExecutionChanged,
     FlowExecutionUnavailable,
     FlowAgentRunFailed,
+    FlowIdUnavailable,
+    FlowFileUnreadable,
     MultiplanStale,
     MultiplanQuestionsOpen,
     MultiplanApprovalRequired,
@@ -413,6 +415,8 @@ define_ipc_error_codes! {
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionChanged } => FlowExecutionChanged,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::ExecutionUnavailable } => FlowExecutionUnavailable,
     shared_errors::Error::Flow { reason: shared_errors::FlowRejection::AgentRunFailed { .. } } => FlowAgentRunFailed,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::IdUnavailable } => FlowIdUnavailable,
+    shared_errors::Error::Flow { reason: shared_errors::FlowRejection::FileUnreadable } => FlowFileUnreadable,
     shared_errors::Error::MicroVmRefused {
         reason: shared_errors::MicroVmRefusal::GuestLayerUnavailable,
         ..

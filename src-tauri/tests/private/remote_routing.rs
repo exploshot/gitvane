@@ -2117,6 +2117,8 @@ fn typed_daemon_codes_round_trip_to_exact_desktop_codes() {
         ("flow_execution_changed", IpcErrorCode::FlowExecutionChanged),
         ("flow_execution_unavailable", IpcErrorCode::FlowExecutionUnavailable),
         ("flow_agent_run_failed", IpcErrorCode::FlowAgentRunFailed),
+        ("flow_id_unavailable", IpcErrorCode::FlowIdUnavailable),
+        ("flow_file_unreadable", IpcErrorCode::FlowFileUnreadable),
         ("multiplan_not_found", IpcErrorCode::MultiplanNotFound),
         ("multiplan_stale_revision", IpcErrorCode::MultiplanRevisionStale),
         ("multiplan_pr_not_found", IpcErrorCode::MultiplanPrNotFound),

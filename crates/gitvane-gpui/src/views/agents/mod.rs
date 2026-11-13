@@ -52,10 +52,9 @@ impl AgentsView {
     }
 
     pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
-        if self.loaded {
+        if self.loaded || self.model.pending() {
             return;
         }
-        self.loaded = true;
         let work = self.backend.load();
         self.run(
             copy::JOB_LOADING_FLOWS,
@@ -86,6 +85,7 @@ impl AgentsView {
                 view.model.set_pending(false);
                 match outcome {
                     Ok(listing) => {
+                        view.loaded = true;
                         view.messages.update(cx, |messages, cx| messages.dismiss_group(group, cx));
                         view.model.apply(listing);
                     }
@@ -120,6 +120,7 @@ impl AgentsView {
     }
 
     fn pick_import(&mut self, cx: &mut Context<Self>) {
+        self.model.set_pending(true);
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -137,7 +138,7 @@ impl AgentsView {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(Some(path)) if !view.model.pending() => {
+                Ok(Some(path)) => {
                     let work = view.backend.import(path);
                     view.run(
                         copy::JOB_IMPORTING_FLOW,
@@ -147,16 +148,23 @@ impl AgentsView {
                         cx,
                     );
                 }
-                Ok(_) => {}
-                Err(reason) => report_to(
-                    &view.messages,
-                    copy::FLOWS_ACTION_GROUP,
-                    MessageKind::FlowLibraryFailed,
-                    None,
-                    copy::FLOWS_PICK_FAILED,
-                    reason,
-                    cx,
-                ),
+                Ok(None) => {
+                    view.model.set_pending(false);
+                    cx.notify();
+                }
+                Err(reason) => {
+                    view.model.set_pending(false);
+                    report_to(
+                        &view.messages,
+                        copy::FLOWS_ACTION_GROUP,
+                        MessageKind::FlowLibraryFailed,
+                        None,
+                        copy::FLOWS_PICK_FAILED,
+                        reason,
+                        cx,
+                    );
+                    cx.notify();
+                }
             });
         })
         .detach();

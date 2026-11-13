@@ -22,7 +22,7 @@ fn new_flow_id() -> Result<String> {
     Ok(format!("{FLOW_ID_PREFIX}{random}"))
 }
 
-fn read_flow_file(path: &Path) -> Result<String> {
+pub fn read_flow_file(path: &Path) -> Result<String> {
     let file = File::open(path).map_err(|_| flow_error(FlowRejection::FileUnreadable))?;
     let mut bytes = Vec::new();
     file.take(MAX_FLOW_YAML_BYTES as u64 + 1)

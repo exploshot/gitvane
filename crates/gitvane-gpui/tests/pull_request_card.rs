@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gitvane_core::dashboard_pull_requests::{
     DashboardAccountNotice, DashboardPullRequestAccount, DashboardPullRequestFilter,
@@ -95,6 +95,7 @@ fn row_view_of(row: DashboardPullRequestRow, shows_account_login: bool) -> PullR
     group.rows = vec![row];
     let source = DashboardPullRequests {
         groups: vec![group],
+        account_identities: HashMap::new(),
         shows_account_login,
         accounts_exist: true,
         needs_initial_sweep: false,
@@ -115,6 +116,7 @@ fn pull_requests(accounts_exist: bool) -> DashboardPullRequests {
             group(PrInboxBucket::ReviewRequested, None),
             group(PrInboxBucket::Authored, Some(DashboardPullRequestNotice::Truncated)),
         ],
+        account_identities: HashMap::new(),
         shows_account_login: true,
         accounts_exist,
         needs_initial_sweep: false,

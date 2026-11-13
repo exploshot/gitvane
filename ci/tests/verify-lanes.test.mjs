@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
+import { STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -270,39 +270,35 @@ test('drain includes a later failure without waiting for a stuck sibling', { tim
   })
 })
 
-const STALE_REFERENCE = new Error('! oi7p3wjykun5qo3au0l0jrcwe: not found')
+const STALE_ID = 'oi7p3wjykun5qo3au0l0jrcwe'
+const STALE_REFERENCE = new Error(`! ${STALE_ID}: not found`)
 
-test('a stale engine reference is retried once and the retry result is reported', async () => {
+test('a stale engine reference is typed once through nested verifyLanes and never retried', async () => {
   let attempts = 0
-  const report = await verifyLanes([{
-    name: 'stale',
-    run: async () => {
-      attempts += 1
-      if (attempts === 1) throw STALE_REFERENCE
-      return 'verdict'
-    },
-  }], OPTIONS)
-  assert.equal(attempts, 2)
-  assert.match(report, /verdict/)
-})
-
-test('a recurring stale engine reference reports the typed reason after one retry', async () => {
-  let attempts = 0
-  await assert.rejects(verifyLanes([{
+  const inner = () => verifyLanes([{
     name: 'stale',
     run: async () => { attempts += 1; throw STALE_REFERENCE },
-  }], OPTIONS), error => {
-    assert.match(error.message, new RegExp(`\\[stale\\] FAILED\\nError: ${STALE_ENGINE_REFERENCE}: `))
+  }], OPTIONS)
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.equal(error.message.split(STALE_ENGINE_REFERENCE).length - 1, 1)
+    assert.match(error.message, new RegExp(`${STALE_ENGINE_REFERENCE}: ${STALE_ID}`))
+    assert.match(error.message, new RegExp(STALE_ENGINE_RECOVERY))
     return true
   })
-  assert.equal(attempts, 2)
+  assert.equal(attempts, 1)
 })
 
-test('a real failure is never retried', async () => {
-  let attempts = 0
+test('an exec failure whose output contains a not-found id stays a normal failure', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
   await assert.rejects(verifyLanes([{
     name: 'red',
-    run: async () => { attempts += 1; throw new Error('error[E0308]: mismatched types') },
-  }], OPTIONS), /\[red\] FAILED/)
-  assert.equal(attempts, 1)
+    run: async () => { throw execError },
+  }], OPTIONS), error => {
+    assert.match(error.message, /\[red\] FAILED/)
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
+    assert.match(error.message, new RegExp(`${STALE_ID}: not found`))
+    return true
+  })
 })

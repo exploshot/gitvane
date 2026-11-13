@@ -3,7 +3,8 @@ export const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
 
 const OUTPUT_SEPARATOR = '\n\n'
 export const STALE_ENGINE_REFERENCE = 'engine stale reference'
-const STALE_ENGINE_REFERENCE_PATTERN = /\b[0-9a-z]{25}: not found\b/
+export const STALE_ENGINE_RECOVERY = 'restart the Dagger engine; retrying does not help'
+const STALE_ENGINE_REFERENCE_PATTERN = /\b([0-9a-z]{25}): not found\b/
 
 function failureDetail(cause: unknown): string {
   if (typeof cause === 'object' && cause !== null
@@ -11,19 +12,9 @@ function failureDetail(cause: unknown): string {
     && typeof cause.stdout === 'string' && typeof cause.stderr === 'string') {
     return [String(cause), cause.stdout, cause.stderr].join(OUTPUT_SEPARATOR)
   }
+  const stale = STALE_ENGINE_REFERENCE_PATTERN.exec(String(cause))
+  if (stale !== null) return `${STALE_ENGINE_REFERENCE}: ${stale[1]}${OUTPUT_SEPARATOR}${STALE_ENGINE_RECOVERY}`
   return String(cause)
-}
-
-async function runRetryingStaleReference(run: () => Promise<string>): Promise<string> {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      return await run()
-    } catch (cause) {
-      const detail = failureDetail(cause)
-      if (!STALE_ENGINE_REFERENCE_PATTERN.test(detail)) throw cause
-      if (attempt > 0) throw new Error(`${STALE_ENGINE_REFERENCE}: ${detail}`)
-    }
-  }
 }
 
 export function verifyLanes(
@@ -74,7 +65,7 @@ export function verifyLanes(
         if (next.done) return
         const { name, run } = next.value
         active += 1
-        Promise.resolve().then(() => runRetryingStaleReference(run)).then(value => {
+        Promise.resolve().then(run).then(value => {
           if (finished) return
           active -= 1
           output.set(name, reportAll ? `[${name}] PASSED\n${value}` : `[${name}]\n${value}`)

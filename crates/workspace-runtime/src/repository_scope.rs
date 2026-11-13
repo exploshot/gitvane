@@ -903,7 +903,13 @@ impl RepositoryScope {
                 Ok(current) if current == identity => {}
                 _ => continue,
             }
+            let Some(grant) = self.authorization(&identity)? else { continue };
+            let Some(bound) = grant.granted_common.as_deref() else { continue };
             let Some(source) = entry.canonical.to_str() else { continue };
+            match git_engine::repository_identity(source) {
+                Ok(current) if current == bound => {}
+                _ => continue,
+            }
             let Ok(registered) = git_engine::list_worktrees(source) else { continue };
             if registered.iter().any(|worktree| Path::new(&worktree.path) == path) {
                 return Ok(true);
@@ -982,7 +988,7 @@ impl RepositoryScope {
                 return Err(error);
             }
         }
-        Err(self.listed_worktree_unavailable(&canonical))
+        Err(refuse_repository(path))
     }
 }
 
@@ -1002,10 +1008,6 @@ fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result
 
 fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let repository_metadata = git_engine::repository_metadata(target)?;
-    if repository_metadata.common() != common {
-        return Err(refuse_repository(canonical));
-    }
     let git_metadata = canonical.join(GIT_DIRECTORY);
     let metadata = git_metadata.metadata().map_err(|error| {
         classify_authorized_repository_path_error(
@@ -1014,6 +1016,10 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
             REPOSITORY_SCOPE_METADATA_OPERATION,
         )
     })?;
+    let repository_metadata = git_engine::repository_metadata(target)?;
+    if repository_metadata.common() != common {
+        return Err(refuse_repository(canonical));
+    }
     if metadata.is_dir() {
         let directory = git_metadata.canonicalize().map_err(|error| {
             classify_authorized_repository_path_error(

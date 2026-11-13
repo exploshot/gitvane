@@ -4969,6 +4969,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
     };
     // see NGG-501
     let missing = directory_missing(worktree.path(), STATE_OPERATION)?;
+    let pointer_missing = directory_missing(&worktree.path().join(GITLINK_FILE), STATE_OPERATION)?;
     let ((branch_name, head_oid), head_unavailable) = match admin_head_details(repo, worktree) {
         Ok(details) => (details, false),
         Err(error @ (Error::Worktree { .. } | Error::Git { .. })) => {
@@ -4977,12 +4978,12 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         }
         Err(error) => return Err(error),
     };
-    let canonical = if prunable || missing {
+    let canonical = if prunable || pointer_missing {
         worktree.path().to_path_buf()
     } else {
         canonicalize_path(worktree.path(), STATE_OPERATION)?
     };
-    let prunable = prunable || (missing && !locked);
+    let prunable = prunable || (pointer_missing && !locked);
     let unavailable_reason = if missing {
         Some(WorktreeUnavailableReason::Missing)
     } else if lock_unavailable || metadata_unavailable || head_unavailable || prunable {

@@ -1,4 +1,5 @@
 pub const SHOW_ALL_REPOSITORIES: &str = "Show all repositories";
+pub const SHOW_FEWER_REPOSITORIES: &str = "Show fewer";
 pub const RECENT_TITLE: &str = "Recent repositories";
 pub const RECENT_EMPTY: &str = "No recent repositories";
 pub const RECENT_EMPTY_DETAIL: &str = "Open a local repository to get started.";

@@ -270,6 +270,7 @@ pub struct DashboardModel {
     pub empty: Option<EmptyReason>,
     pub total_rows: usize,
     pub preview_truncated: bool,
+    pub preview_expanded: bool,
     pub status_issue_count: usize,
 }
 
@@ -290,6 +291,7 @@ impl DashboardModel {
             empty: Some(EmptyReason::Loading),
             total_rows: 0,
             preview_truncated: false,
+            preview_expanded: false,
             status_issue_count: 0,
         }
     }
@@ -344,6 +346,7 @@ impl DashboardModel {
             empty: selection.empty,
             total_rows: selection.total,
             preview_truncated: selection.preview_truncated,
+            preview_expanded: selection.preview_expanded,
             status_issue_count: count_in_scope(snapshot, RecentScope::StatusIssues),
         }
     }

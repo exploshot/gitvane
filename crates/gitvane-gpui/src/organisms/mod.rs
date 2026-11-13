@@ -67,7 +67,7 @@ pub use dependency_insights::dependency_banner;
 pub use diff_viewer::{
     CloseAction, DiffViewer, FocusAction, HunkAction, LayoutAction, LineAction, diff_viewer,
 };
-pub use discard_confirmation::discard_confirmation;
+pub use discard_confirmation::{danger_panel, discard_confirmation};
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;

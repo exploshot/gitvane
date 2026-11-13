@@ -6,7 +6,7 @@ use shared_types::{
 use workspace_runtime::repository_settings;
 use workspace_runtime::settings_document::{
     NumberBounds, SettingChange, SettingDisplay, SettingEdit, SettingValue, SettingsDocument,
-    SettingsWrite, save_edit,
+    SettingsWrite, save_edits,
 };
 use workspace_runtime::settings_watch::{EffectiveSettings, Sourced};
 
@@ -225,11 +225,11 @@ fn repository_reset_clears_the_override_in_the_store() {
         Ok(())
     })
     .expect("seed");
-    save_edit(
+    save_edits(
         &store,
         Some(&common),
         SettingScope::Repository,
-        SettingEdit { key: STRUCTURAL_MERGE_KEY, change: SettingChange::Reset },
+        vec![SettingEdit { key: STRUCTURAL_MERGE_KEY, change: SettingChange::Reset }],
     )
     .expect("reset");
     let expected = RepositorySettings {
@@ -258,8 +258,8 @@ fn an_invalid_binding_is_refused_and_nothing_is_written() {
                 [(id.to_owned(), chord.to_owned())].into(),
             )),
         };
-        let error =
-            save_edit(&store, None, SettingScope::Global, edit).expect_err("refused binding");
+        let error = save_edits(&store, None, SettingScope::Global, vec![edit])
+            .expect_err("refused binding");
         assert_eq!(rejection(error), expected, "{id} {chord}");
         assert_eq!(store::get_app_settings(&store).expect("reread"), before);
     }

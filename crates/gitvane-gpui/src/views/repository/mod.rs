@@ -3283,7 +3283,7 @@ impl RepositoryView {
 
     fn parent_link(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (path, label) = self.parent.as_ref()?;
-        let target = path.to_string_lossy().into_owned();
+        let target = path.clone();
         let name = label.clone();
         Some(
             div()
@@ -3294,7 +3294,7 @@ impl RepositoryView {
                     copy::back_to_parent(&name),
                     true,
                     cx.listener(move |_, _: &ClickEvent, _, cx| {
-                        cx.emit(RepositoryEvent::OpenRecent(target.clone()))
+                        cx.emit(RepositoryEvent::Open(target.clone()))
                     }),
                 ))
                 .into_any_element(),

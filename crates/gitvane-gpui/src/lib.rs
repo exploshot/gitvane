@@ -8,6 +8,7 @@ pub mod messages;
 pub mod model;
 pub mod molecules;
 pub mod organisms;
+pub mod picker;
 pub mod preview_host;
 pub mod pull_requests;
 pub mod quit;

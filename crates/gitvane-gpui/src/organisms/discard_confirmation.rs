@@ -6,6 +6,17 @@ use crate::copy;
 use crate::element_ids::ConfirmationIds;
 use crate::theme;
 
+pub fn danger_panel() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(theme::palette().danger))
+}
+
 pub fn discard_confirmation(
     ids: ConfirmationIds,
     title: &'static str,
@@ -15,15 +26,8 @@ pub fn discard_confirmation(
     on_confirm: ClickHandler,
     on_cancel: ClickHandler,
 ) -> Div {
-    div()
+    danger_panel()
         .debug_selector(|| ids.selector.to_owned())
-        .flex()
-        .flex_col()
-        .gap_2()
-        .p_3()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(theme::palette().danger))
         .bg(rgb(theme::palette().surface_raised))
         .child(section_title(title))
         .child(muted_text(SharedString::from(subject.to_owned())))

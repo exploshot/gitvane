@@ -13,8 +13,8 @@ use std::sync::Arc;
 use chrono::Local;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, PathPromptOptions,
-    Render, SharedString, Subscription, WeakEntity, Window, div, px,
+    App, AsyncApp, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, Render, SharedString,
+    Subscription, WeakEntity, Window, div, px,
 };
 use shared_errors::{Error, Result};
 use shared_types::recent_repositories::RecentRepositoryEntry;
@@ -38,6 +38,7 @@ use crate::instrumentation::FirstFrameProbe;
 use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch, RowView};
+use crate::picker::{directory_options, picked_directories};
 use crate::remote::RemoteRuntime;
 use crate::runtime::{CloneUpdates, DashboardRuntime};
 use crate::theme;
@@ -238,10 +239,8 @@ impl DashboardView {
         self.rebuild(cx);
     }
 
-    fn show_all_repositories(&mut self, cx: &mut Context<Self>) {
-        self.filter.show_all = true;
-        self.filter.scope = RecentScope::All;
-        self.filter.query.clear();
+    fn toggle_show_all(&mut self, cx: &mut Context<Self>) {
+        self.filter.show_all = !self.filter.show_all;
         self.rebuild(cx);
     }
 
@@ -297,24 +296,14 @@ impl DashboardView {
     }
 
     pub fn pick_and_open(&mut self, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(copy::PICKER_PROMPT.into()),
-        });
+        let picked = cx.prompt_for_paths(directory_options(copy::PICKER_PROMPT));
         let runtime = self.runtime.clone();
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match picked.await {
-            Ok(Ok(Some(paths))) => {
-                for path in paths {
-                    open_and_report(&this, &runtime, &messages, &jobs, path, cx).await;
-                }
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            for path in picked_directories(picked, &messages, cx).await {
+                open_and_report(&this, &runtime, &messages, &jobs, path, cx).await;
             }
-            Ok(Ok(None)) => {}
-            Ok(Err(error)) => Notice::picker(error.to_string()).deliver(&messages, cx),
-            Err(error) => Notice::picker(error.to_string()).deliver(&messages, cx),
         })
         .detach();
     }
@@ -518,10 +507,6 @@ impl Notice {
             _ => summary,
         };
         Self { summary, detail: Some(error.to_string()) }
-    }
-
-    fn picker(detail: String) -> Self {
-        Self { summary: copy::PICKER_FAILED, detail: Some(detail) }
     }
 
     fn removed_without_undo(entry: RecentRepositoryEntry) -> Self {

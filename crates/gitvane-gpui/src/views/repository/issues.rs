@@ -1,21 +1,28 @@
 use std::rc::Rc;
 
 use gitvane_core::issue_intake::{IssueCursor, IssueListing};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    WeakEntity, Window,
+    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    Point, Stateful, WeakEntity, Window,
 };
+use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
 
 use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
-use crate::element_ids::{ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID};
+use crate::element_ids::{
+    ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID, JIRA_PR_TITLE_INPUT_ID,
+    JIRA_PR_URL_INPUT_ID,
+};
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
-use crate::organisms::{IssuesHandler, issues_panel};
+use crate::organisms::{
+    CardHover, IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
+};
 
 struct IssuesInput {
     id: &'static str,
@@ -36,6 +43,42 @@ impl RepositoryView {
             }
             IssuesAction::CycleState => self.issues.cycle_state(),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
+            IssuesAction::CycleSource => self.issues.cycle_source(),
+            IssuesAction::SelectIssue(index) => {
+                self.issue_card.dismiss();
+                self.issues.select(index);
+            }
+            IssuesAction::CloseDetail => self.issues.deselect(),
+            IssuesAction::LoadTransitions => self.run_jira(
+                copy::JOB_LOADING_JIRA_TRANSITIONS,
+                copy::JIRA_TRANSITIONS_FAILED,
+                None,
+                Some(JiraIssueAction::Transitions),
+                cx,
+            ),
+            IssuesAction::ApplyTransition(index) => self.run_jira(
+                copy::JOB_APPLYING_JIRA_TRANSITION,
+                copy::JIRA_TRANSITION_FAILED,
+                Some(copy::JIRA_TRANSITIONED),
+                self.issues.transition_id(index).map(JiraIssueAction::Transition),
+                cx,
+            ),
+            IssuesAction::PostComment => self.run_jira(
+                copy::JOB_COMMENTING_JIRA_ISSUE,
+                copy::JIRA_COMMENT_FAILED,
+                Some(copy::JIRA_COMMENTED),
+                self.issues.comment_body().map(JiraIssueAction::Comment),
+                cx,
+            ),
+            IssuesAction::LinkPullRequest => self.run_jira(
+                copy::JOB_LINKING_JIRA_PR,
+                copy::JIRA_LINK_FAILED,
+                Some(copy::JIRA_PR_LINKED),
+                self.issues
+                    .pull_request_link()
+                    .map(|(url, title)| JiraIssueAction::RemotePrLink { url, title }),
+                cx,
+            ),
             IssuesAction::OpenIssue(index) => {
                 if let Some(target) = self.issues.target(index) {
                     let opening = self.runtime.open_issue(
@@ -165,6 +208,47 @@ impl RepositoryView {
         .detach();
     }
 
+    fn run_jira(
+        &mut self,
+        job: &'static str,
+        failure: &'static str,
+        done: Option<&'static str>,
+        action: Option<JiraIssueAction>,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(target), Some(action)) = (self.issues.selected().cloned(), action) else {
+            return;
+        };
+        let running = self.runtime.jira_action(
+            self.path.clone(),
+            target.connection_id.clone(),
+            target.issue_id.clone(),
+            action,
+        );
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, job, running, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match (outcome, done) {
+                        (Ok(_), Some(line)) => {
+                            view.announce(line, cx);
+                            view.issues.clear_jira_drafts();
+                            view.refresh_issues(cx);
+                        }
+                        (Ok(transitions), None) => {
+                            view.issues.set_transitions(&target, transitions)
+                        }
+                        (Err(error), _) => view.report_operation_error(failure, &error, cx),
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn start_issue_work(&mut self, operation: MutationOperation, cx: &mut Context<Self>) {
         let working = self.runtime.mutate_all(self.path.clone(), vec![operation]);
         let messages = self.messages.clone();
@@ -186,7 +270,12 @@ impl RepositoryView {
         .detach();
     }
 
-    pub(super) fn issues_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn issues_panel(
+        &self,
+        branches: &[BranchRef],
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let body = self.issues.body();
         let input = if matches!(body, IssuesBody::Unlinked(_)) {
             self.issues_input(
@@ -213,14 +302,84 @@ impl RepositoryView {
                 },
             )
         };
-        issues_panel(
-            &body,
-            self.issues.state(),
-            self.issues.sort(),
+        let names: Vec<String> = branches
+            .iter()
+            .filter(|branch| matches!(branch.kind, RefKind::LocalBranch))
+            .map(|branch| branch.name.clone())
+            .collect();
+        let card_view = self
+            .issue_card
+            .open()
+            .and_then(|id| self.issues.index_of(id))
+            .and_then(|index| Some((index, self.issues.view(index, &names)?)));
+        let detail_view = self
+            .issues
+            .selected_index()
+            .and_then(|index| Some((index, self.issues.view(index, &names)?)));
+        let jira = self.issue_jira_inputs(window, cx);
+        let props = IssuesPanel {
+            body: &body,
+            state: self.issues.state(),
+            sort: self.issues.sort(),
+            source: self.issues.source_label(),
             input,
-            self.issues.has_more(),
-            &self.issues_handler(cx),
-        )
+            more: self.issues.has_more(),
+            card: card_view.as_ref().map(|(index, view)| IssueCard {
+                index: *index,
+                view,
+                anchor: self.issue_card.anchor(),
+            }),
+            detail: detail_view.as_ref().map(|(index, view)| IssueDetail {
+                index: *index,
+                view,
+                transitions: self.issues.transitions(),
+                jira,
+            }),
+        };
+        let entity = cx.entity();
+        let on_hover: CardHover =
+            Rc::new(move |id: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_issue_card(id, entered, pointer, cx))
+            });
+        issues_panel(props, &self.issues_handler(cx), &on_hover)
+    }
+
+    fn issue_jira_inputs(&self, window: &Window, cx: &mut Context<Self>) -> JiraInputs {
+        JiraInputs {
+            comment: self.issues_input(
+                window,
+                cx,
+                IssuesInput {
+                    id: JIRA_COMMENT_INPUT_ID,
+                    placeholder: copy::JIRA_COMMENT_PLACEHOLDER,
+                    focus: self.issue_comment_focus.clone(),
+                    read: IssuesModel::comment,
+                    write: IssuesModel::set_comment,
+                },
+            ),
+            pull_request_url: self.issues_input(
+                window,
+                cx,
+                IssuesInput {
+                    id: JIRA_PR_URL_INPUT_ID,
+                    placeholder: copy::JIRA_PR_URL_PLACEHOLDER,
+                    focus: self.issue_pull_request_url_focus.clone(),
+                    read: IssuesModel::pull_request_url,
+                    write: IssuesModel::set_pull_request_url,
+                },
+            ),
+            pull_request_title: self.issues_input(
+                window,
+                cx,
+                IssuesInput {
+                    id: JIRA_PR_TITLE_INPUT_ID,
+                    placeholder: copy::JIRA_PR_TITLE_PLACEHOLDER,
+                    focus: self.issue_pull_request_title_focus.clone(),
+                    read: IssuesModel::pull_request_title,
+                    write: IssuesModel::set_pull_request_title,
+                },
+            ),
+        }
     }
 
     fn issues_input(

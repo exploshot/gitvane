@@ -66,7 +66,9 @@ pub use discard_confirmation::discard_confirmation;
 pub use history_purge::{PurgeHandler, history_purge_panel, purge_typed_text};
 pub use icon_rail::icon_rail;
 pub use insights::insights_panel;
-pub use issues::{IssuesHandler, issues_panel};
+pub use issues::{
+    IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
+};
 pub use layer_build::layer_build;
 pub use management::{
     ManagementHandler, management_panel, management_section, management_sections,

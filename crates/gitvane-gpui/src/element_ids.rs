@@ -941,6 +941,18 @@ pub const ISSUES_REFRESH_ID: &str = "issues-refresh";
 pub const ISSUES_STATE_ID: &str = "issues-state";
 pub const ISSUES_SORT_ID: &str = "issues-sort";
 pub const ISSUES_MORE_ID: &str = "issues-more";
+pub const ISSUES_SOURCE_ID: &str = "issues-source";
+pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
+pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
+pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";
+pub const ISSUE_DETAIL_START_ID: &str = "issue-detail-start";
+pub const ISSUE_CARD_SELECTOR: &str = "issue-card";
+pub const JIRA_COMMENT_INPUT_ID: &str = "jira-comment-input";
+pub const JIRA_PR_URL_INPUT_ID: &str = "jira-pr-url-input";
+pub const JIRA_PR_TITLE_INPUT_ID: &str = "jira-pr-title-input";
+pub const JIRA_TRANSITIONS_ID: &str = "jira-transitions";
+pub const JIRA_COMMENT_ID: &str = "jira-comment";
+pub const JIRA_LINK_PR_ID: &str = "jira-link-pr";
 pub const ISSUES_NOTICE_SELECTOR: &str = "issues-notice";
 pub const MANAGEMENT_BAR_SELECTOR: &str = "management-bar";
 pub const MANAGEMENT_PANEL_SELECTOR: &str = "management-panel";
@@ -983,6 +995,10 @@ pub fn issue_row_id(index: usize) -> String {
 }
 pub fn issue_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{ISSUE_ROW_PREFIX}{index}-{slug}"))
+}
+const JIRA_TRANSITION_PREFIX: &str = "jira-transition-";
+pub fn jira_transition_id(index: usize) -> SharedString {
+    SharedString::from(format!("{JIRA_TRANSITION_PREFIX}{index}"))
 }
 pub fn management_tab_id(slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))

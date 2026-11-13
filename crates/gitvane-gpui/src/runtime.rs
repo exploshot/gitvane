@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
+use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
@@ -27,8 +28,8 @@ use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
     DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict,
-    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
+    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JiraTransition, JobId, JobProgress,
+    MergeConflict, MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
     RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
@@ -455,6 +456,19 @@ impl RepositoryRuntime {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
             issues?.open(repository_text(&path)?, &connection_id, &issue_id).await
+        })
+    }
+
+    pub fn jira_action(
+        &self,
+        path: PathBuf,
+        connection_id: String,
+        issue_id: String,
+        action: JiraIssueAction,
+    ) -> RuntimeFuture<Vec<JiraTransition>> {
+        let issues = self.issue_intake();
+        run_on(&self.handle, async move {
+            issues?.jira(repository_text(&path)?, &connection_id, &issue_id, action).await
         })
     }
 

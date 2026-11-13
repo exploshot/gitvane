@@ -22,6 +22,7 @@ pub const REFUSAL_SESSION_UNAVAILABLE: &str = "The integration worktree is unava
 pub const REFUSAL_MERGE_SKIP: &str = "A merge cannot be skipped";
 pub const REFUSAL_NO_MERGE_SESSION: &str = "The merge session could not be found";
 pub const REFUSAL_UNRESOLVED: &str = "Resolve every conflicted file first";
+pub const REFUSAL_INVALID_REBASE_DATE: &str = "A commit in the rebase plan has an invalid date";
 pub const REFUSAL_EMPTY_REBASE: &str = "There are no commits to rebase";
 pub const REFUSAL_FIRST_STEP_FOLDS: &str = "The first step cannot be squash or fixup";
 pub const REFUSAL_BLANK_REWORD_MESSAGE: &str = "A reworded commit needs a message";

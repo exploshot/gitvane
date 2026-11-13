@@ -1,6 +1,7 @@
 use super::discard_confirmation;
 use gpui::prelude::*;
 use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use shared_types::RebaseAction;
 use std::rc::Rc;
 
 use crate::atoms::{
@@ -622,10 +623,21 @@ pub fn rebase_panel(
         .children(draft.rows().iter().map(|row| {
             let index = row.index;
             let handler = Rc::clone(on_action);
+            let dismiss = Rc::clone(on_action);
+            let pick = Rc::clone(on_action);
+            let on_pick: ActionHandler<RebaseAction> =
+                Rc::new(move |action, cx| pick(OperationAction::SetStepAction(index, action), cx));
             rebase_step_row(
                 row,
                 RebaseStepHandlers {
-                    on_cycle: Box::new(action_click(on_action, OperationAction::CycleStep(index))),
+                    on_menu: Box::new(action_click(
+                        on_action,
+                        OperationAction::ToggleStepMenu(index),
+                    )),
+                    on_dismiss: Box::new(move |_, _, cx| {
+                        dismiss(OperationAction::CloseStepMenu, cx)
+                    }),
+                    on_pick,
                     on_up: Box::new(action_click(
                         on_action,
                         OperationAction::MoveStep(index, StepMove::Up),

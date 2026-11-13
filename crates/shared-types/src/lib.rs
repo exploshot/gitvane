@@ -739,6 +739,7 @@ pub struct RebaseStep {
     pub message: Option<String>,
     pub author: Option<String>,
     pub timestamp: Option<i64>,
+    pub offset_minutes: i32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

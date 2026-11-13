@@ -198,9 +198,19 @@ impl RepositoryView {
                 self.run_plan(plan, cx);
             }
             OperationAction::CloseConflicts => self.operations.conflicts = None,
-            OperationAction::CycleStep(index) => {
+            OperationAction::ToggleStepMenu(index) => {
                 if let Some(draft) = self.operations.rebase.as_mut() {
-                    draft.cycle_action(index);
+                    draft.toggle_menu(index);
+                }
+            }
+            OperationAction::CloseStepMenu => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.close_menu();
+                }
+            }
+            OperationAction::SetStepAction(index, action) => {
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.set_action(index, action);
                 }
             }
             OperationAction::EditStep(index) => {

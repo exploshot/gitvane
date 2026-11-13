@@ -1,20 +1,35 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{App, Context, Div, IntoElement, Render, SharedString, Stateful, Window, div};
+use gpui::{
+    AnyElement, App, Context, Div, IntoElement, Render, SharedString, Stateful, Window, div, px,
+};
+use shared_types::RebaseAction;
 
 use crate::atoms::{
-    ClickHandler, compact_button, muted_text, section_title, text_action, text_input,
+    ActionHandler, ClickHandler, IconButtonKind, IconName, MouseDownHandler, compact_button,
+    icon_button, muted_text, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
-    rebase_down_id, rebase_message_id, rebase_row_id, rebase_step_id, rebase_up_id,
+    rebase_action_item_id, rebase_down_id, rebase_message_id, rebase_row_id, rebase_step_id,
+    rebase_up_id,
 };
-use crate::model::{RebaseDrag, RebaseRow};
+use crate::model::{
+    GraphColumn, GraphColumns, REBASE_ACTIONS, RebaseDrag, RebaseRow, action_label,
+};
+use crate::molecules::{
+    DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, message_text, sha_text,
+    when_text,
+};
 use crate::theme;
 
 pub type DropHandler = Box<dyn Fn(&RebaseDrag, &mut Window, &mut App)>;
 
 pub struct RebaseStepHandlers {
-    pub on_cycle: ClickHandler,
+    pub on_menu: ClickHandler,
+    pub on_dismiss: MouseDownHandler,
+    pub on_pick: ActionHandler<RebaseAction>,
     pub on_up: ClickHandler,
     pub on_down: ClickHandler,
     pub on_edit: ClickHandler,
@@ -32,8 +47,45 @@ impl Render for RebaseDragPreview {
     }
 }
 
+fn action_menu(index: usize, on_pick: &ActionHandler<RebaseAction>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .p(px(theme::MENU_PADDING_PX))
+        .children(REBASE_ACTIONS.into_iter().map(|action| {
+            let pick = Rc::clone(on_pick);
+            menu_row(
+                rebase_action_item_id(index, action_label(action)),
+                action_label(action),
+                true,
+                false,
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    pick(action, cx)
+                },
+            )
+        }))
+        .into_any_element()
+}
+
 pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Stateful<Div> {
-    let RebaseStepHandlers { on_cycle, on_up, on_down, on_edit, on_select, on_drop } = handlers;
+    let RebaseStepHandlers {
+        on_menu,
+        on_dismiss,
+        on_pick,
+        on_up,
+        on_down,
+        on_edit,
+        on_select,
+        on_drop,
+    } = handlers;
+    let columns = GraphColumns::default();
+    let trigger =
+        compact_button(rebase_step_id(row.index), row.label, true, move |event, window, cx| {
+            cx.stop_propagation();
+            on_menu(event, window, cx)
+        });
+    let menu = row.menu_open.then(|| action_menu(row.index, &on_pick));
     let note = if row.dropped {
         Some(copy::REBASE_DROPPED_NOTE)
     } else if row.folds {
@@ -41,7 +93,6 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
     } else {
         None
     };
-    let label = SharedString::from(row.short.clone());
     let preview = SharedString::from(row.preview.clone());
     div()
         .id(rebase_row_id(row.index))
@@ -59,37 +110,51 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .items_center()
                 .gap_3()
                 .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
-                .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).flex_shrink_0().child(
-                    compact_button(
-                        rebase_step_id(row.index),
-                        row.label,
-                        true,
-                        move |event, window, cx| {
-                            cx.stop_propagation();
-                            on_cycle(event, window, cx)
-                        },
-                    ),
+                .child(dropdown_host(
+                    trigger,
+                    menu,
+                    theme::REBASE_ACTION_WIDTH_PX,
+                    DropdownAlign::Start,
+                    move |event, window, cx| on_dismiss(event, window, cx),
                 ))
-                .child(muted_text(label))
+                .child(sha_text(
+                    graph_cell(&columns, GraphColumn::Sha, true),
+                    row.short.clone(),
+                    row.selected,
+                ))
                 .children(row.subject.clone().map(|subject| {
-                    div().flex_1().min_w_0().truncate().child(section_title(subject))
+                    message_text(
+                        graph_cell(&columns, GraphColumn::Message, true),
+                        subject,
+                        row.selected,
+                    )
                 }))
-                .children(row.author.clone().map(|author| muted_text(SharedString::from(author))))
-                .children(row.when.clone().map(|when| muted_text(SharedString::from(when))))
+                .children(row.author.clone().map(|author| {
+                    author_text(graph_cell(&columns, GraphColumn::Author, true), author)
+                }))
+                .children(row.when.clone().map(|when| {
+                    when_text(
+                        graph_cell(&columns, GraphColumn::When, true)
+                            .w(px(theme::REBASE_WHEN_WIDTH_PX)),
+                        when,
+                    )
+                }))
                 .children(note.map(muted_text))
-                .child(text_action(
+                .child(icon_button(
                     rebase_up_id(row.index),
+                    IconName::ChevronUp,
                     copy::REBASE_MOVE_UP,
-                    row.can_up,
+                    IconButtonKind::Compact { enabled: row.can_up },
                     move |event, window, cx| {
                         cx.stop_propagation();
                         on_up(event, window, cx)
                     },
                 ))
-                .child(text_action(
+                .child(icon_button(
                     rebase_down_id(row.index),
+                    IconName::ChevronDown,
                     copy::REBASE_MOVE_DOWN,
-                    row.can_down,
+                    IconButtonKind::Compact { enabled: row.can_down },
                     move |event, window, cx| {
                         cx.stop_propagation();
                         on_down(event, window, cx)

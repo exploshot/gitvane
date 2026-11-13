@@ -204,7 +204,8 @@ pub use pull_requests::{
     filter_label, is_browsable, notice_text, sync_failure_detail, updated_ago,
 };
 pub use rebase::{
-    BoundsField, PageMove, RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid,
+    BoundsField, PageMove, REBASE_ACTIONS, RebaseDraft, RebaseDrag, RebaseRow, StepMove,
+    action_label, short_oid,
 };
 pub use ref_folders::{RefEntry, RefFolder, fold_rows, folder_scope};
 pub use release::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel, ReleaseRefusal};

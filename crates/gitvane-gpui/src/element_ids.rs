@@ -876,6 +876,7 @@ const CONFLICT_HUNK_PREFIX: &str = "conflict-hunk-";
 const REBASE_STEP_PREFIX: &str = "rebase-step-";
 const REBASE_ROW_PREFIX: &str = "rebase-row-";
 const REBASE_MESSAGE_PREFIX: &str = "rebase-message-";
+const REBASE_ACTION_ITEM_PREFIX: &str = "rebase-action-item-";
 const REBASE_UP_PREFIX: &str = "rebase-up-";
 const REBASE_DOWN_PREFIX: &str = "rebase-down-";
 
@@ -925,6 +926,10 @@ pub fn rebase_row_id(index: usize) -> SharedString {
 
 pub fn rebase_message_id(index: usize) -> SharedString {
     SharedString::from(format!("{REBASE_MESSAGE_PREFIX}{index}"))
+}
+
+pub fn rebase_action_item_id(index: usize, slug: &str) -> SharedString {
+    SharedString::from(format!("{REBASE_ACTION_ITEM_PREFIX}{index}-{slug}"))
 }
 
 pub fn rebase_up_id(index: usize) -> SharedString {

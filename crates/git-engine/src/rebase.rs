@@ -467,6 +467,7 @@ struct RangeCommit {
     subject: Option<String>,
     author: String,
     timestamp: i64,
+    offset_minutes: i32,
 }
 
 struct SequencerRepository {
@@ -595,6 +596,7 @@ pub fn build_rebase_plan(
             message: commit.subject,
             author: Some(commit.author),
             timestamp: Some(commit.timestamp),
+            offset_minutes: commit.offset_minutes,
         })
         .collect();
 
@@ -2195,7 +2197,8 @@ fn commit_range(
         let signature = commit.author();
         let author = String::from_utf8_lossy(signature.name_bytes()).into_owned();
         let timestamp = signature.when().seconds();
-        range.push(RangeCommit { oid, subject, author, timestamp });
+        let offset_minutes = signature.when().offset_minutes();
+        range.push(RangeCommit { oid, subject, author, timestamp, offset_minutes });
     }
     if range.is_empty() {
         return Err(rebase_error(operation, EMPTY_RANGE_DETAIL));

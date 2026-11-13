@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Rgba, Stateful, Window, div, px, rgb};
+use gpui::{App, ClickEvent, Div, Rgba, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{IconName, icon, pressable, text_tooltip};
 use crate::theme;
@@ -12,12 +12,13 @@ pub enum IconButtonKind {
 }
 
 pub fn icon_button(
-    id: &'static str,
+    id: impl Into<SharedString>,
     name: IconName,
     label: &'static str,
     kind: IconButtonKind,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
+    let id: SharedString = id.into();
     let palette = theme::palette();
     let (frame, color, enabled, hoverable) = match kind {
         IconButtonKind::Chrome { enabled } => (
@@ -47,11 +48,11 @@ pub fn icon_button(
     };
     pressable(
         frame.flex().flex_none().items_center().justify_center().child(icon(name, color)),
-        id,
+        id.clone(),
         enabled,
         on_click,
     )
-    .debug_selector(move || id.to_owned())
+    .debug_selector(move || id.to_string())
     .tooltip(text_tooltip(label))
     .when(hoverable, |button| button.hover(|hover| hover.bg(rgb(palette.surface_raised))))
 }

@@ -1,8 +1,8 @@
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecovery,
-    RebaseRecoveryEntry, RebaseRecoveryPhase,
+    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseAction,
+    RebaseRecovery, RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -33,6 +33,7 @@ pub enum OperationRefusal {
     EmptyName,
     RootCommit,
     InvalidMainline,
+    InvalidRebaseDate,
 }
 
 impl OperationRefusal {
@@ -58,6 +59,7 @@ impl OperationRefusal {
             Self::EmptyName => copy::REFUSAL_EMPTY_NAME,
             Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
             Self::InvalidMainline => copy::REFUSAL_INVALID_MAINLINE,
+            Self::InvalidRebaseDate => copy::REFUSAL_INVALID_REBASE_DATE,
         }
     }
 }
@@ -89,7 +91,9 @@ pub enum OperationAction {
     NextHunk,
     SubmitConflicts,
     CloseConflicts,
-    CycleStep(usize),
+    ToggleStepMenu(usize),
+    CloseStepMenu,
+    SetStepAction(usize, RebaseAction),
     EditStep(usize),
     SelectStep(usize),
     DropStep(usize, usize),

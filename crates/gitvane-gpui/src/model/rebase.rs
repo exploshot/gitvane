@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use chrono::DateTime;
 use shared_types::{RebaseAction, RebasePlan};
 use workspace_runtime::mutations::MutationOperation;
 
+use super::graph::timestamp_label;
 use super::operations::{OperationPlan, OperationRefusal};
 use crate::copy;
 use crate::theme;
@@ -47,6 +47,7 @@ pub struct RebaseRow {
     pub dropped: bool,
     pub message: Option<String>,
     pub editing: bool,
+    pub menu_open: bool,
     pub can_up: bool,
     pub can_down: bool,
 }
@@ -55,7 +56,9 @@ pub struct RebaseRow {
 pub struct RebaseDraft {
     plan: RebasePlan,
     subjects: HashMap<String, Option<String>>,
+    dates: HashMap<String, Option<String>>,
     editing: Option<usize>,
+    menu: Option<usize>,
     selected: Option<usize>,
     page: usize,
     upstream_text: String,
@@ -74,21 +77,14 @@ pub fn action_label(action: RebaseAction) -> &'static str {
     }
 }
 
-fn next_action(action: RebaseAction) -> RebaseAction {
-    match action {
-        RebaseAction::Pick => RebaseAction::Reword,
-        RebaseAction::Reword => RebaseAction::Edit,
-        RebaseAction::Edit => RebaseAction::Squash,
-        RebaseAction::Squash => RebaseAction::Fixup,
-        RebaseAction::Fixup => RebaseAction::Drop,
-        RebaseAction::Drop => RebaseAction::Pick,
-    }
-}
-
-fn step_date(timestamp: i64) -> Option<String> {
-    DateTime::from_timestamp(timestamp, 0)
-        .map(|time| time.format(copy::COMMIT_DATE_FORMAT).to_string())
-}
+pub const REBASE_ACTIONS: [RebaseAction; 6] = [
+    RebaseAction::Pick,
+    RebaseAction::Reword,
+    RebaseAction::Edit,
+    RebaseAction::Squash,
+    RebaseAction::Fixup,
+    RebaseAction::Drop,
+];
 
 pub fn short_oid(oid: &str) -> String {
     oid.chars().take(theme::SHORT_SHA_LEN).collect()
@@ -101,12 +97,25 @@ impl RebaseDraft {
         }
         let subjects =
             plan.steps.iter().map(|step| (step.commit_oid.clone(), step.message.clone())).collect();
+        let dates: HashMap<String, Option<String>> = plan
+            .steps
+            .iter()
+            .map(|step| {
+                step.timestamp
+                    .map(|timestamp| timestamp_label(timestamp, step.offset_minutes))
+                    .transpose()
+                    .map(|date| (step.commit_oid.clone(), date))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|_| OperationRefusal::InvalidRebaseDate)?;
         let upstream_text = plan.upstream_oid.clone();
         let head_text = plan.head_oid.clone();
         Ok(Self {
             plan,
             subjects,
+            dates,
             editing: None,
+            menu: None,
             selected: None,
             page: 0,
             upstream_text,
@@ -132,6 +141,7 @@ impl RebaseDraft {
             Some(page) => {
                 self.page = page;
                 self.editing = None;
+                self.menu = None;
                 self.selected = None;
                 true
             }
@@ -211,13 +221,14 @@ impl RebaseDraft {
                     subject,
                     preview,
                     author: step.author.clone(),
-                    when: step.timestamp.and_then(step_date),
+                    when: self.dates.get(&step.commit_oid).cloned().flatten(),
                     selected: self.selected == Some(index),
                     label: action_label(step.action),
                     folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                     dropped: matches!(step.action, RebaseAction::Drop),
                     message: step.message.clone().filter(|_| step.action == RebaseAction::Reword),
                     editing: self.editing == Some(index),
+                    menu_open: self.menu == Some(index),
                     can_up: index > 0,
                     can_down: index < last,
                 }
@@ -225,11 +236,20 @@ impl RebaseDraft {
             .collect()
     }
 
-    pub fn cycle_action(&mut self, index: usize) -> bool {
+    pub fn toggle_menu(&mut self, index: usize) {
+        self.menu = if self.menu == Some(index) { None } else { Some(index) };
+    }
+
+    pub fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    pub fn set_action(&mut self, index: usize, action: RebaseAction) -> bool {
+        self.menu = None;
         let Some(step) = self.plan.steps.get_mut(index) else {
             return false;
         };
-        step.action = next_action(step.action);
+        step.action = action;
         if step.action == RebaseAction::Reword {
             step.message.get_or_insert_with(String::new);
         } else {
@@ -257,6 +277,8 @@ impl RebaseDraft {
         let step = self.plan.steps.remove(from);
         self.plan.steps.insert(to, step);
         self.editing = None;
+        self.menu = None;
+        self.page = to / REBASE_STEP_PAGE_SIZE;
         self.selected = self.selected.map(|selected| {
             if selected == from {
                 to
@@ -281,11 +303,7 @@ impl RebaseDraft {
         if self.editing.is_some() {
             return false;
         }
-        let moved = self.selected.is_some_and(|index| self.move_step(index, direction));
-        if let Some(selected) = self.selected.filter(|_| moved) {
-            self.page = selected / REBASE_STEP_PAGE_SIZE;
-        }
-        moved
+        self.selected.is_some_and(|index| self.move_step(index, direction))
     }
 
     pub fn begin_edit(&mut self, index: usize) -> bool {

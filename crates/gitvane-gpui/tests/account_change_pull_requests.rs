@@ -21,7 +21,10 @@ use store::{
 use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
-mod support;
+fn redraw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
 
 const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 200;
@@ -66,7 +69,7 @@ fn wait_for_notice(
 ) {
     let mut seen = None;
     for _ in 0..POLLS {
-        support::redraw(window);
+        redraw(window);
         seen = notice_line(view, window);
         if seen == Some(expected) {
             return;
@@ -113,7 +116,7 @@ fn mount<'a>(
     dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
     let mut ready = false;
     for _ in 0..POLLS {
-        support::redraw(window);
+        redraw(window);
         ready = shell.read_with(&*window, |shell, cx| {
             shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
         });

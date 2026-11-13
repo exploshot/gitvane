@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, rgb};
+use gpui::{Div, SharedString, Stateful, div, rgb};
 
 use crate::atoms::{action_button, action_click, muted_text, section_title};
 use crate::copy;
@@ -21,7 +21,7 @@ fn control(
     enabled: bool,
     action: PreviewAction,
     on_action: &RepositoryPullRequestsHandler,
-) -> Div {
+) -> Stateful<Div> {
     action_button(
         id,
         label,

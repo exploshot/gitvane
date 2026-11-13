@@ -180,10 +180,6 @@ impl Mounted<'_> {
         self.wait_until(selector, |mounted| mounted.present(selector));
     }
 
-    fn wait_until_absent(&mut self, selector: &str) {
-        self.wait_until(selector, |mounted| !mounted.present(selector));
-    }
-
     fn entries(&mut self) -> usize {
         self.messages.read_with(self.cx, |messages, _| messages.entries().len())
     }

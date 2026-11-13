@@ -909,7 +909,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 208] = [
     ("src/review_analysis_commands.rs", "review_precompute_work"),
     ("../crates/workspace-runtime/src/recent_repositories.rs", "classify"),
     // see NGG-323
-    ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "create_with_publish"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
     // see NGG-323
@@ -1109,7 +1109,7 @@ fn local_review_and_author_engine_helpers_have_unique_names() {
     for name in [
         "open_author_pull_request",
         "position_author_worktree",
-        "create_local_pull_request_impl",
+        "create_with_publish",
         "open_local_pull_request_impl",
         "list_admitted_local_agent_reviews",
         "settle_admitted_local_agent_suggestion",
@@ -1128,7 +1128,7 @@ fn local_review_and_author_git_sites_are_audited() {
     let sites = scan_library().sites;
     for entry in [
         ("../crates/workspace-runtime/src/agent_author.rs", "GitAuthor::open_author_pull_request"),
-        ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
+        ("../crates/workspace-runtime/src/local_review_quality.rs", "create_with_publish"),
         ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
         ("../crates/workspace-runtime/src/local_agent_review.rs", "accept_local_agent_suggestion"),
     ] {

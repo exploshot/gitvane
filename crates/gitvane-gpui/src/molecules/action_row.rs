@@ -19,11 +19,11 @@ pub fn action_row<A: Clone + 'static>(
         .gap_3()
         .text_sm()
         .child(name_column().truncate().child(SharedString::from(label.to_owned())))
-        .child(div().flex_1().min_w_0().truncate().child(muted_text(detail.to_owned())))
+        .child(div().flex_1().min_w_0().child(muted_text(detail.to_owned())))
         .children(actions.iter().map(|(action, label)| {
             let id = action_id(label);
             let selector = id.to_string();
-            div().debug_selector(move || selector).child(text_action(
+            div().debug_selector(move || selector).flex_shrink_0().child(text_action(
                 id,
                 *label,
                 true,

@@ -80,7 +80,7 @@ pub fn management_panel(
 fn management_list(body: &ManagementBody, on_action: &ManagementHandler) -> Div {
     match body {
         ManagementBody::Loading => {
-            div().child(empty_state(copy::MANAGEMENT_LOADING, None, MANAGEMENT_NOTICE_SELECTOR))
+            div().child(empty_state(copy::MANAGEMENT_PLACEHOLDER, None, MANAGEMENT_NOTICE_SELECTOR))
         }
         ManagementBody::Notice(line) => {
             div().child(empty_state(line, None, MANAGEMENT_NOTICE_SELECTOR))

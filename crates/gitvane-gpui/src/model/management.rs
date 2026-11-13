@@ -998,7 +998,7 @@ impl ManagementModel {
 
     pub fn body(&self, stashes: &[StashEntry]) -> ManagementBody {
         match self.tab {
-            None => ManagementBody::Notice(copy::MANAGEMENT_LOADING),
+            None => ManagementBody::Notice(copy::MANAGEMENT_PLACEHOLDER),
             Some(ManagementTab::Worktrees) => match &self.worktrees {
                 None => ManagementBody::Loading,
                 Some(Listing::Unavailable(_)) => {

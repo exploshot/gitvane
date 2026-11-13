@@ -80,18 +80,23 @@ impl RepositoryView {
             }
             PreviewAction::Close => model.close(),
         }
+        self.sync_preview_message(cx);
         cx.notify();
     }
 
     fn sync_preview_message(&mut self, cx: &mut Context<Self>) {
         let group = format!("{}:{}", copy::PREVIEW_UNAVAILABLE_GROUP, self.path.display());
         let line = self.repository_pull_requests.preview().unavailable_message();
-        self.messages.update(cx, |messages, cx| {
-            messages.dismiss_group(&group, cx);
-            if let Some(line) = line {
-                let key = MessageKey { group, kind: MessageKind::PreviewUnavailable, code: None };
+        self.messages.update(cx, |messages, cx| match line {
+            Some(line) => {
+                let key = MessageKey {
+                    group,
+                    kind: MessageKind::PreviewUnavailable,
+                    code: Some(line.to_owned()),
+                };
                 messages.push_keyed(key, line, None, cx);
             }
+            None => messages.dismiss_group(&group, cx),
         });
     }
 
@@ -153,10 +158,13 @@ impl RepositoryView {
                     match outcome {
                         Ok(value) => {
                             apply(view, value);
-                            view.sync_preview_message(cx);
+                            if view.repository_pull_requests.preview().shows(number) {
+                                view.sync_preview_message(cx);
+                            }
                         }
                         Err(error) => {
                             view.repository_pull_requests.preview_mut().fail(number);
+                            view.sync_preview_message(cx);
                             view.report_operation_error(failure, &error, cx);
                         }
                     }

@@ -35,7 +35,6 @@ pub struct PreviewPanelView {
     pub number: u64,
     pub notice: Option<&'static str>,
     pub phase: Option<&'static str>,
-    pub failure: Option<&'static str>,
     pub endpoint: Option<String>,
     pub commands: Vec<String>,
     pub logs: Vec<String>,
@@ -272,16 +271,20 @@ impl PreviewModel {
         }
     }
 
+    pub fn shows(&self, number: u64) -> bool {
+        self.number == Some(number)
+    }
+
     pub fn unavailable_message(&self) -> Option<&'static str> {
-        let reason = match self.body.as_ref()? {
-            PreviewBody::Unavailable(reason) => reason,
+        match self.body.as_ref()? {
+            PreviewBody::Unavailable(reason) => Some(unavailable_line(*reason)),
             PreviewBody::Open(opened) => match &opened.session {
-                PreviewSessionOutcome::Unavailable(reason) => reason,
-                PreviewSessionOutcome::Session(_) | PreviewSessionOutcome::Absent => return None,
+                PreviewSessionOutcome::Unavailable(reason) => Some(unavailable_line(*reason)),
+                PreviewSessionOutcome::Session(session) => session.failure.map(failure_line),
+                PreviewSessionOutcome::Absent => None,
             },
-            PreviewBody::Opening => return None,
-        };
-        Some(unavailable_line(*reason))
+            PreviewBody::Opening => None,
+        }
     }
 
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
@@ -337,7 +340,6 @@ impl PreviewModel {
         match &opened.session {
             PreviewSessionOutcome::Session(session) => {
                 view.phase = Some(phase_line(session.phase));
-                view.failure = session.failure.map(failure_line);
                 view.endpoint = session.endpoint.clone();
                 view.logs = log_tail(session);
                 view.dropped_log_bytes = session.dropped_log_bytes;

@@ -10,7 +10,6 @@ pub const CLONE_DESTINATION: &str = "Destination path";
 pub const CLONE_DESTINATION_PLACEHOLDER: &str = "/path/to/repo";
 pub const CLONE_BROWSE: &str = "Browse…";
 pub const CLONE_BROWSE_PROMPT: &str = "Choose clone location";
-pub const CLONE_BROWSE_FAILED: &str = "Could not choose a clone destination folder.";
 pub const CLONE_START: &str = "Clone";
 pub const CLONE_CANCEL_FAILED: &str = "Could not cancel the clone.";
 pub const CLONE_START_FAILED: &str = "Could not start the clone.";

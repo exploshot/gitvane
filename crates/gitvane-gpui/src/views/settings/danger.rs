@@ -8,9 +8,9 @@ use super::SettingsView;
 use crate::atoms::{action_button, muted_text, section_title};
 use crate::copy;
 use crate::element_ids::{DANGER_RESET_CONFIRMATION, DANGER_RESET_ID, DANGER_ZONE_SELECTOR};
+use crate::organisms::{danger_panel, discard_confirmation};
 
 const DANGER_ZONE_CATEGORY: SettingCategory = SettingCategory::Git;
-use crate::organisms::{danger_panel, discard_confirmation};
 
 impl SettingsView {
     fn resettable_keys(&self) -> Vec<&'static str> {

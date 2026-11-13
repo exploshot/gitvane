@@ -420,15 +420,6 @@ impl SettingsDocument {
     }
 }
 
-pub fn save_edit(
-    store: &SqlStore,
-    common: Option<&Path>,
-    scope: SettingScope,
-    edit: SettingEdit,
-) -> Result<()> {
-    save_edits(store, common, scope, vec![edit])
-}
-
 pub fn save_edits(
     store: &SqlStore,
     common: Option<&Path>,

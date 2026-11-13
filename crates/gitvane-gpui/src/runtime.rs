@@ -255,6 +255,12 @@ impl LocalClones {
     }
 }
 
+fn spawn_refresh(handle: &Handle, service: DashboardService) {
+    handle.spawn(async move {
+        service.refresh().await;
+    });
+}
+
 #[derive(Clone)]
 pub struct DashboardRuntime {
     handle: Handle,
@@ -342,10 +348,7 @@ impl DashboardRuntime {
     }
 
     pub fn refresh(&self) {
-        let service = self.service.clone();
-        self.handle.spawn(async move {
-            service.refresh().await;
-        });
+        spawn_refresh(&self.handle, self.service.clone());
     }
 
     pub fn reopen_remote(&self, path: String) -> RuntimeFuture<ReopenOutcome> {
@@ -994,10 +997,7 @@ impl RepositoryRuntime {
     }
 
     pub fn refresh_recents(&self) {
-        let session = Arc::clone(&self.session);
-        self.handle.spawn(async move {
-            session.service().refresh().await;
-        });
+        spawn_refresh(&self.handle, self.session.service().clone());
     }
 
     pub fn revoke_repository_grant(&self, identity: String) -> RuntimeFuture<bool> {

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{App, ClipboardItem, Div, div, rgb};
+use gpui::{App, ClipboardItem, Div, SharedString, div, rgb};
 use shared_types::remote_consent::RemoteDeploymentConsentRequest;
 
 use crate::atoms::ClickHandler;

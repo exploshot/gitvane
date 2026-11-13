@@ -2378,6 +2378,10 @@ impl RepositoryView {
         self.subview
     }
 
+    pub fn stack_model(&self) -> &StackModel {
+        &self.stack
+    }
+
     pub fn selected_commit(&self) -> Option<&str> {
         self.graph_selected.as_deref()
     }

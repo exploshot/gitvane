@@ -1,706 +1,508 @@
-use gitvane_core::stack_panel::StackPanelData;
+use std::path::Path;
+use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::{Duration, SystemTime};
 
-use gitvane_gpui::atoms::BadgeTone;
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::stack_panel::{adopt_candidate, create_named_stack, read_stack_panel};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    STACK_APPLY_ID, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
-    STACK_NOTICE_SELECTOR, STACK_PREVIEW_ID, STACK_RENAME_ID, stack_chip_id, stack_preview_id,
-    stack_restore_id, stack_row_id,
+    REPOSITORY_SUBVIEW_ID, STACK_APPLY_ID, STACK_CENTRE_SELECTOR, STACK_CONFIRM_ID,
+    STACK_EMPTY_SELECTOR, STACK_FORM_SELECTOR, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR,
+    STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
+    STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR,
+    STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
+    STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
+    STACK_WALK_POSITION_SELECTOR, stack_card_part_id, stack_inspector_field_id, stack_mode_id,
+    stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
 };
-use gitvane_gpui::model::{
-    StackAction, StackBody, StackChip, StackField, StackForm, StackModel, StackPlan, StackRefusal,
-    StackSections,
-};
-use gitvane_gpui::organisms::{StackHandler, stack_panel};
-use gpui::prelude::*;
-use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
-use shared_types::{
-    PrQueryState, PrReviewDecision, Stack, StackBranchCommit, StackBranchPullRequest,
-    StackBranchSummary, StackDiscoveryRejection, StackDiscoveryState, StackEdge, StackId,
-    StackListing, StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict,
-    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
-    StackPauseReason, StackPreview, StackProvenance, StackReconciliation, StackRestorePoint,
-    StackRestorePointBranch, StackRestorePointRefusal, StackRestorePointStatus,
-};
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::managed::ManagedBackend;
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::times::epoch_seconds;
+use gitvane_gpui::model::{RepositorySubview, StackBody, StackMode, StackSections};
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme;
+use gitvane_gpui::views::{AppShell, DashboardView};
+use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px, size};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
+mod click_support;
 mod support;
 
-const HOST_WIDTH_PX: f32 = 900.0;
-const STACK_ID: &str = "stack-1";
-const OPERATION_ID: &str = "operation-1";
+const NULL_DEVICE: &str = "/dev/null";
+const READY_POLLS: usize = 200;
+const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const WINDOW_WIDTH_PX: f32 = 1920.0;
+const WINDOW_HEIGHT_PX: f32 = 1080.0;
+const CHAIN: [&str; 3] = ["feat-a", "feat-b", "feat-c"];
+const SIDE_BRANCH: &str = "side";
+const SIDE_STACK_NAME: &str = "Side work";
 const TRUNK: &str = "main";
-const FIRST_BRANCH: &str = "feature-a";
-const SECOND_BRANCH: &str = "feature-b";
-const OID: &str = "0123456789abcdef0123456789abcdef01234567";
-const EXPECTED_BRANCH_ROWS: usize = 2;
-const EXPECTED_PAUSED_ACTIONS: usize = 3;
-const WRITTEN_AT_UNIX_MS: i64 = 1_781_524_800_000;
-const WRITTEN_YEAR_MONTH: &str = "/2026";
-const STACK_NAME: &str = "payments";
+const CHAIN_BRANCHES: usize = 3;
+const STACKS: usize = 2;
+const MODE_TABS: usize = 3;
+const SUMMARY_PILLS: usize = 3;
+const TABLE_COLUMNS: [&str; 7] = ["number", "branch", "state", "pr", "parent", "tip", "ahead"];
+const CARD_PARTS: [&str; 4] = ["health", "count", "provenance", "shape"];
+const INSPECTOR_SLUGS: [&str; 4] = ["state", "parent-fork", "tip", "children"];
+const TOLERANCE_PX: f32 = 1.0;
 
-fn node(branch: &str) -> StackNode {
-    StackNode { branch_name: branch.to_owned(), tip_oid: OID.to_owned(), provider_binding: None }
+fn git(directory: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
-fn stack() -> Stack {
-    Stack {
-        id: StackId::new(STACK_ID.to_owned()),
-        repository_identity: "/work/repo".to_owned(),
-        trunk_branch: TRUNK.to_owned(),
-        display_name: Some(STACK_NAME.to_owned()),
-        schema_version: shared_types::STACK_SCHEMA_VERSION,
-        provenance: StackProvenance::Native {},
-        nodes: vec![node(FIRST_BRANCH), node(SECOND_BRANCH)],
-        edges: Vec::new(),
-        native_chain_overrides: Vec::new(),
-        frozen_branches: Vec::new(),
+fn commit(directory: &Path, file: &str) {
+    std::fs::write(directory.join(file), format!("{file}\n")).expect("file");
+    git(directory, &["add", file]);
+    git(directory, &["commit", "--quiet", "-m", file]);
+}
+
+fn fixture() -> (tempfile::TempDir, Runtime) {
+    let root = tempfile::tempdir().expect("directory");
+    git(root.path(), &["init", "--quiet", "--initial-branch", TRUNK, "repository"]);
+    let repository = root.path().join("repository");
+    git(&repository, &["config", "user.name", "Ada"]);
+    git(&repository, &["config", "user.email", "ada@example.com"]);
+    commit(&repository, "base.txt");
+    for branch in CHAIN {
+        git(&repository, &["switch", "--quiet", "-c", branch]);
+        commit(&repository, &format!("{branch}.txt"));
     }
+    git(&repository, &["switch", "--quiet", TRUNK]);
+    git(&repository, &["switch", "--quiet", "-c", SIDE_BRANCH]);
+    commit(&repository, "side.txt");
+    git(&repository, &["switch", "--quiet", TRUNK]);
+    commit(&repository, "trunk-moved.txt");
+    (root, Runtime::new().expect("tokio runtime"))
 }
 
-fn summary(branch: &str, checked_out: bool) -> StackBranchSummary {
-    StackBranchSummary {
-        branch_name: branch.to_owned(),
-        parent_branch: TRUNK.to_owned(),
-        parent_tip_oid: None,
-        base_oid: None,
-        tip_oid: Some(OID.to_owned()),
-        ahead: 2,
-        behind: 0,
-        files_changed: 3,
-        additions: 10,
-        deletions: 4,
-        commits: Vec::new(),
-        commits_truncated: false,
-        checked_out,
-        can_adopt_tip: false,
-        pull_request: None,
-        unavailable: None,
+struct Mounted<'a> {
+    shell: Entity<AppShell>,
+    dashboard: Entity<DashboardView>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl Mounted<'_> {
+    fn redraw(&mut self) {
+        support::redraw(self.cx);
     }
-}
 
-fn paused_operation() -> StackOperation {
-    StackOperation {
-        id: StackOperationId::new(OPERATION_ID.to_owned()),
-        stack_id: StackId::new(STACK_ID.to_owned()),
-        kind: StackOperationKind::Restack,
-        state: StackOperationState::Paused {
-            pauses: vec![StackPause {
-                branch_name: SECOND_BRANCH.to_owned(),
-                worktree_path: "/work/repo".to_owned(),
-                conflicted_paths: vec!["a.rs".to_owned()],
-                diverged_paths: Vec::new(),
-                blocked_descendants: Vec::new(),
-                reason: StackPauseReason::Conflict,
-            }],
-        },
-        steps: Vec::new(),
-        merge_base_collapses: Vec::new(),
-        created_at_unix_ms: 0,
-        updated_at_unix_ms: 0,
+    fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        support::bounds(self.cx, selector.to_owned())
     }
-}
 
-fn data(operations: Vec<StackOperation>) -> StackPanelData {
-    let stack = stack();
-    StackPanelData {
-        listing: StackListing {
-            stacks: vec![stack.clone()],
-            candidates: Vec::new(),
-            rejected: Vec::new(),
-            discovery_state: StackDiscoveryState::Available,
-        },
-        operations,
-        selected: Some(stack),
-        summaries: vec![summary(FIRST_BRANCH, true), summary(SECOND_BRANCH, false)],
-        reconciliations: vec![StackReconciliation {
-            branch_name: SECOND_BRANCH.to_owned(),
-            outcome: StackNodeOutcome::Conflicted,
-        }],
-        restore_points: vec![StackRestorePoint {
-            operation_id: StackOperationId::new(OPERATION_ID.to_owned()),
-            stack_id: Some(StackId::new(STACK_ID.to_owned())),
-            branches: Vec::new(),
-            written_at_unix_ms: None,
-            status: StackRestorePointStatus::Restorable,
-        }],
+    fn present(&mut self, selector: &str) -> bool {
+        self.bounds(selector).is_some()
     }
-}
 
-fn model(operations: Vec<StackOperation>) -> StackModel {
-    let mut model = StackModel::default();
-    model.set_data(data(operations));
-    model
-}
-
-fn sections(model: &StackModel) -> StackSections {
-    match model.body() {
-        StackBody::Sections(sections) => *sections,
-        other => panic!("expected sections, got {other:?}"),
+    fn click(&mut self, selector: &str) {
+        click_support::click(self.cx, selector.to_owned());
+        self.redraw();
     }
-}
 
-fn preview() -> StackPreview {
-    StackPreview {
-        root_branch: None,
-        stack_id: StackId::new(STACK_ID.to_owned()),
-        operation_kind: StackOperationKind::Restack,
-        affected_refs: Vec::new(),
-        nodes: vec![StackNodePreview {
-            branch_name: FIRST_BRANCH.to_owned(),
-            verdict: StackNodePreviewVerdict::Clean,
-            merge_base_collapse: None,
-        }],
-        before_edges: Vec::new(),
-        after_edges: Vec::new(),
+    fn repository(&mut self) -> Entity<gitvane_gpui::views::RepositoryView> {
+        self.shell
+            .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
+            .expect("repository view")
     }
-}
 
-#[test]
-fn branch_rows_show_outcome_and_offer_checkout_only_elsewhere() {
-    let sections = sections(&model(Vec::new()));
-    assert_eq!(sections.branches.len(), EXPECTED_BRANCH_ROWS);
-    let [current, other] = sections.branches.as_slice() else {
-        panic!("two branch rows expected");
-    };
-    assert_eq!(current.actions, vec![(StackAction::History(0), copy::STACK_ACTION_HISTORY)]);
-    assert!(current.detail.contains(copy::STACK_CHECKED_OUT));
-    assert_eq!(
-        other.actions,
-        vec![
-            (StackAction::Checkout(1), copy::STACK_ACTION_CHECKOUT),
-            (StackAction::History(1), copy::STACK_ACTION_HISTORY),
-        ]
-    );
-    assert_eq!(
-        other.chips,
-        vec![StackChip {
-            label: copy::STACK_OUTCOME_CONFLICTED.to_owned(),
-            tone: BadgeTone::Danger
-        }]
-    );
-    assert_eq!(current.chips[0].label, copy::STACK_OUTCOME_UNKNOWN);
-}
-
-#[test]
-fn checkout_plan_names_the_stack_branch() {
-    let model = model(Vec::new());
-    assert_eq!(model.checkout_plan(1), Ok(StackPlan::Checkout(SECOND_BRANCH.to_owned())));
-    assert_eq!(model.checkout_plan(EXPECTED_BRANCH_ROWS), Err(StackRefusal::UnknownRow));
-}
-
-#[test]
-fn apply_needs_a_preview_and_a_confirmation() {
-    let mut model = model(Vec::new());
-    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
-    model.set_preview(preview());
-    let sections = sections(&model);
-    assert_eq!(sections.preview.len(), 1);
-    assert!(sections.can_apply);
-    assert_eq!(model.request_apply(), Ok(()));
-    assert_eq!(model.confirmation().map(|text| text.title), Some(copy::STACK_CONFIRM_APPLY_TITLE));
-    assert!(matches!(model.confirm(), Some(StackPlan::Apply(..))));
-    model.clear_preview();
-    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
-}
-
-#[test]
-fn reload_keeps_a_preview_only_while_its_stack_is_selected() {
-    let mut model = model(Vec::new());
-    model.set_preview(preview());
-    model.set_data(data(Vec::new()));
-    assert_eq!(sections(&model).preview.len(), 1);
-    let mut reloaded = data(Vec::new());
-    reloaded.selected = None;
-    model.set_data(reloaded);
-    let sections = sections(&model);
-    assert_eq!(sections.stacks.len(), 1);
-    assert!(sections.preview.is_empty());
-    assert_eq!(model.request_apply(), Err(StackRefusal::NoPreview));
-}
-
-#[test]
-fn paused_operation_offers_continue_skip_and_abort_on_the_paused_branch() {
-    let model = model(vec![paused_operation()]);
-    let sections = sections(&model);
-    assert_eq!(sections.operations.len(), 1);
-    assert_eq!(sections.operations[0].actions.len(), EXPECTED_PAUSED_ACTIONS);
-    assert_eq!(
-        model.continue_plan(0),
-        Ok(StackPlan::Continue {
-            operation_id: OPERATION_ID.to_owned(),
-            branch_name: SECOND_BRANCH.to_owned(),
-        })
-    );
-    assert_eq!(
-        model.skip_plan(0),
-        Ok(StackPlan::Skip {
-            operation_id: OPERATION_ID.to_owned(),
-            branch_name: SECOND_BRANCH.to_owned(),
-        })
-    );
-}
-
-#[test]
-fn abort_and_restore_wait_for_confirmation() {
-    let mut model = model(vec![paused_operation()]);
-    assert!(model.confirmation().is_none());
-    assert_eq!(model.request_abort(0), Ok(()));
-    assert_eq!(model.confirmation().map(|text| text.title), Some(copy::STACK_CONFIRM_ABORT_TITLE));
-    assert_eq!(model.confirm(), Some(StackPlan::Abort(OPERATION_ID.to_owned())));
-    assert!(model.confirmation().is_none());
-    assert_eq!(model.request_restore(0), Ok(()));
-    model.cancel();
-    assert_eq!(model.confirm(), None);
-    assert_eq!(model.request_restore(1), Err(StackRefusal::UnknownRow));
-}
-
-#[test]
-fn rename_and_create_take_free_text_fields() {
-    let mut model = model(Vec::new());
-    assert_eq!(model.rename_plan(), Err(StackRefusal::Rename));
-    assert_eq!(model.create_plan(), Err(StackRefusal::Create));
-    model.set_draft(StackField::Name, " Payments refactor ".to_owned());
-    assert!(
-        matches!(model.rename_plan(), Ok(StackPlan::Rename(_, name)) if name == "Payments refactor")
-    );
-    assert_eq!(model.create_plan(), Err(StackRefusal::Create));
-    model.set_draft(StackField::Trunk, TRUNK.to_owned());
-    model.set_draft(StackField::Initial, FIRST_BRANCH.to_owned());
-    assert_eq!(
-        model.create_plan(),
-        Ok(StackPlan::Create {
-            name: "Payments refactor".to_owned(),
-            trunk_branch: TRUNK.to_owned(),
-            initial_branch: FIRST_BRANCH.to_owned(),
-        })
-    );
-}
-
-#[test]
-fn restore_points_show_without_saved_stacks() {
-    let mut model = StackModel::default();
-    let mut orphaned = data(Vec::new());
-    orphaned.listing.stacks.clear();
-    orphaned.selected = None;
-    let expected = orphaned.restore_points.len();
-    model.set_data(orphaned);
-    let sections = sections(&model);
-    assert!(sections.stacks.is_empty());
-    assert_eq!(sections.restore_points.len(), expected);
-    assert_eq!(expected, 1);
-}
-
-#[test]
-fn unread_and_empty_listings_show_notices() {
-    let mut model = StackModel::default();
-    assert_eq!(model.body(), StackBody::Notice(copy::STACK_UNAVAILABLE));
-    model.begin_load();
-    assert_eq!(model.body(), StackBody::Loading);
-    let mut empty = data(Vec::new());
-    empty.listing.stacks.clear();
-    empty.selected = None;
-    empty.restore_points.clear();
-    model.set_data(empty);
-    assert_eq!(model.body(), StackBody::Empty);
-    assert_eq!(model.preview_plan(), Err(StackRefusal::NoSelection));
-}
-
-const THIRD_BRANCH: &str = "feature-c";
-const COMMIT_COUNT: usize = 2;
-const BRANCH_LANE: usize = 1;
-
-fn edge(child: &str, parent: &str) -> StackEdge {
-    StackEdge {
-        child_branch: child.to_owned(),
-        parent_branch: parent.to_owned(),
-        fork_oid: OID.to_owned(),
-        primary: true,
+    fn show(&mut self, subview: RepositorySubview) {
+        let view = self.repository();
+        view.update(&mut *self.cx, |view, cx| view.show_subview(subview, cx));
+        self.redraw();
     }
-}
 
-fn commit(subject: &str) -> StackBranchCommit {
-    StackBranchCommit { oid: OID.to_owned(), subject: subject.to_owned() }
-}
-
-fn listed_model(truncated: bool) -> StackModel {
-    let mut panel = data(Vec::new());
-    panel.summaries[1].commits = vec![commit("first"), commit("second")];
-    panel.summaries[1].commits_truncated = truncated;
-    let mut model = StackModel::default();
-    model.set_data(panel);
-    model
-}
-
-#[test]
-fn commit_list_expands_per_branch_and_locates_commits() {
-    let mut model = listed_model(true);
-    let collapsed = sections(&model);
-    assert!(!collapsed.branches.is_empty());
-    assert!(collapsed.branches.iter().all(|row| row.commits.is_empty()));
-    assert!(
-        collapsed.branches[1]
-            .actions
-            .contains(&(StackAction::ToggleCommits(1), copy::STACK_ACTION_SHOW_COMMITS))
-    );
-    assert_eq!(model.toggle_commits(1), Ok(()));
-    let expanded = sections(&model);
-    assert_eq!(expanded.branches[1].commits.len(), COMMIT_COUNT);
-    assert!(expanded.branches[1].more_commits);
-    assert!(expanded.branches[0].commits.is_empty());
-    assert_eq!(expanded.branches[1].commits[1].action, StackAction::HistoryCommit(1, 1));
-    assert_eq!(model.history_oid(1, Some(1)), Ok(OID.to_owned()));
-    assert_eq!(model.history_oid(1, Some(COMMIT_COUNT)), Err(StackRefusal::UnknownRow));
-    assert_eq!(model.history_oid(0, None), Ok(OID.to_owned()));
-    assert_eq!(model.toggle_commits(1), Ok(()));
-    assert!(sections(&model).branches[1].commits.is_empty());
-    assert_eq!(model.toggle_commits(EXPECTED_BRANCH_ROWS), Err(StackRefusal::UnknownRow));
-}
-
-#[test]
-fn rejected_candidates_are_listed_with_their_reason() {
-    let mut panel = data(Vec::new());
-    panel.listing.rejected = vec![StackDiscoveryRejection {
-        branch_names: vec![FIRST_BRANCH.to_owned(), SECOND_BRANCH.to_owned()],
-        reason: "ambiguous parent".to_owned(),
-    }];
-    let mut model = StackModel::default();
-    model.set_data(panel);
-    let sections = sections(&model);
-    assert_eq!(sections.rejected.len(), 1);
-    assert!(sections.rejected[0].label.contains(SECOND_BRANCH));
-    assert_eq!(sections.rejected[0].detail, "ambiguous parent");
-}
-
-#[test]
-fn lane_rails_fork_a_second_lane_for_sibling_branches() {
-    let mut panel = data(Vec::new());
-    let mut forked = stack();
-    forked.nodes.push(node(THIRD_BRANCH));
-    forked.edges = vec![edge(SECOND_BRANCH, FIRST_BRANCH), edge(THIRD_BRANCH, FIRST_BRANCH)];
-    panel.selected = Some(forked);
-    panel.summaries.push(summary(THIRD_BRANCH, false));
-    let mut model = StackModel::default();
-    model.set_data(panel);
-    let rows = sections(&model).branches;
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0].label, FIRST_BRANCH);
-    assert_eq!(rows[0].rail.node_lane, 0);
-    assert!(rows.iter().all(|row| !row.rail.segments.is_empty()));
-    assert!(rows.iter().any(|row| row.rail.node_lane == BRANCH_LANE));
-    assert!(rows[0].rail.segments.iter().any(|segment| segment.from_lane != segment.to_lane));
-}
-
-#[test]
-fn stack_rails_name_their_own_display_row_for_both_ends() {
-    let mut panel = data(Vec::new());
-    let mut forked = stack();
-    forked.nodes.push(node(THIRD_BRANCH));
-    forked.edges = vec![edge(SECOND_BRANCH, FIRST_BRANCH), edge(THIRD_BRANCH, FIRST_BRANCH)];
-    panel.selected = Some(forked);
-    panel.summaries.push(summary(THIRD_BRANCH, false));
-    let mut model = StackModel::default();
-    model.set_data(panel);
-    let rows = sections(&model).branches;
-    let segments: Vec<(usize, &workspace_runtime::graph_rows::RailSegment)> = rows
-        .iter()
-        .enumerate()
-        .flat_map(|(row, entry)| entry.rail.segments.iter().map(move |segment| (row, segment)))
-        .collect();
-    assert!(segments.len() >= rows.len());
-    assert!(segments.iter().all(|(row, segment)| {
-        segment.child_row == *row
-            && segment.parent_row == *row
-            && segment.parent_lane == segment.to_lane
-    }));
-}
-
-struct Host {
-    body: StackBody,
-    form: StackForm,
-    can_rename: bool,
-}
-
-impl Render for Host {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let handler: StackHandler = Rc::new(|_, _| {});
-        let inputs =
-            self.form.fields().iter().map(|field| div().id(("field", *field as usize))).collect();
-        div().w(px(HOST_WIDTH_PX)).child(stack_panel(
-            &self.body,
-            self.form,
-            self.can_rename,
-            inputs,
-            None,
-            &handler,
-        ))
+    fn body(&mut self) -> StackBody {
+        let now = epoch_seconds(SystemTime::now());
+        self.repository().read_with(&*self.cx, |view, _| view.stack_model().body(now))
     }
-}
 
-fn mounted(body: StackBody) -> (TestAppContext, Host) {
-    (TestAppContext::single(), Host { body, form: StackForm::Closed, can_rename: false })
-}
-
-#[test]
-fn empty_state_names_the_missing_stacks_and_lists_no_cards() {
-    let mut empty = data(Vec::new());
-    empty.listing.stacks.clear();
-    empty.selected = None;
-    empty.restore_points.clear();
-    let mut model = StackModel::default();
-    model.set_data(empty);
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, STACK_NOTICE_SELECTOR.to_owned()).is_some());
-    assert!(support::bounds(window, stack_row_id(0)).is_none());
-}
-
-#[test]
-fn one_stack_is_a_selected_card_in_the_rail() {
-    let model = model(Vec::new());
-    let sections = sections(&model);
-    assert_eq!(sections.stacks.len(), 1);
-    let card = &sections.stacks[0];
-    assert_eq!(card.name, STACK_NAME);
-    assert_eq!(card.trunk, format!("{} {TRUNK}", copy::STACK_TRUNK));
-    assert_eq!(card.branches, copy::stack_branch_count(EXPECTED_BRANCH_ROWS));
-    assert!(card.selected);
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, stack_row_id(0)).is_some());
-    assert!(support::bounds(window, stack_row_id(1)).is_none());
-}
-
-#[test]
-fn a_second_stack_offers_selection_and_the_first_stays_selected() {
-    let mut two = data(Vec::new());
-    let mut other = stack();
-    other.id = StackId::new("stack-2".to_owned());
-    other.display_name = None;
-    two.listing.stacks.push(other);
-    let mut model = StackModel::default();
-    model.set_data(two);
-    let sections = sections(&model);
-    assert_eq!(sections.stacks.len(), 2);
-    assert!(sections.stacks[0].selected);
-    assert!(!sections.stacks[1].selected);
-    assert_eq!(sections.stacks[1].name, copy::STACK_UNNAMED);
-    assert_eq!(sections.stacks[1].action, StackAction::Select(1));
-    assert_eq!(model.selection_for(1), Ok("stack-2".to_owned()));
-}
-
-fn with_pull_request(request: StackBranchPullRequest) -> StackModel {
-    let mut with = data(Vec::new());
-    with.summaries[0].pull_request = Some(request);
-    let mut model = StackModel::default();
-    model.set_data(with);
-    model
-}
-
-#[test]
-fn per_branch_pull_request_state_becomes_toned_chips() {
-    let model = with_pull_request(StackBranchPullRequest {
-        state: PrQueryState::Open,
-        ci_status: Some("passing".to_owned()),
-        review_decision: Some(PrReviewDecision::ChangesRequested),
-        stale: true,
-    });
-    let sections = sections(&model);
-    let chips = &sections.branches[0].chips;
-    assert_eq!(
-        chips,
-        &vec![
-            StackChip { label: copy::STACK_OUTCOME_UNKNOWN.to_owned(), tone: BadgeTone::Neutral },
-            StackChip { label: copy::STACK_PR_OPEN.to_owned(), tone: BadgeTone::Success },
-            StackChip { label: copy::STACK_REVIEW_CHANGES.to_owned(), tone: BadgeTone::Danger },
-            StackChip { label: "passing".to_owned(), tone: BadgeTone::Neutral },
-            StackChip { label: copy::STACK_PR_STALE.to_owned(), tone: BadgeTone::Warning },
-        ]
-    );
-    assert!(!sections.branches[0].detail.contains(copy::STACK_PR_OPEN));
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    let mut found = 0;
-    for position in 0..chips.len() {
-        assert!(support::bounds(window, stack_chip_id(0, position)).is_some());
-        found += 1;
+    fn sections(&mut self) -> StackSections {
+        match self.body() {
+            StackBody::Sections(sections) => *sections,
+            other => panic!("expected sections, got {other:?}"),
+        }
     }
-    assert_eq!(found, chips.len());
-    assert!(found >= 2);
-    assert!(support::bounds(window, stack_chip_id(0, chips.len())).is_none());
-}
 
-fn with_restore_points(points: Vec<StackRestorePoint>) -> StackModel {
-    let mut with = data(Vec::new());
-    with.restore_points = points;
-    let mut model = StackModel::default();
-    model.set_data(with);
-    model
-}
+    fn form_subject(&mut self) -> Option<String> {
+        self.repository().read_with(&*self.cx, |view, _| view.stack_model().form_subject())
+    }
 
-fn restore_point(
-    stack_id: Option<&str>,
-    branches: &[&str],
-    status: StackRestorePointStatus,
-) -> StackRestorePoint {
-    StackRestorePoint {
-        operation_id: StackOperationId::new(OPERATION_ID.to_owned()),
-        stack_id: stack_id.map(|id| StackId::new(id.to_owned())),
-        branches: branches
+    fn jobs_started(&mut self) -> u64 {
+        self.dashboard
+            .read_with(&*self.cx, |dashboard, cx| dashboard.jobs().read(cx).started_count())
+    }
+
+    fn settle(&mut self, mut done: impl FnMut(&mut Self) -> bool) -> bool {
+        for _ in 0..READY_POLLS {
+            if done(self) {
+                return true;
+            }
+            sleep(READY_POLL_INTERVAL);
+            self.redraw();
+        }
+        done(self)
+    }
+
+    fn open_stacks(&mut self) -> StackSections {
+        self.show(RepositorySubview::Stacks);
+        let loaded = self.settle(|mounted| matches!(mounted.body(), StackBody::Sections(_)));
+        assert!(loaded, "stacks never loaded");
+        self.redraw();
+        self.sections()
+    }
+
+    fn select_chain(&mut self) -> StackSections {
+        let sections = self.open_stacks();
+        assert_eq!(sections.stacks.len(), STACKS);
+        let chain = sections
+            .stacks
             .iter()
-            .map(|name| StackRestorePointBranch {
-                branch_name: (*name).to_owned(),
-                target_oid: OID.to_owned(),
+            .position(|card| card.name == copy::STACK_UNNAMED)
+            .expect("unnamed chain stack");
+        if !sections.stacks[chain].selected {
+            self.click(&stack_row_id(chain));
+            let selected = self.settle(|mounted| {
+                matches!(mounted.body(), StackBody::Sections(sections)
+                    if sections.stacks.get(chain).is_some_and(|card| card.selected))
+            });
+            assert!(selected, "chain stack never selected");
+            self.redraw();
+        }
+        self.sections()
+    }
+
+    fn resize(&mut self) {
+        self.cx.simulate_resize(size(px(WINDOW_WIDTH_PX), px(WINDOW_HEIGHT_PX)));
+        self.redraw();
+    }
+}
+
+fn mount<'a>(cx: &'a mut TestAppContext, tokio: &Runtime, root: &tempfile::TempDir) -> Mounted<'a> {
+    let data = root.path().join("state");
+    let database = Arc::new(store::open_app_sql_store(&data).expect("store"));
+    let session = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    Arc::clone(&database),
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
             })
-            .collect(),
-        written_at_unix_ms: Some(WRITTEN_AT_UNIX_MS),
-        status,
-    }
-}
-
-#[test]
-fn a_restore_point_resolves_to_its_stack_name_count_and_time() {
-    let model = with_restore_points(vec![restore_point(
-        Some(STACK_ID),
-        &[FIRST_BRANCH, SECOND_BRANCH],
-        StackRestorePointStatus::Restorable,
-    )]);
-    let sections = sections(&model);
-    assert_eq!(sections.restore_points.len(), 1);
-    let entry = &sections.restore_points[0];
-    assert_eq!(entry.label, copy::stack_restore_label(STACK_NAME));
-    assert!(!entry.label.contains(OPERATION_ID));
-    assert!(entry.detail.contains(&copy::stack_branch_count(2)));
-    assert!(entry.detail.contains(WRITTEN_YEAR_MONTH));
-    assert_eq!(entry.actions, vec![(StackAction::Restore(0), copy::STACK_ACTION_RESTORE)]);
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, stack_restore_id(0)).is_some());
-}
-
-#[test]
-fn a_refused_restore_point_names_its_reason_and_offers_no_undo() {
-    let model = with_restore_points(vec![
-        restore_point(
-            None,
-            &[FIRST_BRANCH],
-            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::TipDiverged },
-        ),
-        restore_point(
-            None,
-            &[],
-            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged },
-        ),
-    ]);
-    let sections = sections(&model);
-    assert_eq!(sections.restore_points.len(), 2);
-    let [diverged, changed] = sections.restore_points.as_slice() else {
-        panic!("two restore points expected");
-    };
-    assert_eq!(
-        diverged.label,
-        copy::stack_restore_label(&copy::stack_restore_missing_stack(FIRST_BRANCH))
+            .expect("session"),
     );
-    assert!(diverged.detail.contains(copy::STACK_REFUSED_TIP_DIVERGED));
-    assert!(diverged.actions.is_empty());
-    assert_eq!(changed.label, copy::stack_restore_label(copy::STACK_RESTORE_UNKNOWN_STACK));
-    assert!(changed.detail.contains(copy::STACK_REFUSED_STACK_CHANGED));
-}
-
-#[test]
-fn restore_confirmation_names_the_stack_not_the_raw_id() {
-    let mut model = with_restore_points(vec![restore_point(
-        Some(STACK_ID),
-        &[FIRST_BRANCH],
-        StackRestorePointStatus::Restorable,
-    )]);
-    assert_eq!(model.request_restore(0), Ok(()));
-    let text = model.confirmation();
-    assert_eq!(text.map(|text| text.subject), Some(copy::stack_restore_label(STACK_NAME)));
-    assert_eq!(model.confirm(), Some(StackPlan::Restore(OPERATION_ID.to_owned())));
-}
-
-#[test]
-fn the_form_is_closed_until_opened_and_prefills_the_name_on_rename() {
-    let mut model = model(Vec::new());
-    assert_eq!(model.form(), StackForm::Closed);
-    assert!(model.can_rename());
-    assert_eq!(model.open_rename(), Ok(()));
-    assert_eq!(model.form(), StackForm::Rename);
-    assert_eq!(model.draft(StackField::Name), STACK_NAME);
-    assert_eq!(StackForm::Rename.fields(), &[StackField::Name]);
-    assert_eq!(
-        model
-            .rename_plan()
-            .map(|plan| matches!(plan, StackPlan::Rename(_, ref name) if name == STACK_NAME)),
-        Ok(true)
+    let canonical =
+        tokio.block_on(session.open_repository(root.path().join("repository"))).expect("path");
+    seed_stacks(tokio, &session, &canonical);
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        Arc::clone(&database),
+        Arc::clone(ProviderEnvironment::from_store(Arc::clone(&database)).expect("env").provider()),
+        data,
     );
-    model.close_form();
-    assert_eq!(model.form(), StackForm::Closed);
-    assert_eq!(model.draft(StackField::Name), "");
-    model.open_create();
-    assert_eq!(model.form().fields().len(), 3);
-    assert_eq!(model.form().submit(), Some(StackAction::Create));
-    assert_eq!(StackForm::Closed.submit(), None);
-    assert!(StackForm::Closed.fields().is_empty());
+    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let messages = cx.new(|_| MessageCentre::new());
+    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
+    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let shell_dashboard = dashboard.clone();
+    let (shell, window_cx) = cx.add_window_view(move |_, cx| {
+        AppShell::new(shell_dashboard, messages, cx)
+            .with_repository(runtime, cx)
+            .with_settings(database, backend, cx)
+    });
+    dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
+    let mut mounted = Mounted { shell, dashboard, cx: window_cx };
+    let ready = mounted.settle(|mounted| {
+        mounted.shell.read_with(&*mounted.cx, |shell, cx| {
+            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
+        })
+    });
+    assert!(ready, "repository never became ready");
+    mounted.resize();
+    mounted
+}
+
+fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
+    tokio.block_on(async {
+        let listing = read_stack_panel(session, canonical.to_path_buf(), None)
+            .await
+            .expect("listing")
+            .listing;
+        let chain = listing
+            .candidates
+            .iter()
+            .find(|candidate| candidate.stack.nodes.len() == CHAIN_BRANCHES)
+            .expect("three-branch candidate");
+        let adopted =
+            adopt_candidate(session, canonical.to_path_buf(), chain.stack.id.as_str().to_owned())
+                .await
+                .expect("adopt");
+        assert_eq!(adopted.nodes.len(), CHAIN_BRANCHES);
+        create_named_stack(
+            session,
+            canonical.to_path_buf(),
+            SIDE_STACK_NAME.to_owned(),
+            TRUNK.to_owned(),
+            SIDE_BRANCH.to_owned(),
+        )
+        .await
+        .expect("create");
+    });
+}
+
+fn within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    let slack = px(TOLERANCE_PX);
+    inner.left() + slack >= outer.left()
+        && inner.right() <= outer.right() + slack
+        && inner.top() + slack >= outer.top()
+        && inner.bottom() <= outer.bottom() + slack
 }
 
 #[test]
-fn rename_is_refused_without_a_selected_stack() {
-    let mut model = StackModel::default();
-    assert!(!model.can_rename());
-    assert!(model.open_rename().is_err());
-    assert_eq!(model.form(), StackForm::Closed);
+fn the_stacks_subview_fills_its_container_at_full_hd_in_three_columns() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    mounted.open_stacks();
+    let container = mounted.bounds(REPOSITORY_SUBVIEW_ID).expect("subview container");
+    let panel = mounted.bounds(STACK_PANEL_SELECTOR).expect("panel");
+    let tolerance = px(TOLERANCE_PX);
+    assert!((panel.size.width - container.size.width).abs() <= tolerance);
+    assert!((panel.size.height - container.size.height).abs() <= tolerance);
+    let rail = mounted.bounds(STACK_RAIL_SELECTOR).expect("rail");
+    let centre = mounted.bounds(STACK_CENTRE_SELECTOR).expect("centre");
+    let side = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("side");
+    assert!(rail.right() <= centre.left() && centre.right() <= side.left());
+    assert!(within(rail, panel) && within(centre, panel) && within(side, panel));
+    assert_eq!(rail.size.width, px(theme::STACK_RAIL_WIDTH_PX));
+    assert_eq!(side.size.width, px(theme::STACK_INSPECTOR_WIDTH_PX));
+    assert!(centre.size.width > rail.size.width);
 }
 
 #[test]
-fn the_form_mounts_only_when_open_and_the_header_offers_create_and_rename() {
-    let model = model(Vec::new());
-    for (form, expected_fields) in
-        [(StackForm::Closed, 0), (StackForm::Create, 3), (StackForm::Rename, 1)]
-    {
-        let (mut cx, mut host) = mounted(model.body());
-        host.form = form;
-        host.can_rename = true;
-        let (_, window) = cx.add_window_view(move |_, _| host);
-        support::redraw(window);
+fn an_unnamed_stack_opens_rename_with_the_unnamed_label_as_its_subject() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    assert_eq!(sections.stacks.len(), STACKS);
+    mounted.click(STACK_RENAME_ID);
+    assert!(mounted.present(STACK_FORM_SELECTOR));
+    assert_eq!(mounted.form_subject().as_deref(), Some(copy::STACK_UNNAMED));
+}
+
+#[test]
+fn selecting_another_stack_closes_the_rename_form() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    assert_eq!(sections.stacks.len(), STACKS);
+    mounted.click(STACK_RENAME_ID);
+    assert!(mounted.present(STACK_FORM_SELECTOR));
+    let other = sections.stacks.iter().position(|card| !card.selected).expect("another stack");
+    mounted.click(&stack_row_id(other));
+    let closed = mounted.settle(|mounted| !mounted.present(STACK_FORM_SELECTOR));
+    assert!(closed, "the rename form stayed open for the previous stack");
+    assert_eq!(mounted.form_subject(), None);
+}
+
+#[test]
+fn loading_stacks_shows_no_inline_notice_and_runs_as_a_background_job() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let started = mounted.jobs_started();
+    mounted.show(RepositorySubview::Stacks);
+    assert_eq!(mounted.body(), StackBody::Idle);
+    for selector in [
+        STACK_EMPTY_SELECTOR,
+        STACK_UNAVAILABLE_SELECTOR,
+        STACK_RAIL_SELECTOR,
+        STACK_TABLE_SELECTOR,
+    ] {
+        assert!(!mounted.present(selector), "{selector} rendered while loading");
+    }
+    assert!(mounted.present(STACK_PANEL_SELECTOR));
+    assert!(mounted.jobs_started() > started, "no background job tracked the stack load");
+}
+
+#[test]
+fn a_missing_repository_renders_the_typed_unavailable_state_only() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    mounted.open_stacks();
+    mounted.show(RepositorySubview::History);
+    std::fs::rename(root.path().join("repository"), root.path().join("moved-away"))
+        .expect("rename");
+    mounted.show(RepositorySubview::Stacks);
+    let shown = mounted.settle(|mounted| mounted.present(STACK_UNAVAILABLE_SELECTOR));
+    assert!(shown, "unavailable state never rendered");
+    assert!(!mounted.present(STACK_EMPTY_SELECTOR));
+    assert!(!mounted.present(STACK_RAIL_SELECTOR));
+}
+
+#[test]
+fn the_title_block_shows_name_provenance_modes_summary_and_update_time() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    let title = sections.title.expect("title block");
+    assert_eq!(title.name, copy::STACK_UNNAMED);
+    assert_eq!(title.modes.len(), MODE_TABS);
+    assert_eq!(title.summary.len(), SUMMARY_PILLS);
+    let centre = mounted.bounds(STACK_CENTRE_SELECTOR).expect("centre");
+    let table = mounted.bounds(STACK_TABLE_SELECTOR).expect("table");
+    for selector in [
+        STACK_TITLE_SELECTOR,
+        STACK_PROVENANCE_SELECTOR,
+        STACK_SUBTITLE_SELECTOR,
+        STACK_SUMMARY_SELECTOR,
+        STACK_UPDATED_SELECTOR,
+    ] {
+        let found = mounted.bounds(selector).unwrap_or_else(|| panic!("{selector} missing"));
+        assert!(within(found, centre), "{selector}");
+        assert!(found.bottom() <= table.top() + px(TOLERANCE_PX), "{selector}");
+    }
+    for index in 0..MODE_TABS {
+        assert!(mounted.present(&stack_mode_id(index)), "mode tab {index}");
+    }
+    let tree = StackMode::ALL.iter().position(|mode| *mode == StackMode::Tree).expect("tree");
+    mounted.click(&stack_mode_id(tree));
+    assert!(!mounted.present(STACK_TABLE_SELECTOR));
+    mounted.click(&stack_mode_id(0));
+    assert!(mounted.present(STACK_TABLE_SELECTOR));
+}
+
+#[test]
+fn the_branch_table_lists_every_branch_with_all_columns() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    assert_eq!(sections.table.len(), CHAIN_BRANCHES);
+    let table = mounted.bounds(STACK_TABLE_SELECTOR).expect("table");
+    let mut previous_bottom = table.top();
+    for index in 0..CHAIN_BRANCHES {
+        let row = mounted.bounds(&stack_table_row_id(index)).expect("row");
+        assert!(within(row, table) && row.top() + px(TOLERANCE_PX) >= previous_bottom);
+        previous_bottom = row.bottom();
+        for column in TABLE_COLUMNS {
+            let found = mounted.bounds(&stack_table_cell_id(index, column));
+            assert!(found.is_some_and(|cell| within(cell, row)), "row {index} column {column}");
+        }
+    }
+    let branches: Vec<_> = sections.table.iter().map(|row| row.branch.as_str()).collect();
+    assert_eq!(branches, CHAIN);
+}
+
+#[test]
+fn the_inspector_describes_the_focused_branch_and_walks_the_chain() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.select_chain();
+    let inspector = sections.inspector.expect("inspector");
+    assert!(inspector.fields.len() >= INSPECTOR_SLUGS.len());
+    let panel = mounted.bounds(STACK_INSPECTOR_SELECTOR).expect("inspector panel");
+    let side = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("side column");
+    assert!(within(panel, side));
+    for slug in INSPECTOR_SLUGS {
+        let found = mounted.bounds(&stack_inspector_field_id(slug));
+        assert!(found.is_some_and(|field| within(field, panel)), "{slug}");
+    }
+    assert!(mounted.present(STACK_RESTACK_SUBTREE_ID));
+    assert!(mounted.present(STACK_WALK_POSITION_SELECTOR));
+    let first = inspector.branch.clone();
+    mounted.click(STACK_WALK_NEXT_ID);
+    let walked = mounted.sections().inspector.expect("inspector after walk");
+    assert_ne!(walked.branch, first);
+}
+
+#[test]
+fn the_rail_cards_show_health_count_provenance_and_shape() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let sections = mounted.open_stacks();
+    assert_eq!(sections.stacks.len(), STACKS);
+    let rail = mounted.bounds(STACK_RAIL_SELECTOR).expect("rail");
+    for (index, card) in sections.stacks.iter().enumerate() {
+        let body = mounted.bounds(&stack_row_id(index)).expect("card");
+        assert!(within(body, rail), "card {index}");
+        for part in CARD_PARTS {
+            let found = mounted.bounds(&stack_card_part_id(index, part));
+            assert!(found.is_some_and(|part| within(part, body)), "card {index} {part}");
+        }
+        assert!(!card.count.is_empty());
         assert_eq!(
-            support::bounds(window, STACK_FORM_SELECTOR.to_owned()).is_some(),
-            expected_fields > 0
+            mounted.present(&stack_card_part_id(index, "operation")),
+            card.latest_operation.is_some()
         );
-        assert_eq!(
-            support::bounds(window, STACK_FORM_SUBMIT_ID.to_owned()).is_some(),
-            expected_fields > 0
-        );
-        assert!(support::bounds(window, STACK_CREATE_ID.to_owned()).is_some());
-        assert!(support::bounds(window, STACK_RENAME_ID.to_owned()).is_some());
     }
 }
 
 #[test]
-fn apply_and_discard_mount_only_once_a_restack_preview_exists() {
-    let mut model = model(Vec::new());
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, STACK_PREVIEW_ID.to_owned()).is_some());
-    assert!(support::bounds(window, STACK_APPLY_ID.to_owned()).is_none());
-    assert!(support::bounds(window, STACK_DISCARD_ID.to_owned()).is_none());
-    assert!(support::bounds(window, stack_preview_id(0)).is_none());
+fn applying_a_restack_lands_an_undo_entry_in_the_timeline() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let before = mounted.select_chain();
+    assert!(before.restore_points.is_empty());
+    assert!(mounted.present(STACK_TIMELINE_SELECTOR));
+    mounted.click(STACK_PREVIEW_ID);
+    let previewed = mounted.settle(|mounted| mounted.present(STACK_APPLY_ID));
+    assert!(previewed, "preview never arrived");
+    mounted.click(STACK_APPLY_ID);
+    mounted.click(STACK_CONFIRM_ID);
+    let restorable = mounted.settle(|mounted| {
+        matches!(mounted.body(), StackBody::Sections(sections) if !sections.restore_points.is_empty())
+    });
+    assert!(restorable, "no restore point after the restack");
+    mounted.redraw();
+    let sections = mounted.sections();
+    let timeline = mounted.bounds(STACK_TIMELINE_SELECTOR).expect("timeline");
+    let entry = mounted.bounds(&stack_restore_id(0)).expect("restore entry");
+    assert!(within(entry, timeline));
+    assert!(
+        sections.restore_points[0]
+            .actions
+            .iter()
+            .any(|(_, label)| *label == copy::STACK_ACTION_RESTORE)
+    );
+}
 
-    model.set_preview(preview());
-    let expected = sections(&model).preview.len();
-    assert!(expected >= 1);
-    let (mut cx, host) = mounted(model.body());
-    let (_, window) = cx.add_window_view(move |_, _| host);
-    support::redraw(window);
-    assert!(support::bounds(window, STACK_APPLY_ID.to_owned()).is_some());
-    assert!(support::bounds(window, STACK_DISCARD_ID.to_owned()).is_some());
-    for index in 0..expected {
-        assert!(support::bounds(window, stack_preview_id(index)).is_some());
-    }
+#[test]
+fn refresh_reloads_the_panel_without_dropping_the_selection() {
+    let (root, tokio) = fixture();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &root);
+    let before = mounted.select_chain();
+    let selected = before.stacks.iter().position(|card| card.selected).expect("selected");
+    let started = mounted.jobs_started();
+    mounted.click(STACK_REFRESH_ID);
+    let reloaded = mounted.settle(|mounted| {
+        mounted.jobs_started() > started
+            && matches!(mounted.body(), StackBody::Sections(sections)
+                if sections.stacks.get(selected).is_some_and(|card| card.selected))
+    });
+    assert!(reloaded);
 }

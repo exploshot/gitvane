@@ -28,6 +28,14 @@ impl ToastKind {
             Self::Success => palette.success,
         }
     }
+
+    pub fn icon(self) -> IconName {
+        match self {
+            Self::Error => IconName::CircleX,
+            Self::Warning => IconName::TriangleAlert,
+            Self::Success => IconName::CircleCheck,
+        }
+    }
 }
 
 pub struct ToastCardProps {
@@ -95,6 +103,7 @@ pub fn toast_card(
         .collect();
     message_card(MessageCardProps {
         severity_color: props.kind.border(),
+        icon: props.kind.icon(),
         headline: props.summary,
         headline_weight: FontWeight::NORMAL,
         header_extra,

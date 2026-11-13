@@ -185,7 +185,7 @@ pub use operations::{
 pub use pull_request_preview::{PreviewAction, PreviewModel, PreviewPanelView, PreviewTarget};
 pub use pull_requests::{
     PillView, PullRequestCardState, PullRequestCardView, PullRequestGroupView, PullRequestRowView,
-    filter_label, is_browsable, notice_text, updated_ago,
+    filter_label, is_browsable, notice_text, sync_failure_detail, updated_ago,
 };
 pub use rebase::{
     BoundsField, PageMove, RebaseDraft, RebaseDrag, RebaseRow, StepMove, action_label, short_oid,

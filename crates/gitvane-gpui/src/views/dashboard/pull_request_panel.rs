@@ -13,7 +13,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use crate::atoms::ClickHandler;
 use crate::copy;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
-use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable};
+use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable, sync_failure_detail};
 use crate::organisms::{PullRequestCardHandlers, pull_request_card};
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
 
@@ -153,10 +153,7 @@ impl PullRequestPanel {
                 (MessageKind::TargetListingFailed, None, copy::PR_TARGET_LISTING_FAILED)
             }
         };
-        let detail = match &code {
-            Some(code) => format!("{account}: {code}"),
-            None => account.clone(),
-        };
+        let detail = sync_failure_detail(self.pull_requests.as_ref(), &account, code.as_deref());
         let key = MessageKey { group: account, kind, code };
         self.messages
             .update(cx, |messages, cx| messages.push_keyed(key, summary, Some(detail), cx));

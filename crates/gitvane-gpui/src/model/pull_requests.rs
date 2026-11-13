@@ -2,6 +2,7 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequestAccount, DashboardPullRequestFilter, DashboardPullRequestGroup,
     DashboardPullRequestNotice, DashboardPullRequestRow, DashboardPullRequests,
 };
+use shared_errors::{ErrorClass, error_class_for_code};
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::pull_request_ipc::PrReviewDecision;
 
@@ -199,5 +200,38 @@ impl PullRequestCardState {
                 .map(|group| group_view(group, pull_requests.shows_account_login, now_seconds))
                 .collect(),
         })
+    }
+}
+
+const RATE_LIMITED_CODE: &str = "rate_limited";
+
+fn sync_failure_reason(code: &str) -> &'static str {
+    if code == RATE_LIMITED_CODE {
+        return copy::PR_SYNC_REASON_RATE_LIMITED;
+    }
+    match error_class_for_code(code) {
+        Some(ErrorClass::Credential) => copy::PR_SYNC_REASON_CREDENTIAL,
+        Some(ErrorClass::NotFound) => copy::PR_SYNC_REASON_NOT_FOUND,
+        Some(ErrorClass::Transport) => copy::PR_SYNC_REASON_TRANSPORT,
+        Some(ErrorClass::Refused) => copy::PR_SYNC_REASON_REFUSED,
+        Some(ErrorClass::Busy | ErrorClass::Unavailable) => copy::PR_SYNC_REASON_UNAVAILABLE,
+        Some(ErrorClass::InvalidInput) => copy::PR_SYNC_REASON_REJECTED,
+        Some(ErrorClass::Conflict | ErrorClass::Internal) | None => copy::PR_SYNC_REASON_UNEXPECTED,
+    }
+}
+
+pub fn sync_failure_detail(
+    pull_requests: Option<&DashboardPullRequests>,
+    provider_account_id: &str,
+    code: Option<&str>,
+) -> String {
+    let account =
+        match pull_requests.and_then(|loaded| loaded.account_identities.get(provider_account_id)) {
+            Some(identity) => copy::pr_sync_account(identity.kind.label(), &identity.login),
+            None => copy::PR_SYNC_ACCOUNT_UNKNOWN.to_owned(),
+        };
+    match code {
+        Some(code) => copy::pr_sync_failure_detail(&account, sync_failure_reason(code)),
+        None => account,
     }
 }

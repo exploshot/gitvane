@@ -5,7 +5,7 @@ use providers::contract::time::SystemClock;
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::PrTeamMembershipStatus;
-use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
+use shared_types::provider::{ProviderAccountListing, ProviderAccountView, ProviderKind};
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxFilter, PrInboxListRequest,
     PrInboxPage, PrInboxPollOutcome, PrInboxRow, PrInboxSyncSummary,
@@ -96,8 +96,15 @@ impl DashboardPullRequestGroup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DashboardAccountIdentity {
+    pub kind: ProviderKind,
+    pub login: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardPullRequests {
     pub groups: Vec<DashboardPullRequestGroup>,
+    pub account_identities: HashMap<String, DashboardAccountIdentity>,
     pub shows_account_login: bool,
     pub accounts_exist: bool,
     pub needs_initial_sweep: bool,
@@ -117,8 +124,19 @@ impl DashboardPullRequests {
             .zip(pages)
             .map(|(bucket, page)| build_group(bucket, page, &directory))
             .collect::<Result<Vec<_>, Error>>()?;
+        let account_identities = listing
+            .accounts
+            .iter()
+            .map(|account| {
+                (
+                    account.provider_account_id.clone(),
+                    DashboardAccountIdentity { kind: account.kind, login: account.login.clone() },
+                )
+            })
+            .collect();
         Ok(Self {
             groups,
+            account_identities,
             shows_account_login: listing.accounts.len() >= DASHBOARD_ACCOUNT_LOGIN_MIN_ACCOUNTS,
             accounts_exist: accounts_exist(listing),
             needs_initial_sweep,

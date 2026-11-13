@@ -5,6 +5,19 @@ pub const PR_UNAVAILABLE: &str = "Pull requests are unavailable right now.";
 pub const PR_LOAD_FAILED: &str = "Could not load pull requests";
 pub const PR_RESTORE_FAILED: &str = "Could not restore provider accounts";
 pub const PR_SYNC_FAILED: &str = "Could not sync pull requests";
+pub const PR_SYNC_ACCOUNT_UNKNOWN: &str = "A connected provider account";
+pub const PR_SYNC_REASON_RATE_LIMITED: &str =
+    "the provider rate limited the request and it will be retried";
+pub const PR_SYNC_REASON_CREDENTIAL: &str =
+    "the sign-in expired or lacks the needed scope; sign in again in Settings";
+pub const PR_SYNC_REASON_NOT_FOUND: &str = "the repository was not found on the provider";
+pub const PR_SYNC_REASON_TRANSPORT: &str =
+    "the provider could not be reached or sent an unreadable response";
+pub const PR_SYNC_REASON_REFUSED: &str =
+    "the provider refused the request; check the account permissions";
+pub const PR_SYNC_REASON_UNAVAILABLE: &str = "the provider is unavailable; try again later";
+pub const PR_SYNC_REASON_REJECTED: &str = "the provider rejected the request";
+pub const PR_SYNC_REASON_UNEXPECTED: &str = "the sync failed unexpectedly";
 pub const PR_TARGET_LISTING_FAILED: &str = "Could not list pull request targets";
 pub const PR_POLL_FAILED: &str = "Pull request updates are failing and will be retried";
 pub const PR_POLL_GROUP: &str = "pull-request-updates";
@@ -35,4 +48,12 @@ pub const AGO_DAYS: &str = "d ago";
 
 pub fn pr_change_size(additions: i64, deletions: i64) -> String {
     format!("+{additions} −{deletions}")
+}
+
+pub fn pr_sync_account(provider: &str, login: &str) -> String {
+    format!("{provider} account {login}")
+}
+
+pub fn pr_sync_failure_detail(account: &str, reason: &str) -> String {
+    format!("{account}: {reason}")
 }

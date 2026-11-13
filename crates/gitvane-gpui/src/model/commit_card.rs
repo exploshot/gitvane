@@ -187,6 +187,7 @@ impl CommitCard {
     pub fn open_pinned(&mut self, sha: String) {
         self.epoch += 1;
         self.copied = false;
+        self.anchor = self.pointer;
         self.open = Some(sha);
         self.pinned = true;
     }

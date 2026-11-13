@@ -6,7 +6,8 @@ mod status_footer;
 
 pub use app_shell::AppShell;
 pub use dashboard::{
-    ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView, PullRequestPanel,
+    AccountsRestored, ConsentDialog, ConsentOutcome, DashboardEvent, DashboardView,
+    PullRequestPanel,
 };
 pub use repository::{RepositoryEvent, RepositoryHeader, RepositoryView};
 pub use settings::{ProviderAccountsChanged, SettingsApplied, SettingsClosed, SettingsView};

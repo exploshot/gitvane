@@ -1,0 +1,393 @@
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::sleep;
+use std::time::Duration;
+
+use gitvane_core::provider_adapter::ProviderTransportFactory;
+use gitvane_core::provider_environment::ProviderEnvironment;
+use gitvane_core::provider_service::ProviderService;
+use gitvane_gpui::copy;
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::managed::ManagedBackend;
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::model::{ManagedCommand, RepositoryPullRequestsBody, RepositorySubview};
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::views::{
+    AppShell, DashboardView, ProviderAccountsChanged, RepositoryView, SettingsView,
+};
+use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
+use providers::contract::auth::{ApiCredentialStore, ApiToken};
+use providers::contract::identity::AccountScope;
+use providers::oauth::secret::{OAuthCredentialEnvelope, OAuthCredentialStore};
+use providers::transport::{HttpResponse, HttpTransport, ResponseFuture};
+use reqwest::Request;
+use reqwest::StatusCode;
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderValue};
+use serde_json::{Value, json};
+use shared_errors::{Error, Result};
+use shared_types::provider::{
+    ProviderConnectRequest, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+
+const NULL_DEVICE: &str = "/dev/null";
+const POLLS: usize = 400;
+const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
+const API_ORIGIN: &str = "https://api.github.com";
+const WEB_ORIGIN: &str = "https://github.com";
+const REPOSITORY_PATH: &str = "/repos/octo/widgets";
+const GRAPHQL_PATH: &str = "/graphql";
+const USER_PATH: &str = "/user";
+const REPOSITORY_ID: u64 = 42;
+const PULL_REQUEST_TITLE: &str = "Add the widget";
+const PULL_REQUEST_NUMBER: u32 = 7;
+const HEAD_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const BASE_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const TEST_TOKEN: &str = "test-token-value";
+const LOGIN: &str = "octo";
+
+#[derive(Default)]
+struct GithubDouble {
+    graphql_calls: AtomicUsize,
+}
+
+fn json_response(status: StatusCode, body: &Value) -> HttpResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    HttpResponse { status, headers, body: body.to_string().into_bytes() }
+}
+
+fn pull_request_node() -> Value {
+    json!({
+        "fullDatabaseId": 1,
+        "number": PULL_REQUEST_NUMBER,
+        "title": PULL_REQUEST_TITLE,
+        "state": "OPEN",
+        "headRefOid": HEAD_OID,
+        "baseRefOid": BASE_OID,
+        "author": { "login": LOGIN },
+        "reviewDecision": null,
+        "updatedAt": "2026-09-12T12:00:00Z",
+        "reviewRequests": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "latestReviews": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "assignees": { "nodes": [], "pageInfo": { "hasNextPage": false } },
+        "statusCheckRollup": null,
+        "mergeable": "UNKNOWN",
+        "stackEntry": null,
+        "additions": 0,
+        "deletions": 0,
+        "labels": { "nodes": [], "pageInfo": { "hasNextPage": false } }
+    })
+}
+
+impl HttpTransport for GithubDouble {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        let path = request.url().path().to_owned();
+        let response = if path == USER_PATH {
+            json_response(StatusCode::OK, &json!({ "id": 1, "login": LOGIN }))
+        } else if path == REPOSITORY_PATH {
+            json_response(
+                StatusCode::OK,
+                &json!({
+                    "id": REPOSITORY_ID,
+                    "full_name": "octo/widgets",
+                    "default_branch": "main",
+                    "fork": false,
+                    "html_url": format!("{WEB_ORIGIN}/octo/widgets"),
+                }),
+            )
+        } else if path == GRAPHQL_PATH {
+            self.graphql_calls.fetch_add(1, Ordering::SeqCst);
+            json_response(
+                StatusCode::OK,
+                &json!({ "data": { "repository": {
+                    "databaseId": REPOSITORY_ID,
+                    "pullRequests": {
+                        "nodes": [pull_request_node()],
+                        "pageInfo": { "hasNextPage": false, "endCursor": null }
+                    }
+                } } }),
+            )
+        } else {
+            json_response(StatusCode::NOT_FOUND, &json!({ "message": "Not Found" }))
+        };
+        Box::pin(async move { Ok(response) })
+    }
+}
+
+struct DoubleFactory(Arc<GithubDouble>);
+
+impl ProviderTransportFactory for DoubleFactory {
+    fn for_profile(&self, _: &ProviderProfile) -> Result<Arc<dyn HttpTransport>> {
+        Ok(Arc::clone(&self.0) as Arc<dyn HttpTransport>)
+    }
+}
+
+#[derive(Default)]
+struct MemoryCredentials(Mutex<HashMap<String, String>>);
+
+impl ApiCredentialStore for MemoryCredentials {
+    fn load(&self, scope: &AccountScope) -> Result<ApiToken> {
+        let stored = self.0.lock().expect("credentials").get(&scope.id()).cloned();
+        stored
+            .map(|token| ApiToken::new(&token))
+            .transpose()?
+            .ok_or_else(|| Error::MissingCredential { host: scope.id(), username: None })
+    }
+
+    fn save(&self, scope: &AccountScope, token: &ApiToken) -> Result<()> {
+        let _ = token;
+        self.0.lock().expect("credentials").insert(scope.id(), TEST_TOKEN.to_owned());
+        Ok(())
+    }
+
+    fn disconnect(&self, scope: &AccountScope) -> Result<()> {
+        self.0.lock().expect("credentials").remove(&scope.id());
+        Ok(())
+    }
+}
+
+struct NoOAuthCredentials;
+
+impl OAuthCredentialStore for NoOAuthCredentials {
+    fn load(&self, scope: &AccountScope) -> Result<OAuthCredentialEnvelope> {
+        Err(Error::MissingCredential { host: scope.id(), username: None })
+    }
+
+    fn save(&self, _: &AccountScope, _: &OAuthCredentialEnvelope) -> Result<()> {
+        Ok(())
+    }
+
+    fn disconnect(&self, _: &AccountScope) -> Result<()> {
+        Ok(())
+    }
+}
+
+fn redraw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+struct Mounted<'a> {
+    window: &'a mut VisualTestContext,
+    view: Entity<RepositoryView>,
+    settings: Entity<SettingsView>,
+    dashboard: Entity<DashboardView>,
+    provider: Arc<ProviderService>,
+    double: Arc<GithubDouble>,
+}
+
+fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    data: &Path,
+    repository: &Path,
+) -> Mounted<'a> {
+    cx.executor().allow_parking();
+    let database = Arc::new(store::open_app_sql_store(data).expect("store"));
+    let double = Arc::new(GithubDouble::default());
+    let provider = Arc::new(
+        ProviderService::with_dependencies(
+            Arc::clone(&database),
+            Arc::clone(&database),
+            Arc::new(MemoryCredentials::default()),
+            Arc::new(NoOAuthCredentials),
+            Arc::new(DoubleFactory(Arc::clone(&double))),
+        )
+        .expect("provider"),
+    );
+    let environment =
+        Arc::new(ProviderEnvironment::with_provider(Arc::clone(&database), Arc::clone(&provider)));
+    let cache = Arc::new(store::open_gui_cache_store(data).expect("cache"));
+    let session = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    Arc::clone(&database),
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .expect("session"),
+    );
+    let canonical =
+        tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session))
+        .with_providers(environment, cache);
+    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let backend = ManagedBackend::new(
+        tokio.handle().clone(),
+        Arc::clone(&database),
+        Arc::clone(&provider),
+        data.to_path_buf(),
+    );
+    let messages = cx.new(|_| MessageCentre::new());
+    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
+    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let shell_dashboard = dashboard.clone();
+    let (shell, window) = cx.add_window_view(move |_, cx| {
+        AppShell::new(shell_dashboard, messages, cx)
+            .with_repository(runtime, cx)
+            .with_settings(database, backend, cx)
+    });
+    dashboard.update(window, |dashboard, cx| dashboard.open_path(canonical, cx));
+    let mut ready = false;
+    for _ in 0..POLLS {
+        redraw(window);
+        ready = shell.read_with(&*window, |shell, cx| {
+            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
+        });
+        if ready {
+            break;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert!(ready, "repository never became ready");
+    let view = shell
+        .read_with(&*window, |shell, _| shell.repository_view().cloned())
+        .expect("repository view");
+    let settings = shell
+        .read_with(&*window, |shell, _| shell.settings_view().cloned())
+        .expect("settings view");
+    Mounted { window, view, settings, dashboard, provider, double }
+}
+
+fn body(
+    view: &Entity<RepositoryView>,
+    cx: &VisualTestContext,
+) -> Option<RepositoryPullRequestsBody> {
+    view.read_with(cx, |view, _| view.pull_requests_body().cloned())
+}
+
+fn wait_until(
+    window: &mut VisualTestContext,
+    view: &Entity<RepositoryView>,
+    wanted: impl Fn(&RepositoryPullRequestsBody) -> bool,
+) -> RepositoryPullRequestsBody {
+    let mut last = None;
+    for _ in 0..POLLS {
+        redraw(window);
+        last = body(view, window);
+        if let Some(seen) = last.as_ref().filter(|seen| wanted(seen)) {
+            return seen.clone();
+        }
+        sleep(POLL_INTERVAL);
+    }
+    panic!("state never reached, last body {last:?}");
+}
+
+fn is_unconnected(body: &RepositoryPullRequestsBody) -> bool {
+    matches!(
+        body,
+        RepositoryPullRequestsBody::Notice { detail: Some(detail), .. }
+            if detail == copy::REPO_PR_NOT_LINKED_HOST
+    )
+}
+
+fn repository_with_github_remote() -> (tempfile::TempDir, tempfile::TempDir) {
+    let data = tempfile::tempdir().expect("data");
+    let repository = tempfile::tempdir().expect("repository");
+    git(repository.path(), &["init", "--quiet"]);
+    git(repository.path(), &["commit", "--allow-empty", "--quiet", "-m", "first"]);
+    git(repository.path(), &["remote", "add", "origin", REMOTE_URL]);
+    (data, repository)
+}
+
+fn connect_request() -> ProviderConnectRequest {
+    ProviderConnectRequest {
+        kind: ProviderKind::GitHub,
+        deployment: ProviderDeployment::Cloud,
+        api_origin: API_ORIGIN.to_owned(),
+        web_origin: WEB_ORIGIN.to_owned(),
+        token: TEST_TOKEN.to_owned(),
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+    }
+}
+
+fn sign_in(mounted: &mut Mounted<'_>, tokio: &Runtime) -> String {
+    let account = tokio
+        .block_on(mounted.provider.connect_with_transport(
+            connect_request(),
+            Arc::clone(&mounted.double) as Arc<dyn HttpTransport>,
+        ))
+        .expect("connect");
+    mounted.settings.update(mounted.window, |_, cx| cx.emit(ProviderAccountsChanged));
+    account.connection_id
+}
+
+fn linked_titles(body: &RepositoryPullRequestsBody) -> Vec<String> {
+    match body {
+        RepositoryPullRequestsBody::Linked(linked) => {
+            linked.rows.iter().map(|row| row.title.clone()).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[test]
+fn signing_in_links_the_open_repository_and_syncs_its_pull_requests_without_reopening() {
+    let tokio = Runtime::new().expect("tokio");
+    let (data, repository) = repository_with_github_remote();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
+    mounted
+        .view
+        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
+    wait_until(mounted.window, &mounted.view, is_unconnected);
+    assert_eq!(mounted.double.graphql_calls.load(Ordering::SeqCst), 0);
+
+    sign_in(&mut mounted, &tokio);
+
+    let linked = wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+    let titles = linked_titles(&linked);
+    assert_eq!(titles, vec![PULL_REQUEST_TITLE.to_owned()]);
+    assert!(mounted.double.graphql_calls.load(Ordering::SeqCst) >= 1);
+}
+
+#[test]
+fn signing_out_clears_the_repository_list_and_the_dashboard_panel() {
+    let tokio = Runtime::new().expect("tokio");
+    let (data, repository) = repository_with_github_remote();
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, data.path(), repository.path());
+    mounted
+        .view
+        .update(mounted.window, |view, cx| view.show_subview(RepositorySubview::PullRequests, cx));
+    wait_until(mounted.window, &mounted.view, is_unconnected);
+    let connection_id = sign_in(&mut mounted, &tokio);
+    wait_until(mounted.window, &mounted.view, |body| !linked_titles(body).is_empty());
+
+    mounted.settings.update(mounted.window, |settings, cx| {
+        settings.run_managed(ManagedCommand::Disconnect(connection_id), cx)
+    });
+
+    wait_until(mounted.window, &mounted.view, |body| linked_titles(body).is_empty());
+    let panel = mounted
+        .dashboard
+        .read_with(&*mounted.window, |dashboard, _| dashboard.pull_request_panel().cloned())
+        .expect("panel");
+    let remaining = panel.read_with(&*mounted.window, |panel, _| panel.rows().len());
+    assert_eq!(remaining, 0);
+}

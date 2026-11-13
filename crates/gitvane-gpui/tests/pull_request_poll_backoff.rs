@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use gitvane_gpui::pull_requests::{PollBackoff, PollHealth, poll_with_backoff};
 use shared_errors::Error;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::time::timeout;
 
@@ -12,6 +13,7 @@ const MAX: Duration = Duration::from_millis(4);
 const HEALTHY_DELAY: Duration = Duration::from_millis(1);
 const MIN_FAILED_POLLS: usize = 3;
 const MIN_HEALTHY_POLLS: usize = 3;
+const LONG_DELAY: Duration = Duration::from_secs(3600);
 const WAIT: Duration = Duration::from_secs(10);
 const MISSING_REVISION: &str = "pull request cache revision is not recorded";
 
@@ -40,6 +42,7 @@ fn the_updater_reports_once_then_recovers_after_the_revision_is_recorded() {
     let handle = runtime.spawn(poll_with_backoff(
         PollBackoff { initial: INITIAL, max: MAX },
         health,
+        Arc::new(Notify::new()),
         move || {
             let recorded = Arc::clone(&poll_recorded);
             let polls = Arc::clone(&poll_count);
@@ -68,6 +71,43 @@ fn the_updater_reports_once_then_recovers_after_the_revision_is_recorded() {
             tokio::time::sleep(INITIAL).await;
         }
         assert!(observed.try_recv().is_err());
+        assert!(!handle.is_finished());
+        handle.abort();
+    });
+}
+
+#[test]
+fn a_wake_polls_at_once_and_restarts_the_backoff() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().expect("rt");
+    let polls = Arc::new(AtomicUsize::new(0));
+    let wake = Arc::new(Notify::new());
+    let (health, _observed) = unbounded_channel();
+    let poll_count = Arc::clone(&polls);
+    let handle = runtime.spawn(poll_with_backoff(
+        PollBackoff { initial: INITIAL, max: MAX },
+        health,
+        Arc::clone(&wake),
+        move || {
+            let polls = Arc::clone(&poll_count);
+            async move {
+                polls.fetch_add(1, Ordering::SeqCst);
+                Ok(LONG_DELAY)
+            }
+        },
+    ));
+    runtime.block_on(async {
+        while polls.load(Ordering::SeqCst) < 1 {
+            tokio::time::sleep(INITIAL).await;
+        }
+        let before_wake = polls.load(Ordering::SeqCst);
+        wake.notify_one();
+        timeout(WAIT, async {
+            while polls.load(Ordering::SeqCst) <= before_wake {
+                tokio::time::sleep(INITIAL).await;
+            }
+        })
+        .await
+        .expect("woken poll");
         assert!(!handle.is_finished());
         handle.abort();
     });

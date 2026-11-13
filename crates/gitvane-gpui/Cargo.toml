@@ -159,6 +159,7 @@ gpui = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+reqwest = { workspace = true }
 
 [[test]]
 name = "appearance_palette"
@@ -227,6 +228,10 @@ path = "tests/surface_exclusivity.rs"
 [[test]]
 name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
+
+[[test]]
+name = "account_change_sync"
+path = "tests/account_change_sync.rs"
 
 [[test]]
 name = "account_change_pull_requests"

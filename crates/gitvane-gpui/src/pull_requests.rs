@@ -12,8 +12,8 @@ use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatch
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
 use tokio::runtime::Handle;
-use tokio::sync::Mutex;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::{Mutex, Notify};
 
 use crate::runtime::{RuntimeFuture, run_on};
 
@@ -39,6 +39,7 @@ pub struct PullRequestRuntime {
     changes: PrInboxChangeReceiver,
     refreshes: Arc<Mutex<UnboundedReceiver<PrFactRefreshEvent>>>,
     emitter: FactRefreshEmitter,
+    poll_wake: Arc<Notify>,
 }
 
 impl PullRequestRuntime {
@@ -52,6 +53,7 @@ impl PullRequestRuntime {
             changes,
             refreshes: Arc::new(Mutex::new(refreshes)),
             emitter: forward_fact_refreshes(events),
+            poll_wake: Arc::new(Notify::new()),
         }
     }
 
@@ -84,6 +86,10 @@ impl PullRequestRuntime {
         })
     }
 
+    pub fn wake_poller(&self) {
+        self.poll_wake.notify_one();
+    }
+
     pub fn changes(&self) -> PrInboxChangeReceiver {
         self.changes.clone()
     }
@@ -92,7 +98,8 @@ impl PullRequestRuntime {
         let environment = Arc::clone(&self.environment);
         let sink = Arc::clone(&self.sink);
         let emitter = Arc::clone(&self.emitter);
-        self.handle.spawn(poll_with_backoff(PollBackoff::DEFAULT, health, move || {
+        let wake = Arc::clone(&self.poll_wake);
+        self.handle.spawn(poll_with_backoff(PollBackoff::DEFAULT, health, wake, move || {
             let environment = Arc::clone(&environment);
             let sink = Arc::clone(&sink);
             let emitter = Arc::clone(&emitter);
@@ -130,6 +137,7 @@ impl PollBackoff {
 pub async fn poll_with_backoff<Poll, Polling>(
     backoff: PollBackoff,
     health: UnboundedSender<PollHealth>,
+    wake: Arc<Notify>,
     mut poll: Poll,
 ) where
     Poll: FnMut() -> Polling,
@@ -161,6 +169,9 @@ pub async fn poll_with_backoff<Poll, Polling>(
                 wait
             }
         };
-        tokio::time::sleep(delay).await;
+        tokio::select! {
+            () = tokio::time::sleep(delay) => {}
+            () = wake.notified() => retry = backoff.initial,
+        }
     }
 }

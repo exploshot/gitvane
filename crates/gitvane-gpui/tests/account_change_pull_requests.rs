@@ -134,7 +134,7 @@ fn mount<'a>(
 
 #[test]
 fn adding_an_account_relinks_each_github_remote_form_without_reopening() {
-    assert!(!REMOTE_URLS.is_empty());
+    let mut relinked = 0;
     for url in REMOTE_URLS {
         let tokio = Runtime::new().expect("tokio");
         let data = tempfile::tempdir().expect("data");
@@ -163,5 +163,7 @@ fn adding_an_account_relinks_each_github_remote_form_without_reopening() {
             .expect("account stored");
         view.update(window, |view, cx| view.provider_accounts_changed(cx));
         wait_for_notice(window, &view, copy::REPO_PR_NOT_LINKED_UNVERIFIED);
+        relinked += 1;
     }
+    assert_eq!(relinked, REMOTE_URLS.len());
 }

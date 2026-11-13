@@ -15,6 +15,7 @@ pub struct LocalReviewSnapshot {
     pub threads: Vec<LocalReviewThread>,
     pub check: Option<LocalCheckRun>,
     pub agent: Option<AgentReviewDigest>,
+    pub history: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +111,7 @@ pub struct LocalReviewView<'a> {
     pub focused: Option<LocalReviewField>,
     pub pending: Option<MergeChoice>,
     pub agent: Option<&'a AgentReviewDigest>,
+    pub history: &'a [String],
     pub busy: bool,
     pub agent_running: bool,
 }
@@ -390,6 +392,7 @@ impl LocalReviewModel {
             focused: self.focus.current(),
             pending: self.pending,
             agent: snapshot.agent.as_ref(),
+            history: &snapshot.history,
             busy: self.busy,
             agent_running: self.agent_run.is_some(),
         })

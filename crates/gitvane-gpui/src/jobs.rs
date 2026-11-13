@@ -224,6 +224,28 @@ pub async fn track<T>(
     cx: &mut AsyncApp,
 ) -> Result<T> {
     let id = jobs.update(cx, |jobs, cx| jobs.start(label, cx));
+    settle_work(jobs, messages, id, work, cx).await
+}
+
+pub async fn track_cancellable<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    label: &'static str,
+    canceller: JobCanceller,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
+    let id = jobs.update(cx, |jobs, cx| jobs.start_cancellable(label, canceller, cx));
+    settle_work(jobs, messages, id, work, cx).await
+}
+
+async fn settle_work<T>(
+    jobs: &Entity<BackgroundJobs>,
+    messages: &Entity<MessageCentre>,
+    id: u64,
+    work: impl Future<Output = Result<T>>,
+    cx: &mut AsyncApp,
+) -> Result<T> {
     let result = work.await;
     let outcome = match &result {
         Ok(_) => JobOutcome::Finished,

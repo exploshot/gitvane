@@ -10,7 +10,7 @@ use super::{DiffSlot, RepositoryView};
 use crate::atoms::{FieldKey, field_key};
 use crate::copy;
 use crate::element_ids::REPO_PR_ROW_PREFIX;
-use crate::jobs::{is_cancelled, track};
+use crate::jobs::{JobCanceller, is_cancelled, track, track_cancellable};
 use crate::model::{
     DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
 };
@@ -205,13 +205,24 @@ impl RepositoryView {
         let Some(cancel) = self.local_review.begin_agent_run() else {
             return;
         };
+        let canceller: JobCanceller = {
+            let cancel = cancel.clone();
+            Rc::new(move |_, _: &mut App| cancel.cancel())
+        };
         let running =
             self.runtime.revise_local_review_with_agent(self.path.clone(), record, cancel);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome =
-                track(&jobs, &messages, copy::JOB_REVISING_LOCAL_REVIEW, running, cx).await;
+            let outcome = track_cancellable(
+                &jobs,
+                &messages,
+                copy::JOB_REVISING_LOCAL_REVIEW,
+                canceller,
+                running,
+                cx,
+            )
+            .await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     view.local_review.finish_agent_run();

@@ -31,6 +31,8 @@ use crate::copy;
 use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, MergeChoice};
 use crate::pull_requests::now_seconds;
 
+const HISTORY_ID_CHARS: usize = 8;
+
 fn refused(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
@@ -114,6 +116,29 @@ fn availability_text(reason: &LocalAgentReviewAvailability) -> &'static str {
         }
         LocalAgentReviewAvailability::StorageUnavailable => copy::LOCAL_REVIEW_STATE_UNAVAILABLE,
     }
+}
+
+fn agent_history(reports: &[LocalAgentReviewReport]) -> Vec<String> {
+    reports
+        .iter()
+        .map(|report| {
+            [
+                report.run_id.to_hex().chars().take(HISTORY_ID_CHARS).collect::<String>(),
+                report
+                    .source_revision_oid
+                    .as_str()
+                    .chars()
+                    .take(HISTORY_ID_CHARS)
+                    .collect::<String>(),
+                format!(
+                    "{}{}",
+                    report.suggestions.len(),
+                    copy::LOCAL_REVIEW_AGENT_HISTORY_SUGGESTIONS_SUFFIX
+                ),
+            ]
+            .join(copy::LOCAL_REVIEW_AGENT_HISTORY_SEPARATOR)
+        })
+        .collect()
 }
 
 fn agent_digest(
@@ -252,8 +277,9 @@ impl RepositoryRuntime {
                     block_on(read_snapshot(&canonical, &common, &store, &id))
                 })
                 .await?;
+            let history = agent_history(&reports);
             let agent = agent_digest(reports, &record);
-            Ok(LocalReviewSnapshot { record, threads, check, agent })
+            Ok(LocalReviewSnapshot { record, threads, check, agent, history })
         })
     }
 

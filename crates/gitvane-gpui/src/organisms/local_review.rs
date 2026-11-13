@@ -258,6 +258,16 @@ fn agent_review(
     div().flex().flex_col().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
 }
 
+fn agent_history(history: &[String]) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .children(
+            (!history.is_empty()).then(|| section_title(copy::LOCAL_REVIEW_AGENT_HISTORY_TITLE)),
+        )
+        .children(history.iter().map(|row| muted_text(SharedString::from(row.clone()))))
+}
+
 fn actions(busy: bool, agent_running: bool, on_action: &LocalReviewHandler) -> Div {
     let agent_button = if agent_running {
         (
@@ -326,6 +336,7 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         .child(actions(view.busy, view.agent_running, on_action))
         .child(files(view, on_action))
         .child(agent_review(view.agent, view.busy, on_action))
+        .child(agent_history(view.history))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))

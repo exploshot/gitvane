@@ -221,6 +221,10 @@ name = "dependency_insights"
 path = "tests/dependency_insights.rs"
 
 [[test]]
+name = "diff_close"
+path = "tests/diff_close.rs"
+
+[[test]]
 name = "surface_exclusivity"
 path = "tests/surface_exclusivity.rs"
 

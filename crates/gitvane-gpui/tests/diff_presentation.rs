@@ -272,6 +272,7 @@ impl Render for DiffHost {
             line_action: Some(&self.line),
             focused: false,
             on_focus: &self.focus,
+            on_close: &self.focus,
             on_edit: None,
             on_context: &self.context,
             on_less_all: &self.focus,

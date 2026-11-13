@@ -1,0 +1,203 @@
+use std::path::Path;
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::thread::sleep;
+use std::time::Duration;
+
+use gitvane_gpui::element_ids::{
+    DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
+    commit_row_selector, detail_file_selector,
+};
+use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
+use gitvane_gpui::messages::MessageCentre;
+use gitvane_gpui::runtime::{DashboardRuntime, RepositoryRuntime};
+use gitvane_gpui::theme;
+use gitvane_gpui::views::{AppShell, DashboardView, RepositoryView};
+use gpui::{AppContext, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, px};
+use shared_types::recent_repositories::RecentRepositoryProfile;
+use tokio::runtime::Runtime;
+use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
+
+mod click_support;
+mod support;
+
+const NULL_DEVICE: &str = "/dev/null";
+const READY_POLLS: usize = 200;
+const READY_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const TRACKED_FILE: &str = "tracked.txt";
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+fn head(repository: &Path) -> String {
+    let output = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(repository)
+        .output()
+        .expect("git");
+    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
+}
+
+fn fixture() -> (tempfile::TempDir, Runtime) {
+    let root = tempfile::tempdir().expect("directory");
+    git(root.path(), &["init", "--quiet", "repository"]);
+    let repository = root.path().join("repository");
+    std::fs::write(repository.join(TRACKED_FILE), "alpha\nbeta\n").expect("file");
+    git(&repository, &["add", TRACKED_FILE]);
+    git(&repository, &["commit", "--quiet", "-m", "add tracked file"]);
+    (root, Runtime::new().expect("tokio runtime"))
+}
+
+struct Mounted<'a> {
+    shell: Entity<AppShell>,
+    cx: &'a mut VisualTestContext,
+}
+
+impl Mounted<'_> {
+    fn redraw(&mut self) {
+        support::redraw(self.cx);
+    }
+
+    fn bounds(&mut self, selector: &str) -> Option<Bounds<Pixels>> {
+        support::bounds(self.cx, selector.to_owned())
+    }
+
+    fn present(&mut self, selector: &str) -> bool {
+        self.bounds(selector).is_some()
+    }
+
+    fn click(&mut self, selector: String) {
+        click_support::click(self.cx, selector);
+        self.redraw();
+    }
+
+    fn repository(&mut self) -> Entity<RepositoryView> {
+        self.shell
+            .read_with(&*self.cx, |shell, _| shell.repository_view().cloned())
+            .expect("repository view")
+    }
+
+    fn diff_closed(&mut self) -> bool {
+        self.repository().read_with(&*self.cx, |view, _| view.diff_closed())
+    }
+
+    fn wait_until_diff_closed(&mut self) {
+        for _ in 0..READY_POLLS {
+            self.redraw();
+            if self.diff_closed() {
+                return;
+            }
+            sleep(READY_POLL_INTERVAL);
+        }
+        panic!("diff pane state never became closed");
+    }
+
+    fn graph_shortfall(&mut self) -> Pixels {
+        let centre = self.bounds(REPOSITORY_CENTRE_SELECTOR).expect("centre");
+        let graph = self.bounds(GRAPH_LIST_SELECTOR).expect("graph");
+        centre.bottom() - graph.bottom()
+    }
+}
+
+fn mount<'a>(
+    cx: &'a mut TestAppContext,
+    tokio: &Runtime,
+    data: &Path,
+    repository: &Path,
+) -> Mounted<'a> {
+    let database = Arc::new(store::open_app_sql_store(data).expect("store"));
+    let session = Arc::new(
+        tokio
+            .block_on(async {
+                DashboardSession::open(
+                    database,
+                    RecentRepositoryProfile::Development,
+                    Arc::new(UnsupportedRemoteReopener),
+                )
+            })
+            .expect("session"),
+    );
+    let canonical =
+        tokio.block_on(session.open_repository(repository.to_path_buf())).expect("canonical");
+    let runtime = RepositoryRuntime::new(tokio.handle().clone(), Arc::clone(&session));
+    let dashboard_runtime = DashboardRuntime::from_session(tokio.handle().clone(), session);
+    let messages = cx.new(|_| MessageCentre::new());
+    let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
+    let dashboard = cx.new(|cx| DashboardView::new(dashboard_runtime, messages.clone(), probe, cx));
+    let shell_dashboard = dashboard.clone();
+    let (shell, window_cx) = cx.add_window_view(move |_, cx| {
+        AppShell::new(shell_dashboard, messages, cx).with_repository(runtime, cx)
+    });
+    dashboard.update(window_cx, |dashboard, cx| dashboard.open_path(canonical, cx));
+    let mut mounted = Mounted { shell, cx: window_cx };
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        let ready = mounted.shell.read_with(&*mounted.cx, |shell, cx| {
+            shell.repository_view().is_some_and(|view| !view.read(cx).palette_refs().is_empty())
+        });
+        if ready {
+            return mounted;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    panic!("repository never became ready");
+}
+
+fn settle_pane(mounted: &mut Mounted<'_>, sha: &str) {
+    mounted.click(commit_row_selector(sha));
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        if mounted.present(&detail_file_selector(0)) {
+            return;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    panic!("commit detail never listed its file");
+}
+
+#[test]
+fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_a_reload() {
+    let (root, tokio) = fixture();
+    let repository = root.path().join("repository");
+    let data = root.path().join("state");
+    let sha = head(&repository);
+    let open_shortfall;
+    {
+        let mut cx = TestAppContext::single();
+        let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+        settle_pane(&mut mounted, &sha);
+        assert!(mounted.present(DIFF_HEADER_SELECTOR));
+        assert!(mounted.present(DIFF_CLOSE_ID));
+        open_shortfall = mounted.graph_shortfall();
+        assert!(open_shortfall >= px(theme::DIFF_MIN_HEIGHT_PX));
+        mounted.click(DIFF_CLOSE_ID.to_owned());
+        assert!(mounted.diff_closed());
+        assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+        let closed_shortfall = mounted.graph_shortfall();
+        assert!(closed_shortfall < px(theme::DIFF_MIN_HEIGHT_PX));
+        assert!(closed_shortfall < open_shortfall);
+        mounted.click(detail_file_selector(0));
+        assert!(!mounted.diff_closed());
+        assert!(mounted.present(DIFF_HEADER_SELECTOR));
+        mounted.click(DIFF_CLOSE_ID.to_owned());
+        assert!(mounted.diff_closed());
+        sleep(READY_POLL_INTERVAL * 8);
+    }
+    let mut cx = TestAppContext::single();
+    let mut mounted = mount(&mut cx, &tokio, &data, &repository);
+    mounted.wait_until_diff_closed();
+    assert!(!mounted.present(DIFF_HEADER_SELECTOR));
+    assert!(mounted.graph_shortfall() < px(theme::DIFF_MIN_HEIGHT_PX));
+    assert!(mounted.graph_shortfall() < open_shortfall);
+}

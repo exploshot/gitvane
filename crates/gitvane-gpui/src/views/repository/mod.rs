@@ -94,6 +94,7 @@ mod commit_card;
 mod context_menu;
 mod coupling;
 mod dependencies;
+mod diff_pane;
 mod history_purge;
 mod host;
 mod insights;
@@ -206,6 +207,7 @@ pub struct RepositoryView {
     inspector: SplitLayout,
     diff_height: f32,
     diff_focused: bool,
+    diff_closed: bool,
     drag: Option<SplitDrag>,
     commands: CommandsModel,
     operations: OperationsModel,
@@ -342,6 +344,7 @@ impl RepositoryView {
             inspector: SplitLayout::new(SplitSide::Inspector),
             diff_height: theme::DIFF_DEFAULT_HEIGHT_PX,
             diff_focused: false,
+            diff_closed: false,
             drag: None,
             commands: CommandsModel::default(),
             operations: OperationsModel::default(),
@@ -371,6 +374,7 @@ impl RepositoryView {
         if remote {
             return view;
         }
+        view.restore_diff_pane(cx);
         let (stop, watching) = view.runtime.watch(view.path.clone());
         view.stop = Some(stop);
         view.reload(cx);
@@ -756,6 +760,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
+        self.open_diff(cx);
         self.close_inspection();
         self.graph_menu = None;
         self.card.dismiss();
@@ -974,6 +979,7 @@ impl RepositoryView {
         let Some(file) = self.detail.select(index) else {
             return;
         };
+        self.open_diff(cx);
         let title = file.title.clone();
         self.scroll_to_file(&title, cx);
         cx.notify();
@@ -1242,6 +1248,7 @@ impl RepositoryView {
         let Some(row) = self.shown_mut().select(index) else {
             return;
         };
+        self.open_diff(cx);
         let side = row.group;
         self.pending_file = Some(row.entry.title.clone());
         self.clear_selection();
@@ -2216,7 +2223,10 @@ impl RepositoryView {
 
     fn end_drag(&mut self, cx: &mut Context<Self>) {
         self.graph_columns.end();
-        if self.drag.take().is_some() {
+        if let Some(drag) = self.drag.take() {
+            if drag.side() == SplitSide::Diff {
+                self.persist_diff_pane(cx);
+            }
             cx.notify();
         }
     }
@@ -2340,6 +2350,16 @@ impl RepositoryView {
     ) -> SourceAction {
         let entity = cx.entity();
         Rc::new(move |cx: &mut App| entity.update(cx, run))
+    }
+
+    fn diff_dock(&self) -> DiffDock {
+        if self.diff_closed {
+            DiffDock::Closed
+        } else if self.diff_focused {
+            DiffDock::Focused
+        } else {
+            DiffDock::Docked(self.diff_height)
+        }
     }
 
     fn toggle_focus(&mut self, cx: &mut Context<Self>) {
@@ -2794,6 +2814,10 @@ impl RepositoryView {
             let entity = entity.clone();
             Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.toggle_focus(cx)))
         };
+        let on_close: FocusAction = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.close_diff(cx)))
+        };
         let hunk_action = self.hunk_action(cx);
         let line_action = self.line_action(cx);
         let on_edit = self.edit_action(cx);
@@ -2815,6 +2839,7 @@ impl RepositoryView {
                 line_action: line_action.as_ref(),
                 focused: self.diff_focused,
                 on_focus: &on_focus,
+                on_close: &on_close,
                 on_edit: on_edit.as_ref(),
                 on_context: &on_context,
                 on_less_all: &on_less_all,
@@ -2907,7 +2932,7 @@ impl RepositoryView {
             .min_h_0()
             .child(sidebar)
             .child(split_gutter(handle))
-            .child(workbench(bar, body, diff, diff_handle, self.diff_focused, self.diff_height))
+            .child(workbench(bar, body, diff, diff_handle, self.diff_dock()))
             .child(split_gutter(inspector_handle))
             .child(detail)
     }
@@ -2962,21 +2987,24 @@ impl RepositoryView {
     }
 }
 
-fn workbench(
-    bar: Div,
-    body: Div,
-    diff: Div,
-    diff_handle: Stateful<Div>,
-    focused: bool,
-    diff_height: f32,
-) -> Div {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum DiffDock {
+    Closed,
+    Focused,
+    Docked(f32),
+}
+
+fn workbench(bar: Div, body: Div, diff: Div, diff_handle: Stateful<Div>, dock: DiffDock) -> Div {
     let column = surface(SurfaceVariant::Island)
         .debug_selector(|| REPOSITORY_CENTRE_SELECTOR.to_owned())
         .flex_1();
-    if focused {
-        return column.child(diff);
+    match dock {
+        DiffDock::Focused => column.child(diff),
+        DiffDock::Closed => column.child(bar).child(body),
+        DiffDock::Docked(height) => {
+            column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(height)))
+        }
     }
-    column.child(bar).child(body).child(diff_handle).child(diff.flex_none().h(px(diff_height)))
 }
 
 async fn follow(

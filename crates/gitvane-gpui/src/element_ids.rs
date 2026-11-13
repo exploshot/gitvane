@@ -328,6 +328,7 @@ pub const SIDEBAR_EMPTY_SELECTOR: &str = "sidebar-empty";
 pub const SPLIT_HANDLE_ID: &str = "sidebar-split-handle";
 pub const DIFF_RESIZE_HANDLE_ID: &str = "diff-resize-handle";
 pub const DIFF_FOCUS_ID: &str = "diff-focus";
+pub const DIFF_CLOSE_ID: &str = "diff-close";
 pub const DIFF_EDIT_ID: &str = "diff-edit";
 pub const SOURCE_EDITOR_ID: &str = "source-editor";
 pub const SOURCE_EDITOR_SELECTOR: &str = "source-editor-panel";

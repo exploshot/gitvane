@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, Stateful, div, px, rgb};
+use gpui::{App, ClickEvent, Div, FontWeight, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, SurfaceVariant, action_button, action_click, badge, compact_tab, lane_canvas,
@@ -178,6 +178,24 @@ fn scroll_column(id: &'static str, selector: &'static str) -> Stateful<Div> {
         .overflow_y_scroll()
 }
 
+fn stack_button(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    action_button(id, label, enabled, on_click).debug_selector(move || id.to_owned())
+}
+
+fn stack_text_action(
+    id: &'static str,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    text_action(id, label, enabled, on_click).debug_selector(move || id.to_owned())
+}
+
 fn stack_rail(cards: &[StackCard], on_action: &StackHandler) -> Stateful<Div> {
     scroll_column(STACK_RAIL_COLUMN_ID, STACK_RAIL_SELECTOR)
         .flex_none()
@@ -347,7 +365,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
                 .child(muted_text(field.label))
                 .child(div().truncate().child(field.value.clone()))
         }))
-        .child(action_button(
+        .child(stack_button(
             STACK_RESTACK_SUBTREE_ID,
             copy::STACK_ACTION_RESTACK_SUBTREE,
             true,
@@ -358,7 +376,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(text_action(
+                .child(stack_text_action(
                     STACK_WALK_PREVIOUS_ID,
                     copy::STACK_WALK_PREVIOUS,
                     inspector.can_previous,
@@ -369,7 +387,7 @@ fn inspector_panel(inspector: &StackInspector, on_action: &StackHandler) -> Div 
                         .debug_selector(|| STACK_WALK_POSITION_SELECTOR.to_owned())
                         .child(muted_text(inspector.position.clone())),
                 )
-                .child(text_action(
+                .child(stack_text_action(
                     STACK_WALK_NEXT_ID,
                     copy::STACK_WALK_NEXT,
                     inspector.can_next,
@@ -384,7 +402,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .items_center()
         .gap_2()
         .children(sections.can_preview.then(|| {
-            action_button(
+            stack_button(
                 STACK_PREVIEW_ID,
                 copy::STACK_ACTION_PREVIEW,
                 true,
@@ -392,7 +410,7 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
             )
         }))
         .children(sections.can_apply.then(|| {
-            action_button(
+            stack_button(
                 STACK_APPLY_ID,
                 copy::STACK_ACTION_APPLY,
                 true,
@@ -551,7 +569,7 @@ pub fn stack_panel(
                         .items_center()
                         .gap_2()
                         .children(can_rename.then(|| {
-                            text_action(
+                            stack_text_action(
                                 STACK_RENAME_ID,
                                 copy::STACK_ACTION_RENAME,
                                 true,
@@ -564,7 +582,7 @@ pub fn stack_panel(
                             true,
                             action_click(on_action, StackAction::OpenCreate),
                         ))
-                        .child(text_action(
+                        .child(stack_text_action(
                             STACK_REFRESH_ID,
                             copy::STACK_REFRESH,
                             true,

@@ -2856,7 +2856,16 @@ impl RepositoryView {
                     on_reload: &on_reload,
                 })
             }
-            _ => diff,
+            _ => match self.dependency_banner() {
+                Some(banner) => div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(banner)
+                    .child(diff.flex_1().min_h_0()),
+                None => diff,
+            },
         };
         let on_file: FileAction = {
             let entity = entity.clone();
@@ -2985,7 +2994,6 @@ impl RepositoryView {
                     .child(operation.banner())
             }))
             .children(self.workers_panel(window, cx))
-            .children(self.dependency_banner())
             .child(content)
     }
 }

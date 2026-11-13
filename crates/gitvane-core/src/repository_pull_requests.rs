@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use git_engine::{ListLocalPullRequestsOutcome, LocalPullRequest};
 use providers::contract::time::SystemClock;
 use shared_errors::{Error, InsightUnavailability, Result};
 use shared_types::pr_query::PrQueryState;
@@ -51,7 +50,7 @@ pub struct LinkedPullRequests {
 pub enum RepositoryPullRequests {
     NotLinked(NotLinkedReason),
     Ambiguous(Vec<String>),
-    Local(Vec<LocalPullRequest>),
+    Local(Vec<git_engine::LocalPullRequest>),
     Linked(Box<LinkedPullRequests>),
 }
 
@@ -107,11 +106,11 @@ pub fn unavailable_reason(error: &Error) -> Option<NotLinkedReason> {
     })
 }
 
-async fn list_local(path: PathBuf) -> Result<Vec<LocalPullRequest>> {
+async fn list_local(path: PathBuf) -> Result<Vec<git_engine::LocalPullRequest>> {
     run_blocking(LOCAL_LIST_OPERATION, move || {
         match git_engine::list_local_pull_requests(utf8(&path)?)? {
-            ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
-            ListLocalPullRequestsOutcome::Refused(refusal) => {
+            git_engine::ListLocalPullRequestsOutcome::Listed(records) => Ok(records),
+            git_engine::ListLocalPullRequestsOutcome::Refused(refusal) => {
                 Err(Error::Validation { reason: format!("{refusal:?}") })
             }
         }

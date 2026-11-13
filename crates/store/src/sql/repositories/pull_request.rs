@@ -20,6 +20,7 @@ const KEY_OWNED_ELSEWHERE: &str =
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
 const DANGLING_INDEX: &str = "pull request index entry has no record";
 const MISSING_CACHE_REVISION: &str = "pull request cache revision is not recorded";
+pub(crate) const REGISTERED_CACHE_REVISION: i64 = 0;
 const REVISION_OVERFLOW: &str = "pull request cache revision overflowed";
 const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
     "provider repository has multiple pull requests with the requested number";
@@ -87,6 +88,13 @@ impl StagedPullRequests {
     ) -> Result<()> {
         let current = match self.staged.get(provider_repository_id) {
             Some(staged) => *staged,
+            None if writes.stages_put(
+                &PULL_REQUEST_CACHE_REVISIONS,
+                &repository_prefix(provider_repository_id),
+            ) =>
+            {
+                REGISTERED_CACHE_REVISION
+            }
             None => cache_revision(snapshot, provider_repository_id)?,
         };
         let next = current

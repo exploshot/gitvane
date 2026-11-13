@@ -1209,3 +1209,44 @@ async fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
     assert_eq!(titles(&listed), vec!["pr-unrelated".to_string()]);
     assert_eq!(listed.rows[0].repository_remote_id, SECOND_REPOSITORY_REMOTE_ID);
 }
+
+#[tokio::test]
+async fn first_pull_requests_of_a_repository_registered_in_the_same_page_are_readable() {
+    let directory = scratch();
+    let store = open_with_accounts(directory.path()).await;
+    let account = first_account_id();
+    let items = [open_item("pr-first", 1, 100), open_item("pr-second", 2, 200)];
+    sweep(
+        &store,
+        &account,
+        PullRequestInboxBucket::Authored,
+        &items,
+        PullRequestInboxSweepOutcome::Complete,
+        BASE_TIMESTAMP,
+    )
+    .await;
+
+    let repository = store
+        .find_provider_repository_by_remote_id(
+            account.clone(),
+            FIRST_REPOSITORY_REMOTE_ID.to_string(),
+        )
+        .await
+        .expect("repository lookup")
+        .expect("repository registered by the page");
+    let cached = store
+        .read_pull_request_cache(
+            PullRequestSyncScope {
+                provider_account_id: account,
+                provider_repository_id: repository.id,
+            },
+            None,
+        )
+        .await
+        .expect("cache revision readable after the first page");
+    let mut cached_titles: Vec<&str> =
+        cached.items.iter().map(|item| item.title.as_str()).collect();
+    cached_titles.sort_unstable();
+    assert_eq!(cached_titles.len(), items.len());
+    assert_eq!(cached_titles, vec!["pr-first", "pr-second"]);
+}

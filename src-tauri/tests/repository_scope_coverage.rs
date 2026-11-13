@@ -188,7 +188,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 76;
+const READ_REGISTRY_COMMANDS: usize = 78;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -238,13 +238,27 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 21;
-const RUNTIME_ONLY_READ_COMMANDS: usize = 1;
-const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [(
-    "RevealCommit",
-    "reveal_commit",
-    "../crates/workspace-runtime/src/history_reveal.rs",
-    "reveal_window",
-)];
+const RUNTIME_ONLY_READ_COMMANDS: usize = 3;
+const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [
+    (
+        "RevealCommit",
+        "reveal_commit",
+        "../crates/workspace-runtime/src/history_reveal.rs",
+        "reveal_window",
+    ),
+    (
+        "LocalReviewSnapshot",
+        "read_local_review_snapshot",
+        "../crates/workspace-runtime/src/local_review_quality.rs",
+        "local_review_snapshot",
+    ),
+    (
+        "LocalReviewDiff",
+        "read_local_review_diff",
+        "../crates/workspace-runtime/src/local_review_quality.rs",
+        "local_review_diff",
+    ),
+];
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
@@ -656,7 +670,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 214] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 215] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -752,6 +766,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 214] = [
     ("../crates/workspace-runtime/src/local_review_quality.rs", "record"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "advance_with_publish"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "diff"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "read_snapshot"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "thread"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "thread_refusal"),
     ("../crates/workspace-runtime/src/local_review_quality.rs", "resolve_thread"),

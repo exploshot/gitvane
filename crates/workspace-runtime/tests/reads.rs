@@ -513,6 +513,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::Changelog(_)
             | ReadResult::ImageBlob(_)
             | ReadResult::HistorySearch(_)
+            | ReadResult::LocalReviewSnapshot(_)
+            | ReadResult::LocalReviewDiff(_)
             | ReadResult::GraphRefsPage(_)
             | ReadResult::LogPage { .. } => panic!("unexpected operation"),
             ReadResult::ConfiguredFetchRefspecs(refspecs) => {

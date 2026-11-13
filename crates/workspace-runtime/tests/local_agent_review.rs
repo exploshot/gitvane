@@ -22,13 +22,15 @@ use std::sync::{Arc, Mutex};
 use tempfile::TempDir;
 use workspace_runtime::agent_run_launch::RunLaunchConfig;
 use workspace_runtime::agent_runs::RunServices;
-use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler, SchedulerLimits};
 use workspace_runtime::local_agent_review::{
     LocalReviewer, accept_local_agent_suggestion, admission_unavailability,
     list_admitted_local_agent_reviews, parse_review_output, settle_admitted_local_agent_suggestion,
     settle_serialized_local_agent_suggestion, start_bound_local_agent_review,
     start_local_agent_review,
 };
+use workspace_runtime::local_review_quality::LocalReviewSnapshotRead;
+use workspace_runtime::reads::{ReadOperation, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, repository_identity_from_directory,
 };
@@ -705,4 +707,99 @@ async fn cancel_requested_during_completion_resolves_to_cancelled() {
         error,
         Error::JobCancelled { cause: shared_errors::JobCancellationCause::RequestedByUser, .. }
     ));
+}
+
+const HELD_ADMISSION_CAPACITY: usize = 2;
+const HELD_RECORD_CAPACITY: usize = 4;
+const HELD_RESULT_BYTES: usize = 32 * 1024 * 1024;
+const HELD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+const UNKNOWN_ID: &str = "review-missing";
+
+#[tokio::test]
+async fn local_review_reads_complete_while_a_mutation_holds_the_repository() {
+    let (_directory, path, record) = fixture();
+    let scope = Arc::new(RepositoryScope::default());
+    let identity =
+        repository_identity_from_directory(std::path::Path::new(&path)).expect("identity");
+    scope
+        .grant_repository_identity(identity, std::path::Path::new(&path), GrantSource::UserDialog)
+        .expect("grant");
+    let common = scope.admit(std::path::Path::new(&path)).expect("admit").common().to_path_buf();
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: HELD_ADMISSION_CAPACITY,
+        records: HELD_RECORD_CAPACITY,
+        result_bytes: HELD_RESULT_BYTES,
+    })
+    .expect("scheduler");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let held_scheduler = scheduler.clone();
+    let held = tokio::spawn(async move {
+        held_scheduler
+            .run(
+                GitOperationKind::Mutation,
+                Some(common),
+                Some(workspace_runtime::jobs::named_job("test-scheduler-job").expect("job")),
+                move |_| {
+                    entered.send(()).expect("entered");
+                    wait.recv_timeout(HELD_DEADLINE * 3).expect("release");
+                    Ok(())
+                },
+            )
+            .await
+    });
+    tokio::time::timeout(HELD_DEADLINE, started).await.expect("held").expect("started");
+    let read = |operation: ReadOperation| {
+        let scope = Arc::clone(&scope);
+        let scheduler = scheduler.clone();
+        let path = std::path::PathBuf::from(&path);
+        async move {
+            tokio::time::timeout(
+                HELD_DEADLINE,
+                execute_read(
+                    scope,
+                    &scheduler,
+                    ReadServices::default(),
+                    path,
+                    operation,
+                    None,
+                    GitEnvironmentPolicy::ScrubInherited,
+                ),
+            )
+            .await
+            .expect("read completes while the mutation is held")
+        }
+    };
+    let snapshot =
+        read(ReadOperation::LocalReviewSnapshot { id: SharedLocalPullRequestId::new(ID) })
+            .await
+            .expect("snapshot")
+            .into_local_review_snapshot()
+            .expect("snapshot result");
+    let LocalReviewSnapshotRead::Found { record: found, .. } = snapshot else {
+        panic!("snapshot not found");
+    };
+    assert_eq!(found.revision_oid, LocalPullRequestRevisionOid::new(record.revision_oid.clone()));
+    let diff = read(ReadOperation::LocalReviewDiff {
+        id: SharedLocalPullRequestId::new(ID),
+        expected_revision_oid: LocalPullRequestRevisionOid::new(record.revision_oid.clone()),
+    })
+    .await
+    .expect("diff")
+    .into_local_review_diff()
+    .expect("diff result");
+    let shared_types::ReadLocalPullRequestDiffOutcome::Found { diff } = *diff else {
+        panic!("diff refused");
+    };
+    assert!(!diff.files.is_empty());
+    let missing =
+        read(ReadOperation::LocalReviewSnapshot { id: SharedLocalPullRequestId::new(UNKNOWN_ID) })
+            .await
+            .expect("missing snapshot");
+    assert!(matches!(
+        missing.into_local_review_snapshot().expect("missing result"),
+        LocalReviewSnapshotRead::Missing
+    ));
+    release.send(()).expect("release");
+    held.await.expect("join").expect("held mutation");
 }

@@ -19,8 +19,8 @@ pub enum WorktreeFailure {
 impl WorktreeFailure {
     pub fn classify(error: &Error) -> Self {
         match unavailable_reason(error) {
-            Some(reason) => Self::Unavailable(reason),
-            None => Self::Unreadable { detail: error.to_string() },
+            Some(reason) if !matches!(error, Error::Validation { .. }) => Self::Unavailable(reason),
+            _ => Self::Unreadable { detail: error.to_string() },
         }
     }
 

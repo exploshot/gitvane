@@ -413,21 +413,19 @@ pub(crate) fn canonical_input_path(path: &str) -> Result<PathBuf, Error> {
             reason: "repository path must not be empty or contain NUL".to_string(),
         });
     }
-    Path::new(path).canonicalize().map_err(|err| {
-        if matches!(
-            err.kind(),
-            std::io::ErrorKind::NotFound
-                | std::io::ErrorKind::NotADirectory
-                | std::io::ErrorKind::PermissionDenied
-        ) {
+    Path::new(path).canonicalize().map_err(|err| match err.kind() {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
             Error::RepositoryPathUnavailable { path: PathBuf::from(path) }
-        } else {
-            Error::Repo {
-                operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
-                path: Some(PathBuf::from(path)),
-                detail: err.to_string(),
-            }
         }
+        std::io::ErrorKind::PermissionDenied => Error::PreviewSourceUnavailable {
+            path: PathBuf::from(path),
+            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+        },
+        _ => Error::Repo {
+            operation: CANONICALIZE_REPOSITORY_PATH_OPERATION,
+            path: Some(PathBuf::from(path)),
+            detail: err.to_string(),
+        },
     })
 }
 

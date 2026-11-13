@@ -127,6 +127,7 @@ fn saved_row(kind: SavedKind, row: &SavedRow, on_action: &SavedHandler) -> Div {
         &actions,
         move |label| saved_row_action_id(slug, &id, label),
         on_action,
+        false,
     )
 }
 

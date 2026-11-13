@@ -55,6 +55,7 @@ fn section(
                 &entry.actions,
                 |label| action_id(index, label),
                 on_action,
+                false,
             )
         }),
     ))
@@ -165,6 +166,7 @@ fn preview_section(sections: &StackSections, on_action: &StackHandler) -> Option
                 &entry.actions,
                 |label| stack_preview_action_id(index, label),
                 on_action,
+                false,
             )
         }),
     ))
@@ -490,7 +492,7 @@ fn upstream_banner(notice: &StackUpstreamNotice, on_action: &StackHandler) -> Di
         .gap_2()
         .child(badge(notice.line.clone(), notice.tone))
         .children(notice.stack_name.as_ref().map(|name| {
-            text_action(
+            stack_text_action(
                 STACK_UPSTREAM_STACK_ID,
                 copy::stack_upstream_owner(name),
                 true,

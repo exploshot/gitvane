@@ -63,6 +63,7 @@ fn issue_rows(
             &entry.actions,
             |label| issue_action_id(index, label),
             on_action,
+            false,
         )
         .id(SharedString::from(issue_row_id(index)))
         .on_hover(move |hovered, window, cx| hover(&key, *hovered, window.mouse_position(), cx));

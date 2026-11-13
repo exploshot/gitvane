@@ -419,7 +419,7 @@ impl ManagementModel {
     }
 
     pub fn set_leases(&mut self, leases: Listing<Vec<AgentWorktreeLease>>) {
-        if !leases.superseded() {
+        if self.leases.is_none() || !leases.superseded() {
             self.leases = Some(leases);
         }
     }

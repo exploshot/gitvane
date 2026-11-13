@@ -13,7 +13,7 @@ use crate::element_ids::{
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
 };
-use crate::molecules::{action_row, empty_state, field_row, option_row, stacked_action_row};
+use crate::molecules::{action_row, empty_state, field_row, option_row};
 use crate::organisms::{discard_confirmation, settings_card};
 use crate::theme;
 
@@ -101,26 +101,15 @@ fn management_list(
         ManagementBody::Rows(rows) => div().flex().flex_col().gap_1().children(
             rows.iter().enumerate().map(|(index, entry)| {
                 let selector = management_row_id(scope, index);
-                let action_id = |label| management_action_id(index, label);
-                if matches!(tab, ManagementTab::BranchHealth) {
-                    stacked_action_row(
-                        selector,
-                        &entry.label,
-                        &entry.detail,
-                        &entry.actions,
-                        action_id,
-                        on_action,
-                    )
-                } else {
-                    action_row(
-                        selector,
-                        &entry.label,
-                        &entry.detail,
-                        &entry.actions,
-                        action_id,
-                        on_action,
-                    )
-                }
+                action_row(
+                    selector,
+                    &entry.label,
+                    &entry.detail,
+                    &entry.actions,
+                    |label| management_action_id(index, label),
+                    on_action,
+                    matches!(tab, ManagementTab::BranchHealth),
+                )
             }),
         ),
     }

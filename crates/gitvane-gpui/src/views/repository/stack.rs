@@ -44,7 +44,9 @@ impl RepositoryView {
             }
             StackAction::Select(index) => {
                 let selection = self.stack.selection_for(index);
-                self.stack.dismiss_upstream();
+                if selection.is_ok() {
+                    self.stack.dismiss_upstream();
+                }
                 self.select_stack(selection, cx);
             }
             StackAction::SelectUpstreamStack => {

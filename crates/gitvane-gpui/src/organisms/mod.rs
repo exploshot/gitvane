@@ -26,6 +26,7 @@ mod model_provider_form;
 mod operations;
 mod pull_request_card;
 mod pull_request_preview_panel;
+mod release;
 mod remote_worker_panel;
 mod repository_commands;
 mod repository_pull_requests;
@@ -87,6 +88,7 @@ pub use operations::{
 };
 pub use pull_request_card::{PullRequestCardHandlers, pull_request_card};
 pub use pull_request_preview_panel::pr_preview_panel;
+pub use release::{ReleaseHandler, release_panel};
 pub use remote_worker_panel::{WorkerAction, WorkerHandler, WorkerPanel, remote_worker_panel};
 pub use repository_commands::{
     CommandHandler, CommandPanelState, MenuHandler, RemoteHandler, ToolbarHandler, ToolbarHandlers,

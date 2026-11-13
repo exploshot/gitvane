@@ -56,15 +56,15 @@ use crate::model::{
     InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
     LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
     OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind,
-    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
-    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, RowView, SelectionChecks, SelectionGesture,
-    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
-    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
-    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
-    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets, worktree_unavailable_line,
+    ReleaseModel, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
+    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
+    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionChecks,
+    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
+    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
+    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingStatus,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -113,6 +113,7 @@ mod operations;
 mod pull_request_preview;
 mod pull_requests;
 mod ref_menu;
+mod release;
 mod settings;
 mod sidebar;
 mod stack;
@@ -251,6 +252,7 @@ pub struct RepositoryView {
     insights_through_focus: FocusHandle,
     history_purge: HistoryPurgeModel,
     history_purge_focus: FocusHandle,
+    release: ReleaseModel,
     stack: StackModel,
     stack_focus: FocusHandle,
     stack_trunk_focus: FocusHandle,
@@ -412,6 +414,7 @@ impl RepositoryView {
             insights_through_focus: cx.focus_handle(),
             history_purge: HistoryPurgeModel::default(),
             history_purge_focus: cx.focus_handle(),
+            release: ReleaseModel::default(),
             stack: StackModel::default(),
             stack_focus: cx.focus_handle(),
             stack_trunk_focus: cx.focus_handle(),
@@ -532,6 +535,7 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
+                self.release.set_tags(&data.tags);
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
@@ -794,18 +798,21 @@ impl RepositoryView {
         }
         .close();
         self.settings.close();
+        self.release.close();
     }
 
     fn overlay_open(&self) -> bool {
         self.operations.panel_open()
             || self.management.tab().is_some()
             || self.history_purge.is_open()
+            || self.release.is_open()
             || self.settings.tab().is_some()
     }
 
     fn overlay_stack(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         (self.operations.panel_open()
             || self.history_purge.is_open()
+            || self.release.is_open()
             || self.settings.tab().is_some())
         .then(|| {
             div()
@@ -819,6 +826,7 @@ impl RepositoryView {
                 .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
                 .children(self.settings_panel(window, cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
+                .children(self.release_panel(cx).map(fill_overlay))
         })
     }
 
@@ -837,6 +845,9 @@ impl RepositoryView {
             self.management_action(ManagementAction::Cancel, cx);
         } else if self.management.tab().is_some() {
             self.management_action(ManagementAction::Close, cx);
+        } else if self.release.is_open() {
+            self.release.close();
+            cx.notify();
         } else {
             return false;
         }
@@ -849,6 +860,7 @@ impl RepositoryView {
             || self.switcher_menu.is_some()
             || self.commands.open().is_some()
             || self.management.tab().is_some()
+            || self.release.is_open()
     }
 
     fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -2320,6 +2332,10 @@ impl RepositoryView {
             RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::Releases => {
+                self.open_release();
+                cx.notify();
+            }
             RepositorySurface::Settings => self.settings_action(
                 RepositorySettingsAction::Select(RepositorySettingsTab::General),
                 cx,

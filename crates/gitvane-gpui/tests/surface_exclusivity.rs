@@ -4,11 +4,11 @@ use gitvane_gpui::element_ids::{
     COMMIT_CARD_ROOT_SELECTOR, DETAIL_EMPTY_SELECTOR, DETAIL_HEADER_SELECTOR, DIFF_EMPTY_SELECTOR,
     DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, GRAPH_ROW_ACCENT_BAR_SELECTOR, INSPECTOR_SELECTOR,
     ISSUES_PANEL_SELECTOR, MANAGEMENT_PANEL_SELECTOR, PURGE_CLOSE_ID, PURGE_PANEL_SELECTOR,
-    REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
-    REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID, REPOSITORY_SIDEBAR_SELECTOR,
-    REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR, SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR,
-    SHELL_STAGE_SELECTOR, SLUG_REFRESH, STACK_PANEL_SELECTOR, commit_row_selector,
-    toolbar_action_id,
+    RELEASE_PANEL_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_SETTINGS_PANEL_SELECTOR,
+    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_FAILED_SELECTOR, REPOSITORY_OVERLAY_ID,
+    REPOSITORY_SIDEBAR_SELECTOR, REPOSITORY_SUBVIEW_ID, REPOSITORY_VIEW_SELECTOR,
+    SETTINGS_CLOSE_ID, SETTINGS_VIEW_SELECTOR, SHELL_STAGE_SELECTOR, SLUG_REFRESH,
+    STACK_PANEL_SELECTOR, commit_row_selector, toolbar_action_id,
 };
 use gitvane_gpui::jobs::BackgroundJobs;
 use gitvane_gpui::model::{RepositorySubview, RepositorySurface, SettingsDestination};
@@ -34,18 +34,20 @@ const SINGLE_COMMIT: usize = 1;
 const CORRUPT_INDEX: &str = "not an index";
 const HISTORY_COMMITS: usize = 80;
 const SCROLL_PIXELS: f32 = 100_000.0;
-const OVERLAY_SURFACES: [(RepositorySurface, &str); 5] = [
+const OVERLAY_SURFACES: [(RepositorySurface, &str); 6] = [
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
+    (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Worktrees, MANAGEMENT_PANEL_SELECTOR),
 ];
-const SURFACES: [(RepositorySurface, &str); 8] = [
+const SURFACES: [(RepositorySurface, &str); 9] = [
     (RepositorySurface::PullRequests, REPO_PR_PANEL_SELECTOR),
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
     (RepositorySurface::Stack, STACK_PANEL_SELECTOR),
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
+    (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),

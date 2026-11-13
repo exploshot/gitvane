@@ -620,6 +620,7 @@ pub enum RepositorySurface {
     Issues,
     Stack,
     HistoryPurge,
+    Releases,
     Settings,
     Branches,
     Stashes,

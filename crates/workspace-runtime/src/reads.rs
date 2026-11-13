@@ -509,8 +509,8 @@ impl ReadOperation {
             Self::Coupling { .. } => GitOperationKind::BackgroundRead,
             Self::CommitIndexStatus { .. }
             | Self::CommitPosition { .. }
-            | Self::RevealCommit { .. } => GitOperationKind::Read,
-            Self::CommitIndexProgress { .. }
+            | Self::RevealCommit { .. }
+            | Self::CommitIndexProgress { .. }
             | Self::CommitRange { .. }
             | Self::RepositoryActivity { .. }
             | Self::GraphDateMap { .. }

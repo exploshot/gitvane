@@ -4,8 +4,8 @@ use gpui::{Div, SharedString, div, px, rgb};
 use crate::atoms::{BadgeTone, HoverHandler, badge, muted_text};
 use crate::copy;
 use crate::element_ids::DEPENDENCY_CARD_SELECTOR;
-use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::model::{DependencyCardView, DependencyDetailRowView, DependencyFindingView};
+use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
 fn finding(view: &DependencyFindingView) -> Div {

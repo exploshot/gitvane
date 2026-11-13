@@ -25,7 +25,12 @@ pub fn issue_fields(view: &IssueView) -> Div {
 
 pub fn issue_hovercard(view: &IssueView, on_hover: HoverHandler) -> impl IntoElement {
     let palette = theme::palette();
-    let header = hovercard_header().child(format!("{}{}{}", view.id, copy::ISSUE_DETAIL_SEPARATOR, view.summary));
+    let header = hovercard_header().child(format!(
+        "{}{}{}",
+        view.id,
+        copy::ISSUE_DETAIL_SEPARATOR,
+        view.summary
+    ));
     let description = view.description.as_ref().map(|text| {
         div()
             .max_h(px(theme::COMMIT_CARD_BODY_MAX_HEIGHT_PX))
@@ -33,15 +38,13 @@ pub fn issue_hovercard(view: &IssueView, on_hover: HoverHandler) -> impl IntoEle
             .text_color(rgb(palette.text_secondary))
             .child(text.clone())
     });
-    hovercard_frame(ISSUE_CARD_SELECTOR, on_hover)
-        .child(header)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
-                .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
-                .children(description)
-                .child(issue_fields(view)),
-        )
+    hovercard_frame(ISSUE_CARD_SELECTOR, on_hover).child(header).child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(theme::COMMIT_CARD_SECTION_GAP_PX))
+            .p(px(theme::COMMIT_CARD_BODY_PADDING_PX))
+            .children(description)
+            .child(issue_fields(view)),
+    )
 }

@@ -1,6 +1,7 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
+use super::hovercard_frame::hovercard_frame;
 use crate::atoms::{HoverHandler, IconName, avatar, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
@@ -8,7 +9,6 @@ use crate::element_ids::{
     COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
-use super::hovercard_frame::hovercard_frame;
 use crate::molecules::{HashAction, hovercard_header};
 use crate::theme;
 

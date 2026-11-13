@@ -159,9 +159,9 @@ pub use managed::{
     guest_layer_rows, layer_rows, model_provider_rows,
 };
 pub use management::{
-    BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBody,
-    ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan, ManagementRefusal,
-    ManagementRow, ManagementTab, remove_worktree_plan, stash_label,
+    BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBatch,
+    ManagementBody, ManagementConfirmation, ManagementInput, ManagementModel, ManagementPlan,
+    ManagementRefusal, ManagementRow, ManagementTab, remove_worktree_plan, stash_label,
 };
 pub use message_rows::{MessageRow, group_messages, unread_rows};
 pub use model_form::{ModelField, ModelForm, ModelFormAction, ModelFormRefusal, ModelLane};

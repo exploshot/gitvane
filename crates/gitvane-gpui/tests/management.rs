@@ -30,6 +30,7 @@ const EXPECTED_WORKTREES: usize = 3;
 const EXPECTED_STASHES: usize = 2;
 const EXPECTED_HEALTH_ROWS: usize = 2;
 const EXPECTED_REMOVABLE: usize = 1;
+const HEALTH_CONTROL_ROWS: usize = 1;
 const SUBMODULE_PATH: &str = "vendor/lib";
 const SUBMODULE_WORKDIR: &str = "/work/repo/vendor/lib";
 const SUBTREE_PREFIX: &str = "vendor/tool";
@@ -218,10 +219,13 @@ fn branch_health_rows_map_report() {
         }),
     });
     let listed = rows(model.body(&[]));
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
-    assert!(listed[0].detail.contains(copy::HEALTH_STALE));
-    assert!(listed[1].detail.contains(copy::HEALTH_PROTECTED));
-    assert!(listed.iter().all(|row| row.actions.is_empty()));
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
+    assert!(listed[1].detail.contains(copy::HEALTH_STALE));
+    assert!(listed[2].detail.contains(copy::HEALTH_PROTECTED));
+    assert!(!listed.iter().flat_map(|row| &row.actions).any(|(action, _)| matches!(
+        action,
+        ManagementAction::RemoveBranch(_) | ManagementAction::ToggleHealthSelection(_)
+    )));
 }
 
 #[test]
@@ -285,10 +289,22 @@ fn branch_removal_is_offered_only_for_removable_branches_and_confirmed() {
         }),
     });
     let listed = rows(model.body(&[]));
-    let removable: Vec<_> = listed.iter().filter(|row| !row.actions.is_empty()).collect();
-    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS);
+    let removable: Vec<_> = listed
+        .iter()
+        .filter(|row| {
+            row.actions
+                .iter()
+                .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(_)))
+        })
+        .collect();
+    assert_eq!(listed.len(), EXPECTED_HEALTH_ROWS + HEALTH_CONTROL_ROWS);
     assert_eq!(removable.len(), EXPECTED_REMOVABLE);
-    assert!(matches!(removable[0].actions[0].0, ManagementAction::RemoveBranch(0)));
+    assert!(
+        removable[0]
+            .actions
+            .iter()
+            .any(|(action, _)| matches!(action, ManagementAction::RemoveBranch(0)))
+    );
     model.request_branch_removal(0);
     let confirmation = model.confirmation(&[]);
     assert_eq!(confirmation.map(|text| text.title), Some(copy::REMOVE_BRANCH_TITLE));

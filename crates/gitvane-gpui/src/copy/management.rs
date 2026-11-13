@@ -165,6 +165,42 @@ pub fn age_days(days: u64) -> String {
 }
 
 pub const HEALTH_REMOVE: &str = "Remove branch";
+pub const HEALTH_REMOVE_SELECTED: &str = "Remove selected";
+pub const HEALTH_SELECT: &str = "Select";
+pub const HEALTH_DESELECT: &str = "Deselect";
+pub const HEALTH_SELECTED: &str = "Selected";
+pub const HEALTH_OPEN_GRAPH: &str = "Open in graph";
+pub const HEALTH_SET_BASE: &str = "Use as base";
+pub const HEALTH_REFRESH: &str = "Refresh";
+pub const HEALTH_CONTROLS: &str = "Cleanup";
+pub const HEALTH_DAYS_PLACEHOLDER: &str = "Stale after days (1-3650)";
+pub const HEALTH_DAYS_APPLY: &str = "Set stale days";
+pub const REFUSAL_STALE_DAYS: &str = "Enter a whole number of days from 1 to 3650";
+pub const REMOVE_BRANCHES_TITLE: &str = "Remove the selected branches?";
+
+pub fn health_base(name: &str) -> String {
+    format!("Base {name}")
+}
+
+pub fn health_stale_after(days: u32) -> String {
+    format!("Stale after {days}d")
+}
+
+pub fn health_eligible(count: usize) -> String {
+    format!("{count} eligible")
+}
+
+pub fn health_selected(count: usize) -> String {
+    format!("{count} selected")
+}
+
+pub fn health_debt(value: &str) -> String {
+    format!("Debt {value}")
+}
+
+pub fn remove_branches_subject(count: usize) -> String {
+    format!("{HEALTH_REMOVE_SELECTED} ({count})")
+}
 pub const JOB_REMOVING_BRANCH: &str = "Removing branch";
 pub const BRANCH_REMOVE_FAILED: &str = "Could not remove the branch";
 pub const REMOVE_WORKTREE_TITLE: &str = "Remove this worktree?";

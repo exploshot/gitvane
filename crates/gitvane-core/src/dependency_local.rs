@@ -55,14 +55,74 @@ pub fn is_dependency_source(path: &str) -> bool {
     })
 }
 
-pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileSummary {
-    let own: Vec<&DependencyInsight> = head
-        .iter()
-        .filter(|insight| {
-            insight.identity.manifest_path == path
-                || insight.resolved.as_ref().is_some_and(|resolved| resolved.lockfile_path == path)
+fn belongs_to_file(insight: &DependencyInsight, path: &str) -> bool {
+    insight.identity.manifest_path == path
+        || insight.resolved.as_ref().is_some_and(|resolved| resolved.lockfile_path == path)
+}
+
+fn file_insights(path: &str, head: &[DependencyInsight]) -> Vec<DependencyInsight> {
+    head.iter().filter(|insight| belongs_to_file(insight, path)).cloned().collect()
+}
+
+fn unchanged_in(base: &[DependencyInsight], row: &DependencyInsight) -> bool {
+    base.iter().any(|earlier| {
+        earlier.identity == row.identity
+            && earlier.declared.raw == row.declared.raw
+            && earlier.resolved.as_ref().map(|resolved| &resolved.version)
+                == row.resolved.as_ref().map(|resolved| &resolved.version)
+    })
+}
+
+pub fn online_selectors(
+    manifest: &str,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Vec<DependencyInsightSelector> {
+    head.iter()
+        .filter(|row| belongs_to_file(row, manifest))
+        .filter(|row| row.identity.source == PackageSource::Registry)
+        .filter(|row| !unchanged_in(base, row))
+        .map(|row| DependencyInsightSelector {
+            identity: row.identity.clone(),
+            version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
         })
-        .collect();
+        .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
+        .take(MAX_ONLINE_SCAN_ROWS)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetail {
+    pub path: String,
+    pub online: bool,
+    pub insights: Vec<DependencyInsight>,
+    pub comparison: DependencyComparison,
+    pub corpus: shared_types::AdvisoryCorpusStatus,
+}
+
+pub fn detail_from(
+    manifest: &str,
+    settings: &DependencyInsightSettings,
+    directory: &Path,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+) -> Result<DependencyDetail> {
+    Ok(DependencyDetail {
+        path: manifest.to_owned(),
+        online: online_scan_available(settings),
+        insights: file_insights(manifest, head),
+        comparison: compare_pair(base, head)?,
+        corpus: corpus_status(directory, settings)?,
+    })
+}
+
+fn online_scan_available(settings: &DependencyInsightSettings) -> bool {
+    !settings.offline_only && settings.online_scan_enabled
+}
+
+pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileSummary {
+    let own: Vec<&DependencyInsight> =
+        head.iter().filter(|insight| belongs_to_file(insight, path)).collect();
     DependencyFileSummary {
         path: path.to_owned(),
         status: STATUS_PRIORITY
@@ -70,6 +130,20 @@ pub fn summarize_file(path: &str, head: &[DependencyInsight]) -> DependencyFileS
             .find(|status| own.iter().any(|insight| insight.status == *status)),
         dependencies: own.len(),
         advisories: own.iter().map(|insight| insight.findings.len()).sum(),
+    }
+}
+
+pub fn diff_scope(
+    head_revision: &str,
+    base_revision: Option<&str>,
+    settings: &DependencyInsightSettings,
+) -> DependencyAnalysisScope {
+    DependencyAnalysisScope {
+        selection_id: DIFF_SELECTION_ID.to_owned(),
+        generation: DIFF_GENERATION,
+        head_revision: head_revision.to_owned(),
+        base_revision: base_revision.map(str::to_owned),
+        ecosystems: settings.enabled_ecosystems.clone(),
     }
 }
 
@@ -81,16 +155,10 @@ pub fn diff_summary(
     directory: &Path,
     settings: &DependencyInsightSettings,
 ) -> Result<DependencyDiffSummary> {
-    let scope = DependencyAnalysisScope {
-        selection_id: DIFF_SELECTION_ID.to_owned(),
-        generation: DIFF_GENERATION,
-        head_revision: head_revision.to_owned(),
-        base_revision: base_revision.map(str::to_owned),
-        ecosystems: settings.enabled_ecosystems.clone(),
-    };
+    let scope = diff_scope(head_revision, base_revision, settings);
     let (_, head) = analyze_pair(repo_path, &scope, directory, settings)?;
     Ok(DependencyDiffSummary {
-        online: !settings.offline_only && settings.online_scan_enabled,
+        online: online_scan_available(settings),
         files: paths.iter().map(|path| summarize_file(path, &head)).collect(),
     })
 }

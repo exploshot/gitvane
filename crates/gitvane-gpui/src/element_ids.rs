@@ -1291,6 +1291,12 @@ pub fn insights_period_id(start_day: i64) -> SharedString {
     SharedString::from(format!("{INSIGHTS_PERIOD_PREFIX}{start_day}"))
 }
 pub const DEPENDENCY_BANNER_SELECTOR: &str = "dependency-insights-banner";
+pub const DEPENDENCY_DETAIL_SELECTOR: &str = "dependency-insights-detail";
+pub const DEPENDENCY_DETAIL_TOGGLE_ID: &str = "dependency-insights-detail-toggle";
+pub const DEPENDENCY_SETTINGS_ID: &str = "dependency-insights-settings";
+pub const DEPENDENCY_REFRESH_ID: &str = "dependency-insights-refresh";
+pub const DEPENDENCY_SCAN_ID: &str = "dependency-insights-scan";
+pub const DEPENDENCY_SYNC_ID: &str = "dependency-insights-sync";
 const DEPENDENCY_ROW_PREFIX: &str = "dependency-insights-row-";
 
 pub fn dependency_row_selector(path: &str) -> String {

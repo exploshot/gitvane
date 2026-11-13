@@ -139,6 +139,7 @@ pub enum RepositoryEvent {
     OpenRecent(String),
     PickRepository,
     AccountsChanged,
+    OpenDependencySettings,
 }
 
 struct ScrollAnchor {
@@ -3114,7 +3115,7 @@ impl RepositoryView {
                     on_reload: &on_reload,
                 })
             }
-            _ => match history.then(|| self.dependency_banner()).flatten() {
+            _ => match history.then(|| self.dependency_banner(cx)).flatten() {
                 Some(banner) => div()
                     .flex()
                     .flex_col()

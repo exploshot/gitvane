@@ -10,6 +10,7 @@ mod commit_graph;
 mod compare_form;
 mod consent_dialog;
 mod context_menu;
+mod dependency_detail;
 mod dependency_insights;
 mod diff_viewer;
 mod discard_confirmation;

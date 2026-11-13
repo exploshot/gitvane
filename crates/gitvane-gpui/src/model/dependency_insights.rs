@@ -1,7 +1,12 @@
 use gitvane_core::dependency_local::{
-    DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
+    DependencyDetail, DependencyDiffSummary, DependencyFileSummary, is_dependency_source,
+    summarize_file,
 };
-use shared_types::DependencyInsightStatus;
+use shared_types::{
+    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisorySeverity,
+    AdvisorySeverityScale, DependencyComparison, DependencyInsight, DependencyInsightStatus,
+    ReleaseAvailability, ReleaseState,
+};
 
 use crate::atoms::BadgeTone;
 use crate::copy;
@@ -14,10 +19,57 @@ pub struct DependencyRowView {
     pub summary: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DependencyAction {
+    ToggleDetail,
+    Refresh,
+    Scan,
+    SyncCorpus,
+    OpenSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFindingView {
+    pub title: String,
+    pub severity: String,
+    pub summary: String,
+    pub fixed: String,
+    pub licence: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailRowView {
+    pub name: String,
+    pub versions: String,
+    pub release: String,
+    pub major_upgrade: bool,
+    pub findings: Vec<DependencyFindingView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailView {
+    pub status: &'static str,
+    pub tone: BadgeTone,
+    pub summary: String,
+    pub online: bool,
+    pub rows: Vec<DependencyDetailRowView>,
+    pub comparison: Vec<String>,
+    pub corpus: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyBannerView {
     pub online: &'static str,
+    pub detail_open: bool,
+    pub detail: Option<DependencyDetailView>,
     pub rows: Vec<DependencyRowView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyDetailLoad {
+    pub generation: u64,
+    pub head: String,
+    pub base: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +85,10 @@ pub struct DependencyInsightsModel {
     scope: Option<(String, Option<String>)>,
     generation: u64,
     summary: Option<DependencyDiffSummary>,
+    detail_generation: u64,
+    detail_for: Option<String>,
+    scanned: bool,
+    detail: Option<DependencyDetail>,
 }
 
 fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static str, BadgeTone) {
@@ -72,21 +128,178 @@ fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
     }
 }
 
+fn release_text(releases: &ReleaseAvailability) -> String {
+    match releases.state {
+        ReleaseState::Known => copy::dependency_release(
+            releases.latest_within_constraint.as_deref(),
+            releases.latest_stable_overall.as_deref(),
+        ),
+        ReleaseState::Unknown => copy::DEPENDENCY_RELEASE_UNKNOWN.to_owned(),
+        ReleaseState::Offline => copy::DEPENDENCY_RELEASE_OFFLINE.to_owned(),
+        ReleaseState::Unsupported => copy::DEPENDENCY_RELEASE_UNSUPPORTED.to_owned(),
+    }
+}
+
+fn severity_text(severity: &AdvisorySeverity) -> String {
+    match severity {
+        AdvisorySeverity::Known { scale, vector } => {
+            let scale = match scale {
+                AdvisorySeverityScale::Cvss3 => copy::DEPENDENCY_SCALE_CVSS3,
+                AdvisorySeverityScale::Cvss4 => copy::DEPENDENCY_SCALE_CVSS4,
+                AdvisorySeverityScale::EcosystemSpecific => copy::DEPENDENCY_SCALE_ECOSYSTEM,
+            };
+            format!("{scale} {vector}")
+        }
+        AdvisorySeverity::Unavailable => copy::DEPENDENCY_SEVERITY_UNAVAILABLE.to_owned(),
+    }
+}
+
+fn finding_view(finding: &AdvisoryFinding) -> DependencyFindingView {
+    let mut names = vec![finding.identifier.primary.clone()];
+    names.extend(finding.identifier.aliases.iter().cloned());
+    let mut title = names.join(", ");
+    if finding.withdrawn {
+        title = format!("{title} ({})", copy::DEPENDENCY_WITHDRAWN);
+    }
+    DependencyFindingView {
+        title,
+        severity: severity_text(&finding.severity),
+        summary: finding.summary.clone(),
+        fixed: copy::dependency_finding_fixed(&finding.fixed_versions),
+        licence: finding.source_licence.clone(),
+    }
+}
+
+fn detail_row(row: &DependencyInsight) -> DependencyDetailRowView {
+    DependencyDetailRowView {
+        name: row.identity.name.clone(),
+        versions: copy::dependency_versions(
+            &row.declared.raw,
+            row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+        ),
+        release: release_text(&row.releases),
+        major_upgrade: row.releases.major_upgrade,
+        findings: row.findings.iter().map(finding_view).collect(),
+    }
+}
+
+fn comparison_lines(comparison: &DependencyComparison) -> Vec<String> {
+    [
+        (copy::DEPENDENCY_INTRODUCED, comparison.introduced.len()),
+        (copy::DEPENDENCY_FIXED, comparison.fixed.len()),
+        (copy::DEPENDENCY_UNCHANGED, comparison.unchanged.len()),
+        (copy::DEPENDENCY_ADDED, comparison.added.len()),
+        (copy::DEPENDENCY_REMOVED, comparison.removed.len()),
+        (copy::DEPENDENCY_INCOMPARABLE, comparison.incomparable.len()),
+    ]
+    .into_iter()
+    .map(|(label, count)| copy::dependency_count_line(label, count))
+    .collect()
+}
+
+fn corpus_lines(corpus: &AdvisoryCorpusStatus) -> Vec<String> {
+    let freshness = match corpus.provenance.freshness {
+        AdvisoryFreshness::Fresh => copy::DEPENDENCY_FRESH,
+        AdvisoryFreshness::Stale => copy::DEPENDENCY_STALE,
+        AdvisoryFreshness::Absent => copy::DEPENDENCY_ABSENT,
+        AdvisoryFreshness::Invalid => copy::DEPENDENCY_INVALID,
+    };
+    let mut lines = vec![
+        copy::dependency_corpus_records(
+            corpus.record_count,
+            corpus.occupied_bytes,
+            corpus.budget_bytes,
+        ),
+        copy::dependency_corpus_state(
+            freshness,
+            corpus.provenance.bundle_revision_sha256.as_deref(),
+        ),
+    ];
+    lines.extend(
+        corpus
+            .counts_by_ecosystem
+            .iter()
+            .map(|entry| copy::dependency_count_line(entry.ecosystem.name(), entry.count)),
+    );
+    lines
+}
+
+fn detail_view(detail: &DependencyDetail) -> DependencyDetailView {
+    let file = summarize_file(&detail.path, &detail.insights);
+    let (status, tone) = status_copy(file.status);
+    let clear = file.status == Some(DependencyInsightStatus::Clear);
+    DependencyDetailView {
+        status,
+        tone,
+        summary: copy::dependency_summary_line(file.dependencies, file.advisories, clear),
+        online: detail.online,
+        rows: detail.insights.iter().map(detail_row).collect(),
+        comparison: comparison_lines(&detail.comparison),
+        corpus: corpus_lines(&detail.corpus),
+    }
+}
+
 impl DependencyInsightsModel {
     pub fn set_commit(&mut self, head: &str, parents: &[String]) {
         self.generation += 1;
         self.scope = Some((head.to_owned(), parents.first().cloned()));
         self.summary = None;
+        self.close_detail();
     }
 
     pub fn clear(&mut self) {
         self.generation += 1;
         self.scope = None;
         self.summary = None;
+        self.close_detail();
+    }
+
+    fn close_detail(&mut self) {
+        self.detail_generation += 1;
+        self.detail_for = None;
+        self.scanned = false;
+        self.detail = None;
+    }
+
+    pub fn detail_open(&self, selected: &str) -> bool {
+        self.detail_for.as_deref() == Some(selected)
+    }
+
+    pub fn scanned(&self) -> bool {
+        self.scanned
+    }
+
+    pub fn toggle_detail(&mut self, selected: &str) -> bool {
+        let was_open = self.detail_open(selected);
+        self.close_detail();
+        if !was_open {
+            self.detail_for = Some(selected.to_owned());
+        }
+        !was_open
+    }
+
+    pub fn begin_detail(&mut self, scan: bool) -> Option<DependencyDetailLoad> {
+        let (head, base) = self.scope.clone()?;
+        self.scanned = scan;
+        self.detail_generation += 1;
+        Some(DependencyDetailLoad { generation: self.detail_generation, head, base })
+    }
+
+    pub fn apply_detail(&mut self, generation: u64, detail: DependencyDetail) -> bool {
+        if generation != self.detail_generation {
+            return false;
+        }
+        self.detail = Some(detail);
+        true
+    }
+
+    pub fn fail_detail(&mut self, generation: u64) -> bool {
+        generation == self.detail_generation
     }
 
     pub fn begin(&mut self, changed: &[String]) -> Option<DependencyLoad> {
         self.summary = None;
+        self.close_detail();
         let (head, base) = self.scope.clone()?;
         self.generation += 1;
         let mut paths: Vec<String> =
@@ -128,6 +341,12 @@ impl DependencyInsightsModel {
             } else {
                 copy::DEPENDENCY_ONLINE_OFF
             },
+            detail_open: self.detail_open(selected),
+            detail: self
+                .detail
+                .as_ref()
+                .filter(|detail| detail.path == selected && self.detail_open(selected))
+                .map(detail_view),
             rows,
         })
     }

@@ -21,7 +21,8 @@ use crate::stack_submission::{
     SubmissionProvider, confirm_stack_submission_impl, preview_stack_submission_impl,
 };
 use crate::stack_submission_session::{
-    CredentialWarningSink, LinkedSubmissionProvider, git_config_credentials,
+    CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
+    git_config_credentials, git_config_source, recover_submission_step,
     resolve_linked_account_blocking,
 };
 
@@ -504,4 +505,33 @@ pub async fn confirm_submission(
             },
         )
         .await
+}
+
+pub async fn recover_submission(
+    session: &DashboardSession,
+    path: PathBuf,
+    stack_id: String,
+    warnings: CredentialWarningSink,
+) -> Result<()> {
+    let store = session.store();
+    let canonical = session.stack_identity(&path)?;
+    let uncertain = find_uncertain_submission(&store, canonical, &stack_id).await?;
+    let provider = match uncertain.needs_provider()? {
+        true => Some(submission_provider(session, path.clone(), warnings).await?),
+        false => None,
+    };
+    let source = git_config_source(&path);
+    session
+        .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
+            context.checkpoint()?;
+            recover_submission_step(
+                &store,
+                &canonical,
+                &uncertain.operation_id,
+                source.as_ref(),
+                provider.as_deref(),
+            )
+        })
+        .await?;
+    Ok(())
 }

@@ -4,10 +4,12 @@ use gitvane_core::stack_commands::ReparentStackPlan;
 use gitvane_core::stack_panel::{StackImportOffer, StackPanelData, StackUpstreamMergeCheck};
 use shared_types::{
     ForeignStackTool, PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack,
-    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportPreview,
-    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackProvenance, StackRestorePoint,
-    StackRestorePointRefusal, StackRestorePointStatus, StackSubmissionPreview,
+    StackBranchSummary, StackBranchUnavailable, StackEdge, StackId, StackImportOutcome,
+    StackImportPreview, StackMembershipKeep, StackNodeOutcome, StackNodePreviewVerdict,
+    StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
+    StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepState, StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionReceipt, StackSubmissionRejection,
 };
 use workspace_runtime::graph_rows::{RailStyle, RowRail};
 
@@ -40,6 +42,7 @@ pub enum StackAction {
     Skip(usize),
     Abort(usize),
     Restore(usize),
+    Recover(usize),
     Adopt(usize),
     Import(usize),
     OpenRename,
@@ -140,6 +143,7 @@ pub enum StackPlan {
     Skip { operation_id: String, branch_name: String },
     Abort(String),
     Restore(String),
+    RecoverSubmission(String),
     Adopt(String),
     Import(ForeignStackTool, Box<StackImportPreview>),
     Rename(Stack, String),
@@ -165,6 +169,7 @@ impl StackPlan {
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
             Self::Abort(_) => copy::JOB_ABORTING_RESTACK,
             Self::Restore(_) => copy::JOB_RESTORING_STACK,
+            Self::RecoverSubmission(_) => copy::JOB_RECOVERING_SUBMISSION,
             Self::Adopt(_) => copy::JOB_ADOPTING_STACK,
             Self::Import(..) => copy::JOB_IMPORTING_STACKS,
             Self::Rename(..) => copy::JOB_RENAMING_STACK,
@@ -185,6 +190,7 @@ impl StackPlan {
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
             Self::Abort(_) => copy::STACK_ABORT_FAILED,
             Self::Restore(_) => copy::STACK_RESTORE_FAILED,
+            Self::RecoverSubmission(_) => copy::STACK_RECOVER_FAILED,
             Self::Adopt(_) => copy::STACK_ADOPT_FAILED,
             Self::Import(..) => copy::STACK_IMPORT_FAILED,
             Self::Rename(..) => copy::STACK_RENAME_FAILED,
@@ -197,7 +203,10 @@ impl StackPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackOutcome {
     Previewed(Box<StackPreview>),
-    SubmissionPreviewed(Box<StackSubmissionPreview>),
+    SubmissionPreviewed(Box<StackSubmissionPreview>, Vec<String>),
+    Submitted(Box<StackSubmissionReceipt>, Vec<String>),
+    Recovered(Vec<String>),
+    Imported(Box<StackImportOutcome>),
     UpstreamChecked(Box<StackUpstreamMergeCheck>),
     Done,
 }
@@ -367,6 +376,7 @@ enum Pending {
     Abort(String),
     Restore(String, String),
     Submit(Box<StackSubmissionPreview>),
+    Import(ForeignStackTool, Box<StackImportPreview>),
 }
 
 #[derive(Debug, Default)]
@@ -384,6 +394,15 @@ pub struct StackModel {
     focus: Option<String>,
     refreshed_at: Option<i64>,
     gate: LoadGate,
+}
+
+fn moved_branches(preview: &StackImportPreview) -> Vec<&str> {
+    preview
+        .membership_choices
+        .iter()
+        .filter(|choice| choice.keep == StackMembershipKeep::Imported)
+        .map(|choice| choice.branch_name.as_str())
+        .collect()
 }
 
 fn stack_title(stack: &Stack) -> String {
@@ -625,11 +644,89 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
         }
         StackOperationState::Completed | StackOperationState::Aborted => {}
     }
+    if has_uncertain_submission(operation) {
+        actions.push((StackAction::Recover(index), copy::STACK_ACTION_RECOVER));
+    }
     StackEntry {
         label: operation_kind_label(operation.kind).to_owned(),
         detail: joined(parts),
         actions,
     }
+}
+
+fn has_uncertain_submission(operation: &StackOperation) -> bool {
+    operation.kind == StackOperationKind::Submit
+        && operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+}
+
+fn action_branch(action: &StackSubmissionAction) -> &str {
+    match action {
+        StackSubmissionAction::LeasePush { layer, .. } => &layer.branch_name,
+        StackSubmissionAction::CreateChangeRequest { branch_name, .. }
+        | StackSubmissionAction::RetargetBase { branch_name, .. }
+        | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
+        | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name,
+        StackSubmissionAction::CreateNativeStack { .. } => copy::STACK_SUBMIT_NATIVE_STACK,
+    }
+}
+
+fn action_branches(actions: &[StackSubmissionAction]) -> Vec<&str> {
+    actions.iter().map(action_branch).collect()
+}
+
+pub fn submission_notice(receipt: &StackSubmissionReceipt) -> Option<(&'static str, String)> {
+    match &receipt.outcome {
+        StackSubmissionOutcome::Completed => None,
+        StackSubmissionOutcome::Rejected {
+            first_rejection,
+            inconsistent_provider_bindings,
+            unattempted_actions,
+        } => {
+            let first = match first_rejection {
+                StackSubmissionRejection::LeasePush { layer, .. } => {
+                    format!("{} ({})", layer.branch_name, copy::STACK_SUBMIT_LEASE_REJECTED)
+                }
+                StackSubmissionRejection::Provider { action } => {
+                    format!("{} ({})", action_branch(action), copy::STACK_SUBMIT_PROVIDER_REJECTED)
+                }
+            };
+            let numbers: Vec<u64> = inconsistent_provider_bindings
+                .iter()
+                .map(|binding| binding.change_request_number)
+                .collect();
+            Some((
+                copy::STACK_SUBMIT_REJECTED,
+                copy::stack_submission_rejected_detail(
+                    &first,
+                    &numbers,
+                    &action_branches(unattempted_actions),
+                ),
+            ))
+        }
+        StackSubmissionOutcome::Uncertain { delivery } => Some((
+            copy::STACK_SUBMIT_UNCERTAIN,
+            copy::stack_submission_uncertain_detail(
+                action_branch(&delivery.uncertain_action),
+                &action_branches(&delivery.confirmed_actions),
+                &action_branches(&delivery.unattempted_actions),
+            ),
+        )),
+    }
+}
+
+pub fn import_issues(outcome: &StackImportOutcome) -> Option<String> {
+    let issues: Vec<String> = outcome
+        .verification_issues
+        .iter()
+        .map(|issue| {
+            copy::stack_import_issue(
+                &issue.hint.branch_name,
+                issue.hint.change_request_number,
+                issue.reason,
+            )
+        })
+        .collect();
+    (!issues.is_empty()).then(|| issues.join("; "))
 }
 
 fn primary_parent<'a>(stack: &'a Stack, branch: &str) -> Option<&'a StackEdge> {
@@ -737,11 +834,6 @@ fn upstream_notice(check: &StackUpstreamMergeCheck) -> StackUpstreamNotice {
             ),
             tone: BadgeTone::Warning,
             reparent: true,
-        },
-        None if check.incomplete => StackUpstreamNotice {
-            line: copy::STACK_UPSTREAM_INCOMPLETE.to_owned(),
-            tone: BadgeTone::Warning,
-            reparent: false,
         },
         None => StackUpstreamNotice {
             line: copy::STACK_UPSTREAM_NONE.to_owned(),
@@ -1317,7 +1409,17 @@ impl StackModel {
                 title: copy::STACK_CONFIRM_SUBMIT_TITLE,
                 warning: copy::STACK_CONFIRM_SUBMIT_WARNING,
                 confirm: copy::STACK_ACTION_SUBMIT,
-                subject: copy::stack_branch_count(preview.layers_bottom_to_top.len()),
+                subject: self.submit_subject(preview),
+            }),
+            Pending::Import(tool, preview) => Some(ManagementConfirmation {
+                title: copy::STACK_CONFIRM_IMPORT_TITLE,
+                warning: copy::STACK_CONFIRM_IMPORT_WARNING,
+                confirm: copy::STACK_IMPORTS,
+                subject: copy::stack_import_subject(
+                    &copy::stack_import_label(*tool),
+                    preview.stacks.len(),
+                    &moved_branches(preview),
+                ),
             }),
             Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
@@ -1325,6 +1427,14 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_RESTORE,
                 subject: label.clone(),
             }),
+        }
+    }
+
+    fn submit_subject(&self, preview: &StackSubmissionPreview) -> String {
+        match (&preview.root_branch, self.selected()) {
+            (Some(root), _) => root.clone(),
+            (None, Ok(stack)) => stack_title(stack),
+            (None, Err(_)) => copy::stack_branch_count(preview.layers_bottom_to_top.len()),
         }
     }
 
@@ -1338,6 +1448,7 @@ impl StackModel {
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
             Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
             Pending::Submit(preview) => Some(StackPlan::Submit(preview)),
+            Pending::Import(tool, preview) => Some(StackPlan::Import(tool, preview)),
         }
     }
 
@@ -1352,6 +1463,17 @@ impl StackModel {
         let preview = self.submission.clone().ok_or(StackRefusal::NoSubmission)?;
         self.pending = Some(Pending::Submit(Box::new(preview)));
         Ok(())
+    }
+
+    pub fn request_import(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pending = Some(Pending::Import(offer.tool, Box::new(offer.preview.clone())));
+        Ok(())
+    }
+
+    pub fn recover_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
+        let operation = self.operation(index)?;
+        Ok(StackPlan::RecoverSubmission(operation.stack_id.as_str().to_owned()))
     }
 
     pub fn request_abort(&mut self, index: usize) -> Result<(), StackRefusal> {
@@ -1436,11 +1558,6 @@ impl StackModel {
             .and_then(|data| data.listing.candidates.get(index))
             .ok_or(StackRefusal::UnknownRow)?;
         Ok(StackPlan::Adopt(candidate.stack.id.as_str().to_owned()))
-    }
-
-    pub fn import_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
-        let offer = self.imports.get(index).ok_or(StackRefusal::UnknownRow)?;
-        Ok(StackPlan::Import(offer.tool, Box::new(offer.preview.clone())))
     }
 
     pub fn checkout_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {

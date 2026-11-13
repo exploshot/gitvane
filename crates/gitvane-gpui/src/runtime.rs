@@ -14,6 +14,7 @@ use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
 use shared_errors::{Error, Result};
+use shared_types::CiInsights;
 use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefScope};
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
@@ -31,7 +32,6 @@ use shared_types::{
     RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
     WorkingFileSaveRequest,
 };
-use shared_types::{CiInsights, StackSubmissionOutcome};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -72,11 +72,21 @@ const PROVIDERS_UNAVAILABLE: &str = "repository providers are not configured";
 const CLONE_UNAVAILABLE: &str = "local clones are not configured";
 const CLONE_PROGRESS_DELIVERY_FAILED: &str = "local clone progress receiver closed";
 const ISSUE_INTAKE_UNAVAILABLE: &str = "issue intake is not configured";
-const CREDENTIAL_WARNING_LOG: &str = "credential warning during stack submission";
+const CREDENTIAL_WARNING_DROPPED: &str = "credential warning receiver closed";
 const REPOSITORY_PATH_NOT_TEXT: &str = "repository path is not valid text";
 
-fn credential_warning_sink() -> CredentialWarningSink {
-    Arc::new(|warning| tracing::warn!(%warning, "{CREDENTIAL_WARNING_LOG}"))
+fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<String>) {
+    let (sender, receiver) = mpsc::unbounded_channel();
+    let sink: CredentialWarningSink = Arc::new(move |warning| {
+        if let Err(error) = sender.send(warning) {
+            tracing::warn!(%error, "{CREDENTIAL_WARNING_DROPPED}");
+        }
+    });
+    (sink, receiver)
+}
+
+fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<String> {
+    std::iter::from_fn(|| receiver.try_recv().ok()).collect()
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
@@ -554,29 +564,33 @@ impl RepositoryRuntime {
                     return Ok(StackOutcome::Previewed(Box::new(preview)));
                 }
                 StackPlan::PreviewSubmission(stack_id, root_branch) => {
+                    let (sink, warnings) = credential_warning_sink();
                     let preview = stack_panel::preview_submission(
                         &session,
                         path,
                         stack_id.as_str().to_owned(),
                         root_branch,
-                        credential_warning_sink(),
+                        sink,
                     )
                     .await?;
-                    return Ok(StackOutcome::SubmissionPreviewed(Box::new(preview)));
+                    return Ok(StackOutcome::SubmissionPreviewed(
+                        Box::new(preview),
+                        drain_warnings(warnings),
+                    ));
                 }
                 StackPlan::Submit(preview) => {
-                    let receipt = stack_panel::confirm_submission(
-                        &session,
-                        path,
-                        *preview,
-                        credential_warning_sink(),
-                    )
-                    .await?;
-                    if !matches!(receipt.outcome, StackSubmissionOutcome::Completed) {
-                        return Err(Error::Validation {
-                            reason: crate::copy::STACK_SUBMIT_INCOMPLETE.to_owned(),
-                        });
-                    }
+                    let (sink, warnings) = credential_warning_sink();
+                    let receipt =
+                        stack_panel::confirm_submission(&session, path, *preview, sink).await?;
+                    return Ok(StackOutcome::Submitted(
+                        Box::new(receipt),
+                        drain_warnings(warnings),
+                    ));
+                }
+                StackPlan::RecoverSubmission(stack_id) => {
+                    let (sink, warnings) = credential_warning_sink();
+                    stack_panel::recover_submission(&session, path, stack_id, sink).await?;
+                    return Ok(StackOutcome::Recovered(drain_warnings(warnings)));
                 }
                 StackPlan::CheckUpstream(stack, branch_tips) => {
                     let check =
@@ -621,7 +635,9 @@ impl RepositoryRuntime {
                     .await?;
                 }
                 StackPlan::Import(tool, preview) => {
-                    stack_panel::confirm_import(&session, path, tool, *preview).await?;
+                    let outcome =
+                        stack_panel::confirm_import(&session, path, tool, *preview).await?;
+                    return Ok(StackOutcome::Imported(Box::new(outcome)));
                 }
                 StackPlan::Checkout(target) => {
                     session

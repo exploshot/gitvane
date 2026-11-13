@@ -217,7 +217,7 @@ pub use stack::{
     StackAction, StackBody, StackBranchRow, StackCard, StackChip, StackCommitLine, StackEntry,
     StackField, StackFormKind, StackInspector, StackInspectorField, StackMode, StackModeTab,
     StackModel, StackOutcome, StackPlan, StackRefusal, StackSections, StackTableRow, StackTitle,
-    StackTrunkRow, StackUpstreamNotice,
+    StackTrunkRow, StackUpstreamNotice, import_issues, submission_notice,
 };
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;

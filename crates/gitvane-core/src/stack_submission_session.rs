@@ -1,17 +1,24 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use providers::contract::auth::ApiToken;
 use shared_errors::{Error, Result};
-use shared_types::ProviderRepositoryKey;
 use shared_types::provider::{ProviderAccountListing, ProviderAccountView};
+use shared_types::{
+    ProviderRepositoryKey, StackOperation, StackOperationKind, StackStepAction, StackStepState,
+};
 
 use crate::cli_provider::{LinkedAccount, resolve_linked_account};
 use crate::provider_commands::ProviderFuture;
 use crate::repository_provider_links::repository_link_discovery;
+use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
 use crate::stack_journal::block_on;
 use crate::stack_submission::{SubmissionConnection, SubmissionProvider};
+use crate::stack_submission_recovery::{
+    recover_uncertain_submission, recover_uncertain_submission_with_provider,
+};
 
+const UNCERTAIN_SUBMISSION_MISSING: &str = "no uncertain submission exists for this stack";
 const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
 
 pub type CredentialWarningSink = Arc<dyn Fn(String) + Send + Sync>;
@@ -95,11 +102,80 @@ impl git_engine::RepositoryCredentials for SingleSourceCredentials {
     }
 }
 
+pub fn git_config_source(repository: &Path) -> Arc<dyn git_engine::CredentialSource> {
+    Arc::new(providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
+        repository.to_path_buf(),
+        false,
+    ))
+}
+
 pub fn git_config_credentials(repository: &Path) -> Arc<dyn git_engine::RepositoryCredentials> {
-    Arc::new(SingleSourceCredentials(Arc::new(
-        providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
-            repository.to_path_buf(),
-            false,
+    Arc::new(SingleSourceCredentials(git_config_source(repository)))
+}
+
+pub struct UncertainSubmission {
+    pub operation_id: String,
+    pub ordinal: u32,
+    pub action: StackStepAction,
+}
+
+impl UncertainSubmission {
+    pub fn needs_provider(&self) -> Result<bool> {
+        match &self.action {
+            StackStepAction::LeasePush { .. } => Ok(false),
+            StackStepAction::CreateChangeRequest { .. }
+            | StackStepAction::SubmissionRetargetBase { .. } => Ok(true),
+            _ => Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() }),
+        }
+    }
+}
+
+pub async fn find_uncertain_submission(
+    store: &store::SqlStore,
+    canonical: PathBuf,
+    stack_id: &str,
+) -> Result<UncertainSubmission> {
+    let candidates =
+        list_recoverable_stack_operation_candidates_impl(&STACK_SERVICES, store, canonical).await?;
+    let mut matching = candidates.into_iter().filter(|candidate| {
+        candidate.operation.stack_id.as_str() == stack_id
+            && candidate.operation.kind == StackOperationKind::Submit
+            && candidate.operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
+    });
+    let candidate = matching
+        .next()
+        .ok_or_else(|| Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() })?;
+    if matching.next().is_some() {
+        return Err(Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() });
+    }
+    let step = candidate
+        .operation
+        .steps
+        .iter()
+        .find(|step| step.state == StackStepState::Uncertain)
+        .ok_or_else(|| Error::Validation { reason: UNCERTAIN_SUBMISSION_MISSING.to_owned() })?;
+    Ok(UncertainSubmission {
+        operation_id: candidate.operation.id.as_str().to_owned(),
+        ordinal: step.ordinal,
+        action: step.action.clone(),
+    })
+}
+
+pub fn recover_submission_step(
+    store: &store::SqlStore,
+    canonical: &Path,
+    operation_id: &str,
+    source: &dyn git_engine::CredentialSource,
+    provider: Option<&dyn SubmissionProvider>,
+) -> Result<StackOperation> {
+    match provider {
+        Some(provider) => recover_uncertain_submission_with_provider(
+            store,
+            canonical,
+            operation_id,
+            source,
+            provider,
         ),
-    )))
+        None => recover_uncertain_submission(store, canonical, operation_id, source),
+    }
 }

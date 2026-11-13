@@ -11,12 +11,13 @@ use gitvane_core::stack_provider_binding::StackProviderBindPreview;
 use gitvane_core::stack_submission::SubmissionProvider;
 use gitvane_core::stack_submission_session::{
     CredentialWarningSink, LinkedSubmissionProvider, SingleSourceCredentials,
+    find_uncertain_submission, git_config_credentials, git_config_source, recover_submission_step,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    JobId, Stack, StackDiscoveryState, StackId, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint, StackStepAction,
-    StackStepState, StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    JobId, Stack, StackDiscoveryState, StackId, StackOperation, StackOperationState,
+    StackPauseReason, StackPreview, StackRestorePoint, StackStepAction, StackStepState,
+    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
     StackSubmissionReceipt,
 };
 use std::path::{Path, PathBuf};
@@ -1093,18 +1094,10 @@ fn submission_credentials(
             git_engine::GitEnvironmentPolicy::HonourCaller,
         )? {
             Some(remote) => Arc::new(token.source(remote, git_engine::RemoteIntent::Push)?),
-            None => Arc::new(
-                providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
-                    local.path().to_path_buf(),
-                    false,
-                ),
-            ),
+            None => git_config_source(local.path()),
         }
     } else {
-        Arc::new(providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
-            local.path().to_path_buf(),
-            false,
-        ))
+        git_config_source(local.path())
     };
     Ok(Arc::new(SingleSourceCredentials(source)))
 }
@@ -1245,70 +1238,34 @@ async fn submit_recover(
 ) -> Result<Output, Failure> {
     let canonical = identity_path(local)?;
     let store = open_store().await?;
-    let candidates = stack_commands::list_recoverable_stack_operation_candidates_impl(
-        &STACK_SERVICES,
-        &store,
-        canonical,
-    )
-    .await?;
-    let mut matching = candidates.into_iter().filter(|candidate| {
-        candidate.operation.stack_id.as_str() == stack_id
-            && candidate.operation.kind == StackOperationKind::Submit
-            && candidate.operation.steps.iter().any(|step| step.state == StackStepState::Uncertain)
-    });
-    let candidate = matching
-        .next()
-        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
-    if matching.next().is_some() {
-        return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into());
-    }
-    let uncertain_action = candidate
-        .operation
-        .steps
-        .iter()
-        .find(|step| step.state == StackStepState::Uncertain)
-        .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
-    let (credentials, provider) = match &uncertain_action.action {
-        StackStepAction::LeasePush { remote_name, .. } => {
-            (submission_credentials(local, &token, remote_name)?, None)
-        }
-        StackStepAction::CreateChangeRequest { .. }
-        | StackStepAction::SubmissionRetargetBase { .. } => {
-            let source: Arc<dyn git_engine::CredentialSource> = Arc::new(
-                providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
-                    local.path().to_path_buf(),
-                    false,
-                ),
-            );
-            (
-                Arc::new(SingleSourceCredentials(source))
-                    as Arc<dyn git_engine::RepositoryCredentials>,
-                Some(submission_provider(local, &store, &token).await?),
-            )
-        }
-        _ => return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into()),
+    let uncertain = find_uncertain_submission(&store, canonical, &stack_id).await?;
+    let (credentials, provider) = if uncertain.needs_provider()? {
+        let provider = submission_provider(local, &store, &token).await?;
+        (git_config_credentials(local.path()), Some(provider))
+    } else {
+        let StackStepAction::LeasePush { remote_name, .. } = &uncertain.action else {
+            return Err(Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() }.into());
+        };
+        (submission_credentials(local, &token, remote_name)?, None)
     };
-    let operation_id = candidate.operation.id.as_str().to_owned();
+    let operation_id = uncertain.operation_id.clone();
     let operation = local
         .stack_mutation(MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
             let source = credentials.for_repository(&canonical);
-            match provider {
-                Some(provider) => {
-                    gitvane_core::stack_submission_recovery::recover_uncertain_submission_with_provider(
-                        &store, &canonical, &operation_id, source.as_ref(), provider.as_ref(),
-                    )
-                }
-                None => gitvane_core::stack_submission_recovery::recover_uncertain_submission(
-                    &store, &canonical, &operation_id, source.as_ref(),
-                ),
-            }
+            recover_submission_step(
+                &store,
+                &canonical,
+                &operation_id,
+                source.as_ref(),
+                provider.as_deref(),
+            )
         })
         .await?;
     let outcome = operation
         .steps
         .iter()
-        .find(|step| step.ordinal == uncertain_action.ordinal)
+        .find(|step| step.ordinal == uncertain.ordinal)
         .map(|step| step.state)
         .ok_or_else(|| Error::Validation { reason: SUBMIT_OPERATION_MISSING.to_owned() })?;
     let text = views::stack::submission_recovery(&operation, outcome);

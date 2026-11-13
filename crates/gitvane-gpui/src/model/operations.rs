@@ -29,6 +29,7 @@ pub enum OperationRefusal {
     ActionUnsupported,
     EmptyName,
     RootCommit,
+    InvalidMainline,
 }
 
 impl OperationRefusal {
@@ -51,6 +52,7 @@ impl OperationRefusal {
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
             Self::EmptyName => copy::REFUSAL_EMPTY_NAME,
             Self::RootCommit => copy::REFUSAL_ROOT_REVERT,
+            Self::InvalidMainline => copy::REFUSAL_INVALID_MAINLINE,
         }
     }
 }

@@ -100,12 +100,6 @@ impl Staged {
     }
 }
 
-#[derive(Debug)]
-pub struct Retired {
-    rows: GraphRows,
-    dates: VecDeque<String>,
-}
-
 #[derive(Debug, Default)]
 pub struct GraphModel {
     staged: Option<Staged>,
@@ -122,7 +116,7 @@ pub struct GraphModel {
     backward_shrink: u32,
     fresh_origin: usize,
     restarts: u32,
-    retired: Option<Retired>,
+    retired: Option<(GraphRows, VecDeque<String>)>,
 }
 
 pub(super) fn timestamp_label(timestamp: i64, offset_minutes: i32) -> Result<String> {
@@ -222,10 +216,7 @@ impl GraphModel {
     pub fn show_window(&mut self, range: CommitRange) -> PageEffect {
         let generation = self.begin_reload();
         self.staged = None;
-        self.retired = Some(Retired {
-            rows: std::mem::take(&mut self.rows),
-            dates: std::mem::take(&mut self.dates),
-        });
+        self.retired = Some((std::mem::take(&mut self.rows), std::mem::take(&mut self.dates)));
         self.match_count.take();
         let page = usize::try_from(range.start)
             .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
@@ -236,7 +227,7 @@ impl GraphModel {
         self.apply(generation, page)
     }
 
-    pub fn take_retired(&mut self) -> Option<Retired> {
+    pub fn take_retired(&mut self) -> Option<(GraphRows, VecDeque<String>)> {
         self.retired.take()
     }
 

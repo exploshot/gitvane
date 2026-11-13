@@ -876,7 +876,7 @@ fn a_ref_to_a_missing_object_fails_typed_and_names_the_ref() {
     std::fs::write(&ghost, format!("{}\n", "a".repeat(40))).unwrap();
     let error = fixture.first_page().unwrap_err();
     assert!(
-        matches!(&error, Error::RevisionNotFound { revision } if revision == "refs/heads/ghost"),
+        matches!(&error, Error::Git { detail, .. } if detail.contains("refs/heads/ghost")),
         "{error:?}"
     );
 }

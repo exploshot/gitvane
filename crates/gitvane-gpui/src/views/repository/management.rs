@@ -136,8 +136,11 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             ManagementAction::Confirm => {
-                if let Some(batch) = self.management.confirm_selected_removal() {
-                    self.spawn_management_batch(batch, cx);
+                if let Some(selected) = self.management.confirm_selected_removal() {
+                    match selected {
+                        Ok(batch) => self.spawn_management_batch(batch, cx),
+                        Err(refusal) => self.refuse_management(refusal.line(), cx),
+                    }
                 } else {
                     let plan = match &self.state {
                         RepositoryState::Ready(data) => self.management.confirm(&data.stashes),

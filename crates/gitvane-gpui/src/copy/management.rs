@@ -177,6 +177,7 @@ pub const HEALTH_REFRESH: &str = "Refresh";
 pub const HEALTH_CONTROLS: &str = "Cleanup";
 pub const HEALTH_DAYS_PLACEHOLDER: &str = "Stale after days (1-3650)";
 pub const HEALTH_DAYS_APPLY: &str = "Set stale days";
+pub const REFUSAL_NO_REMOVABLE_SELECTION: &str = "No selected branch can be removed any more";
 pub const REFUSAL_STALE_DAYS: &str = "Enter a whole number of days from 1 to 3650";
 pub const REMOVE_BRANCHES_TITLE: &str = "Remove the selected branches?";
 

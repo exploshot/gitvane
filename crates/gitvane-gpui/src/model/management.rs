@@ -175,6 +175,7 @@ pub enum ManagementRefusal {
     RemoteSpec,
     RemoteName,
     StaleDays,
+    NoRemovableSelection,
 }
 
 impl ManagementRefusal {
@@ -189,6 +190,7 @@ impl ManagementRefusal {
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
             Self::StaleDays => copy::REFUSAL_STALE_DAYS,
+            Self::NoRemovableSelection => copy::REFUSAL_NO_REMOVABLE_SELECTION,
         }
     }
 }
@@ -390,17 +392,26 @@ impl ManagementModel {
         }
     }
 
-    pub fn confirm_selected_removal(&mut self) -> Option<ManagementBatch> {
+    pub fn confirm_selected_removal(
+        &mut self,
+    ) -> Option<Result<ManagementBatch, ManagementRefusal>> {
         if self.pending != Some(Pending::RemoveSelectedBranches) {
             return None;
         }
         self.pending = None;
-        let report = self.hygiene.as_ref()?;
+        Some(self.selected_removal_batch())
+    }
+
+    fn selected_removal_batch(&self) -> Result<ManagementBatch, ManagementRefusal> {
+        let report = self.hygiene.as_ref().ok_or(ManagementRefusal::NoRemovableSelection)?;
         let operations = self
             .selected_entries(report)
-            .map(|entry| removal_operation(report, entry))
-            .collect::<Option<Vec<_>>>()?;
-        Some(ManagementBatch {
+            .filter_map(|entry| removal_operation(report, entry))
+            .collect::<Vec<_>>();
+        if operations.is_empty() {
+            return Err(ManagementRefusal::NoRemovableSelection);
+        }
+        Ok(ManagementBatch {
             operations,
             job: copy::JOB_REMOVING_BRANCH,
             failure: copy::BRANCH_REMOVE_FAILED,
@@ -806,7 +817,7 @@ impl ManagementModel {
         ManagementRow {
             label: copy::HEALTH_CONTROLS.to_owned(),
             detail: join([
-                copy::health_base(display_base(report)),
+                copy::health_base(&report.base_ref_name),
                 copy::health_stale_after(self.health.stale_days),
                 copy::health_eligible(eligible),
                 copy::health_selected(selected),
@@ -1129,12 +1140,8 @@ fn removable_entry<'a>(
     })
 }
 
-fn display_base(report: &BranchHygieneReport) -> &str {
-    report.base_ref_name.strip_prefix(LOCAL_BRANCH_PREFIX).unwrap_or(&report.base_ref_name)
-}
-
 fn is_base(report: &BranchHygieneReport, branch_name: &str) -> bool {
-    display_base(report) == branch_name
+    report.base_ref_name.strip_prefix(LOCAL_BRANCH_PREFIX) == Some(branch_name)
 }
 
 fn safe_verdict(verdict: &BranchHygieneVerdict) -> bool {

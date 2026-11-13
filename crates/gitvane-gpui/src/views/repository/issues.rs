@@ -328,6 +328,7 @@ impl RepositoryView {
             scope: self.issues.scope_label(),
             input,
             list: self.issues_list(cx),
+            scroll: &self.issues_scroll,
             more: self.issues.has_more(),
             card: card_view.as_ref().map(|(index, view)| IssueCard {
                 index: *index,
@@ -372,6 +373,9 @@ impl RepositoryView {
             Some(CardKey::Move(movement)) => {
                 self.issue_card.dismiss();
                 self.issues.move_cursor(movement);
+                if let Some(index) = self.issues.cursor_index() {
+                    self.issues_scroll.scroll_to_item(index);
+                }
                 cx.notify();
             }
             Some(CardKey::Select) => {

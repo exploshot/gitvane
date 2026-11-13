@@ -126,15 +126,7 @@ impl RepositoryView {
     ) {
         match self.issues.position_of(target) {
             Some(index) => self.issues_action(action(index), cx),
-            None => self.messages.update(cx, |messages, cx| {
-                messages.push_severity(
-                    MessageSeverity::Warning,
-                    copy::REFUSAL_TARGET_CHANGED,
-                    None,
-                    None,
-                    cx,
-                )
-            }),
+            None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
         }
     }
 

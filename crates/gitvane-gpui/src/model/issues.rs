@@ -414,7 +414,7 @@ impl IssuesModel {
             return IssuesBody::Loading;
         }
         let Some(listing) = &self.listing else {
-            return IssuesBody::Notice(copy::ISSUES_LOAD_FAILED);
+            return IssuesBody::Notice(copy::ISSUES_NO_RESULTS);
         };
         if listing.connections.is_empty() {
             return IssuesBody::Notice(copy::ISSUES_NO_CONNECTION);

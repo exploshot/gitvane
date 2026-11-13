@@ -1034,6 +1034,7 @@ pub const ISSUES_MORE_ID: &str = "issues-more";
 pub const ISSUES_SOURCE_ID: &str = "issues-source";
 pub const ISSUES_SCOPE_ID: &str = "issues-scope";
 pub const ISSUES_LIST_ID: &str = "issues-list";
+pub const ISSUES_ROWS_ID: &str = "issues-rows";
 pub const ISSUE_DETAIL_SELECTOR: &str = "issue-detail";
 pub const ISSUE_DETAIL_CLOSE_ID: &str = "issue-detail-close";
 pub const ISSUE_DETAIL_OPEN_ID: &str = "issue-detail-open";

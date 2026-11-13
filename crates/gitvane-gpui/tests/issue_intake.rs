@@ -223,12 +223,12 @@ fn a_page_cannot_start_while_refreshing_and_closing_drops_inflight_results() {
 }
 
 #[test]
-fn a_failed_first_load_shows_the_failed_notice() {
+fn a_failed_first_load_shows_the_neutral_empty_state() {
     let mut model = IssuesModel::default();
     let generation = model.begin_refresh();
     assert_eq!(model.body(), IssuesBody::Loading);
     assert!(model.apply_failed(generation));
-    assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_LOAD_FAILED));
+    assert_eq!(model.body(), IssuesBody::Notice(copy::ISSUES_NO_RESULTS));
 }
 
 #[test]

@@ -57,7 +57,7 @@ impl RepositoryView {
 
     fn cursor_index(&self) -> Option<usize> {
         let sha = self.card.cursor().or(self.graph_selected.as_deref())?;
-        self.graph.display_index(sha, &self.graph_query)
+        self.graph.commit_rank(sha, &self.graph_query)
     }
 
     pub(super) fn graph_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
@@ -65,7 +65,7 @@ impl RepositoryView {
             return;
         };
         let current = self.cursor_index();
-        let focused = current.and_then(|index| self.graph.sha_at(index, &self.graph_query));
+        let focused = current.and_then(|index| self.graph.sha_ranked(index, &self.graph_query));
         let focused = focused.map(str::to_owned);
         match (key, focused) {
             (CardKey::Dismiss, _) => self.dismiss_commit_card(cx),
@@ -78,17 +78,23 @@ impl RepositoryView {
                 }
             }
             (CardKey::Move(movement), _) => {
-                let total = self.graph.match_count(&self.graph_query);
+                let total = self.graph.commit_count(&self.graph_query);
                 let Some(target) = cursor_target(movement, current, total) else {
                     return;
                 };
-                let sha = self.graph.sha_at(target, &self.graph_query).map(str::to_owned);
+                let Some(sha) = self.graph.sha_ranked(target, &self.graph_query).map(str::to_owned)
+                else {
+                    return;
+                };
+                let Some(row) = self.graph.display_index(&sha, &self.graph_query) else {
+                    return;
+                };
                 self.card.dismiss();
-                self.card.set_cursor(sha);
+                self.card.set_cursor(Some(sha));
                 let viewport = f32::from(self.graph_scroll.bounds().size.height);
                 let offset = -f32::from(self.graph_scroll.offset().y);
                 let target_offset =
-                    scroll_into_view(target, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
+                    scroll_into_view(row, theme::COMMIT_ROW_HEIGHT_PX, viewport, offset);
                 self.graph_scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-target_offset)));
                 cx.notify();
             }

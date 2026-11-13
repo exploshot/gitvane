@@ -136,6 +136,10 @@ impl GraphRows {
         self.index.get(sha).map(|absolute| absolute - self.origin)
     }
 
+    pub fn lane_of(&self, index: usize) -> Option<usize> {
+        self.layout.get(index).map(|row| row.lane)
+    }
+
     pub fn take_scanned(&self) -> usize {
         self.scanned.take()
     }

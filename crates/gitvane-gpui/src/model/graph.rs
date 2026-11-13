@@ -10,11 +10,11 @@ use shared_types::durable::{DEFAULT_GRAPH_NODE_LIMIT, DEFAULT_GRAPH_PAGE_SIZE};
 use shared_types::{
     BranchRef, CommitNode, CommitRange, GraphCursor, GraphPage, Signature, Worktree,
 };
-use workspace_runtime::graph_rows::{GraphRows, RowRail};
+use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
 use workspace_runtime::history_reveal::page_from_range;
 
 use crate::copy;
-use crate::model::{GraphHover, GraphRefView, LoadGate};
+use crate::model::{GraphHover, GraphRefView, LoadGate, WorktreeRowView, pass_through};
 use crate::theme;
 
 const SECONDS_PER_MINUTE: i32 = 60;
@@ -38,6 +38,53 @@ pub struct CommitRowView {
     pub author: String,
     pub timestamp: i64,
     pub refs: Vec<GraphRefView>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum GraphRow {
+    Commit(CommitRowView, RowRail),
+    Wip { worktree: WorktreeRowView, rail: RowRail, anchor: usize },
+}
+
+#[derive(Debug, Clone, Copy)]
+struct WipSlot {
+    ordinal: usize,
+    wip: usize,
+    anchor: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Placed {
+    Wip(usize),
+    Commit(usize),
+}
+
+fn place(slots: &[WipSlot], display: usize) -> Placed {
+    let mut before = 0;
+    for (position, slot) in slots.iter().enumerate() {
+        let at = slot.ordinal + position;
+        if display == at {
+            return Placed::Wip(position);
+        }
+        if display < at {
+            break;
+        }
+        before = position + 1;
+    }
+    Placed::Commit(display - before)
+}
+
+fn lane_segment(lane: usize, anchor: usize, from: RailLevel, to: RailLevel) -> RailSegment {
+    RailSegment {
+        from_lane: lane,
+        to_lane: lane,
+        from,
+        to,
+        color_lane: lane,
+        child_row: anchor,
+        parent_row: anchor,
+        parent_lane: lane,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +155,7 @@ pub struct GraphModel {
     rows: GraphRows,
     dates: VecDeque<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
+    wip: Vec<WorktreeRowView>,
     gate: LoadGate,
     fresh: bool,
     loading: bool,
@@ -184,6 +232,14 @@ impl GraphModel {
         for row in self.refs.values_mut().flatten() {
             row.occupy(repository, worktrees);
         }
+    }
+
+    pub fn set_wip(&mut self, wip: Vec<WorktreeRowView>) {
+        self.wip = wip;
+    }
+
+    pub fn display_len(&self) -> usize {
+        self.len() + self.slots("").len()
     }
 
     pub fn set_refs(&mut self, branches: &[BranchRef]) {
@@ -437,16 +493,44 @@ impl GraphModel {
         indices
     }
 
-    pub fn match_count(&self, query: &str) -> usize {
+    pub fn commit_count(&self, query: &str) -> usize {
         if query.trim().is_empty() { self.len() } else { self.matching(query).len() }
     }
 
-    pub fn display_index(&self, sha: &str, query: &str) -> Option<usize> {
-        let index = self.index_of(sha)?;
+    pub fn match_count(&self, query: &str) -> usize {
+        self.commit_count(query) + self.slots(query).len()
+    }
+
+    fn commit_ordinal(&self, index: usize, query: &str) -> Option<usize> {
         if query.trim().is_empty() {
             return Some(index);
         }
         self.matching(query).binary_search(&(index + self.rows.origin())).ok()
+    }
+
+    pub fn commit_rank(&self, sha: &str, query: &str) -> Option<usize> {
+        self.commit_ordinal(self.index_of(sha)?, query)
+    }
+
+    pub fn display_index(&self, sha: &str, query: &str) -> Option<usize> {
+        let ordinal = self.commit_rank(sha, query)?;
+        let above = self.slots(query).iter().filter(|slot| slot.ordinal <= ordinal).count();
+        Some(ordinal + above)
+    }
+
+    fn slots(&self, query: &str) -> Vec<WipSlot> {
+        let mut slots: Vec<WipSlot> = self
+            .wip
+            .iter()
+            .enumerate()
+            .filter_map(|(wip, worktree)| {
+                let anchor = self.rows.index_of(worktree.head.as_deref()?)?;
+                let ordinal = self.commit_ordinal(anchor, query)?;
+                Some(WipSlot { ordinal, wip, anchor })
+            })
+            .collect();
+        slots.sort_by_key(|slot| slot.ordinal);
+        slots
     }
 
     pub fn is_filtered_out(&self, query: &str) -> bool {
@@ -476,13 +560,20 @@ impl GraphModel {
         Some((self.rows.nodes().get(index)?, self.dates.get(index)?.as_str()))
     }
 
-    pub fn sha_at(&self, display: usize, query: &str) -> Option<&str> {
+    pub fn sha_ranked(&self, rank: usize, query: &str) -> Option<&str> {
         let index = if query.trim().is_empty() {
-            display
+            rank
         } else {
-            *self.matching(query).get(display)? - self.rows.origin()
+            *self.matching(query).get(rank)? - self.rows.origin()
         };
         self.rows.nodes().get(index).map(|node| node.sha.as_str())
+    }
+
+    pub fn sha_at(&self, display: usize, query: &str) -> Option<&str> {
+        match place(&self.slots(query), display) {
+            Placed::Commit(ordinal) => self.sha_ranked(ordinal, query),
+            Placed::Wip(_) => None,
+        }
     }
 
     pub fn refs_for(&self, sha: &str) -> Vec<GraphRefView> {
@@ -519,6 +610,61 @@ impl GraphModel {
             .into_iter()
             .zip(rails)
             .map(|(index, rail)| (self.row_view(index, &nodes[index]), rail))
+            .collect()
+    }
+
+    pub fn rows(&self, window: Range<usize>, query: &str) -> Vec<GraphRow> {
+        let slots = self.slots(query);
+        let total = self.commit_count(query) + slots.len();
+        let end = window.end.min(total);
+        let placed: Vec<Placed> =
+            (window.start.min(end)..end).map(|display| place(&slots, display)).collect();
+        let ordinals = placed.iter().filter_map(|placed| match placed {
+            Placed::Commit(ordinal) => Some(*ordinal),
+            Placed::Wip(_) => None,
+        });
+        let (first, last) = (ordinals.clone().next(), ordinals.last());
+        let mut commits = match first.zip(last) {
+            Some((first, last)) => self.visible(first..last + 1, query),
+            None => Vec::new(),
+        }
+        .into_iter();
+        placed
+            .into_iter()
+            .filter_map(|placed| match placed {
+                Placed::Commit(_) => {
+                    let (view, mut rail) = commits.next()?;
+                    if slots.iter().any(|slot| slot.anchor == view.index) {
+                        let (lane, index) = (rail.node_lane, view.index);
+                        rail.segments.push(lane_segment(
+                            lane,
+                            index,
+                            RailLevel::Top,
+                            RailLevel::Center,
+                        ));
+                    }
+                    Some(GraphRow::Commit(view, rail))
+                }
+                Placed::Wip(position) => {
+                    let slot = slots[position];
+                    let lane = self.rows.lane_of(slot.anchor)?;
+                    let first_above = position == 0 || slots[position - 1].anchor != slot.anchor;
+                    let from = if first_above { RailLevel::Center } else { RailLevel::Top };
+                    let mut segments: Vec<RailSegment> = self
+                        .rows
+                        .rails(slot.anchor..slot.anchor + 1)
+                        .into_iter()
+                        .flat_map(|rail| rail.segments)
+                        .filter_map(|segment| pass_through(&segment))
+                        .collect();
+                    segments.push(lane_segment(lane, slot.anchor, from, RailLevel::Bottom));
+                    Some(GraphRow::Wip {
+                        worktree: self.wip[slot.wip].clone(),
+                        rail: RowRail { node_lane: lane, segments },
+                        anchor: slot.anchor,
+                    })
+                }
+            })
             .collect()
     }
 

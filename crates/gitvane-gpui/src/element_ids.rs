@@ -441,6 +441,7 @@ pub fn code_search_hit_id(sha: &str) -> SharedString {
 const UNCOMMITTED_ROW_PREFIX: &str = "graph-uncommitted-row-";
 const UNCOMMITTED_COUNTS_PREFIX: &str = "graph-uncommitted-counts-";
 const UNCOMMITTED_NAME_PREFIX: &str = "graph-uncommitted-name-";
+const UNCOMMITTED_BRANCH_PREFIX: &str = "graph-uncommitted-branch-";
 const UNCOMMITTED_CURRENT_PREFIX: &str = "graph-uncommitted-current-";
 const UNCOMMITTED_UNAVAILABLE_PREFIX: &str = "graph-uncommitted-unavailable-";
 pub const GRAPH_ROW_ACCENT_BAR_SELECTOR: &str = "graph-row-accent-bar";
@@ -470,6 +471,10 @@ pub fn uncommitted_count_selector(path: &str, symbol: &str) -> String {
 
 pub fn uncommitted_name_selector(path: &str) -> String {
     format!("{UNCOMMITTED_NAME_PREFIX}{path}")
+}
+
+pub fn uncommitted_branch_selector(path: &str) -> String {
+    format!("{UNCOMMITTED_BRANCH_PREFIX}{path}")
 }
 
 pub fn uncommitted_unavailable_selector(path: &str) -> String {

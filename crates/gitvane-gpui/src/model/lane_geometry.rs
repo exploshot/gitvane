@@ -117,6 +117,13 @@ fn spans_the_edge(segment: &RailSegment) -> bool {
     segment.child_row != segment.parent_row && segment.color_lane != segment.parent_lane
 }
 
+pub fn pass_through(segment: &RailSegment) -> Option<RailSegment> {
+    (segment.from == RailLevel::Top
+        && segment.from_lane == segment.to_lane
+        && !spans_the_edge(segment))
+    .then_some(RailSegment { to: RailLevel::Bottom, ..*segment })
+}
+
 pub fn edge_points(segment: &RailSegment, row: usize, height: f32) -> Vec<Vertex> {
     if !spans_the_edge(segment) {
         return vec![

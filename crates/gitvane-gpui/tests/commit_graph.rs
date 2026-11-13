@@ -1042,6 +1042,7 @@ struct GraphHost {
 }
 impl Render for GraphHost {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.model.set_wip(self.worktrees.clone());
         let select: CommitSelect = Rc::new(|_, _, _, _| {});
         let menu: CommitAction = Rc::new(|_, _| {});
         let selects = Rc::clone(&self.selects);
@@ -1073,7 +1074,6 @@ impl Render for GraphHost {
             now: 0,
             menu: self.menu.as_deref(),
             hover: self.hover.as_ref(),
-            worktrees: &self.worktrees,
             uncommitted_selected: self.wip_selected.then_some(CHECKOUT),
             card: self.card.as_ref(),
             card_pinned: self.pinned,
@@ -1147,6 +1147,8 @@ fn tree(path: &str, counts: ChangeCounts, current: bool) -> WorktreeRowView {
         name: path.rsplit('/').next().map(str::to_owned),
         readout: WorktreeReadout::Counts(counts),
         current,
+        head: Some(sha(0)),
+        branch: Some(WIP_BRANCH.to_owned()),
     }
 }
 fn mount_wip(
@@ -1646,6 +1648,7 @@ fn dimming_fades_edges_and_nodes_only_for_dimmed_rows() {
     assert_eq!(Dimming::new(None, 2, done).node(), 1.0);
 }
 
+const WIP_BRANCH: &str = "main";
 const CHECKOUT: &str = "/work/checkout";
 const LINKED: &str = "/work/linked";
 const SPARE: &str = "/work/spare";

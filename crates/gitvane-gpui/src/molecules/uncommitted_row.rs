@@ -1,16 +1,22 @@
 use gpui::prelude::*;
 use gpui::{Div, ElementId, SharedString, Stateful, div, px, rgb};
 
+use workspace_runtime::graph_rows::RowRail;
+
 use crate::atoms::{
-    BadgeTone, ClickHandler, IconName, IconSize, badge, icon_sized, pressable, text_tooltip,
+    BadgeTone, ClickHandler, IconName, IconSize, badge, icon_sized, lane_canvas, pressable,
+    text_tooltip,
 };
 use crate::copy;
 use crate::element_ids::{
-    uncommitted_count_selector, uncommitted_counts_selector, uncommitted_current_selector,
-    uncommitted_name_selector, uncommitted_open_id, uncommitted_open_selector, uncommitted_row_id,
-    uncommitted_row_selector, uncommitted_unavailable_selector,
+    uncommitted_branch_selector, uncommitted_count_selector, uncommitted_counts_selector,
+    uncommitted_current_selector, uncommitted_name_selector, uncommitted_open_id,
+    uncommitted_open_selector, uncommitted_row_id, uncommitted_row_selector,
+    uncommitted_unavailable_selector,
 };
-use crate::model::{ChangeCounts, GraphColumn, GraphColumns, WorktreeReadout, WorktreeRowView};
+use crate::model::{
+    ChangeCounts, GraphColumn, GraphColumns, GraphHover, WorktreeReadout, WorktreeRowView,
+};
 use crate::molecules::{graph_cell, graph_row_states};
 use crate::theme;
 
@@ -131,10 +137,29 @@ pub struct UncommittedRowHandlers {
     pub open: ClickHandler,
 }
 
+#[derive(Clone, Copy)]
+pub struct UncommittedRowState<'a> {
+    pub selected: bool,
+    pub anchor: usize,
+    pub hover: Option<&'a GraphHover>,
+}
+
+fn branch_label(path: &str, branch: String) -> Div {
+    let selector = uncommitted_branch_selector(path);
+    div()
+        .debug_selector(move || selector)
+        .min_w_0()
+        .truncate()
+        .text_size(px(theme::GRAPH_WIP_NAME_TEXT_PX))
+        .text_color(rgb(theme::palette().teal))
+        .child(SharedString::from(branch))
+}
+
 pub fn uncommitted_row(
     worktree: &WorktreeRowView,
+    rail: RowRail,
+    state: UncommittedRowState,
     columns: &GraphColumns,
-    selected: bool,
     handlers: UncommittedRowHandlers,
 ) -> Stateful<Div> {
     let palette = theme::palette();
@@ -159,9 +184,16 @@ pub fn uncommitted_row(
                 .tooltip(text_tooltip(SharedString::from(worktree.path.clone())))
                 .flex()
                 .items_center()
-                .child(icon_sized(IconName::FolderTree, IconSize::Tiny, palette.teal)),
+                .gap_1()
+                .child(icon_sized(IconName::FolderTree, IconSize::Tiny, palette.teal))
+                .children(worktree.branch.clone().map(|branch| branch_label(path, branch))),
         )
-        .child(graph_cell(columns, GraphColumn::Graph, false))
+        .child(graph_cell(columns, GraphColumn::Graph, false).overflow_hidden().child(lane_canvas(
+            rail,
+            columns.width(GraphColumn::Graph),
+            state.anchor,
+            state.hover.cloned(),
+        )))
         .child(
             graph_cell(columns, GraphColumn::Message, true)
                 .flex()
@@ -192,5 +224,5 @@ pub fn uncommitted_row(
     let select = handlers.select;
     let id = uncommitted_row_id(path);
     let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
-    graph_row_states(row, selected, false)
+    graph_row_states(row, state.selected, false)
 }

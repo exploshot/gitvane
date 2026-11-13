@@ -534,6 +534,7 @@ impl RepositoryView {
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
                 self.management.set_subtrees(data.subtrees.clone());
+                self.release.set_tags(&data.tags);
                 if self.management.tab() == Some(ManagementTab::Worktrees) {
                     self.load_management(ManagementTab::Worktrees, cx);
                 }
@@ -843,6 +844,9 @@ impl RepositoryView {
             self.management_action(ManagementAction::Cancel, cx);
         } else if self.management.tab().is_some() {
             self.management_action(ManagementAction::Close, cx);
+        } else if self.release.is_open() {
+            self.release.close();
+            cx.notify();
         } else {
             return false;
         }
@@ -855,6 +859,7 @@ impl RepositoryView {
             || self.switcher_menu.is_some()
             || self.commands.open().is_some()
             || self.management.tab().is_some()
+            || self.release.is_open()
     }
 
     fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {

@@ -46,6 +46,7 @@ const SURFACES: [(RepositorySurface, &str); 9] = [
     (RepositorySurface::Issues, ISSUES_PANEL_SELECTOR),
     (RepositorySurface::Stack, STACK_PANEL_SELECTOR),
     (RepositorySurface::HistoryPurge, PURGE_PANEL_SELECTOR),
+    (RepositorySurface::Releases, RELEASE_PANEL_SELECTOR),
     (RepositorySurface::Settings, REPO_SETTINGS_PANEL_SELECTOR),
     (RepositorySurface::Branches, MANAGEMENT_PANEL_SELECTOR),
     (RepositorySurface::Stashes, MANAGEMENT_PANEL_SELECTOR),

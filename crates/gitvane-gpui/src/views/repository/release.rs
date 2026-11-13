@@ -1,6 +1,5 @@
 use std::rc::Rc;
 
-use gpui::prelude::*;
 use gpui::{App, AsyncApp, ClipboardItem, Context, Stateful, WeakEntity};
 use shared_errors::Result;
 use shared_types::ChangelogReport;
@@ -8,31 +7,21 @@ use shared_types::ChangelogReport;
 use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::{retry_superseded, track};
-use crate::model::{ReleaseAction, release_tags};
+use crate::model::ReleaseAction;
 use crate::organisms::{ReleaseHandler, release_panel};
 
 impl RepositoryView {
-    fn release_tag_names(&self) -> Vec<String> {
-        match &self.state {
-            RepositoryState::Ready(data) => {
-                data.tags.listed().map_or_else(Vec::new, |tags| release_tags(tags))
-            }
-            _ => Vec::new(),
-        }
-    }
-
     pub(super) fn open_release(&mut self) {
-        let tags = self.release_tag_names();
         self.close_panels();
-        self.release.open(&tags);
+        self.release.open();
     }
 
     pub(super) fn release_action(&mut self, action: ReleaseAction, cx: &mut Context<Self>) {
         match action {
             ReleaseAction::Close => self.release.close(),
-            ReleaseAction::Pick(end, index) => {
-                if let Some(tag) = self.release_tag_names().get(index) {
-                    self.release.pick(end, tag);
+            ReleaseAction::Pick(end, tag) => {
+                if let Err(refusal) = self.release.pick(end, tag) {
+                    self.refuse_management(refusal.line(), cx);
                 }
             }
             ReleaseAction::Build => self.build_release(cx),
@@ -47,8 +36,7 @@ impl RepositoryView {
     }
 
     fn build_release(&mut self, cx: &mut Context<Self>) {
-        let tags = self.release_tag_names();
-        let (generation, from, to) = match self.release.begin_build(&tags) {
+        let (generation, from, to) = match self.release.begin_build() {
             Ok(range) => range,
             Err(refusal) => {
                 self.refuse_management(refusal.line(), cx);
@@ -98,6 +86,6 @@ impl RepositoryView {
         let handler: ReleaseHandler = Rc::new(move |action: ReleaseAction, cx: &mut App| {
             entity.update(cx, |view, cx| view.release_action(action, cx))
         });
-        Some(release_panel(&self.release, &self.release_tag_names(), &handler))
+        Some(release_panel(&self.release, &handler))
     }
 }

@@ -7,6 +7,9 @@ pub const RELEASE_COPY: &str = "Copy Markdown";
 pub const RELEASE_BREAKING: &str = "Breaking changes";
 pub const RELEASE_EMPTY: &str = "There are no commits between these tags.";
 pub const RELEASE_NO_TAGS: &str = "Two tags are needed to build release notes.";
+pub const RELEASE_TAGS_UNAVAILABLE: &str =
+    "Tags could not be listed, so release notes are unavailable.";
+pub const RELEASE_TAG_GONE: &str = "That tag no longer exists in this repository.";
 pub const RELEASE_SELECT_DIFFERENT: &str = "Choose two different tags.";
 pub const RELEASE_UNAVAILABLE: &str =
     "Release notes are unavailable for this repository or tag pair.";

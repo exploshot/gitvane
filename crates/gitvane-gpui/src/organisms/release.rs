@@ -11,7 +11,7 @@ use crate::element_ids::{
     RELEASE_BUILD_ID, RELEASE_CLOSE_ID, RELEASE_COPY_ID, RELEASE_EMPTY_SELECTOR,
     RELEASE_NO_TAGS_SELECTOR, RELEASE_PANEL_SELECTOR, release_pick_id,
 };
-use crate::model::{ReleaseAction, ReleaseEnd, ReleaseModel};
+use crate::model::{RELEASE_MINIMUM_TAGS, ReleaseAction, ReleaseEnd, ReleaseModel};
 use crate::molecules::{icon_empty_state, option_row};
 use crate::theme;
 
@@ -32,7 +32,7 @@ fn tag_picker(
                     release_pick_id(end.slug(), index),
                     model.selected(end) == Some(tag.as_str()),
                     true,
-                    action_click(on_action, ReleaseAction::Pick(end, index)),
+                    action_click(on_action, ReleaseAction::Pick(end, tag.clone())),
                 ),
             )
         }),
@@ -75,12 +75,8 @@ fn report_sections(report: &ChangelogReport, on_action: &ReleaseHandler) -> Div 
         ))
 }
 
-pub fn release_panel(
-    model: &ReleaseModel,
-    tags: &[String],
-    on_action: &ReleaseHandler,
-) -> Stateful<Div> {
-    let enough = tags.len() >= 2;
+pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Stateful<Div> {
+    let range = model.tags().filter(|tags| tags.len() >= RELEASE_MINIMUM_TAGS);
     div()
         .id(RELEASE_PANEL_SELECTOR)
         .debug_selector(|| RELEASE_PANEL_SELECTOR.to_owned())
@@ -104,24 +100,26 @@ pub fn release_panel(
                     action_click(on_action, ReleaseAction::Close),
                 )),
         )
-        .children((!enough).then(|| {
-            icon_empty_state(
-                IconName::TriangleAlert,
-                copy::RELEASE_NO_TAGS,
-                RELEASE_NO_TAGS_SELECTOR,
-            )
+        .children(range.is_none().then(|| {
+            let line = if model.tags().is_some() {
+                copy::RELEASE_NO_TAGS
+            } else {
+                copy::RELEASE_TAGS_UNAVAILABLE
+            };
+            icon_empty_state(IconName::TriangleAlert, line, RELEASE_NO_TAGS_SELECTOR)
         }))
         .children(
-            enough
-                .then(|| tag_picker(model, ReleaseEnd::From, copy::RELEASE_FROM, tags, on_action)),
+            range.map(|tags| {
+                tag_picker(model, ReleaseEnd::From, copy::RELEASE_FROM, tags, on_action)
+            }),
         )
         .children(
-            enough.then(|| tag_picker(model, ReleaseEnd::To, copy::RELEASE_TO, tags, on_action)),
+            range.map(|tags| tag_picker(model, ReleaseEnd::To, copy::RELEASE_TO, tags, on_action)),
         )
         .child(action_button(
             RELEASE_BUILD_ID,
             copy::RELEASE_BUILD,
-            enough && !model.building(),
+            range.is_some() && !model.building(),
             action_click(on_action, ReleaseAction::Build),
         ))
         .children(model.report().map(|report| report_sections(report, on_action)))

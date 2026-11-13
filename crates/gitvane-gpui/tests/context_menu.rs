@@ -374,7 +374,18 @@ fn stash_menu_pops_the_selected_entry() {
     let data = data();
     let target = data.context_target("stash:0").expect("stash target");
     let rows = items(&target, data.head_branch());
-    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.len(), 3);
+    let applied = effect(&target, ContextCommand::ApplyStash, data.head_branch()).expect("apply");
+    assert!(matches!(
+        plan_operation(applied),
+        MutationOperation::ApplyStash { request }
+            if request.index == 0 && request.oid == HEAD_OID && !request.reinstate_index
+    ));
+    let dropped = effect(&target, ContextCommand::DropStash, data.head_branch()).expect("drop");
+    assert!(matches!(
+        plan_operation(dropped),
+        MutationOperation::DropStash { request } if request.index == 0 && request.oid == HEAD_OID
+    ));
     let popped = effect(&target, ContextCommand::PopStash, data.head_branch()).expect("pop");
     assert!(matches!(
         plan_operation(popped),

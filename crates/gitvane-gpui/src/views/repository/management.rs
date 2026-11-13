@@ -321,6 +321,7 @@ impl RepositoryView {
 
     fn spawn_management_batch(&mut self, batch: ManagementBatch, cx: &mut Context<Self>) {
         let ManagementBatch { operations, job, failure } = batch;
+        self.release_shown_stash(&operations);
         let working = self.runtime.mutate_each(self.path.clone(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();

@@ -347,6 +347,7 @@ impl RepositoryView {
 
     pub(super) fn spawn_plan(&mut self, plan: OperationPlan, cx: &mut Context<Self>) {
         let OperationPlan { operations, job, failure } = plan;
+        self.release_shown_stash(&operations);
         let request = self.session_request();
         let working = self.runtime.mutate_all(self.path.clone(), operations);
         let messages = self.messages.clone();

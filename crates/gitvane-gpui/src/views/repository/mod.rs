@@ -14,10 +14,11 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead,
-    WorkingFileSave, Worktree, WorktreeUnavailableReason,
+    ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
@@ -60,8 +61,9 @@ use crate::model::{
     SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
     ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
     WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
-    watch_start_effect, worktree_rows, worktree_status_targets, worktree_unavailable_line,
+    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label,
+    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
+    worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -155,6 +157,7 @@ pub struct RepositoryView {
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
+    shown_stash: Option<String>,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
@@ -311,6 +314,7 @@ impl RepositoryView {
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
+            shown_stash: None,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
@@ -510,6 +514,7 @@ impl RepositoryView {
                         }
                     }
                 });
+                self.sync_shown_stash(&data, cx);
                 self.management.set_remotes(data.remotes.clone());
                 self.management.set_worktrees(data.worktrees.clone());
                 self.management.set_submodules(data.submodules.clone());
@@ -836,9 +841,65 @@ impl RepositoryView {
     }
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.selected = Some(id.to_owned());
-        self.focus_graph_on_ref(id, cx);
+        match &self.state {
+            RepositoryState::Ready(data) if data.names_stash(id) => {
+                let stash = data.stash_entry(id).cloned();
+                self.show_stash(id, stash, cx);
+            }
+            _ => {
+                self.selected = Some(id.to_owned());
+                self.shown_stash = None;
+                self.focus_graph_on_ref(id, cx);
+            }
+        }
         cx.notify();
+    }
+
+    fn sync_shown_stash(&mut self, data: &RepositoryData, cx: &mut Context<Self>) {
+        let Some(oid) = self.shown_stash.clone() else {
+            return;
+        };
+        match data.stash_id_for_oid(&oid) {
+            Some(id) => self.selected = Some(id),
+            None => {
+                self.selected = None;
+                self.clear_selection();
+                self.refuse_management(copy::REFUSAL_STASH_GONE, cx);
+            }
+        }
+    }
+
+    fn release_shown_stash(&mut self, operations: &[MutationOperation]) {
+        let Some(shown) = self.shown_stash.as_deref() else {
+            return;
+        };
+        let removes_shown = operations.iter().any(|operation| match operation {
+            MutationOperation::PopStash { request } => request.oid == shown,
+            MutationOperation::DropStash { request } => request.oid == shown,
+            _ => false,
+        });
+        if removes_shown {
+            self.selected = None;
+            self.clear_selection();
+        }
+    }
+
+    fn show_stash(&mut self, id: &str, stash: Option<StashEntry>, cx: &mut Context<Self>) {
+        let Some(stash) = stash else {
+            self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
+            return;
+        };
+        if !self.release_source(cx) {
+            return;
+        }
+        self.supersede_reveal();
+        self.close_inspection();
+        self.clear_selection();
+        self.selected = Some(id.to_owned());
+        self.shown_stash = Some(stash.oid.clone());
+        let loading = self.runtime.stash_diff(self.path.clone(), &stash);
+        self.load_diff_with(&stash_label(&stash), loading, cx);
+        self.open_diff(cx);
     }
 
     fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -978,6 +1039,7 @@ impl RepositoryView {
 
     fn clear_selection(&mut self) {
         self.context.close();
+        self.shown_stash = None;
         self.graph_selected = None;
         self.graph_members.clear();
         self.detail.reset();
@@ -1011,6 +1073,7 @@ impl RepositoryView {
         }
         self.supersede_reveal();
         self.close_inspection();
+        self.shown_stash = None;
         self.graph_menu = None;
         self.card.dismiss();
         self.card.set_cursor(Some(sha.to_owned()));

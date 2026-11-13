@@ -1,10 +1,11 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
     BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, HistoryEdit, ResetMode,
-    ResetRequest, RevertRequest, StashEntry, StashPopRequest, TagAnnotation, TagCreateRequest,
+    ResetRequest, RevertRequest, StashEntry, TagAnnotation, TagCreateRequest,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
+use super::management::{ManagementPlan, apply_stash_plan, drop_stash_plan, pop_stash_plan};
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
 use super::working_tree::WorkingGroup;
@@ -62,7 +63,9 @@ pub enum ContextCommand {
     ResetSoft,
     ResetMixed,
     ResetHard,
+    ApplyStash,
     PopStash,
+    DropStash,
     OpenDiff,
     CopyPath,
     OpenDefault,
@@ -96,7 +99,9 @@ impl ContextCommand {
             Self::ResetSoft => copy::MENU_RESET_SOFT,
             Self::ResetMixed => copy::MENU_RESET_MIXED,
             Self::ResetHard => copy::MENU_RESET_HARD,
+            Self::ApplyStash => copy::MENU_APPLY_STASH,
             Self::PopStash => copy::MENU_POP_STASH,
+            Self::DropStash => copy::MENU_DROP_STASH,
             Self::OpenDiff => copy::MENU_OPEN_DIFF,
             Self::CopyPath => copy::MENU_COPY_PATH,
             Self::OpenDefault => copy::MENU_OPEN_DEFAULT,
@@ -130,7 +135,9 @@ impl ContextCommand {
             Self::ResetSoft => ids::CONTEXT_SLUG_RESET_SOFT,
             Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
             Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
+            Self::ApplyStash => ids::CONTEXT_SLUG_APPLY_STASH,
             Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
+            Self::DropStash => ids::CONTEXT_SLUG_DROP_STASH,
             Self::OpenDiff => ids::CONTEXT_SLUG_OPEN_DIFF,
             Self::CopyPath => ids::CONTEXT_SLUG_COPY_PATH,
             Self::OpenDefault => ids::CONTEXT_SLUG_OPEN_DEFAULT,
@@ -142,7 +149,12 @@ impl ContextCommand {
     pub fn destructive(self) -> bool {
         matches!(
             self,
-            Self::Delete | Self::DeleteTag | Self::ResetHard | Self::DropCommit | Self::Revert
+            Self::Delete
+                | Self::DeleteTag
+                | Self::ResetHard
+                | Self::DropCommit
+                | Self::Revert
+                | Self::DropStash
         )
     }
 
@@ -180,9 +192,11 @@ impl ContextCommand {
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
                 Some((copy::JOB_CONTEXT_RESET, copy::RESET_FAILED))
             }
-            Self::PopStash => Some((copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED)),
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
             Self::Rebase
+            | Self::ApplyStash
+            | Self::PopStash
+            | Self::DropStash
             | Self::Push
             | Self::Pull
             | Self::CopyName
@@ -241,7 +255,9 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             vec![item(C::Checkout, true), item(C::CreateTag, true), item(C::CopyName, true)]
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
-        ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
+        ContextTarget::Stash(_) => {
+            vec![item(C::ApplyStash, true), item(C::PopStash, true), item(C::DropStash, true)]
+        }
         ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
@@ -270,6 +286,14 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
             item(C::PurgeHistory, true),
         ],
     }
+}
+
+fn stash_effect(plan: ManagementPlan) -> ContextEffect {
+    ContextEffect::Plan(OperationPlan {
+        operations: vec![plan.operation],
+        job: plan.job,
+        failure: plan.failure,
+    })
 }
 
 fn operation_plan(
@@ -360,16 +384,9 @@ pub fn effect(
         (ContextTarget::Tag(name), C::DeleteTag) => {
             plan(command, MutationOperation::DeleteTag { name: name.clone() })
         }
-        (ContextTarget::Stash(entry), C::PopStash) => plan(
-            command,
-            MutationOperation::PopStash {
-                request: StashPopRequest {
-                    index: entry.index,
-                    oid: entry.oid.clone(),
-                    reinstate_index: false,
-                },
-            },
-        ),
+        (ContextTarget::Stash(entry), C::ApplyStash) => Ok(stash_effect(apply_stash_plan(entry))),
+        (ContextTarget::Stash(entry), C::PopStash) => Ok(stash_effect(pop_stash_plan(entry))),
+        (ContextTarget::Stash(entry), C::DropStash) => Ok(stash_effect(drop_stash_plan(entry))),
         (ContextTarget::WorkingFile { path, group }, C::OpenDiff) => {
             Ok(ContextEffect::SelectWorkingFile { path: path.clone(), group: *group })
         }

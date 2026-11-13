@@ -768,31 +768,11 @@ impl ManagementModel {
     }
 
     pub fn apply_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
-        stashes.get(index).map(|stash| ManagementPlan {
-            operation: MutationOperation::ApplyStash {
-                request: StashApplyRequest {
-                    index: stash.index,
-                    oid: stash.oid.clone(),
-                    reinstate_index: false,
-                },
-            },
-            job: copy::JOB_APPLYING_STASH,
-            failure: copy::STASH_APPLY_FAILED,
-        })
+        stashes.get(index).map(apply_stash_plan)
     }
 
     pub fn pop_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
-        stashes.get(index).map(|stash| ManagementPlan {
-            operation: MutationOperation::PopStash {
-                request: StashPopRequest {
-                    index: stash.index,
-                    oid: stash.oid.clone(),
-                    reinstate_index: false,
-                },
-            },
-            job: copy::JOB_CONTEXT_STASH,
-            failure: copy::STASH_POP_FAILED,
-        })
+        stashes.get(index).map(pop_stash_plan)
     }
 
     pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
@@ -1120,7 +1100,35 @@ fn remote_row((index, remote): (usize, &RemoteEntry)) -> ManagementRow {
     }
 }
 
-fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
+pub fn apply_stash_plan(stash: &StashEntry) -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::ApplyStash {
+            request: StashApplyRequest {
+                index: stash.index,
+                oid: stash.oid.clone(),
+                reinstate_index: false,
+            },
+        },
+        job: copy::JOB_APPLYING_STASH,
+        failure: copy::STASH_APPLY_FAILED,
+    }
+}
+
+pub fn pop_stash_plan(stash: &StashEntry) -> ManagementPlan {
+    ManagementPlan {
+        operation: MutationOperation::PopStash {
+            request: StashPopRequest {
+                index: stash.index,
+                oid: stash.oid.clone(),
+                reinstate_index: false,
+            },
+        },
+        job: copy::JOB_CONTEXT_STASH,
+        failure: copy::STASH_POP_FAILED,
+    }
+}
+
+pub fn drop_stash_plan(stash: &StashEntry) -> ManagementPlan {
     ManagementPlan {
         operation: MutationOperation::DropStash {
             request: StashDropRequest { index: stash.index, oid: stash.oid.clone() },

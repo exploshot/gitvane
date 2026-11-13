@@ -345,6 +345,15 @@ enum SplitStep {
     Needs(Vec<Oid>),
 }
 
+struct SplitScope<'a> {
+    operation: &'static str,
+    prefix: &'a str,
+    repo: &'a Repository,
+    prefix_path: &'a Path,
+    foreign_upstream: HashSet<Oid>,
+    checkpoint: &'a dyn Fn() -> Result<(), Error>,
+}
+
 fn split_prefix_history(
     operation: &'static str,
     prefix: &str,
@@ -353,6 +362,14 @@ fn split_prefix_history(
     prefix_path: &Path,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Oid, Error> {
+    let scope = SplitScope {
+        operation,
+        prefix,
+        repo,
+        prefix_path,
+        foreign_upstream: foreign_upstream_history(operation, prefix, repo, head.id(), checkpoint)?,
+        checkpoint,
+    };
     let mut mapped: HashMap<Oid, Option<Oid>> = HashMap::new();
     let mut pending = vec![head.id()];
     while let Some(&oid) = pending.last() {
@@ -362,7 +379,7 @@ fn split_prefix_history(
             continue;
         }
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped, checkpoint)? {
+        match split_step(&scope, &commit, &mapped)? {
             SplitStep::Done(split) => {
                 mapped.insert(oid, split);
                 pending.pop();
@@ -385,14 +402,11 @@ fn split_prefix_history(
 }
 
 fn split_step(
-    operation: &'static str,
-    prefix: &str,
-    repo: &Repository,
+    scope: &SplitScope<'_>,
     commit: &Commit<'_>,
-    prefix_path: &Path,
     mapped: &HashMap<Oid, Option<Oid>>,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<SplitStep, Error> {
+    let SplitScope { operation, prefix, repo, prefix_path, .. } = *scope;
     let tree_id = match commit.tree().map_err(|err| git_err(operation, err))?.get_path(prefix_path)
     {
         Ok(entry) if entry.kind() == Some(ObjectType::Tree) => entry.id(),
@@ -408,7 +422,7 @@ fn split_step(
         Some(recorded) => {
             let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
             let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
-            require_split_history_off_mainline(operation, repo, commit, recorded, checkpoint)?;
+            require_split_history_off_mainline(scope, commit, recorded)?;
             if recorded_tree == tree_id {
                 return Ok(SplitStep::Done(Some(recorded)));
             }
@@ -479,7 +493,7 @@ fn forged_split(carrier: &Commit<'_>) -> Error {
 fn history_from(
     operation: &'static str,
     repo: &Repository,
-    start: Oid,
+    starts: &[Oid],
     first_parent_only: bool,
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Vec<Oid>, Error> {
@@ -487,7 +501,9 @@ fn history_from(
     if first_parent_only {
         walk.simplify_first_parent().map_err(|err| git_err(operation, err))?;
     }
-    walk.push(start).map_err(|err| git_err(operation, err))?;
+    for start in starts {
+        walk.push(*start).map_err(|err| git_err(operation, err))?;
+    }
     let mut history = Vec::new();
     for step in walk {
         checkpoint()?;
@@ -512,22 +528,49 @@ fn shares_history(
     }
 }
 
-fn require_split_history_off_mainline(
+fn foreign_upstream_history(
     operation: &'static str,
+    prefix: &str,
     repo: &Repository,
+    head: Oid,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<HashSet<Oid>, Error> {
+    let mut tips = Vec::new();
+    for oid in history_from(operation, repo, &[head], false, checkpoint)? {
+        let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
+        let Some(trailers) = parse_subtree_trailers(&oid.to_string(), commit.message_bytes())?
+        else {
+            continue;
+        };
+        let Some(split) = trailers.split_commit.filter(|_| trailers.prefix != prefix) else {
+            continue;
+        };
+        let split = Oid::from_str(&split).map_err(|err| git_err(operation, err))?;
+        match repo.find_commit(split) {
+            Ok(_) => tips.push(split),
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(operation, err)),
+        }
+    }
+    Ok(history_from(operation, repo, &tips, false, checkpoint)?.into_iter().collect())
+}
+
+fn require_split_history_off_mainline(
+    scope: &SplitScope<'_>,
     carrier: &Commit<'_>,
     recorded: Oid,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let SplitScope { operation, repo, checkpoint, .. } = *scope;
+    let recorded_history = history_from(operation, repo, &[recorded], false, checkpoint)?;
+    if recorded_history.iter().any(|oid| scope.foreign_upstream.contains(oid)) {
+        return Err(forged_split(carrier));
+    }
     if !shares_history(operation, carrier, repo, recorded)? {
         return Ok(());
     }
     let mainline: HashSet<Oid> =
-        history_from(operation, repo, carrier.id(), true, checkpoint)?.into_iter().collect();
-    let publishes_mainline = history_from(operation, repo, recorded, false, checkpoint)?
-        .iter()
-        .any(|oid| mainline.contains(oid));
-    if publishes_mainline {
+        history_from(operation, repo, &[carrier.id()], true, checkpoint)?.into_iter().collect();
+    if recorded_history.iter().any(|oid| mainline.contains(oid)) {
         return Err(forged_split(carrier));
     }
     Ok(())

@@ -10,6 +10,7 @@ mod code_search_hit;
 mod commit_hash;
 mod commit_header;
 mod commit_hovercard;
+mod hovercard_frame;
 mod commit_identity;
 mod commit_row;
 mod conflict_pane;
@@ -91,6 +92,7 @@ pub use insight_charts::{
     volume_segments,
 };
 pub use inspection_row::{InspectionRowHandlers, inspection_row};
+pub use hovercard_frame::{hovercard_frame, hovercard_header};
 pub use issue_hovercard::{issue_fields, issue_hovercard};
 pub use managed_row::managed_row;
 pub use menu_row::{ContextRequest, disabled_reason, menu_row, menu_separator, reason_menu_row};

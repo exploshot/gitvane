@@ -60,22 +60,34 @@ fn belongs_to_file(insight: &DependencyInsight, path: &str) -> bool {
         || insight.resolved.as_ref().is_some_and(|resolved| resolved.lockfile_path == path)
 }
 
-pub fn file_insights(path: &str, head: &[DependencyInsight]) -> Vec<DependencyInsight> {
+fn file_insights(path: &str, head: &[DependencyInsight]) -> Vec<DependencyInsight> {
     head.iter().filter(|insight| belongs_to_file(insight, path)).cloned().collect()
+}
+
+fn unchanged_in(base: &[DependencyInsight], row: &DependencyInsight) -> bool {
+    base.iter().any(|earlier| {
+        earlier.identity == row.identity
+            && earlier.declared.raw == row.declared.raw
+            && earlier.resolved.as_ref().map(|resolved| &resolved.version)
+                == row.resolved.as_ref().map(|resolved| &resolved.version)
+    })
 }
 
 pub fn online_selectors(
     manifest: &str,
+    base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Vec<DependencyInsightSelector> {
     head.iter()
         .filter(|row| belongs_to_file(row, manifest))
         .filter(|row| row.identity.source == PackageSource::Registry)
+        .filter(|row| !unchanged_in(base, row))
         .map(|row| DependencyInsightSelector {
             identity: row.identity.clone(),
             version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
         })
         .filter(|candidate| head.iter().filter(|row| candidate.matches(row)).count() == 1)
+        .take(MAX_ONLINE_SCAN_ROWS)
         .collect()
 }
 

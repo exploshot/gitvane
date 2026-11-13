@@ -2,7 +2,8 @@ use std::rc::Rc;
 
 use gitvane_core::dependency_local::{DependencyDetail, DependencyDiffSummary};
 use gpui::{App, AsyncApp, Context, Div, WeakEntity};
-use shared_errors::Result;
+use shared_errors::{Error, Result};
+use shared_types::AdvisoryCorpusSyncOutcome;
 
 use crate::atoms::ActionHandler;
 use crate::copy;
@@ -66,11 +67,17 @@ impl RepositoryView {
     fn dependency_action(&mut self, action: DependencyAction, cx: &mut Context<Self>) {
         match action {
             DependencyAction::ToggleDetail => {
-                if self.dependencies.toggle_detail() {
+                let Some(selected) = self.detail.selected_path().map(str::to_owned) else {
+                    return;
+                };
+                if self.dependencies.toggle_detail(&selected) {
                     self.load_dependency_detail(false, cx);
                 }
             }
-            DependencyAction::Refresh => self.load_dependency_detail(false, cx),
+            DependencyAction::Refresh => {
+                let scan = self.dependencies.scanned();
+                self.load_dependency_detail(scan, cx);
+            }
             DependencyAction::Scan => self.load_dependency_detail(true, cx),
             DependencyAction::SyncCorpus => self.sync_dependency_corpus(cx),
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
@@ -82,7 +89,7 @@ impl RepositoryView {
         let Some(manifest) = self.detail.selected_path().map(str::to_owned) else {
             return;
         };
-        let Some(load) = self.dependencies.begin_detail() else {
+        let Some(load) = self.dependencies.begin_detail(scan) else {
             return;
         };
         let reading = self.runtime.dependency_detail(DependencyDetailRequest {
@@ -142,11 +149,29 @@ impl RepositoryView {
         .detach();
     }
 
-    fn apply_corpus_sync(&mut self, outcome: Result<()>, cx: &mut Context<Self>) {
+    fn apply_corpus_sync(
+        &mut self,
+        outcome: Result<AdvisoryCorpusSyncOutcome>,
+        cx: &mut Context<Self>,
+    ) {
         match outcome {
-            Ok(()) => {
-                if self.dependencies.detail_open() {
-                    self.load_dependency_detail(false, cx);
+            Ok(synced) => {
+                for failure in &synced.failures {
+                    let error = Error::Ipc {
+                        detail: copy::dependency_sync_failure(
+                            failure.ecosystem.name(),
+                            &failure.message,
+                        ),
+                    };
+                    self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
+                }
+                let open = self
+                    .detail
+                    .selected_path()
+                    .is_some_and(|selected| self.dependencies.detail_open(selected));
+                if open {
+                    let scan = self.dependencies.scanned();
+                    self.load_dependency_detail(scan, cx);
                 }
             }
             Err(error) => self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx),

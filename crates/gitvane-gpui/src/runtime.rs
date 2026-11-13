@@ -33,18 +33,18 @@ use shared_types::remote_clone::{
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
-use shared_types::{AgentWorktreeLease, CiInsights};
 use shared_types::{
-    BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
-    BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
-    CreateLocalPullRequestRequest, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary,
-    DiffLine, DiffTarget, GraphPage, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
-    JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
+    AdvisoryCorpusSyncOutcome, BranchHygieneReport, BranchIntegrationOutcome,
+    BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest,
+    CommitIdentity, CreateLocalPullRequestRequest, DiffContextRequest, DiffFile, DiffFileStats,
+    DiffFileSummary, DiffLine, DiffTarget, GraphPage, HistorySearchOutcome, HistorySearchRequest,
+    ImageBlobRead, JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
     LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
     RepositorySettings, RepositoryStatus, StashEntry, SubmoduleInspection,
     SyncAdvisoryCorpusRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
 };
+use shared_types::{AgentWorktreeLease, CiInsights};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -1501,7 +1501,7 @@ impl RepositoryRuntime {
             let (settings, scope, base, head) = analysed;
             let head = if request.scan {
                 require_online(&settings)?;
-                let visible = online_selectors(&request.manifest, &head);
+                let visible = online_selectors(&request.manifest, &base, &head);
                 scan_prepared(scope, head, &visible, &settings, &source.store, false)
                     .await?
                     .insights
@@ -1515,7 +1515,7 @@ impl RepositoryRuntime {
         })
     }
 
-    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<()> {
+    pub fn dependency_sync_corpus(&self) -> RuntimeFuture<AdvisoryCorpusSyncOutcome> {
         let source = self.dependencies.clone();
         run_on(&self.handle, async move {
             let source = source
@@ -1533,8 +1533,7 @@ impl RepositoryRuntime {
                 force: false,
             };
             let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
-            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await?;
-            Ok(())
+            AdvisoryCorpusSync::new()?.sync(source.directory.clone(), request, &transport).await
         })
     }
 

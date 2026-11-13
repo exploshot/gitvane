@@ -73,7 +73,7 @@ pub fn dependency_versions(declared: &str, resolved: Option<&str>) -> String {
 
 pub fn dependency_release(within: Option<&str>, overall: Option<&str>) -> String {
     format!(
-        "Within constraint: {} {DEPENDENCY_SEPARATOR} Latest stable: {}",
+        "Within constraint: {}{DEPENDENCY_SEPARATOR}Latest stable: {}",
         version_or_none(within),
         version_or_none(overall)
     )
@@ -99,9 +99,13 @@ pub fn dependency_count_line(label: &str, count: impl std::fmt::Display) -> Stri
 }
 
 pub fn dependency_corpus_records(records: u64, bytes: u64, budget: u64) -> String {
-    format!("{records} records {DEPENDENCY_SEPARATOR} {bytes} of {budget} bytes")
+    format!("{records} records{DEPENDENCY_SEPARATOR}{bytes} of {budget} bytes")
 }
 
 pub fn dependency_corpus_state(freshness: &str, revision: Option<&str>) -> String {
-    format!("Freshness: {freshness} {DEPENDENCY_SEPARATOR} Revision: {}", version_or_none(revision))
+    format!("Freshness: {freshness}{DEPENDENCY_SEPARATOR}Revision: {}", version_or_none(revision))
+}
+
+pub fn dependency_sync_failure(ecosystem: &str, message: &str) -> String {
+    format!("{ecosystem}: {message}")
 }

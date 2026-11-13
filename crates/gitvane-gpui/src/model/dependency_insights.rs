@@ -60,7 +60,6 @@ pub struct DependencyDetailView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DependencyBannerView {
     pub online: &'static str,
-    pub online_enabled: bool,
     pub detail_open: bool,
     pub detail: Option<DependencyDetailView>,
     pub rows: Vec<DependencyRowView>,
@@ -87,7 +86,8 @@ pub struct DependencyInsightsModel {
     generation: u64,
     summary: Option<DependencyDiffSummary>,
     detail_generation: u64,
-    detail_open: bool,
+    detail_for: Option<String>,
+    scanned: bool,
     detail: Option<DependencyDetail>,
 }
 
@@ -256,25 +256,31 @@ impl DependencyInsightsModel {
 
     fn close_detail(&mut self) {
         self.detail_generation += 1;
-        self.detail_open = false;
+        self.detail_for = None;
+        self.scanned = false;
         self.detail = None;
     }
 
-    pub fn detail_open(&self) -> bool {
-        self.detail_open
+    pub fn detail_open(&self, selected: &str) -> bool {
+        self.detail_for.as_deref() == Some(selected)
     }
 
-    pub fn toggle_detail(&mut self) -> bool {
-        if self.detail_open {
-            self.close_detail();
-        } else {
-            self.detail_open = true;
+    pub fn scanned(&self) -> bool {
+        self.scanned
+    }
+
+    pub fn toggle_detail(&mut self, selected: &str) -> bool {
+        let was_open = self.detail_open(selected);
+        self.close_detail();
+        if !was_open {
+            self.detail_for = Some(selected.to_owned());
         }
-        self.detail_open
+        !was_open
     }
 
-    pub fn begin_detail(&mut self) -> Option<DependencyDetailLoad> {
+    pub fn begin_detail(&mut self, scan: bool) -> Option<DependencyDetailLoad> {
         let (head, base) = self.scope.clone()?;
+        self.scanned = scan;
         self.detail_generation += 1;
         Some(DependencyDetailLoad { generation: self.detail_generation, head, base })
     }
@@ -335,9 +341,12 @@ impl DependencyInsightsModel {
             } else {
                 copy::DEPENDENCY_ONLINE_OFF
             },
-            online_enabled: summary.online,
-            detail_open: self.detail_open,
-            detail: self.detail.as_ref().filter(|detail| detail.path == selected).map(detail_view),
+            detail_open: self.detail_open(selected),
+            detail: self
+                .detail
+                .as_ref()
+                .filter(|detail| detail.path == selected && self.detail_open(selected))
+                .map(detail_view),
             rows,
         })
     }

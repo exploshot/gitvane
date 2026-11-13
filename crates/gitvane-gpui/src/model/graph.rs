@@ -350,9 +350,12 @@ impl GraphModel {
     fn absorb(&mut self, page: GraphPage, dates: Vec<String>) -> Result<()> {
         let Some(mut staged) = self.staged.take() else {
             if self.fresh {
-                self.rows = GraphRows::starting_at(self.fresh_origin);
-                self.dates.clear();
+                let mut rows = GraphRows::starting_at(self.fresh_origin);
+                rows.append(page, Self::node_limit())?;
+                self.rows = rows;
+                self.dates = dates;
                 self.match_count.take();
+                return Ok(());
             }
             self.rows.append(page, Self::node_limit())?;
             self.dates.extend(dates);

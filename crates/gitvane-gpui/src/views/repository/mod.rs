@@ -1347,6 +1347,7 @@ impl RepositoryView {
         };
         let side = row.group;
         self.pending_file = Some(row.entry.title.clone());
+        self.supersede_reveal();
         self.clear_selection();
         self.load_working_diff(side, cx);
         cx.notify();
@@ -2331,6 +2332,12 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         if generation != self.reveal_generation {
+            if self.revealing.is_none() {
+                if self.graph.staging() {
+                    self.load_page(cx);
+                }
+                self.sync_history_job(cx);
+            }
             return;
         }
         self.revealing = None;

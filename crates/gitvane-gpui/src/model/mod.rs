@@ -50,6 +50,7 @@ mod repository_commands;
 mod repository_pull_requests;
 mod repository_settings;
 mod rows;
+mod saved_pull_requests;
 mod selection_check;
 mod settings;
 mod shell_chrome;
@@ -218,6 +219,10 @@ pub use repository_settings::{
     RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use saved_pull_requests::{
+    Clause, ClauseField, SavedAction, SavedField, SavedKind, SavedPullRequests, SavedRow,
+    SavedSnapshot, SavedViewEntry, ViewEditor,
+};
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,

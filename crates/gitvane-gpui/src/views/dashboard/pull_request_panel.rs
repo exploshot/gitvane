@@ -1,27 +1,43 @@
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gitvane_core::dashboard_pull_requests::{DashboardPullRequestFilter, DashboardPullRequests};
+use gitvane_core::dashboard_pull_requests::{
+    DashboardPullRequestFilter, DashboardPullRequests, dashboard_default_filter,
+};
 use gitvane_core::pr_fact_refresh::{PrFactRefreshEvent, PrFactRefreshOutcome};
 use gpui::prelude::*;
 use gpui::{
-    AsyncApp, ClickEvent, Context, Entity, EventEmitter, IntoElement, Render, WeakEntity, Window,
-    div,
+    App, AsyncApp, ClickEvent, Context, Entity, EventEmitter, FocusHandle, IntoElement,
+    KeyDownEvent, MouseButton, MouseDownEvent, Render, WeakEntity, Window, div,
 };
 use shared_errors::Result;
+use shared_types::pull_request_inbox::PrInboxFilter;
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::atoms::ClickHandler;
 use crate::copy;
+use crate::jobs::BackgroundJobs;
 use crate::messages::{MessageCentre, MessageKey, MessageKind, deliver_from_task};
-use crate::model::{PullRequestCardState, PullRequestRowView, is_browsable, sync_failure_detail};
-use crate::organisms::{PullRequestCardHandlers, pull_request_card};
+use crate::model::{
+    PullRequestCardState, PullRequestRowView, SavedPullRequests, is_browsable, sync_failure_detail,
+};
+use crate::organisms::{
+    PullRequestCardHandlers, SavedHandler, SavedPanelView, pull_request_card,
+    saved_pull_requests_panel,
+};
 use crate::pull_requests::{PollHealth, PullRequestRuntime, now_seconds};
+
+mod saved;
 
 pub struct AccountsRestored;
 
 pub struct PullRequestPanel {
     runtime: Arc<PullRequestRuntime>,
     messages: Entity<MessageCentre>,
+    jobs: Entity<BackgroundJobs>,
+    inbox_filter: PrInboxFilter,
+    saved: SavedPullRequests,
+    focus: FocusHandle,
     pull_requests: Option<DashboardPullRequests>,
     now_seconds: i64,
     filter: DashboardPullRequestFilter,
@@ -40,6 +56,10 @@ impl PullRequestPanel {
         let panel = Self {
             runtime: Arc::clone(&runtime),
             messages: messages.clone(),
+            jobs: cx.new(|_| BackgroundJobs::new()),
+            inbox_filter: dashboard_default_filter(),
+            saved: SavedPullRequests::default(),
+            focus: cx.focus_handle(),
             pull_requests: None,
             now_seconds: 0,
             filter: DashboardPullRequestFilter::default(),
@@ -62,6 +82,7 @@ impl PullRequestPanel {
             if let Some(panel) = this.upgrade() {
                 panel.update(cx, |panel, cx| {
                     panel.reload(true, cx);
+                    panel.load_saved(cx);
                     cx.emit(AccountsRestored);
                 });
             }
@@ -119,6 +140,7 @@ impl PullRequestPanel {
         self.state = PullRequestCardState::Loading;
         self.runtime.wake_poller();
         self.reload(true, cx);
+        self.load_saved(cx);
         cx.notify();
     }
 
@@ -163,7 +185,7 @@ impl PullRequestPanel {
         self.generation += 1;
         self.sweep_pending |= sweep_when_needed;
         let generation = self.generation;
-        let loading = self.runtime.load();
+        let loading = self.runtime.load(self.inbox_filter.clone());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = loading.await.and_then(|loaded| Ok((loaded, now_seconds()?)));
             let Some(panel) = this.upgrade() else {
@@ -276,6 +298,27 @@ impl Render for PullRequestPanel {
             on_sync: Box::new(cx.listener(|this, _: &ClickEvent, _, cx| this.sweep(cx))),
             on_row: &on_row,
         };
-        div().children(pull_request_card(&self.state, self.syncing, handlers))
+        let card = pull_request_card(&self.state, self.syncing, handlers);
+        let entity = cx.entity();
+        let on_action: SavedHandler = Rc::new(move |action, cx: &mut App| {
+            entity.update(cx, |panel, cx| panel.saved_action(action, cx))
+        });
+        let saved = card.is_some().then(|| {
+            saved_pull_requests_panel(
+                &SavedPanelView {
+                    saved: &self.saved,
+                    include_drafts: self.inbox_filter.include_drafts,
+                    filtered: self.inbox_filter.query.is_some(),
+                },
+                &on_action,
+            )
+            .track_focus(&self.focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| window.focus(&this.focus, cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.saved_key(event, cx)))
+        });
+        div().flex().flex_col().gap_3().children(card).children(saved)
     }
 }

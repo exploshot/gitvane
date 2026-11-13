@@ -1471,3 +1471,53 @@ pub fn remote_fetch_selector(remote: &str) -> String {
 pub fn remote_fetch_id(remote: &str) -> SharedString {
     SharedString::from(remote_fetch_selector(remote))
 }
+
+pub const SAVED_PANEL_SELECTOR: &str = "saved-panel";
+pub const SAVED_NAMING_SELECTOR: &str = "saved-naming";
+pub const SAVED_EDITOR_SELECTOR: &str = "saved-editor";
+pub const SAVED_DRAFTS_ID: &str = "saved-drafts";
+pub const SAVED_CLEAR_ID: &str = "saved-clear";
+pub const SAVED_SAVE_CURRENT_ID: &str = "saved-save-current";
+pub const SAVED_NEW_VIEW_ID: &str = "saved-new-view";
+pub const SAVED_FILTER_NAME_ID: &str = "saved-filter-name";
+pub const SAVED_NAMING_SUBMIT_ID: &str = "saved-naming-submit";
+pub const SAVED_NAMING_CANCEL_ID: &str = "saved-naming-cancel";
+pub const SAVED_VIEW_NAME_ID: &str = "saved-view-name";
+pub const SAVED_RAW_ID: &str = "saved-raw";
+pub const SAVED_MODE_BUILDER_ID: &str = "saved-mode-builder";
+pub const SAVED_MODE_RAW_ID: &str = "saved-mode-raw";
+pub const SAVED_MATCH_ALL_ID: &str = "saved-match-all";
+pub const SAVED_MATCH_ANY_ID: &str = "saved-match-any";
+pub const SAVED_ADD_CLAUSE_ID: &str = "saved-add-clause";
+pub const SAVED_PREVIEW_ID: &str = "saved-preview";
+pub const SAVED_EDITOR_SAVE_ID: &str = "saved-editor-save";
+pub const SAVED_EDITOR_CANCEL_ID: &str = "saved-editor-cancel";
+pub const SAVED_DELETE_CONFIRM_ID: &str = "saved-delete-confirm";
+pub const SAVED_DELETE_CANCEL_ID: &str = "saved-delete-cancel";
+pub const SAVED_DELETE_CONFIRM_SELECTOR: &str = "saved-delete-confirmation";
+pub const SAVED_DELETE_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: SAVED_DELETE_CONFIRM_ID,
+    cancel_id: SAVED_DELETE_CANCEL_ID,
+    selector: SAVED_DELETE_CONFIRM_SELECTOR,
+};
+
+pub fn saved_row_selector(kind: &str, id: &str) -> String {
+    format!("saved-{kind}-{id}")
+}
+
+pub fn saved_row_action_id(kind: &str, id: &str, label: &str) -> SharedString {
+    SharedString::from(format!("saved-{kind}-{id}-{label}"))
+}
+
+pub const SAVED_CLAUSE_FIELD_PART: &str = "field";
+pub const SAVED_CLAUSE_NEGATE_PART: &str = "negate";
+pub const SAVED_CLAUSE_VALUE_PART: &str = "value";
+pub const SAVED_CLAUSE_REMOVE_PART: &str = "remove";
+
+pub fn saved_clause_id(index: usize, part: &str) -> SharedString {
+    SharedString::from(format!("saved-clause-{index}-{part}"))
+}
+
+pub fn saved_clause_option_id(index: usize, label: &str) -> SharedString {
+    SharedString::from(format!("saved-clause-{index}-option-{label}"))
+}

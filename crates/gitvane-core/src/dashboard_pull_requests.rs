@@ -151,13 +151,17 @@ impl DashboardPullRequests {
     }
 }
 
-pub fn dashboard_inbox_request(bucket: PrInboxBucket) -> PrInboxListRequest {
+pub fn dashboard_default_filter() -> PrInboxFilter {
+    PrInboxFilter { query: None, include_drafts: DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS }
+}
+
+pub fn dashboard_inbox_request(
+    bucket: PrInboxBucket,
+    filter: &PrInboxFilter,
+) -> PrInboxListRequest {
     PrInboxListRequest {
         bucket,
-        filter: PrInboxFilter {
-            query: None,
-            include_drafts: DASHBOARD_PULL_REQUEST_INCLUDES_DRAFTS,
-        },
+        filter: filter.clone(),
         limit: DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
         provider_account_id: None,
         connection_id: None,
@@ -187,20 +191,21 @@ pub fn status_notice(
 
 pub async fn load_dashboard_pull_requests(
     environment: &ProviderEnvironment,
+    filter: &PrInboxFilter,
 ) -> Result<DashboardPullRequests, Error> {
     let provider = environment.provider().as_ref();
     let store = environment.store().as_ref();
     let review_requested = list_pull_request_inbox_service(
         provider,
         store,
-        dashboard_inbox_request(PrInboxBucket::ReviewRequested),
+        dashboard_inbox_request(PrInboxBucket::ReviewRequested, filter),
         &SystemClock,
     )
     .await?;
     let authored = list_pull_request_inbox_service(
         provider,
         store,
-        dashboard_inbox_request(PrInboxBucket::Authored),
+        dashboard_inbox_request(PrInboxBucket::Authored, filter),
         &SystemClock,
     )
     .await?;

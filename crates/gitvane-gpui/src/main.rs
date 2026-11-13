@@ -208,7 +208,7 @@ fn main() {
             let quit_gate = Rc::clone(&gate);
             let dashboard = cx.new(|cx| {
                 DashboardView::new(runtime, messages.clone(), probe, cx)
-                    .with_pull_requests(panel)
+                    .with_pull_requests(panel, cx)
                     .with_remote(remote)
             });
             let jobs = dashboard.read(cx).jobs().clone();

@@ -279,7 +279,8 @@ fn mount<'a>(
     let probe = FirstFrameProbe::new(StartupClock::start(), Rc::new(|_| {}));
     let panel = cx.new(|cx| PullRequestPanel::new(pull_requests, messages.clone(), cx));
     let dashboard = cx.new(|cx| {
-        DashboardView::new(dashboard_runtime, messages.clone(), probe, cx).with_pull_requests(panel)
+        DashboardView::new(dashboard_runtime, messages.clone(), probe, cx)
+            .with_pull_requests(panel, cx)
     });
     let shell_dashboard = dashboard.clone();
     let (shell, window) = cx.add_window_view(move |_, cx| {

@@ -61,13 +61,19 @@ fn linked_row(
         .ci_rollup
         .clone()
         .map(|label| PillView { label, tone: BadgeTone::Neutral });
+    let size = pull_request.display.additions.zip(pull_request.display.deletions).map(
+        |(additions, deletions)| PillView {
+            label: copy::pr_change_size(additions, deletions),
+            tone: BadgeTone::Neutral,
+        },
+    );
     Ok(PullRequestRowView {
         key: format!("{REPO_PR_ROW_PREFIX}{number}"),
         title: pull_request.title.clone(),
         repository: repository.full_path.clone(),
         number,
         reference: format!("{} #{number}", repository.full_path),
-        pills: [draft, decision, ci].into_iter().flatten().collect(),
+        pills: [draft, decision, ci, size].into_iter().flatten().collect(),
         account: pull_request.author.clone(),
         account_unavailable: false,
         updated: pull_request.provider_updated_at.map(|updated| updated_ago(now_seconds, updated)),
@@ -323,6 +329,23 @@ impl RepositoryPullRequestsModel {
         self.selected = Some(number);
         self.ci = Some(CiInsightsBody::Loading);
         Some((repository, number))
+    }
+
+    pub fn select_adjacent(&mut self, forward: bool) -> Option<(ProviderRepository, u64)> {
+        let Some(RepositoryPullRequestsBody::Linked(view)) = &self.body else {
+            return None;
+        };
+        let numbers: Vec<u64> = view.rows.iter().map(|row| row.number).collect();
+        let last = numbers.len().checked_sub(1)?;
+        let current =
+            self.selected.and_then(|selected| numbers.iter().position(|n| *n == selected));
+        let next = match (current, forward) {
+            (Some(index), true) => index.saturating_add(1).min(last),
+            (Some(index), false) => index.saturating_sub(1),
+            (None, true) => 0,
+            (None, false) => last,
+        };
+        self.select(numbers.get(next).copied()?)
     }
 
     pub fn refresh_ci(&mut self) -> Option<(ProviderRepository, u64)> {

@@ -1,0 +1,275 @@
+use std::future::Future;
+
+use gitvane_core::dashboard_pull_requests::dashboard_default_filter;
+use gpui::{AsyncApp, Context, Entity, KeyDownEvent, WeakEntity};
+use shared_errors::{Error, Result};
+
+use super::PullRequestPanel;
+use crate::atoms::edited_text;
+use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE};
+use crate::jobs::{BackgroundJobs, track};
+use crate::messages::MessageSeverity;
+use crate::model::{SavedAction, SavedField, SavedKind, ViewEditor};
+
+impl PullRequestPanel {
+    pub fn with_jobs(&mut self, jobs: Entity<BackgroundJobs>) {
+        self.jobs = jobs;
+    }
+
+    pub(super) fn load_saved(&mut self, cx: &mut Context<Self>) {
+        let loading = self.runtime.saved();
+        self.tracked(
+            copy::JOB_LOADING_SAVED,
+            copy::SAVED_LOAD_FAILED,
+            loading,
+            |panel, snapshot, cx| {
+                for (summary, detail) in panel.saved.apply_snapshot(snapshot) {
+                    panel.messages.update(cx, |messages, cx| {
+                        messages.push_severity(
+                            MessageSeverity::Warning,
+                            summary,
+                            Some(detail),
+                            None,
+                            cx,
+                        );
+                    });
+                }
+                if panel.saved.drop_stale_confirmation() {
+                    let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
+                    panel.report_saved(copy::SAVED_INVALID, &missing, cx);
+                }
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn saved_action(&mut self, action: SavedAction, cx: &mut Context<Self>) {
+        match action {
+            SavedAction::ToggleDrafts => {
+                self.inbox_filter.include_drafts = !self.inbox_filter.include_drafts;
+                self.reload(false, cx);
+            }
+            SavedAction::ClearFilter => {
+                self.inbox_filter = dashboard_default_filter();
+                self.reload(false, cx);
+            }
+            SavedAction::BeginNaming => self.saved.begin_naming(),
+            SavedAction::SubmitNaming => self.submit_naming(cx),
+            SavedAction::CancelNaming => self.saved.cancel_naming(),
+            SavedAction::Focus(field) => self.saved.focus(Some(field)),
+            SavedAction::Apply(kind, id) => self.apply_saved(kind, &id, cx),
+            SavedAction::Edit(id) => {
+                if let Err(error) = self.saved.edit_view(&id) {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                }
+            }
+            SavedAction::AskDelete(kind, id) => self.saved.ask_delete(kind, id),
+            SavedAction::ConfirmDelete => self.confirm_delete(cx),
+            SavedAction::CancelDelete => {
+                self.saved.take_confirmed();
+            }
+            SavedAction::NewView => {
+                if let Err(error) = self.saved.begin_view() {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                }
+            }
+            SavedAction::SetRaw(raw) => self.try_edit_view(cx, |editor| editor.set_raw(raw)),
+            SavedAction::SetAny(any) => self.edit_view(cx, |editor| editor.any = any),
+            SavedAction::AddClause => self.edit_view(cx, ViewEditor::add_clause),
+            SavedAction::RemoveClause(index) => {
+                self.try_edit_view(cx, |editor| editor.remove_clause(index));
+            }
+            SavedAction::OpenMenu(index) => self.edit_view(cx, |editor| {
+                editor.menu = (editor.menu != Some(index)).then_some(index);
+            }),
+            SavedAction::CloseMenu => self.edit_view(cx, |editor| editor.menu = None),
+            SavedAction::PickField(index, field) => {
+                self.try_edit_view(cx, |editor| editor.set_field(index, field));
+            }
+            SavedAction::ToggleNegated(index) => {
+                self.try_edit_view(cx, |editor| editor.toggle_negated(index));
+            }
+            SavedAction::Preview => self.preview_view(cx),
+            SavedAction::SaveView => self.save_view(cx),
+            SavedAction::CancelEditor => self.saved.close_editor(),
+        }
+        cx.notify();
+    }
+
+    pub(super) fn saved_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(field) = self.saved.focused() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER if field == SavedField::FilterName => self.submit_naming(cx),
+            KEY_ESCAPE => self.saved.focus(None),
+            _ => {
+                let edited = self
+                    .saved
+                    .text(field)
+                    .and_then(|text| edited_text(text, &event.keystroke, false));
+                if let Some(Err(error)) = edited.map(|text| self.saved.set_text(field, text)) {
+                    self.report_saved(copy::SAVED_INVALID, &error, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn report_saved(&self, summary: &'static str, error: &Error, cx: &mut Context<Self>) {
+        self.messages
+            .update(cx, |messages, cx| messages.push(summary, Some(error.to_string()), cx));
+    }
+
+    fn edit_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ViewEditor)) {
+        self.try_edit_view(cx, |editor| {
+            change(editor);
+            Ok(())
+        });
+    }
+
+    fn try_edit_view(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut ViewEditor) -> Result<()>,
+    ) {
+        if let Err(error) = self.saved.editor_required().and_then(change) {
+            self.report_saved(copy::SAVED_INVALID, &error, cx);
+        }
+    }
+
+    fn apply_saved(&mut self, kind: SavedKind, id: &str, cx: &mut Context<Self>) {
+        match self.saved.filter_for(kind, id, self.inbox_filter.include_drafts) {
+            Some(filter) => {
+                self.inbox_filter = filter;
+                self.reload(false, cx);
+            }
+            None => {
+                let missing = Error::Validation { reason: copy::SAVED_VIEW_MISSING.to_owned() };
+                self.report_saved(copy::SAVED_INVALID, &missing, cx);
+            }
+        }
+    }
+
+    fn account_for_view(&self, cx: &mut Context<Self>) -> Option<String> {
+        let account = self.saved.account_id().map(str::to_owned);
+        if account.is_none() {
+            let missing = Error::Validation { reason: copy::SAVED_NO_ACCOUNT_FOR_SAVE.to_owned() };
+            self.report_saved(copy::SAVED_INVALID, &missing, cx);
+        }
+        account
+    }
+
+    fn submit_naming(&mut self, cx: &mut Context<Self>) {
+        match self.saved.filter_input(self.inbox_filter.clone()) {
+            Ok(input) => {
+                let saving = self.runtime.save_filter(input);
+                self.tracked(
+                    copy::JOB_SAVING_FILTER,
+                    copy::SAVED_SAVE_FAILED,
+                    saving,
+                    |panel, (), cx| {
+                        panel.saved.cancel_naming();
+                        panel.load_saved(cx);
+                    },
+                    cx,
+                );
+            }
+            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let Some((kind, id)) = self.saved.take_confirmed() else {
+            return;
+        };
+        let deleting = match kind {
+            SavedKind::Filter => self.runtime.delete_filter(id),
+            SavedKind::View => {
+                let Some(account) = self.account_for_view(cx) else {
+                    return;
+                };
+                self.runtime.delete_view(account, id)
+            }
+        };
+        self.tracked(
+            copy::JOB_DELETING_SAVED,
+            copy::SAVED_DELETE_FAILED,
+            deleting,
+            |panel, (), cx| panel.load_saved(cx),
+            cx,
+        );
+    }
+
+    fn save_view(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.account_for_view(cx) else {
+            return;
+        };
+        match self.saved.view_input() {
+            Ok(input) => {
+                let saving = self.runtime.save_view(account, input);
+                self.tracked(
+                    copy::JOB_SAVING_VIEW,
+                    copy::SAVED_SAVE_FAILED,
+                    saving,
+                    |panel, (), cx| {
+                        panel.saved.close_editor();
+                        panel.load_saved(cx);
+                    },
+                    cx,
+                );
+            }
+            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn preview_view(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.account_for_view(cx) else {
+            return;
+        };
+        match self.saved.editor_required().and_then(|editor| editor.query()) {
+            Ok(query) => {
+                let previewing = self.runtime.preview_view(account, query);
+                self.tracked(
+                    copy::JOB_PREVIEWING_VIEW,
+                    copy::SAVED_PREVIEW_FAILED,
+                    previewing,
+                    |panel, found, cx| {
+                        if let Err(error) =
+                            panel.saved.editor_required().map(|editor| editor.preview = Some(found))
+                        {
+                            panel.report_saved(copy::SAVED_PREVIEW_FAILED, &error, cx);
+                        }
+                        cx.notify();
+                    },
+                    cx,
+                );
+            }
+            Err(error) => self.report_saved(copy::SAVED_INVALID, &error, cx),
+        }
+    }
+
+    fn tracked<T: 'static>(
+        &self,
+        label: &'static str,
+        failure: &'static str,
+        work: impl Future<Output = Result<T>> + 'static,
+        apply: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let jobs = self.jobs.clone();
+        let messages = self.messages.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, label, work, cx).await;
+            if let Some(panel) = this.upgrade() {
+                panel.update(cx, |panel, cx| match outcome {
+                    Ok(value) => apply(panel, value, cx),
+                    Err(error) => panel.report_saved(failure, &error, cx),
+                });
+            }
+        })
+        .detach();
+    }
+}

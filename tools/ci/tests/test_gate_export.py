@@ -22,7 +22,8 @@ SILENCE_SECONDS = '0.8'
 GROWING_SILENCE_SECONDS = '1.5'
 CHUNK_COUNT = 16
 CHUNK_BYTES = 4096
-CHUNK_DELAY_SECONDS = 0.15
+GROWTH_STEPS_PER_WINDOW = 10
+CHUNK_DELAY_SECONDS = float(GROWING_SILENCE_SECONDS) / GROWTH_STEPS_PER_WINDOW
 PENDING_INNER_SILENCE_SECONDS = '30'
 LANE_CLEANUP_GRACE_SECONDS = 30
 POLL_SECONDS = 0.02
@@ -264,7 +265,8 @@ class GateExportTests(unittest.TestCase):
             artifact = destination / 'base/rootfs.squashfs'
             artifact.parent.mkdir(parents=True)
             artifact.write_bytes(b'old')
-            result = subprocess.run(self.export_command(destination, TRANSFER, str(destination)),
+            result = subprocess.run(self.export_command(destination, TRANSFER, str(destination),
+                                                         silence_seconds=GROWING_SILENCE_SECONDS),
                                     cwd=root, capture_output=True, text=True, timeout=PROCESS_START_SECONDS,
                                     check=False)
             self.assertEqual(result.returncode, 0, result.stderr)

@@ -68,7 +68,10 @@ pub use icon_rail::icon_rail;
 pub use insights::insights_panel;
 pub use issues::{IssuesHandler, issues_panel};
 pub use layer_build::layer_build;
-pub use management::{ManagementHandler, management_panel, management_toolbar};
+pub use management::{
+    ManagementHandler, management_panel, management_section, management_sections,
+    management_toolbar,
+};
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
 pub use operations::{

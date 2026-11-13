@@ -49,6 +49,7 @@ pub const WORKTREE_EMPTY: &str = "This repository has no worktrees";
 pub const STASH_SAVE: &str = "Save stash";
 pub const STASH_MESSAGE_PLACEHOLDER: &str = "Stash message";
 pub const STASH_APPLY: &str = "Apply";
+pub const STASH_POP: &str = "Pop";
 pub const STASH_DROP: &str = "Drop";
 pub const STASH_EMPTY: &str = "There are no stashes";
 pub const STASH_NO_MESSAGE: &str = "WIP";

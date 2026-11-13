@@ -3,10 +3,10 @@ use std::path::Path;
 use shared_types::{
     BranchCreateRequest, BranchHealthReason, BranchHealthRow, BranchHygieneEntry,
     BranchHygieneReport, BranchRemovalRequest, RemoteEntry, StashApplyRequest, StashDropRequest,
-    StashEntry, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
-    SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
-    SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    Worktree, WorktreeUnavailableReason,
+    StashEntry, StashPopRequest, StashSaveRequest, SubmoduleCheckout, SubmoduleDirty,
+    SubmoduleEntry, SubmoduleHead, SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing,
+    SubmoduleMetadata, SubmodulePin, SubmodulePresence, SubtreeAddRequest, SubtreeEntry,
+    SubtreeListing, SubtreePullRequest, Worktree, WorktreeUnavailableReason,
 };
 use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
@@ -120,6 +120,7 @@ pub enum ManagementAction {
     RemoveRemote(usize),
     RemoveWorktree(usize),
     ApplyStash(usize),
+    PopStash(usize),
     DropStash(usize),
     RemoveBranch(usize),
     InspectSubmodule(usize),
@@ -486,6 +487,20 @@ impl ManagementModel {
         })
     }
 
+    pub fn pop_stash(stashes: &[StashEntry], index: usize) -> Option<ManagementPlan> {
+        stashes.get(index).map(|stash| ManagementPlan {
+            operation: MutationOperation::PopStash {
+                request: StashPopRequest {
+                    index: stash.index,
+                    oid: stash.oid.clone(),
+                    reinstate_index: false,
+                },
+            },
+            job: copy::JOB_CONTEXT_STASH,
+            failure: copy::STASH_POP_FAILED,
+        })
+    }
+
     pub fn submodule_plan(&self, action: ManagementAction) -> Option<ManagementPlan> {
         match action {
             ManagementAction::InitSubmodule(index) => {
@@ -532,6 +547,7 @@ impl ManagementModel {
             | ManagementAction::RemoveRemote(_)
             | ManagementAction::RemoveWorktree(_)
             | ManagementAction::ApplyStash(_)
+            | ManagementAction::PopStash(_)
             | ManagementAction::DropStash(_)
             | ManagementAction::RemoveBranch(_)
             | ManagementAction::InspectSubmodule(_)
@@ -815,6 +831,7 @@ fn stash_row((index, stash): (usize, &StashEntry)) -> ManagementRow {
         detail: stash.branch_name.clone().into_iter().collect(),
         actions: vec![
             (ManagementAction::ApplyStash(index), copy::STASH_APPLY),
+            (ManagementAction::PopStash(index), copy::STASH_POP),
             (ManagementAction::DropStash(index), copy::STASH_DROP),
         ],
     }

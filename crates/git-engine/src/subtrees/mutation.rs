@@ -428,7 +428,7 @@ fn split_step(
     if let Some(unchanged) = parents.iter().find(|parent| parent.tree_id() == tree_id) {
         return Ok(SplitStep::Done(Some(unchanged.id())));
     }
-    let message = commit.message().ok_or_else(|| Error::Git {
+    let message = commit.message().map_err(|_| Error::Git {
         operation,
         detail: SPLIT_MESSAGE_NOT_UTF8_REASON.to_string(),
     })?;

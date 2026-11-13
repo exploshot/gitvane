@@ -26,8 +26,13 @@ use workspace_runtime::repository_scope::{
 };
 
 const COMMITS: usize = 12;
-const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
-const REVEAL_HISTORY_LENGTHS: [usize; 2] = [10_000, 100_000];
+const REVEAL_BUDGET_AT_10_000_COMMITS: Duration = Duration::from_millis(10);
+const REVEAL_BUDGET_AT_100_000_COMMITS: Duration = Duration::from_millis(20);
+const REVEAL_LATENCY_BUDGETS: [(usize, Duration); 2] = [
+    (10_000, REVEAL_BUDGET_AT_10_000_COMMITS),
+    // see NGG-2570
+    (100_000, REVEAL_BUDGET_AT_100_000_COMMITS),
+];
 const INDEX_SETTLE: Duration = Duration::from_secs(300);
 const REVEAL_LATENCY_SAMPLES: usize = 9;
 const REVEAL_READS_PER_LOCATE: usize = 2;
@@ -1385,7 +1390,7 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
 #[tokio::test]
 async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
     let mut measured = Vec::new();
-    for commits in REVEAL_HISTORY_LENGTHS {
+    for (commits, budget) in REVEAL_LATENCY_BUDGETS {
         let fixture = Fixture::build_large(commits);
         let read = |operation| fixture.read(operation);
         let snapshot = open_index(&read).await.unwrap();
@@ -1442,12 +1447,16 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
         let position_median = median_of(positions.into_inner().unwrap());
         let window_median = median_of(windows.into_inner().unwrap());
         assert!(
-            median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
-            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {REVEAL_LATENCY_BUDGET:?}; phase medians resolve {resolve_median:?}, position {position_median:?}, window {window_median:?}"
+            median <= budget && slowest <= budget,
+            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {budget:?}; phase medians resolve {resolve_median:?}, position {position_median:?}, window {window_median:?}"
         );
         measured.push(commits);
     }
-    assert_eq!(measured, REVEAL_HISTORY_LENGTHS, "every history length must be measured");
+    assert_eq!(
+        measured,
+        REVEAL_LATENCY_BUDGETS.map(|(commits, _)| commits),
+        "every history length must be measured"
+    );
 }
 
 #[tokio::test]

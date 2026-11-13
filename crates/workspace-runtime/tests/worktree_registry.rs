@@ -574,3 +574,46 @@ async fn linked_worktrees_outside_the_repository_tree_admit_or_fail_by_typed_cau
         }
     }
 }
+
+const OPENED_LINKED_SIBLING_COUNT: usize = 4;
+
+#[tokio::test]
+async fn status_reads_of_every_registered_worktree_admit_when_the_opened_repository_is_linked() {
+    let (root, path, _fixture_scope, scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let opened = root.path().join("opened");
+    repository.worktree("opened", &opened, None).unwrap();
+    let opened = opened.canonicalize().unwrap();
+    let mut targets = vec![path.canonicalize().unwrap()];
+    for index in 0..OPENED_LINKED_SIBLING_COUNT {
+        let name = format!("sibling-{index}");
+        let sibling = root.path().join(&name);
+        repository.worktree(&name, &sibling, None).unwrap();
+        targets.push(sibling.canonicalize().unwrap());
+    }
+    assert!(targets.len() > OPENED_LINKED_SIBLING_COUNT);
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&opened).unwrap(),
+            &opened,
+            GrantSource::RestoredGrant,
+        )
+        .unwrap();
+    let mut admitted = 0;
+    for target in targets {
+        execute_read(
+            scope.clone(),
+            &scheduler,
+            ReadServices::default(),
+            target,
+            ReadOperation::Status {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+        .await
+        .unwrap();
+        admitted += 1;
+    }
+    assert_eq!(admitted, OPENED_LINKED_SIBLING_COUNT + 1);
+}

@@ -4,6 +4,7 @@ const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
 const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
     "the worktree has uncommitted changes and was not removed";
 const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
+const SETTINGS_FILE_INVALID_MESSAGE: &str = "settings file is invalid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAudience {
@@ -33,6 +34,17 @@ impl Error {
             Self::MicroVmRefused { .. }
             | Self::PeerDatabaseNewer { .. }
             | Self::DaemonDatabaseNewer { .. } => self.to_string(),
+            Self::SettingsFile { line: Some(line), .. } if audience == MessageAudience::Remote => {
+                format!("{SETTINGS_FILE_INVALID_MESSAGE} ({}) at line {line}", self.code())
+            }
+            Self::SettingsFile { line: None, .. } if audience == MessageAudience::Remote => {
+                format!("{SETTINGS_FILE_INVALID_MESSAGE} ({})", self.code())
+            }
+            Self::TagTargetInvalid { tag_name, target_oid, .. }
+                if audience == MessageAudience::Remote =>
+            {
+                format!("tag '{tag_name}' target {target_oid} is invalid ({})", self.code())
+            }
             _ => match (audience, self.class()) {
                 (MessageAudience::Local, _)
                 | (MessageAudience::Remote, ErrorClass::InvalidInput) => self.to_string(),

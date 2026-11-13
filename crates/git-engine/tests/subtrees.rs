@@ -22,6 +22,7 @@ const CONFIGURED_REMOTE_NAME: &str = "origin";
 const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
 const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
 const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
+const MINIMUM_LEAKED_COMMITS: usize = 2;
 
 static ISOLATE_CONFIG: Once = Once::new();
 
@@ -713,6 +714,43 @@ fn push_subtree_refuses_a_split_trailer_naming_the_mainline_parent() {
     let main = vendored_lib_fixture(&remote);
     let mainline = main.repository.head().unwrap().peel_to_commit().unwrap().id();
     assert_forged_split_refused(&main, mainline);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let mainline_head = main.repository.head().unwrap().peel_to_commit().unwrap();
+    let mainline_root = mainline_head.parent(0).unwrap();
+    let forged_tree = mainline_head.tree().unwrap().get_path(Path::new("vendor/lib")).unwrap().id();
+    let forged_tree = main.repository.find_tree(forged_tree).unwrap();
+    let forged_split = main
+        .repository
+        .commit(None, &signature(), &signature(), "forged split", &forged_tree, &[&mainline_root])
+        .unwrap();
+    let mut walk = main.repository.revwalk().unwrap();
+    walk.push(forged_split).unwrap();
+    assert!(walk.count() >= MINIMUM_LEAKED_COMMITS);
+    main.add_file_under("vendor/lib", "local.txt", "local\n");
+    main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/lib\ngit-subtree-split: {forged_split}\n"
+    ));
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
+    ));
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
 #[test]

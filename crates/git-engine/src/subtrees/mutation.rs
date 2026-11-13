@@ -1,5 +1,5 @@
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -407,6 +407,7 @@ fn split_step(
         Some(recorded) => {
             let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
             let recorded_tree = verified_split_tree_id(operation, prefix, repo, commit, recorded)?;
+            require_split_history_off_mainline(operation, prefix, repo, commit, recorded)?;
             if recorded_tree == tree_id {
                 return Ok(SplitStep::Done(Some(recorded)));
             }
@@ -452,10 +453,7 @@ fn verified_split_tree_id(
     carrier: &Commit<'_>,
     recorded: Oid,
 ) -> Result<Oid, Error> {
-    let forged = || Error::SubtreeTrailerMalformed {
-        commit_oid: carrier.id().to_string(),
-        reason: SubtreeTrailerRejection::SplitCommitInvalid,
-    };
+    let forged = || forged_split(carrier);
     let object = match repo.find_object(recorded, None) {
         Ok(object) => object,
         Err(err) if err.code() == ErrorCode::NotFound => {
@@ -468,6 +466,53 @@ fn verified_split_tree_id(
         return Err(forged());
     }
     Ok(split.tree_id())
+}
+
+fn forged_split(carrier: &Commit<'_>) -> Error {
+    Error::SubtreeTrailerMalformed {
+        commit_oid: carrier.id().to_string(),
+        reason: SubtreeTrailerRejection::SplitCommitInvalid,
+    }
+}
+
+fn bounded_history(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    start: Oid,
+    first_parent_only: bool,
+) -> Result<Vec<Oid>, Error> {
+    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
+    if first_parent_only {
+        walk.simplify_first_parent().map_err(|err| git_err(operation, err))?;
+    }
+    walk.push(start).map_err(|err| git_err(operation, err))?;
+    let history = walk
+        .take(super::MAX_SUBTREE_WALK_COMMITS + 1)
+        .collect::<Result<Vec<Oid>, git2::Error>>()
+        .map_err(|err| git_err(operation, err))?;
+    if history.len() > super::MAX_SUBTREE_WALK_COMMITS {
+        return Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete));
+    }
+    Ok(history)
+}
+
+fn require_split_history_off_mainline(
+    operation: &'static str,
+    prefix: &str,
+    repo: &Repository,
+    carrier: &Commit<'_>,
+    recorded: Oid,
+) -> Result<(), Error> {
+    let mainline: HashSet<Oid> =
+        bounded_history(operation, prefix, repo, carrier.id(), true)?.into_iter().collect();
+    let publishes_mainline = bounded_history(operation, prefix, repo, recorded, false)?
+        .iter()
+        .any(|oid| mainline.contains(oid));
+    if publishes_mainline {
+        return Err(forged_split(carrier));
+    }
+    Ok(())
 }
 
 const ADD_SUBJECT_PREFIX: &str = "Add";

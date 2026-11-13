@@ -50,6 +50,7 @@ pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
     CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
+    inspector_panel,
 };
 pub use commit_graph::{
     CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,

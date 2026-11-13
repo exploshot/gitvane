@@ -1151,6 +1151,10 @@ pub fn local_review_file_id(index: usize) -> SharedString {
     SharedString::from(format!("{LOCAL_REVIEW_FILE_PREFIX}{index}"))
 }
 
+pub fn compare_file_id(index: usize) -> SharedString {
+    SharedString::from(format!("{COMPARE_FILE_PREFIX}{index}"))
+}
+
 pub fn layer_field_id(label: &str) -> SharedString {
     SharedString::from(format!("{LAYER_FIELD_PREFIX}{label}"))
 }
@@ -1453,6 +1457,8 @@ pub const LOCAL_REVIEW_MERGE_CANCEL_ID: &str = "local-review-merge-cancel";
 const LOCAL_REVIEW_FIELD_PREFIX: &str = "local-review-field-";
 const LOCAL_REVIEW_THREAD_PREFIX: &str = "local-review-thread-";
 const LOCAL_REVIEW_RESOLVE_PREFIX: &str = "local-review-resolve-";
+pub const COMPARE_FILES_ID: &str = "compare-files";
+const COMPARE_FILE_PREFIX: &str = "compare-file-";
 const LOCAL_REVIEW_FILE_PREFIX: &str = "local-review-file-";
 const LOCAL_REVIEW_ACCEPT_PREFIX: &str = "local-review-accept-";
 const LOCAL_REVIEW_REJECT_PREFIX: &str = "local-review-reject-";

@@ -1,5 +1,7 @@
+use std::rc::Rc;
+
 use gpui::prelude::*;
-use gpui::{Div, SharedString, div, px, rgb};
+use gpui::{App, Div, SharedString, div, px, rgb};
 
 use crate::atoms::{
     ActionHandler, ClickHandler, action_button, action_click, muted_text, pressable, section_title,
@@ -18,7 +20,7 @@ use crate::model::{
     AgentReviewDigest, AgentSuggestionRow, LocalReviewAction, LocalReviewField, LocalReviewView,
     MergeChoice, ThreadCommentView, ThreadView,
 };
-use crate::molecules::{FIELD_MIN_HEIGHT_PX, labeled_input};
+use crate::molecules::{FIELD_MIN_HEIGHT_PX, file_selector, labeled_input};
 use crate::organisms::discard_confirmation;
 use crate::theme;
 
@@ -81,25 +83,6 @@ fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Di
         .children(view.comments.iter().map(comment))
 }
 
-fn file_row(
-    index: usize,
-    title: &SharedString,
-    selected: bool,
-    on_action: &LocalReviewHandler,
-) -> Div {
-    let id = local_review_file_id(index);
-    let selector_id = id.clone();
-    div().when(selected, |row| row.bg(rgb(theme::palette().surface_raised))).child(
-        pressable(
-            div().truncate().child(title.clone()),
-            id,
-            true,
-            action_click(on_action, LocalReviewAction::SelectFile(index)),
-        )
-        .debug_selector(move || selector_id.to_string()),
-    )
-}
-
 fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
     div()
         .flex()
@@ -112,8 +95,14 @@ fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
                 .is_some_and(Vec::is_empty)
                 .then(|| muted_text(copy::LOCAL_REVIEW_FILES_EMPTY)),
         )
-        .children(view.files.iter().flatten().enumerate().map(|(index, title)| {
-            file_row(index, title, view.selected_file == Some(index), on_action)
+        .children(view.files.as_ref().map(|titles| {
+            let on_select: ActionHandler<usize> = {
+                let on_action = Rc::clone(on_action);
+                Rc::new(move |index: usize, cx: &mut App| {
+                    on_action(LocalReviewAction::SelectFile(index), cx)
+                })
+            };
+            file_selector(titles, view.selected_file, local_review_file_id, &on_select)
         }))
 }
 

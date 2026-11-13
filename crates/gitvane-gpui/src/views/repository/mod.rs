@@ -22,25 +22,26 @@ use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
-    ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
-    edited_text, icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
-    split_handle, surface, text_action, text_input, toolbar_divider, viewport_rows,
+    ActionHandler, ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant,
+    action_button, edited_query, edited_text, icon_button, muted_text, scrolled_rows, scrolled_top,
+    search_field, split_gutter, split_handle, surface, text_action, text_input, toolbar_divider,
+    viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
     BACK_TO_PARENT_ID, BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID,
-    COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
-    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
-    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
-    HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
-    KEY_ENTER, KEY_ESCAPE, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID,
-    REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    COMPARE_FILES_ID, COMPARE_NEW_INPUT_ID, COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID,
+    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
+    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID,
+    HISTORY_COMPARE_ID, HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID,
+    ISSUES_BUTTON_ID, KEY_ENTER, KEY_ESCAPE, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR,
+    REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
     REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
     REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
     REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
     SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, compare_file_id, hunk_discard_id,
+    hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, is_superseded, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -69,8 +70,8 @@ use crate::model::{
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
     Switcher, SwitcherChoice, SwitcherPanel, centre_bar, centre_tab, choice_row, dropdown_host,
-    empty_state, hunk_actions, menu_row, segmented_control, switcher_button, switcher_dropdown,
-    switcher_item_id,
+    empty_state, file_selector, hunk_actions, menu_row, segmented_control, switcher_button,
+    switcher_dropdown, switcher_item_id,
 };
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommandPanelState, CommitAction,
@@ -94,6 +95,7 @@ const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
 const SUBMODULES_MESSAGE_GROUP: &str = "repository-submodules";
 const SUBTREES_MESSAGE_GROUP: &str = "repository-subtrees";
+const COMPARE_MESSAGE_GROUP: &str = "repository-compare";
 const SECONDS_PER_MINUTE: i32 = 60;
 
 mod commands;
@@ -174,6 +176,8 @@ pub struct RepositoryView {
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
     compare_form: CompareForm,
+    compare_subject: Option<String>,
+    compare_file: Option<usize>,
     compare_old_focus: FocusHandle,
     compare_new_focus: FocusHandle,
     card: CommitCard,
@@ -336,6 +340,8 @@ impl RepositoryView {
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
             compare_form: CompareForm::default(),
+            compare_subject: None,
+            compare_file: None,
             compare_old_focus: cx.focus_handle(),
             compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
@@ -1085,8 +1091,13 @@ impl RepositoryView {
                     edited_query(this.compare_form.text(field), &event.keystroke)
                 {
                     if !this.compare_form.edit(field, text) {
+                        let key = MessageKey {
+                            group: COMPARE_MESSAGE_GROUP.to_owned(),
+                            kind: MessageKind::CompareRevisionTooLong,
+                            code: None,
+                        };
                         this.messages.update(cx, |messages, cx| {
-                            messages.push(copy::COMPARE_REVISION_TOO_LONG, None, cx)
+                            messages.push_keyed(key, copy::COMPARE_REVISION_TOO_LONG, None, cx)
                         });
                     }
                     cx.notify();
@@ -1207,6 +1218,37 @@ impl RepositoryView {
         self.dependencies.clear();
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
+        self.compare_subject = Some(subject);
+    }
+
+    fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(title) = self.diff.file_titles().get(index).cloned() else {
+            self.messages
+                .update(cx, |messages, cx| messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, None, cx));
+            return;
+        };
+        self.compare_file = Some(index);
+        self.scroll_to_file(&title, cx);
+        cx.notify();
+    }
+
+    fn compare_file_selector(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let entity = cx.entity();
+        let on_select: ActionHandler<usize> = Rc::new(move |index: usize, cx: &mut App| {
+            entity.update(cx, |view, cx| view.select_compare_file(index, cx))
+        });
+        div()
+            .id(COMPARE_FILES_ID)
+            .flex_none()
+            .max_h(px(theme::COMPARE_FILES_MAX_HEIGHT_PX))
+            .overflow_y_scroll()
+            .px(px(theme::PANEL_PADDING_X_PX))
+            .child(file_selector(
+                &self.diff.file_titles(),
+                self.compare_file,
+                compare_file_id,
+                &on_select,
+            ))
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -1395,6 +1437,7 @@ impl RepositoryView {
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
+        self.compare_file = None;
         let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let messages = self.messages.clone();
@@ -3131,16 +3174,25 @@ impl RepositoryView {
                     on_reload: &on_reload,
                 })
             }
-            _ => match history.then(|| self.dependency_banner(cx)).flatten() {
-                Some(banner) => div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(banner)
-                    .child(diff.flex_1().min_h_0()),
-                None => diff,
-            },
+            _ => {
+                let banner = history.then(|| self.dependency_banner(cx)).flatten();
+                let comparing = self.diff.subject().is_some()
+                    && self.diff.subject() == self.compare_subject.as_deref();
+                let files = (history && comparing && self.diff.status() == DiffStatus::Ready)
+                    .then(|| self.compare_file_selector(cx));
+                if banner.is_none() && files.is_none() {
+                    diff
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_h_0()
+                        .children(banner)
+                        .children(files)
+                        .child(diff.flex_1().min_h_0())
+                }
+            }
         }
     }
 

@@ -367,6 +367,7 @@ pub const SEARCH_TRIGGER_WIDTH_PX: f32 = 220.0;
 
 pub const SOURCE_DIALOG_WIDTH_PX: f32 = 392.0;
 pub const SOURCE_LIST_MAX_HEIGHT_PX: f32 = 220.0;
+pub const COMPARE_FILES_MAX_HEIGHT_PX: f32 = 160.0;
 pub const SOURCE_LIST_MAX_ROWS: usize = 200;
 pub const MENU_GAP_PX: f32 = 4.0;
 pub const TAB_CLOSE_VISIBLE_OPACITY: f32 = 1.0;

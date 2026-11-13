@@ -160,6 +160,24 @@ impl RepositoryActions for SessionActions {
     }
 }
 
+async fn run_mutations(
+    session: &DashboardSession,
+    path: PathBuf,
+    operations: Vec<MutationOperation>,
+    stop_at_failure: bool,
+) -> Vec<Result<MutationResult>> {
+    let mut results = Vec::with_capacity(operations.len());
+    for operation in operations {
+        let result = session.mutate(path.clone(), operation).await;
+        let failed = result.is_err();
+        results.push(result);
+        if failed && stop_at_failure {
+            break;
+        }
+    }
+    results
+}
+
 pub fn run_on<T: Send + 'static>(
     handle: &Handle,
     task: impl Future<Output = Result<T>> + Send + 'static,
@@ -1608,11 +1626,7 @@ impl RepositoryRuntime {
     ) -> RuntimeFuture<Vec<MutationResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
-            let mut results = Vec::with_capacity(operations.len());
-            for operation in operations {
-                results.push(session.mutate(path.clone(), operation).await?);
-            }
-            Ok(results)
+            run_mutations(&session, path, operations, true).await.into_iter().collect()
         })
     }
 
@@ -1622,13 +1636,10 @@ impl RepositoryRuntime {
         operations: Vec<MutationOperation>,
     ) -> RuntimeFuture<Vec<Result<MutationResult>>> {
         let session = Arc::clone(&self.session);
-        run_on(&self.handle, async move {
-            let mut results = Vec::with_capacity(operations.len());
-            for operation in operations {
-                results.push(session.mutate(path.clone(), operation).await);
-            }
-            Ok(results)
-        })
+        run_on(
+            &self.handle,
+            async move { Ok(run_mutations(&session, path, operations, false).await) },
+        )
     }
 
     pub fn working_file(&self, path: PathBuf, file: String) -> RuntimeFuture<WorkingFileRead> {

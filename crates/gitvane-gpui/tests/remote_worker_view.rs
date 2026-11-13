@@ -16,7 +16,7 @@ use gitvane_core::remote_workers::{
 };
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
+    BRANCH_SWITCHER_ID, COMMAND_PANEL_SELECTOR, DIFF_CLOSE_ID, INSIGHTS_OPEN_ID, ISSUES_BUTTON_ID,
     MANAGEMENT_BAR_SELECTOR, MANAGEMENT_INPUT_ID, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
     OPERATIONS_BAR_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID, REPO_SETTINGS_PANEL_SELECTOR,
     REPOSITORY_DASHBOARD_ID, REPOSITORY_OPEN_ID, REPOSITORY_SIDEBAR_SELECTOR,
@@ -1263,25 +1263,35 @@ fn tab_and_shift_tab_walk_every_toolbar_control() {
     });
     let toolbar = support::bounds(window, REPOSITORY_TOOLBAR_SELECTOR.to_owned()).unwrap();
     window.simulate_click(toolbar.origin + gpui::point(px(1.0), px(1.0)), gpui::Modifiers::none());
-    let required_stops = [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID]
-        .into_iter()
-        .map(str::to_owned)
-        .chain(
-            [VIEW_HISTORY_ID, REPO_PR_OPEN_ID, STACK_TOGGLE_ID, ISSUES_BUTTON_ID, INSIGHTS_OPEN_ID]
+    let required_stops =
+        [REPOSITORY_SWITCHER_ID, BRANCH_SWITCHER_ID, REMOTES_SWITCHER_ID, DIFF_CLOSE_ID]
+            .into_iter()
+            .map(str::to_owned)
+            .chain(
+                [
+                    VIEW_HISTORY_ID,
+                    REPO_PR_OPEN_ID,
+                    STACK_TOGGLE_ID,
+                    ISSUES_BUTTON_ID,
+                    INSIGHTS_OPEN_ID,
+                ]
                 .into_iter()
                 .map(str::to_owned),
-        )
-        .chain(
-            [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
-                .into_iter()
-                .map(|slug| toolbar_action_id(slug).to_string()),
-        )
-        .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
-            [command_run_id(kind.slug()).to_string(), command_options_id(kind.slug()).to_string()]
-        }))
-        .filter(|selector| support::bounds(window, selector.clone()).is_some())
-        .count();
-    assert!(required_stops >= 3 + 5 + 5 + 2 * CommandKind::ALL.len());
+            )
+            .chain(
+                [SLUG_REFRESH, SLUG_COMMIT, SLUG_BRANCHES, SLUG_BRANCH_MENU, SLUG_SETTINGS]
+                    .into_iter()
+                    .map(|slug| toolbar_action_id(slug).to_string()),
+            )
+            .chain(CommandKind::ALL.into_iter().flat_map(|kind| {
+                [
+                    command_run_id(kind.slug()).to_string(),
+                    command_options_id(kind.slug()).to_string(),
+                ]
+            }))
+            .filter(|selector| support::bounds(window, selector.clone()).is_some())
+            .count();
+    assert!(required_stops >= 4 + 5 + 5 + 2 * CommandKind::ALL.len());
     let mut visited = Vec::new();
     for _ in 0..TAB_PRESSES {
         window.simulate_keystrokes("tab");

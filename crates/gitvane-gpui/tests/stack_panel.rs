@@ -3,7 +3,9 @@ use std::rc::Rc;
 
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{STACK_NOTICE_SELECTOR, stack_chip_id, stack_row_id};
+use gitvane_gpui::element_ids::{
+    STACK_NOTICE_SELECTOR, stack_chip_id, stack_restore_id, stack_row_id,
+};
 use gitvane_gpui::model::{
     StackAction, StackBody, StackChip, StackField, StackModel, StackPlan, StackRefusal,
     StackSections,
@@ -31,6 +33,8 @@ const SECOND_BRANCH: &str = "feature-b";
 const OID: &str = "0123456789abcdef0123456789abcdef01234567";
 const EXPECTED_BRANCH_ROWS: usize = 2;
 const EXPECTED_PAUSED_ACTIONS: usize = 3;
+const WRITTEN_AT_UNIX_MS: i64 = 1_781_524_800_000;
+const WRITTEN_YEAR_MONTH: &str = "/2026";
 const STACK_NAME: &str = "payments";
 
 fn node(branch: &str) -> StackNode {
@@ -514,4 +518,95 @@ fn per_branch_pull_request_state_becomes_toned_chips() {
     assert_eq!(found, chips.len());
     assert!(found >= 2);
     assert!(support::bounds(window, stack_chip_id(0, chips.len())).is_none());
+}
+
+fn with_restore_points(points: Vec<StackRestorePoint>) -> StackModel {
+    let mut with = data(Vec::new());
+    with.restore_points = points;
+    let mut model = StackModel::default();
+    model.set_data(with);
+    model
+}
+
+fn restore_point(
+    stack_id: Option<&str>,
+    branches: &[&str],
+    status: StackRestorePointStatus,
+) -> StackRestorePoint {
+    StackRestorePoint {
+        operation_id: StackOperationId::new(OPERATION_ID.to_owned()),
+        stack_id: stack_id.map(|id| StackId::new(id.to_owned())),
+        branches: branches
+            .iter()
+            .map(|name| StackRestorePointBranch {
+                branch_name: (*name).to_owned(),
+                target_oid: OID.to_owned(),
+            })
+            .collect(),
+        written_at_unix_ms: Some(WRITTEN_AT_UNIX_MS),
+        status,
+    }
+}
+
+#[test]
+fn a_restore_point_resolves_to_its_stack_name_count_and_time() {
+    let model = with_restore_points(vec![restore_point(
+        Some(STACK_ID),
+        &[FIRST_BRANCH, SECOND_BRANCH],
+        StackRestorePointStatus::Restorable,
+    )]);
+    let sections = sections(&model);
+    assert_eq!(sections.restore_points.len(), 1);
+    let entry = &sections.restore_points[0];
+    assert_eq!(entry.label, copy::stack_restore_label(STACK_NAME));
+    assert!(!entry.label.contains(OPERATION_ID));
+    assert!(entry.detail.contains(&copy::stack_branch_count(2)));
+    assert!(entry.detail.contains(WRITTEN_YEAR_MONTH));
+    assert_eq!(entry.actions, vec![(StackAction::Restore(0), copy::STACK_ACTION_RESTORE)]);
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, stack_restore_id(0)).is_some());
+}
+
+#[test]
+fn a_refused_restore_point_names_its_reason_and_offers_no_undo() {
+    let model = with_restore_points(vec![
+        restore_point(
+            None,
+            &[FIRST_BRANCH],
+            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::TipDiverged },
+        ),
+        restore_point(
+            None,
+            &[],
+            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged },
+        ),
+    ]);
+    let sections = sections(&model);
+    assert_eq!(sections.restore_points.len(), 2);
+    let [diverged, changed] = sections.restore_points.as_slice() else {
+        panic!("two restore points expected");
+    };
+    assert_eq!(
+        diverged.label,
+        copy::stack_restore_label(&copy::stack_restore_missing_stack(FIRST_BRANCH))
+    );
+    assert!(diverged.detail.contains(copy::STACK_REFUSED_TIP_DIVERGED));
+    assert!(diverged.actions.is_empty());
+    assert_eq!(changed.label, copy::stack_restore_label(copy::STACK_RESTORE_UNKNOWN_STACK));
+    assert!(changed.detail.contains(copy::STACK_REFUSED_STACK_CHANGED));
+}
+
+#[test]
+fn restore_confirmation_names_the_stack_not_the_raw_id() {
+    let mut model = with_restore_points(vec![restore_point(
+        Some(STACK_ID),
+        &[FIRST_BRANCH],
+        StackRestorePointStatus::Restorable,
+    )]);
+    assert_eq!(model.request_restore(0), Ok(()));
+    let text = model.confirmation();
+    assert_eq!(text.map(|text| text.subject), Some(copy::stack_restore_label(STACK_NAME)));
+    assert_eq!(model.confirm(), Some(StackPlan::Restore(OPERATION_ID.to_owned())));
 }

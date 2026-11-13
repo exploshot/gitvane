@@ -2,7 +2,8 @@ use gitvane_core::stack_panel::StackPanelData;
 use shared_types::{
     PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable,
     StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePointStatus,
+    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
+    StackRestorePointRefusal, StackRestorePointStatus,
 };
 use workspace_runtime::graph_rows::RowRail;
 
@@ -182,7 +183,7 @@ pub enum StackBody {
 enum Pending {
     Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
-    Restore(String),
+    Restore(String, String),
 }
 
 #[derive(Debug, Default)]
@@ -364,6 +365,61 @@ fn branch_detail(summary: Option<&StackBranchSummary>) -> String {
     joined(parts)
 }
 
+fn restore_refusal_label(reason: StackRestorePointRefusal) -> &'static str {
+    match reason {
+        StackRestorePointRefusal::InvalidRef => copy::STACK_REFUSED_INVALID_REF,
+        StackRestorePointRefusal::OperationUnavailable => copy::STACK_REFUSED_OPERATION_UNAVAILABLE,
+        StackRestorePointRefusal::StackUnavailable => copy::STACK_REFUSED_STACK_UNAVAILABLE,
+        StackRestorePointRefusal::OperationMismatch => copy::STACK_REFUSED_OPERATION_MISMATCH,
+        StackRestorePointRefusal::OperationUnfinished => copy::STACK_REFUSED_OPERATION_UNFINISHED,
+        StackRestorePointRefusal::OperationInFlight => copy::STACK_REFUSED_OPERATION_IN_FLIGHT,
+        StackRestorePointRefusal::StackChanged => copy::STACK_REFUSED_STACK_CHANGED,
+        StackRestorePointRefusal::PointMissing => copy::STACK_REFUSED_POINT_MISSING,
+        StackRestorePointRefusal::BranchMissing => copy::STACK_REFUSED_BRANCH_MISSING,
+        StackRestorePointRefusal::TipDiverged => copy::STACK_REFUSED_TIP_DIVERGED,
+        StackRestorePointRefusal::CheckoutStale => copy::STACK_REFUSED_CHECKOUT_STALE,
+        StackRestorePointRefusal::CheckoutStaleUnrefreshable => {
+            copy::STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE
+        }
+        StackRestorePointRefusal::CheckoutMissing => copy::STACK_REFUSED_CHECKOUT_MISSING,
+        StackRestorePointRefusal::AlreadyApplied => copy::STACK_REFUSED_ALREADY_APPLIED,
+    }
+}
+
+fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
+    let named = point
+        .stack_id
+        .as_ref()
+        .and_then(|id| data.listing.stacks.iter().find(|stack| stack.id == *id));
+    let name = match (named, point.branches.first()) {
+        (Some(stack), _) => stack_title(stack),
+        (None, Some(branch)) => copy::stack_restore_missing_stack(&branch.branch_name),
+        (None, None) => copy::STACK_RESTORE_UNKNOWN_STACK.to_owned(),
+    };
+    copy::stack_restore_label(&name)
+}
+
+fn restore_written(unix_ms: i64) -> Option<String> {
+    chrono::DateTime::from_timestamp_millis(unix_ms).map(|at| {
+        at.with_timezone(&chrono::Local).format(copy::STACK_RESTORE_TIME_FORMAT).to_string()
+    })
+}
+
+fn restore_entry(index: usize, data: &StackPanelData, point: &StackRestorePoint) -> StackEntry {
+    let mut parts = vec![copy::stack_branch_count(point.branches.len())];
+    parts.extend(point.written_at_unix_ms.and_then(restore_written));
+    let mut actions = Vec::new();
+    match &point.status {
+        StackRestorePointStatus::Restorable => {
+            actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
+        }
+        StackRestorePointStatus::Refused { reason } => {
+            parts.push(restore_refusal_label(*reason).to_owned());
+        }
+    }
+    StackEntry { label: restore_label(data, point), detail: joined(parts), actions }
+}
+
 fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     let mut parts = vec![operation_state_label(&operation.state).to_owned()];
     let mut actions = Vec::new();
@@ -508,20 +564,7 @@ impl StackModel {
                 .restore_points
                 .iter()
                 .enumerate()
-                .map(|(index, point)| StackEntry {
-                    label: point.operation_id.as_str().to_owned(),
-                    detail: match point.status {
-                        StackRestorePointStatus::Restorable => copy::STACK_RESTORE_AVAILABLE,
-                        StackRestorePointStatus::Refused { .. } => copy::STACK_RESTORE_UNAVAILABLE,
-                    }
-                    .to_owned(),
-                    actions: match point.status {
-                        StackRestorePointStatus::Restorable => {
-                            vec![(StackAction::Restore(index), copy::STACK_ACTION_RESTORE)]
-                        }
-                        StackRestorePointStatus::Refused { .. } => Vec::new(),
-                    },
-                })
+                .map(|(index, point)| restore_entry(index, data, point))
                 .collect(),
             ..StackSections::default()
         };
@@ -691,11 +734,11 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_ABORT,
                 subject: id.clone(),
             }),
-            Pending::Restore(id) => Some(ManagementConfirmation {
+            Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
                 warning: copy::STACK_CONFIRM_RESTORE_WARNING,
                 confirm: copy::STACK_ACTION_RESTORE,
-                subject: id.clone(),
+                subject: label.clone(),
             }),
         }
     }
@@ -708,7 +751,7 @@ impl StackModel {
         match self.pending.take()? {
             Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
-            Pending::Restore(id) => Some(StackPlan::Restore(id)),
+            Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
         }
     }
 
@@ -726,15 +769,12 @@ impl StackModel {
     }
 
     pub fn request_restore(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let id = self
-            .data
-            .as_ref()
-            .and_then(|data| data.restore_points.get(index))
-            .ok_or(StackRefusal::UnknownRow)?
-            .operation_id
-            .as_str()
-            .to_owned();
-        self.pending = Some(Pending::Restore(id));
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let point = data.restore_points.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pending = Some(Pending::Restore(
+            point.operation_id.as_str().to_owned(),
+            restore_label(data, point),
+        ));
         Ok(())
     }
 

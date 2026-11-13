@@ -79,8 +79,23 @@ pub const STACK_PAUSE_CONFLICT: &str = "conflict";
 pub const STACK_PAUSE_JOIN: &str = "join tree diverged";
 pub const STACK_PAUSE_CANCELLED: &str = "cancelled";
 
-pub const STACK_RESTORE_AVAILABLE: &str = "Restore point available";
-pub const STACK_RESTORE_UNAVAILABLE: &str = "Restore point unavailable";
+pub const STACK_RESTORE_UNKNOWN_STACK: &str = "Unknown stack";
+pub const STACK_RESTORE_TIME_FORMAT: &str = "%-m/%-d/%Y, %-I:%M:%S %p";
+pub const STACK_REFUSED_INVALID_REF: &str = "A saved restore ref has an invalid name";
+pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str = "The operation journal is gone";
+pub const STACK_REFUSED_STACK_UNAVAILABLE: &str = "The stack was deleted";
+pub const STACK_REFUSED_OPERATION_MISMATCH: &str = "The operation no longer matches this stack";
+pub const STACK_REFUSED_OPERATION_UNFINISHED: &str = "This restack did not finish";
+pub const STACK_REFUSED_OPERATION_IN_FLIGHT: &str = "Another stack operation is running";
+pub const STACK_REFUSED_STACK_CHANGED: &str = "Stack changed";
+pub const STACK_REFUSED_POINT_MISSING: &str = "A branch has no restore ref";
+pub const STACK_REFUSED_BRANCH_MISSING: &str = "A branch no longer exists";
+pub const STACK_REFUSED_TIP_DIVERGED: &str = "A branch moved after this restack";
+pub const STACK_REFUSED_CHECKOUT_STALE: &str = "A worktree still holds the restacked files";
+pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str =
+    "The current worktree still holds the restacked files";
+pub const STACK_REFUSED_CHECKOUT_MISSING: &str = "A locked worktree directory is missing";
+pub const STACK_REFUSED_ALREADY_APPLIED: &str = "Already applied";
 
 pub const STACK_CONFIRM_APPLY_TITLE: &str = "Restack this stack?";
 pub const STACK_CONFIRM_APPLY_WARNING: &str =
@@ -123,6 +138,14 @@ pub const STACK_RENAME_FAILED: &str = "Could not rename the stack";
 pub const STACK_CREATE_FAILED: &str = "Could not create the stack";
 pub const STACK_CHECKOUT_FAILED: &str = "Could not check out the branch";
 pub const STACK_DONE: &str = "Stack updated";
+
+pub fn stack_restore_label(stack: &str) -> String {
+    format!("Before restack \u{b7} {stack}")
+}
+
+pub fn stack_restore_missing_stack(branch: &str) -> String {
+    format!("Stack with {branch}")
+}
 
 pub fn stack_branch_count(count: usize) -> String {
     format!("{count} branches")

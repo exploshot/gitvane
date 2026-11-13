@@ -9,7 +9,7 @@ use shared_types::provider::ProviderRepository;
 use super::RepositoryView;
 use crate::atoms::edited_text;
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
+use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP};
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
 use crate::model::{
@@ -194,8 +194,18 @@ impl RepositoryView {
 
     fn pull_requests_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
         let Some(field) = self.repository_pull_requests.local_form().focused() else {
-            if event.keystroke.key == KEY_ESCAPE {
-                self.show_history(cx);
+            match event.keystroke.key.as_str() {
+                KEY_ESCAPE => self.show_history(cx),
+                KEY_UP | KEY_DOWN => {
+                    let forward = event.keystroke.key == KEY_DOWN;
+                    if let Some((repository, number)) =
+                        self.repository_pull_requests.select_adjacent(forward)
+                    {
+                        self.load_ci_insights(repository, number, cx);
+                    }
+                    cx.notify();
+                }
+                _ => {}
             }
             return;
         };

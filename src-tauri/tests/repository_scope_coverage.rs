@@ -650,7 +650,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 213] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 214] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (ENDPOINT_DISPATCH_MODULE, "run_repository_review_commit_fetch"),
     (IPC_COMMAND_MODULE, "validate_merge_conflict_request"),
@@ -936,10 +936,11 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 213] = [
     // see NGG-323
     ("src/local_pull_request_commands.rs", "read_refusal"),
     // see NGG-304
-    ("src/local_review_thread_commands.rs", "author"),
-    ("src/local_review_thread_commands.rs", "mutation_outcome"),
-    ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
-    ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "review_author"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "thread_mutation_outcome"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "publish_thread_mutation"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "reply_thread"),
+    ("../crates/workspace-runtime/src/local_review_quality.rs", "list_threads"),
     ("../crates/workspace-runtime/src/agent_tooling.rs", "WorkspaceToolingSource::context"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "seal_paused_conflicts"),
     ("../crates/workspace-runtime/src/conflict_agent.rs", "validate_conflict_agent_proposal"),

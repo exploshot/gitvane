@@ -4,10 +4,11 @@ use gpui::{App, Context};
 
 use super::{RepositoryState, RepositoryView};
 use crate::model::{RepositorySettingsAction, RepositorySettingsTab};
+use crate::organisms::{FetchRemote, ToggleFolder};
 
 pub(super) struct SidebarHandlers {
-    pub toggle_folder: Rc<dyn Fn(&str, &mut App)>,
-    pub fetch_remote: Rc<dyn Fn(&str, &mut App)>,
+    pub toggle_folder: ToggleFolder,
+    pub fetch_remote: FetchRemote,
     pub fetch_all: Rc<dyn Fn(&mut App)>,
     pub open_settings: Rc<dyn Fn(&mut App)>,
 }

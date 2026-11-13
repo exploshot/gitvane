@@ -28,22 +28,24 @@ pub fn folder_scope(section: &str, heading: Option<&str>) -> String {
 }
 
 pub fn fold_rows(scope: &str, rows: &[RefRowView], collapsed: &HashSet<String>) -> Vec<RefEntry> {
-    let items: Vec<(&str, &RefRowView)> =
-        rows.iter().map(|row| (row.label.as_str(), row)).collect();
+    let items: Vec<PendingRow> = rows.iter().map(|row| (row.label.as_str(), row)).collect();
     let mut entries = Vec::new();
     fold_level(scope, "", 0, &items, collapsed, &mut entries);
     entries
 }
 
+type PendingRow<'a> = (&'a str, &'a RefRowView);
+type PendingFolder<'a> = (&'a str, Vec<PendingRow<'a>>);
+
 fn fold_level(
     scope: &str,
     prefix: &str,
     depth: usize,
-    items: &[(&str, &RefRowView)],
+    items: &[PendingRow],
     collapsed: &HashSet<String>,
     entries: &mut Vec<RefEntry>,
 ) {
-    let mut folders: Vec<(&str, Vec<(&str, &RefRowView)>)> = Vec::new();
+    let mut folders: Vec<PendingFolder> = Vec::new();
     let mut leaves = Vec::new();
     for &(rest, row) in items {
         match rest.split_once(FOLDER_SEPARATOR) {

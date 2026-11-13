@@ -49,14 +49,18 @@ fn head(repository: &Path) -> String {
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
 
-fn fixture() -> (tempfile::TempDir, Runtime) {
+fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().expect("directory");
     git(root.path(), &["init", "--quiet", "repository"]);
     let repository = root.path().join("repository");
     std::fs::write(repository.join(TRACKED_FILE), "alpha\nbeta\n").expect("file");
     git(&repository, &["add", TRACKED_FILE]);
     git(&repository, &["commit", "--quiet", "-m", "add tracked file"]);
-    (root, Runtime::new().expect("tokio runtime"))
+    root
+}
+
+fn runtime() -> Runtime {
+    Runtime::new().expect("tokio runtime")
 }
 
 struct Mounted<'a> {
@@ -168,12 +172,13 @@ fn settle_pane(mounted: &mut Mounted<'_>, sha: &str) {
 
 #[test]
 fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_a_reload() {
-    let (root, tokio) = fixture();
+    let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
     let sha = head(&repository);
     let open_shortfall;
     {
+        let tokio = runtime();
         let mut cx = TestAppContext::single();
         let mut mounted = mount(&mut cx, &tokio, &data, &repository);
         settle_pane(&mut mounted, &sha);
@@ -194,6 +199,7 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
         assert!(mounted.diff_closed());
         sleep(READY_POLL_INTERVAL * 8);
     }
+    let tokio = runtime();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &data, &repository);
     mounted.wait_until_diff_closed();

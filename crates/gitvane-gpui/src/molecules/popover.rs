@@ -4,7 +4,7 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Point, Window,
-    anchored, canvas, deferred, div, point, px,
+    anchored, canvas, deferred, div, point, px, rgb,
 };
 
 use crate::atoms::{SurfaceVariant, surface};
@@ -134,8 +134,17 @@ fn floating(
         placed.child(
             div()
                 .p(px(placement.inset_px))
-                .child(surface(variant).occlude().w(px(width_px)).child(panel)),
+                .child(opaque_surface(variant).occlude().w(px(width_px)).child(panel)),
         ),
     )
     .with_priority(1)
+}
+
+fn opaque_surface(variant: SurfaceVariant) -> Div {
+    let palette = theme::palette();
+    match variant {
+        SurfaceVariant::Island => surface(variant)
+            .bg(rgb(theme::composite(palette.background, palette.island_background))),
+        SurfaceVariant::Standard | SurfaceVariant::Menu => surface(variant),
+    }
 }

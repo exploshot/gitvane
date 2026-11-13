@@ -86,7 +86,6 @@ pub enum RemoteCloneFailureCode {
     StageRegressed,
     JobCapacity,
     TerminalAlreadyDelivered,
-    UnknownJob,
     ConsentDeclined,
 }
 
@@ -103,7 +102,6 @@ impl From<RemoteCloneRefusal> for RemoteCloneFailureCode {
             RemoteCloneRefusal::StageRegressed => Self::StageRegressed,
             RemoteCloneRefusal::JobCapacity => Self::JobCapacity,
             RemoteCloneRefusal::TerminalAlreadyDelivered => Self::TerminalAlreadyDelivered,
-            RemoteCloneRefusal::UnknownJob => Self::UnknownJob,
             RemoteCloneRefusal::ConsentDeclined => Self::ConsentDeclined,
         }
     }

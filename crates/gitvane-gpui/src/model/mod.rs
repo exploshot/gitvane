@@ -154,7 +154,9 @@ pub use lane_geometry::{
 };
 pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
-pub use local_pull_request_form::{LocalPullRequestField, LocalPullRequestForm};
+pub use local_pull_request_form::{
+    LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
+};
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,

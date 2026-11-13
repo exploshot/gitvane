@@ -18,6 +18,7 @@ pub const PR_GROUP_EMPTY: &str = "Nothing here.";
 pub const PR_SHOW_ALL: &str = "Show all";
 pub const PR_REFRESH: &str = "Sync";
 pub const PR_DRAFT: &str = "Draft";
+pub const PR_CHANGE_SIZE_TOO_LARGE: &str = "Too large to size";
 pub const PR_APPROVED: &str = "Approved";
 pub const PR_CHANGES_REQUESTED: &str = "Changes requested";
 pub const PR_REVIEW_REQUIRED: &str = "Review required";
@@ -31,3 +32,7 @@ pub const AGO_NOW: &str = "just now";
 pub const AGO_MINUTES: &str = "m ago";
 pub const AGO_HOURS: &str = "h ago";
 pub const AGO_DAYS: &str = "d ago";
+
+pub fn pr_change_size(additions: i64, deletions: i64) -> String {
+    format!("+{additions} −{deletions}")
+}

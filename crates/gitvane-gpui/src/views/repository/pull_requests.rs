@@ -157,7 +157,14 @@ impl RepositoryView {
     }
 
     fn create_local_pull_request(&mut self, cx: &mut Context<Self>) {
-        let draft = self.repository_pull_requests.local_form().draft();
+        let draft = match self.repository_pull_requests.local_form_mut().begin_create() {
+            Ok(Some(draft)) => draft,
+            Ok(None) => return,
+            Err(error) => {
+                self.report_operation_error(copy::REPO_PR_LOCAL_CREATE_FAILED, &error, cx);
+                return;
+            }
+        };
         let creating = self.runtime.create_local_pull_request(self.path.clone(), draft);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -165,8 +172,9 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, copy::JOB_CREATING_LOCAL_PR, creating, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    view.repository_pull_requests.local_form_mut().finish_create();
                     match outcome {
-                        Ok(_) => {
+                        Ok(()) => {
                             view.repository_pull_requests.local_form_mut().clear();
                             view.load_repository_pull_requests(false, cx);
                         }

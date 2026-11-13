@@ -4,10 +4,10 @@ use shared_errors::Error;
 use shared_types::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest, JobId,
     ListLocalPullRequestsRequest, LocalPullRequestAdvanceOutcome, LocalPullRequestCreateOutcome,
-    LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestListOutcome,
-    LocalPullRequestOpenOutcome, LocalPullRequestProjection, LocalPullRequestReadRefusal,
-    LocalPullRequestRecord, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
-    ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+    LocalPullRequestId, LocalPullRequestListOutcome, LocalPullRequestOpenOutcome,
+    LocalPullRequestProjection, LocalPullRequestReadRefusal, LocalPullRequestRecord,
+    LocalRepositoryIdentity, OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome,
+    ReadLocalPullRequestDiffRequest,
 };
 use tauri::Window;
 
@@ -125,38 +125,12 @@ fn create_local_pull_request_impl(
     request: CreateLocalPullRequestRequest,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestCreateOutcome, Error> {
-    let (path, identity) = repository_identity(&path)?;
-    let engine = git_engine::CreateLocalPullRequestRequest {
-        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
-        title: request.title,
-        base: workspace_runtime::local_review_quality::source(request.base),
-        head: workspace_runtime::local_review_quality::source(request.head),
-    };
-    match git_engine::create_local_pull_request(
-        path,
-        &engine,
+    block_on(workspace_runtime::local_review_quality::create_with_publish(
+        &path,
+        request,
         git_engine::GitEnvironmentPolicy::ScrubInherited,
-    )? {
-        git_engine::CreateLocalPullRequestOutcome::Created(value) => {
-            let record = workspace_runtime::local_review_quality::record(identity, &value);
-            let projection = publish(writer, record.clone())?;
-            Ok(LocalPullRequestCreateOutcome::Created { record, projection })
-        }
-        git_engine::CreateLocalPullRequestOutcome::Refused(value) => {
-            let reason = match value {
-                git_engine::LocalPullRequestCreateRefusal::AlreadyExists {
-                    observed_revision_oid,
-                } => LocalPullRequestCreateRefusal::AlreadyExists {
-                    observed_revision_oid: observed_revision_oid
-                        .map(shared_types::LocalPullRequestRevisionOid::new),
-                },
-                git_engine::LocalPullRequestCreateRefusal::Busy => {
-                    LocalPullRequestCreateRefusal::Busy
-                }
-            };
-            Ok(LocalPullRequestCreateOutcome::Refused { reason })
-        }
-    }
+        |record| async { publish(writer, record) },
+    ))
 }
 
 fn advance_local_pull_request_impl(

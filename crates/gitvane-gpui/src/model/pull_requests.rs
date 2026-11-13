@@ -115,7 +115,18 @@ fn pills(row: &DashboardPullRequestRow) -> Vec<PillView> {
         .then(|| PillView { label: copy::PR_DRAFT.to_owned(), tone: BadgeTone::Neutral });
     let decision = inbox.pull_request.review_decision.map(decision_pill);
     let ci = inbox.ci_status.clone().map(|label| PillView { label, tone: BadgeTone::Neutral });
-    [draft, decision, ci].into_iter().flatten().collect()
+    let size = if inbox.change_size_too_large {
+        Some(PillView {
+            label: copy::PR_CHANGE_SIZE_TOO_LARGE.to_owned(),
+            tone: BadgeTone::Warning,
+        })
+    } else {
+        inbox.additions.zip(inbox.deletions).map(|(additions, deletions)| PillView {
+            label: copy::pr_change_size(additions, deletions),
+            tone: BadgeTone::Neutral,
+        })
+    };
+    [draft, decision, ci, size].into_iter().flatten().collect()
 }
 
 fn row_view(

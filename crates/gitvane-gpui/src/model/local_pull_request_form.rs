@@ -1,4 +1,4 @@
-use workspace_runtime::local_pull_request_create::LocalPullRequestDraft;
+use shared_errors::{Error, Result};
 
 use crate::copy;
 use crate::model::form_focus::FieldFocus;
@@ -30,8 +30,16 @@ impl LocalPullRequestField {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPullRequestDraft {
+    pub title: String,
+    pub base: String,
+    pub head: String,
+}
+
 #[derive(Debug, Default)]
 pub struct LocalPullRequestForm {
+    creating: bool,
     focus: FieldFocus<LocalPullRequestField>,
     base: String,
     head: String,
@@ -74,11 +82,30 @@ impl LocalPullRequestForm {
         self.focus.set(None);
     }
 
-    pub fn draft(&self) -> LocalPullRequestDraft {
-        LocalPullRequestDraft {
+    pub fn creating(&self) -> bool {
+        self.creating
+    }
+
+    pub fn finish_create(&mut self) {
+        self.creating = false;
+    }
+
+    pub fn begin_create(&mut self) -> Result<Option<LocalPullRequestDraft>> {
+        if self.creating {
+            return Ok(None);
+        }
+        let draft = LocalPullRequestDraft {
             title: self.title.trim().to_owned(),
             base: self.base.trim().to_owned(),
             head: self.head.trim().to_owned(),
+        };
+        if draft.title.is_empty() || draft.base.is_empty() || draft.head.is_empty() {
+            return Err(Error::Validation { reason: copy::REPO_PR_LOCAL_INCOMPLETE.to_owned() });
         }
+        if draft.base == draft.head {
+            return Err(Error::Validation { reason: copy::REPO_PR_LOCAL_SAME_BRANCH.to_owned() });
+        }
+        self.creating = true;
+        Ok(Some(draft))
     }
 }

@@ -5,9 +5,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::{Error, MultiplanRejection, Result};
 use shared_types::{
-    AdvanceLocalPullRequestHeadRequest, GetLatestLocalCheckRunRequest, LocalCheckRun,
-    LocalCheckRunRefusal, LocalCheckStatus, LocalCommitOid, LocalMergeProjection,
-    LocalMergeRefusal, LocalPullRequestAdvanceOutcome, LocalPullRequestAdvanceRefusal,
+    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
+    GetLatestLocalCheckRunRequest, LocalCheckRun, LocalCheckRunRefusal, LocalCheckStatus,
+    LocalCommitOid, LocalMergeProjection, LocalMergeRefusal, LocalPullRequestAdvanceOutcome,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
     LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestProjection,
     LocalPullRequestRecord, LocalPullRequestRevisionOid, LocalPullRequestSource,
     LocalPullRequestState, LocalRepositoryIdentity, LocalReviewAnchorOutcome, LocalReviewAuthor,
@@ -117,6 +118,59 @@ pub fn projection_failure(error: Error) -> LocalReviewProjectionFailure {
             table: PROJECTION_TABLE.to_owned(),
             detail: error.to_string(),
         },
+    }
+}
+
+pub async fn create(
+    path: &Path,
+    store: &store::SqlStore,
+    request: CreateLocalPullRequestRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+) -> Result<LocalPullRequestCreateOutcome> {
+    create_with_publish(path, request, environment, |record| async {
+        publish(store, record).await?;
+        Ok(LocalPullRequestProjection::Current)
+    })
+    .await
+}
+
+pub async fn create_with_publish<F, Fut>(
+    path: &Path,
+    request: CreateLocalPullRequestRequest,
+    environment: git_engine::GitEnvironmentPolicy,
+    publish_record: F,
+) -> Result<LocalPullRequestCreateOutcome>
+where
+    F: FnOnce(LocalPullRequestRecord) -> Fut,
+    Fut: Future<Output = Result<LocalPullRequestProjection>>,
+{
+    let identity = identity(path)?;
+    let engine = git_engine::CreateLocalPullRequestRequest {
+        id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
+        title: request.title,
+        base: source(request.base),
+        head: source(request.head),
+    };
+    match git_engine::create_local_pull_request(path_str(path)?, &engine, environment)? {
+        git_engine::CreateLocalPullRequestOutcome::Created(value) => {
+            let record = record(identity, &value);
+            let projection = publish_record(record.clone()).await?;
+            Ok(LocalPullRequestCreateOutcome::Created { record, projection })
+        }
+        git_engine::CreateLocalPullRequestOutcome::Refused(reason) => {
+            let reason = match reason {
+                git_engine::LocalPullRequestCreateRefusal::AlreadyExists {
+                    observed_revision_oid,
+                } => LocalPullRequestCreateRefusal::AlreadyExists {
+                    observed_revision_oid: observed_revision_oid
+                        .map(LocalPullRequestRevisionOid::new),
+                },
+                git_engine::LocalPullRequestCreateRefusal::Busy => {
+                    LocalPullRequestCreateRefusal::Busy
+                }
+            };
+            Ok(LocalPullRequestCreateOutcome::Refused { reason })
+        }
     }
 }
 

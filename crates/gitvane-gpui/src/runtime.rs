@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 
+use git_engine::GitEnvironmentPolicy;
 use gitvane_core::dependency_local::{DependencyDiffSummary, configured_settings, diff_summary};
 use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing};
 use gitvane_core::provider_environment::ProviderEnvironment;
@@ -10,6 +11,7 @@ use gitvane_core::repository_pull_requests::{
     RepositoryPullRequests, load_repository_pull_requests, repository_ci_insights,
     sync_repository_pull_requests,
 };
+use gitvane_core::stack_journal::block_on;
 use gitvane_core::stack_panel::{self, StackImportOffer, StackPanelData};
 use gitvane_core::stack_submission_session::CredentialWarningSink;
 use providers::git_config_credentials::GitConfigCredentials;
@@ -26,11 +28,12 @@ use shared_types::repository_settings::RepositorySettingsOperation;
 use shared_types::{
     BranchHygieneReport, BranchIntegrationOutcome, BranchIntegrationPreview,
     BranchIntegrationRequest, BranchIntegrationSession, CheckoutRequest, CommitIdentity,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget, GraphPage,
-    HistorySearchOutcome, HistorySearchRequest, ImageBlobRead, JobId, JobProgress, MergeConflict,
-    MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest,
+    CreateLocalPullRequestRequest, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary,
+    DiffLine, DiffTarget, GraphPage, HistorySearchOutcome, HistorySearchRequest, ImageBlobRead,
+    JobId, JobProgress, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestSource, MergeConflict, MergeRecoveryToken, RebasePlan,
+    RebaseRecoveryEntry, RepositoryCommandOptions, RepositorySettings, RepositoryStatus,
+    SubmoduleInspection, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -45,10 +48,9 @@ use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::history_reveal::{
     RevealOutcome, index_page, locate_window, unreachable_commits,
 };
+use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
-use workspace_runtime::local_pull_request_create::{
-    LocalPullRequestDraft, create_local_pull_request,
-};
+use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
@@ -56,8 +58,8 @@ use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchS
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
 use crate::model::{
-    FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
-    StackOutcome, StackPlan,
+    FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
+    RepositoryData, StackOutcome, StackPlan,
 };
 use crate::remote::RemoteRuntime;
 
@@ -65,7 +67,7 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
-const CREATE_LOCAL_PR_OPERATION: &str = "create_local_pull_request";
+const LOCAL_PR_ID_PREFIX: &str = "local-";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
@@ -91,6 +93,13 @@ fn credential_warning_sink() -> (CredentialWarningSink, mpsc::UnboundedReceiver<
 
 fn drain_warnings(mut receiver: mpsc::UnboundedReceiver<String>) -> Vec<String> {
     std::iter::from_fn(|| receiver.try_recv().ok()).collect()
+}
+
+fn create_refusal(reason: &LocalPullRequestCreateRefusal) -> &'static str {
+    match reason {
+        LocalPullRequestCreateRefusal::Busy => crate::copy::REPO_PR_LOCAL_BUSY,
+        LocalPullRequestCreateRefusal::AlreadyExists { .. } => crate::copy::REPO_PR_LOCAL_EXISTS,
+    }
 }
 
 fn repository_text(path: &Path) -> Result<&str> {
@@ -410,12 +419,37 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         draft: LocalPullRequestDraft,
-    ) -> RuntimeFuture<git_engine::LocalPullRequest> {
+    ) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        let store = session.store();
         run_on(&self.handle, async move {
-            run_blocking(CREATE_LOCAL_PR_OPERATION, move || {
-                create_local_pull_request(repository_text(&path)?, draft)
-            })
-            .await
+            let id = LocalPullRequestId::new(format!(
+                "{LOCAL_PR_ID_PREFIX}{}",
+                store::RecordId::generate()?.as_str()
+            ));
+            let request = CreateLocalPullRequestRequest {
+                repository_path: repository_text(&path)?.to_owned(),
+                id,
+                title: draft.title,
+                base: LocalPullRequestSource::Branch { name: draft.base },
+                head: LocalPullRequestSource::Branch { name: draft.head },
+            };
+            let outcome = session
+                .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, _| {
+                    block_on(local_review_quality::create(
+                        &canonical,
+                        &store,
+                        request,
+                        GitEnvironmentPolicy::ScrubInherited,
+                    ))
+                })
+                .await?;
+            match outcome {
+                LocalPullRequestCreateOutcome::Created { .. } => Ok(()),
+                LocalPullRequestCreateOutcome::Refused { reason } => {
+                    Err(Error::Validation { reason: create_refusal(&reason).to_owned() })
+                }
+            }
         })
     }
 

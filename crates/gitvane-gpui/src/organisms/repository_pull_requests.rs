@@ -6,9 +6,9 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_FORM_SELECTOR, REPO_PR_LOCAL_SELECTOR,
-    REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID, REPO_PR_SYNC_ID,
-    local_pull_request_field_id,
+    REPO_PR_LOCAL_CREATE_ID, REPO_PR_LOCAL_CREATE_SELECTOR, REPO_PR_LOCAL_FORM_SELECTOR,
+    REPO_PR_LOCAL_SELECTOR, REPO_PR_NOTICE_SELECTOR, REPO_PR_PANEL_SELECTOR, REPO_PR_REFRESH_ID,
+    REPO_PR_SYNC_ID, local_pull_request_field_id,
 };
 use crate::model::{
     CiInsightsBody, LinkedView, LocalPullRequestField, LocalPullRequestForm, LocalRowView,
@@ -65,9 +65,9 @@ fn local_form(form: &LocalPullRequestForm, on_action: &RepositoryPullRequestsHan
         .flex()
         .flex_col()
         .gap_2()
-        .children(LocalPullRequestField::ORDERED.map(|field| {
+        .children(LocalPullRequestField::ORDERED.into_iter().enumerate().map(|(index, field)| {
             labeled_input(
-                local_pull_request_field_id(field.label()),
+                local_pull_request_field_id(index),
                 field.label(),
                 form.text(field),
                 field.placeholder(),
@@ -76,11 +76,13 @@ fn local_form(form: &LocalPullRequestForm, on_action: &RepositoryPullRequestsHan
                 action_click(on_action, RepositoryPullRequestsAction::FocusLocal(field)),
             )
         }))
-        .child(text_action(
-            REPO_PR_LOCAL_CREATE_ID,
-            copy::REPO_PR_LOCAL_CREATE,
-            true,
-            action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+        .child(div().debug_selector(|| REPO_PR_LOCAL_CREATE_SELECTOR.to_owned()).child(
+            text_action(
+                REPO_PR_LOCAL_CREATE_ID,
+                copy::REPO_PR_LOCAL_CREATE,
+                !form.creating(),
+                action_click(on_action, RepositoryPullRequestsAction::CreateLocal),
+            ),
         ))
 }
 

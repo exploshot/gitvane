@@ -78,3 +78,7 @@ pub const REPO_PR_LOCAL_TITLE_PLACEHOLDER: &str = "Describe the change";
 pub const REPO_PR_LOCAL_CREATE: &str = "Create local pull request";
 pub const REPO_PR_LOCAL_CREATE_FAILED: &str = "The local pull request could not be created";
 pub const JOB_CREATING_LOCAL_PR: &str = "Creating local pull request";
+pub const REPO_PR_LOCAL_INCOMPLETE: &str = "Base, head and title are all required";
+pub const REPO_PR_LOCAL_SAME_BRANCH: &str = "Base and head must differ";
+pub const REPO_PR_LOCAL_BUSY: &str = "The local pull request reference is busy; try again";
+pub const REPO_PR_LOCAL_EXISTS: &str = "A local pull request with this id already exists";

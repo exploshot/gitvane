@@ -461,6 +461,7 @@ impl RepositoryRuntime {
 
     pub fn load(&self, path: PathBuf) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
+        session.invalidate_reads();
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;

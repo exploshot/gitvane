@@ -6,7 +6,7 @@ use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, FocusRing, IconName, action_button, action_click,
-    badge, control_button, escape_listener, muted_text, text_action, toggle, toolbar_divider,
+    badge, control_button, muted_text, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -269,11 +269,6 @@ pub fn repository_toolbar_actions(
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 
-fn close_command(on_action: &CommandHandler) -> Rc<dyn Fn(&mut App)> {
-    let on_action = Rc::clone(on_action);
-    Rc::new(move |cx: &mut App| on_action(CommandAction::Close, cx))
-}
-
 fn command_panel(
     panel: &CommandPanelState,
     state: &ToolbarState,
@@ -356,7 +351,6 @@ fn command_panel(
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
-        .child(escape_listener(close_command(on_action)).absolute().size_0())
         .children(rows)
         .child(
             div()

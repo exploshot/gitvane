@@ -6,10 +6,10 @@ use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, Canvas, ClickEvent, ClipboardItem, Context, Div, Entity,
-    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    WeakEntity, Window, div, px, rgb,
+    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
+    FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
+    rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -23,8 +23,8 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
     ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
-    edited_text, escape_listener, icon_button, muted_text, scrolled_rows, scrolled_top,
-    search_field, split_gutter, split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    edited_text, icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
+    split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -810,23 +810,26 @@ impl RepositoryView {
         })
     }
 
-    fn escape_listener(&self, cx: &mut Context<Self>) -> Option<Canvas<()>> {
-        let entity = cx.entity();
+    fn close_topmost_surface(&mut self, cx: &mut Context<Self>) -> bool {
         if self.graph_menu.is_some() {
-            Some(escape_listener(Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| view.close_ref_menu(cx))
-            })))
+            self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() {
-            Some(escape_listener(Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| view.menu_action(MenuAction::Dismiss, cx))
-            })))
+            self.menu_action(MenuAction::Dismiss, cx);
+        } else if self.commands.open().is_some() {
+            self.command_action(CommandAction::Close, cx);
         } else if self.management.tab().is_some() {
-            Some(escape_listener(Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| view.management_action(ManagementAction::Close, cx))
-            })))
+            self.management_action(ManagementAction::Close, cx);
         } else {
-            None
+            return false;
         }
+        true
+    }
+
+    fn surface_open(&self) -> bool {
+        self.graph_menu.is_some()
+            || self.toolbar_menu.is_some()
+            || self.commands.open().is_some()
+            || self.management.tab().is_some()
     }
 
     fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -891,7 +894,9 @@ impl RepositoryView {
             }
             _ => {
                 self.selected = Some(id.to_owned());
-                self.shown_stash = None;
+                if self.shown_stash.is_some() {
+                    self.clear_selection();
+                }
                 self.focus_graph_on_ref(id, cx);
             }
         }
@@ -3832,10 +3837,18 @@ impl Render for RepositoryView {
             )),
             RepositoryState::Remote => self.remote_body(window, cx),
         };
+        if self.surface_open() && !self.root_focus.contains_focused(window, cx) {
+            window.focus(&self.root_focus, cx);
+        }
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
             .key_context(REPOSITORY_CONTEXT)
             .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE && this.close_topmost_surface(cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_action(cx.listener(|_, _: &FocusNext, window, cx| window.focus_next(cx)))
             .on_action(cx.listener(|_, _: &FocusPrev, window, cx| window.focus_prev(cx)))
             .size_full()
@@ -3850,7 +3863,6 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
-            .children(self.escape_listener(cx))
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))

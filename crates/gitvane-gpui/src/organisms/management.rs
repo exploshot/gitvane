@@ -109,13 +109,17 @@ fn management_input(
         .flex()
         .items_center()
         .gap_2()
-        .child(div().debug_selector(|| MANAGEMENT_INPUT_ID.to_owned()).flex_1().child(field))
-        .child(div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).child(action_button(
-            MANAGEMENT_SUBMIT_ID,
-            spec.submit_label,
-            true,
-            action_click(on_action, spec.submit),
-        )))
+        .child(
+            div().debug_selector(|| MANAGEMENT_INPUT_ID.to_owned()).flex_1().min_w_0().child(field),
+        )
+        .child(div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).flex_shrink_0().child(
+            action_button(
+                MANAGEMENT_SUBMIT_ID,
+                spec.submit_label,
+                true,
+                action_click(on_action, spec.submit),
+            ),
+        ))
 }
 
 fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {

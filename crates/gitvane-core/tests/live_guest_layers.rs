@@ -149,6 +149,9 @@ async fn large_layer_status_verification_keeps_concurrent_daemon_request_respons
     tokio::time::timeout(OPERATION_TIMEOUT, verification_started.notified())
         .await
         .expect("verification started");
+    let prune_controller = Arc::clone(&controller);
+    let prune =
+        tokio::spawn(async move { prune_controller.execute(LiveOperation::LayerPrune).await });
     let concurrent =
         tokio::spawn(async move { controller.execute(LiveOperation::UserLayerStatus).await });
     let result = tokio::time::timeout(OPERATION_TIMEOUT, concurrent)
@@ -158,6 +161,7 @@ async fn large_layer_status_verification_keeps_concurrent_daemon_request_respons
         .expect("concurrent daemon result");
     assert!(matches!(result, LiveResult::UserLayerStatus(ref layers) if layers.is_empty()));
     assert!(!status.is_finished());
+    assert!(!prune.is_finished());
     release_verification.send(()).expect("release verification");
     let result = tokio::time::timeout(OPERATION_TIMEOUT, status)
         .await
@@ -165,4 +169,10 @@ async fn large_layer_status_verification_keeps_concurrent_daemon_request_respons
         .expect("status join")
         .expect("status result");
     assert!(matches!(result, LiveResult::LayerStatus(ref layers) if layers.len() >= 3));
+    let pruned = tokio::time::timeout(OPERATION_TIMEOUT, prune)
+        .await
+        .expect("prune deadline")
+        .expect("prune join")
+        .expect("prune result");
+    assert!(matches!(pruned, LiveResult::LayerPruned(_)));
 }

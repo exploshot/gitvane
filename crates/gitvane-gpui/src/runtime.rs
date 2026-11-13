@@ -58,9 +58,6 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const HISTORY_PROGRESS_POLL: std::time::Duration = std::time::Duration::from_millis(25);
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
-const LAYOUT_PATCH_FIELD: &str = "layout";
-const DIFF_HEIGHT_FIELD: &str = "diffHeight";
-const DIFF_CLOSED_FIELD: &str = "diffClosed";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
@@ -599,11 +596,7 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let worktree_path = repository_text(&path)?.to_owned();
             let store = session.store();
-            let layout =
-                serde_json::json!({ (DIFF_HEIGHT_FIELD): height, (DIFF_CLOSED_FIELD): closed });
-            let changes =
-                std::collections::BTreeMap::from([(LAYOUT_PATCH_FIELD.to_owned(), layout)]);
-            let patch = shared_types::WorktreeViewPatch { worktree_path, changes };
+            let patch = shared_types::WorktreeViewPatch::diff_pane(worktree_path, height, closed)?;
             run_blocking(PANE_LAYOUT_OPERATION, move || {
                 store::patch_worktree_view_state(&store, &patch)
             })

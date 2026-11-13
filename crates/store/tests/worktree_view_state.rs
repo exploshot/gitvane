@@ -943,3 +943,27 @@ fn older_and_newer_serialized_fields_remain_compatible() {
     assert_eq!(state.pinned_ref, None);
     assert_eq!(state.graph_seed_filter, None);
 }
+
+#[test]
+fn the_typed_diff_pane_patch_round_trips_through_the_saved_layout() {
+    let root = tempfile::tempdir().unwrap();
+    let worktree = root.path().join("checkout");
+    std::fs::create_dir(&worktree).unwrap();
+    let sql = sql_store(root.path());
+    let initial = view_state(&worktree);
+    store::put_worktree_view_state(&sql, &initial).unwrap();
+    let expected_height = initial.layout.diff_height + 40;
+    let expected_closed = !initial.layout.diff_closed;
+    let patch = WorktreeViewPatch::diff_pane(
+        worktree.to_string_lossy().into_owned(),
+        expected_height,
+        expected_closed,
+    )
+    .unwrap();
+    assert_eq!(patch.changes.len(), 1);
+    store::patch_worktree_view_state(&sql, &patch).unwrap();
+    let saved = store::get_worktree_view_state(&sql, &worktree).unwrap().state.unwrap();
+    assert_eq!(saved.layout.diff_height, expected_height);
+    assert_eq!(saved.layout.diff_closed, expected_closed);
+    assert_eq!(saved.layout.explorer_width, initial.layout.explorer_width);
+}

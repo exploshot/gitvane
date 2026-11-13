@@ -1320,6 +1320,30 @@ pub struct WorktreeViewPatch {
     pub changes: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
+const LAYOUT_PATCH_FIELD: &str = "layout";
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DiffPaneLayoutPatch {
+    diff_height: u32,
+    diff_closed: bool,
+}
+
+impl WorktreeViewPatch {
+    pub fn diff_pane(
+        worktree_path: String,
+        diff_height: u32,
+        diff_closed: bool,
+    ) -> Result<Self, shared_errors::Error> {
+        let layout = serde_json::to_value(DiffPaneLayoutPatch { diff_height, diff_closed })
+            .map_err(|error| shared_errors::Error::Validation { reason: error.to_string() })?;
+        Ok(Self {
+            worktree_path,
+            changes: std::collections::BTreeMap::from([(LAYOUT_PATCH_FIELD.to_owned(), layout)]),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteEntry {

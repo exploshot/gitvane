@@ -178,10 +178,6 @@ pub fn uncommitted_row(
         .child(graph_cell(columns, GraphColumn::Sha, false));
     let select = handlers.select;
     let id = uncommitted_row_id(path);
-    let row = if worktree.current {
-        pressable(base, id, true, move |event, window, cx| select(event, window, cx))
-    } else {
-        base.id(id)
-    };
+    let row = pressable(base, id, true, move |event, window, cx| select(event, window, cx));
     graph_row_states(row, selected, false)
 }

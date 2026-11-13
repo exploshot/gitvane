@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::SystemTime;
 
@@ -78,11 +78,10 @@ use crate::organisms::{
     source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
-use crate::runtime::{
-    RepositoryRuntime, RepositoryWatch, RuntimeFuture, StopOutcome, WatchMessage, WatchStop,
-};
+use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
 use crate::shortcuts::{FocusNext, FocusPrev, REPOSITORY_CONTEXT, ShortcutRegistry};
 use crate::theme;
+use worktree_inspection::{InspectedWorktree, WorkingTarget, end_watch};
 
 const TAGS_MESSAGE_GROUP: &str = "repository-tags";
 const WORKTREES_MESSAGE_GROUP: &str = "repository-worktrees";
@@ -106,6 +105,7 @@ mod ref_menu;
 mod settings;
 mod stack;
 mod workers;
+mod worktree_inspection;
 
 enum RepositoryState {
     Loading,
@@ -178,6 +178,8 @@ pub struct RepositoryView {
     detail_scroll: ScrollHandle,
     inspection_scroll: ScrollHandle,
     working: WorkingTreeModel,
+    inspected: Option<InspectedWorktree>,
+    inspected_working: WorkingTreeModel,
     worktree_counts: BTreeMap<String, ChangeCounts>,
     coupling_paths: Vec<String>,
     working_scroll: ScrollHandle,
@@ -235,10 +237,9 @@ impl Drop for RepositoryView {
     fn drop(&mut self) {
         self.drafts.borrow_mut().keep(self.path.clone(), &self.composer);
         if let Some(stop) = &self.stop {
-            match stop.stop() {
-                StopOutcome::Requested | StopOutcome::AlreadyEnded => {}
-            }
+            end_watch(stop);
         }
+        self.close_inspection();
     }
 }
 
@@ -313,6 +314,8 @@ impl RepositoryView {
             detail_scroll: ScrollHandle::new(),
             inspection_scroll: ScrollHandle::new(),
             working: WorkingTreeModel::default(),
+            inspected: None,
+            inspected_working: WorkingTreeModel::default(),
             worktree_counts: BTreeMap::new(),
             coupling_paths: Vec::new(),
             working_scroll: ScrollHandle::new(),
@@ -771,9 +774,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return false;
         }
-        self.working_side = None;
-        self.pending_file = None;
-        self.pending_discard = None;
+        self.close_inspection();
         self.graph_menu = None;
         self.card.dismiss();
         self.card.set_cursor(Some(sha.to_owned()));
@@ -1070,7 +1071,7 @@ impl RepositoryView {
     }
 
     fn load_context(&mut self, load: ContextLoad, cx: &mut Context<Self>) {
-        let loading = self.runtime.diff_context(self.path.clone(), load.request.clone());
+        let loading = self.runtime.diff_context(self.shown_path(), load.request.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1144,15 +1145,18 @@ impl RepositoryView {
         }
     }
 
-    fn load_working(&mut self, cx: &mut Context<Self>) {
-        let generation = self.working.begin();
-        let loading = self.runtime.status(self.path.clone());
+    fn load_working(&mut self, target: WorkingTarget, cx: &mut Context<Self>) {
+        let (generation, path) = match target {
+            WorkingTarget::Current => (self.working.begin(), self.path.clone()),
+            WorkingTarget::Inspected => (self.inspected_working.begin(), self.shown_path()),
+        };
+        let loading = self.runtime.status(path);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_WORKING, loading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_working(generation, outcome, cx));
+                view.update(cx, |view, cx| view.apply_working(generation, target, outcome, cx));
             }
         })
         .detach();
@@ -1161,14 +1165,16 @@ impl RepositoryView {
     fn apply_working(
         &mut self,
         generation: u64,
+        target: WorkingTarget,
         outcome: Result<RepositoryStatus>,
         cx: &mut Context<Self>,
     ) {
-        match self.working.apply(generation, outcome) {
+        match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(detail) => self.messages.update(cx, |messages, cx| {
                 messages.push(copy::WORKING_LOAD_FAILED, Some(detail), cx)
             }),
-            WorkingEffect::Applied => self.refresh_coupling(cx),
+            WorkingEffect::Applied if target == WorkingTarget::Current => self.refresh_coupling(cx),
+            WorkingEffect::Applied => {}
             WorkingEffect::Stale | WorkingEffect::Unavailable => {}
         }
         cx.notify();
@@ -1212,10 +1218,15 @@ impl RepositoryView {
             Ok(status) => {
                 self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
             }
-            Err(error) if unavailable_reason(&error).is_some() => {}
-            Err(error) => self.messages.update(cx, |messages, cx| {
-                messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
-            }),
+            Err(error) => match unavailable_reason(&error) {
+                Some(reason) if self.inspects(Path::new(&path)) => {
+                    self.inspected_working.mark_unavailable(reason)
+                }
+                Some(_) => {}
+                None => self.messages.update(cx, |messages, cx| {
+                    messages.push(copy::WORKTREE_STATUS_FAILED, Some(error.to_string()), cx)
+                }),
+            },
         }
         cx.notify();
     }
@@ -1246,7 +1257,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return;
         }
-        let Some(row) = self.working.select(index) else {
+        let Some(row) = self.shown_mut().select(index) else {
             return;
         };
         let side = row.group;
@@ -1263,7 +1274,7 @@ impl RepositoryView {
         self.dependencies.clear();
         let generation = self.diff.begin(copy::WORKING_DIFF_SUBJECT);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
-        let loading = self.runtime.working_diff(self.path.clone(), side.diff_target());
+        let loading = self.runtime.working_diff(self.shown_path(), side.diff_target());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -1277,19 +1288,19 @@ impl RepositoryView {
     }
 
     fn toggle_working(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(plan) = self.working.toggle(index) {
+        if let Some(plan) = self.shown_mut().toggle(index) {
             self.run_mutation(plan, false, cx);
         }
     }
 
     fn bulk_working(&mut self, group: WorkingGroup, cx: &mut Context<Self>) {
-        if let Some(plan) = self.working.bulk(group) {
+        if let Some(plan) = self.shown_mut().bulk(group) {
             self.run_mutation(plan, false, cx);
         }
     }
 
     fn ignore_working(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(plan) = self.working.ignore(index) {
+        if let Some(plan) = self.shown_mut().ignore(index) {
             self.run_mutation(plan, false, cx);
         }
     }
@@ -1307,7 +1318,7 @@ impl RepositoryView {
         if !self.release_source(cx) {
             return;
         }
-        if let Some(plan) = self.working.start(plan, commit) {
+        if let Some(plan) = self.shown_mut().start(plan, commit) {
             self.spawn_mutation(plan, commit, cx);
         }
     }
@@ -1319,14 +1330,15 @@ impl RepositoryView {
         {
             self.working_side = Some(*group);
         }
-        let running = self.runtime.mutate_all(self.path.clone(), operations);
+        let target = self.working_target();
+        let running = self.runtime.mutate_all(self.shown_path(), operations);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, job, running, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.working.finish();
+                    view.working_model_mut(target).finish();
                     match outcome {
                         Ok(_) => view.finish_mutation(commit, cx),
                         Err(error) => view.fail_mutation(failure, commit, error, cx),
@@ -1341,6 +1353,9 @@ impl RepositoryView {
         if commit {
             self.composer.reset();
             self.reload(cx);
+            if self.inspected.is_some() {
+                self.load_working(WorkingTarget::Inspected, cx);
+            }
         } else {
             self.refresh_working(cx);
         }
@@ -1647,7 +1662,7 @@ impl RepositoryView {
     }
 
     fn refresh_working(&mut self, cx: &mut Context<Self>) {
-        self.load_working(cx);
+        self.load_working(self.working_target(), cx);
         if let Some(side) = self.working_side {
             self.load_working_diff(side, cx);
         }
@@ -1721,7 +1736,8 @@ impl RepositoryView {
     }
 
     fn toggle_amend(&mut self, cx: &mut Context<Self>) {
-        self.composer.toggle_amend(self.working.head_sha());
+        let head = self.shown().head_sha().map(str::to_owned);
+        self.composer.toggle_amend(head.as_deref());
         cx.notify();
     }
 
@@ -1739,7 +1755,12 @@ impl RepositoryView {
             timestamp: now.timestamp(),
             offset_minutes: now.offset().local_minus_utc() / SECONDS_PER_MINUTE,
         };
-        match self.working.submit_commit(&self.composer, self.identity.as_ref(), moment) {
+        let target = self.working_target();
+        let model = match target {
+            WorkingTarget::Current => &mut self.working,
+            WorkingTarget::Inspected => &mut self.inspected_working,
+        };
+        match model.submit_commit(&self.composer, self.identity.as_ref(), moment) {
             Ok(plan) => self.spawn_mutation(plan, true, cx),
             Err(refusal) => {
                 let line = match refusal {
@@ -1814,7 +1835,7 @@ impl RepositoryView {
     }
 
     fn move_selected(&mut self, from: WorkingGroup, cx: &mut Context<Self>) {
-        if let Some(plan) = self.working.move_selected(from) {
+        if let Some(plan) = self.shown_mut().move_selected(from) {
             self.run_mutation(plan, false, cx);
         }
     }
@@ -1960,7 +1981,7 @@ impl RepositoryView {
         };
         let filter = search_field(
             WORKING_FILTER_ID,
-            self.working.filter(),
+            self.shown().filter(),
             copy::WORKING_FILTER_PLACEHOLDER,
             self.working_focus.is_focused(window),
         )
@@ -1972,13 +1993,17 @@ impl RepositoryView {
             }),
         )
         .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-            if let Some(filter) = edited_query(this.working.filter(), &event.keystroke) {
-                this.working.set_filter(filter);
+            if let Some(filter) = edited_query(this.shown().filter(), &event.keystroke) {
+                this.shown_mut().set_filter(filter);
                 cx.notify();
             }
         }));
         let tree = working_tree(
-            &WorkingTree { model: &self.working, scroll: &self.working_scroll },
+            &WorkingTree {
+                model: self.shown(),
+                scroll: &self.working_scroll,
+                title: self.working_title(),
+            },
             filter,
             &WorkingActions {
                 select: on_select,
@@ -2018,7 +2043,7 @@ impl RepositoryView {
             author,
             &CommitComposer {
                 amend: self.composer.amend(),
-                committing: self.working.committing(),
+                committing: self.shown().committing(),
                 author_editing: self.composer.author_editing(),
                 identity,
             },
@@ -2053,7 +2078,7 @@ impl RepositoryView {
                     id: tab.id(),
                     label: tab.label(),
                     count: if tab == CentreTab::Changes {
-                        self.working.change_count()
+                        self.shown().change_count()
                     } else {
                         None
                     },
@@ -2223,7 +2248,7 @@ impl RepositoryView {
             return;
         };
         let generation = self.source.begin_open(&file);
-        let loading = self.runtime.working_file(self.path.clone(), file.to_string());
+        let loading = self.runtime.working_file(self.shown_path(), file.to_string());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -2258,7 +2283,7 @@ impl RepositoryView {
         let Some((generation, request)) = self.source.begin_save() else {
             return;
         };
-        let saving = self.runtime.save_working_file(self.path.clone(), request);
+        let saving = self.runtime.save_working_file(self.shown_path(), request);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -2635,8 +2660,8 @@ impl RepositoryView {
         };
         let on_uncommitted: UncommittedSelect = {
             let entity = entity.clone();
-            Rc::new(move |cx: &mut App| {
-                entity.update(cx, |view, cx| view.select_working(0, cx));
+            Rc::new(move |path: &str, cx: &mut App| {
+                entity.update(cx, |view, cx| view.select_worktree(path, cx));
             })
         };
         let on_open_worktree: WorktreeOpen = {
@@ -2750,7 +2775,7 @@ impl RepositoryView {
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),
-                uncommitted_selected: self.graph_selected.is_none() && self.working_side.is_some(),
+                uncommitted_selected: self.selected_worktree(),
             },
             &CommitGraphHandlers {
                 on_select: &on_commit,

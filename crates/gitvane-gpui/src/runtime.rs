@@ -325,6 +325,7 @@ pub struct RepositoryWatch {
     service: Arc<RepositoryWatchService>,
     subscription: u32,
     messages: mpsc::UnboundedReceiver<WatchMessage>,
+    handle: Handle,
 }
 
 impl RepositoryWatch {
@@ -333,11 +334,14 @@ impl RepositoryWatch {
     }
 
     pub async fn close(self) -> Result<()> {
-        let Self { service, subscription, messages } = self;
+        let Self { service, subscription, messages, handle } = self;
         drop(messages);
-        run_blocking(WATCH_OPERATION, move || {
-            service.unsubscribe(WATCH_OWNER, WATCH_OWNER, subscription)?;
-            service.shutdown()
+        run_on(&handle, async move {
+            run_blocking(WATCH_OPERATION, move || {
+                service.unsubscribe(WATCH_OWNER, WATCH_OWNER, subscription)?;
+                service.shutdown()
+            })
+            .await
         })
         .await
     }
@@ -1142,9 +1146,10 @@ impl RepositoryRuntime {
             })
             .await
         });
+        let handle = self.handle.clone();
         let watching: RuntimeFuture<RepositoryWatch> = Box::pin(async move {
             let (service, subscription) = subscribing.await?;
-            Ok(RepositoryWatch { service, subscription, messages })
+            Ok(RepositoryWatch { service, subscription, messages, handle })
         });
         (stop, watching)
     }

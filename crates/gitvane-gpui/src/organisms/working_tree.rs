@@ -6,8 +6,8 @@ use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, 
 use crate::atoms::{SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
-    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, working_action_id,
-    working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
+    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
+    working_action_id, working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
     working_row_selector,
 };
 use crate::model::{
@@ -22,6 +22,7 @@ pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
 pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
     pub scroll: &'a ScrollHandle,
+    pub title: SharedString,
 }
 
 pub struct WorkingActions {
@@ -145,7 +146,9 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
     surface(SurfaceVariant::Standard)
         .flex_1()
         .min_h_0()
-        .child(panel_header(copy::WORKING_TITLE))
+        .child(
+            panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
+        )
         .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

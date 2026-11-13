@@ -100,13 +100,12 @@ pub fn release_panel(model: &ReleaseModel, on_action: &ReleaseHandler) -> Statef
                     action_click(on_action, ReleaseAction::Close),
                 )),
         )
-        .children(range.is_none().then(|| {
-            let line = if model.tags().is_some() {
-                copy::RELEASE_NO_TAGS
-            } else {
-                copy::RELEASE_TAGS_UNAVAILABLE
-            };
-            icon_empty_state(IconName::TriangleAlert, line, RELEASE_NO_TAGS_SELECTOR)
+        .children(model.tags().filter(|tags| tags.len() < RELEASE_MINIMUM_TAGS).map(|_| {
+            icon_empty_state(
+                IconName::TriangleAlert,
+                copy::RELEASE_NO_TAGS,
+                RELEASE_NO_TAGS_SELECTOR,
+            )
         }))
         .children(
             range.map(|tags| {

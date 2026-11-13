@@ -46,6 +46,7 @@ mod repository_commands;
 mod repository_pull_requests;
 mod repository_settings;
 mod rows;
+mod selection_check;
 mod settings;
 mod shell_chrome;
 mod shell_entries;
@@ -197,6 +198,7 @@ pub use repository_settings::{
     RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
+pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};
 pub use settings::{
     ACCENT_KEY, CategoryEntry, FONT_SIZE_KEY, RepositoryTarget, SCALE_PERCENT_KEY,
     SettingsDestination, SettingsModel, SettingsPage, SettingsState, ShellNavigation, ShellPage,

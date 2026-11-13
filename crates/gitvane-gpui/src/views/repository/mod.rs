@@ -42,7 +42,7 @@ use crate::jobs::{BackgroundJobs, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
-    Before, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel, CommandAction,
+    Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
     ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
     DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
@@ -53,12 +53,12 @@ use crate::model::{
     MenuAction, MenuChoice, OperationsModel, PageEffect, PurgeAction, RefRowView, RefSectionKind,
     RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
     RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
-    RepositorySurface, RepositorySurfaces, RowView, SelectionGesture, SourceEditModel,
-    SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu,
-    ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup,
-    WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label, row_scroll_offset_px,
-    sidebar_sections, unavailable_line, unavailable_reason, watch_start_effect, worktree_rows,
-    worktree_status_targets,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingTreeModel, WorktreeRowView, remote_host_label,
+    row_scroll_offset_px, sidebar_sections, unavailable_line, unavailable_reason,
+    watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -140,6 +140,7 @@ pub struct RepositoryView {
     jobs: Entity<BackgroundJobs>,
     state: RepositoryState,
     loads: LoadGate,
+    selection_checks: SelectionChecks,
     filter: String,
     filter_focus: FocusHandle,
     selected: Option<String>,
@@ -275,6 +276,7 @@ impl RepositoryView {
             jobs,
             state: if remote { RepositoryState::Remote } else { RepositoryState::Loading },
             loads: LoadGate::default(),
+            selection_checks: SelectionChecks::default(),
             filter: String::new(),
             filter_focus: cx.focus_handle(),
             selected: None,
@@ -533,17 +535,25 @@ impl RepositoryView {
     }
 
     fn verify_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection_checks.reset();
+        self.check_selection(cx);
+    }
+
+    fn check_selection(&mut self, cx: &mut Context<Self>) {
         let selected = self.graph_members.members().to_vec();
         if selected.is_empty() {
             return;
         }
+        let generation = self.selection_checks.begin();
         let checking = self.runtime.unreachable_commits(self.path.clone(), selected.clone());
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_CHECKING_SELECTION, checking, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_selection_check(&selected, outcome, cx));
+                view.update(cx, |view, cx| {
+                    view.apply_selection_check(generation, &selected, outcome, cx)
+                });
             }
         })
         .detach();
@@ -551,18 +561,17 @@ impl RepositoryView {
 
     fn apply_selection_check(
         &mut self,
+        generation: u64,
         checked: &[String],
         outcome: Result<Vec<String>>,
         cx: &mut Context<Self>,
     ) {
-        match outcome {
-            Ok(unreachable)
-                if !unreachable.is_empty() && self.graph_members.members() == checked =>
-            {
-                self.clear_selection();
-            }
-            Ok(_) => {}
-            Err(error) => self.report_history_failure(error.to_string(), cx),
+        let unchanged = self.graph_members.members() == checked;
+        match self.selection_checks.resolve(generation, unchanged, outcome) {
+            CheckEffect::Clear => self.clear_selection(),
+            CheckEffect::Recheck => self.check_selection(cx),
+            CheckEffect::Report(reason) => self.report_history_failure(reason, cx),
+            CheckEffect::Stale | CheckEffect::Keep => {}
         }
         cx.notify();
     }

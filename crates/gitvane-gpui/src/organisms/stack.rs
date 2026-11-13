@@ -7,17 +7,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_FORM_CANCEL_ID,
-    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR,
-    STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID, stack_branch_action_id, stack_branch_id,
-    stack_candidate_action_id, stack_candidate_id, stack_chip_id, stack_commit_action_id,
-    stack_commit_id, stack_operation_action_id, stack_operation_id, stack_preview_action_id,
-    stack_preview_id, stack_rejected_action_id, stack_rejected_id, stack_restore_action_id,
-    stack_restore_id,
+    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_EMPTY_SELECTOR,
+    STACK_FORM_CANCEL_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_PANEL_SELECTOR,
+    STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID, STACK_UNAVAILABLE_SELECTOR,
+    stack_branch_action_id, stack_branch_id, stack_candidate_action_id, stack_candidate_id,
+    stack_chip_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
+    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
+    stack_rejected_id, stack_restore_action_id, stack_restore_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackEntry,
-    StackFormKind, StackSections,
+    StackFormKind, StackSections, unavailable_line,
 };
 use crate::molecules::{action_row, empty_state, stack_card};
 use crate::organisms::discard_confirmation;
@@ -180,14 +180,16 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
 
 fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
     match body {
-        StackBody::Loading => {
-            div().child(empty_state(copy::STACK_LOADING, None, STACK_NOTICE_SELECTOR))
-        }
-        StackBody::Notice(line) => div().child(empty_state(line, None, STACK_NOTICE_SELECTOR)),
+        StackBody::Idle => div(),
+        StackBody::Unavailable(reason) => div().child(empty_state(
+            copy::REPOSITORY_UNAVAILABLE,
+            Some(unavailable_line(*reason)),
+            STACK_UNAVAILABLE_SELECTOR,
+        )),
         StackBody::Empty => div().child(empty_state(
             copy::STACK_EMPTY_TITLE,
             Some(copy::STACK_EMPTY_REASON),
-            STACK_NOTICE_SELECTOR,
+            STACK_EMPTY_SELECTOR,
         )),
         StackBody::Sections(sections) => {
             div().flex().gap_3().child(stack_rail(&sections.stacks, on_action)).child(

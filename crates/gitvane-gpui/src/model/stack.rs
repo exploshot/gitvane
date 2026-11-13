@@ -1,8 +1,8 @@
 use gitvane_core::stack_panel::StackPanelData;
 use shared_types::{
-    PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable, StackId,
-    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
+    PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack, StackBranchSummary,
+    StackBranchUnavailable, StackId, StackNodeOutcome, StackNodePreviewVerdict, StackOperation,
+    StackOperationKind, StackOperationState, StackPauseReason, StackPreview, StackRestorePoint,
     StackRestorePointRefusal, StackRestorePointStatus,
 };
 use workspace_runtime::graph_rows::RowRail;
@@ -224,9 +224,9 @@ pub struct StackSections {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackBody {
-    Loading,
+    Idle,
     Empty,
-    Notice(&'static str),
+    Unavailable(RepositoryUnavailableReason),
     Sections(Box<StackSections>),
 }
 
@@ -239,7 +239,6 @@ enum Pending {
 
 #[derive(Debug, Default)]
 pub struct StackModel {
-    loading: bool,
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
@@ -515,7 +514,6 @@ impl StackModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
-        self.loading = true;
         self.gate.begin()
     }
 
@@ -528,7 +526,6 @@ impl StackModel {
     }
 
     pub fn set_data(&mut self, data: StackPanelData) {
-        self.loading = false;
         let selected_id = data.selected.as_ref().map(|stack| stack.id.as_str().to_owned());
         let selected = selected_id.as_deref();
         if self.preview.as_ref().is_some_and(|preview| selected != Some(preview.stack_id.as_str()))
@@ -543,10 +540,6 @@ impl StackModel {
         if stale {
             self.close_form();
         }
-    }
-
-    pub fn finish_failed_load(&mut self) {
-        self.loading = false;
     }
 
     pub fn selected_id(&self) -> Option<String> {
@@ -611,17 +604,13 @@ impl StackModel {
 
     pub fn body(&self) -> StackBody {
         let Some(data) = &self.data else {
-            return if self.loading {
-                StackBody::Loading
-            } else {
-                StackBody::Notice(copy::STACK_UNAVAILABLE)
-            };
+            return StackBody::Idle;
         };
         if matches!(
             data.listing.discovery_state,
             shared_types::StackDiscoveryState::RepositoryUnavailable
         ) {
-            return StackBody::Notice(copy::STACK_UNAVAILABLE);
+            return StackBody::Unavailable(RepositoryUnavailableReason::Missing);
         }
         let mut sections = StackSections {
             stacks: self.stack_entries(data),

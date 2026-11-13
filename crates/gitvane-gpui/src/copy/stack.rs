@@ -1,7 +1,5 @@
 pub const STACK_TOGGLE: &str = "Stacks";
 pub const STACK_REFRESH: &str = "Refresh";
-pub const STACK_LOADING: &str = "Loading stacks";
-pub const STACK_UNAVAILABLE: &str = "Stacks cannot be read for this repository";
 pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
 pub const STACK_EMPTY_REASON: &str =
     "No native stacks or stacked branches were detected in this repository.";

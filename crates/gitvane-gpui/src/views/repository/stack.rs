@@ -112,7 +112,6 @@ impl RepositoryView {
                     match outcome {
                         Ok(data) => view.stack.set_data(data),
                         Err(error) => {
-                            view.stack.finish_failed_load();
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
                         }
                     }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use crate::atoms::{
     ActionHandler, BadgeTone, action_button, action_click, badge, muted_text, section_title,
-    text_action,
+    text_action, text_input,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -13,18 +13,19 @@ use crate::element_ids::{
     CONFLICT_NEXT_HUNK_ID, CONFLICT_OURS_ID, CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_OURS_SLUG,
     CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID,
     CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
-    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG,
-    OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID,
-    REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
+    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_COMMITS_ID, INTEGRATION_CONFIRM_ID,
+    INTEGRATION_DIALOG_SELECTOR, INTEGRATION_MORE_ID, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG,
+    OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_ABORT_CONFIRMATION, REBASE_APPLY_ID,
+    REBASE_BUILD_ID,
+    REBASE_CANCEL_ID, REBASE_HEAD_ID, REBASE_KEEP_ID, REBASE_NEXT_ID, REBASE_PANEL_SELECTOR, REBASE_PREVIEW_SELECTOR, REBASE_PREVIOUS_ID, REBASE_REPLACEMENT_SELECTOR, REBASE_REPLACE_ID, REBASE_UPSTREAM_ID, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
     UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
     conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_continue_id, session_resume_id,
+    recovery_abort_id, recovery_close_id, recovery_continue_id, session_resume_id,
 };
 use crate::model::{
-    ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState, IntegrationDialog,
-    OperationAction, RebaseDraft, RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer,
-    integration_commits_line, integration_label, integration_slug,
+    BoundsField, ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState, IntegrationDialog,
+    OperationAction, PageMove, RebaseDraft, RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer,
+    integration_commits_line, integration_label, integration_slug, short_oid,
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill, muted_row,
@@ -96,6 +97,7 @@ pub fn integration_dialog(
                 ))
                 .children(reason.map(|line| muted_text(SharedString::from(line))))
         }))
+        .child(moved_commits(dialog, on_action))
         .child(
             div()
                 .flex()
@@ -113,6 +115,35 @@ pub fn integration_dialog(
                     action_click(on_action, OperationAction::CloseIntegration),
                 )),
         )
+}
+fn moved_commits(dialog: &IntegrationDialog, on_action: &ActionHandler<OperationAction>) -> Div {
+    let remaining = dialog.remaining_commits();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .id(INTEGRATION_COMMITS_ID)
+                .flex()
+                .flex_col()
+                .max_h(px(theme::INTEGRATION_COMMITS_MAX_HEIGHT_PX))
+                .overflow_y_scroll()
+                .children(
+                    dialog
+                        .moved_commits()
+                        .iter()
+                        .map(|oid| muted_text(SharedString::from(short_oid(oid)))),
+                ),
+        )
+        .children((remaining > 0).then(|| {
+            text_action(
+                INTEGRATION_MORE_ID,
+                SharedString::from(copy::integration_more(remaining)),
+                true,
+                action_click(on_action, OperationAction::MoreCommits),
+            )
+        }))
 }
 
 fn recovery_panel(selector: &'static str, title: &'static str, rows: Vec<Div>) -> Div {
@@ -248,34 +279,65 @@ fn hunk_rows(
     })
 }
 
-pub fn paused_rebases(rows: &[RecoveryRow], on_action: &ActionHandler<OperationAction>) -> Div {
+pub fn paused_rebases(
+    rows: &[RecoveryRow],
+    confirming: Option<usize>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     recovery_panel(
         RECOVERIES_PANEL_SELECTOR,
         copy::RECOVERIES_TITLE,
-        rows.iter()
-            .map(|row| {
-                recovery_row(
-                    SharedString::from(row.label.clone()),
-                    vec![
-                        text_action(
-                            recovery_continue_id(row.index),
-                            copy::OPS_CONTINUE,
-                            row.can_continue,
-                            action_click(on_action, OperationAction::RecoverContinue(row.index)),
-                        )
-                        .into_any_element(),
-                        text_action(
-                            recovery_abort_id(row.index),
-                            copy::OPS_ABORT,
-                            row.can_abort,
-                            action_click(on_action, OperationAction::RecoverAbort(row.index)),
-                        )
-                        .into_any_element(),
-                    ],
-                )
-            })
-            .collect(),
+        rows.iter().map(|row| recovery_block(row, confirming, on_action)).collect(),
     )
+}
+fn recovery_block(
+    row: &RecoveryRow,
+    confirming: Option<usize>,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    let mut controls = vec![
+        text_action(
+            recovery_continue_id(row.index),
+            copy::OPS_CONTINUE,
+            row.can_continue,
+            action_click(on_action, OperationAction::RecoverContinue(row.index)),
+        )
+        .into_any_element(),
+        text_action(
+            recovery_abort_id(row.index),
+            copy::OPS_ABORT,
+            row.can_abort,
+            action_click(on_action, OperationAction::RecoverAbort(row.index)),
+        )
+        .into_any_element(),
+    ];
+    if row.aborted {
+        controls.push(
+            text_action(
+                recovery_close_id(row.index),
+                copy::OPS_CLOSE,
+                true,
+                action_click(on_action, OperationAction::CloseRecovery(row.index)),
+            )
+            .into_any_element(),
+        );
+    }
+    div()
+        .flex()
+        .flex_col()
+        .child(recovery_row(SharedString::from(row.label.clone()), controls))
+        .children(row.details.iter().map(|line| muted_row(SharedString::from(line.clone()))))
+        .children((confirming == Some(row.index)).then(|| {
+            discard_confirmation(
+                REBASE_ABORT_CONFIRMATION,
+                copy::REBASE_ABORT_TITLE,
+                &row.label,
+                copy::REBASE_ABORT_WARNING,
+                copy::REBASE_ABORT_CONFIRM,
+                Box::new(action_click(on_action, OperationAction::ConfirmRecoverAbort)),
+                Box::new(action_click(on_action, OperationAction::CancelRecoverAbort)),
+            )
+        }))
 }
 pub fn integration_undo(offer: &UndoOffer, on_action: &ActionHandler<OperationAction>) -> Div {
     if offer.confirming() {
@@ -437,10 +499,110 @@ pub fn conflicts_panel(
         .child(footer)
 }
 
-pub fn rebase_panel(draft: &RebaseDraft, on_action: &ActionHandler<OperationAction>) -> Div {
+fn bounds_field(
+    draft: &RebaseDraft,
+    field: BoundsField,
+    id: &'static str,
+    placeholder: &'static str,
+    on_action: &ActionHandler<OperationAction>,
+) -> Stateful<Div> {
+    let handler = Rc::clone(on_action);
+    text_input(
+        id,
+        draft.bounds_text(field),
+        placeholder,
+        draft.bounds_editing() == Some(field),
+        theme::REBASE_BOUNDS_MIN_HEIGHT_PX,
+    )
+    .cursor_text()
+    .on_click(move |_, _, cx| handler(OperationAction::EditBounds(field), cx))
+}
+fn rebase_preview(draft: &RebaseDraft) -> Div {
+    let lines = draft.preview();
+    let body = if lines.is_empty() {
+        vec![muted_text(copy::REBASE_PREVIEW_EMPTY).into_any_element()]
+    } else {
+        lines
+            .into_iter()
+            .map(|line| muted_text(SharedString::from(line)).into_any_element())
+            .collect()
+    };
+    div()
+        .debug_selector(|| REBASE_PREVIEW_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .child(section_title(copy::REBASE_PREVIEW_TITLE))
+        .children(body)
+}
+fn replacement_bar(on_action: &ActionHandler<OperationAction>) -> Div {
+    div()
+        .debug_selector(|| REBASE_REPLACEMENT_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(muted_text(copy::REBASE_REPLACEMENT_NOTE))
+        .child(text_action(
+            REBASE_KEEP_ID,
+            copy::REBASE_KEEP_DRAFT,
+            true,
+            action_click(on_action, OperationAction::KeepDraft),
+        ))
+        .child(action_button(
+            REBASE_REPLACE_ID,
+            copy::REBASE_REPLACE_DRAFT,
+            true,
+            action_click(on_action, OperationAction::ReplaceDraft),
+        ))
+}
+fn step_pager(draft: &RebaseDraft, on_action: &ActionHandler<OperationAction>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(text_action(
+            REBASE_PREVIOUS_ID,
+            copy::REBASE_PREVIOUS_STEPS,
+            draft.page() > 0,
+            action_click(on_action, OperationAction::PageSteps(PageMove::Previous)),
+        ))
+        .child(muted_text(SharedString::from(copy::rebase_page(draft.page(), draft.page_count()))))
+        .child(text_action(
+            REBASE_NEXT_ID,
+            copy::REBASE_NEXT_STEPS,
+            draft.page() + 1 < draft.page_count(),
+            action_click(on_action, OperationAction::PageSteps(PageMove::Next)),
+        ))
+}
+pub fn rebase_panel(
+    draft: &RebaseDraft,
+    replacing: bool,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
     panel_frame(REBASE_PANEL_SELECTOR)
         .child(section_title(copy::REBASE_TITLE))
+        .children(replacing.then(|| replacement_bar(on_action)))
         .child(muted_row(SharedString::from(draft.summary())))
+        .child(bounds_field(
+            draft,
+            BoundsField::Upstream,
+            REBASE_UPSTREAM_ID,
+            copy::REBASE_UPSTREAM_PLACEHOLDER,
+            on_action,
+        ))
+        .child(bounds_field(
+            draft,
+            BoundsField::Head,
+            REBASE_HEAD_ID,
+            copy::REBASE_HEAD_PLACEHOLDER,
+            on_action,
+        ))
+        .child(text_action(
+            REBASE_BUILD_ID,
+            copy::REBASE_BUILD,
+            true,
+            action_click(on_action, OperationAction::BuildRebase),
+        ))
+        .children((draft.page_count() > 1).then(|| step_pager(draft, on_action)))
         .children(draft.rows().iter().map(|row| {
             let index = row.index;
             let handler = Rc::clone(on_action);
@@ -463,6 +625,7 @@ pub fn rebase_panel(draft: &RebaseDraft, on_action: &ActionHandler<OperationActi
                 },
             )
         }))
+        .child(rebase_preview(draft))
         .child(
             div()
                 .flex()

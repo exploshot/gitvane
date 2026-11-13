@@ -928,6 +928,31 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn integration_moved_commits(
+        &self,
+        path: PathBuf,
+        source_oid: String,
+        target_oid: String,
+        offset: u32,
+        limit: u32,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(
+                    path,
+                    ReadOperation::BranchIntegrationMovedCommits {
+                        source_oid,
+                        target_oid,
+                        offset,
+                        limit,
+                    },
+                )
+                .await?
+                .into_branch_integration_moved_commits()
+        })
+    }
+
     pub fn rebase_recoveries(&self, path: PathBuf) -> RuntimeFuture<Vec<RebaseRecoveryEntry>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {

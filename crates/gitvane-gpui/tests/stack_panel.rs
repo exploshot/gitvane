@@ -1,8 +1,14 @@
 use gitvane_core::stack_panel::StackPanelData;
+use std::rc::Rc;
+
 use gitvane_gpui::copy;
+use gitvane_gpui::element_ids::{STACK_NOTICE_SELECTOR, stack_row_id};
 use gitvane_gpui::model::{
     StackAction, StackBody, StackField, StackModel, StackPlan, StackRefusal, StackSections,
 };
+use gitvane_gpui::organisms::{StackHandler, stack_panel};
+use gpui::prelude::*;
+use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
 use shared_types::{
     Stack, StackBranchCommit, StackBranchSummary, StackDiscoveryRejection, StackDiscoveryState,
     StackEdge, StackId, StackListing, StackNode, StackNodeOutcome, StackNodePreview,
@@ -11,6 +17,9 @@ use shared_types::{
     StackReconciliation, StackRestorePoint, StackRestorePointStatus,
 };
 
+mod support;
+
+const HOST_WIDTH_PX: f32 = 900.0;
 const STACK_ID: &str = "stack-1";
 const OPERATION_ID: &str = "operation-1";
 const TRUNK: &str = "main";
@@ -277,7 +286,7 @@ fn unread_and_empty_listings_show_notices() {
     empty.selected = None;
     empty.restore_points.clear();
     model.set_data(empty);
-    assert_eq!(model.body(), StackBody::Notice(copy::STACK_NONE));
+    assert_eq!(model.body(), StackBody::Empty);
     assert_eq!(model.preview_plan(), Err(StackRefusal::NoSelection));
 }
 
@@ -388,4 +397,69 @@ fn stack_rails_name_their_own_display_row_for_both_ends() {
             && segment.parent_row == *row
             && segment.parent_lane == segment.to_lane
     }));
+}
+
+struct Host {
+    body: StackBody,
+}
+
+impl Render for Host {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let handler: StackHandler = Rc::new(|_, _| {});
+        div().w(px(HOST_WIDTH_PX)).child(stack_panel(&self.body, Vec::new(), None, &handler))
+    }
+}
+
+fn mounted(body: StackBody) -> (TestAppContext, Host) {
+    (TestAppContext::single(), Host { body })
+}
+
+#[test]
+fn empty_state_names_the_missing_stacks_and_lists_no_cards() {
+    let mut empty = data(Vec::new());
+    empty.listing.stacks.clear();
+    empty.selected = None;
+    empty.restore_points.clear();
+    let mut model = StackModel::default();
+    model.set_data(empty);
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, STACK_NOTICE_SELECTOR.to_owned()).is_some());
+    assert!(support::bounds(window, stack_row_id(0)).is_none());
+}
+
+#[test]
+fn one_stack_is_a_selected_card_in_the_rail() {
+    let model = model(Vec::new());
+    let sections = sections(&model);
+    assert_eq!(sections.stacks.len(), 1);
+    let card = &sections.stacks[0];
+    assert_eq!(card.name, STACK_NAME);
+    assert_eq!(card.trunk, format!("{} {TRUNK}", copy::STACK_TRUNK));
+    assert_eq!(card.branches, copy::stack_branch_count(EXPECTED_BRANCH_ROWS));
+    assert!(card.selected);
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, stack_row_id(0)).is_some());
+    assert!(support::bounds(window, stack_row_id(1)).is_none());
+}
+
+#[test]
+fn a_second_stack_offers_selection_and_the_first_stays_selected() {
+    let mut two = data(Vec::new());
+    let mut other = stack();
+    other.id = StackId::new("stack-2".to_owned());
+    other.display_name = None;
+    two.listing.stacks.push(other);
+    let mut model = StackModel::default();
+    model.set_data(two);
+    let sections = sections(&model);
+    assert_eq!(sections.stacks.len(), 2);
+    assert!(sections.stacks[0].selected);
+    assert!(!sections.stacks[1].selected);
+    assert_eq!(sections.stacks[1].name, copy::STACK_UNNAMED);
+    assert_eq!(sections.stacks[1].action, StackAction::Select(1));
+    assert_eq!(model.selection_for(1), Ok("stack-2".to_owned()));
 }

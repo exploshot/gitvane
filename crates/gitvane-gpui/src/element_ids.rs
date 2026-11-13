@@ -1127,9 +1127,6 @@ const STACK_COMMIT_PREFIX: &str = "stack-commit-";
 pub fn stack_row_id(index: usize) -> String {
     format!("{STACK_ROW_PREFIX}{index}")
 }
-pub fn stack_row_action_id(index: usize, slug: &str) -> SharedString {
-    SharedString::from(format!("{STACK_ROW_PREFIX}{index}-{slug}"))
-}
 pub fn stack_branch_id(index: usize) -> String {
     format!("{STACK_BRANCH_PREFIX}{index}")
 }

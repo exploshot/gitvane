@@ -123,6 +123,15 @@ pub struct StackEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackCard {
+    pub name: String,
+    pub trunk: String,
+    pub branches: String,
+    pub selected: bool,
+    pub action: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCommitLine {
     pub short_oid: String,
     pub subject: String,
@@ -142,7 +151,7 @@ pub struct StackBranchRow {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackSections {
     pub heading: String,
-    pub stacks: Vec<StackEntry>,
+    pub stacks: Vec<StackCard>,
     pub branches: Vec<StackBranchRow>,
     pub preview: Vec<StackEntry>,
     pub operations: Vec<StackEntry>,
@@ -156,6 +165,7 @@ pub struct StackSections {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackBody {
     Loading,
+    Empty,
     Notice(&'static str),
     Sections(Box<StackSections>),
 }
@@ -484,35 +494,23 @@ impl StackModel {
             && sections.operations.is_empty()
             && sections.restore_points.is_empty();
         if empty {
-            return StackBody::Notice(copy::STACK_NONE);
+            return StackBody::Empty;
         }
         StackBody::Sections(Box::new(sections))
     }
 
-    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackEntry> {
+    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackCard> {
         let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
         data.listing
             .stacks
             .iter()
             .enumerate()
-            .map(|(index, stack)| {
-                let current = selected == Some(stack.id.as_str());
-                StackEntry {
-                    label: if current {
-                        copy::marked(copy::STACK_SELECTED_MARK, &stack_title(stack))
-                    } else {
-                        stack_title(stack)
-                    },
-                    detail: joined(vec![
-                        format!("{} {}", copy::STACK_TRUNK, stack.trunk_branch),
-                        copy::stack_branch_count(stack.nodes.len()),
-                    ]),
-                    actions: if current {
-                        Vec::new()
-                    } else {
-                        vec![(StackAction::Select(index), copy::STACK_ACTION_SELECT)]
-                    },
-                }
+            .map(|(index, stack)| StackCard {
+                name: stack_title(stack),
+                trunk: format!("{} {}", copy::STACK_TRUNK, stack.trunk_branch),
+                branches: copy::stack_branch_count(stack.nodes.len()),
+                selected: selected == Some(stack.id.as_str()),
+                action: StackAction::Select(index),
             })
             .collect()
     }

@@ -54,6 +54,8 @@ mod source_edit;
 mod stack;
 mod stack_lanes;
 mod summary;
+mod tab_drag;
+mod tab_model;
 pub mod times;
 mod working_tree;
 
@@ -213,6 +215,11 @@ pub use stack::{
 };
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;
+pub use tab_drag::{
+    TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect, has_crossed_drag_threshold,
+    index_for_pointer_x, reorder_tab_ids,
+};
+pub use tab_model::{TabEntry, TabModel, TabOpened};
 pub use working_tree::{
     ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,

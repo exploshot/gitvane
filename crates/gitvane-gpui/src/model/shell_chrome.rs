@@ -8,7 +8,8 @@ use super::settings::ShellPage;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChromeAction {
     Select(ShellPage),
-    CloseRepository,
+    SelectTab(usize),
+    CloseTab(usize),
     Back,
     Forward,
     OpenRepository,
@@ -32,6 +33,7 @@ pub enum TabStatus {
     Local,
     Remote { host: String },
     Unresolved,
+    Unavailable,
 }
 
 impl TabStatus {

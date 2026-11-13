@@ -5,9 +5,9 @@ use gitvane_gpui::element_ids::{
     FOOTER_JOBS_SELECTOR, FOOTER_PROFILE_WRITER_SELECTOR, FOOTER_SHORTCUTS_SELECTOR,
     JOBS_PANEL_SELECTOR, MESSAGE_TOAST_SELECTOR, NAV_BACK_ID, NAV_FORWARD_ID,
     SHORTCUTS_CLOSE_SELECTOR, SHORTCUTS_EMPTY_SELECTOR, SHORTCUTS_MODAL_SELECTOR, SOURCE_MENU_ID,
-    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_CLOSE_ID, TAB_DASHBOARD_ID, TAB_LOCAL_SELECTOR,
-    TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID, TOAST_DETAILS_TEXT_ID,
-    TOAST_MORE_ID, job_row_selector, shortcut_row_selector, toast_details_selector,
+    SOURCE_OPEN_ID, STATUS_BAR_SELECTOR, TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID,
+    TAB_NEW_ID, TOAST_DETAILS_TEXT_ID, TOAST_MORE_ID, job_row_selector, shortcut_row_selector,
+    tab_close_id, tab_local_selector, tab_menu_repository_id, toast_details_selector,
     toast_dismiss_selector,
 };
 use gitvane_gpui::jobs::JobOutcome;
@@ -470,8 +470,8 @@ fn the_top_bar_shows_the_dashboard_tab_and_every_chrome_control() {
     assert!(mounted.present(TAB_DASHBOARD_ID.to_owned()));
     let present = CHROME_CONTROLS.iter().filter(|id| mounted.present((**id).to_owned())).count();
     assert_eq!(present, CHROME_CONTROLS.len());
-    assert!(!mounted.present(TAB_CLOSE_ID.to_owned()));
-    assert!(!mounted.present(TAB_LOCAL_SELECTOR.to_owned()));
+    assert!(!mounted.present(tab_close_id(0).to_string()));
+    assert!(!mounted.present(tab_local_selector(0)));
 }
 
 #[test]
@@ -481,13 +481,13 @@ fn the_overflow_menu_lists_each_tab_and_closes_after_a_pick() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, idle_support::idle_runtime(&tokio));
     mounted.redraw();
-    let rows = [TAB_MENU_DASHBOARD_ID, TAB_MENU_REPOSITORY_ID];
+    let rows = [TAB_MENU_DASHBOARD_ID.to_owned(), tab_menu_repository_id(0).to_string()];
     let listed =
-        |mounted: &mut Mounted| rows.iter().filter(|id| mounted.present((**id).to_owned())).count();
+        |mounted: &mut Mounted| rows.iter().filter(|id| mounted.present((*id).clone())).count();
     assert_eq!(listed(&mut mounted), 0);
     mounted.click(TAB_MENU_ID);
     mounted.redraw();
-    assert_eq!(listed(&mut mounted), shell_entries(ShellPage::Dashboard, false).len());
+    assert_eq!(listed(&mut mounted), shell_entries(ShellPage::Dashboard, 0, None).len());
     assert!(mounted.present(TAB_MENU_DASHBOARD_ID.to_owned()));
     mounted.click(TAB_MENU_DASHBOARD_ID);
     mounted.redraw();

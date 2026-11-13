@@ -47,6 +47,7 @@ mod stat_bar;
 mod summary_tab;
 mod switcher;
 mod toast_card;
+mod unavailable_body;
 mod uncommitted_row;
 mod window_controls;
 mod workspace_tab;
@@ -109,6 +110,7 @@ pub use switcher::{
     switcher_button, switcher_dropdown, switcher_item_id,
 };
 pub use toast_card::{ToastCardProps, ToastKind, toast_card, toast_overflow};
+pub use unavailable_body::unavailable_body;
 pub use uncommitted_row::{UncommittedRowHandlers, uncommitted_row};
 pub use window_controls::{WindowControlHandler, perform_window_control, window_controls};
-pub use workspace_tab::{WorkspaceTab, workspace_tab};
+pub use workspace_tab::{TabRepository, WorkspaceTab, workspace_tab};

@@ -584,7 +584,11 @@ fn ref_selection_resolves_the_commit_the_graph_must_focus() {
 }
 
 fn selected_kinds(page: ShellPage, repository_open: bool) -> Vec<(ShellEntryKind, bool)> {
-    shell_entries(page, repository_open).iter().map(|entry| (entry.kind, entry.selected)).collect()
+    let count = usize::from(repository_open);
+    shell_entries(page, count, repository_open.then_some(0))
+        .iter()
+        .map(|entry| (entry.kind, entry.selected))
+        .collect()
 }
 
 #[test]
@@ -616,7 +620,7 @@ fn an_open_repository_adds_a_tab_and_selection_follows_the_page() {
 
 #[test]
 fn each_entry_targets_the_page_it_selects() {
-    let entries = shell_entries(ShellPage::Dashboard, true);
+    let entries = shell_entries(ShellPage::Dashboard, 1, Some(0));
     assert_eq!(entries.len(), 2);
     for entry in &entries {
         let expected = match entry.kind {

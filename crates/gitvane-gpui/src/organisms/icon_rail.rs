@@ -27,19 +27,27 @@ pub fn icon_rail(
         .border_r_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface));
-    entries
-        .iter()
-        .fold(rail, |rail, entry| {
-            let (id, name) = match entry.kind {
-                ShellEntryKind::Dashboard => (RAIL_DASHBOARD_ID, IconName::House),
-                ShellEntryKind::Repository => (RAIL_REPOSITORY_ID, IconName::Folder),
-            };
-            rail.child(item(entry.page, id, name, entry.selected))
-        })
-        .child(item(
-            ShellPage::Settings,
-            RAIL_SETTINGS_ID,
-            IconName::Settings,
-            active == ShellPage::Settings,
+    let selected =
+        |kind: ShellEntryKind| entries.iter().any(|entry| entry.kind == kind && entry.selected);
+    let repository_open = entries.iter().any(|entry| entry.kind == ShellEntryKind::Repository);
+    rail.child(item(
+        ShellPage::Dashboard,
+        RAIL_DASHBOARD_ID,
+        IconName::House,
+        selected(ShellEntryKind::Dashboard),
+    ))
+    .when(repository_open, |rail| {
+        rail.child(item(
+            ShellPage::Workspace,
+            RAIL_REPOSITORY_ID,
+            IconName::Folder,
+            selected(ShellEntryKind::Repository),
         ))
+    })
+    .child(item(
+        ShellPage::Settings,
+        RAIL_SETTINGS_ID,
+        IconName::Settings,
+        active == ShellPage::Settings,
+    ))
 }

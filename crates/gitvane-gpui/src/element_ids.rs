@@ -60,14 +60,17 @@ pub const DASHBOARD_ASIDE_COLUMN_SELECTOR: &str = "dashboard-aside-column";
 pub const RAIL_DASHBOARD_ID: &str = "rail-dashboard";
 pub const RAIL_REPOSITORY_ID: &str = "rail-repository";
 pub const TAB_DASHBOARD_ID: &str = "tab-dashboard";
-pub const TAB_REPOSITORY_ID: &str = "tab-repository";
-pub const TAB_CLOSE_ID: &str = "tab-close";
+const TAB_REPOSITORY_PREFIX: &str = "tab-repository-";
+const TAB_CLOSE_PREFIX: &str = "tab-close-";
 pub const TAB_NEW_ID: &str = "tab-new";
 pub const TAB_MENU_ID: &str = "tab-menu";
 pub const TAB_MENU_DASHBOARD_ID: &str = "tab-menu-dashboard";
-pub const TAB_MENU_REPOSITORY_ID: &str = "tab-menu-repository";
-pub const TAB_LOCAL_SELECTOR: &str = "tab-local";
-pub const TAB_REMOTE_HOST_SELECTOR: &str = "tab-remote-host";
+const TAB_MENU_REPOSITORY_PREFIX: &str = "tab-menu-repository-";
+const TAB_LOCAL_PREFIX: &str = "tab-local-";
+const TAB_REMOTE_HOST_PREFIX: &str = "tab-remote-host-";
+const TAB_UNAVAILABLE_PREFIX: &str = "tab-unavailable-";
+pub const TAB_STRIP_SELECTOR: &str = "tab-strip";
+pub const TAB_UNAVAILABLE_BODY_ID: &str = "tab-unavailable-body";
 pub const WINDOW_MINIMIZE_ID: &str = "window-minimize";
 pub const WINDOW_MAXIMIZE_ID: &str = "window-maximize";
 pub const WINDOW_CLOSE_ID: &str = "window-close";
@@ -211,6 +214,30 @@ pub fn toast_dismiss_selector(id: u64) -> String {
 
 pub fn toast_dismiss_id(id: u64) -> SharedString {
     SharedString::from(format!("{TOAST_DISMISS_PREFIX}{id}"))
+}
+
+pub fn tab_repository_id(index: usize) -> SharedString {
+    format!("{TAB_REPOSITORY_PREFIX}{index}").into()
+}
+
+pub fn tab_close_id(index: usize) -> SharedString {
+    format!("{TAB_CLOSE_PREFIX}{index}").into()
+}
+
+pub fn tab_menu_repository_id(index: usize) -> SharedString {
+    format!("{TAB_MENU_REPOSITORY_PREFIX}{index}").into()
+}
+
+pub fn tab_local_selector(index: usize) -> String {
+    format!("{TAB_LOCAL_PREFIX}{index}")
+}
+
+pub fn tab_remote_host_selector(index: usize) -> String {
+    format!("{TAB_REMOTE_HOST_PREFIX}{index}")
+}
+
+pub fn tab_unavailable_selector(index: usize) -> String {
+    format!("{TAB_UNAVAILABLE_PREFIX}{index}")
 }
 
 pub fn summary_tab_selector(filter: ViewFilter) -> String {

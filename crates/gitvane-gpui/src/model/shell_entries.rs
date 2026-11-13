@@ -14,24 +14,29 @@ pub enum ShellEntryKind {
 pub struct ShellEntry {
     pub kind: ShellEntryKind,
     pub page: ShellPage,
+    pub tab: Option<usize>,
     pub selected: bool,
 }
 
-pub fn shell_entries(page: ShellPage, repository_open: bool) -> Vec<ShellEntry> {
+pub fn shell_entries(
+    page: ShellPage,
+    tab_count: usize,
+    active_tab: Option<usize>,
+) -> Vec<ShellEntry> {
     let dashboard =
-        page == ShellPage::Dashboard || (page == ShellPage::Workspace && !repository_open);
+        page == ShellPage::Dashboard || (page == ShellPage::Workspace && tab_count == 0);
     let mut entries = vec![ShellEntry {
         kind: ShellEntryKind::Dashboard,
         page: ShellPage::Dashboard,
+        tab: None,
         selected: dashboard,
     }];
-    if repository_open {
-        entries.push(ShellEntry {
-            kind: ShellEntryKind::Repository,
-            page: ShellPage::Workspace,
-            selected: page == ShellPage::Workspace,
-        });
-    }
+    entries.extend((0..tab_count).map(|index| ShellEntry {
+        kind: ShellEntryKind::Repository,
+        page: ShellPage::Workspace,
+        tab: Some(index),
+        selected: page == ShellPage::Workspace && active_tab == Some(index),
+    }));
     entries
 }
 

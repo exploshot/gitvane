@@ -5,6 +5,15 @@ const WORKTREE_REMOVE_DIRTY_MESSAGE: &str =
     "the worktree has uncommitted changes and was not removed";
 const WORKTREE_REMOVE_LOCKED_MESSAGE: &str = "the worktree is locked and was not removed";
 const SETTINGS_FILE_INVALID_MESSAGE: &str = "settings file is invalid";
+const VALIDATION_REDACTED_MESSAGE: &str = "validation rejected input, details withheld";
+const WIRE_REASON_PUNCTUATION: &str = " -_,.:";
+const WIRE_REASON_MAX_BYTES: usize = 200;
+
+fn is_wire_safe_reason(reason: &str) -> bool {
+    !reason.is_empty()
+        && reason.len() <= WIRE_REASON_MAX_BYTES
+        && reason.chars().all(|c| c.is_ascii_alphanumeric() || WIRE_REASON_PUNCTUATION.contains(c))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAudience {
@@ -39,6 +48,11 @@ impl Error {
             }
             Self::SettingsFile { line: None, .. } if audience == MessageAudience::Remote => {
                 format!("{SETTINGS_FILE_INVALID_MESSAGE} ({})", self.code())
+            }
+            Self::Validation { reason }
+                if audience == MessageAudience::Remote && !is_wire_safe_reason(reason) =>
+            {
+                format!("{VALIDATION_REDACTED_MESSAGE} ({})", self.code())
             }
             Self::TagTargetInvalid { tag_name, target_oid, .. }
                 if audience == MessageAudience::Remote =>

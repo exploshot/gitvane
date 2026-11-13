@@ -4,8 +4,9 @@ use std::rc::Rc;
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    STACK_CREATE_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_NOTICE_SELECTOR,
-    STACK_RENAME_ID, stack_chip_id, stack_restore_id, stack_row_id,
+    STACK_APPLY_ID, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID,
+    STACK_NOTICE_SELECTOR, STACK_PREVIEW_ID, STACK_RENAME_ID, stack_chip_id, stack_preview_id,
+    stack_restore_id, stack_row_id,
 };
 use gitvane_gpui::model::{
     StackAction, StackBody, StackChip, StackField, StackForm, StackModel, StackPlan, StackRefusal,
@@ -677,5 +678,29 @@ fn the_form_mounts_only_when_open_and_the_header_offers_create_and_rename() {
         );
         assert!(support::bounds(window, STACK_CREATE_ID.to_owned()).is_some());
         assert!(support::bounds(window, STACK_RENAME_ID.to_owned()).is_some());
+    }
+}
+
+#[test]
+fn apply_and_discard_mount_only_once_a_restack_preview_exists() {
+    let mut model = model(Vec::new());
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, STACK_PREVIEW_ID.to_owned()).is_some());
+    assert!(support::bounds(window, STACK_APPLY_ID.to_owned()).is_none());
+    assert!(support::bounds(window, STACK_DISCARD_ID.to_owned()).is_none());
+    assert!(support::bounds(window, stack_preview_id(0)).is_none());
+
+    model.set_preview(preview());
+    let expected = sections(&model).preview.len();
+    assert!(expected >= 1);
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    assert!(support::bounds(window, STACK_APPLY_ID.to_owned()).is_some());
+    assert!(support::bounds(window, STACK_DISCARD_ID.to_owned()).is_some());
+    for index in 0..expected {
+        assert!(support::bounds(window, stack_preview_id(index)).is_some());
     }
 }

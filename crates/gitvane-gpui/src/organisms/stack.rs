@@ -155,24 +155,30 @@ fn restack_actions(sections: &StackSections, on_action: &StackHandler) -> Div {
         .flex()
         .items_center()
         .gap_2()
-        .child(action_button(
-            STACK_PREVIEW_ID,
-            copy::STACK_ACTION_PREVIEW,
-            sections.can_preview,
-            action_click(on_action, StackAction::Preview),
-        ))
-        .child(action_button(
-            STACK_APPLY_ID,
-            copy::STACK_ACTION_APPLY,
-            sections.can_apply,
-            action_click(on_action, StackAction::Apply),
-        ))
-        .child(action_button(
-            STACK_DISCARD_ID,
-            copy::STACK_ACTION_DISCARD,
-            sections.can_apply,
-            action_click(on_action, StackAction::DiscardPreview),
-        ))
+        .children(sections.can_preview.then(|| {
+            action_button(
+                STACK_PREVIEW_ID,
+                copy::STACK_ACTION_PREVIEW,
+                true,
+                action_click(on_action, StackAction::Preview),
+            )
+        }))
+        .children(sections.can_apply.then(|| {
+            action_button(
+                STACK_APPLY_ID,
+                copy::STACK_ACTION_APPLY,
+                true,
+                action_click(on_action, StackAction::Apply),
+            )
+        }))
+        .children(sections.can_apply.then(|| {
+            action_button(
+                STACK_DISCARD_ID,
+                copy::STACK_ACTION_DISCARD,
+                true,
+                action_click(on_action, StackAction::DiscardPreview),
+            )
+        }))
 }
 
 fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {

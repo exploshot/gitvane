@@ -1887,81 +1887,68 @@ pub fn finish_commit_index(
     Ok(status)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommitPosition {
+    Found(u64),
+    Absent,
+    NotReady,
+}
+
 pub fn get_commit_position(
     db: &Database,
     repo_id: &str,
     snapshot: &str,
     sha: &str,
-) -> Result<Option<u64>, Error> {
-    locate_commit_position(db, repo_id, snapshot, sha).map(|(position, _)| position)
-}
-
-#[cfg(feature = "test-support")]
-pub fn get_commit_position_counting_reads(
-    db: &Database,
-    repo_id: &str,
-    snapshot: &str,
-    sha: &str,
-) -> Result<(Option<u64>, u32), Error> {
-    locate_commit_position(db, repo_id, snapshot, sha)
-}
-
-fn locate_commit_position(
-    db: &Database,
-    repo_id: &str,
-    snapshot: &str,
-    sha: &str,
-) -> Result<(Option<u64>, u32), Error> {
+) -> Result<CommitPosition, Error> {
     if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(failure("invalid commit SHA"));
     }
+    validate_snapshot(snapshot)?;
     let sha = sha.to_ascii_lowercase();
     let key = key(repo_id)?;
     let read = db.begin_read().map_err(failure)?;
-    let metadata = read.open_table(META).map_err(failure)?;
-    let value = metadata
-        .get(key.as_slice())
-        .map_err(failure)?
-        .ok_or_else(|| failure("commit index has not begun"))?;
+    let metadata = match read.open_table(META) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(CommitPosition::NotReady),
+        Err(error) => return Err(failure(error)),
+    };
+    let Some(value) = metadata.get(key.as_slice()).map_err(failure)? else {
+        return Ok(CommitPosition::NotReady);
+    };
     let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
-    require_snapshot(&status, snapshot)?;
+    if status.snapshot != snapshot {
+        return Ok(CommitPosition::NotReady);
+    }
+    let table = match read.open_table(POSITIONS) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(CommitPosition::NotReady),
+        Err(error) => return Err(failure(error)),
+    };
     let mapping = row_order(&read, &key)?;
-    let table = read.open_table(POSITIONS).map_err(failure)?;
-    let mut reads = 2u32;
     let candidate =
         table.get((key.as_slice(), sha.as_str())).map_err(failure)?.map(|value| value.value());
-    reads += 1;
     let position = candidate
         .map(|physical| mapping.logical(physical))
         .transpose()?
         .flatten()
         .filter(|position| *position < status.indexed_count);
     let Some(position) = position else {
-        let covered = table
-            .get((key.as_slice(), ""))
-            .map_err(failure)?
-            .map(|value| value.value())
-            .ok_or_else(|| failure("commit positions are not indexed"))?;
-        reads += 1;
-        if covered < status.indexed_count {
-            return Err(failure("commit positions are not indexed yet"));
-        }
-        return Ok((None, reads));
+        let covered = table.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
+        return Ok(match covered {
+            Some(covered) if covered >= status.indexed_count => CommitPosition::Absent,
+            _ => CommitPosition::NotReady,
+        });
     };
     let rows = read.open_table(ROWS).map_err(failure)?;
     let content = read.open_table(NODES).map_err(failure)?;
     let held = match rows.get((key.as_slice(), mapping.physical(position)?)).map_err(failure)? {
         Some(value) => {
-            reads += 1;
             let oid = row_oid(value.value())?;
-            oid == sha && {
-                reads += 1;
-                content.get((key.as_slice(), oid)).map_err(failure)?.is_some()
-            }
+            oid == sha && content.get((key.as_slice(), oid)).map_err(failure)?.is_some()
         }
         None => false,
     };
-    Ok((held.then_some(position), reads))
+    Ok(if held { CommitPosition::Found(position) } else { CommitPosition::Absent })
 }
 
 pub fn cleanup_commit_index_batch(

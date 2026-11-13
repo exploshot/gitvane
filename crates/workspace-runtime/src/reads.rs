@@ -1485,11 +1485,8 @@ fn dispatch_read(
             Ok(ReadResult::WorkingFile(git_engine::read_working_file(path, &file)?))
         }
         ReadOperation::FileHistory { path: file, revision } => {
-            let history_admission = services
-                .history_index
-                .as_ref()
-                .map(|_| authority.history_admission())
-                .transpose()?;
+            let history_admission =
+                services.history_index.as_ref().map(|_| authority.history_admission());
             Ok(ReadResult::FileHistory(crate::file_inspection::history(
                 path,
                 &file,

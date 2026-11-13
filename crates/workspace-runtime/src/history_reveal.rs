@@ -11,9 +11,11 @@ pub const REVEAL_LEAD_ROWS: u64 = 80;
 pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const INDEX_RETRY_LIMIT: u32 = 100;
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
+pub const INDEX_SETTLE_DEADLINE: Duration = Duration::from_secs(120);
 
 const WINDOW_MISSES_COMMIT: &str = "history window does not contain the revealed commit";
 const WINDOW_LAYOUT_MISMATCH: &str = "history window layout does not match its commits";
+const INDEX_NOT_SETTLED: &str = "history index did not settle before the deadline";
 const CURSOR_POSITION_INVALID: &str = "history cursor position is not a row number";
 
 #[derive(Debug)]
@@ -92,6 +94,7 @@ where
     F: Future<Output = Result<ReadResult>>,
 {
     let mut index_settled = false;
+    let deadline = tokio::time::Instant::now() + INDEX_SETTLE_DEADLINE;
     loop {
         let position = read(ReadOperation::CommitPosition {
             snapshot: snapshot.to_owned(),
@@ -107,6 +110,11 @@ where
             .into_commit_index_progress()?;
         if progress.is_complete {
             index_settled = true;
+        } else if tokio::time::Instant::now() >= deadline {
+            return Err(Error::GraphCursorRejected {
+                snapshot_id: snapshot.to_owned(),
+                detail: INDEX_NOT_SETTLED.to_owned(),
+            });
         } else {
             tokio::time::sleep(INDEX_POLL_INTERVAL).await;
         }

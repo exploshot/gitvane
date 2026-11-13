@@ -94,7 +94,7 @@ impl HistoryAdmission {
         scope.validate_repository_admission(&admission)?;
         Ok(Self { scope, admission, owner })
     }
-    pub fn already_validated(
+    pub(crate) fn already_validated(
         scope: Arc<RepositoryScope>,
         admission: Arc<RepositoryAdmission>,
         owner: HistoryOwner,
@@ -121,14 +121,10 @@ where
                 .and_then(|private_runtime| private_runtime.block_on(operation)),
         );
     }
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    runtime.spawn(async move {
-        let _ = sender.send(tokio::spawn(operation).await);
-    });
-    match receiver.blocking_recv() {
-        Ok(Ok(outcome)) => Some(outcome),
-        Ok(Err(joined)) if joined.is_panic() => Some(Err(invalid(HISTORY_WORKER_PANICKED))),
-        Ok(Err(_)) | Err(_) => None,
+    match runtime.block_on(runtime.spawn(operation)) {
+        Ok(outcome) => Some(outcome),
+        Err(joined) if joined.is_panic() => Some(Err(invalid(HISTORY_WORKER_PANICKED))),
+        Err(_) => None,
     }
 }
 
@@ -2475,7 +2471,10 @@ impl HistoryIndexService {
             }
             (entry.store_key.clone(), Arc::clone(&entry.cancel), entry.authority.clone())
         };
-        let position = store::get_commit_position(&self.db, &key, snapshot, sha)?;
+        let position = match store::get_commit_position(&self.db, &key, snapshot, sha)? {
+            store::CommitPosition::Found(position) => Some(position),
+            store::CommitPosition::Absent | store::CommitPosition::NotReady => None,
+        };
         if cancel.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }

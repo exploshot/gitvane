@@ -194,12 +194,7 @@ impl RepositoryView {
                 self.open_working_file(path, WorkdirFileAction::Reveal, cx)
             }
             ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
-            ContextEffect::OpenIssue(target) => {
-                self.act_on_issue(&target, IssuesAction::OpenIssue, cx)
-            }
-            ContextEffect::StartIssueWork(target) => {
-                self.act_on_issue(&target, IssuesAction::StartWork, cx)
-            }
+            ContextEffect::Issue(target, action) => self.act_on_issue(&target, action, cx),
         }
     }
 

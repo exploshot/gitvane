@@ -84,7 +84,7 @@ fn issue_rows(
                 &entry.actions,
                 |label| issue_action_id(index, label),
                 on_action,
-                false,
+                true,
             )
             .id(SharedString::from(issue_row_id(index)))
             .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))

@@ -60,6 +60,17 @@ impl RepositoryView {
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
             ManagementAction::DropStash(index) => self.management.request_drop(index),
             ManagementAction::RemoveBranch(index) => self.management.request_branch_removal(index),
+            ManagementAction::PopStash(index) => {
+                let plan = match &self.state {
+                    RepositoryState::Ready(data) => {
+                        ManagementModel::pop_stash(&data.stashes, index)
+                    }
+                    _ => None,
+                };
+                if let Some(plan) = plan {
+                    self.spawn_management_plan(plan, cx);
+                }
+            }
             ManagementAction::ApplyStash(index) => {
                 let plan = match &self.state {
                     RepositoryState::Ready(data) => {

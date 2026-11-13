@@ -162,6 +162,8 @@ mod preview_configuration;
 mod profile_writer;
 #[path = "../pull_request_inbox_gate.rs"]
 mod pull_request_inbox_gate;
+#[path = "../read_invalidation.rs"]
+mod read_invalidation;
 #[path = "../read_lane_isolation.rs"]
 mod read_lane_isolation;
 #[path = "../reads.rs"]

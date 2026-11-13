@@ -1263,7 +1263,6 @@ pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_EMPTY_SELECTOR: &str = "stack-empty";
 pub const STACK_UNAVAILABLE_SELECTOR: &str = "stack-unavailable";
 pub const STACK_RAIL_SELECTOR: &str = "stack-rail";
-pub const STACK_RAIL_EMPTY_SELECTOR: &str = "stack-rail-empty";
 pub const STACK_TITLE_SELECTOR: &str = "stack-title";
 pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
 pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";

@@ -6,10 +6,10 @@ use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, AsyncApp, ClickEvent, ClipboardItem, Context, Div, Entity, EventEmitter,
-    FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful, WeakEntity, Window, div, px,
-    rgb,
+    AnyElement, App, AsyncApp, Canvas, ClickEvent, ClipboardItem, Context, Div, Entity,
+    EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, ScrollHandle, SharedString, Stateful,
+    WeakEntity, Window, div, px, rgb,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -22,8 +22,8 @@ use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
 use crate::atoms::{
     ClickHandler, FocusRing, IconButtonKind, IconName, SurfaceVariant, action_button, edited_query,
-    edited_text, icon_button, muted_text, scrolled_rows, scrolled_top, search_field, split_gutter,
-    split_handle, surface, text_input, toolbar_divider, viewport_rows,
+    edited_text, escape_listener, icon_button, muted_text, scrolled_rows, scrolled_top,
+    search_field, split_gutter, split_handle, surface, text_input, toolbar_divider, viewport_rows,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -798,6 +798,21 @@ impl RepositoryView {
                 .children(self.settings_panel(window, cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
         })
+    }
+
+    fn escape_listener(&self, cx: &mut Context<Self>) -> Option<Canvas<()>> {
+        let entity = cx.entity();
+        if self.graph_menu.is_some() {
+            Some(escape_listener(Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| view.close_ref_menu(cx))
+            })))
+        } else if self.management.tab().is_some() {
+            Some(escape_listener(Rc::new(move |cx: &mut App| {
+                entity.update(cx, |view, cx| view.management_action(ManagementAction::Close, cx))
+            })))
+        } else {
+            None
+        }
     }
 
     fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
@@ -3673,23 +3688,6 @@ async fn follow(
 
 impl Render for RepositoryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.graph_menu.is_some() {
-            let entity = cx.entity();
-            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
-                    entity.update(cx, |view, cx| view.close_ref_menu(cx));
-                }
-            });
-        }
-        if self.management.tab().is_some() {
-            let entity = cx.entity();
-            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
-                    entity
-                        .update(cx, |view, cx| view.management_action(ManagementAction::Close, cx));
-                }
-            });
-        }
         if matches!(self.state, RepositoryState::Ready(_)) {
             self.graph.set_wip(self.graph_worktrees());
             self.graph_columns.set_lane_count(self.graph.lane_count());
@@ -3751,6 +3749,7 @@ impl Render for RepositoryView {
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_drag(cx)),
             )
+            .children(self.escape_listener(cx))
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))

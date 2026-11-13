@@ -1,18 +1,18 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Canvas, Div, KeyDownEvent, SharedString, Stateful, canvas, div, px};
+use gpui::{AnyElement, App, Div, SharedString, Stateful, div, px};
 use shared_types::{RemoteEntry, RepositoryCommandOptions};
 
 use crate::atoms::{
     ActionHandler, BadgeTone, ClickHandler, FocusRing, IconName, action_button, action_click,
-    badge, control_button, muted_text, text_action, toggle, toolbar_divider,
+    badge, control_button, escape_listener, muted_text, text_action, toggle, toolbar_divider,
 };
 use crate::copy;
 use crate::element_ids::{
     COMMAND_CLOSE_ID, COMMAND_PANEL_SELECTOR, COMMAND_POLICY_ID, COMMAND_PRUNE_ID,
-    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, KEY_ESCAPE, REMOTE_HOST_SELECTOR,
-    command_choice_id, command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
+    COMMAND_REMOTE_ID, COMMAND_SUBMIT_ID, COMMAND_TAGS_ID, REMOTE_HOST_SELECTOR, command_choice_id,
+    command_options_id, command_run_id, toolbar_action_id, toolbar_menu_item_id,
 };
 use crate::model::{
     CommandAction, CommandKind, MenuAction, PULL_POLICIES, ToolbarAction, ToolbarMenu,
@@ -269,19 +269,9 @@ pub fn repository_toolbar_actions(
         .child(toolbar_button(ToolbarAction::Settings, state, handlers.toolbar))
 }
 
-fn close_on_escape(on_action: &CommandHandler) -> Canvas<()> {
+fn close_command(on_action: &CommandHandler) -> Rc<dyn Fn(&mut App)> {
     let on_action = Rc::clone(on_action);
-    canvas(
-        |_, _, _| (),
-        move |_, _, window, _| {
-            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
-                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
-                    on_action(CommandAction::Close, cx);
-                    cx.stop_propagation();
-                }
-            })
-        },
-    )
+    Rc::new(move |cx: &mut App| on_action(CommandAction::Close, cx))
 }
 
 fn command_panel(
@@ -366,7 +356,7 @@ fn command_panel(
         .gap_2()
         .px(px(theme::PANEL_PADDING_X_PX))
         .py_2()
-        .child(close_on_escape(on_action).absolute().size_0())
+        .child(escape_listener(close_command(on_action)).absolute().size_0())
         .children(rows)
         .child(
             div()

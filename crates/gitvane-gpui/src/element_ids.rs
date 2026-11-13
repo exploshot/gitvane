@@ -406,6 +406,11 @@ pub const CENTRE_TAB_CHANGES_ID: &str = "centre-tab-changes";
 pub const HISTORY_ACTIONS_ID: &str = "history-actions";
 pub const HISTORY_PURGE_MENU_ID: &str = "history-purge-menu";
 pub const HISTORY_COMPARE_ID: &str = "history-compare";
+pub const HISTORY_COMPARE_FORM_MENU_ID: &str = "history-compare-form-menu";
+pub const COMPARE_OLD_INPUT_ID: &str = "compare-old-input";
+pub const COMPARE_NEW_INPUT_ID: &str = "compare-new-input";
+pub const COMPARE_LOAD_ID: &str = "compare-load";
+pub const COMPARE_FORM_SELECTOR: &str = "compare-form";
 pub const GRAPH_NO_MATCHES_SELECTOR: &str = "graph-no-matches";
 pub const GRAPH_LIST_ID: &str = "graph-list";
 pub const GRAPH_LIST_SELECTOR: &str = "graph-list";
@@ -1087,6 +1092,8 @@ pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
 pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
 pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
+pub const CONTEXT_SLUG_OPEN_DIFF: &str = "open-diff";
+pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))

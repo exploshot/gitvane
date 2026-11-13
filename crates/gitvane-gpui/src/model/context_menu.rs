@@ -32,6 +32,7 @@ pub enum ContextTarget {
     Tag(String),
     Stash(StashEntry),
     Commit { sha: String, parents: usize, summary: String, body: Option<String> },
+    File { index: usize, path: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,8 @@ pub enum ContextCommand {
     ResetMixed,
     ResetHard,
     PopStash,
+    OpenDiff,
+    CopyPath,
 }
 
 impl ContextCommand {
@@ -89,6 +92,8 @@ impl ContextCommand {
             Self::ResetMixed => copy::MENU_RESET_MIXED,
             Self::ResetHard => copy::MENU_RESET_HARD,
             Self::PopStash => copy::MENU_POP_STASH,
+            Self::OpenDiff => copy::MENU_OPEN_DIFF,
+            Self::CopyPath => copy::MENU_COPY_PATH,
         }
     }
 
@@ -118,6 +123,8 @@ impl ContextCommand {
             Self::ResetMixed => ids::CONTEXT_SLUG_RESET_MIXED,
             Self::ResetHard => ids::CONTEXT_SLUG_RESET_HARD,
             Self::PopStash => ids::CONTEXT_SLUG_POP_STASH,
+            Self::OpenDiff => ids::CONTEXT_SLUG_OPEN_DIFF,
+            Self::CopyPath => ids::CONTEXT_SLUG_COPY_PATH,
         }
     }
 
@@ -164,7 +171,13 @@ impl ContextCommand {
             }
             Self::PopStash => Some((copy::JOB_CONTEXT_STASH, copy::STASH_POP_FAILED)),
             Self::Merge => Some((copy::JOB_MERGING, copy::MERGE_FAILED)),
-            Self::Rebase | Self::Push | Self::Pull | Self::CopyName | Self::CopySha => None,
+            Self::Rebase
+            | Self::Push
+            | Self::Pull
+            | Self::CopyName
+            | Self::CopySha
+            | Self::OpenDiff
+            | Self::CopyPath => None,
         }
     }
 }
@@ -179,6 +192,7 @@ pub struct ContextItem {
 pub enum ContextEffect {
     Plan(OperationPlan),
     Copy(String),
+    OpenFile(usize),
     Rebase { upstream: String, head: String },
     Run(CommandKind),
 }
@@ -210,6 +224,7 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         }
         ContextTarget::Tag(_) => vec![item(C::DeleteTag, true), item(C::CopyName, true)],
         ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
+        ContextTarget::File { .. } => vec![item(C::OpenDiff, true), item(C::CopyPath, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
             let linear = has_head && *parents == SINGLE_PARENT_COUNT;
@@ -284,6 +299,8 @@ pub fn effect(
             Ok(ContextEffect::Copy(branch.name.clone()))
         }
         (ContextTarget::Tag(name), C::CopyName) => Ok(ContextEffect::Copy(name.clone())),
+        (ContextTarget::File { index, .. }, C::OpenDiff) => Ok(ContextEffect::OpenFile(*index)),
+        (ContextTarget::File { path, .. }, C::CopyPath) => Ok(ContextEffect::Copy(path.clone())),
         (ContextTarget::Branch(branch), C::Merge) => {
             head.ok_or(OperationRefusal::NoCurrentBranch)?;
             plan(

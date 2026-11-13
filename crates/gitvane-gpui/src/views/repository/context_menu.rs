@@ -50,6 +50,20 @@ impl RepositoryView {
         self.open_context_menu(target, position, cx);
     }
 
+    pub(super) fn open_file_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .detail
+            .file(index)
+            .map(|file| ContextTarget::File { index, path: file.title.to_string() })
+            .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        self.open_context_menu(target, position, cx);
+    }
+
     fn open_context_menu(
         &mut self,
         target: Result<ContextTarget, &'static str>,
@@ -97,6 +111,7 @@ impl RepositoryView {
         match effect {
             ContextEffect::Plan(plan) => self.spawn_plan(plan, cx),
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            ContextEffect::OpenFile(index) => self.select_file(index, cx),
             ContextEffect::Rebase { upstream, head } => self.spawn_rebase_build(upstream, head, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
         }

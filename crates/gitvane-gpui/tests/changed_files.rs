@@ -89,7 +89,11 @@ struct Host {
 
 impl Render for Host {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let actions = DetailActions { on_file: Rc::new(|_, _| {}), on_intent: Rc::new(|_, _| {}) };
+        let actions = DetailActions {
+            on_file: Rc::new(|_, _| {}),
+            on_file_context: Rc::new(|_, _, _| {}),
+            on_intent: Rc::new(|_, _| {}),
+        };
         commit_detail(
             &CommitDetail {
                 model: &self.detail,

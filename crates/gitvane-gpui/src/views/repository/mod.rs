@@ -27,9 +27,10 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPOSER_AUTHOR_EMAIL_ID,
-    COMPOSER_AUTHOR_NAME_ID, COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID,
-    DISCARD_CONFIRMATION, GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_ID,
+    BRANCH_SWITCHER_ID, CODE_SEARCH_INPUT_ID, CODE_SEARCH_TOGGLE_ID, COMPARE_NEW_INPUT_ID,
+    COMPARE_OLD_INPUT_ID, COMPOSER_AUTHOR_EMAIL_ID, COMPOSER_AUTHOR_NAME_ID,
+    COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
+    GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
@@ -45,22 +46,22 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    ComposerField, ComposerModel, ComposerRefusal, ContextIntent, ContextLoad, ContextMenu,
-    DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect, DiffLayout, DiffModel,
-    DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, HeadChip, HistoryPurgeModel,
-    HunkAction as HunkKind, InsightsModel, InspectionEffect, InspectionMode, IssuesModel,
-    LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction, ManagementModel, ManagementTab,
-    MenuAction, MenuChoice, OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView,
-    RefSectionKind, RemoteHostState, RepositoryData, RepositoryPullRequestsModel,
-    RepositorySettingsAction, RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut,
-    RepositorySubview, RepositorySurface, RepositorySurfaces, RowView, SelectionChecks,
-    SelectionGesture, SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout,
-    SplitSide, StackModel, SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness,
-    WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation, WorkingTreeModel,
-    WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label,
-    row_scroll_offset_px, sidebar_sections, unavailable_line, watch_start_effect, worktree_rows,
-    worktree_status_targets,
+    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextIntent,
+    ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect,
+    DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn,
+    GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus,
+    HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
+    InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, ManagementAction,
+    ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel, PageEffect,
+    PageRequest, PurgeAction, RefRowView, RefSectionKind, RemoteHostState, RepositoryData,
+    RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
+    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
+    RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
+    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
+    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
+    WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout, WorktreeRowView,
+    remote_host_label, row_scroll_offset_px, sidebar_sections, unavailable_line,
+    watch_start_effect, worktree_rows, worktree_status_targets,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -70,14 +71,14 @@ use crate::molecules::{
 };
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer,
-    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
-    LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
-    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
-    repository_toolbar_actions, source_editor, working_tree,
+    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, CompareRun,
+    DetailActions, DetailIntent, DiffViewer, FileAction, FileContext, FocusAction, HunkAction,
+    IntentAction, LayoutAction, LineAction, MenuHandler, RefAct, RefHover, SelectRef,
+    SidebarActions, SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler,
+    ToolbarHandlers, ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction,
+    WorkingRowAction, WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail,
+    commit_graph, commit_rows_scope, compare_form_panel, diff_viewer, discard_confirmation,
+    inspector_panel, repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -162,6 +163,9 @@ pub struct RepositoryView {
     graph_columns: GraphColumns,
     code_search: CodeSearchModel,
     code_search_focus: FocusHandle,
+    compare_form: CompareForm,
+    compare_old_focus: FocusHandle,
+    compare_new_focus: FocusHandle,
     card: CommitCard,
     rows_focus: FocusHandle,
     graph_menu: Option<String>,
@@ -310,6 +314,9 @@ impl RepositoryView {
             graph_columns: GraphColumns::default(),
             code_search: CodeSearchModel::default(),
             code_search_focus: cx.focus_handle(),
+            compare_form: CompareForm::default(),
+            compare_old_focus: cx.focus_handle(),
+            compare_new_focus: cx.focus_handle(),
             card: CommitCard::default(),
             rows_focus: cx.focus_handle(),
             graph_menu: None,
@@ -858,6 +865,67 @@ impl RepositoryView {
             self.load_compare(old, new, cx);
             cx.notify();
         }
+    }
+
+    fn open_compare_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history_menu_open = false;
+        if self.compare_form.is_open() {
+            self.compare_form.close();
+        } else {
+            self.compare_form.open();
+            window.focus(&self.compare_old_focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn run_compare_form(&mut self, cx: &mut Context<Self>) {
+        let Some((old, new)) = self.compare_form.request() else {
+            return;
+        };
+        let subject = copy::compare_subject(&old, &new);
+        self.dependencies.clear();
+        let loading = self.runtime.compare_diff(self.path.clone(), old, new);
+        self.load_diff_with(&subject, loading, cx);
+        self.open_diff(cx);
+        cx.notify();
+    }
+
+    fn compare_input(
+        &self,
+        field: CompareField,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let (id, placeholder, focus) = match field {
+            CompareField::Old => {
+                (COMPARE_OLD_INPUT_ID, copy::COMPARE_OLD_PLACEHOLDER, &self.compare_old_focus)
+            }
+            CompareField::New => {
+                (COMPARE_NEW_INPUT_ID, copy::COMPARE_NEW_PLACEHOLDER, &self.compare_new_focus)
+            }
+        };
+        search_field(id, self.compare_form.text(field), placeholder, focus.is_focused(window))
+            .track_focus(focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, window, cx| {
+                    let target = match field {
+                        CompareField::Old => &this.compare_old_focus,
+                        CompareField::New => &this.compare_new_focus,
+                    };
+                    window.focus(target, cx)
+                }),
+            )
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ENTER {
+                    this.run_compare_form(cx);
+                } else if let Some(text) =
+                    edited_query(this.compare_form.text(field), &event.keystroke)
+                {
+                    this.compare_form.edit(field, text);
+                    cx.notify();
+                }
+            }))
     }
 
     fn compare_with_current(&mut self, cx: &mut Context<Self>) {
@@ -2344,7 +2412,16 @@ impl RepositoryView {
                 this.purge_action(PurgeAction::Open, cx);
             }),
         );
-        let panel = self.history_menu_open.then(|| purge.into_any_element());
+        let compare_form = menu_row(
+            HISTORY_COMPARE_FORM_MENU_ID,
+            copy::COMPARE_FORM_ACTION,
+            true,
+            false,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.open_compare_form(window, cx)),
+        );
+        let panel = self
+            .history_menu_open
+            .then(|| div().flex().flex_col().child(compare_form).child(purge).into_any_element());
         let menu = dropdown_host(
             icon_button(
                 HISTORY_ACTIONS_ID,
@@ -3159,6 +3236,18 @@ impl RepositoryView {
             .code_search
             .is_open()
             .then(|| code_search_panel(div().child(code_input), &self.code_search, &code_handlers));
+        let compare_run: CompareRun = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| entity.update(cx, |view, cx| view.run_compare_form(cx)))
+        };
+        let compare_panel = self.compare_form.is_open().then(|| {
+            compare_form_panel(
+                self.compare_input(CompareField::Old, window, cx),
+                self.compare_input(CompareField::New, window, cx),
+                &self.compare_form,
+                &compare_run,
+            )
+        });
         let toggle = icon_button(
             CODE_SEARCH_TOGGLE_ID,
             IconName::Search,
@@ -3235,13 +3324,26 @@ impl RepositoryView {
             )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.graph_key(event, cx)))
             .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| this.dismiss_commit_card(cx)));
-        let history =
-            div().flex().flex_col().flex_1().min_w_0().min_h_0().children(code_panel).child(rows);
+        let history = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .children(code_panel)
+            .children(compare_panel)
+            .child(rows);
         let bar = self.centre_bar(toggle, search, cx);
         let on_file: FileAction = {
             let entity = entity.clone();
             Rc::new(move |index: usize, cx: &mut App| {
                 entity.update(cx, |view, cx| view.select_file(index, cx));
+            })
+        };
+        let on_file_context: FileContext = {
+            let entity = entity.clone();
+            Rc::new(move |index: usize, position: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.open_file_menu(index, position, cx));
             })
         };
         let on_intent: IntentAction = {
@@ -3265,7 +3367,7 @@ impl RepositoryView {
                     inspection_scroll: &self.inspection_scroll,
                     layout: &self.inspector,
                 },
-                &DetailActions { on_file, on_intent },
+                &DetailActions { on_file, on_file_context, on_intent },
             )
         };
         let body = match self.centre_tab {

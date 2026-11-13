@@ -7,6 +7,7 @@ mod command_palette;
 mod commit_composer;
 mod commit_detail;
 mod commit_graph;
+mod compare_form;
 mod consent_dialog;
 mod context_menu;
 mod dependency_insights;
@@ -49,13 +50,14 @@ pub use code_search::{CodeSearchHandlers, code_search_panel};
 pub use command_palette::{PickHandler, command_palette};
 pub use commit_composer::{AuthorFields, CommitComposer, commit_composer};
 pub use commit_detail::{
-    CommitDetail, DetailActions, DetailIntent, FileAction, IntentAction, commit_detail,
-    inspector_panel,
+    CommitDetail, DetailActions, DetailIntent, FileAction, FileContext, IntentAction,
+    commit_detail, inspector_panel,
 };
 pub use commit_graph::{
     CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct,
     RefHover, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
+pub use compare_form::{CompareRun, compare_form_panel};
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};
 pub use dependency_insights::dependency_banner;

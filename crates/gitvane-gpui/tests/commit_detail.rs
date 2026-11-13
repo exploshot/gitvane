@@ -561,6 +561,7 @@ impl Render for DetailHost {
         let intents = Rc::clone(&self.intents);
         let actions = DetailActions {
             on_file: Rc::new(|_, _| {}),
+            on_file_context: Rc::new(|_, _, _| {}),
             on_intent: Rc::new(move |intent, _| intents.borrow_mut().push(intent)),
         };
         commit_detail(

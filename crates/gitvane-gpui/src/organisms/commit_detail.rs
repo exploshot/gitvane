@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FontWeight, ScrollHandle, SharedString, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, FontWeight, MouseButton, MouseDownEvent, Pixels, Point, ScrollHandle,
+    SharedString, div, px, rgb,
+};
 
 use crate::atoms::{
     ClickHandler, IconName, SurfaceVariant, icon, muted_text, scrolled_rows, surface, text_action,
@@ -26,6 +29,7 @@ use crate::molecules::{
 use crate::theme;
 
 pub type FileAction = Rc<dyn Fn(usize, &mut App)>;
+pub type FileContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DetailIntent {
@@ -43,6 +47,7 @@ pub type IntentAction = Rc<dyn Fn(DetailIntent, &mut App)>;
 
 pub struct DetailActions {
     pub on_file: FileAction,
+    pub on_file_context: FileContext,
     pub on_intent: IntentAction,
 }
 
@@ -105,6 +110,7 @@ fn detail_row(
     match row {
         DetailRow::File { index, depth, label } => {
             let action = Rc::clone(&actions.on_file);
+            let context = Rc::clone(&actions.on_file_context);
             div()
                 .debug_selector(move || detail_file_selector(index))
                 .size_full()
@@ -117,6 +123,9 @@ fn detail_row(
                         model.selected() == Some(index),
                         move |_, _, cx| action(index, cx),
                     )
+                    .on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                        context(index, event.position, cx)
+                    })
                 }))
                 .into_any_element()
         }

@@ -22,9 +22,9 @@ use gitvane_gpui::model::times::relative_short;
 use gitvane_gpui::model::{
     CardKey, CardMove, CentreTab, ChangeCounts, CodeSearchEffect, CodeSearchModel,
     CodeSearchStatus, CommitCard, CommitCardView, CommitSelection, GraphColumn, GraphColumns,
-    GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphStatus, PageEffect, PageRequest,
-    RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target, rail_width,
-    row_scroll_offset_px, scroll_into_view, short_ref_label, worktree_rows,
+    GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus, PageEffect,
+    PageRequest, RefTone, SelectionGesture, WorktreeReadout, WorktreeRowView, cursor_target,
+    rail_width, row_scroll_offset_px, scroll_into_view, short_ref_label, worktree_rows,
     worktree_status_targets,
 };
 use gitvane_gpui::model::{
@@ -1876,16 +1876,16 @@ fn scrolling_a_row_into_view_moves_the_minimum_distance() {
 #[test]
 fn the_display_rank_maps_back_to_the_commit_under_a_query() {
     let model = loaded(PAGE_ROWS);
-    assert_eq!(model.sha_at(7, ""), Some(sha(7).as_str()));
-    assert_eq!(model.sha_at(PAGE_ROWS, ""), None);
+    assert_eq!(model.anchor_sha_at(7, ""), Some(sha(7).as_str()));
+    assert_eq!(model.anchor_sha_at(PAGE_ROWS, ""), None);
     let query = "commit 4";
     let matches = model.match_count(query);
     assert!(matches >= 2);
     for rank in 0..matches {
-        let found = model.sha_at(rank, query).unwrap();
+        let found = model.anchor_sha_at(rank, query).unwrap();
         assert_eq!(model.display_index(found, query), Some(rank));
     }
-    assert_eq!(model.sha_at(matches, query), None);
+    assert_eq!(model.anchor_sha_at(matches, query), None);
 }
 #[test]
 fn hovering_opens_after_the_delay_and_leaving_cancels_a_pending_open() {
@@ -2138,7 +2138,7 @@ fn unavailable_tree(path: &str) -> WorktreeRowView {
 
 fn wip_rows_of(model: &GraphModel) -> Vec<GraphRow> {
     model
-        .rows(0..model.display_len(""), "")
+        .rows(0..model.display_len(), "")
         .into_iter()
         .filter(|row| matches!(row, GraphRow::Wip { .. }))
         .collect()
@@ -2148,7 +2148,7 @@ fn wip_rows_of(model: &GraphModel) -> Vec<GraphRow> {
 fn a_wip_row_is_a_hollow_node_with_a_dashed_edge_and_commit_rows_stay_solid() {
     let mut model = loaded(3);
     model.set_wip(vec![tree(CHECKOUT, ALL_COUNTS, true)]);
-    let rows = model.rows(0..model.display_len(""), "");
+    let rows = model.rows(0..model.display_len(), "");
     let wip = wip_rows_of(&model);
     assert_eq!(wip.len(), 1);
     let GraphRow::Wip { rail, .. } = &wip[0] else { unreachable!("filtered to WIP rows") };

@@ -12,6 +12,7 @@ pub const DEPENDENCY_STATUS_STALE: &str = "Advisory data is out of date";
 pub const DEPENDENCY_STATUS_OFFLINE: &str = "Advisory data is unavailable offline";
 pub const DEPENDENCY_STATUS_FAILED: &str = "Dependency analysis failed";
 pub const DEPENDENCY_STATUS_ABSENT: &str = "Advisory data is unavailable";
+pub const DEPENDENCY_STATUS_INVALID: &str = "Advisory data is invalid";
 pub const DEPENDENCY_NO_ADVISORIES: &str = "no advisories";
 pub const JOB_LOADING_DEPENDENCY_DETAIL: &str = "Loading dependency details";
 pub const JOB_SCANNING_DEPENDENCIES: &str = "Scanning dependencies online";

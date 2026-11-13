@@ -117,6 +117,21 @@ pub(super) fn status_copy(status: Option<DependencyInsightStatus>) -> (&'static 
     }
 }
 
+pub(super) fn insight_state(insight: &DependencyInsight) -> (&'static str, BadgeTone) {
+    match (&insight.status, &insight.provenance.freshness) {
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Stale) => {
+            (copy::DEPENDENCY_STATUS_STALE, BadgeTone::Warning)
+        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Absent) => {
+            (copy::DEPENDENCY_STATUS_ABSENT, BadgeTone::Neutral)
+        }
+        (DependencyInsightStatus::Clear, AdvisoryFreshness::Invalid) => {
+            (copy::DEPENDENCY_STATUS_INVALID, BadgeTone::Danger)
+        }
+        (status, _) => status_copy(Some(*status)),
+    }
+}
+
 fn row_view(file: &DependencyFileSummary) -> DependencyRowView {
     let (status, tone) = status_copy(file.status);
     DependencyRowView {
@@ -274,13 +289,25 @@ impl DependencyInsightsModel {
         self.scanned
     }
 
+    pub fn detail_loaded(&self, selected: &str) -> bool {
+        self.detail.as_ref().is_some_and(|detail| detail.path == selected)
+    }
+
+    pub fn needs_tokens(&self, selected: &str) -> bool {
+        !self.detail_loaded(selected)
+            && self
+                .summary
+                .as_ref()
+                .is_some_and(|summary| summary.files.iter().any(|file| file.path == selected))
+    }
+
     pub fn toggle_detail(&mut self, selected: &str) -> bool {
-        let was_open = self.detail_open(selected);
-        self.close_detail();
-        if !was_open {
-            self.detail_for = Some(selected.to_owned());
+        if self.detail_open(selected) {
+            self.detail_for = None;
+            return false;
         }
-        !was_open
+        self.detail_for = Some(selected.to_owned());
+        !self.detail_loaded(selected)
     }
 
     pub fn begin_detail(&mut self, scan: bool) -> Option<DependencyDetailLoad> {

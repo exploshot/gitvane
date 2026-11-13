@@ -2,11 +2,11 @@ use gpui::prelude::*;
 use gpui::{Div, div, px, rgb};
 
 use super::commit_hovercard::field;
-use super::hovercard_frame::{hovercard_frame, hovercard_header};
 use crate::atoms::HoverHandler;
 use crate::copy;
 use crate::element_ids::ISSUE_CARD_SELECTOR;
 use crate::model::IssueView;
+use crate::molecules::{hovercard_frame, hovercard_header};
 use crate::theme;
 
 pub fn issue_fields(view: &IssueView) -> Div {

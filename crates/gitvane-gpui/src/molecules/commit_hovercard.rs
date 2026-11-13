@@ -1,7 +1,6 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div, px, rgb};
 
-use super::hovercard_frame::hovercard_frame;
 use crate::atoms::{HoverHandler, IconName, avatar, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
@@ -9,7 +8,7 @@ use crate::element_ids::{
     COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
-use crate::molecules::{HashAction, hovercard_header};
+use crate::molecules::{HashAction, hovercard_frame, hovercard_header};
 use crate::theme;
 
 pub struct CommitHovercard<'a> {
@@ -164,10 +163,6 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .children(refs(card, on_copy))
         .children(status);
     hovercard_frame(COMMIT_CARD_ID, on_hover).child(
-        div()
-            .debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned())
-            .text_size(px(theme::COMMIT_CARD_TEXT_PX))
-            .child(header)
-            .child(content),
+        div().debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned()).child(header).child(content),
     )
 }

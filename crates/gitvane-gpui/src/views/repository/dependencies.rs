@@ -44,7 +44,9 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(summary) => {
-                self.dependencies.apply(generation, summary);
+                if self.dependencies.apply(generation, summary) {
+                    self.load_dependency_tokens(cx);
+                }
             }
             Err(error) => {
                 if self.dependencies.fail(generation) {
@@ -111,6 +113,15 @@ impl RepositoryView {
             DependencyAction::OpenSettings => cx.emit(RepositoryEvent::OpenDependencySettings),
         }
         cx.notify();
+    }
+
+    pub(super) fn load_dependency_tokens(&mut self, cx: &mut Context<Self>) {
+        let Some(selected) = self.detail.selected_path() else {
+            return;
+        };
+        if self.dependencies.needs_tokens(selected) {
+            self.load_dependency_detail(false, cx);
+        }
     }
 
     fn load_dependency_detail(&mut self, scan: bool, cx: &mut Context<Self>) {
@@ -193,11 +204,11 @@ impl RepositoryView {
                     };
                     self.report_operation_error(copy::DEPENDENCY_SYNC_FAILED, &error, cx);
                 }
-                let open = self
-                    .detail
-                    .selected_path()
-                    .is_some_and(|selected| self.dependencies.detail_open(selected));
-                if open {
+                let loaded = self.detail.selected_path().is_some_and(|selected| {
+                    self.dependencies.detail_open(selected)
+                        || self.dependencies.detail_loaded(selected)
+                });
+                if loaded {
                     let scan = self.dependencies.scanned();
                     self.load_dependency_detail(scan, cx);
                 }

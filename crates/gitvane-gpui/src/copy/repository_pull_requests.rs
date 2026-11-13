@@ -1,5 +1,4 @@
 pub const REPO_PR_OPEN: &str = "Pull requests";
-pub const REPO_PR_LOADING: &str = "Loading pull requests…";
 pub const REPO_PR_EMPTY: &str = "No open pull requests.";
 pub const REPO_PR_LOCAL_TITLE: &str = "Local pull requests";
 pub const REPO_PR_LOCAL_EMPTY: &str = "No local pull requests yet.";
@@ -46,7 +45,6 @@ pub const JOB_LOADING_REPO_PRS: &str = "Loading repository pull requests";
 pub const JOB_SYNCING_REPO_PRS: &str = "Syncing repository pull requests";
 pub const JOB_LOADING_CI_INSIGHTS: &str = "Loading CI trends";
 pub const CI_TITLE: &str = "CI trends";
-pub const CI_LOADING: &str = "Loading CI trends…";
 pub const CI_REFRESH: &str = "Refresh trends";
 pub const CI_ATTEMPTS_SUFFIX: &str = " observed attempts";
 pub const CI_FLAKY_CHECKS: &str = "Flaky checks";

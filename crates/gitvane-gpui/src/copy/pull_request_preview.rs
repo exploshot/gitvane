@@ -6,7 +6,7 @@ pub const PREVIEW_RETRY: &str = "Retry";
 pub const PREVIEW_STOP: &str = "Stop";
 pub const PREVIEW_REFRESH: &str = "Refresh";
 pub const PREVIEW_CLOSE: &str = "Close";
-pub const PREVIEW_OPENING: &str = "Preparing the preview…";
+pub const PREVIEW_UNAVAILABLE: &str = "Preview unavailable.";
 pub const PREVIEW_NO_CONFIGURATION: &str = "No preview configuration was found for this revision.";
 pub const PREVIEW_APPROVAL_REQUIRED: &str =
     "Approve the proposed configuration to start the preview.";
@@ -49,6 +49,7 @@ pub const PREVIEW_UNAVAILABLE_SESSION: &str = "The preview session is no longer 
 pub const PREVIEW_UNAVAILABLE_WORKSPACE: &str = "The preview workspace is unavailable.";
 pub const PREVIEW_UNAVAILABLE_GUEST: &str = "The preview guest runtime is not installed.";
 pub const PREVIEW_UNAVAILABLE_STORAGE: &str = "Preview storage is unavailable.";
+pub const PREVIEW_UNAVAILABLE_GROUP: &str = "pull-request-preview";
 pub const PREVIEW_OPEN_FAILED: &str = "Could not open the preview";
 pub const PREVIEW_APPROVE_FAILED: &str = "Could not approve the preview configuration";
 pub const PREVIEW_START_FAILED: &str = "Could not start the preview";

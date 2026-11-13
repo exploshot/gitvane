@@ -272,6 +272,18 @@ impl PreviewModel {
         }
     }
 
+    pub fn unavailable_message(&self) -> Option<&'static str> {
+        let reason = match self.body.as_ref()? {
+            PreviewBody::Unavailable(reason) => reason,
+            PreviewBody::Open(opened) => match &opened.session {
+                PreviewSessionOutcome::Unavailable(reason) => reason,
+                PreviewSessionOutcome::Session(_) | PreviewSessionOutcome::Absent => return None,
+            },
+            PreviewBody::Opening => return None,
+        };
+        Some(unavailable_line(*reason))
+    }
+
     pub fn panel(&self, selected: Option<u64>) -> Option<PreviewPanelView> {
         let number =
             self.number.or_else(|| selected.filter(|number| self.targets.contains_key(number)))?;
@@ -282,8 +294,8 @@ impl PreviewModel {
         };
         view.can_close = true;
         match body {
-            PreviewBody::Opening => view.notice = Some(copy::PREVIEW_OPENING),
-            PreviewBody::Unavailable(reason) => view.notice = Some(unavailable_line(*reason)),
+            PreviewBody::Opening => {}
+            PreviewBody::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
             PreviewBody::Open(opened) => self.fill_open(&mut view, opened),
         }
         Some(view)
@@ -331,9 +343,7 @@ impl PreviewModel {
                 view.dropped_log_bytes = session.dropped_log_bytes;
                 view.retry = session.phase == PreviewPhase::Failed;
             }
-            PreviewSessionOutcome::Unavailable(reason) => {
-                view.notice = Some(unavailable_line(*reason));
-            }
+            PreviewSessionOutcome::Unavailable(_) => view.notice = Some(copy::PREVIEW_UNAVAILABLE),
             PreviewSessionOutcome::Absent => {}
         }
     }

@@ -6,6 +6,7 @@ use workspace_runtime::preview::PreviewReview;
 use super::RepositoryView;
 use crate::copy;
 use crate::jobs::track;
+use crate::messages::{MessageKey, MessageKind};
 use crate::model::PreviewAction;
 use crate::runtime::RuntimeFuture;
 
@@ -82,6 +83,18 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn sync_preview_message(&mut self, cx: &mut Context<Self>) {
+        let group = format!("{}:{}", copy::PREVIEW_UNAVAILABLE_GROUP, self.path.display());
+        let line = self.repository_pull_requests.preview().unavailable_message();
+        self.messages.update(cx, |messages, cx| {
+            messages.dismiss_group(&group, cx);
+            if let Some(line) = line {
+                let key = MessageKey { group, kind: MessageKind::PreviewUnavailable, code: None };
+                messages.push_keyed(key, line, None, cx);
+            }
+        });
+    }
+
     fn finish_open(
         &mut self,
         number: u64,
@@ -138,7 +151,10 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     match outcome {
-                        Ok(value) => apply(view, value),
+                        Ok(value) => {
+                            apply(view, value);
+                            view.sync_preview_message(cx);
+                        }
                         Err(error) => {
                             view.repository_pull_requests.preview_mut().fail(number);
                             view.report_operation_error(failure, &error, cx);

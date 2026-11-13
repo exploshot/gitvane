@@ -126,10 +126,8 @@ fn main() {
         Err(error) => fail(STAGE_PROVIDERS, error),
     };
     let pull_requests = Arc::new(PullRequestRuntime::new(handle.clone(), environment));
-    let restoring = Arc::clone(&session);
     let runtime = DashboardRuntime::from_session(handle.clone(), session);
     runtime.activate();
-    handle.spawn(async move { restoring.restore_grants().await });
     let lifecycle = runtime.clone();
     let gate = Rc::new(QuitGate::default());
     let lifecycle_gate = Rc::clone(&gate);
@@ -163,6 +161,7 @@ fn main() {
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(TRAFFIC_LIGHT_X_PX), px(TRAFFIC_LIGHT_Y_PX))),
             }),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
@@ -227,9 +226,10 @@ fn main() {
                 }),
             }
             cx.new(|cx| {
-                let shell = AppShell::with_registry(dashboard, messages, registry, cx)
+                let mut shell = AppShell::with_registry(dashboard, messages, registry, cx)
                     .with_repository(repository_runtime, cx)
                     .with_settings(settings_store, managed_backend.clone(), cx);
+                shell.restore_tabs(cx);
                 shell.watch_profile_writer(cx);
                 shell
             })

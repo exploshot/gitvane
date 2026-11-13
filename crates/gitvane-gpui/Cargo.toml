@@ -277,3 +277,11 @@ path = "tests/account_change_pull_requests.rs"
 [[test]]
 name = "pull_request_poll_backoff"
 path = "tests/pull_request_poll_backoff.rs"
+
+[[test]]
+name = "tab_model"
+path = "tests/tab_model.rs"
+
+[[test]]
+name = "tab_drag"
+path = "tests/tab_drag.rs"

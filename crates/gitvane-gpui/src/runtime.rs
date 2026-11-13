@@ -462,6 +462,14 @@ impl RepositoryRuntime {
         self.session.granted_common(path)
     }
 
+    pub fn restore_grants(&self) -> RuntimeFuture<()> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session.restore_grants().await;
+            Ok(())
+        })
+    }
+
     pub fn load(&self, path: PathBuf) -> RuntimeFuture<RepositoryData> {
         let session = Arc::clone(&self.session);
         session.invalidate_reads();

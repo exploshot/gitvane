@@ -1,7 +1,11 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, Div, SharedString, div, px, rgb};
+use gpui::{
+    AnyElement, App, Bounds, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Window, div,
+    px, rgb,
+};
 
 use crate::atoms::{
     ActionHandler, IconButtonKind, IconName, action_click, icon, icon_button, pressable,
@@ -10,24 +14,29 @@ use crate::atoms::{
 use crate::copy;
 use crate::element_ids::{
     NAV_BACK_ID, NAV_FORWARD_ID, SOURCE_CLONE_ID, SOURCE_MENU_ID, SOURCE_OPEN_ID, SOURCE_REMOTE_ID,
-    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_MENU_REPOSITORY_ID, TAB_NEW_ID,
-    TAB_REPOSITORY_ID,
+    TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID, TAB_STRIP_SELECTOR,
+    tab_menu_repository_id, tab_repository_id,
 };
-use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus};
+use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
-    DropdownAlign, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row, split_button,
-    window_controls, workspace_tab,
+    DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row,
+    perform_window_control, split_button, window_controls, workspace_tab,
 };
 use crate::theme;
 
 pub struct RepositoryTab {
     pub label: SharedString,
     pub status: TabStatus,
+    pub offset_px: f32,
 }
+
+pub type TabPressHandler = Rc<dyn Fn(usize, &MouseDownEvent, &mut Window, &mut App)>;
+pub type TabBoundsSink = Rc<RefCell<Vec<Bounds<Pixels>>>>;
 
 pub struct TabStrip<'a> {
     pub entries: &'a [ShellEntry],
-    pub repository: Option<RepositoryTab>,
+    pub repositories: Vec<RepositoryTab>,
+    pub bounds_sink: TabBoundsSink,
     pub maximized: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -37,36 +46,49 @@ pub struct TabStrip<'a> {
 
 struct Tab {
     entry: ShellEntry,
-    id: &'static str,
-    menu_id: &'static str,
+    id: SharedString,
+    menu_id: SharedString,
     icon: IconName,
     label: SharedString,
-    status: Option<TabStatus>,
+    repository: Option<TabRepository>,
+    offset_px: f32,
+    action: ChromeAction,
+    close: ChromeAction,
 }
 
 fn tabs(props: &TabStrip) -> Vec<Tab> {
     props
         .entries
         .iter()
-        .filter_map(|entry| match entry.kind {
-            ShellEntryKind::Dashboard => Some(Tab {
+        .filter_map(|entry| match entry.tab {
+            None => Some(Tab {
                 entry: *entry,
-                id: TAB_DASHBOARD_ID,
-                menu_id: TAB_MENU_DASHBOARD_ID,
+                id: SharedString::from(TAB_DASHBOARD_ID),
+                menu_id: SharedString::from(TAB_MENU_DASHBOARD_ID),
                 icon: IconName::House,
                 label: SharedString::from(copy::TAB_DASHBOARD),
-                status: None,
+                repository: None,
+                offset_px: 0.0,
+                action: ChromeAction::Select(entry.page),
+                close: ChromeAction::Select(entry.page),
             }),
-            ShellEntryKind::Repository => props.repository.as_ref().map(|repository| Tab {
+            Some(index) => props.repositories.get(index).map(|repository| Tab {
                 entry: *entry,
-                id: TAB_REPOSITORY_ID,
-                menu_id: TAB_MENU_REPOSITORY_ID,
+                id: tab_repository_id(index),
+                menu_id: tab_menu_repository_id(index),
                 icon: IconName::Folder,
                 label: repository.label.clone(),
-                status: Some(repository.status.clone()),
+                repository: Some(TabRepository { index, status: repository.status.clone() }),
+                offset_px: repository.offset_px,
+                action: ChromeAction::SelectTab(index),
+                close: ChromeAction::CloseTab(index),
             }),
         })
         .collect()
+}
+
+fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
+    element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 fn navigation(props: &TabStrip, on_action: &ActionHandler<ChromeAction>) -> Div {
@@ -97,13 +119,14 @@ fn overflow(tabs: &[Tab], open: bool, on_action: &ActionHandler<ChromeAction>) -
             .flex()
             .flex_col()
             .children(tabs.iter().map(|tab| {
-                let id = tab.menu_id;
-                div().debug_selector(move || id.to_owned()).child(menu_row(
+                let id = tab.menu_id.clone();
+                let selector = id.to_string();
+                div().debug_selector(move || selector.clone()).child(menu_row(
                     id,
                     tab.label.clone(),
                     true,
                     false,
-                    action_click(on_action, ChromeAction::Select(tab.entry.page)),
+                    action_click(on_action, tab.action),
                 ))
             }))
             .into_any_element()
@@ -194,21 +217,38 @@ pub fn tab_strip(
     props: TabStrip,
     on_action: &ActionHandler<ChromeAction>,
     on_window: &WindowControlHandler,
+    on_press: &TabPressHandler,
 ) -> Div {
     let tabs = tabs(&props);
+    let bounds_sink = Rc::clone(&props.bounds_sink);
     let strip = tabs.iter().fold(
-        div().flex().flex_1().min_w_0().gap(px(theme::TAB_GAP_PX)).overflow_x_hidden(),
+        div()
+            .debug_selector(|| TAB_STRIP_SELECTOR.to_owned())
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .gap(px(theme::TAB_GAP_PX))
+            .overflow_x_hidden()
+            .on_children_prepainted(move |bounds, _, _| *bounds_sink.borrow_mut() = bounds),
         |strip, tab| {
+            let press = Rc::clone(on_press);
+            let slot = tab.repository.as_ref().map(|repository| repository.index);
             strip.child(workspace_tab(
                 WorkspaceTab {
-                    id: tab.id,
+                    id: tab.id.clone(),
                     icon: tab.icon,
                     label: tab.label.clone(),
                     current: tab.entry.selected,
-                    status: tab.status.clone(),
+                    repository: tab.repository.clone(),
+                    offset_px: tab.offset_px,
                 },
-                action_click(on_action, ChromeAction::Select(tab.entry.page)),
-                action_click(on_action, ChromeAction::CloseRepository),
+                action_click(on_action, tab.action),
+                action_click(on_action, tab.close),
+                move |event, window, cx| {
+                    if let Some(index) = slot {
+                        press(index, event, window, cx)
+                    }
+                },
             ))
         },
     );
@@ -223,18 +263,25 @@ pub fn tab_strip(
         .border_b_1()
         .border_color(rgb(theme::palette().border))
         .bg(rgb(theme::palette().surface))
-        .child(navigation(&props, on_action))
-        .child(overflow(&tabs, props.tab_menu_open, on_action))
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                perform_window_control(WindowControlAction::ToggleMaximize, window)
+            } else {
+                window.start_window_move()
+            }
+        })
+        .child(window_drag_exempt(navigation(&props, on_action)))
+        .child(window_drag_exempt(overflow(&tabs, props.tab_menu_open, on_action)))
         .child(strip)
-        .child(icon_button(
+        .child(window_drag_exempt(icon_button(
             TAB_NEW_ID,
             IconName::Plus,
             copy::TAB_NEW,
             IconButtonKind::Chrome { enabled: true },
             action_click(on_action, ChromeAction::OpenRepository),
-        ))
-        .child(open_button(props.source_menu_open, on_action))
+        )))
+        .child(window_drag_exempt(open_button(props.source_menu_open, on_action)))
         .when(theme::WINDOW_CONTROLS_VISIBLE, |strip| {
-            strip.child(window_controls(props.maximized, on_window))
+            strip.child(window_drag_exempt(window_controls(props.maximized, on_window)))
         })
 }

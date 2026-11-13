@@ -1,28 +1,41 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Div, Hsla, SharedString, Window, div, px, rgb, transparent_black};
+use gpui::{
+    App, ClickEvent, Div, Hsla, MouseButton, MouseDownEvent, SharedString, Window, div, px, rgb,
+    transparent_black,
+};
 
 use crate::atoms::{BadgeTone, IconName, badge, icon, icon_badge, pressable, text_tooltip};
 use crate::copy;
-use crate::element_ids::{TAB_CLOSE_ID, TAB_LOCAL_SELECTOR, TAB_REMOTE_HOST_SELECTOR};
+use crate::element_ids::{
+    tab_close_id, tab_local_selector, tab_remote_host_selector, tab_restoring_selector,
+    tab_unavailable_selector,
+};
 use crate::model::TabStatus;
 use crate::theme;
 
 const GROUP: &str = "workspace-tab";
 
+#[derive(Clone)]
+pub struct TabRepository {
+    pub index: usize,
+    pub status: TabStatus,
+}
+
 pub struct WorkspaceTab {
-    pub id: &'static str,
+    pub id: SharedString,
     pub icon: IconName,
     pub label: SharedString,
     pub current: bool,
-    pub status: Option<TabStatus>,
+    pub repository: Option<TabRepository>,
+    pub offset_px: f32,
 }
 
-fn status_pills(status: TabStatus) -> Div {
+fn status_pills(index: usize, status: TabStatus) -> Div {
     let pills = div().flex().flex_none().items_center().gap(px(theme::TAB_STATUS_GAP_PX));
     match status {
         TabStatus::Local => pills.child(
             div()
-                .debug_selector(|| TAB_LOCAL_SELECTOR.to_owned())
+                .debug_selector(move || tab_local_selector(index))
                 .child(badge(copy::TAB_LOCAL, BadgeTone::Neutral)),
         ),
         TabStatus::Remote { host } => {
@@ -30,10 +43,20 @@ fn status_pills(status: TabStatus) -> Div {
                 div()
                     .min_w_0()
                     .flex_1()
-                    .debug_selector(|| TAB_REMOTE_HOST_SELECTOR.to_owned())
+                    .debug_selector(move || tab_remote_host_selector(index))
                     .child(icon_badge(IconName::Server, host, BadgeTone::Info)),
             )
         }
+        TabStatus::Restoring => pills.child(
+            div()
+                .debug_selector(move || tab_restoring_selector(index))
+                .child(badge(copy::TAB_RESTORING, BadgeTone::Info)),
+        ),
+        TabStatus::Unavailable => pills.child(
+            div()
+                .debug_selector(move || tab_unavailable_selector(index))
+                .child(badge(copy::TAB_UNAVAILABLE, BadgeTone::Warning)),
+        ),
         TabStatus::Unresolved => pills,
     }
 }
@@ -42,13 +65,18 @@ pub fn workspace_tab(
     props: WorkspaceTab,
     on_select: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    on_press: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let palette = theme::palette();
     let id = props.id;
-    let (min_width, max_width) = match props.status {
-        Some(TabStatus::Remote { .. }) => (theme::TAB_REMOTE_WIDTH_PX, theme::TAB_REMOTE_WIDTH_PX),
-        _ => (theme::TAB_MIN_WIDTH_PX, theme::TAB_MAX_WIDTH_PX),
-    };
+    let selector = id.to_string();
+    let (min_width, max_width) =
+        match props.repository.as_ref().map(|repository| &repository.status) {
+            Some(TabStatus::Remote { .. }) => {
+                (theme::TAB_REMOTE_WIDTH_PX, theme::TAB_REMOTE_WIDTH_PX)
+            }
+            _ => (theme::TAB_MIN_WIDTH_PX, theme::TAB_MAX_WIDTH_PX),
+        };
     let close_label = format!("{}{}", copy::TAB_CLOSE_PREFIX, props.label);
     let color = if props.current { palette.text } else { palette.text_secondary };
     let member = pressable(
@@ -64,13 +92,19 @@ pub fn workspace_tab(
             .text_color(rgb(color))
             .child(icon(props.icon, color))
             .child(div().min_w_0().truncate().child(props.label)),
-        props.id,
+        id,
         true,
         on_select,
     )
-    .debug_selector(move || id.to_owned());
+    .debug_selector(move || selector.clone());
     div()
         .group(GROUP)
+        .relative()
+        .left(px(props.offset_px))
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            cx.stop_propagation();
+            on_press(event, window, cx)
+        })
         .flex()
         .flex_1()
         .items_center()
@@ -89,8 +123,10 @@ pub fn workspace_tab(
             tab.group_hover(GROUP, |hover| hover.bg(rgb(palette.surface_raised)))
         })
         .child(member)
-        .when_some(props.status, |tab, status| {
-            tab.child(status_pills(status)).child(
+        .when_some(props.repository, |tab, repository| {
+            let close_id = tab_close_id(repository.index);
+            let close_selector = close_id.to_string();
+            tab.child(status_pills(repository.index, repository.status)).child(
                 pressable(
                     div()
                         .flex()
@@ -106,13 +142,13 @@ pub fn workspace_tab(
                             theme::TAB_CLOSE_HIDDEN_OPACITY
                         })
                         .child(icon(IconName::X, color)),
-                    TAB_CLOSE_ID,
+                    close_id,
                     true,
                     on_close,
                 )
                 .group_hover(GROUP, |hover| hover.opacity(theme::TAB_CLOSE_VISIBLE_OPACITY))
                 .tooltip(text_tooltip(close_label))
-                .debug_selector(|| TAB_CLOSE_ID.to_owned()),
+                .debug_selector(move || close_selector.clone()),
             )
         })
 }

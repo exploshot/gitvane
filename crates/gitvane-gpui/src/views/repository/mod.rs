@@ -76,8 +76,8 @@ use crate::organisms::{
     SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
     WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen,
     code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
-    diff_viewer, discard_confirmation, repository_sidebar, repository_toolbar_actions,
-    source_editor, working_tree,
+    diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
+    repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -3228,15 +3228,24 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.detail_intent(intent, cx));
             })
         };
-        let detail = commit_detail(
-            &CommitDetail {
-                model: &self.detail,
-                scroll: &self.detail_scroll,
-                inspection_scroll: &self.inspection_scroll,
-                layout: &self.inspector,
-            },
-            &DetailActions { on_file, on_intent },
-        );
+        let detail = if self.centre_tab == CentreTab::Commits && self.selected_worktree().is_some()
+        {
+            inspector_panel(
+                &self.inspector,
+                &on_intent,
+                self.status_column(window, cx).into_any_element(),
+            )
+        } else {
+            commit_detail(
+                &CommitDetail {
+                    model: &self.detail,
+                    scroll: &self.detail_scroll,
+                    inspection_scroll: &self.inspection_scroll,
+                    layout: &self.inspector,
+                },
+                &DetailActions { on_file, on_intent },
+            )
+        };
         let body = match self.centre_tab {
             CentreTab::Commits => history
                 .min_h(px(theme::COMMIT_MIN_VISIBLE_ROWS as f32 * theme::COMMIT_ROW_HEIGHT_PX)),

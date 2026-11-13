@@ -5,7 +5,7 @@ use gpui::{AsyncApp, Context, Entity, SharedString, WeakEntity};
 use shared_types::RepositoryUnavailableReason;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
 
-use super::{CentreTab, RepositoryView};
+use super::RepositoryView;
 use crate::copy;
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{WorkingTreeModel, watch_start_effect};
@@ -117,7 +117,6 @@ impl RepositoryView {
             return;
         }
         let target = PathBuf::from(path);
-        self.centre_tab = CentreTab::Changes;
         if target == self.path {
             self.close_inspection();
             self.select_working(0, cx);

@@ -329,12 +329,15 @@ pub fn commit_detail(props: &CommitDetail, actions: &DetailActions) -> Div {
             .child(files(props, actions))
             .into_any_element(),
     };
-    let layout = props.layout;
+    inspector_panel(props.layout, &actions.on_intent, body)
+}
+
+pub fn inspector_panel(layout: &SplitLayout, on_intent: &IntentAction, body: AnyElement) -> Div {
     let toggle = text_action(
         INSPECTOR_TOGGLE_ID,
         if layout.is_collapsed() { copy::INSPECTOR_EXPAND } else { copy::INSPECTOR_COLLAPSE },
         true,
-        intent_handler(&actions.on_intent, DetailIntent::ToggleInspector),
+        intent_handler(on_intent, DetailIntent::ToggleInspector),
     );
     let panel = surface(SurfaceVariant::Island)
         .debug_selector(|| INSPECTOR_SELECTOR.to_owned())

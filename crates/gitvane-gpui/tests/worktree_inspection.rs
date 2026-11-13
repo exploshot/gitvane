@@ -6,8 +6,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use gitvane_gpui::element_ids::{
-    CENTRE_TAB_COMMITS_ID, DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR,
-    WORKING_TITLE_SELECTOR, commit_row_selector, uncommitted_row_selector, working_row_selector,
+    DIFF_HEADER_SELECTOR, DIFF_HUNK_SELECTOR, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
+    commit_row_selector, uncommitted_row_selector, working_row_selector,
 };
 use gitvane_gpui::instrumentation::{FirstFrameProbe, StartupClock};
 use gitvane_gpui::messages::MessageCentre;
@@ -173,7 +173,6 @@ fn switching_to_the_clean_active_checkout_clears_the_inspected_diff() {
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
-    mounted.click(CENTRE_TAB_COMMITS_ID);
     assert!(!mounted.present(&main_row(&fixture)));
     mounted.wait_for(&checkout_head_row(&fixture));
     mounted.click(&checkout_head_row(&fixture));
@@ -195,7 +194,6 @@ fn switching_from_the_active_checkout_diff_to_a_linked_worktree_shows_only_its_s
     mounted.click(&working_row_selector(0));
     mounted.wait_for(DIFF_HEADER_SELECTOR);
     mounted.wait_for(DIFF_HUNK_SELECTOR);
-    mounted.click(CENTRE_TAB_COMMITS_ID);
     mounted.wait_for(&linked_row(&fixture));
     mounted.click(&linked_row(&fixture));
     mounted.wait_for(&working_row_selector(1));

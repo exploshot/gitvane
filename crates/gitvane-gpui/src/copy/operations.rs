@@ -141,6 +141,7 @@ pub const RECOVERY_PHASE_ABORTED: &str = "Aborted: sequencer retained";
 pub const INTEGRATION_MORE_COMMITS: &str = "Show more commits";
 pub const INTEGRATION_COMMITS_FAILED: &str = "Could not load more integration commits";
 pub const REFUSAL_EMPTY_BOUNDS: &str = "Enter an upstream and a head commit";
+pub const REFUSAL_STALE_BOUNDS: &str = "Upstream or head changed; build the rebase again";
 
 pub fn session_label(source: &str, target: &str, operation: &str) -> String {
     format!("{source} -> {target} ({operation})")

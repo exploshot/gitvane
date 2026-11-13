@@ -59,6 +59,7 @@ impl RepositoryView {
                 view.update(cx, |view, cx| match outcome {
                     Ok(recoveries) => {
                         view.operations.recoveries = recoveries;
+                        view.operations.abort_confirmation = None;
                         cx.notify();
                     }
                     Err(error) => {
@@ -209,7 +210,7 @@ impl RepositoryView {
                 let plan = self.operations.rebase.as_ref().map(RebaseDraft::execute);
                 self.run_plan(plan, cx);
             }
-            OperationAction::CancelRebase => self.operations.rebase = None,
+            OperationAction::CancelRebase => self.operations.discard_rebase(),
         }
         cx.notify();
     }
@@ -484,12 +485,16 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let loading = self.runtime.rebase_plan(self.path.clone(), upstream, head);
+        let epoch = self.operations.build_epoch;
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_BUILDING_REBASE, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
+                    if view.operations.build_epoch != epoch {
+                        return;
+                    }
                     match outcome {
                         Ok(plan) => match RebaseDraft::new(plan) {
                             Ok(draft) if view.operations.rebase.is_some() => {
@@ -510,14 +515,15 @@ impl RepositoryView {
     }
 
     fn spawn_more_commits(&mut self, cx: &mut Context<Self>) {
-        let Some(page) = self.operations.dialog.as_ref().and_then(IntegrationDialog::next_page)
+        let Some(page) =
+            self.operations.dialog.as_mut().and_then(IntegrationDialog::begin_page_load)
         else {
             return;
         };
         let loading = self.runtime.integration_moved_commits(
             self.path.clone(),
-            page.source_oid,
-            page.target_oid,
+            page.source_oid.clone(),
+            page.target_oid.clone(),
             page.offset,
             INTEGRATION_COMMIT_PAGE_SIZE,
         );
@@ -528,17 +534,12 @@ impl RepositoryView {
                 track(&jobs, &messages, copy::JOB_LOADING_MOVED_COMMITS, loading, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    match outcome {
-                        Ok(commits) => {
-                            if let Some(dialog) = view.operations.dialog.as_mut() {
-                                dialog.append_commits(commits);
-                            }
-                        }
-                        Err(error) => view.report_operation_error(
-                            copy::INTEGRATION_COMMITS_FAILED,
-                            &error,
-                            cx,
-                        ),
+                    let loaded = outcome.as_ref().ok().cloned();
+                    if let Some(dialog) = view.operations.dialog.as_mut() {
+                        dialog.finish_page_load(&page, loaded);
+                    }
+                    if let Err(error) = outcome {
+                        view.report_operation_error(copy::INTEGRATION_COMMITS_FAILED, &error, cx);
                     }
                     cx.notify();
                 });

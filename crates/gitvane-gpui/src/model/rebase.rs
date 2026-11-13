@@ -286,6 +286,11 @@ impl RebaseDraft {
         if folds_first {
             return Err(OperationRefusal::FirstStepFolds);
         }
+        if self.upstream_text.trim() != self.plan.upstream_oid
+            || self.head_text.trim() != self.plan.head_oid
+        {
+            return Err(OperationRefusal::StaleRebaseBounds);
+        }
         let blank_reword = self.plan.steps.iter().any(|step| {
             step.action == RebaseAction::Reword
                 && step.message.as_deref().is_none_or(|message| message.trim().is_empty())

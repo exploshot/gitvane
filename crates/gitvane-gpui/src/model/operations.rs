@@ -1,7 +1,8 @@
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecoveryEntry,
+    BranchIntegrationSession, BranchRef, MergeRecoveryToken, MergeStatus, RebaseRecovery,
+    RebaseRecoveryEntry, RebaseRecoveryPhase,
 };
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
@@ -25,6 +26,7 @@ pub enum OperationRefusal {
     Unresolved,
     EmptyRebase,
     EmptyRebaseBounds,
+    StaleRebaseBounds,
     FirstStepFolds,
     BlankRewordMessage,
     ActionUnsupported,
@@ -48,6 +50,7 @@ impl OperationRefusal {
             Self::Unresolved => copy::REFUSAL_UNRESOLVED,
             Self::EmptyRebase => copy::REFUSAL_EMPTY_REBASE,
             Self::EmptyRebaseBounds => copy::REFUSAL_EMPTY_BOUNDS,
+            Self::StaleRebaseBounds => copy::REFUSAL_STALE_BOUNDS,
             Self::FirstStepFolds => copy::REFUSAL_FIRST_STEP_FOLDS,
             Self::BlankRewordMessage => copy::REFUSAL_BLANK_REWORD_MESSAGE,
             Self::ActionUnsupported => copy::REFUSAL_ACTION_UNSUPPORTED,
@@ -180,6 +183,7 @@ pub struct IntegrationDialog {
     preview: BranchIntegrationPreview,
     chosen: Option<BranchIntegrationOperation>,
     moved: Vec<String>,
+    loading: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,7 +239,7 @@ impl IntegrationDialog {
             return Err(OperationRefusal::NoCandidate);
         }
         let moved = preview.candidates[0].moved_commit_ids.clone();
-        Ok(Self { preview, chosen: None, moved })
+        Ok(Self { preview, chosen: None, moved, loading: false })
     }
 
     pub fn moved_commits(&self) -> &[String] {
@@ -251,17 +255,32 @@ impl IntegrationDialog {
         }
     }
 
-    pub fn next_page(&self) -> Option<MovedCommitsPage> {
-        let candidate = self.candidate()?;
-        (self.remaining_commits() > 0).then(|| MovedCommitsPage {
+    pub fn begin_page_load(&mut self) -> Option<MovedCommitsPage> {
+        if self.loading || self.remaining_commits() == 0 {
+            return None;
+        }
+        let page = MovedCommitsPage {
             source_oid: self.preview.source_oid.clone(),
-            target_oid: candidate.target_oid.clone(),
+            target_oid: self.candidate()?.target_oid.clone(),
             offset: self.moved.len() as u32,
-        })
+        };
+        self.loading = true;
+        Some(page)
     }
 
-    pub fn append_commits(&mut self, page: Vec<String>) {
-        self.moved.extend(page);
+    pub fn finish_page_load(&mut self, page: &MovedCommitsPage, commits: Option<Vec<String>>) {
+        let current = self.candidate().is_some_and(|candidate| {
+            self.preview.source_oid == page.source_oid
+                && candidate.target_oid == page.target_oid
+                && self.moved.len() as u32 == page.offset
+        });
+        if !current {
+            return;
+        }
+        self.loading = false;
+        if let Some(commits) = commits {
+            self.moved.extend(commits);
+        }
     }
 
     pub fn candidate(&self) -> Option<&BranchIntegrationCandidate> {
@@ -679,6 +698,7 @@ pub struct OperationsModel {
     pub rebase: Option<RebaseDraft>,
     pub replacement: Option<RebaseDraft>,
     pub abort_confirmation: Option<usize>,
+    pub build_epoch: u32,
 }
 
 impl OperationsModel {
@@ -689,9 +709,14 @@ impl OperationsModel {
     pub fn close_all(&mut self) {
         self.dialog = None;
         self.conflicts = None;
-        self.rebase = None;
-        self.replacement = None;
         self.abort_confirmation = None;
         self.undo = None;
+        self.discard_rebase();
+    }
+
+    pub fn discard_rebase(&mut self) {
+        self.rebase = None;
+        self.replacement = None;
+        self.build_epoch = self.build_epoch.wrapping_add(1);
     }
 }

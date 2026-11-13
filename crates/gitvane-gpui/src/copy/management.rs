@@ -63,6 +63,8 @@ pub const STASH_POP: &str = "Pop";
 pub const STASH_DROP: &str = "Drop";
 pub const STASH_EMPTY: &str = "There are no stashes";
 pub const STASH_NO_MESSAGE: &str = "WIP";
+pub const STASH_PREVIEW_TRACKED: &str = "Tracked files";
+pub const STASH_PREVIEW_UNTRACKED: &str = "Untracked files";
 
 pub const SUBMODULE_INSPECT: &str = "Inspect";
 pub const SUBMODULE_INIT: &str = "Init";

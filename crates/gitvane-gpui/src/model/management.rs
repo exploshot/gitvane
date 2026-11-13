@@ -4,8 +4,8 @@ use std::path::Path;
 use shared_types::{
     AgentLeaseStatus, AgentWorktreeLease, BranchContentVerdict, BranchCreateRequest,
     BranchHealthReason, BranchHealthRow, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, RefKind,
-    RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
+    BranchHygieneVerdict, BranchRef, BranchRemovalRequest, DestructiveOperation, DiffTarget,
+    RefKind, RemoteEntry, StashApplyRequest, StashDropRequest, StashEntry, StashPopRequest,
     StashSaveRequest, SubmoduleCheckout, SubmoduleDirty, SubmoduleEntry, SubmoduleHead,
     SubmoduleIndexPin, SubmoduleInspection, SubmoduleListing, SubmoduleMetadata, SubmodulePin,
     SubmodulePresence, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
@@ -1345,6 +1345,25 @@ fn valid_name(draft: &str) -> Result<&str, ManagementRefusal> {
         return Err(ManagementRefusal::InvalidName);
     }
     Ok(name)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StashPart {
+    Tracked,
+    Untracked,
+}
+
+pub fn stash_part_target(stash: &StashEntry, part: StashPart) -> Option<DiffTarget> {
+    match part {
+        StashPart::Tracked => Some(DiffTarget::TreeToTree {
+            old_sha: stash.parent_oid.clone(),
+            new_sha: stash.oid.clone(),
+        }),
+        StashPart::Untracked => stash
+            .untracked_parent_oid
+            .clone()
+            .map(|new_sha| DiffTarget::EmptyTreeToTree { new_sha }),
+    }
 }
 
 pub fn stash_label(stash: &StashEntry) -> String {

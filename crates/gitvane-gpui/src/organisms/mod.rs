@@ -75,8 +75,8 @@ pub use issues::{IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
 pub use layer_build::layer_build;
 pub use local_review::{LocalReviewHandler, local_review_panel};
 pub use management::{
-    ManagementHandler, confirmation_card, management_panel, management_section,
-    management_sections, management_toolbar,
+    ManagementForm, ManagementHandler, confirmation_card, management_form, management_page,
+    management_panel, management_toolbar,
 };
 pub use message_list::message_list;
 pub use model_provider_form::model_provider_form;
@@ -95,7 +95,9 @@ pub use repository_pull_requests::{
     RepositoryPullRequestsHandler, RepositoryPullRequestsView, repository_pull_requests_panel,
 };
 pub use repository_row::{RepositoryRowHandlers, repository_row};
-pub use repository_settings::{RepositorySettingsHandler, repository_settings_panel};
+pub use repository_settings::{
+    RepositorySettingsHandler, repository_settings_panel, settings_card,
+};
 pub use repository_sidebar::{
     FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
     ToggleSidebar, repository_sidebar,

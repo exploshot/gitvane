@@ -7,10 +7,10 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsTab,
+    ManagementTab, PendingChange, RepositoryHead, RepositorySettingsAction,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsTab,
 };
-use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
+use crate::organisms::{RepositorySettingsHandler, management_page, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
 
 pub(super) fn stored<T>(
@@ -94,8 +94,7 @@ impl RepositoryView {
                 self.load_integrations(cx);
             }
             RepositorySettingsTab::Access => self.load_grants(cx),
-            RepositorySettingsTab::Rules => {}
-            RepositorySettingsTab::Submodules => {}
+            RepositorySettingsTab::Rules | RepositorySettingsTab::Submodules => {}
         }
         self.management.close();
     }
@@ -182,6 +181,25 @@ impl RepositoryView {
             self.integrations_sections(cx).or_else(|| self.submodule_sections(window, cx)),
             &self.settings_handler(cx),
         ))
+    }
+
+    fn submodule_sections(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        if self.settings.tab() != Some(RepositorySettingsTab::Submodules) {
+            return None;
+        }
+        let RepositoryState::Ready(data) = &self.state else {
+            return None;
+        };
+        let handler = self.management_handler(cx);
+        let sections = vec![
+            (ManagementTab::Submodules, self.management.submodules_body(), None),
+            (
+                ManagementTab::Subtrees,
+                self.management.subtrees_body(),
+                self.management_form(window, cx),
+            ),
+        ];
+        Some(management_page(sections, self.management.confirmation(&data.stashes), &handler))
     }
 
     fn settings_handler(&self, cx: &mut Context<Self>) -> RepositorySettingsHandler {

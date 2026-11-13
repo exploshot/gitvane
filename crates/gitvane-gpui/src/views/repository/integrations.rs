@@ -9,9 +9,8 @@ use shared_errors::Error;
 
 use super::settings::stored;
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{ActionHandler, edited_text};
+use crate::atoms::{ActionHandler, FieldKey, field_key};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::model::{
@@ -92,16 +91,13 @@ impl RepositoryView {
         let Some(field) = self.integrations.form.focused() else {
             return;
         };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER if !field.multiline() => self.submit_integration(cx),
-            KEY_TAB => self.integrations.form.focus_next(),
-            KEY_ESCAPE => self.integrations.form.focus(None),
-            _ => {
-                let text = self.integrations.form.text(field);
-                if let Some(edited) = edited_text(text, &event.keystroke, field.multiline()) {
-                    self.integrations.form.set_text(field, edited);
-                }
-            }
+        let text = self.integrations.form.text(field);
+        match field_key(text, &event.keystroke, field.multiline()) {
+            FieldKey::Submit => self.submit_integration(cx),
+            FieldKey::Next => self.integrations.form.focus_next(),
+            FieldKey::Leave => self.integrations.form.focus(None),
+            FieldKey::Edit(edited) => self.integrations.form.set_text(field, edited),
+            FieldKey::Idle => {}
         }
         cx.notify();
     }

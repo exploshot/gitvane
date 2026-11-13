@@ -7,9 +7,9 @@ use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
 
 use super::{DiffSlot, RepositoryView};
-use crate::atoms::edited_text;
+use crate::atoms::{FieldKey, field_key};
 use crate::copy;
-use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_ROW_PREFIX};
+use crate::element_ids::REPO_PR_ROW_PREFIX;
 use crate::jobs::{is_cancelled, track};
 use crate::model::{
     DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
@@ -309,18 +309,14 @@ impl RepositoryView {
         let Some(field) = self.local_review.focused() else {
             return false;
         };
-        match event.keystroke.key.as_str() {
-            KEY_ENTER if field == LocalReviewField::Reply => self.reply_local_review_thread(cx),
-            KEY_ENTER => {}
-            KEY_TAB => self.local_review.focus_next(),
-            KEY_ESCAPE => self.local_review.focus(None),
-            _ => {
-                if let Some(edited) =
-                    edited_text(self.local_review.text(field), &event.keystroke, false)
-                {
-                    self.local_review.set_text(field, edited);
-                }
+        match field_key(self.local_review.text(field), &event.keystroke, false) {
+            FieldKey::Submit if field == LocalReviewField::Reply => {
+                self.reply_local_review_thread(cx)
             }
+            FieldKey::Submit | FieldKey::Idle => {}
+            FieldKey::Next => self.local_review.focus_next(),
+            FieldKey::Leave => self.local_review.focus(None),
+            FieldKey::Edit(edited) => self.local_review.set_text(field, edited),
         }
         cx.notify();
         true

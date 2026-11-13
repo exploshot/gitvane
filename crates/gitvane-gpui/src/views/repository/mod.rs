@@ -48,23 +48,23 @@ use crate::model::times::epoch_seconds;
 use crate::model::{
     Before, CentreTab, ChangeCounts, CheckEffect, CodeSearchEffect, CodeSearchModel, CommandAction,
     CommandsModel, CommitCard, CommitDrafts, CommitHeader, CommitMoment, CommitSelection,
-    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextIntent,
-    ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel, DiffEffect,
-    DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation, GraphColumn,
-    GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow, GraphStatus,
-    HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel, InspectionEffect,
-    InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate, LocalReviewModel,
-    ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice, OperationsModel,
-    PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind, RemoteHostState,
-    RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction, RepositorySettingsModel,
-    RepositorySettingsTab, RepositoryShortcut, RepositorySubview, RepositorySurface,
-    RepositorySurfaces, RowView, SelectionChecks, SelectionGesture, SourceEditModel, SourceEffect,
-    SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel, SwitcherMenu, ToolbarAction,
-    ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect, WorkingGroup, WorkingMutation,
-    WorkingStatus, WorkingTreeModel, WorktreeFailure, WorktreeHealth, WorktreeReadout,
-    WorktreeRowView, remote_host_label, row_scroll_offset_px, sidebar_sections, stash_label,
-    unavailable_line, watch_start_effect, worktree_rows, worktree_status_targets,
-    worktree_unavailable_line,
+    CompareField, CompareForm, ComposerField, ComposerModel, ComposerRefusal, ContextAction,
+    ContextIntent, ContextLoad, ContextMenu, DependencyInsightsModel, DetailEffect, DetailModel,
+    DiffEffect, DiffLayout, DiffModel, DiffStatus, DiscardTarget, FileInspection, FileLocation,
+    GraphColumn, GraphColumns, GraphHover, GraphModel, GraphRefAction, GraphRefView, GraphRow,
+    GraphStatus, HeadChip, HistoryPurgeModel, HunkAction as HunkKind, InsightsModel,
+    InspectionEffect, InspectionMode, IssuesModel, LineAnchor, Listing, LoadEffect, LoadGate,
+    LocalReviewModel, ManagementAction, ManagementModel, ManagementTab, MenuAction, MenuChoice,
+    OperationsModel, PageEffect, PageRequest, PurgeAction, RefRowView, RefSectionKind,
+    RemoteHostState, RepositoryData, RepositoryPullRequestsModel, RepositorySettingsAction,
+    RepositorySettingsModel, RepositorySettingsTab, RepositoryShortcut, RepositorySubview,
+    RepositorySurface, RepositorySurfaces, RowView, SelectionChecks, SelectionGesture,
+    SourceEditModel, SourceEffect, SourcePhase, SplitDrag, SplitLayout, SplitSide, StackModel,
+    SwitcherMenu, ToolbarAction, ToolbarMenu, ToolbarReadiness, WatchStartEffect, WorkingEffect,
+    WorkingGroup, WorkingMutation, WorkingStatus, WorkingTreeModel, WorktreeFailure,
+    WorktreeHealth, WorktreeReadout, WorktreeRowView, remote_host_label, row_scroll_offset_px,
+    sidebar_sections, stash_label, unavailable_line, watch_start_effect, worktree_rows,
+    worktree_status_targets, worktree_unavailable_line,
 };
 use crate::molecules::{
     CentreTabView, ColumnDragStart, ContextRequest, DropdownAlign, GapAction, HashAction, Segment,
@@ -116,7 +116,6 @@ mod ref_menu;
 mod settings;
 mod sidebar;
 mod stack;
-mod submodules;
 mod workers;
 mod worktree_inspection;
 
@@ -828,6 +827,10 @@ impl RepositoryView {
             self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
             self.command_action(CommandAction::Close, cx);
+        } else if self.context.is_open() {
+            self.context_action(ContextAction::Dismiss, cx);
+        } else if self.management.has_pending() {
+            self.management_action(ManagementAction::Cancel, cx);
         } else if self.management.tab().is_some() {
             self.management_action(ManagementAction::Close, cx);
         } else {

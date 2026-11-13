@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{ElementId, Keystroke, SharedString, Stateful, div, rgb};
 
 use crate::atoms::edited_query;
-use crate::element_ids::KEY_ENTER;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::shortcuts::TEXT_FIELD_CONTEXT;
 use crate::theme;
 
@@ -15,6 +15,26 @@ pub fn edited_text(text: &str, keystroke: &Keystroke, multiline: bool) -> Option
         return Some(edited);
     }
     edited_query(text, keystroke)
+}
+
+pub enum FieldKey {
+    Submit,
+    Next,
+    Leave,
+    Edit(String),
+    Idle,
+}
+
+pub fn field_key(text: &str, keystroke: &Keystroke, multiline: bool) -> FieldKey {
+    match keystroke.key.as_str() {
+        KEY_ENTER if !multiline => FieldKey::Submit,
+        KEY_TAB => FieldKey::Next,
+        KEY_ESCAPE => FieldKey::Leave,
+        _ => match edited_text(text, keystroke, multiline) {
+            Some(edited) => FieldKey::Edit(edited),
+            None => FieldKey::Idle,
+        },
+    }
 }
 
 pub fn text_input(

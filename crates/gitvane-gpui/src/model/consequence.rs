@@ -7,7 +7,7 @@ use crate::copy;
 #[derive(Debug, Clone)]
 pub enum ConsequenceRead {
     Pending,
-    Ready(OperationConsequence),
+    Ready(Box<OperationConsequence>),
     Failed,
 }
 

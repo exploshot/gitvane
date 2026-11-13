@@ -1282,7 +1282,8 @@ async fn scheduled_preview_source_read_reports_an_unresolvable_revision() {
         .expect("grant");
     let store = Arc::new(open_app_sql_store(data.path()).expect("store"));
     let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
-    let service = PreviewService::new(store).with_repository_scope(scope).with_scheduler(scheduler);
+    let service =
+        PreviewService::new(store).with_repository_scope(scope).with_scheduler(scheduler.clone());
     let preview_identity = PreviewIdentity {
         repository_identity: identity.as_str().to_owned(),
         provider_repository_id: "11111111111111111111111111111111".to_owned(),

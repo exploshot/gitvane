@@ -302,7 +302,7 @@ impl RepositoryView {
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
                     let read = match outcome {
-                        Ok(consequence) => ConsequenceRead::Ready(consequence),
+                        Ok(consequence) => ConsequenceRead::Ready(Box::new(consequence)),
                         Err(error) => {
                             view.report_operation_error(copy::REMOVAL_PREVIEW_FAILED, &error, cx);
                             ConsequenceRead::Failed

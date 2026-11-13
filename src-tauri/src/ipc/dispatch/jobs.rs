@@ -14,7 +14,7 @@ pub use workspace_runtime::jobs::{JobContext, MutationInterruption, SchedulerLim
 pub struct GitScheduler(workspace_runtime::jobs::GitScheduler);
 
 impl GitScheduler {
-    pub(crate) fn runtime_clone(&self) -> workspace_runtime::jobs::GitScheduler {
+    pub fn runtime_clone(&self) -> workspace_runtime::jobs::GitScheduler {
         self.0.clone()
     }
     pub fn new(limits: SchedulerLimits) -> Result<Self, Error> {

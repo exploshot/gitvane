@@ -819,6 +819,8 @@ impl RepositoryView {
             self.close_ref_menu(cx);
         } else if self.toolbar_menu.is_some() {
             self.menu_action(MenuAction::Dismiss, cx);
+        } else if self.switcher_menu.is_some() {
+            self.dismiss_switcher(cx);
         } else if self.commands.open().is_some() {
             self.command_action(CommandAction::Close, cx);
         } else if self.management.tab().is_some() {
@@ -832,6 +834,7 @@ impl RepositoryView {
     fn surface_open(&self) -> bool {
         self.graph_menu.is_some()
             || self.toolbar_menu.is_some()
+            || self.switcher_menu.is_some()
             || self.commands.open().is_some()
             || self.management.tab().is_some()
     }

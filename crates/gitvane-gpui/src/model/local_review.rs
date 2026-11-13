@@ -82,7 +82,7 @@ pub struct LocalReviewView<'a> {
     pub header: String,
     pub check_line: String,
     pub threads: Vec<ThreadView>,
-    pub files: Vec<SharedString>,
+    pub files: Option<Vec<SharedString>>,
     pub selected_file: Option<usize>,
     pub head: &'a str,
     pub target: &'a str,
@@ -304,7 +304,7 @@ impl LocalReviewModel {
         })
     }
 
-    pub fn view(&self, files: Vec<SharedString>) -> Option<LocalReviewView<'_>> {
+    pub fn view(&self, files: Option<Vec<SharedString>>) -> Option<LocalReviewView<'_>> {
         let snapshot = self.snapshot.as_ref()?;
         Some(LocalReviewView {
             header: format!(

@@ -197,6 +197,7 @@ pub struct RepositoryView {
     context_focus: FocusHandle,
     context_focus_pending: bool,
     diff: DiffModel,
+    review_diff: DiffModel,
     diff_scroll: ScrollHandle,
     detail: DetailModel,
     detail_scroll: ScrollHandle,
@@ -356,6 +357,7 @@ impl RepositoryView {
             context_focus: cx.focus_handle(),
             context_focus_pending: false,
             diff: DiffModel::default(),
+            review_diff: DiffModel::default(),
             diff_scroll: ScrollHandle::new(),
             detail: DetailModel::default(),
             detail_scroll: ScrollHandle::new(),
@@ -948,7 +950,7 @@ impl RepositoryView {
         self.selected = Some(id.to_owned());
         self.shown_stash = Some(stash.oid.clone());
         let loading = self.runtime.stash_diff(self.path.clone(), &stash);
-        self.load_diff_with(&stash_label(&stash), loading, cx);
+        self.load_diff_with(&stash_label(&stash), loading, DiffSlot::History, cx);
         self.open_diff(cx);
     }
 
@@ -1177,7 +1179,7 @@ impl RepositoryView {
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
         self.dependencies.clear();
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
-        self.load_diff_with(&subject, loading, cx);
+        self.load_diff_with(&subject, loading, DiffSlot::History, cx);
     }
 
     fn load_detail(&mut self, sha: &str, cx: &mut Context<Self>) {
@@ -1356,23 +1358,24 @@ impl RepositoryView {
         let short = sha.chars().take(theme::SHORT_SHA_LEN).collect::<String>();
         self.dependencies.set_commit(sha, &parents);
         let loading = self.runtime.commit_diff(self.path.clone(), sha.to_owned(), parents);
-        self.load_diff_with(&short, loading, cx);
+        self.load_diff_with(&short, loading, DiffSlot::History, cx);
     }
 
     fn load_diff_with(
         &mut self,
         subject: &str,
         loading: RuntimeFuture<Vec<DiffFile>>,
+        slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
-        let generation = self.diff.begin(subject);
+        let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_DIFF, loading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_diff(generation, outcome, cx));
+                view.update(cx, |view, cx| view.apply_diff(generation, outcome, slot, cx));
             }
         })
         .detach();
@@ -1382,13 +1385,16 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         outcome: Result<Vec<DiffFile>>,
+        slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
-        match self.diff.apply(generation, outcome) {
+        match self.slot_diff_mut(slot).apply(generation, outcome) {
             DiffEffect::Applied => {
-                self.scroll_to_pending_file(cx);
-                self.load_dependencies(cx);
-                self.load_images(generation, cx)
+                if slot == DiffSlot::History {
+                    self.scroll_to_pending_file(cx);
+                    self.load_dependencies(cx);
+                }
+                self.load_images(generation, slot, cx)
             }
             DiffEffect::Failed(detail) => self
                 .messages
@@ -1406,9 +1412,9 @@ impl RepositoryView {
         cx: &mut Context<Self>,
     ) {
         let refused = match intent {
-            ContextIntent::Less => self.diff.less_context(file, gap),
+            ContextIntent::Less => self.shown_diff_mut().less_context(file, gap),
             ContextIntent::Expand(direction) => self
-                .diff
+                .shown_diff_mut()
                 .begin_context(file, gap, direction)
                 .map(|load| self.load_context(load, cx)),
         };
@@ -1421,7 +1427,7 @@ impl RepositoryView {
     }
 
     fn less_all_context(&mut self, cx: &mut Context<Self>) {
-        self.diff.less_all_context();
+        self.shown_diff_mut().less_all_context();
         cx.notify();
     }
 
@@ -1444,7 +1450,7 @@ impl RepositoryView {
         outcome: Result<Vec<DiffLine>>,
         cx: &mut Context<Self>,
     ) {
-        if let DiffEffect::Failed(detail) = self.diff.apply_context(load, outcome) {
+        if let DiffEffect::Failed(detail) = self.shown_diff_mut().apply_context(load, outcome) {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::DIFF_CONTEXT_FAILED, Some(detail), cx)
             });
@@ -1452,15 +1458,17 @@ impl RepositoryView {
         cx.notify();
     }
 
-    fn load_images(&mut self, generation: u64, cx: &mut Context<Self>) {
-        for oid in self.diff.pending_images() {
+    fn load_images(&mut self, generation: u64, slot: DiffSlot, cx: &mut Context<Self>) {
+        for oid in self.slot_diff(slot).pending_images() {
             let loading = self.runtime.image_blob(self.path.clone(), oid.clone());
             let messages = self.messages.clone();
             let jobs = self.jobs.clone();
             cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let outcome = track(&jobs, &messages, copy::JOB_LOADING_IMAGE, loading, cx).await;
                 if let Some(view) = this.upgrade() {
-                    view.update(cx, |view, cx| view.apply_image(generation, &oid, outcome, cx));
+                    view.update(cx, |view, cx| {
+                        view.apply_image(generation, &oid, slot, outcome, cx)
+                    });
                 }
             })
             .detach();
@@ -1471,10 +1479,13 @@ impl RepositoryView {
         &mut self,
         generation: u64,
         oid: &str,
+        slot: DiffSlot,
         outcome: Result<ImageBlobRead>,
         cx: &mut Context<Self>,
     ) {
-        if let DiffEffect::Failed(detail) = self.diff.apply_image(generation, oid, outcome) {
+        if let DiffEffect::Failed(detail) =
+            self.slot_diff_mut(slot).apply_image(generation, oid, outcome)
+        {
             self.messages.update(cx, |messages, cx| {
                 messages.push(copy::IMAGE_LOAD_FAILED, Some(detail), cx)
             });
@@ -1489,7 +1500,7 @@ impl RepositoryView {
     }
 
     fn scroll_to_file(&mut self, title: &str, cx: &mut Context<Self>) {
-        match self.diff.locate_file(title) {
+        match self.shown_diff().locate_file(title) {
             FileLocation::Row(row) => {
                 self.diff_scroll.set_offset(gpui::point(px(0.0), px(-row_scroll_offset_px(row))))
             }
@@ -1756,7 +1767,9 @@ impl RepositoryView {
             let outcome =
                 track(&jobs, &messages, copy::JOB_LOADING_WORKING_DIFF, loading, cx).await;
             if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_diff(generation, outcome, cx));
+                view.update(cx, |view, cx| {
+                    view.apply_diff(generation, outcome, DiffSlot::History, cx)
+                });
             }
         })
         .detach();
@@ -2660,7 +2673,7 @@ impl RepositoryView {
     }
 
     fn set_layout(&mut self, layout: DiffLayout, cx: &mut Context<Self>) {
-        self.diff.set_layout(layout);
+        self.shown_diff_mut().set_layout(layout);
         cx.notify();
     }
 
@@ -2996,6 +3009,32 @@ impl RepositoryView {
         Rc::new(move |cx: &mut App| entity.update(cx, run))
     }
 
+    fn slot_diff(&self, slot: DiffSlot) -> &DiffModel {
+        match slot {
+            DiffSlot::History => &self.diff,
+            DiffSlot::Review => &self.review_diff,
+        }
+    }
+
+    fn slot_diff_mut(&mut self, slot: DiffSlot) -> &mut DiffModel {
+        match slot {
+            DiffSlot::History => &mut self.diff,
+            DiffSlot::Review => &mut self.review_diff,
+        }
+    }
+
+    fn shown_slot(&self) -> DiffSlot {
+        if self.local_review.is_open() { DiffSlot::Review } else { DiffSlot::History }
+    }
+
+    fn shown_diff(&self) -> &DiffModel {
+        self.slot_diff(self.shown_slot())
+    }
+
+    fn shown_diff_mut(&mut self) -> &mut DiffModel {
+        self.slot_diff_mut(self.shown_slot())
+    }
+
     fn diff_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let entity = cx.entity();
         let on_layout: LayoutAction = {
@@ -3014,9 +3053,10 @@ impl RepositoryView {
                 entity.update(cx, |view, cx| view.close_diff(window, cx))
             })
         };
-        let hunk_action = self.hunk_action(cx);
-        let line_action = self.line_action(cx);
-        let on_edit = self.edit_action(cx);
+        let history = self.shown_slot() == DiffSlot::History;
+        let hunk_action = history.then(|| self.hunk_action(cx)).flatten();
+        let line_action = history.then(|| self.line_action(cx)).flatten();
+        let on_edit = history.then(|| self.edit_action(cx)).flatten();
         let on_context: GapAction = {
             let entity = entity.clone();
             Rc::new(move |file: usize, gap: usize, intent: ContextIntent, cx: &mut App| {
@@ -3029,7 +3069,7 @@ impl RepositoryView {
         };
         let diff = diff_viewer(
             &DiffViewer {
-                model: &self.diff,
+                model: self.shown_diff(),
                 scroll: &self.diff_scroll,
                 hunk_action: hunk_action.as_ref(),
                 line_action: line_action.as_ref(),
@@ -3044,7 +3084,7 @@ impl RepositoryView {
             &on_layout,
         );
         match self.source.path() {
-            Some(path) if self.source.open_editor() => {
+            Some(path) if history && self.source.open_editor() => {
                 let on_save = self.source_action(RepositoryView::save_source, cx);
                 let on_cancel = self.source_action(RepositoryView::cancel_source, cx);
                 let on_reload = self.source_action(RepositoryView::open_source, cx);
@@ -3059,7 +3099,7 @@ impl RepositoryView {
                     on_reload: &on_reload,
                 })
             }
-            _ => match self.dependency_banner() {
+            _ => match history.then(|| self.dependency_banner()).flatten() {
                 Some(banner) => div()
                     .flex()
                     .flex_col()
@@ -3715,6 +3755,12 @@ impl RepositoryView {
 
 fn fill_overlay<E: Styled>(panel: E) -> E {
     panel.flex_1()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DiffSlot {
+    History,
+    Review,
 }
 
 #[derive(Clone, Copy)]

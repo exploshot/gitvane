@@ -6,12 +6,14 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::LocalPullRequestId;
 
-use super::RepositoryView;
+use super::{DiffSlot, RepositoryView};
 use crate::atoms::edited_text;
 use crate::copy;
 use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_ROW_PREFIX};
 use crate::jobs::track;
-use crate::model::{LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody};
+use crate::model::{
+    DiffStatus, LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody,
+};
 use crate::organisms::{LocalReviewHandler, local_review_panel};
 use crate::runtime::RuntimeFuture;
 
@@ -29,14 +31,13 @@ impl RepositoryView {
             self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
         };
+        self.review_diff.reset();
         self.local_review.open(id);
         self.reload_local_review(cx);
     }
 
     pub(super) fn close_local_review(&mut self) {
-        if self.local_review.is_open() {
-            self.diff.reset();
-        }
+        self.review_diff.reset();
         self.local_review.close();
     }
 
@@ -44,18 +45,14 @@ impl RepositoryView {
         let Some(record) = self.local_review.record().cloned() else {
             return;
         };
-        self.working_side = None;
-        self.pending_discard = None;
-        self.pending_file = None;
-        self.dependencies.clear();
         self.local_review.select_file(None);
         let subject = record.title.clone();
         let loading = self.runtime.local_review_diff(self.path.clone(), record);
-        self.load_diff_with(&subject, loading, cx);
+        self.load_diff_with(&subject, loading, DiffSlot::Review, cx);
     }
 
     fn select_local_review_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(title) = self.diff.file_titles().get(index).cloned() else {
+        let Some(title) = self.review_diff.file_titles().get(index).cloned() else {
             let error = Error::Validation { reason: copy::LOCAL_REVIEW_FILE_MISSING.to_owned() };
             self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
             return;
@@ -268,7 +265,9 @@ impl RepositoryView {
     }
 
     pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let view = self.local_review.view(self.diff.file_titles())?;
+        let files = (self.review_diff.status() == DiffStatus::Ready)
+            .then(|| self.review_diff.file_titles());
+        let view = self.local_review.view(files)?;
         Some(local_review_panel(&view, &self.local_review_handler(cx)))
     }
 
@@ -281,8 +280,9 @@ impl RepositoryView {
 
     pub(super) fn pull_requests_surface(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let panel = Self::subview_body(self.subview, self.pull_requests_panel(cx));
-        let shown =
-            self.local_review.is_open() && !self.diff_closed && self.diff.subject().is_some();
+        let shown = self.local_review.is_open()
+            && !self.diff_closed
+            && self.review_diff.subject().is_some();
         let diff = shown.then(|| self.diff_surface(window, cx));
         let surface = div().flex().flex_col().flex_1().min_h_0();
         match diff {

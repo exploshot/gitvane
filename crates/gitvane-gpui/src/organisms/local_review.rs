@@ -104,8 +104,13 @@ fn files(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
         .flex_col()
         .gap_1()
         .child(section_title(copy::LOCAL_REVIEW_FILES_TITLE))
-        .children(view.files.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_FILES_EMPTY)))
-        .children(view.files.iter().enumerate().map(|(index, title)| {
+        .children(
+            view.files
+                .as_ref()
+                .is_some_and(Vec::is_empty)
+                .then(|| muted_text(copy::LOCAL_REVIEW_FILES_EMPTY)),
+        )
+        .children(view.files.iter().flatten().enumerate().map(|(index, title)| {
             file_row(index, title, view.selected_file == Some(index), on_action)
         }))
 }

@@ -125,6 +125,7 @@ pub enum RepositoryPullRequestsAction {
     RefreshCi,
     FocusLocal(LocalPullRequestField),
     CreateLocal,
+    OpenLocal(usize),
     Preview(PreviewAction),
 }
 

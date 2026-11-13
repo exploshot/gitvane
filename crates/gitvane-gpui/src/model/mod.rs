@@ -34,6 +34,7 @@ mod lane_geometry;
 mod layer_form;
 mod live_effect;
 mod local_pull_request_form;
+mod local_review;
 mod managed;
 mod management;
 mod message_rows;
@@ -163,6 +164,10 @@ pub use layer_form::{LayerAction, LayerField, LayerForm};
 pub use live_effect::{EffectCard, EffectInputs, live_effect};
 pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
+};
+pub use local_review::{
+    LocalReviewAction, LocalReviewField, LocalReviewModel, LocalReviewSnapshot, LocalReviewView,
+    MergeChoice, ThreadCommentView, ThreadView,
 };
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,

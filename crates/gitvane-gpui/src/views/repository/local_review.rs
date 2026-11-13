@@ -1,0 +1,248 @@
+use std::rc::Rc;
+
+use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity};
+use shared_errors::{Error, Result};
+use shared_types::LocalPullRequestId;
+
+use super::RepositoryView;
+use crate::atoms::edited_text;
+use crate::copy;
+use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB, REPO_PR_ROW_PREFIX};
+use crate::jobs::track;
+use crate::model::{LocalReviewAction, LocalReviewField, MergeChoice, RepositoryPullRequestsBody};
+use crate::organisms::{LocalReviewHandler, local_review_panel};
+use crate::runtime::RuntimeFuture;
+
+impl RepositoryView {
+    pub(super) fn open_local_review(&mut self, index: usize, cx: &mut Context<Self>) {
+        let id = match self.repository_pull_requests.body() {
+            Some(RepositoryPullRequestsBody::Local(rows)) => rows
+                .get(index)
+                .and_then(|row| row.key.strip_prefix(REPO_PR_ROW_PREFIX))
+                .map(str::to_owned),
+            _ => None,
+        };
+        let Some(id) = id else {
+            let error = Error::Validation { reason: copy::LOCAL_REVIEW_MISSING.to_owned() };
+            self.report_operation_error(copy::LOCAL_REVIEW_LOAD_FAILED, &error, cx);
+            return;
+        };
+        self.local_review.open(id);
+        self.reload_local_review(cx);
+    }
+
+    pub(super) fn close_local_review(&mut self) {
+        self.local_review.close();
+    }
+
+    fn reload_local_review(&mut self, cx: &mut Context<Self>) {
+        let Some((generation, id)) = self.local_review.begin_reload() else {
+            return;
+        };
+        let loading =
+            self.runtime.open_local_review(self.path.clone(), LocalPullRequestId::new(id));
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_LOADING_LOCAL_REVIEW, loading, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    match outcome {
+                        Ok(snapshot) => {
+                            view.local_review.apply(generation, snapshot);
+                        }
+                        Err(error) => {
+                            if view.local_review.fail(generation) {
+                                view.report_operation_error(
+                                    copy::LOCAL_REVIEW_LOAD_FAILED,
+                                    &error,
+                                    cx,
+                                );
+                            }
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn local_review_action(
+        &mut self,
+        action: LocalReviewAction,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            LocalReviewAction::Close => self.close_local_review(),
+            LocalReviewAction::Focus(field) => {
+                self.repository_pull_requests.local_form_mut().focus(None);
+                self.local_review.focus(Some(field));
+            }
+            LocalReviewAction::AdvanceHead => self.advance_local_review(cx),
+            LocalReviewAction::RunChecks => self.run_local_checks(cx),
+            LocalReviewAction::Ask(choice) => self.local_review.ask(choice),
+            LocalReviewAction::CancelMerge => self.local_review.cancel_ask(),
+            LocalReviewAction::ConfirmMerge => {
+                if let Some(choice) = self.local_review.take_ask() {
+                    self.merge_local_review(choice, cx);
+                }
+            }
+            LocalReviewAction::SelectThread(index) => self.local_review.select_thread(index),
+            LocalReviewAction::ToggleResolved(index) => self.resolve_local_review_thread(index, cx),
+            LocalReviewAction::SendReply => self.reply_local_review_thread(cx),
+        }
+        cx.notify();
+    }
+
+    fn mutate_local_review<T: 'static>(
+        &mut self,
+        draft: Result<T>,
+        job: &'static str,
+        failure: &'static str,
+        start: impl FnOnce(&Self, T) -> RuntimeFuture<()>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let draft = match draft {
+            Ok(draft) => draft,
+            Err(error) => {
+                self.report_operation_error(failure, &error, cx);
+                return false;
+            }
+        };
+        if !self.local_review.begin_busy() {
+            return false;
+        }
+        let running = start(self, draft);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome = track(&jobs, &messages, job, running, cx).await;
+            if let Some(view) = this.upgrade() {
+                view.update(cx, |view, cx| {
+                    view.local_review.finish_busy();
+                    match outcome {
+                        Ok(()) => view.load_repository_pull_requests(false, cx),
+                        Err(error) => view.report_operation_error(failure, &error, cx),
+                    }
+                    view.reload_local_review(cx);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        true
+    }
+
+    fn advance_local_review(&mut self, cx: &mut Context<Self>) {
+        let draft = self.local_review.advance_draft();
+        self.mutate_local_review(
+            draft,
+            copy::JOB_ADVANCING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_ADVANCE_FAILED,
+            |view, (record, head)| {
+                view.runtime.advance_local_review(view.path.clone(), record, head)
+            },
+            cx,
+        );
+    }
+
+    fn run_local_checks(&mut self, cx: &mut Context<Self>) {
+        let draft = self.local_review.checks_draft();
+        self.mutate_local_review(
+            draft,
+            copy::JOB_RUNNING_LOCAL_CHECKS,
+            copy::LOCAL_REVIEW_CHECKS_FAILED,
+            |view, record| view.runtime.run_local_checks(view.path.clone(), record),
+            cx,
+        );
+    }
+
+    fn merge_local_review(&mut self, choice: MergeChoice, cx: &mut Context<Self>) {
+        let draft = self.local_review.merge_draft();
+        self.mutate_local_review(
+            draft,
+            copy::JOB_MERGING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_MERGE_FAILED,
+            move |view, (record, target)| {
+                view.runtime.merge_local_review(view.path.clone(), record, target, choice)
+            },
+            cx,
+        );
+    }
+
+    fn reply_local_review_thread(&mut self, cx: &mut Context<Self>) {
+        if self.local_review.is_busy() {
+            return;
+        }
+        let draft = self.local_review.reply_draft();
+        let started = self.mutate_local_review(
+            draft,
+            copy::JOB_REPLYING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_REPLY_FAILED,
+            |view, (record, thread, body)| {
+                view.runtime.reply_local_review_thread(view.path.clone(), record, thread, body)
+            },
+            cx,
+        );
+        if started {
+            self.local_review.set_text(LocalReviewField::Reply, String::new());
+        }
+    }
+
+    fn resolve_local_review_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+        let draft = self.local_review.resolve_draft(index);
+        self.mutate_local_review(
+            draft,
+            copy::JOB_RESOLVING_LOCAL_REVIEW,
+            copy::LOCAL_REVIEW_RESOLVE_FAILED,
+            |view, (record, thread, resolved)| {
+                view.runtime.resolve_local_review_thread(
+                    view.path.clone(),
+                    record,
+                    thread,
+                    resolved,
+                )
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn local_review_key(
+        &mut self,
+        event: &KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(field) = self.local_review.focused() else {
+            return false;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER if field == LocalReviewField::Reply => self.reply_local_review_thread(cx),
+            KEY_ENTER => {}
+            KEY_TAB => self.local_review.focus_next(),
+            KEY_ESCAPE => self.local_review.focus(None),
+            _ => {
+                if let Some(edited) =
+                    edited_text(self.local_review.text(field), &event.keystroke, false)
+                {
+                    self.local_review.set_text(field, edited);
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn local_review_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let view = self.local_review.view()?;
+        Some(local_review_panel(&view, &self.local_review_handler(cx)))
+    }
+
+    fn local_review_handler(&self, cx: &mut Context<Self>) -> LocalReviewHandler {
+        let entity = cx.entity();
+        Rc::new(move |action: LocalReviewAction, cx: &mut App| {
+            entity.update(cx, |view, cx| view.local_review_action(action, cx))
+        })
+    }
+}

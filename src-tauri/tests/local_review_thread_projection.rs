@@ -1,9 +1,9 @@
-use ngg::local_review_thread_commands::mutation_outcome;
 use shared_errors::Error;
 use shared_types::{
     LocalPullRequestProjection, LocalPullRequestRevisionOid, LocalReviewThreadMutationOutcome,
     LocalReviewThreadRefusal,
 };
+use workspace_runtime::local_review_quality::thread_mutation_outcome as mutation_outcome;
 
 const REVISION_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 

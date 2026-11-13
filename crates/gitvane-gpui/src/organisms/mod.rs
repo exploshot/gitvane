@@ -18,6 +18,7 @@ mod icon_rail;
 mod insights;
 mod issues;
 mod layer_build;
+mod local_review;
 mod management;
 mod message_list;
 mod model_provider_form;
@@ -72,6 +73,7 @@ pub use icon_rail::icon_rail;
 pub use insights::insights_panel;
 pub use issues::{IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel};
 pub use layer_build::layer_build;
+pub use local_review::{LocalReviewHandler, local_review_panel};
 pub use management::{
     ManagementHandler, management_panel, management_section, management_sections,
     management_toolbar,

@@ -1,0 +1,199 @@
+use gpui::prelude::*;
+use gpui::{Div, SharedString, div, px, rgb};
+
+use crate::atoms::{
+    ActionHandler, ClickHandler, action_button, action_click, muted_text, pressable, section_title,
+    text_action,
+};
+use crate::copy;
+use crate::element_ids::{
+    LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CHECK_SELECTOR, LOCAL_REVIEW_CLOSE_ID,
+    LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_PANEL_SELECTOR,
+    LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID,
+    local_review_field_id, local_review_resolve_id, local_review_thread_id,
+};
+use crate::model::{
+    LocalReviewAction, LocalReviewField, LocalReviewView, MergeChoice, ThreadCommentView,
+    ThreadView,
+};
+use crate::molecules::{FIELD_MIN_HEIGHT_PX, labeled_input};
+use crate::organisms::discard_confirmation;
+use crate::theme;
+
+pub type LocalReviewHandler = ActionHandler<LocalReviewAction>;
+
+fn comment(view: &ThreadCommentView) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .child(muted_text(SharedString::from(view.author.clone())))
+        .child(div().child(SharedString::from(view.body.clone())))
+}
+
+fn thread(index: usize, view: &ThreadView, on_action: &LocalReviewHandler) -> Div {
+    let resolve_label =
+        if view.resolved { copy::LOCAL_REVIEW_REOPEN } else { copy::LOCAL_REVIEW_RESOLVE };
+    let id = local_review_thread_id(index);
+    let selector_id = id.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .py_1()
+        .when(view.selected, |row| row.bg(rgb(theme::palette().surface_raised)))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    pressable(
+                        div().child(SharedString::from(view.location.clone())),
+                        id,
+                        true,
+                        action_click(on_action, LocalReviewAction::SelectThread(index)),
+                    )
+                    .debug_selector(move || selector_id.to_string()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(
+                            view.resolved.then(|| muted_text(copy::LOCAL_REVIEW_RESOLVED_TAG)),
+                        )
+                        .child({
+                            let resolve_id = local_review_resolve_id(index);
+                            let selector_id = resolve_id.clone();
+                            text_action(
+                                resolve_id,
+                                resolve_label,
+                                true,
+                                action_click(on_action, LocalReviewAction::ToggleResolved(index)),
+                            )
+                            .debug_selector(move || selector_id.to_string())
+                        }),
+                ),
+        )
+        .children(view.comments.iter().map(comment))
+}
+
+fn confirmation(choice: MergeChoice, subject: &str, on_action: &LocalReviewHandler) -> Div {
+    let (title, warning, label) = match choice {
+        MergeChoice::Merge => (
+            copy::LOCAL_REVIEW_MERGE_TITLE,
+            copy::LOCAL_REVIEW_MERGE_WARNING,
+            copy::LOCAL_REVIEW_MERGE,
+        ),
+        MergeChoice::Squash => (
+            copy::LOCAL_REVIEW_SQUASH_TITLE,
+            copy::LOCAL_REVIEW_SQUASH_WARNING,
+            copy::LOCAL_REVIEW_SQUASH,
+        ),
+    };
+    discard_confirmation(
+        LOCAL_REVIEW_MERGE_CONFIRMATION,
+        title,
+        subject,
+        warning,
+        label,
+        Box::new(action_click(on_action, LocalReviewAction::ConfirmMerge)) as ClickHandler,
+        Box::new(action_click(on_action, LocalReviewAction::CancelMerge)) as ClickHandler,
+    )
+}
+
+fn field(
+    view: &LocalReviewView<'_>,
+    index: usize,
+    field: LocalReviewField,
+    on_action: &LocalReviewHandler,
+) -> Div {
+    let text = match field {
+        LocalReviewField::Head => view.head,
+        LocalReviewField::Target => view.target,
+        LocalReviewField::Reply => view.reply,
+    };
+    labeled_input(
+        local_review_field_id(index),
+        field.label(),
+        text,
+        field.placeholder(),
+        view.focused == Some(field),
+        FIELD_MIN_HEIGHT_PX,
+        action_click(on_action, LocalReviewAction::Focus(field)),
+    )
+}
+
+fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
+    let buttons = [
+        (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead),
+        (LOCAL_REVIEW_RUN_CHECKS_ID, copy::LOCAL_REVIEW_RUN_CHECKS, LocalReviewAction::RunChecks),
+        (
+            LOCAL_REVIEW_MERGE_ID,
+            copy::LOCAL_REVIEW_MERGE,
+            LocalReviewAction::Ask(MergeChoice::Merge),
+        ),
+        (
+            LOCAL_REVIEW_SQUASH_ID,
+            copy::LOCAL_REVIEW_SQUASH,
+            LocalReviewAction::Ask(MergeChoice::Squash),
+        ),
+    ];
+    div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
+        action_button(id, label, !busy, action_click(on_action, action))
+            .debug_selector(|| id.to_owned())
+    }))
+}
+
+pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHandler) -> Div {
+    div()
+        .debug_selector(|| LOCAL_REVIEW_PANEL_SELECTOR.to_owned())
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py_2()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_title(SharedString::from(view.header.clone())))
+                .child(
+                    action_button(
+                        LOCAL_REVIEW_CLOSE_ID,
+                        copy::LOCAL_REVIEW_CLOSE,
+                        true,
+                        action_click(on_action, LocalReviewAction::Close),
+                    )
+                    .debug_selector(|| LOCAL_REVIEW_CLOSE_ID.to_owned()),
+                ),
+        )
+        .child(
+            div()
+                .debug_selector(|| LOCAL_REVIEW_CHECK_SELECTOR.to_owned())
+                .child(muted_text(SharedString::from(view.check_line.clone()))),
+        )
+        .child(field(view, 0, LocalReviewField::Head, on_action))
+        .child(field(view, 1, LocalReviewField::Target, on_action))
+        .child(actions(view.busy, on_action))
+        .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
+        .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
+        .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))
+        .children(
+            view.threads.iter().enumerate().map(|(index, view)| thread(index, view, on_action)),
+        )
+        .child(field(view, 2, LocalReviewField::Reply, on_action))
+        .child(
+            action_button(
+                LOCAL_REVIEW_SEND_REPLY_ID,
+                copy::LOCAL_REVIEW_SEND_REPLY,
+                !view.busy,
+                action_click(on_action, LocalReviewAction::SendReply),
+            )
+            .debug_selector(|| LOCAL_REVIEW_SEND_REPLY_ID.to_owned()),
+        )
+}

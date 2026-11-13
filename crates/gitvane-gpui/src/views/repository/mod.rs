@@ -478,7 +478,9 @@ impl RepositoryView {
                     self.scroll_anchor = self.first_visible_anchor();
                     self.graph.begin_reload();
                     self.load_page(cx);
-                    self.verify_selection(cx);
+                    if !self.graph.staging() {
+                        self.verify_selection(cx);
+                    }
                 } else if self.selection_checks.take_deferred() {
                     self.check_selection(cx);
                 }

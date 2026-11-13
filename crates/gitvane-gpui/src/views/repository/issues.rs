@@ -5,7 +5,7 @@ use gitvane_core::issue_trackers::JiraIssueAction;
 use gpui::prelude::*;
 use gpui::{
     App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Stateful, WeakEntity, Window,
+    Point, Stateful, WeakEntity, Window, div,
 };
 use shared_types::{BranchRef, RefKind};
 use workspace_runtime::mutations::MutationOperation;
@@ -14,14 +14,15 @@ use super::RepositoryView;
 use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{
-    ISSUES_INPUT_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID, JIRA_PR_TITLE_INPUT_ID,
-    JIRA_PR_URL_INPUT_ID,
+    ISSUES_INPUT_ID, ISSUES_LIST_ID, ISSUES_PREFIX_INPUT_ID, JIRA_COMMENT_INPUT_ID,
+    JIRA_PR_TITLE_INPUT_ID, JIRA_PR_URL_INPUT_ID,
 };
 use crate::jobs::{retry_superseded, track};
 use crate::messages::MessageSeverity;
-use crate::model::{IssuesAction, IssuesBody, IssuesModel, failure_detail};
+use crate::model::{CardKey, IssuesAction, IssuesBody, IssuesModel, failure_detail};
 use crate::organisms::{
-    CardHover, IssueCard, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs, issues_panel,
+    CardHover, IssueCard, IssueContext, IssueDetail, IssuesHandler, IssuesPanel, JiraInputs,
+    issues_panel,
 };
 use crate::runtime::RuntimeFuture;
 
@@ -50,6 +51,10 @@ impl RepositoryView {
             IssuesAction::CycleState => self.issues.cycle_state(),
             IssuesAction::CycleSort => self.issues.cycle_sort(),
             IssuesAction::CycleSource => self.issues.cycle_source(),
+            IssuesAction::CycleScope => {
+                self.issues.cycle_scope();
+                self.refresh_issues(cx);
+            }
             IssuesAction::SelectIssue(index) => {
                 self.issue_card.dismiss();
                 self.issues.select(index);
@@ -140,9 +145,11 @@ impl RepositoryView {
 
     fn load_issues(&mut self, generation: u64, cursor: IssueCursor, cx: &mut Context<Self>) {
         let appended = !cursor.is_empty();
+        let scope = self.issues.scope();
         let runtime = self.runtime.clone();
         let path = self.path.clone();
-        let reading = retry_superseded(move || runtime.issue_listing(path.clone(), cursor.clone()));
+        let reading =
+            retry_superseded(move || runtime.issue_listing(path.clone(), scope, cursor.clone()));
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -318,7 +325,9 @@ impl RepositoryView {
             state: self.issues.state(),
             sort: self.issues.sort(),
             source: self.issues.source_label(),
+            scope: self.issues.scope_label(),
             input,
+            list: self.issues_list(cx),
             more: self.issues.has_more(),
             card: card_view.as_ref().map(|(index, view)| IssueCard {
                 index: *index,
@@ -333,11 +342,46 @@ impl RepositoryView {
             }),
         };
         let entity = cx.entity();
+        let context_entity = entity.clone();
         let on_hover: CardHover =
             Rc::new(move |key: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
                 entity.update(cx, |view, cx| view.hover_issue_card(key, entered, pointer, cx))
             });
-        issues_panel(props, &self.issues_handler(cx), &on_hover)
+        let on_context: IssueContext = Rc::new(move |index, position, cx| {
+            context_entity.update(cx, |view, cx| view.open_issue_menu(index, position, cx))
+        });
+        issues_panel(props, &self.issues_handler(cx), &on_hover, &on_context)
+    }
+
+    fn issues_list(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let focus = self.issues_list_focus.clone();
+        let target = focus.clone();
+        div()
+            .id(ISSUES_LIST_ID)
+            .track_focus(&focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |_, _: &MouseDownEvent, window, cx| window.focus(&target, cx)),
+            )
+            .on_key_down(
+                cx.listener(|this, event: &KeyDownEvent, _, cx| this.issues_key(event, cx)),
+            )
+    }
+
+    fn issues_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        match CardKey::of(&event.keystroke) {
+            Some(CardKey::Move(movement)) => {
+                self.issue_card.dismiss();
+                self.issues.move_cursor(movement);
+                cx.notify();
+            }
+            Some(CardKey::Select) => {
+                if let Some(index) = self.issues.cursor_index() {
+                    self.issues_action(IssuesAction::SelectIssue(index), cx);
+                }
+            }
+            Some(CardKey::Open | CardKey::Dismiss) | None => {}
+        }
     }
 
     fn issue_jira_inputs(&self, window: &Window, cx: &mut Context<Self>) -> JiraInputs {

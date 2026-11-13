@@ -8,8 +8,8 @@ use shared_types::{
 };
 
 use crate::issue_trackers::{
-    JiraIssueAction, TrackerService, jira_action_admitted, list_connections_impl,
-    list_open_admitted, open_issue_admitted, put_binding_impl,
+    JiraIssueAction, TrackerService, jira_action_admitted, list_assigned_admitted,
+    list_connections_impl, list_open_admitted, open_issue_admitted, put_binding_impl,
 };
 
 pub const WORK_BRANCH_PREFIX: &str = "issue/";
@@ -24,6 +24,13 @@ const OPEN_FAILED: &str = "could not open the issue in the browser";
 
 pub type IssueSource = (String, String);
 pub type IssueCursor = BTreeMap<IssueSource, u32>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IssueScope {
+    #[default]
+    Open,
+    Assigned,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IssueListing {
@@ -120,6 +127,7 @@ impl IssueIntake {
     pub async fn list(
         &self,
         repo_path: &str,
+        scope: IssueScope,
         cursor: &IssueCursor,
         configured: Vec<RepositoryTrackerBinding>,
     ) -> Result<IssueListing> {
@@ -134,15 +142,30 @@ impl IssueIntake {
         };
         for ((connection_id, prefix), offset) in sources(&configured, cursor) {
             let held = configured.clone();
-            let outcome = list_open_admitted(
-                &self.service,
-                repo_path.to_owned(),
-                connection_id.clone(),
-                prefix.clone(),
-                offset,
-                move |_, _| async move { Ok::<_, Error>(held) },
-            )
-            .await?;
+            let outcome = match scope {
+                IssueScope::Open => {
+                    list_open_admitted(
+                        &self.service,
+                        repo_path.to_owned(),
+                        connection_id.clone(),
+                        prefix.clone(),
+                        offset,
+                        move |_, _| async move { Ok::<_, Error>(held) },
+                    )
+                    .await?
+                }
+                IssueScope::Assigned => {
+                    list_assigned_admitted(
+                        &self.service,
+                        repo_path.to_owned(),
+                        connection_id.clone(),
+                        prefix.clone(),
+                        offset,
+                        move |_, _| async move { Ok::<_, Error>(held) },
+                    )
+                    .await?
+                }
+            };
             listing.absorb((connection_id, prefix), outcome);
         }
         Ok(listing)

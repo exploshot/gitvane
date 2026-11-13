@@ -1,5 +1,9 @@
 use gpui::prelude::*;
-use gpui::{Div, Pixels, Point, SharedString, Stateful, div, px, rgb};
+use std::rc::Rc;
+
+use gpui::{
+    App, Div, MouseButton, MouseDownEvent, Pixels, Point, SharedString, Stateful, div, px, rgb,
+};
 use shared_types::JiraTransition;
 
 use super::commit_graph::CardHover;
@@ -8,14 +12,15 @@ use crate::copy;
 use crate::element_ids::{
     ISSUE_DETAIL_CLOSE_ID, ISSUE_DETAIL_OPEN_ID, ISSUE_DETAIL_SELECTOR, ISSUE_DETAIL_START_ID,
     ISSUES_MORE_ID, ISSUES_NOTICE_SELECTOR, ISSUES_PANEL_SELECTOR, ISSUES_REFRESH_ID,
-    ISSUES_SORT_ID, ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID, JIRA_LINK_PR_ID,
-    JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, jira_transition_id,
+    ISSUES_SCOPE_ID, ISSUES_SORT_ID, ISSUES_SOURCE_ID, ISSUES_STATE_ID, JIRA_COMMENT_ID,
+    JIRA_LINK_PR_ID, JIRA_TRANSITIONS_ID, issue_action_id, issue_row_id, jira_transition_id,
 };
 use crate::model::{IssueRow, IssueSort, IssueStateFilter, IssueView, IssuesAction, IssuesBody};
 use crate::molecules::{action_row, empty_state, hovercard_host, issue_fields, issue_hovercard};
 use crate::theme;
 
 pub type IssuesHandler = ActionHandler<IssuesAction>;
+pub type IssueContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 
 pub struct IssueCard<'a> {
     pub index: usize,
@@ -44,7 +49,9 @@ pub struct IssuesPanel<'a> {
     pub state: IssueStateFilter,
     pub sort: IssueSort,
     pub source: &'static str,
+    pub scope: &'static str,
     pub input: Stateful<Div>,
+    pub list: Stateful<Div>,
     pub more: bool,
     pub card: Option<IssueCard<'a>>,
     pub detail: Option<IssueDetail<'a>>,
@@ -55,6 +62,7 @@ fn issue_rows(
     card: Option<&IssueCard>,
     on_action: &IssuesHandler,
     on_hover: &CardHover,
+    on_context: Option<&IssueContext>,
 ) -> Div {
     div().flex().flex_col().gap_1().children(rows.iter().enumerate().map(|(index, entry)| {
         let row = action_row(
@@ -67,6 +75,12 @@ fn issue_rows(
             false,
         )
         .id(SharedString::from(issue_row_id(index)))
+        .when(entry.cursor, |row| row.bg(rgb(theme::palette().surface_raised)))
+        .when_some(on_context.map(Rc::clone), |row, context| {
+            row.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, _, cx| {
+                context(index, event.position, cx)
+            })
+        })
         .when_some(entry.hover_key.clone(), |row, key| {
             let hover = std::rc::Rc::clone(on_hover);
             row.on_hover(move |hovered, window, cx| {
@@ -195,17 +209,35 @@ fn issue_detail(detail: IssueDetail, on_action: &IssuesHandler) -> Div {
         .children(view.jira.then(|| jira_section(transitions, jira, on_action)))
 }
 
-pub fn issues_panel(props: IssuesPanel, on_action: &IssuesHandler, on_hover: &CardHover) -> Div {
-    let IssuesPanel { body, state, sort, source, input, more, card, detail } = props;
+pub fn issues_panel(
+    props: IssuesPanel,
+    on_action: &IssuesHandler,
+    on_hover: &CardHover,
+    on_context: &IssueContext,
+) -> Div {
+    let IssuesPanel {
+        body,
+        state,
+        sort,
+        source,
+        scope,
+        input,
+        list: list_shell,
+        more,
+        card,
+        detail,
+    } = props;
     let list = match body {
         IssuesBody::Loading => {
             div().child(empty_state(copy::ISSUES_LOADING, None, ISSUES_NOTICE_SELECTOR))
         }
         IssuesBody::Notice(line) => div().child(empty_state(line, None, ISSUES_NOTICE_SELECTOR)),
-        IssuesBody::Rows(rows) => issue_rows(rows, card.as_ref(), on_action, on_hover),
+        IssuesBody::Rows(rows) => {
+            issue_rows(rows, card.as_ref(), on_action, on_hover, Some(on_context))
+        }
         IssuesBody::Unlinked(rows) => div()
             .child(empty_state(copy::ISSUES_LINK_HINT, None, ISSUES_NOTICE_SELECTOR))
-            .child(issue_rows(rows, None, on_action, on_hover)),
+            .child(issue_rows(rows, None, on_action, on_hover, None)),
     };
     div()
         .debug_selector(|| ISSUES_PANEL_SELECTOR.to_owned())
@@ -234,6 +266,12 @@ pub fn issues_panel(props: IssuesPanel, on_action: &IssuesHandler, on_hover: &Ca
                             action_click(on_action, IssuesAction::CycleState),
                         ))
                         .child(text_action(
+                            ISSUES_SCOPE_ID,
+                            scope,
+                            true,
+                            action_click(on_action, IssuesAction::CycleScope),
+                        ))
+                        .child(text_action(
                             ISSUES_SOURCE_ID,
                             source,
                             true,
@@ -254,7 +292,7 @@ pub fn issues_panel(props: IssuesPanel, on_action: &IssuesHandler, on_hover: &Ca
                 ),
         )
         .child(input)
-        .child(list)
+        .child(list_shell.child(list))
         .children(detail.map(|detail| issue_detail(detail, on_action)))
         .children(more.then(|| {
             text_action(

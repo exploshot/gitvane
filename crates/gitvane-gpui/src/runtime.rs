@@ -10,7 +10,9 @@ use gitvane_core::dependency_local::{
     DependencyDetail, DependencyDiffSummary, analyze_pair, configured_settings, detail_from,
     diff_scope, diff_summary, online_selectors, require_online, scan_prepared,
 };
-use gitvane_core::issue_intake::{IssueCursor, IssueIntake, IssueListing, read_tracker_bindings};
+use gitvane_core::issue_intake::{
+    IssueCursor, IssueIntake, IssueListing, IssueScope, read_tracker_bindings,
+};
 use gitvane_core::issue_trackers::JiraIssueAction;
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::repository_pull_requests::{
@@ -714,13 +716,18 @@ impl RepositoryRuntime {
             .ok_or_else(|| Error::Validation { reason: ISSUE_INTAKE_UNAVAILABLE.to_owned() })
     }
 
-    pub fn issue_listing(&self, path: PathBuf, cursor: IssueCursor) -> RuntimeFuture<IssueListing> {
+    pub fn issue_listing(
+        &self,
+        path: PathBuf,
+        scope: IssueScope,
+        cursor: IssueCursor,
+    ) -> RuntimeFuture<IssueListing> {
         let issues = self.issue_intake();
         run_on(&self.handle, async move {
             let issues = issues?;
             let repository = repository_text(&path)?;
             let configured = read_tracker_bindings(&issues, repository).await?;
-            issues.list(repository, &cursor, configured).await
+            issues.list(repository, scope, &cursor, configured).await
         })
     }
 

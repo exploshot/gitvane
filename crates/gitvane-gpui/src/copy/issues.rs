@@ -16,6 +16,8 @@ pub const ISSUE_DETAIL_SEPARATOR: &str = " \u{b7} ";
 pub const ISSUE_NO_STATE: &str = "state unavailable";
 pub const ISSUE_UNASSIGNED: &str = "unassigned";
 
+pub const ISSUES_SCOPE_OPEN: &str = "Open issues";
+pub const ISSUES_SCOPE_ASSIGNED: &str = "Assigned to me";
 pub const ISSUES_FILTER_ALL: &str = "All states";
 pub const ISSUES_FILTER_OPEN: &str = "Open";
 pub const ISSUES_FILTER_IN_PROGRESS: &str = "In progress";

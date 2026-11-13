@@ -168,7 +168,16 @@ fn mount<'a>(
 }
 
 fn settle_pane(mounted: &mut Mounted<'_>, sha: &str) {
-    mounted.click(commit_row_selector(sha));
+    let row = commit_row_selector(sha);
+    for _ in 0..READY_POLLS {
+        mounted.redraw();
+        if mounted.present(&row) {
+            break;
+        }
+        sleep(READY_POLL_INTERVAL);
+    }
+    assert!(mounted.present(&row), "history rows never rendered");
+    mounted.click(row);
     for _ in 0..READY_POLLS {
         mounted.redraw();
         if mounted.present(&detail_file_selector(0)) {

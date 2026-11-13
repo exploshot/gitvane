@@ -860,6 +860,35 @@ class GateSupervisorTests(unittest.TestCase):
             self.assertEqual(args.log.read_text().splitlines()[0], gate.RED)
             self.assertFalse(args.stamp.exists())
 
+    def test_probe_stops_child_when_preflight_verdict_write_is_interrupted(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pid = self.term_resistant_git(root)
+            start_child = gate.start_child
+
+            def start_ready(command, **options):
+                process = start_child(command, **options)
+                ready = time.monotonic() + PROCESS_START_SECONDS
+                while not pid.exists() and time.monotonic() < ready:
+                    time.sleep(ARCHIVE_POLL_SECONDS)
+                self.assertTrue(pid.exists())
+                gate.SILENCE_DEADLINE.set(time.monotonic() + ARCHIVE_ALARM_SECONDS)
+                return process
+
+            deadline_token = gate.SILENCE_DEADLINE.set(time.monotonic() + ARCHIVE_PREPARATION_SECONDS)
+            log_token = gate.SILENCE_LOG.set(root / 'gate.log')
+            try:
+                with mock.patch.dict(os.environ, {'PATH': str(root) + os.pathsep + os.environ['PATH']}):
+                    with mock.patch.object(gate, 'start_child', side_effect=start_ready):
+                        with mock.patch.object(gate, 'verdict',
+                                               side_effect=[gate.GateSilenceTimeout('interrupted'), None]):
+                            with self.assertRaises(gate.GateSilenceTimeout):
+                                gate.probe_command(['git', 'archive'])
+            finally:
+                gate.SILENCE_LOG.reset(log_token)
+                gate.SILENCE_DEADLINE.reset(deadline_token)
+            self.assert_group_stopped(int(pid.read_text()))
+
     def test_verify_stalled_extraction_fails_before_supervisor(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

@@ -189,6 +189,21 @@ def start_child(command, **options):
         raise
 
 
+def stop_probe(process, error, outer_limited):
+    try:
+        if isinstance(error, subprocess.TimeoutExpired) and outer_limited:
+            stop(process, deadline=time.monotonic())
+        elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
+            stop(process, deadline=time.monotonic() + STOP_SECONDS)
+        else:
+            stop(process)
+    finally:
+        if process.stdout is not None:
+            process.stdout.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
 def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                   text=False, check=False):
     process = None
@@ -213,16 +228,8 @@ def probe_command(command, environment=None, cwd=None, stdout=subprocess.PIPE,
                     log = SILENCE_LOG.get()
                     if log is not None:
                         verdict(log, RED, 'Gate silence bound expired during preflight')
-                    stop(process, deadline=time.monotonic())
-                elif isinstance(error, subprocess.TimeoutExpired) and process.poll() is not None:
-                    stop(process, deadline=time.monotonic() + STOP_SECONDS)
-                else:
-                    stop(process)
             finally:
-                if process.stdout is not None:
-                    process.stdout.close()
-                if process.stderr is not None:
-                    process.stderr.close()
+                stop_probe(process, error, outer_limited)
         if isinstance(error, subprocess.TimeoutExpired) and (outer_limited or
                 (SILENCE_DEADLINE.get() is not None
                  and time.monotonic() >= SILENCE_DEADLINE.get())):

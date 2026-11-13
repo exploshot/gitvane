@@ -19,7 +19,7 @@ use crate::model::{
     GraphColumn, GraphColumns, REBASE_ACTIONS, RebaseDrag, RebaseRow, action_label,
 };
 use crate::molecules::{
-    DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, message_text, sha_text,
+    DropdownAlign, author_text, dropdown_host, graph_cell, menu_row, sha_text, subject_text,
     when_text,
 };
 use crate::theme;
@@ -125,7 +125,7 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                     row.selected,
                 ))
                 .children(row.subject.clone().map(|subject| {
-                    message_text(
+                    subject_text(
                         graph_cell(&columns, GraphColumn::Message, true),
                         subject,
                         row.selected,

@@ -58,7 +58,7 @@ fn text_cell(cell: Div, size: f32, color: u32, text: impl Into<SharedString>) ->
     cell.truncate().text_size(px(size)).text_color(rgb(color)).child(text.into())
 }
 
-pub fn message_text(cell: Div, summary: impl Into<SharedString>, selected: bool) -> Div {
+pub fn subject_text(cell: Div, summary: impl Into<SharedString>, selected: bool) -> Div {
     let weight = if selected { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM };
     cell.truncate()
         .text_size(px(theme::GRAPH_MESSAGE_TEXT_PX))
@@ -132,7 +132,7 @@ pub fn commit_row(
             view.index,
             hover.cloned(),
         )))
-        .child(message_text(
+        .child(subject_text(
             graph_cell(columns, GraphColumn::Message, true),
             SharedString::from(view.summary.clone()),
             selected,

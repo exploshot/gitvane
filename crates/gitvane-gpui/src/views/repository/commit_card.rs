@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, KeyDownEvent, Pixels, Point, WeakEntity};
 
 use super::RepositoryView;
 use crate::model::times::epoch_seconds;
@@ -22,7 +22,16 @@ impl RepositoryView {
         cx.notify();
     }
 
-    pub(super) fn hover_commit_card(&mut self, sha: &str, entered: bool, cx: &mut Context<Self>) {
+    pub(super) fn hover_commit_card(
+        &mut self,
+        sha: &str,
+        entered: bool,
+        pointer: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        if entered {
+            self.card.track_pointer(pointer);
+        }
         let Some(timer) = self.card.hover(sha, entered) else {
             return;
         };

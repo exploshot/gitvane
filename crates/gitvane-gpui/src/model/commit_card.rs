@@ -1,4 +1,4 @@
-use gpui::{Keystroke, SharedString};
+use gpui::{Keystroke, Pixels, Point, SharedString};
 use shared_types::CommitNode;
 
 use crate::copy;
@@ -123,6 +123,8 @@ pub struct CommitCard {
     epoch: u64,
     cursor: Option<String>,
     copied: bool,
+    pointer: Point<Pixels>,
+    anchor: Point<Pixels>,
 }
 
 impl CommitCard {
@@ -144,6 +146,14 @@ impl CommitCard {
 
     pub fn set_cursor(&mut self, sha: Option<String>) {
         self.cursor = sha;
+    }
+
+    pub fn anchor(&self) -> Point<Pixels> {
+        self.anchor
+    }
+
+    pub fn track_pointer(&mut self, pointer: Point<Pixels>) {
+        self.pointer = pointer;
     }
 
     pub fn mark_copied(&mut self) {
@@ -170,6 +180,7 @@ impl CommitCard {
         }
         self.copied = false;
         self.pinned = false;
+        self.anchor = self.pointer;
         self.open = timer.show.then_some(sha);
     }
 

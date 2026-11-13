@@ -282,6 +282,17 @@ pub fn diff(
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LocalReviewUnreadableCause {
+    NamespaceLimit,
+    Reference,
+    Object,
+    Manifest,
+    Revision,
+    ComparisonCommit,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(
     tag = "outcome",
@@ -292,15 +303,39 @@ pub fn diff(
 pub enum LocalReviewSnapshotRead {
     Found { record: Box<LocalPullRequestRecord>, threads: LocalReviewThreadListOutcome },
     Missing,
-    Unreadable { cause: String },
+    Unreadable { cause: LocalReviewUnreadableCause },
 }
 
 pub fn read_snapshot(path: &Path, id: &LocalPullRequestId) -> Result<LocalReviewSnapshotRead> {
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     match git_engine::open_local_pull_request(path_str(path)?, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Missing => Ok(LocalReviewSnapshotRead::Missing),
-        git_engine::OpenLocalPullRequestOutcome::Refused(value) => {
-            Ok(LocalReviewSnapshotRead::Unreadable { cause: format!("{value:?}") })
+        git_engine::OpenLocalPullRequestOutcome::Refused(refusal) => {
+            use git_engine::LocalPullRequestCorruption as Corruption;
+            let cause = match refusal {
+                git_engine::LocalPullRequestReadRefusal::NamespaceLimit { .. } => {
+                    LocalReviewUnreadableCause::NamespaceLimit
+                }
+                git_engine::LocalPullRequestReadRefusal::Corrupt(corruption) => match corruption {
+                    Corruption::MalformedReference { .. }
+                    | Corruption::SymbolicReference { .. }
+                    | Corruption::MissingTarget { .. } => LocalReviewUnreadableCause::Reference,
+                    Corruption::MissingObject { .. }
+                    | Corruption::WrongObjectKind { .. }
+                    | Corruption::ObjectTooLarge { .. }
+                    | Corruption::InvalidTreeShape => LocalReviewUnreadableCause::Object,
+                    Corruption::InvalidManifest
+                    | Corruption::UnsupportedSchema { .. }
+                    | Corruption::UnsupportedState
+                    | Corruption::InconsistentId
+                    | Corruption::InconsistentPredecessor => LocalReviewUnreadableCause::Manifest,
+                    Corruption::BrokenParentLayout => LocalReviewUnreadableCause::Revision,
+                    Corruption::MissingComparisonCommit { .. } => {
+                        LocalReviewUnreadableCause::ComparisonCommit
+                    }
+                },
+            };
+            Ok(LocalReviewSnapshotRead::Unreadable { cause })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
             let record = record(identity(path)?, &value);

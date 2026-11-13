@@ -35,7 +35,18 @@ pub const LOCAL_REVIEW_HEAD_REQUIRED: &str = "Enter the head branch first.";
 pub const LOCAL_REVIEW_REPLY_REQUIRED: &str = "Select a thread and enter a reply first.";
 pub const LOCAL_REVIEW_THREAD_REQUIRED: &str = "Select a thread first.";
 pub const LOCAL_REVIEW_MISSING: &str = "The local pull request no longer exists.";
-pub const LOCAL_REVIEW_UNREADABLE: &str = "The local pull request could not be read.";
+pub const LOCAL_REVIEW_UNREADABLE_NAMESPACE_LIMIT: &str =
+    "The repository holds too many local pull requests to read this one.";
+pub const LOCAL_REVIEW_UNREADABLE_REFERENCE: &str =
+    "The local pull request reference is malformed or missing.";
+pub const LOCAL_REVIEW_UNREADABLE_OBJECT: &str =
+    "The local pull request stored data is missing or invalid.";
+pub const LOCAL_REVIEW_UNREADABLE_MANIFEST: &str =
+    "The local pull request record is invalid or from an unsupported version.";
+pub const LOCAL_REVIEW_UNREADABLE_REVISION: &str =
+    "The local pull request revision history is broken.";
+pub const LOCAL_REVIEW_UNREADABLE_COMPARISON: &str =
+    "The local pull request comparison commit is missing.";
 pub const LOCAL_REVIEW_LOAD_FAILED: &str = "The local review could not be loaded";
 pub const LOCAL_REVIEW_ADVANCE_FAILED: &str = "The pull request head could not be advanced";
 pub const LOCAL_REVIEW_CHECKS_FAILED: &str = "The checks could not be run";

@@ -24,7 +24,9 @@ use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
-use workspace_runtime::local_review_quality::{self, LocalReviewSnapshotRead};
+use workspace_runtime::local_review_quality::{
+    self, LocalReviewSnapshotRead, LocalReviewUnreadableCause,
+};
 
 use super::{RepositoryRuntime, RuntimeFuture, repository_text, run_on};
 use crate::copy;
@@ -36,6 +38,17 @@ const LOCAL_REVIEW_STORE_OPERATION: &str = "local_review_store_read";
 
 fn refused(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
+}
+
+fn unreadable_cause_copy(cause: LocalReviewUnreadableCause) -> &'static str {
+    match cause {
+        LocalReviewUnreadableCause::NamespaceLimit => copy::LOCAL_REVIEW_UNREADABLE_NAMESPACE_LIMIT,
+        LocalReviewUnreadableCause::Reference => copy::LOCAL_REVIEW_UNREADABLE_REFERENCE,
+        LocalReviewUnreadableCause::Object => copy::LOCAL_REVIEW_UNREADABLE_OBJECT,
+        LocalReviewUnreadableCause::Manifest => copy::LOCAL_REVIEW_UNREADABLE_MANIFEST,
+        LocalReviewUnreadableCause::Revision => copy::LOCAL_REVIEW_UNREADABLE_REVISION,
+        LocalReviewUnreadableCause::ComparisonCommit => copy::LOCAL_REVIEW_UNREADABLE_COMPARISON,
+    }
 }
 
 fn advance_refusal(reason: &LocalPullRequestAdvanceRefusal) -> &'static str {
@@ -218,9 +231,7 @@ impl RepositoryRuntime {
                     return Err(refused(copy::LOCAL_REVIEW_MISSING));
                 }
                 LocalReviewSnapshotRead::Unreadable { cause } => {
-                    return Err(Error::Validation {
-                        reason: format!("{}: {cause}", copy::LOCAL_REVIEW_UNREADABLE),
-                    });
+                    return Err(refused(unreadable_cause_copy(cause)));
                 }
             };
             let threads = match threads {

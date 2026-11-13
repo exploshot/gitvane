@@ -39,6 +39,13 @@ impl RepositoryView {
             StackAction::Skip(index) => self.run_stack(self.stack.skip_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
+            StackAction::OpenCreate => self.stack.open_create(),
+            StackAction::OpenRename => {
+                if let Err(refusal) = self.stack.open_rename() {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::CloseForm => self.stack.close_form(),
             StackAction::Rename => self.run_stack(self.stack.rename_plan(), cx),
             StackAction::Create => self.run_stack(self.stack.create_plan(), cx),
             StackAction::Abort(index) => {
@@ -135,7 +142,7 @@ impl RepositoryView {
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);
                             view.stack.clear_preview();
-                            view.stack.clear_drafts();
+                            view.stack.close_form();
                             view.reload(cx);
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
@@ -148,44 +155,34 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let inputs = vec![
-            self.stack_input(
-                StackField::Name,
-                STACK_INPUT_ID,
-                copy::STACK_NAME_PLACEHOLDER,
-                &self.stack_focus,
-                window,
-                cx,
-            ),
-            self.stack_input(
-                StackField::Trunk,
-                STACK_TRUNK_INPUT_ID,
-                copy::STACK_TRUNK_PLACEHOLDER,
-                &self.stack_trunk_focus,
-                window,
-                cx,
-            ),
-            self.stack_input(
-                StackField::Initial,
-                STACK_INITIAL_INPUT_ID,
-                copy::STACK_INITIAL_PLACEHOLDER,
-                &self.stack_initial_focus,
-                window,
-                cx,
-            ),
-        ];
-        stack_panel(&self.stack.body(), inputs, self.stack.confirmation(), &self.stack_handler(cx))
+        let form = self.stack.form();
+        let inputs =
+            form.fields().iter().map(|field| self.stack_input(*field, window, cx)).collect();
+        stack_panel(
+            &self.stack.body(),
+            form,
+            self.stack.can_rename(),
+            inputs,
+            self.stack.confirmation(),
+            &self.stack_handler(cx),
+        )
     }
 
     fn stack_input(
         &self,
         field: StackField,
-        id: &'static str,
-        placeholder: &'static str,
-        focus: &FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let (id, placeholder, focus) = match field {
+            StackField::Name => (STACK_INPUT_ID, copy::STACK_NAME_PLACEHOLDER, &self.stack_focus),
+            StackField::Trunk => {
+                (STACK_TRUNK_INPUT_ID, copy::STACK_TRUNK_PLACEHOLDER, &self.stack_trunk_focus)
+            }
+            StackField::Initial => {
+                (STACK_INITIAL_INPUT_ID, copy::STACK_INITIAL_PLACEHOLDER, &self.stack_initial_focus)
+            }
+        };
         let target = focus.clone();
         search_field(id, self.stack.draft(field), placeholder, focus.is_focused(window))
             .track_focus(focus)

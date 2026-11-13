@@ -4,10 +4,11 @@ use std::rc::Rc;
 use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    STACK_NOTICE_SELECTOR, stack_chip_id, stack_restore_id, stack_row_id,
+    STACK_CREATE_ID, STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_NOTICE_SELECTOR,
+    STACK_RENAME_ID, stack_chip_id, stack_restore_id, stack_row_id,
 };
 use gitvane_gpui::model::{
-    StackAction, StackBody, StackChip, StackField, StackModel, StackPlan, StackRefusal,
+    StackAction, StackBody, StackChip, StackField, StackForm, StackModel, StackPlan, StackRefusal,
     StackSections,
 };
 use gitvane_gpui::organisms::{StackHandler, stack_panel};
@@ -415,17 +416,28 @@ fn stack_rails_name_their_own_display_row_for_both_ends() {
 
 struct Host {
     body: StackBody,
+    form: StackForm,
+    can_rename: bool,
 }
 
 impl Render for Host {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let handler: StackHandler = Rc::new(|_, _| {});
-        div().w(px(HOST_WIDTH_PX)).child(stack_panel(&self.body, Vec::new(), None, &handler))
+        let inputs =
+            self.form.fields().iter().map(|field| div().id(("field", *field as usize))).collect();
+        div().w(px(HOST_WIDTH_PX)).child(stack_panel(
+            &self.body,
+            self.form,
+            self.can_rename,
+            inputs,
+            None,
+            &handler,
+        ))
     }
 }
 
 fn mounted(body: StackBody) -> (TestAppContext, Host) {
-    (TestAppContext::single(), Host { body })
+    (TestAppContext::single(), Host { body, form: StackForm::Closed, can_rename: false })
 }
 
 #[test]
@@ -609,4 +621,61 @@ fn restore_confirmation_names_the_stack_not_the_raw_id() {
     let text = model.confirmation();
     assert_eq!(text.map(|text| text.subject), Some(copy::stack_restore_label(STACK_NAME)));
     assert_eq!(model.confirm(), Some(StackPlan::Restore(OPERATION_ID.to_owned())));
+}
+
+#[test]
+fn the_form_is_closed_until_opened_and_prefills_the_name_on_rename() {
+    let mut model = model(Vec::new());
+    assert_eq!(model.form(), StackForm::Closed);
+    assert!(model.can_rename());
+    assert_eq!(model.open_rename(), Ok(()));
+    assert_eq!(model.form(), StackForm::Rename);
+    assert_eq!(model.draft(StackField::Name), STACK_NAME);
+    assert_eq!(StackForm::Rename.fields(), &[StackField::Name]);
+    assert_eq!(
+        model
+            .rename_plan()
+            .map(|plan| matches!(plan, StackPlan::Rename(_, ref name) if name == STACK_NAME)),
+        Ok(true)
+    );
+    model.close_form();
+    assert_eq!(model.form(), StackForm::Closed);
+    assert_eq!(model.draft(StackField::Name), "");
+    model.open_create();
+    assert_eq!(model.form().fields().len(), 3);
+    assert_eq!(model.form().submit(), Some(StackAction::Create));
+    assert_eq!(StackForm::Closed.submit(), None);
+    assert!(StackForm::Closed.fields().is_empty());
+}
+
+#[test]
+fn rename_is_refused_without_a_selected_stack() {
+    let mut model = StackModel::default();
+    assert!(!model.can_rename());
+    assert!(model.open_rename().is_err());
+    assert_eq!(model.form(), StackForm::Closed);
+}
+
+#[test]
+fn the_form_mounts_only_when_open_and_the_header_offers_create_and_rename() {
+    let model = model(Vec::new());
+    for (form, expected_fields) in
+        [(StackForm::Closed, 0), (StackForm::Create, 3), (StackForm::Rename, 1)]
+    {
+        let (mut cx, mut host) = mounted(model.body());
+        host.form = form;
+        host.can_rename = true;
+        let (_, window) = cx.add_window_view(move |_, _| host);
+        support::redraw(window);
+        assert_eq!(
+            support::bounds(window, STACK_FORM_SELECTOR.to_owned()).is_some(),
+            expected_fields > 0
+        );
+        assert_eq!(
+            support::bounds(window, STACK_FORM_SUBMIT_ID.to_owned()).is_some(),
+            expected_fields > 0
+        );
+        assert!(support::bounds(window, STACK_CREATE_ID.to_owned()).is_some());
+        assert!(support::bounds(window, STACK_RENAME_ID.to_owned()).is_some());
+    }
 }

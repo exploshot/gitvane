@@ -23,6 +23,9 @@ pub enum StackAction {
     Abort(usize),
     Restore(usize),
     Adopt(usize),
+    OpenRename,
+    OpenCreate,
+    CloseForm,
     Rename,
     Create,
     Checkout(usize),
@@ -41,6 +44,50 @@ pub enum StackField {
 }
 
 const FIELD_COUNT: usize = 3;
+const RENAME_FIELDS: &[StackField] = &[StackField::Name];
+const CREATE_FIELDS: &[StackField] = &[StackField::Name, StackField::Trunk, StackField::Initial];
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum StackForm {
+    #[default]
+    Closed,
+    Create,
+    Rename,
+}
+
+impl StackForm {
+    pub fn fields(self) -> &'static [StackField] {
+        match self {
+            Self::Closed => &[],
+            Self::Create => CREATE_FIELDS,
+            Self::Rename => RENAME_FIELDS,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Closed => "",
+            Self::Create => copy::STACK_ACTION_CREATE,
+            Self::Rename => copy::STACK_ACTION_RENAME,
+        }
+    }
+
+    pub fn submit_label(self) -> &'static str {
+        match self {
+            Self::Closed => "",
+            Self::Create => copy::STACK_FORM_CREATE,
+            Self::Rename => copy::STACK_FORM_SAVE_NAME,
+        }
+    }
+
+    pub fn submit(self) -> Option<StackAction> {
+        match self {
+            Self::Closed => None,
+            Self::Create => Some(StackAction::Create),
+            Self::Rename => Some(StackAction::Rename),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
@@ -192,6 +239,7 @@ pub struct StackModel {
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
+    form: StackForm,
     pending: Option<Pending>,
     expanded: Vec<String>,
     gate: LoadGate,
@@ -502,8 +550,33 @@ impl StackModel {
         self.drafts[field as usize] = draft;
     }
 
-    pub fn clear_drafts(&mut self) {
+    pub fn form(&self) -> StackForm {
+        self.form
+    }
+
+    pub fn open_create(&mut self) {
         self.drafts = Default::default();
+        self.form = StackForm::Create;
+    }
+
+    pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
+        let name = match &self.selected()?.display_name {
+            Some(name) => name.clone(),
+            None => String::new(),
+        };
+        self.drafts = Default::default();
+        self.drafts[StackField::Name as usize] = name;
+        self.form = StackForm::Rename;
+        Ok(())
+    }
+
+    pub fn close_form(&mut self) {
+        self.drafts = Default::default();
+        self.form = StackForm::Closed;
+    }
+
+    pub fn can_rename(&self) -> bool {
+        self.selected().is_ok()
     }
 
     pub fn set_preview(&mut self, preview: StackPreview) {

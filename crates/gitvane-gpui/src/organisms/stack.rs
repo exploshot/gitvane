@@ -7,16 +7,17 @@ use crate::atoms::{
 };
 use crate::copy;
 use crate::element_ids::{
-    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_LIST_ID,
-    STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
-    STACK_RENAME_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
-    stack_candidate_id, stack_chip_id, stack_commit_action_id, stack_commit_id,
-    stack_operation_action_id, stack_operation_id, stack_preview_action_id, stack_preview_id,
-    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id, stack_restore_id,
+    STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_FORM_CANCEL_ID,
+    STACK_FORM_SELECTOR, STACK_FORM_SUBMIT_ID, STACK_LIST_ID, STACK_NOTICE_SELECTOR,
+    STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID, STACK_RENAME_ID,
+    stack_branch_action_id, stack_branch_id, stack_candidate_action_id, stack_candidate_id,
+    stack_chip_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
+    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
+    stack_rejected_id, stack_restore_action_id, stack_restore_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackEntry,
-    StackSections,
+    StackForm, StackSections,
 };
 use crate::molecules::{action_row, empty_state, stack_card};
 use crate::organisms::discard_confirmation;
@@ -233,8 +234,45 @@ fn body_content(body: &StackBody, on_action: &StackHandler) -> Div {
     }
 }
 
+fn stack_form(
+    form: StackForm,
+    inputs: Vec<Stateful<Div>>,
+    on_action: &StackHandler,
+) -> Option<Div> {
+    let submit = form.submit()?;
+    Some(
+        div()
+            .debug_selector(|| STACK_FORM_SELECTOR.to_owned())
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(section_title(form.title()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
+                    .child(action_button(
+                        STACK_FORM_SUBMIT_ID,
+                        form.submit_label(),
+                        true,
+                        action_click(on_action, submit),
+                    ))
+                    .child(action_button(
+                        STACK_FORM_CANCEL_ID,
+                        copy::STACK_FORM_CANCEL,
+                        true,
+                        action_click(on_action, StackAction::CloseForm),
+                    )),
+            ),
+    )
+}
+
 pub fn stack_panel(
     body: &StackBody,
+    form: StackForm,
+    can_rename: bool,
     inputs: Vec<Stateful<Div>>,
     confirmation: Option<ManagementConfirmation>,
     on_action: &StackHandler,
@@ -254,32 +292,34 @@ pub fn stack_panel(
                 .items_center()
                 .justify_between()
                 .child(section_title(copy::STACK_TOGGLE))
-                .child(text_action(
-                    STACK_REFRESH_ID,
-                    copy::STACK_REFRESH,
-                    true,
-                    action_click(on_action, StackAction::Refresh),
-                )),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .children(can_rename.then(|| {
+                            text_action(
+                                STACK_RENAME_ID,
+                                copy::STACK_ACTION_RENAME,
+                                true,
+                                action_click(on_action, StackAction::OpenRename),
+                            )
+                        }))
+                        .child(text_action(
+                            STACK_CREATE_ID,
+                            copy::STACK_ACTION_CREATE,
+                            true,
+                            action_click(on_action, StackAction::OpenCreate),
+                        ))
+                        .child(text_action(
+                            STACK_REFRESH_ID,
+                            copy::STACK_REFRESH,
+                            true,
+                            action_click(on_action, StackAction::Refresh),
+                        )),
+                ),
         )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_2()
-                .children(inputs.into_iter().map(|input| div().flex_1().child(input)))
-                .child(action_button(
-                    STACK_RENAME_ID,
-                    copy::STACK_ACTION_RENAME,
-                    true,
-                    action_click(on_action, StackAction::Rename),
-                ))
-                .child(action_button(
-                    STACK_CREATE_ID,
-                    copy::STACK_ACTION_CREATE,
-                    true,
-                    action_click(on_action, StackAction::Create),
-                )),
-        )
+        .children(stack_form(form, inputs, on_action))
         .children(confirmation.map(|text| {
             discard_confirmation(
                 STACK_CONFIRMATION,

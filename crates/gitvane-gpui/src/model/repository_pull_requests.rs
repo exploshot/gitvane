@@ -274,6 +274,7 @@ impl RepositoryPullRequestsModel {
         let admitted = self.gate.admits(generation);
         if admitted {
             self.body = None;
+            self.retain_selection();
         }
         admitted
     }

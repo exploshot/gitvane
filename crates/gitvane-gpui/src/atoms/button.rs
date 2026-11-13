@@ -33,6 +33,31 @@ pub fn action_button(
     )
 }
 
+pub fn primary_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let palette = theme::palette();
+    pressable(
+        div()
+            .px_3()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(palette.accent))
+            .bg(palette.accent_bg.rgba())
+            .text_sm()
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(rgb(palette.accent))
+            .child(label.into()),
+        id,
+        enabled,
+        on_click,
+    )
+}
+
 pub fn compact_button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,

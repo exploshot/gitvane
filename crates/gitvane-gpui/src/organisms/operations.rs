@@ -4,8 +4,8 @@ use gpui::{Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, BadgeTone, action_button, action_click, badge, muted_text, section_title,
-    text_action, text_input,
+    ActionHandler, BadgeTone, action_button, action_click, badge, compact_button, muted_text,
+    primary_button, section_title, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
@@ -31,8 +31,8 @@ use crate::model::{
     short_oid,
 };
 use crate::molecules::{
-    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill, muted_row,
-    panel_header, rebase_step_row, recovery_row,
+    RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, file_row_fill,
+    labeled_input, muted_row, panel_header, rebase_step_row, recovery_row,
 };
 use crate::theme;
 
@@ -506,19 +506,21 @@ fn bounds_field(
     draft: &RebaseDraft,
     field: BoundsField,
     id: &'static str,
+    label: &'static str,
     placeholder: &'static str,
     on_action: &ActionHandler<OperationAction>,
-) -> Stateful<Div> {
+) -> Div {
     let handler = Rc::clone(on_action);
-    text_input(
+    labeled_input(
         id,
+        label,
         draft.bounds_text(field),
         placeholder,
         draft.bounds_editing() == Some(field),
         theme::REBASE_BOUNDS_MIN_HEIGHT_PX,
+        move |_, _, cx| handler(OperationAction::EditBounds(field), cx),
     )
-    .cursor_text()
-    .on_click(move |_, _, cx| handler(OperationAction::EditBounds(field), cx))
+    .flex_1()
 }
 fn rebase_preview(draft: &RebaseDraft) -> Div {
     let lines = draft.preview();
@@ -585,26 +587,34 @@ pub fn rebase_panel(
         .child(section_title(copy::REBASE_TITLE))
         .children(replacing.then(|| replacement_bar(on_action)))
         .child(muted_row(SharedString::from(draft.summary())))
-        .child(bounds_field(
-            draft,
-            BoundsField::Upstream,
-            REBASE_UPSTREAM_ID,
-            copy::REBASE_UPSTREAM_PLACEHOLDER,
-            on_action,
-        ))
-        .child(bounds_field(
-            draft,
-            BoundsField::Head,
-            REBASE_HEAD_ID,
-            copy::REBASE_HEAD_PLACEHOLDER,
-            on_action,
-        ))
-        .child(text_action(
-            REBASE_BUILD_ID,
-            copy::REBASE_BUILD,
-            true,
-            action_click(on_action, OperationAction::BuildRebase),
-        ))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap_3()
+                .child(bounds_field(
+                    draft,
+                    BoundsField::Upstream,
+                    REBASE_UPSTREAM_ID,
+                    copy::REBASE_UPSTREAM_LABEL,
+                    copy::REBASE_UPSTREAM_PLACEHOLDER,
+                    on_action,
+                ))
+                .child(bounds_field(
+                    draft,
+                    BoundsField::Head,
+                    REBASE_HEAD_ID,
+                    copy::REBASE_HEAD_LABEL,
+                    copy::REBASE_HEAD_PLACEHOLDER,
+                    on_action,
+                ))
+                .child(compact_button(
+                    REBASE_BUILD_ID,
+                    copy::REBASE_BUILD,
+                    true,
+                    action_click(on_action, OperationAction::BuildRebase),
+                )),
+        )
         .children((draft.page_count() > 1).then(|| step_pager(draft, on_action)))
         .children(draft.rows().iter().map(|row| {
             let index = row.index;
@@ -633,13 +643,13 @@ pub fn rebase_panel(
             div()
                 .flex()
                 .gap_3()
-                .child(action_button(
+                .child(primary_button(
                     REBASE_APPLY_ID,
                     copy::REBASE_APPLY,
                     true,
                     action_click(on_action, OperationAction::ExecuteRebase),
                 ))
-                .child(text_action(
+                .child(action_button(
                     REBASE_CANCEL_ID,
                     copy::OPS_CANCEL,
                     true,

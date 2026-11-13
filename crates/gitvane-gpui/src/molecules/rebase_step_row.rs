@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{App, Context, Div, IntoElement, Render, SharedString, Stateful, Window, div};
 
-use crate::atoms::{ClickHandler, muted_text, text_action, text_input};
+use crate::atoms::{
+    ClickHandler, compact_button, muted_text, section_title, text_action, text_input,
+};
 use crate::copy;
 use crate::element_ids::{
     rebase_down_id, rebase_message_id, rebase_row_id, rebase_step_id, rebase_up_id,
@@ -54,13 +56,18 @@ pub fn rebase_step_row(row: &RebaseRow, handlers: RebaseStepHandlers) -> Statefu
                 .items_center()
                 .gap_3()
                 .h(gpui::px(theme::REBASE_STEP_ROW_HEIGHT_PX))
-                .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).child(text_action(
+                .child(div().w(gpui::px(theme::REBASE_ACTION_WIDTH_PX)).child(compact_button(
                     rebase_step_id(row.index),
                     row.label,
                     true,
                     move |event, window, cx| on_cycle(event, window, cx),
                 )))
                 .child(muted_text(label))
+                .children(
+                    row.subject
+                        .clone()
+                        .map(|subject| div().flex_1().min_w_0().child(section_title(subject))),
+                )
                 .children(note.map(muted_text))
                 .child(text_action(
                     rebase_up_id(row.index),

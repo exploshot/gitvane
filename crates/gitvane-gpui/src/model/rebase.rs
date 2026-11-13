@@ -36,6 +36,7 @@ pub struct RebaseDrag {
 pub struct RebaseRow {
     pub index: usize,
     pub short: String,
+    pub subject: Option<String>,
     pub label: &'static str,
     pub folds: bool,
     pub dropped: bool,
@@ -187,6 +188,7 @@ impl RebaseDraft {
             .map(|(index, step)| RebaseRow {
                 index,
                 short: short_oid(&step.commit_oid),
+                subject: self.subjects.get(&step.commit_oid).cloned().flatten(),
                 label: action_label(step.action),
                 folds: matches!(step.action, RebaseAction::Squash | RebaseAction::Fixup),
                 dropped: matches!(step.action, RebaseAction::Drop),

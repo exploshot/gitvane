@@ -308,11 +308,12 @@ fn an_overlay_keeps_the_active_subview() {
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &root);
     for (subview, panel) in subviews() {
-        for (overlay, _) in OVERLAY_SURFACES {
+        for (overlay, selector) in OVERLAY_SURFACES {
+            let floats = selector == MANAGEMENT_PANEL_SELECTOR;
             mounted.show(subview);
             mounted.open(overlay);
             assert_eq!(mounted.subview(), subview, "{subview:?} then {overlay:?}");
-            assert!(!mounted.present(panel), "{subview:?} then {overlay:?}");
+            assert_eq!(mounted.present(panel), floats, "{subview:?} then {overlay:?}");
             assert!(!mounted.present(GRAPH_LIST_SELECTOR), "{subview:?} then {overlay:?}");
             if overlay == RepositorySurface::HistoryPurge {
                 click_support::click(mounted.cx, PURGE_CLOSE_ID.to_owned());
@@ -460,6 +461,13 @@ fn every_subview_and_overlay_fills_the_repository_body_area() {
     assert_eq!(OVERLAY_SURFACES.len() + panels.len() - 1, declared_variants("RepositorySurface"));
     for (overlay, selector) in OVERLAY_SURFACES {
         mounted.open(overlay);
+        if selector == MANAGEMENT_PANEL_SELECTOR {
+            assert!(mounted.present(GRAPH_LIST_SELECTOR), "{overlay:?}");
+            assert!(mounted.present(REPOSITORY_SIDEBAR_SELECTOR), "{overlay:?}");
+            assert!(mounted.present(selector), "{overlay:?}");
+            mounted.show(RepositorySubview::History);
+            continue;
+        }
         let body = mounted.assert_fills_view(REPOSITORY_OVERLAY_ID, &format!("{overlay:?}"));
         let panel = mounted.bounds(selector).expect("overlay panel");
         assert_eq!(panel.bottom(), body.bottom(), "{overlay:?}");

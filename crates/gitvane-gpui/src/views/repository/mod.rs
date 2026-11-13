@@ -32,13 +32,14 @@ use crate::element_ids::{
     COMPOSER_DESCRIPTION_ID, COMPOSER_SUMMARY_ID, DIFF_RESIZE_HANDLE_ID, DISCARD_CONFIRMATION,
     GRAPH_SEARCH_ID, HISTORY_ACTIONS_ID, HISTORY_COMPARE_FORM_MENU_ID, HISTORY_COMPARE_ID,
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
-    KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
-    REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
-    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
-    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
-    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
-    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
+    KEY_ENTER, KEY_ESCAPE, MANAGEMENT_OVERLAY_ID, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID,
+    REPO_PR_OPEN_ID, REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID,
+    REPOSITORY_FAILED_SELECTOR, REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID,
+    REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
+    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
+    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
+    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
+    hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -781,7 +782,10 @@ impl RepositoryView {
     }
 
     fn overlay_stack(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        self.overlay_open().then(|| {
+        (self.operations.panel_open()
+            || self.history_purge.is_open()
+            || self.settings.tab().is_some())
+        .then(|| {
             div()
                 .id(REPOSITORY_OVERLAY_ID)
                 .debug_selector(|| REPOSITORY_OVERLAY_ID.to_owned())
@@ -792,9 +796,28 @@ impl RepositoryView {
                 .overflow_y_scroll()
                 .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
                 .children(self.settings_panel(window, cx).map(fill_overlay))
-                .children(self.management_panel(window, cx).map(fill_overlay))
                 .children(self.history_purge_panel(cx).map(fill_overlay))
         })
+    }
+
+    fn management_overlay(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let panel = self.management_panel(window, cx)?;
+        Some(
+            div()
+                .id(MANAGEMENT_OVERLAY_ID)
+                .debug_selector(|| MANAGEMENT_OVERLAY_ID.to_owned())
+                .absolute()
+                .top_0()
+                .right_0()
+                .bottom_0()
+                .w(px(theme::MANAGEMENT_OVERLAY_WIDTH_PX))
+                .occlude()
+                .overflow_y_scroll()
+                .border_l_1()
+                .border_color(rgb(theme::palette().border))
+                .bg(rgb(theme::palette().surface_raised))
+                .child(panel),
+        )
     }
 
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
@@ -3534,6 +3557,18 @@ impl RepositoryView {
                 }
             },
         };
+        let content = match self.management_overlay(window, cx) {
+            Some(overlay) => div()
+                .relative()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(content)
+                .child(overlay)
+                .into_any_element(),
+            None => content,
+        };
         div()
             .flex()
             .flex_col()
@@ -3643,6 +3678,15 @@ impl Render for RepositoryView {
             window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
                 if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
                     entity.update(cx, |view, cx| view.close_ref_menu(cx));
+                }
+            });
+        }
+        if self.management.tab().is_some() {
+            let entity = cx.entity();
+            window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
+                if phase.bubble() && event.keystroke.key == KEY_ESCAPE {
+                    entity
+                        .update(cx, |view, cx| view.management_action(ManagementAction::Close, cx));
                 }
             });
         }

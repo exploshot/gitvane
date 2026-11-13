@@ -1743,3 +1743,90 @@ fn reset_reuses_physical_rows_and_cleanup_is_bounded_and_restartable() {
         node(999).sha
     );
 }
+
+const SCAN_WINDOW_ROWS: usize = 12;
+const SCAN_GAP_ROW: usize = 5;
+
+fn seeded_scan_store() -> (store::StoreHandle, Vec<CommitNode>, u64) {
+    let db = store::open_in_memory().expect("store");
+    let nodes = (1..=SCAN_WINDOW_ROWS).map(node).collect::<Vec<_>>();
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    let origin = store::get_commit_index_row_origin(&db, "repo")
+        .expect("row origin")
+        .expect("stored origin");
+    (db, nodes, origin)
+}
+
+#[test]
+fn a_scanned_window_equals_the_single_row_reads_at_every_offset() {
+    let (db, nodes, _) = seeded_scan_store();
+    let mut compared = 0;
+    for start in 0..nodes.len() {
+        let window =
+            get_commit_range(&db, "repo", "snapshot", start as u64, 4).expect("window range");
+        assert_eq!(window.nodes.len(), (nodes.len() - start).min(4));
+        for (offset, node) in window.nodes.iter().enumerate() {
+            let single = get_commit_range(&db, "repo", "snapshot", (start + offset) as u64, 1)
+                .expect("single range");
+            assert_eq!(single.nodes.len(), 1);
+            assert_eq!(single.nodes[0].sha, node.sha);
+            assert_eq!(single.layout[0].row, window.layout[offset].row);
+            assert_eq!(node.sha, nodes[start + offset].sha);
+            compared += 1;
+        }
+    }
+    assert!(compared >= nodes.len());
+}
+
+#[test]
+fn a_window_over_a_missing_row_fails_with_the_missing_row_error() {
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+
+    let (db, nodes, origin) = seeded_scan_store();
+    let repository = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("write");
+    {
+        let mut rows = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_v3"))
+            .expect("rows");
+        let gap = origin + SCAN_GAP_ROW as u64;
+        assert!(rows.remove((&repository[..], gap)).expect("remove row").is_some());
+    }
+    write.commit().expect("commit corruption");
+    let error = get_commit_range(&db, "repo", "snapshot", 0, nodes.len() as u32)
+        .expect_err("window across the gap");
+    assert!(
+        matches!(&error, shared_errors::Error::Store { detail, .. } if detail == "commit index row is missing"),
+        "{error}"
+    );
+    let before = get_commit_range(&db, "repo", "snapshot", 0, SCAN_GAP_ROW as u32)
+        .expect("window before the gap");
+    assert_eq!(before.nodes.len(), SCAN_GAP_ROW);
+}
+
+#[test]
+fn a_window_over_a_missing_layout_fails_with_the_missing_layout_error() {
+    use redb::TableDefinition;
+    use sha2::{Digest, Sha256};
+
+    let (db, nodes, origin) = seeded_scan_store();
+    let repository = Sha256::digest(b"repo");
+    let write = db.begin_write().expect("write");
+    {
+        let mut layouts = write
+            .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v2"))
+            .expect("layouts");
+        let gap = origin + SCAN_GAP_ROW as u64;
+        assert!(layouts.remove((&repository[..], gap)).expect("remove layout").is_some());
+    }
+    write.commit().expect("commit corruption");
+    let error = get_commit_range(&db, "repo", "snapshot", 0, nodes.len() as u32)
+        .expect_err("window across the gap");
+    assert!(
+        matches!(&error, shared_errors::Error::Store { detail, .. } if detail == "commit index layout is missing"),
+        "{error}"
+    );
+}

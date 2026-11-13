@@ -2312,7 +2312,6 @@ impl HistoryIndexService {
                 )?
             }
         };
-        self.validate(admission)?;
         Ok(range)
     }
 

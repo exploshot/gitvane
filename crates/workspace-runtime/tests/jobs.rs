@@ -2650,3 +2650,44 @@ async fn scoped_async_read_exposes_progress_only_to_its_repository() {
     release.send(()).unwrap();
     pending.await.unwrap().unwrap();
 }
+
+const DECLARED_BOUND_LIMIT_BYTES: usize = 1024;
+const DECLARED_BOUND_OVERSIZED_PAYLOAD: usize = 4096;
+
+async fn run_declaring_bound(declared: usize) -> Result<Vec<u8>, Error> {
+    let scheduler = GitScheduler::new(SchedulerLimits {
+        admitted: 1,
+        records: 8,
+        result_bytes: DECLARED_BOUND_LIMIT_BYTES,
+    })
+    .unwrap();
+    scheduler
+        .run(
+            GitOperationKind::Read,
+            None,
+            Some(workspace_runtime::jobs::named_job("scheduler-test").expect("test job")),
+            move |context| {
+                context.declare_result_bound(declared);
+                Ok(vec![0_u8; DECLARED_BOUND_OVERSIZED_PAYLOAD])
+            },
+        )
+        .await
+}
+
+#[tokio::test]
+async fn a_declared_result_bound_above_the_limit_still_fails_an_oversized_result() {
+    let outcome = run_declaring_bound(DECLARED_BOUND_LIMIT_BYTES + 1).await;
+    assert!(matches!(outcome, Err(Error::Validation { .. })), "{outcome:?}");
+}
+
+#[tokio::test]
+async fn a_declared_result_bound_within_the_limit_skips_the_serialization_check() {
+    let outcome = run_declaring_bound(DECLARED_BOUND_LIMIT_BYTES).await;
+    assert_eq!(outcome.unwrap().len(), DECLARED_BOUND_OVERSIZED_PAYLOAD);
+}
+
+#[tokio::test]
+async fn an_undeclared_oversized_result_fails_the_serialization_check() {
+    let outcome = run_declaring_bound(0).await;
+    assert!(matches!(outcome, Err(Error::Validation { .. })), "{outcome:?}");
+}

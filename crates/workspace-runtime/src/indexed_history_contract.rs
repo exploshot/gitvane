@@ -456,7 +456,7 @@ impl ReadResult {
                         .nodes
                         .iter()
                         .map(|node| &node.sha)
-                        .collect::<std::collections::BTreeSet<_>>()
+                        .collect::<std::collections::HashSet<_>>()
                         .len()
                         == value.nodes.len()
                     && value.layout.len() == value.nodes.len()

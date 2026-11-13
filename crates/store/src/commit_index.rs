@@ -25,7 +25,7 @@ const _: () = assert!(
     COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
         == COMMIT_INDEX_MAX_NAMESPACES * COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES
 );
-const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 const JSON_SEPARATOR_BYTES: usize = 2;
 const JSON_ESCAPE_EXPANSION_FACTOR: usize = 6;
@@ -70,6 +70,28 @@ impl RowOrder {
             offset -= span.len;
         }
         Err(failure("commit row is outside its order"))
+    }
+
+    fn runs(&self, start: u64, end: u64) -> Result<Vec<(u64, u64)>, Error> {
+        let mut runs = Vec::new();
+        let mut covered = 0_u64;
+        let mut span_start = 0_u64;
+        for span in &self.spans {
+            let span_end = span_start
+                .checked_add(span.len)
+                .ok_or_else(|| failure("commit row ordinal overflow"))?;
+            let from = start.max(span_start);
+            let to = end.min(span_end);
+            if from < to {
+                runs.push((physical_row(span.first, from - span_start)?, to - from));
+                covered += to - from;
+            }
+            span_start = span_end;
+        }
+        if covered != end.saturating_sub(start) {
+            return Err(failure("commit row is outside its order"));
+        }
+        Ok(runs)
     }
 
     fn logical(&self, physical: u64) -> Result<Option<u64>, Error> {
@@ -1574,81 +1596,93 @@ fn read_commit_range(
     let mut limited = false;
     if start < end {
         let mut expected = start;
-        while expected < end {
-            let ordinal = mapping.physical(expected)?;
-            let value = rows
-                .get((key.as_slice(), ordinal))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index row is missing"))?;
-            bytes_total += value.value().len() as u64;
-            if bytes_total > MAX_BATCH_BYTES {
-                return Err(failure("commit range exceeds byte budget"));
-            }
-            let oid = row_oid(value.value())?;
-            let node_bytes = content
-                .get((key.as_slice(), oid))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index node content is missing"))?;
-            let node_stored = node_bytes.value().len();
-            bytes_total += node_stored as u64;
-            if bytes_total > MAX_BATCH_BYTES {
-                return Err(failure("commit range exceeds byte budget"));
-            }
-            let node: CommitNode = decode(node_bytes.value(), MAX_NODE_BYTES)?;
-            if node.sha != oid {
-                return Err(failure("commit index node identity mismatch"));
-            }
-            let layout_bytes = layouts
-                .get((key.as_slice(), ordinal))
-                .map_err(failure)?
-                .ok_or_else(|| failure("commit index layout is missing"))?;
-            let layout_stored = layout_bytes.value().len();
-            bytes_total += layout_stored as u64;
-            if bytes_total > MAX_BATCH_BYTES {
-                return Err(failure("commit range exceeds byte budget"));
-            }
-            let row: GraphLayoutRow =
-                logical_layout(decode(layout_bytes.value(), MAX_NODE_BYTES)?, expected)?;
-            if row.sha != node.sha || row.row as u64 != expected {
-                return Err(failure("commit index layout differs from node"));
-            }
-            let row_bound = json_upper_bound(node_stored + layout_stored);
-            if !exact_json
-                && row_bound <= MAX_NODE_JSON_BYTES
-                && bound_bytes + row_bound + JSON_SEPARATOR_BYTES <= MAX_RANGE_JSON_BYTES
-            {
-                bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+        'runs: for (first, length) in mapping.runs(start, end)? {
+            let last = physical_row(first, length - 1)?;
+            let mut row_scan =
+                rows.range((key.as_slice(), first)..=(key.as_slice(), last)).map_err(failure)?;
+            let mut layout_scan =
+                layouts.range((key.as_slice(), first)..=(key.as_slice(), last)).map_err(failure)?;
+            for ordinal in first..=last {
+                let (row_key, value) = row_scan
+                    .next()
+                    .ok_or_else(|| failure("commit index row is missing"))?
+                    .map_err(failure)?;
+                if row_key.value().1 != ordinal {
+                    return Err(failure("commit index row is missing"));
+                }
+                bytes_total += value.value().len() as u64;
+                if bytes_total > MAX_BATCH_BYTES {
+                    return Err(failure("commit range exceeds byte budget"));
+                }
+                let oid = row_oid(value.value())?;
+                let node_bytes = content
+                    .get((key.as_slice(), oid))
+                    .map_err(failure)?
+                    .ok_or_else(|| failure("commit index node content is missing"))?;
+                let node_stored = node_bytes.value().len();
+                bytes_total += node_stored as u64;
+                if bytes_total > MAX_BATCH_BYTES {
+                    return Err(failure("commit range exceeds byte budget"));
+                }
+                let node: CommitNode = decode(node_bytes.value(), MAX_NODE_BYTES)?;
+                if node.sha != oid {
+                    return Err(failure("commit index node identity mismatch"));
+                }
+                let (layout_key, layout_bytes) = layout_scan
+                    .next()
+                    .ok_or_else(|| failure("commit index layout is missing"))?
+                    .map_err(failure)?;
+                if layout_key.value().1 != ordinal {
+                    return Err(failure("commit index layout is missing"));
+                }
+                let layout_stored = layout_bytes.value().len();
+                bytes_total += layout_stored as u64;
+                if bytes_total > MAX_BATCH_BYTES {
+                    return Err(failure("commit range exceeds byte budget"));
+                }
+                let row: GraphLayoutRow =
+                    logical_layout(decode(layout_bytes.value(), MAX_NODE_BYTES)?, expected)?;
+                if row.sha != node.sha || row.row as u64 != expected {
+                    return Err(failure("commit index layout differs from node"));
+                }
+                let row_bound = json_upper_bound(node_stored + layout_stored);
+                if !exact_json
+                    && row_bound <= MAX_NODE_JSON_BYTES
+                    && bound_bytes + row_bound + JSON_SEPARATOR_BYTES <= MAX_RANGE_JSON_BYTES
+                {
+                    bound_bytes += row_bound + JSON_SEPARATOR_BYTES;
+                    nodes.push(node);
+                    layout.push(row);
+                    node_stored_bytes.push(node_stored);
+                    expected += 1;
+                    continue;
+                }
+                if !exact_json {
+                    json_bytes = exact_json_total(envelope_json_bytes, &nodes, &layout)?;
+                    exact_json = true;
+                }
+                let node_bytes = json_size(&node)?;
+                let layout_json_bytes = json_size(&row)?;
+                if node_bytes > MAX_NODE_JSON_BYTES {
+                    return Err(failure("commit node exceeds JSON byte budget"));
+                }
+                let next_bytes = json_bytes
+                    + node_bytes
+                    + layout_json_bytes
+                    + JSON_SEPARATOR_BYTES * usize::from(!nodes.is_empty());
+                if next_bytes > MAX_RANGE_JSON_BYTES {
+                    if nodes.is_empty() {
+                        return Err(failure("commit range envelope exceeds byte budget"));
+                    }
+                    limited = true;
+                    break 'runs;
+                }
+                json_bytes = next_bytes;
                 nodes.push(node);
                 layout.push(row);
                 node_stored_bytes.push(node_stored);
                 expected += 1;
-                continue;
             }
-            if !exact_json {
-                json_bytes = exact_json_total(envelope_json_bytes, &nodes, &layout)?;
-                exact_json = true;
-            }
-            let node_bytes = json_size(&node)?;
-            let layout_json_bytes = json_size(&row)?;
-            if node_bytes > MAX_NODE_JSON_BYTES {
-                return Err(failure("commit node exceeds JSON byte budget"));
-            }
-            let next_bytes = json_bytes
-                + node_bytes
-                + layout_json_bytes
-                + JSON_SEPARATOR_BYTES * usize::from(!nodes.is_empty());
-            if next_bytes > MAX_RANGE_JSON_BYTES {
-                if nodes.is_empty() {
-                    return Err(failure("commit range envelope exceeds byte budget"));
-                }
-                limited = true;
-                break;
-            }
-            json_bytes = next_bytes;
-            nodes.push(node);
-            layout.push(row);
-            node_stored_bytes.push(node_stored);
-            expected += 1;
         }
         if expected != end && !limited {
             return Err(failure("commit index row is missing"));

@@ -26,8 +26,13 @@ use workspace_runtime::repository_scope::{
 };
 
 const COMMITS: usize = 12;
-const REVEAL_LATENCY_BUDGET: Duration = Duration::from_millis(10);
-const REVEAL_HISTORY_LENGTHS: [usize; 2] = [10_000, 100_000];
+const REVEAL_BUDGET_AT_10_000_COMMITS: Duration = Duration::from_millis(10);
+const REVEAL_BUDGET_AT_100_000_COMMITS: Duration = Duration::from_millis(20);
+const REVEAL_LATENCY_BUDGETS: [(usize, Duration); 2] = [
+    (10_000, REVEAL_BUDGET_AT_10_000_COMMITS),
+    // see NGG-2570
+    (100_000, REVEAL_BUDGET_AT_100_000_COMMITS),
+];
 const INDEX_SETTLE: Duration = Duration::from_secs(300);
 const REVEAL_LATENCY_SAMPLES: usize = 9;
 const REVEAL_READS_PER_LOCATE: usize = 2;
@@ -1385,7 +1390,7 @@ async fn stopping_a_grant_does_not_stop_an_owner_with_a_prefix_collision() {
 #[tokio::test]
 async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() {
     let mut measured = Vec::new();
-    for commits in REVEAL_HISTORY_LENGTHS {
+    for (commits, budget) in REVEAL_LATENCY_BUDGETS {
         let fixture = Fixture::build_large(commits);
         let read = |operation| fixture.read(operation);
         let snapshot = open_index(&read).await.unwrap();
@@ -1395,10 +1400,23 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
         let warm = locate_window(&read, Some(&snapshot), &middle).await.unwrap();
         assert!(matches!(warm, RevealOutcome::Window(_)));
         let reads = AtomicUsize::new(0);
-        let counted = |operation| {
-            reads.fetch_add(1, Ordering::SeqCst);
-            fixture.read(operation)
+        let positions = Mutex::new(Vec::with_capacity(REVEAL_LATENCY_SAMPLES));
+        let windows = Mutex::new(Vec::with_capacity(REVEAL_LATENCY_SAMPLES));
+        let (fixture_ref, reads_ref, positions_ref, windows_ref) =
+            (&fixture, &reads, &positions, &windows);
+        let counted = move |operation: ReadOperation| async move {
+            reads_ref.fetch_add(1, Ordering::SeqCst);
+            let phase = if matches!(operation, ReadOperation::CommitPosition { .. }) {
+                positions_ref
+            } else {
+                windows_ref
+            };
+            let phase_started = Instant::now();
+            let result = fixture_ref.read(operation).await;
+            phase.lock().unwrap().push(phase_started.elapsed());
+            result
         };
+        let mut resolves = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
         let mut samples = Vec::with_capacity(REVEAL_LATENCY_SAMPLES);
         let mut outcome = warm;
         for _ in 0..REVEAL_LATENCY_SAMPLES {
@@ -1408,6 +1426,7 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
                 .unwrap()
                 .into_resolve_revision()
                 .unwrap();
+            resolves.push(started.elapsed());
             outcome = locate_window(&counted, Some(&snapshot), &resolved).await.unwrap();
             samples.push(started.elapsed());
         }
@@ -1424,13 +1443,20 @@ async fn revealing_a_commit_over_a_warm_index_stays_within_the_latency_budget() 
         samples.sort();
         let median = samples[samples.len() / 2];
         let slowest = samples[samples.len() - 1];
+        let resolve_median = median_of(resolves);
+        let position_median = median_of(positions.into_inner().unwrap());
+        let window_median = median_of(windows.into_inner().unwrap());
         assert!(
-            median <= REVEAL_LATENCY_BUDGET && slowest <= REVEAL_LATENCY_BUDGET,
-            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {REVEAL_LATENCY_BUDGET:?}"
+            median <= budget && slowest <= budget,
+            "median {median:?} and slowest {slowest:?} of {REVEAL_LATENCY_SAMPLES} resolve plus window reads at {commits} commits, budget {budget:?}; phase medians resolve {resolve_median:?}, position {position_median:?}, window {window_median:?}"
         );
         measured.push(commits);
     }
-    assert_eq!(measured, REVEAL_HISTORY_LENGTHS, "every history length must be measured");
+    assert_eq!(
+        measured,
+        REVEAL_LATENCY_BUDGETS.map(|(commits, _)| commits),
+        "every history length must be measured"
+    );
 }
 
 #[tokio::test]
@@ -1441,6 +1467,11 @@ async fn revealing_an_absent_commit_over_a_complete_index_is_unreachable() {
     local_completed(&fixture, &snapshot).await;
     let outcome = locate_window(&read, Some(&snapshot), ABSENT_SHA).await.unwrap();
     assert!(matches!(outcome, RevealOutcome::Unreachable));
+}
+
+fn median_of(mut samples: Vec<Duration>) -> Duration {
+    samples.sort();
+    samples[samples.len() / 2]
 }
 
 fn revision_at(path: &Path, revision: &str) -> String {

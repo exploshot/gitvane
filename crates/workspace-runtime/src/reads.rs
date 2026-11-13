@@ -888,6 +888,7 @@ async fn execute_read_in_lane_with_hook(
         Some(admission) => admission.common().to_path_buf(),
         None => path.clone(),
     };
+    let revalidate_before_read = automatic_refresh || refresh_admission.is_some();
     scheduler
         .run_read_in_lane_started(
             operation.kind(),
@@ -908,7 +909,9 @@ async fn execute_read_in_lane_with_hook(
                 });
                 let authority = ReadAuthority::new(scope, admission, HistoryOwner::in_process());
                 let mut read = || {
-                    authority.scope.validate_repository_admission(&authority.admission)?;
+                    if revalidate_before_read {
+                        authority.scope.validate_repository_admission(&authority.admission)?;
+                    }
                     context.checkpoint()?;
                     if let Some(before_read_attempt) = &before_read_attempt {
                         before_read_attempt()?;
@@ -927,6 +930,9 @@ async fn execute_read_in_lane_with_hook(
                     })?;
                     authority.scope.validate_repository_admission(&authority.admission)?;
                     context.checkpoint()?;
+                    if matches!(result, ReadResult::CommitRange(_)) {
+                        context.declare_result_bound(store::MAX_RANGE_JSON_BYTES);
+                    }
                     Ok(result)
                 };
                 let result = if automatic_refresh {

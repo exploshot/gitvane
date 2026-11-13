@@ -70,14 +70,14 @@ use crate::molecules::{
 };
 use crate::organisms::{
     AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer,
-    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions,
-    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
-    LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
-    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
-    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingRowContext,
-    WorkingTree, WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
-    commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
-    repository_toolbar_actions, source_editor, working_tree,
+    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, ComposerHandlers,
+    DetailActions, DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction,
+    LayoutAction, LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions,
+    SidebarFrame, SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers,
+    ToolbarState, UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction,
+    WorkingRowContext, WorkingTree, WorktreeOpen, code_search_panel, commit_composer,
+    commit_detail, commit_graph, commit_rows_scope, diff_viewer, discard_confirmation,
+    inspector_panel, repository_sidebar, repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
 use crate::runtime::{RepositoryRuntime, RepositoryWatch, RuntimeFuture, WatchMessage, WatchStop};
@@ -2291,12 +2291,20 @@ impl RepositoryView {
                 author_editing: self.composer.author_editing(),
                 identity,
             },
-            Box::new(move |_, window, cx| {
-                toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
-            }),
-            Box::new(move |_, _, cx| amend.update(cx, |view, cx| view.toggle_amend(cx))),
-            Box::new(move |_, _, cx| retarget.update(cx, |view, cx| view.retarget_amend(cx))),
-            Box::new(move |_, _, cx| commit.update(cx, |view, cx| view.submit_commit(cx))),
+            ComposerHandlers {
+                on_author: Box::new(move |_, window, cx| {
+                    toggle_author.update(cx, |view, cx| view.toggle_author(window, cx))
+                }),
+                on_amend: Box::new(move |_, _, cx| {
+                    amend.update(cx, |view, cx| view.toggle_amend(cx))
+                }),
+                on_retarget: Box::new(move |_, _, cx| {
+                    retarget.update(cx, |view, cx| view.retarget_amend(cx))
+                }),
+                on_commit: Box::new(move |_, _, cx| {
+                    commit.update(cx, |view, cx| view.submit_commit(cx))
+                }),
+            },
         );
         div()
             .debug_selector(|| WORKING_PANEL_SELECTOR.to_owned())

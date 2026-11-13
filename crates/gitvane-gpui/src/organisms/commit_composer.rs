@@ -24,6 +24,13 @@ pub struct AuthorFields {
     pub email: Stateful<Div>,
 }
 
+pub struct ComposerHandlers {
+    pub on_author: ClickHandler,
+    pub on_amend: ClickHandler,
+    pub on_retarget: ClickHandler,
+    pub on_commit: ClickHandler,
+}
+
 fn guidance(props: &CommitComposer) -> Option<SharedString> {
     let line = match props.amend_state {
         AmendState::Off if props.staged == 0 => copy::COMPOSER_NOTHING_STAGED,
@@ -40,11 +47,9 @@ pub fn commit_composer(
     description: Stateful<Div>,
     author: AuthorFields,
     props: &CommitComposer,
-    on_author: ClickHandler,
-    on_amend: ClickHandler,
-    on_retarget: ClickHandler,
-    on_commit: ClickHandler,
+    handlers: ComposerHandlers,
 ) -> Div {
+    let ComposerHandlers { on_author, on_amend, on_retarget, on_commit } = handlers;
     let mark =
         if props.amend { copy::COMPOSER_AMEND_CHECKED } else { copy::COMPOSER_AMEND_UNCHECKED };
     let amend_label = copy::amend_label(mark);

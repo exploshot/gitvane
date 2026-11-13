@@ -146,7 +146,11 @@ impl RepositoryView {
                 self.spawn_or_refuse(self.management.subtree_pull_plan(index), cx)
             }
             ManagementAction::PushSubtree(index) => {
-                self.spawn_or_refuse(self.management.subtree_push_plan(index), cx)
+                if self.management.draft_subtree_push(index) {
+                    cx.notify();
+                } else {
+                    self.spawn_or_refuse(self.management.subtree_push_plan(index), cx);
+                }
             }
             ManagementAction::RefreshSubmodules => self.reload(cx),
             ManagementAction::AddSubtree => self.spawn_or_refuse(self.management.add_subtree(), cx),
@@ -318,7 +322,7 @@ impl RepositoryView {
 
     fn spawn_or_refuse(
         &mut self,
-        planned: Result<ManagementPlan, ManagementRefusal>,
+        planned: core::result::Result<ManagementPlan, ManagementRefusal>,
         cx: &mut Context<Self>,
     ) {
         match planned {

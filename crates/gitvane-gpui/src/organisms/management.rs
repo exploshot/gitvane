@@ -92,17 +92,14 @@ fn management_list(
     if tab != ManagementTab::Submodules {
         return rows;
     }
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().flex().justify_end().child(div().flex_shrink_0().child(text_action(
+    div().flex().flex_col().gap_1().child(rows).child(div().flex().justify_end().child(
+        text_action(
             MANAGEMENT_REFRESH_ID,
             copy::MANAGEMENT_REFRESH,
             true,
             action_click(on_action, ManagementAction::RefreshSubmodules),
-        ))))
-        .child(rows)
+        ),
+    ))
 }
 
 fn management_rows(

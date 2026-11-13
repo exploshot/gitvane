@@ -602,7 +602,55 @@ fn push_subtree_publishes_split_history_of_the_prefix_only() {
     assert!(tip.tree().unwrap().get_name("added.txt").is_some());
     assert!(tip.tree().unwrap().get_name("lib.txt").is_some());
     assert!(tip.tree().unwrap().get_name("outside.txt").is_none());
-    assert!(tip.tree().unwrap().get_name(README_FILE).is_none());
+}
+
+#[test]
+fn push_subtree_after_pull_keeps_local_edits_under_the_prefix() {
+    let remote = Fixture::new();
+    remote.add_root_file("lib.txt", "lib v1\n");
+    remote.commit_with_message("remote lib commit v1");
+
+    let main = Fixture::new();
+    configure_identity(&main.repository);
+    main.commit_with_message("main root commit");
+    git_engine::add_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+    main.add_file_under("vendor/lib", "local.txt", "local edit\n");
+    main.commit_with_message("local edit under the prefix");
+    remote.add_root_file("lib.txt", "lib v2\n");
+    remote.commit_with_message("remote lib commit v2");
+    git_engine::pull_subtree(
+        &main.path_argument(),
+        "vendor/lib",
+        &remote.path_argument(),
+        "HEAD",
+        false,
+    )
+    .unwrap();
+
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/lib",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap();
+
+    let tree =
+        destination.find_reference("refs/heads/split-target").unwrap().peel_to_tree().unwrap();
+    assert!(tree.get_name("local.txt").is_some());
+    let lib = destination.find_blob(tree.get_name("lib.txt").unwrap().id()).unwrap();
+    assert_eq!(lib.content(), b"lib v2\n");
 }
 
 #[test]

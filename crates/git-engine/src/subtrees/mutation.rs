@@ -37,13 +37,8 @@ const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
-const NO_ANONYMOUS_PUSH_CREDENTIALS_REASON: &str =
-    "anonymous subtree push does not support credentials";
 const PUSH_URL_REWRITTEN_REASON: &str = "subtree push URL was rewritten";
-const SPLIT_ORDER_REASON: &str = "subtree split visited a commit before its parent";
 const SPLIT_MESSAGE_NOT_UTF8_REASON: &str = "subtree split commit message is not UTF-8";
-const SPLIT_REF_REFLOG_MESSAGE: &str = "subtree push split";
-const PLAIN_REFSPEC_SEPARATOR: char = ':';
 const NO_REFLOG_MESSAGE: Option<&str> = None;
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
@@ -289,21 +284,13 @@ pub fn push_subtree_with_remote(
             .scheme,
         SubmoduleUrlScheme::File | SubmoduleUrlScheme::Relative
     ) {
-        return Err(Error::Git {
-            operation: PUSH_OPERATION,
-            detail: NO_ANONYMOUS_PUSH_CREDENTIALS_REASON.to_string(),
-        });
+        return Err(refused(PUSH_OPERATION, prefix, SubtreeMutationRefusal::UrlUnsupportedForm));
     }
     let split = split_prefix_history(PUSH_OPERATION, prefix, &repo, &head, &prefix_path)?;
     checkpoint()?;
-    let scratch = subtree_fetch_ref_name();
-    repo.reference(&scratch, split, true, SPLIT_REF_REFLOG_MESSAGE)
-        .map_err(|err| git_err(PUSH_OPERATION, err))?;
-    let refspec = format!("{scratch}{PLAIN_REFSPEC_SEPARATOR}{destination}");
-    let outcome = push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &refspec, split);
-    let pushed = combine_with_ref_cleanup(PUSH_OPERATION, prefix, &repo, &scratch, outcome)?;
+    push_split_ref(PUSH_OPERATION, &repo, &url.fetch_url, &format!("{split}:{destination}"))?;
     checkpoint()?;
-    Ok(pushed.to_string())
+    Ok(split.to_string())
 }
 
 fn push_destination(operation: &'static str, prefix: &str, git_ref: &str) -> Result<String, Error> {
@@ -325,8 +312,7 @@ fn push_split_ref(
     repo: &Repository,
     url: &str,
     refspec: &str,
-    split: Oid,
-) -> Result<Oid, Error> {
+) -> Result<(), Error> {
     let mut remote = repo.remote_anonymous(url).map_err(|err| git_err(operation, err))?;
     if remote.url().map_err(|err| git_err(operation, err))? != url {
         return Err(Error::Validation { reason: PUSH_URL_REWRITTEN_REASON.to_string() });
@@ -345,8 +331,13 @@ fn push_split_ref(
     remote.push(&[refspec], Some(&mut options)).map_err(|err| git_err(operation, err))?;
     match rejection.take() {
         Some(detail) => Err(Error::Git { operation, detail }),
-        None => Ok(split),
+        None => Ok(()),
     }
+}
+
+enum SplitStep {
+    Done(Option<Oid>),
+    Needs(Vec<Oid>),
 }
 
 fn split_prefix_history(
@@ -356,18 +347,28 @@ fn split_prefix_history(
     head: &Commit<'_>,
     prefix_path: &Path,
 ) -> Result<Oid, Error> {
-    let mut walk = repo.revwalk().map_err(|err| git_err(operation, err))?;
-    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(operation, err))?;
-    walk.push(head.id()).map_err(|err| git_err(operation, err))?;
     let mut mapped: HashMap<Oid, Option<Oid>> = HashMap::new();
-    for (visited, step) in walk.enumerate() {
-        if visited >= super::MAX_SUBTREE_WALK_COMMITS {
-            return Err(refused(operation, prefix, SubtreeMutationRefusal::HistoryIncomplete));
+    let mut pending = vec![head.id()];
+    while let Some(&oid) = pending.last() {
+        if mapped.contains_key(&oid) {
+            pending.pop();
+            continue;
         }
-        let oid = step.map_err(|err| git_err(operation, err))?;
         let commit = repo.find_commit(oid).map_err(|err| git_err(operation, err))?;
-        let split = split_commit(operation, prefix, repo, &commit, prefix_path, &mapped)?;
-        mapped.insert(oid, split);
+        match split_step(operation, prefix, repo, &commit, prefix_path, &mapped)? {
+            SplitStep::Done(split) => {
+                mapped.insert(oid, split);
+                pending.pop();
+                if mapped.len() > super::MAX_SUBTREE_WALK_COMMITS {
+                    return Err(refused(
+                        operation,
+                        prefix,
+                        SubtreeMutationRefusal::HistoryIncomplete,
+                    ));
+                }
+            }
+            SplitStep::Needs(parents) => pending.extend(parents),
+        }
     }
     mapped
         .get(&head.id())
@@ -376,41 +377,56 @@ fn split_prefix_history(
         .ok_or_else(|| refused(operation, prefix, SubtreeMutationRefusal::NoPriorSubtree))
 }
 
-fn split_commit(
+fn split_step(
     operation: &'static str,
     prefix: &str,
     repo: &Repository,
     commit: &Commit<'_>,
     prefix_path: &Path,
     mapped: &HashMap<Oid, Option<Oid>>,
-) -> Result<Option<Oid>, Error> {
-    let trailers = parse_subtree_trailers(&commit.id().to_string(), commit.message_bytes())?;
-    if let Some(recorded) = trailers
-        .filter(|trailers| trailers.prefix == prefix)
-        .and_then(|trailers| trailers.split_commit)
-    {
-        let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
-        resolve_previous_split_tree(operation, prefix, repo, recorded)?;
-        return Ok(Some(recorded));
-    }
+) -> Result<SplitStep, Error> {
     let tree_id = match commit.tree().map_err(|err| git_err(operation, err))?.get_path(prefix_path)
     {
         Ok(entry) if entry.kind() == Some(ObjectType::Tree) => entry.id(),
-        Ok(_) => return Ok(None),
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Ok(_) => return Ok(SplitStep::Done(None)),
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(SplitStep::Done(None)),
         Err(err) => return Err(git_err(operation, err)),
     };
+    let trailers = parse_subtree_trailers(&commit.id().to_string(), commit.message_bytes())?;
+    let recorded = match trailers
+        .filter(|trailers| trailers.prefix == prefix)
+        .and_then(|trailers| trailers.split_commit)
+    {
+        Some(recorded) => {
+            let recorded = Oid::from_str(&recorded).map_err(|err| git_err(operation, err))?;
+            let recorded_tree = resolve_previous_split_tree(operation, prefix, repo, recorded)?;
+            if recorded_tree.id() == tree_id {
+                return Ok(SplitStep::Done(Some(recorded)));
+            }
+            Some(recorded)
+        }
+        None => None,
+    };
+    let unmapped: Vec<Oid> = commit
+        .parent_ids()
+        .filter(|parent| Some(*parent) != recorded && !mapped.contains_key(parent))
+        .collect();
+    if !unmapped.is_empty() {
+        return Ok(SplitStep::Needs(unmapped));
+    }
     let mut parents: Vec<Commit<'_>> = Vec::new();
-    for parent in commit.parent_ids() {
-        let split = mapped
-            .get(&parent)
-            .ok_or_else(|| Error::Git { operation, detail: SPLIT_ORDER_REASON.to_string() })?;
-        if let Some(split) = split.filter(|split| parents.iter().all(|kept| kept.id() != *split)) {
+    let synthesized = commit
+        .parent_ids()
+        .filter(|parent| Some(*parent) != recorded)
+        .filter_map(|parent| mapped.get(&parent).copied().flatten())
+        .chain(recorded);
+    for split in synthesized {
+        if parents.iter().all(|kept| kept.id() != split) {
             parents.push(repo.find_commit(split).map_err(|err| git_err(operation, err))?);
         }
     }
     if let Some(unchanged) = parents.iter().find(|parent| parent.tree_id() == tree_id) {
-        return Ok(Some(unchanged.id()));
+        return Ok(SplitStep::Done(Some(unchanged.id())));
     }
     let message = commit.message().ok_or_else(|| Error::Git {
         operation,
@@ -419,7 +435,7 @@ fn split_commit(
     let tree = repo.find_tree(tree_id).map_err(|err| git_err(operation, err))?;
     let parent_refs: Vec<&Commit<'_>> = parents.iter().collect();
     repo.commit(None, &commit.author(), &commit.committer(), message, &tree, &parent_refs)
-        .map(Some)
+        .map(|created| SplitStep::Done(Some(created)))
         .map_err(|err| git_err(operation, err))
 }
 

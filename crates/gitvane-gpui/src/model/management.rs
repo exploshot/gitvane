@@ -207,6 +207,7 @@ pub enum ManagementRefusal {
     NoSubtreeRemote,
     SubtreeIndex,
     SubtreeSpec,
+    PushBranchRequired,
     RemoteSpec,
     RemoteName,
     StaleDays,
@@ -223,6 +224,7 @@ impl ManagementRefusal {
             Self::NoSubtreeRemote => copy::REFUSAL_NO_SUBTREE_REMOTE,
             Self::SubtreeIndex => copy::REFUSAL_SUBTREE_INDEX,
             Self::SubtreeSpec => copy::REFUSAL_SUBTREE_SPEC,
+            Self::PushBranchRequired => copy::REFUSAL_SUBTREE_PUSH_BRANCH,
             Self::RemoteSpec => copy::REFUSAL_REMOTE_SPEC,
             Self::RemoteName => copy::REFUSAL_REMOTE_NAME,
             Self::StaleDays => copy::REFUSAL_STALE_DAYS,
@@ -990,8 +992,32 @@ impl ManagementModel {
         })
     }
 
+    pub fn draft_subtree_push(&mut self, index: usize) -> bool {
+        let Some(entry) = self
+            .subtrees
+            .as_ref()
+            .and_then(Listing::listed)
+            .and_then(|listing| listing.entries.get(index))
+        else {
+            return false;
+        };
+        if self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
+            return false;
+        }
+        let prefix = entry.prefix.clone();
+        let remote = entry.remote_hint.clone().unwrap_or_default();
+        self.clear_drafts();
+        self.drafts[PRIMARY_FIELD] = prefix;
+        self.drafts[SECONDARY_FIELD] = remote;
+        self.focus_field(TERTIARY_FIELD);
+        true
+    }
+
     pub fn subtree_push_plan(&self, index: usize) -> Result<ManagementPlan, ManagementRefusal> {
         let target = self.subtree_target(index)?;
+        if !target.drafted || self.drafts[TERTIARY_FIELD].trim().is_empty() {
+            return Err(ManagementRefusal::PushBranchRequired);
+        }
         Ok(ManagementPlan {
             operation: MutationOperation::PushSubtree {
                 request: SubtreePushRequest {

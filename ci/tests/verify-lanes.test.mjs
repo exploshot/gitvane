@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { verifyLanes } from '../src/verify-lanes.ts'
+import { STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -268,4 +268,41 @@ test('drain includes a later failure without waiting for a stuck sibling', { tim
     assert.match(error.message, /\[stuck\] INCOMPLETE/)
     return true
   })
+})
+
+const STALE_REFERENCE = new Error('! oi7p3wjykun5qo3au0l0jrcwe: not found')
+
+test('a stale engine reference is retried once and the retry result is reported', async () => {
+  let attempts = 0
+  const report = await verifyLanes([{
+    name: 'stale',
+    run: async () => {
+      attempts += 1
+      if (attempts === 1) throw STALE_REFERENCE
+      return 'verdict'
+    },
+  }], OPTIONS)
+  assert.equal(attempts, 2)
+  assert.match(report, /verdict/)
+})
+
+test('a recurring stale engine reference reports the typed reason after one retry', async () => {
+  let attempts = 0
+  await assert.rejects(verifyLanes([{
+    name: 'stale',
+    run: async () => { attempts += 1; throw STALE_REFERENCE },
+  }], OPTIONS), error => {
+    assert.match(error.message, new RegExp(`\\[stale\\] FAILED\\nError: ${STALE_ENGINE_REFERENCE}: `))
+    return true
+  })
+  assert.equal(attempts, 2)
+})
+
+test('a real failure is never retried', async () => {
+  let attempts = 0
+  await assert.rejects(verifyLanes([{
+    name: 'red',
+    run: async () => { attempts += 1; throw new Error('error[E0308]: mismatched types') },
+  }], OPTIONS), /\[red\] FAILED/)
+  assert.equal(attempts, 1)
 })

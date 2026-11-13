@@ -135,12 +135,14 @@ class CargoCacheFreshnessTests(unittest.TestCase):
         (self.target / 'fail-build').touch()
         self.build(succeeds=False)
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha B')
-        self.assertEqual((self.target / 'manifest-during-build').read_text(), '')
-        self.assertFalse(manifest.exists())
+        during = json.loads((self.target / 'manifest-during-build').read_text())
+        self.assertEqual(during['files']['crates/alpha/src/lib.rs']['digest'],
+                         hashlib.sha256(b'alpha B').hexdigest())
+        self.assertEqual(json.loads(manifest.read_text()), during)
         (self.target / 'fail-build').unlink()
         self.sources['alpha'].write_text('alpha A')
         os.utime(self.sources['alpha'], (1, 1))
-        self.assertEqual(self.build(), list(CRATES))
+        self.assertEqual(self.build(), ['alpha'])
         self.assertEqual((self.target / 'alpha.artifact').read_text(), 'alpha A')
         recorded = json.loads(manifest.read_text())
         self.assertEqual(recorded['files']['crates/alpha/src/lib.rs']['digest'],

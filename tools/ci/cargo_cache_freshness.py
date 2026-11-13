@@ -147,13 +147,10 @@ def run(real_cargo, arguments):
         current = source_hashes(root)
         refreshed, changed = refresh_sources(root, previous, current)
         print(f'cargo content: checked={len(current)} changed={changed}', file=sys.stderr)
-        manifest.unlink(missing_ok=True)
+        write_manifest(manifest, refreshed)
         environment = dict(os.environ, **{ACTIVE_ENV: '1'})
-        status = subprocess.run([real_cargo, *arguments], env=environment,
-                                check=False).returncode
-        if status == 0:
-            write_manifest(manifest, refreshed)
-        return status
+        return subprocess.run([real_cargo, *arguments], env=environment,
+                              check=False).returncode
 
 
 def install():

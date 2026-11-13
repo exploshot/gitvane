@@ -868,8 +868,7 @@ impl RepositoryView {
     }
 
     fn surface_open(&self) -> bool {
-        self.open_step_menu().is_some()
-            || self.graph_menu.is_some()
+        self.graph_menu.is_some()
             || self.toolbar_menu.is_some()
             || self.switcher_menu.is_some()
             || self.commands.open().is_some()

@@ -4,13 +4,15 @@ use gpui::{Div, SharedString, div, rgb};
 use crate::atoms::{ActionHandler, action_click, pressable};
 use crate::theme;
 
-pub fn file_selector(
-    titles: &[SharedString],
+pub fn file_selector<'a, A: Clone + 'static>(
+    titles: impl Iterator<Item = &'a SharedString>,
     selected: Option<usize>,
     id_for: fn(usize) -> SharedString,
-    on_select: &ActionHandler<usize>,
+    action_for: fn(usize) -> A,
+    on_select: &ActionHandler<A>,
 ) -> Div {
-    div().flex().flex_col().gap_1().children(titles.iter().enumerate().map(|(index, title)| {
+    let shown = titles.take(theme::SOURCE_LIST_MAX_ROWS);
+    div().flex().flex_col().gap_1().children(shown.enumerate().map(|(index, title)| {
         let id = id_for(index);
         let selector_id = id.clone();
         div()
@@ -20,7 +22,7 @@ pub fn file_selector(
                     div().truncate().child(title.clone()),
                     id,
                     true,
-                    action_click(on_select, index),
+                    action_click(on_select, action_for(index)),
                 )
                 .debug_selector(move || selector_id.to_string()),
             )

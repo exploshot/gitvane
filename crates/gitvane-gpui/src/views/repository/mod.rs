@@ -1219,13 +1219,14 @@ impl RepositoryView {
 
     fn load_compare(&mut self, subject: String, old: String, new: String, cx: &mut Context<Self>) {
         self.dependencies.clear();
+        self.compare_file = None;
         let loading = self.runtime.compare_diff(self.path.clone(), old, new);
         self.load_diff_with(&subject, loading, DiffSlot::History, cx);
         self.compare_subject = Some(subject);
     }
 
     fn select_compare_file(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(title) = self.diff.file_titles().get(index).cloned() else {
+        let Some(title) = self.diff.file_titles().nth(index).cloned() else {
             self.messages
                 .update(cx, |messages, cx| messages.push(copy::DETAIL_FILE_NOT_IN_DIFF, None, cx));
             return;
@@ -1243,13 +1244,14 @@ impl RepositoryView {
         div()
             .id(COMPARE_FILES_ID)
             .flex_none()
-            .max_h(px(theme::COMPARE_FILES_MAX_HEIGHT_PX))
+            .max_h(px(theme::SOURCE_LIST_MAX_HEIGHT_PX))
             .overflow_y_scroll()
             .px(px(theme::PANEL_PADDING_X_PX))
             .child(file_selector(
-                &self.diff.file_titles(),
+                self.diff.file_titles(),
                 self.compare_file,
                 compare_file_id,
+                std::convert::identity,
                 &on_select,
             ))
     }
@@ -1440,7 +1442,6 @@ impl RepositoryView {
         slot: DiffSlot,
         cx: &mut Context<Self>,
     ) {
-        self.compare_file = None;
         let generation = self.slot_diff_mut(slot).begin(subject);
         self.diff_scroll.set_offset(gpui::point(px(0.0), px(0.0)));
         let messages = self.messages.clone();

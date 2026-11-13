@@ -1038,6 +1038,8 @@ pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
 pub const MANAGEMENT_REFRESH_ID: &str = "management-refresh";
 const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
 pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
+pub const MANAGEMENT_HEALTH_BASE_ID: &str = "management-health-base";
+pub const MANAGEMENT_HEALTH_BASE_ROWS_ID: &str = "management-health-base-rows";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
 pub const AUTHORIZE_GRANT_ID: &str = "repo-settings-authorize-grant";
@@ -1094,6 +1096,9 @@ pub fn management_field_id(index: usize) -> String {
     } else {
         format!("{MANAGEMENT_INPUT_ID}-{index}")
     }
+}
+pub fn management_health_base_item_id(index: usize) -> SharedString {
+    SharedString::from(format!("{MANAGEMENT_HEALTH_BASE_ID}-item-{index}"))
 }
 pub fn management_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))

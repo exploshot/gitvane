@@ -24,7 +24,7 @@ fn framed_button(
     } else {
         (palette.border, rgb(palette.surface_raised))
     };
-    let frame = div().min_w_0().truncate().px_3().py_1().rounded_md().border_1().text_sm();
+    let frame = div().px_3().py_1().rounded_md().border_1().text_sm();
     pressable(
         frame
             .border_color(rgb(border))

@@ -106,7 +106,7 @@ pub fn dropdown_host(
     });
     div()
         .relative()
-        .min_w_0()
+        .flex_none()
         .when(open, |host| {
             host.on_mouse_down_out(move |event, window, cx| {
                 if !area.get().contains(&event.position) {

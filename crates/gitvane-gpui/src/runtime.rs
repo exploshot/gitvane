@@ -582,7 +582,7 @@ impl RepositoryRuntime {
                     let check =
                         stack_panel::check_upstream_merges(&session, path, *stack, branch_tips)
                             .await?;
-                    return Ok(StackOutcome::UpstreamChecked(check));
+                    return Ok(StackOutcome::UpstreamChecked(Box::new(check)));
                 }
                 StackPlan::Reparent(plan) => {
                     stack_panel::reparent_onto_upstream(&session, path, *plan).await?;

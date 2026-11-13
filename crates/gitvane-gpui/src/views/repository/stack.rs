@@ -215,7 +215,7 @@ impl RepositoryView {
                         }
                         Ok(StackOutcome::UpstreamChecked(check)) => {
                             if view.stack.admits(generation) {
-                                view.stack.set_upstream(check);
+                                view.stack.set_upstream(*check);
                             }
                         }
                         Ok(StackOutcome::Done) => {

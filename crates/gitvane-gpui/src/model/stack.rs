@@ -198,7 +198,7 @@ impl StackPlan {
 pub enum StackOutcome {
     Previewed(Box<StackPreview>),
     SubmissionPreviewed(Box<StackSubmissionPreview>),
-    UpstreamChecked(StackUpstreamMergeCheck),
+    UpstreamChecked(Box<StackUpstreamMergeCheck>),
     Done,
 }
 

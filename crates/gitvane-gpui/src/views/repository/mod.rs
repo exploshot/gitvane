@@ -33,11 +33,11 @@ use crate::element_ids::{
     HISTORY_PURGE_MENU_ID, INSIGHTS_OPEN_ID, INSPECTOR_SPLIT_HANDLE_ID, ISSUES_BUTTON_ID,
     KEY_ENTER, KEY_ESCAPE, OPERATION_BANNER_SELECTOR, REMOTES_SWITCHER_ID, REPO_PR_OPEN_ID,
     REPOSITORY_CENTRE_SELECTOR, REPOSITORY_DASHBOARD_ID, REPOSITORY_FAILED_SELECTOR,
-    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_SUBVIEW_ID, REPOSITORY_SWITCHER_ID,
-    REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR, REPOSITORY_VIEW_SELECTOR,
-    SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID, SPLIT_HANDLE_ID, STACK_TOGGLE_ID,
-    VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
-    hunk_unstage_id,
+    REPOSITORY_LOADING_SELECTOR, REPOSITORY_OPEN_ID, REPOSITORY_OVERLAY_ID, REPOSITORY_SUBVIEW_ID,
+    REPOSITORY_SWITCHER_ID, REPOSITORY_TOOLBAR_SELECTOR, REPOSITORY_UNAVAILABLE_SELECTOR,
+    REPOSITORY_VIEW_SELECTOR, SIDEBAR_FILTER_ID, SIDEBAR_FILTER_SELECTOR, SOURCE_EDITOR_ID,
+    SPLIT_HANDLE_ID, STACK_TOGGLE_ID, VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR,
+    hunk_discard_id, hunk_stage_id, hunk_unstage_id,
 };
 use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
@@ -485,7 +485,8 @@ impl RepositoryView {
             }
             LoadEffect::Unavailable(reason) => {
                 self.mark_unavailable(reason);
-                RepositoryState::Unavailable(reason)
+                cx.notify();
+                return;
             }
             LoadEffect::Failed(detail) => {
                 self.messages.update(cx, |messages, cx| {
@@ -702,11 +703,30 @@ impl RepositoryView {
             || self.settings.tab().is_some()
     }
 
+    fn overlay_stack(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        self.overlay_open().then(|| {
+            div()
+                .id(REPOSITORY_OVERLAY_ID)
+                .debug_selector(|| REPOSITORY_OVERLAY_ID.to_owned())
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .children(self.command_panel(cx).map(fill_overlay))
+                .children(self.operation_panels(window, cx).into_iter().map(fill_overlay))
+                .children(self.settings_panel(cx).map(fill_overlay))
+                .children(self.management_panel(window, cx).map(fill_overlay))
+                .children(self.history_purge_panel(cx).map(fill_overlay))
+        })
+    }
+
     fn mark_unavailable(&mut self, reason: RepositoryUnavailableReason) {
         self.close_panels();
         self.close_subviews();
         self.subview = RepositorySubview::History;
         self.working.mark_unavailable(reason);
+        self.state = RepositoryState::Unavailable(reason);
     }
 
     fn apply_watch_start_failure(
@@ -717,7 +737,6 @@ impl RepositoryView {
     ) {
         if let Some(reason) = self.loads.watch_unavailable(generation, effect) {
             self.mark_unavailable(reason);
-            self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         }
     }
@@ -725,7 +744,6 @@ impl RepositoryView {
     fn apply_watch(&mut self, event: RepositoryWatchEvent, cx: &mut Context<Self>) {
         if let Some(reason) = event.unavailable_reason {
             self.mark_unavailable(reason);
-            self.state = RepositoryState::Unavailable(reason);
             cx.notify();
         } else if let Some(detail) = event.error {
             self.messages.update(cx, |messages, cx| {
@@ -1853,6 +1871,10 @@ impl RepositoryView {
             RepositorySurface::Issues => self.show_subview(RepositorySubview::Issues, cx),
             RepositorySurface::Stack => self.show_subview(RepositorySubview::Stacks, cx),
             RepositorySurface::HistoryPurge => self.purge_action(PurgeAction::Open, cx),
+            RepositorySurface::Settings => self.settings_action(
+                RepositorySettingsAction::Select(RepositorySettingsTab::General),
+                cx,
+            ),
             RepositorySurface::Branches => {
                 self.management_action(ManagementAction::Open(ManagementTab::Branches), cx)
             }
@@ -2519,10 +2541,7 @@ impl RepositoryView {
             RepositorySubview::History => {}
             RepositorySubview::PullRequests => self.load_repository_pull_requests(cx),
             RepositorySubview::Stacks => self.load_stacks(None, cx),
-            RepositorySubview::Issues => {
-                self.issues.open();
-                self.refresh_issues(cx);
-            }
+            RepositorySubview::Issues => self.refresh_issues(cx),
             RepositorySubview::Insights => {
                 self.insights.open();
                 self.load_insights(true, cx);
@@ -3045,25 +3064,34 @@ impl RepositoryView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .child(panel)
+            .child(panel.flex_1())
     }
 
     fn ready(&self, data: &RepositoryData, window: &Window, cx: &mut Context<Self>) -> Div {
-        let content = (!self.overlay_open()).then(|| match self.subview {
-            RepositorySubview::History => self.history_columns(data, window, cx).into_any_element(),
-            RepositorySubview::PullRequests => {
-                Self::subview_body(self.subview, self.pull_requests_panel(cx)).into_any_element()
-            }
-            RepositorySubview::Stacks => {
-                Self::subview_body(self.subview, self.stack_panel(window, cx)).into_any_element()
-            }
-            RepositorySubview::Issues => {
-                Self::subview_body(self.subview, self.issues_panel(window, cx)).into_any_element()
-            }
-            RepositorySubview::Insights => {
-                Self::subview_body(self.subview, self.insights_panel(window, cx)).into_any_element()
-            }
-        });
+        let content = match self.overlay_stack(window, cx) {
+            Some(overlay) => overlay.into_any_element(),
+            None => match self.subview {
+                RepositorySubview::History => {
+                    self.history_columns(data, window, cx).into_any_element()
+                }
+                RepositorySubview::PullRequests => {
+                    Self::subview_body(self.subview, self.pull_requests_panel(cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Stacks => {
+                    Self::subview_body(self.subview, self.stack_panel(window, cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Issues => {
+                    Self::subview_body(self.subview, self.issues_panel(window, cx))
+                        .into_any_element()
+                }
+                RepositorySubview::Insights => {
+                    Self::subview_body(self.subview, self.insights_panel(window, cx))
+                        .into_any_element()
+                }
+            },
+        };
         div()
             .flex()
             .flex_col()
@@ -3082,8 +3110,12 @@ impl RepositoryView {
             }))
             .children(self.workers_panel(window, cx))
             .children(self.dependency_banner())
-            .children(content)
+            .child(content)
     }
+}
+
+fn fill_overlay<E: Styled>(panel: E) -> E {
+    panel.flex_1()
 }
 
 fn workbench(
@@ -3163,6 +3195,10 @@ impl Render for RepositoryView {
         }
         let compact = f32::from(window.viewport_size().width) < theme::TOOLBAR_COMPACT_BELOW_PX;
         let body = match &self.state {
+            RepositoryState::Ready(data) => {
+                let data = data.clone();
+                self.ready(&data, window, cx)
+            }
             RepositoryState::Loading => div().flex_1().p_4().child(empty_state(
                 copy::REPOSITORY_LOADING,
                 None,
@@ -3179,10 +3215,6 @@ impl Render for RepositoryView {
                 REPOSITORY_UNAVAILABLE_SELECTOR,
             )),
             RepositoryState::Remote => self.remote_body(window, cx),
-            RepositoryState::Ready(data) => {
-                let data = data.clone();
-                self.ready(&data, window, cx)
-            }
         };
         div()
             .debug_selector(|| REPOSITORY_VIEW_SELECTOR.to_owned())
@@ -3205,11 +3237,6 @@ impl Render for RepositoryView {
             .child(self.toolbar(compact, cx))
             .children(self.operations_toolbar(cx))
             .children(self.management_toolbar(cx))
-            .children(self.command_panel(cx))
-            .children(self.operation_panels(window, cx))
-            .children(self.settings_panel(cx))
-            .children(self.management_panel(window, cx))
-            .children(self.history_purge_panel(cx))
             .child(body)
             .children(self.context_panel(window, cx))
     }

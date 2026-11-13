@@ -591,6 +591,7 @@ pub enum RepositorySurface {
     Issues,
     Stack,
     HistoryPurge,
+    Settings,
     Branches,
     Stashes,
     Worktrees,

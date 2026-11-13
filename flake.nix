@@ -118,6 +118,10 @@
         in
         {
           packages = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
+            gitvane-gpui = import ./nix/gitvane-gpui.nix {
+              inherit pkgs rustToolchain;
+              runtimeLibraries = linuxGpuiDeps;
+            };
             agent-guest-image = import ./nix/agent-guest-image.nix {
               inherit pkgs pkgsUnstable rustToolchain system;
               nixpkgsRevision = nixpkgs.rev;
@@ -149,6 +153,11 @@
                 }
               else pkgs.pkgsStatic.virtiofsd;
             };
+          };
+
+          apps = pkgs.lib.optionalAttrs pkgs.stdenv.isLinux rec {
+            gitvane-gpui = flake-utils.lib.mkApp { drv = self.packages.${system}.gitvane-gpui; };
+            default = gitvane-gpui;
           };
 
           devShells.default = pkgs.mkShell {

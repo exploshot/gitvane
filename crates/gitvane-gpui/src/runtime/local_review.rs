@@ -20,6 +20,7 @@ use shared_types::{
     RunLocalChecksRequest,
 };
 use workspace_runtime::app_data::app_data_dir;
+use workspace_runtime::blocking::run_blocking;
 use workspace_runtime::jobs::MutationInterruption;
 use workspace_runtime::local_agent_review::{self, CancellableReviewer, ReviewCancel};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
@@ -31,6 +32,7 @@ use crate::model::{AgentReviewDigest, AgentSuggestionRow, LocalReviewSnapshot, M
 use crate::pull_requests::now_seconds;
 
 const HISTORY_ID_CHARS: usize = 8;
+const LOCAL_REVIEW_STORE_OPERATION: &str = "local_review_store_read";
 
 fn refused(reason: &'static str) -> Error {
     Error::Validation { reason: reason.to_owned() }
@@ -201,8 +203,10 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         let store = session.store();
         run_on(&self.handle, async move {
-            let common = session.stack_identity(&path)?;
-            let repository = repository_text(&path)?;
+            let (canonical, common) = {
+                let admission = session.repository_scope().admit(&path)?;
+                (admission.canonical().to_path_buf(), admission.common().to_path_buf())
+            };
             let (record, threads) = match local_review_quality::local_review_snapshot(
                 &|operation| session.read(path.clone(), operation),
                 id.clone(),
@@ -223,28 +227,36 @@ impl RepositoryRuntime {
                     return Err(refused(thread_refusal(&reason)));
                 }
             };
-            let check = local_review_quality::latest_check(
-                &common,
-                &store,
-                GetLatestLocalCheckRunRequest {
-                    repository_path: repository.to_owned(),
-                    id: id.clone(),
-                    head_oid: record.head_oid.clone(),
-                },
-            )
+            let head_oid = record.head_oid.clone();
+            let (check, reports) = run_blocking(LOCAL_REVIEW_STORE_OPERATION, move || {
+                block_on(async {
+                    let repository = repository_text(&canonical)?;
+                    let check = local_review_quality::latest_check(
+                        &common,
+                        &store,
+                        GetLatestLocalCheckRunRequest {
+                            repository_path: repository.to_owned(),
+                            id: id.clone(),
+                            head_oid,
+                        },
+                    )
+                    .await?;
+                    let reports = match local_agent_review::list_admitted_local_agent_reviews(
+                        &store,
+                        repository,
+                        id.as_str(),
+                    )
+                    .await?
+                    {
+                        LocalAgentReviewListOutcome::Available { reports } => reports,
+                        LocalAgentReviewListOutcome::Unavailable(reason) => {
+                            return Err(refused(availability_text(&reason)));
+                        }
+                    };
+                    Ok((check, reports))
+                })
+            })
             .await?;
-            let reports = match local_agent_review::list_admitted_local_agent_reviews(
-                &store,
-                repository,
-                id.as_str(),
-            )
-            .await?
-            {
-                LocalAgentReviewListOutcome::Available { reports } => reports,
-                LocalAgentReviewListOutcome::Unavailable(reason) => {
-                    return Err(refused(availability_text(&reason)));
-                }
-            };
             let history = agent_history(&reports);
             let agent = agent_digest(reports, &record);
             Ok(LocalReviewSnapshot { record, threads, check, agent, history })

@@ -127,7 +127,12 @@ impl RepositoryView {
                     None => {}
                 }
             }
-            OperationAction::KeepDraft => self.operations.replacement = None,
+            OperationAction::KeepDraft => {
+                self.operations.replacement = None;
+                if let Some(draft) = self.operations.rebase.as_mut() {
+                    draft.reanchor_bounds();
+                }
+            }
             OperationAction::ReplaceDraft => {
                 if let Some(draft) = self.operations.replacement.take() {
                     self.operations.rebase = Some(draft);

@@ -141,6 +141,12 @@ impl RebaseDraft {
         self.bounds_editing = Some(field);
     }
 
+    pub fn reanchor_bounds(&mut self) {
+        self.upstream_text.clone_from(&self.plan.upstream_oid);
+        self.head_text.clone_from(&self.plan.head_oid);
+        self.bounds_editing = None;
+    }
+
     pub fn bounds(&self) -> Result<(String, String), OperationRefusal> {
         let upstream = self.upstream_text.trim();
         let head = self.head_text.trim();

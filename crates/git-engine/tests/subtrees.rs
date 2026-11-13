@@ -23,6 +23,7 @@ const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
 const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
 const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
 const MINIMUM_LEAKED_COMMITS: usize = 2;
+const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
 
 static ISOLATE_CONFIG: Once = Once::new();
@@ -753,6 +754,39 @@ fn push_subtree_refuses_a_split_trailer_whose_history_reaches_the_mainline() {
         error,
         Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
     ));
+    assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
+    let remote = Fixture::new();
+    let main = vendored_lib_fixture(&remote);
+    let listing = git_engine::list_subtrees(&main.path_argument(), no_checkpoint).unwrap();
+    assert!(listing.entries.len() >= MINIMUM_FOREIGN_SUBTREES);
+    let foreign_upstream =
+        Oid::from_str(listing.entries[0].split_commit.as_deref().unwrap()).unwrap();
+    main.add_file_under("vendor/other", "other.txt", "other\n");
+    let carrier = main.commit_with_message(&format!(
+        "innocent change\n\ngit-subtree-dir: vendor/other\ngit-subtree-split: {foreign_upstream}\n"
+    ));
+    let destination_directory = tempfile::tempdir().unwrap();
+    let destination = Repository::init_bare(destination_directory.path()).unwrap();
+    let error = git_engine::push_subtree_with_remote(
+        &main.path_argument(),
+        "vendor/other",
+        &destination_directory.path().to_string_lossy(),
+        "split-target",
+        None,
+        &no_checkpoint,
+    )
+    .unwrap_err();
+    match error {
+        Error::SubtreeTrailerMalformed { commit_oid, reason } => {
+            assert_eq!(commit_oid, carrier.to_string());
+            assert_eq!(reason, SubtreeTrailerRejection::SplitCommitInvalid);
+        }
+        other => panic!("expected a forged trailer refusal, got {other:?}"),
+    }
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 

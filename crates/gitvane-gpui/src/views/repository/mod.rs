@@ -14,8 +14,8 @@ use gpui::{
 use shared_errors::{Error, Result};
 use shared_types::{
     CommitIdentity, DiffFile, DiffFileSummary, DiffLine, GraphPage, HistorySearchMode,
-    ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, WorkingFileRead,
-    WorkingFileSave, Worktree,
+    ImageBlobRead, RefKind, RepositoryStatus, RepositoryUnavailableReason, StashEntry,
+    WorkingFileRead, WorkingFileSave, Worktree,
 };
 use workspace_runtime::history_reveal::RevealOutcome;
 use workspace_runtime::repository_watch::RepositoryWatchEvent;
@@ -833,8 +833,38 @@ impl RepositoryView {
 
     pub fn select(&mut self, id: &str, cx: &mut Context<Self>) {
         self.selected = Some(id.to_owned());
-        self.focus_graph_on_ref(id, cx);
+        match &self.state {
+            RepositoryState::Ready(data) if data.names_stash(id) => {
+                let stash = data.stash_entry(id).cloned();
+                self.show_stash(stash, cx);
+            }
+            _ => self.focus_graph_on_ref(id, cx),
+        }
         cx.notify();
+    }
+
+    fn show_stash(&mut self, stash: Option<StashEntry>, cx: &mut Context<Self>) {
+        let Some(stash) = stash else {
+            self.messages.update(cx, |messages, cx| {
+                messages.push_severity(
+                    MessageSeverity::Warning,
+                    copy::REFUSAL_TARGET_CHANGED,
+                    None,
+                    None,
+                    cx,
+                )
+            });
+            return;
+        };
+        if !self.release_source(cx) {
+            return;
+        }
+        self.supersede_reveal();
+        self.close_inspection();
+        self.clear_selection();
+        let loading = self.runtime.stash_diff(self.path.clone(), &stash);
+        self.load_diff_with(&copy::stash_label(stash.index, &stash.message), loading, cx);
+        self.open_diff(cx);
     }
 
     fn focus_graph_on_ref(&mut self, id: &str, cx: &mut Context<Self>) {

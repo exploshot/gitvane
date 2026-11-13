@@ -286,8 +286,16 @@ impl RepositoryData {
         if let Some(name) = id.strip_prefix(TAG_ID_PREFIX) {
             return Some(ContextTarget::Tag(name.to_owned()));
         }
+        self.stash_entry(id).cloned().map(ContextTarget::Stash)
+    }
+
+    pub fn names_stash(&self, id: &str) -> bool {
+        id.starts_with(STASH_ID_PREFIX)
+    }
+
+    pub fn stash_entry(&self, id: &str) -> Option<&StashEntry> {
         let index = id.strip_prefix(STASH_ID_PREFIX)?.parse::<usize>().ok()?;
-        self.stashes.iter().find(|stash| stash.index == index).cloned().map(ContextTarget::Stash)
+        self.stashes.iter().find(|stash| stash.index == index)
     }
 
     pub fn current_branch(&self) -> Option<&str> {

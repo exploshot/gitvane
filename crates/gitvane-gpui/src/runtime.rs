@@ -38,8 +38,8 @@ use shared_types::{
     JiraTransition, JobId, JobProgress, LocalPullRequestCreateOutcome,
     LocalPullRequestCreateRefusal, LocalPullRequestId, LocalPullRequestSource, MergeConflict,
     MergeRecoveryToken, RebasePlan, RebaseRecoveryEntry, RepositoryCommandOptions,
-    RepositorySettings, RepositoryStatus, SubmoduleInspection, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest,
+    RepositorySettings, RepositoryStatus, StashEntry, SubmoduleInspection, WorkingFileRead,
+    WorkingFileSave, WorkingFileSaveRequest,
 };
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -1020,6 +1020,17 @@ impl RepositoryRuntime {
             let old_sha = resolve(old_sha).await?.into_resolve_revision()?;
             let new_sha = resolve(new_sha).await?.into_resolve_revision()?;
             let target = DiffTarget::TreeToTree { old_sha, new_sha };
+            session.read(path, ReadOperation::Diff { target }).await?.into_diff()
+        })
+    }
+
+    pub fn stash_diff(&self, path: PathBuf, stash: &StashEntry) -> RuntimeFuture<Vec<DiffFile>> {
+        let session = Arc::clone(&self.session);
+        let target = DiffTarget::TreeToTree {
+            old_sha: stash.parent_oid.clone(),
+            new_sha: stash.oid.clone(),
+        };
+        run_on(&self.handle, async move {
             session.read(path, ReadOperation::Diff { target }).await?.into_diff()
         })
     }

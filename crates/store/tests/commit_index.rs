@@ -411,7 +411,7 @@ fn seed_complete_history(db: &store::StoreHandle, snapshot: &str, nodes: &[Commi
     }
     store::finish_repository_activity(db, "repo", snapshot, activity.len() as u64, &membership)
         .expect("finish activity");
-    store::begin_repository_activity_lines(db, "repo", snapshot, activity.len() as u64, || Ok(()))
+    store::begin_repository_activity_lines(db, "repo", snapshot, activity.len() as u64)
         .expect("begin lines");
     for (batch, chunk) in activity.chunks(store::COMMIT_INDEX_MAX_CHUNK).enumerate() {
         store::append_repository_activity_lines(
@@ -928,8 +928,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), commits.len());
     store::finish_repository_activity(&db, "repo", "first", 2, &members).expect("complete");
     assert_eq!(
-        store::begin_repository_activity_lines(&db, "repo", "first", 2, || Ok(()))
-            .expect("begin lines"),
+        store::begin_repository_activity_lines(&db, "repo", "first", 2).expect("begin lines"),
         (0, false)
     );
     store::append_repository_activity_lines(&db, "repo", "first", 0, &commits)
@@ -937,7 +936,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     store::finish_repository_activity_lines(&db, "repo", "first", 2, || Ok(()))
         .expect("finish lines");
     assert_eq!(
-        store::begin_repository_activity(&db, "repo", "first", 2, || Ok(())).expect("resume"),
+        store::begin_repository_activity(&db, "repo", "first", 2).expect("resume"),
         (2, true)
     );
     let (coverage, days) = store::get_repository_activity_days(&db, "repo", "first", 1, 1)
@@ -991,8 +990,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(retained.len(), 1);
     store::finish_repository_activity(&db, "repo", "second", 1, &retained)
         .expect("reconcile rewrite");
-    store::begin_repository_activity_lines(&db, "repo", "second", 1, || Ok(()))
-        .expect("begin second lines");
+    store::begin_repository_activity_lines(&db, "repo", "second", 1).expect("begin second lines");
     store::append_repository_activity_lines(&db, "repo", "second", 0, &commits[1..])
         .expect("append second lines");
     store::finish_repository_activity_lines(&db, "repo", "second", 1, || Ok(()))
@@ -1045,8 +1043,7 @@ fn repository_activity_cache_appends_once_and_replaces_stale_snapshots() {
     assert_eq!(members.len(), 2);
     store::finish_repository_activity(&db, "repo", "third", 2, &members)
         .expect("incremental completion");
-    store::begin_repository_activity_lines(&db, "repo", "third", 2, || Ok(()))
-        .expect("begin third lines");
+    store::begin_repository_activity_lines(&db, "repo", "third", 2).expect("begin third lines");
     store::append_repository_activity_lines(&db, "repo", "third", 0, &commits[1..])
         .expect("append retained lines");
     store::append_repository_activity_lines(&db, "repo", "third", 1, std::slice::from_ref(&third))

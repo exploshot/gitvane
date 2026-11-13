@@ -8,7 +8,6 @@ use subview_population::subviews;
 use tokio::runtime::Runtime;
 
 mod click_support;
-mod git_fixture;
 mod repository_mount;
 mod subview_population;
 mod support;
@@ -17,7 +16,7 @@ const MANIFESTS: usize = 6;
 const MANIFEST_NAME: &str = "Cargo.toml";
 const NOTES_PATH: &str = "z-notes.txt";
 const COMMIT_MESSAGE: &str = "add manifests";
-const DRAG_PAST_MINIMUM_PX: f32 = 2000.0;
+const DRAG_INSET_PX: f32 = 1.0;
 
 fn manifest_path(index: usize) -> String {
     format!("m{index}/{MANIFEST_NAME}")
@@ -111,7 +110,7 @@ fn the_strip_shows_only_the_selected_manifest_inside_the_diff_pane() {
     });
     let start = handle.center();
     window.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    let target = point(start.x, start.y + px(DRAG_PAST_MINIMUM_PX));
+    let target = point(start.x, centre.bottom() - px(DRAG_INSET_PX));
     window.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
     support::redraw(window);
     window.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());

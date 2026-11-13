@@ -9,11 +9,11 @@ use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::stack_panel::{adopt_candidate, create_named_stack, read_stack_panel};
 use gitvane_gpui::copy;
 use gitvane_gpui::element_ids::{
-    REPOSITORY_SUBVIEW_ID, STACK_APPLY_ID, STACK_CENTRE_SELECTOR, STACK_CONFIRM_ID,
-    STACK_EMPTY_SELECTOR, STACK_FORM_SELECTOR, STACK_INSPECTOR_SELECTOR, STACK_PANEL_SELECTOR,
-    STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR, STACK_REFRESH_ID,
-    STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR, STACK_SUMMARY_SELECTOR,
-    STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
+    REPOSITORY_SUBVIEW_ID, REPOSITORY_UNAVAILABLE_SELECTOR, STACK_APPLY_ID, STACK_CENTRE_SELECTOR,
+    STACK_CONFIRM_ID, STACK_EMPTY_SELECTOR, STACK_FORM_SELECTOR, STACK_INSPECTOR_SELECTOR,
+    STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_PROVENANCE_SELECTOR, STACK_RAIL_SELECTOR,
+    STACK_REFRESH_ID, STACK_RENAME_ID, STACK_RESTACK_SUBTREE_ID, STACK_SUBTITLE_SELECTOR,
+    STACK_SUMMARY_SELECTOR, STACK_TABLE_SELECTOR, STACK_TIMELINE_SELECTOR, STACK_TITLE_SELECTOR,
     STACK_UNAVAILABLE_SELECTOR, STACK_UPDATED_SELECTOR, STACK_WALK_NEXT_ID,
     STACK_WALK_POSITION_SELECTOR, stack_card_part_id, stack_inspector_field_id, stack_mode_id,
     stack_restore_id, stack_row_id, stack_table_cell_id, stack_table_row_id,
@@ -86,7 +86,6 @@ fn fixture() -> (tempfile::TempDir, Runtime) {
     git(&repository, &["switch", "--quiet", "-c", SIDE_BRANCH]);
     commit(&repository, "side.txt");
     git(&repository, &["switch", "--quiet", TRUNK]);
-    commit(&repository, "trunk-moved.txt");
     (root, Runtime::new().expect("tokio runtime"))
 }
 
@@ -172,7 +171,7 @@ impl Mounted<'_> {
         let chain = sections
             .stacks
             .iter()
-            .position(|card| card.name == copy::STACK_UNNAMED)
+            .position(|card| card.count == CHAIN_BRANCHES.to_string())
             .expect("unnamed chain stack");
         if !sections.stacks[chain].selected {
             self.click(&stack_row_id(chain));
@@ -264,6 +263,7 @@ fn seed_stacks(tokio: &Runtime, session: &DashboardSession, canonical: &Path) {
         .await
         .expect("create");
     });
+    commit(canonical, "trunk-moved.txt");
 }
 
 fn within(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
@@ -353,9 +353,10 @@ fn a_missing_repository_renders_the_typed_unavailable_state_only() {
     std::fs::rename(root.path().join("repository"), root.path().join("moved-away"))
         .expect("rename");
     mounted.show(RepositorySubview::Stacks);
-    let shown = mounted.settle(|mounted| mounted.present(STACK_UNAVAILABLE_SELECTOR));
+    let shown = mounted.settle(|mounted| mounted.present(REPOSITORY_UNAVAILABLE_SELECTOR));
     assert!(shown, "unavailable state never rendered");
     assert!(!mounted.present(STACK_EMPTY_SELECTOR));
+    assert!(!mounted.present(STACK_UNAVAILABLE_SELECTOR));
     assert!(!mounted.present(STACK_RAIL_SELECTOR));
 }
 

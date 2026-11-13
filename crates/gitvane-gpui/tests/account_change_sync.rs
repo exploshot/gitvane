@@ -43,7 +43,6 @@ const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const REMOTE_URL: &str = "https://github.com/octo/widgets.git";
-const API_ORIGIN: &str = "https://api.github.com";
 const WEB_ORIGIN: &str = "https://github.com";
 const REPOSITORY_PATH: &str = "/repos/octo/widgets";
 const GRAPHQL_PATH: &str = "/graphql";

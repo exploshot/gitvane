@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::Duration;
 
-use git_fixture::{git, head};
+use git_fixture::git;
 use gitvane_gpui::copy::PANE_LAYOUT_LOAD_FAILED;
 use gitvane_gpui::element_ids::{
     DIFF_CLOSE_ID, DIFF_HEADER_SELECTOR, GRAPH_LIST_SELECTOR, REPOSITORY_CENTRE_SELECTOR,
@@ -183,7 +183,7 @@ fn closing_the_diff_pane_frees_the_graph_and_a_file_selection_reopens_it_across_
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
-    let sha = head(&repository);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
     let open_shortfall;
     {
         let tokio = runtime();
@@ -247,7 +247,7 @@ fn an_unreadable_saved_layout_is_reported_once_and_the_default_pane_stays_open()
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
-    let sha = head(&repository);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
     plant_unreadable_layout(&data, &repository);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
@@ -273,7 +273,7 @@ fn a_reopened_pane_is_saved_even_when_the_repository_tab_closes_during_the_save(
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
-    let sha = head(&repository);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &data, &repository);
@@ -290,7 +290,7 @@ fn a_saved_layout_never_overrides_a_pane_the_user_already_acted_on() {
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
-    let sha = head(&repository);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
     persist_closed(&data, &repository);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
@@ -304,7 +304,7 @@ fn closing_the_diff_pane_returns_focus_to_where_it_came_from() {
     let root = fixture();
     let repository = root.path().join("repository");
     let data = root.path().join("state");
-    let sha = head(&repository);
+    let sha = git(&repository, &["rev-parse", "HEAD"]);
     let tokio = runtime();
     let mut cx = TestAppContext::single();
     let mut mounted = mount(&mut cx, &tokio, &data, &repository);

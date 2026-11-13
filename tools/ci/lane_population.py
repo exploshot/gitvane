@@ -127,6 +127,9 @@ SERIAL_BUDGET_TESTS = {
         'ssh_transport::ssh_pull_cancellation_stops_an_active_transfer',
         'ssh_transport::stopped_ssh_group_returns_without_hanging',
     ),
+    'gitvane-gpui/ref_reveal': (
+        'revealing_a_tip_a_mid_history_commit_and_the_root_over_a_warm_index_lands_within_the_budget',
+    ),
     'gitvane-cli/gitvane_cli_integration': (
         'pr_parity::browser_launcher_returns_before_a_long_running_handler_exits',
         'remote_invalidation::remote_flow_start_alias_overflow_returns_running_admission',

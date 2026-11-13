@@ -16,12 +16,3 @@ pub fn git(directory: &Path, args: &[&str]) -> String {
     assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
 }
-
-pub fn head(repository: &Path) -> String {
-    let output = Command::new("git")
-        .args(["rev-parse", "HEAD"])
-        .current_dir(repository)
-        .output()
-        .expect("git");
-    String::from_utf8(output.stdout).expect("utf8").trim().to_owned()
-}

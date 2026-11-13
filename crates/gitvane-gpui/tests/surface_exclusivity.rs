@@ -23,7 +23,6 @@ use subview_population::{declared_variants, subviews};
 use tokio::runtime::Runtime;
 
 mod click_support;
-mod git_fixture;
 mod repository_mount;
 mod subview_population;
 mod support;

@@ -353,7 +353,7 @@ impl GraphModel {
                 let mut rows = GraphRows::starting_at(self.fresh_origin);
                 rows.append(page, Self::node_limit())?;
                 self.rows = rows;
-                self.dates = dates;
+                self.dates = dates.into();
                 self.match_count.take();
                 return Ok(());
             }

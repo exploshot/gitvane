@@ -19,9 +19,8 @@ use crate::stack_commands::{
 use crate::stack_import_binding::ImportProviderObservations;
 use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
-    CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
-    git_config_credentials, git_config_source, recover_submission_step,
-    resolve_linked_account_blocking,
+    self, CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
+    git_config_credentials, git_config_source,
 };
 
 const STACK_PANEL_READ: &str = "stack_panel_read";
@@ -443,7 +442,7 @@ async fn submission_provider(
     let resolved = session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
-            resolve_linked_account_blocking(&sql, &canonical, &common)
+            stack_submission_session::resolve_linked_account_blocking(&sql, &canonical, &common)
         })
         .await?;
     LinkedSubmissionProvider::open(resolved.linked, &store, None, warnings).await
@@ -522,7 +521,7 @@ pub async fn recover_submission(
     session
         .stack_mutation(path, MutationInterruption::Unsupported, move |canonical, context| {
             context.checkpoint()?;
-            recover_submission_step(
+            stack_submission_session::recover_submission_step(
                 &store,
                 &canonical,
                 &uncertain.operation_id,

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
@@ -49,13 +49,13 @@ pub enum GraphStatus {
 }
 
 impl GraphStatus {
-    pub fn line(self) -> &'static str {
+    pub fn line(self) -> Option<&'static str> {
         match self {
-            Self::Loading => copy::HISTORY_LOADING,
-            Self::Empty => copy::HISTORY_EMPTY,
-            Self::Complete => copy::HISTORY_COMPLETE,
-            Self::Limited => copy::HISTORY_LIMITED,
-            Self::Failed => copy::HISTORY_LOAD_FAILED,
+            Self::Loading => None,
+            Self::Empty => Some(copy::HISTORY_EMPTY),
+            Self::Complete => Some(copy::HISTORY_COMPLETE),
+            Self::Limited => Some(copy::HISTORY_LIMITED),
+            Self::Failed => Some(copy::HISTORY_LOAD_FAILED),
         }
     }
 }
@@ -81,7 +81,7 @@ pub struct PageRequest {
 struct MatchCount {
     query: String,
     len: usize,
-    indices: Rc<[usize]>,
+    indices: Rc<Vec<usize>>,
 }
 
 #[derive(Debug)]
@@ -102,6 +102,7 @@ impl Staged {
 pub struct GraphModel {
     staged: Option<Staged>,
     match_count: RefCell<Option<MatchCount>>,
+    matched: Cell<usize>,
     rows: GraphRows,
     dates: Vec<String>,
     refs: HashMap<String, Vec<GraphRefView>>,
@@ -156,6 +157,19 @@ impl GraphModel {
 
     pub fn len(&self) -> usize {
         self.rows.nodes().len()
+    }
+
+    pub fn loaded_count(&self) -> Result<u32> {
+        u32::try_from(self.len())
+            .map_err(|_| Error::Validation { reason: PAGE_REQUEST_OVERFLOW.to_owned() })
+    }
+
+    pub fn in_flight(&self) -> bool {
+        self.loading || self.staged.is_some()
+    }
+
+    pub fn take_work(&self) -> usize {
+        self.rows.take_scanned() + self.matched.take()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -280,7 +294,9 @@ impl GraphModel {
         }
         self.loading = false;
         let prepending = std::mem::take(&mut self.backward);
-        self.match_count.take();
+        if prepending {
+            self.match_count.take();
+        }
         let appended = outcome.and_then(|page| {
             let dates = page
                 .nodes
@@ -314,6 +330,7 @@ impl GraphModel {
             if self.fresh {
                 self.rows = GraphRows::starting_at(self.fresh_origin);
                 self.dates.clear();
+                self.match_count.take();
             }
             self.rows.append(page, Self::node_limit())?;
             self.dates.extend(dates);
@@ -324,6 +341,7 @@ impl GraphModel {
         if staged.settled(Self::node_limit()) {
             self.rows = staged.rows;
             self.dates = staged.dates;
+            self.match_count.take();
         } else {
             self.staged = Some(staged);
         }
@@ -361,24 +379,28 @@ impl GraphModel {
                 .is_some_and(|refs| refs.iter().any(|row| row.name.to_lowercase().contains(query)))
     }
 
-    fn matching(&self, query: &str) -> Rc<[usize]> {
+    fn matching(&self, query: &str) -> Rc<Vec<usize>> {
         let query = query.trim().to_lowercase();
         let len = self.len();
         let mut cached = self.match_count.borrow_mut();
-        if let Some(entry) =
-            cached.as_ref().filter(|entry| entry.len == len && entry.query == query)
-        {
-            return Rc::clone(&entry.indices);
-        }
-        let indices: Rc<[usize]> = self
+        let mut entry = match cached.take() {
+            Some(entry) if entry.query == query && entry.len <= len => entry,
+            _ => MatchCount { query, len: 0, indices: Rc::default() },
+        };
+        let found: Vec<usize> = self
             .rows
             .nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| self.matches_query(node, &query))
+            .skip(entry.len)
+            .filter(|(_, node)| self.matches_query(node, &entry.query))
             .map(|(index, _)| index)
             .collect();
-        *cached = Some(MatchCount { query, len, indices: Rc::clone(&indices) });
+        self.matched.set(self.matched.get() + (len - entry.len));
+        Rc::make_mut(&mut entry.indices).extend(found);
+        entry.len = len;
+        let indices = Rc::clone(&entry.indices);
+        *cached = Some(entry);
         indices
     }
 
@@ -400,32 +422,25 @@ impl GraphModel {
             && self.match_count(query) == 0
     }
 
-    pub fn status_line(&self, query: &str) -> String {
+    pub fn status_line(&self, query: &str) -> Option<String> {
         if query.trim().is_empty() {
-            self.status().line().to_owned()
+            self.status().line().map(str::to_owned)
         } else {
-            copy::history_search_status(
+            Some(copy::history_search_status(
                 self.match_count(query),
                 self.status() == GraphStatus::Complete,
-            )
+            ))
         }
     }
 
     pub fn locate(&self, sha: &str) -> Option<(usize, Vec<String>)> {
-        self.rows
-            .nodes()
-            .iter()
-            .position(|node| node.sha == sha)
-            .map(|index| (index, self.rows.nodes()[index].parents.clone()))
+        let index = self.rows.index_of(sha)?;
+        Some((index, self.rows.nodes().get(index)?.parents.clone()))
     }
 
     pub fn detail(&self, sha: &str) -> Option<(&CommitNode, &str)> {
-        self.rows
-            .nodes()
-            .iter()
-            .zip(&self.dates)
-            .find(|(node, _)| node.sha == sha)
-            .map(|(node, date)| (node, date.as_str()))
+        let index = self.rows.index_of(sha)?;
+        Some((self.rows.nodes().get(index)?, self.dates.get(index)?.as_str()))
     }
 
     pub fn sha_at(&self, display: usize, query: &str) -> Option<&str> {
@@ -439,7 +454,7 @@ impl GraphModel {
     }
 
     pub fn index_of(&self, sha: &str) -> Option<usize> {
-        self.rows.nodes().iter().position(|node| node.sha == sha)
+        self.rows.index_of(sha)
     }
 
     pub fn range(&self, from: &str, to: &str) -> Option<Vec<String>> {

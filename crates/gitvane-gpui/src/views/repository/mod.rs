@@ -39,7 +39,7 @@ use crate::element_ids::{
     VIEW_HISTORY_ID, WORKING_FILTER_ID, WORKING_PANEL_SELECTOR, hunk_discard_id, hunk_stage_id,
     hunk_unstage_id,
 };
-use crate::jobs::{BackgroundJobs, track};
+use crate::jobs::{BackgroundJobs, JobOutcome, track};
 use crate::messages::{MessageCentre, MessageKey, MessageKind, MessageSeverity, deliver_from_task};
 use crate::model::times::epoch_seconds;
 use crate::model::{
@@ -147,6 +147,7 @@ pub struct RepositoryView {
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
+    history_job: Option<u64>,
     graph_query: String,
     graph_focus: FocusHandle,
     graph_selected: Option<String>,
@@ -283,6 +284,7 @@ impl RepositoryView {
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
+            history_job: None,
             scroll_anchor: None,
             graph_query: String::new(),
             graph_focus: cx.focus_handle(),
@@ -523,15 +525,66 @@ impl RepositoryView {
         };
         let generation = request.generation;
         let loading = self.runtime.graph_page(self.path.clone(), request);
+        let job = self.history_job_id(cx);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let outcome = track(&jobs, &messages, copy::JOB_LOADING_HISTORY, loading, cx).await;
-            if let Some(view) = this.upgrade() {
-                view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+            let outcome = loading.await;
+            match this.upgrade() {
+                Some(view) => {
+                    view.update(cx, |view, cx| view.apply_page(generation, outcome, cx));
+                }
+                None => {
+                    if let Err(error) =
+                        jobs.update(cx, |jobs, cx| jobs.finish(job, JobOutcome::Cancelled, cx))
+                    {
+                        deliver_from_task(
+                            &messages,
+                            copy::JOB_UNTRACKED,
+                            Some(error.to_string()),
+                            cx,
+                        );
+                    }
+                }
             }
         })
         .detach();
+    }
+
+    fn history_job_id(&mut self, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = self.history_job {
+            return id;
+        }
+        let id = self.jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_LOADING_HISTORY, cx));
+        self.history_job = Some(id);
+        id
+    }
+
+    fn sync_history_job(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.history_job else {
+            return;
+        };
+        let settled = if self.graph.status() == GraphStatus::Failed {
+            Some(JobOutcome::Failed)
+        } else if self.graph.in_flight() {
+            None
+        } else {
+            Some(JobOutcome::Finished)
+        };
+        if settled.is_some() {
+            self.history_job = None;
+        }
+        let progress = match settled {
+            Some(outcome) => self.jobs.update(cx, |jobs, cx| jobs.finish(id, outcome, cx)),
+            None => self.graph.loaded_count().and_then(|count| {
+                self.jobs.update(cx, |jobs, cx| jobs.report(id, count, None, cx))
+            }),
+        };
+        if let Err(error) = progress {
+            self.messages.update(cx, |messages, cx| {
+                messages.push(copy::JOB_UNTRACKED, Some(error.to_string()), cx)
+            });
+        }
     }
 
     fn apply_page(&mut self, generation: u64, outcome: Result<GraphPage>, cx: &mut Context<Self>) {
@@ -550,6 +603,7 @@ impl RepositoryView {
             PageEffect::Applied => self.restore_scroll(),
             PageEffect::Stale => {}
         }
+        self.sync_history_job(cx);
         cx.notify();
     }
 
@@ -1211,11 +1265,15 @@ impl RepositoryView {
     ) {
         match outcome {
             Ok(status) => {
-                self.worktree_counts.insert(path, ChangeCounts::of_status(&status));
+                let counts = ChangeCounts::of_status(&status);
+                if self.worktree_counts.insert(path, counts) != Some(counts) {
+                    cx.notify();
+                }
             }
             Err(error) => match unavailable_reason(&error) {
                 Some(reason) if self.inspects(Path::new(&path)) => {
-                    self.inspected_working.mark_unavailable(reason)
+                    self.inspected_working.mark_unavailable(reason);
+                    cx.notify();
                 }
                 Some(_) => {}
                 None => self.messages.update(cx, |messages, cx| {
@@ -1223,7 +1281,6 @@ impl RepositoryView {
                 }),
             },
         }
-        cx.notify();
     }
 
     fn load_identity(&mut self, cx: &mut Context<Self>) {

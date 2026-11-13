@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -9,6 +10,7 @@ const NODE_LIMIT_EXCEEDED: &str = "history page exceeds the node limit";
 const DUPLICATE_COMMIT: &str = "history page repeats a loaded commit";
 const LAYOUT_MISMATCH: &str = "history page layout does not match its commits";
 const ROW_OUTSIDE_PAGE: &str = "history page layout row lies outside its page";
+const REACH_BLOCK_ROWS: usize = 256;
 const PREPEND_MISALIGNED: &str = "history page does not end where the loaded rows begin";
 
 #[derive(Debug, Default)]
@@ -19,10 +21,11 @@ pub struct GraphRows {
     has_more: bool,
     nodes: Vec<CommitNode>,
     layout: Vec<GraphLayoutRow>,
-    loaded: HashSet<String>,
+    index: HashMap<String, usize>,
     pending: HashMap<String, Vec<usize>>,
-    longest_edge: usize,
+    block_reach: Vec<usize>,
     lane_count: usize,
+    scanned: Cell<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +98,14 @@ fn localize(row: GraphLayoutRow, local_row: usize, origin: usize) -> Result<Grap
     Ok(GraphLayoutRow { row: local_row, edges, ..row })
 }
 
+fn raise_reach(reach: &mut Vec<usize>, row: usize, parent_row: usize) {
+    let block = row / REACH_BLOCK_ROWS;
+    if reach.len() <= block {
+        reach.resize(block + 1, 0);
+    }
+    reach[block] = reach[block].max(parent_row);
+}
+
 impl GraphRows {
     pub fn starting_at(origin: usize) -> Self {
         Self { origin, ..Self::default() }
@@ -124,8 +135,16 @@ impl GraphRows {
         self.lane_count
     }
 
+    pub fn index_of(&self, sha: &str) -> Option<usize> {
+        self.index.get(sha).map(|absolute| absolute - self.origin)
+    }
+
+    pub fn take_scanned(&self) -> usize {
+        self.scanned.take()
+    }
+
     pub fn related_rows(&self, sha: &str, limit: usize) -> Option<RelatedRows> {
-        let target = self.nodes.iter().position(|node| node.sha == sha)?;
+        let target = self.index_of(sha)?;
         let mut ancestors = HashSet::new();
         let mut pending = vec![target];
         let mut complete = true;
@@ -191,8 +210,17 @@ impl GraphRows {
             .iter()
             .map(|row| RowRail { node_lane: row.lane, segments: Vec::new() })
             .collect();
-        let first_child = start.saturating_sub(self.longest_edge);
-        for child in &self.layout[first_child..end] {
+        let blocks = self.block_reach.len().min(start.div_ceil(REACH_BLOCK_ROWS));
+        let reaching = (0..blocks)
+            .filter(|block| self.block_reach[*block] >= start)
+            .flat_map(|block| {
+                let first = block * REACH_BLOCK_ROWS;
+                first..(first + REACH_BLOCK_ROWS).min(start)
+            })
+            .chain(start..end);
+        for child_row in reaching {
+            self.scanned.set(self.scanned.get() + 1);
+            let child = &self.layout[child_row];
             for edge in &child.edges {
                 for row in child.row.max(start)..=edge.parent_row.min(end - 1) {
                     rails[row - start].segments.extend(edge_segment(child, edge, row));
@@ -219,18 +247,24 @@ impl GraphRows {
         if page
             .nodes
             .iter()
-            .any(|node| self.loaded.contains(&node.sha) || !incoming.insert(&node.sha))
+            .any(|node| self.index.contains_key(&node.sha) || !incoming.insert(&node.sha))
         {
             return Err(Error::Validation { reason: DUPLICATE_COMMIT.to_owned() });
         }
         Ok(())
     }
 
-    fn measure(&mut self, rows: &[GraphLayoutRow]) {
+    fn widen(&mut self, rows: &[GraphLayoutRow]) {
         for row in rows {
             self.lane_count = self.lane_count.max(row.lane + 1);
+        }
+    }
+
+    fn rebuild_reach(&mut self) {
+        self.block_reach.clear();
+        for row in &self.layout {
             for edge in &row.edges {
-                self.longest_edge = self.longest_edge.max(edge.parent_row.saturating_sub(row.row));
+                raise_reach(&mut self.block_reach, row.row, edge.parent_row);
             }
         }
     }
@@ -249,7 +283,7 @@ impl GraphRows {
             .enumerate()
             .map(|(index, row)| localize(row, index, start))
             .collect::<Result<Vec<_>>>()?;
-        self.measure(&rows);
+        self.widen(&rows);
         for row in &mut self.layout {
             row.row += count;
             for edge in &mut row.edges {
@@ -260,9 +294,15 @@ impl GraphRows {
             *child += count;
         }
         self.layout.splice(0..0, rows);
-        self.loaded.extend(page.nodes.iter().map(|node| node.sha.clone()));
         self.nodes.splice(0..0, page.nodes);
         self.origin = start;
+        self.index.extend(
+            self.nodes[..count]
+                .iter()
+                .enumerate()
+                .map(|(local, node)| (node.sha.clone(), start + local)),
+        );
+        self.rebuild_reach();
         Ok(())
     }
 
@@ -275,7 +315,12 @@ impl GraphRows {
             .enumerate()
             .map(|(index, row)| localize(row, first + index, self.origin))
             .collect::<Result<Vec<_>>>()?;
-        self.measure(&rows);
+        self.widen(&rows);
+        for row in &rows {
+            for edge in &row.edges {
+                raise_reach(&mut self.block_reach, row.row, edge.parent_row);
+            }
+        }
         for (index, node) in page.nodes.iter().enumerate() {
             for parent in &node.parents {
                 if !rows[index].edges.iter().any(|edge| edge.parent_sha == *parent) {
@@ -289,7 +334,7 @@ impl GraphRows {
             let parent_lane = self.layout[parent_row].lane;
             if let Some(children) = self.pending.remove(&node.sha) {
                 for child in children {
-                    self.longest_edge = self.longest_edge.max(parent_row - child);
+                    raise_reach(&mut self.block_reach, child, parent_row);
                     self.layout[child].edges.push(GraphLayoutEdge {
                         parent_sha: node.sha.clone(),
                         parent_lane,
@@ -298,7 +343,13 @@ impl GraphRows {
                 }
             }
         }
-        self.loaded.extend(page.nodes.iter().map(|node| node.sha.clone()));
+        let origin = self.origin;
+        self.index.extend(
+            page.nodes
+                .iter()
+                .enumerate()
+                .map(|(offset, node)| (node.sha.clone(), origin + first + offset)),
+        );
         self.nodes.extend(page.nodes);
         self.snapshot = Some(page.snapshot_id);
         self.cursor = page.next_cursor;

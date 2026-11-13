@@ -231,3 +231,7 @@ path = "tests/ref_reveal.rs"
 [[test]]
 name = "worktree_inspection"
 path = "tests/worktree_inspection.rs"
+
+[[test]]
+name = "history_load_work"
+path = "tests/history_load_work.rs"

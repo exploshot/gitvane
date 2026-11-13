@@ -195,7 +195,7 @@ fn default_query_periods(today: i64) -> usize {
 }
 
 fn preset_periods(today: i64, preset: InsightsPreset, grouping: ActivityGrouping) -> usize {
-    period_count(today - preset.days(), today, grouping)
+    period_count(today - preset.days() + 1, today, grouping)
 }
 
 fn volume_bars(window: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
@@ -395,4 +395,25 @@ fn a_rejected_range_shows_a_notice_and_builds_no_bars() {
     assert!(volume_bars(window).is_empty());
     assert!(churn_bars(window).is_empty());
     assert!(support::bounds(window, INSIGHTS_CALENDAR_GRID_SELECTOR.to_owned()).is_none());
+}
+
+#[test]
+fn the_all_preset_renders_bars_and_no_failure_notice() {
+    let root = tempfile::tempdir().expect("directory");
+    commit_fixture(root.path());
+    let tokio = Runtime::new().expect("tokio runtime");
+    let mut cx = TestAppContext::single();
+    let (window, executor) = mount_insights(
+        &mut cx,
+        &tokio,
+        &root.path().join("state"),
+        &root.path().join("repository"),
+    );
+    pick_pill(window, insights_range_selector(&InsightsPreset::All.slug()));
+    wait_until(window, &executor, "all preset bars", |window| {
+        !volume_bars(window).is_empty()
+            && support::bounds(window, INSIGHTS_PROGRESS_SELECTOR.to_owned()).is_none()
+    });
+    assert!(support::bounds(window, INSIGHTS_NOTICE_SELECTOR.to_owned()).is_none());
+    assert_eq!(volume_bars(window).len(), churn_bars(window).len());
 }

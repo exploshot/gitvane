@@ -13,10 +13,9 @@ use crate::element_ids::{
     INSIGHTS_PRESET_ALL_SLUG,
 };
 use crate::theme;
-use workspace_runtime::repository_insights::period_start;
+use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, period_start};
 
 pub const DAY_SECONDS: i64 = 86_400;
-pub const HISTORY_DAYS: i64 = 36_600;
 pub const CALENDAR_DAYS: i64 = 366;
 pub const CALENDAR_CELLS: usize = CALENDAR_DAYS as usize;
 pub const SELECTION_LIMIT: u32 = 200;
@@ -67,7 +66,7 @@ impl InsightsPreset {
             Self::Month => PRESET_MONTH_DAYS,
             Self::Quarter => PRESET_QUARTER_DAYS,
             Self::Year => PRESET_YEAR_DAYS,
-            Self::All => HISTORY_DAYS,
+            Self::All => MAX_RANGE_DAYS,
         }
     }
 
@@ -392,7 +391,7 @@ impl InsightsModel {
 
     fn bounds(&self, today: i64) -> (i64, i64) {
         match self.range {
-            Range::Preset(preset) => (today - preset.days(), today),
+            Range::Preset(preset) => (today - preset.days() + 1, today),
             Range::Custom { from, through } => (from, through),
         }
     }

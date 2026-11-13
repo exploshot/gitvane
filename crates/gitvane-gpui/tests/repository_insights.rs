@@ -7,6 +7,7 @@ use shared_types::repository_insights::{
     ActivityCommit, ActivityDay, ActivityGrouping, ActivityMatches, ActivityPunch, ActivityVolume,
     RepositoryActivity,
 };
+use workspace_runtime::repository_insights::{MAX_RANGE_DAYS, validate_query};
 
 const TODAY: i64 = 20_400;
 const BUSY_DAY: i64 = TODAY - 3;
@@ -120,7 +121,7 @@ fn all_preset_switches_to_month_and_spans_history() {
     let query = model.query(TODAY);
     assert_eq!(query.grouping, ActivityGrouping::Month);
     assert_eq!(query.through_day, TODAY);
-    assert_eq!(query.through_day - query.from_day, 36_600);
+    assert_eq!(query.through_day - query.from_day, MAX_RANGE_DAYS - 1);
     assert!(query.selection.is_none());
 }
 
@@ -314,4 +315,16 @@ fn a_first_load_that_fails_is_a_typed_failure_not_loading() {
     let retry = model.begin_load(TODAY);
     assert!(model.apply(retry, ready(true, true)));
     assert!(matches!(model.body(TODAY), InsightsBody::Ready(_)));
+}
+
+#[test]
+fn every_preset_builds_a_query_the_runtime_accepts() {
+    assert!(InsightsPreset::ALL.contains(&InsightsPreset::All));
+    for preset in InsightsPreset::ALL {
+        let mut model = InsightsModel::default();
+        model.set_preset(preset);
+        let query = model.query(TODAY);
+        assert!(validate_query(&query).is_ok(), "{preset:?} was rejected");
+        assert!(query.through_day - query.from_day < MAX_RANGE_DAYS);
+    }
 }

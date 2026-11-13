@@ -11,7 +11,7 @@ use store::ActivityCachedDay;
 
 const MIN_DAY: i64 = -719162;
 const MAX_DAY: i64 = 2932896;
-const MAX_RANGE_DAYS: i64 = 36600;
+pub const MAX_RANGE_DAYS: i64 = 36600;
 const DAYS_PER_ERA: i64 = 146097;
 const CIVIL_EPOCH_OFFSET: i64 = 719468;
 const YEARS_PER_ERA: i64 = 400;

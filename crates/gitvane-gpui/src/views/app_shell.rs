@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use crate::atoms::muted_text;
-use crate::atoms::{ActionHandler, edited_query, edited_text};
+use crate::atoms::{ActionHandler, FocusRing, edited_query, edited_text};
 use crate::copy;
 use crate::element_ids::{
     KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, SHELL_STAGE_SELECTOR, TAB_RESTORING_BODY_ID,
@@ -21,11 +21,11 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, MessageSeverity, deliver_from_task};
 use crate::model::{
-    ChromeAction, CommandKind, CommandPalette, CommitDrafts, ManagedPage, PaletteAction,
-    PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteStep, RepositoryShortcut,
-    RepositoryTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
-    SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
-    palette_entries, repository_tab_label, shell_entries,
+    ChromeAction, CloneTarget, CommandKind, CommandPalette, CommitDrafts, ManagedPage,
+    PaletteAction, PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteStep,
+    RepositoryShortcut, RepositoryTarget, SettingsDestination, ShellHistory, ShellNavigation,
+    ShellPage, SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect,
+    TabStatus, palette_entries, repository_tab_label, shell_entries,
 };
 use crate::molecules::{
     WindowControlHandler, empty_state, perform_window_control, window_resize_edges,
@@ -50,6 +50,7 @@ use crate::views::{
     SettingsView, StatusFooter,
 };
 use shared_errors::Error;
+use shared_types::remote_clone::RemoteCloneRequest;
 use shared_types::remote_connect::{RemoteDirectoryListing, SshConfigHost};
 use shared_types::settings_schema::SettingCategory;
 use shared_types::{WorkspaceSession, WorkspaceTab};
@@ -127,6 +128,7 @@ pub struct AppShell {
     source_menu_open: bool,
     account_menu_open: bool,
     source_dialog: Option<SourceForm>,
+    clone_target_focus: FocusRing,
     source_focus: FocusHandle,
     focus_source: bool,
     settings: Option<Entity<SettingsView>>,
@@ -185,6 +187,7 @@ impl AppShell {
             source_menu_open: false,
             account_menu_open: false,
             source_dialog: None,
+            clone_target_focus: FocusRing::default(),
             source_focus: cx.focus_handle(),
             focus_source: false,
             settings: None,
@@ -731,6 +734,56 @@ impl AppShell {
         }
     }
 
+    fn refresh_remote_endpoint(&mut self, cx: &mut Context<Self>) {
+        let Some(remote) = self.remote_runtime() else {
+            return;
+        };
+        match (remote.sessions_provider())() {
+            Ok(sessions) => {
+                let endpoint = sessions.live_endpoints.into_iter().min();
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.set_remote_endpoint(endpoint);
+                }
+            }
+            Err(error) => self.report(copy::REMOTE_SESSIONS_FAILED, error, cx),
+        }
+    }
+
+    fn start_remote_clone(
+        &mut self,
+        endpoint: &str,
+        request: RemoteCloneRequest,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Error> {
+        let starting = self
+            .remote_runtime()
+            .ok_or(Error::RemoteSessionUnavailable)?
+            .start_clone(endpoint, request);
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |_, cx: &mut AsyncApp| {
+            match track(&jobs, &messages, copy::JOB_STARTING_REMOTE_CLONE, starting, cx).await {
+                Ok(started) => messages.update(cx, |messages, cx| {
+                    messages.push_severity(
+                        MessageSeverity::Info,
+                        copy::CLONE_REMOTE_STARTED,
+                        Some(started.destination.as_str().to_owned()),
+                        None,
+                        cx,
+                    )
+                }),
+                Err(error) => deliver_from_task(
+                    &messages,
+                    copy::CLONE_START_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                ),
+            }
+        })
+        .detach();
+        Ok(())
+    }
+
     fn remote_runtime(&self) -> Option<Arc<RemoteRuntime>> {
         self.repository_runtime.as_ref().and_then(RepositoryRuntime::remote).cloned()
     }
@@ -835,8 +888,12 @@ impl AppShell {
         let choosing_host = self.source_dialog.as_ref().is_some_and(|form| {
             form.kind() == SourceKind::Remote && form.step() == RemoteStep::Hosts
         });
+        let awaiting_connection =
+            self.source_dialog.as_ref().is_some_and(SourceForm::awaiting_connection);
         if choosing_host {
             self.select_host(0, cx);
+        } else if awaiting_connection {
+            self.open_source_dialog(SourceKind::Remote, cx);
         } else {
             self.submit_source(cx);
         }
@@ -863,6 +920,15 @@ impl AppShell {
                     form.back_to_hosts();
                 }
             }
+            SourceDialogAction::SelectTarget(target) => {
+                if let Some(form) = self.source_dialog.as_mut() {
+                    form.select_target(target);
+                }
+                if target == CloneTarget::Remote {
+                    self.refresh_remote_endpoint(cx);
+                }
+            }
+            SourceDialogAction::ConnectRemote => self.open_source_dialog(SourceKind::Remote, cx),
             SourceDialogAction::ListDirectory => self.list_current_directory(cx),
             SourceDialogAction::OpenDirectory(index) => {
                 let child = self.source_dialog.as_ref().and_then(|form| form.child_path(index));
@@ -904,13 +970,24 @@ impl AppShell {
             return;
         };
         let submitted = match form.kind() {
-            SourceKind::Clone => form
-                .clone_request()
-                .map(|request| {
-                    self.dashboard
-                        .update(cx, |dashboard, cx| dashboard.clone_repository(request, cx))
-                })
-                .map_err(|error| (copy::CLONE_START_FAILED, error)),
+            SourceKind::Clone => {
+                let target = form.target();
+                let endpoint = form.remote_endpoint().map(str::to_owned);
+                form.clone_request()
+                    .and_then(|request| match (target, endpoint) {
+                        (CloneTarget::Local, _) => {
+                            self.dashboard.update(cx, |dashboard, cx| {
+                                dashboard.clone_repository(request, cx)
+                            });
+                            Ok(())
+                        }
+                        (CloneTarget::Remote, Some(endpoint)) => {
+                            self.start_remote_clone(&endpoint, request, cx)
+                        }
+                        (CloneTarget::Remote, None) => Err(Error::RemoteSessionUnavailable),
+                    })
+                    .map_err(|error| (copy::CLONE_START_FAILED, error))
+            }
             SourceKind::Remote => form
                 .remote_uri()
                 .map(|uri| {
@@ -1433,7 +1510,7 @@ impl Render for AppShell {
                     .child(
                         div()
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(source_dialog(form, &on_source)),
+                            .child(source_dialog(form, &on_source, &self.clone_target_focus, cx)),
                     ),
             )
         });

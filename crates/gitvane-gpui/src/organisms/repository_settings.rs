@@ -103,7 +103,10 @@ pub fn repository_settings_panel(
                 Box::new(action_click(on_action, RepositorySettingsAction::CancelRevoke)),
             )
         }))
-        .children(body.map(|body| section(tab, body, sections, on_action)));
+        .children(match body {
+            Some(body) => Some(section(tab, body, sections, on_action)),
+            None => sections,
+        });
     settings_shell(
         copy::REPO_SETTINGS_TITLE,
         None::<Vec<AnyElement>>,

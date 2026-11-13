@@ -30,8 +30,6 @@ enum IntegrationTarget {
 }
 
 impl IntegrationKind {
-    const CYCLE: [Self; 4] = [Self::GitHub, Self::GitLab, Self::YouTrack, Self::Jira];
-
     pub fn of_provider(kind: ProviderKind) -> Self {
         match kind {
             ProviderKind::GitHub => Self::GitHub,
@@ -70,19 +68,21 @@ impl IntegrationKind {
     }
 
     fn next(self) -> Self {
-        let position = Self::CYCLE.iter().position(|kind| *kind == self).map_or(0, |at| at + 1);
-        Self::CYCLE[position % Self::CYCLE.len()]
+        match self {
+            Self::GitHub => Self::GitLab,
+            Self::GitLab => Self::YouTrack,
+            Self::YouTrack => Self::Jira,
+            Self::Jira => Self::GitHub,
+        }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackerRequest {
     pub connection: TrackerConnection,
     pub email: Option<String>,
     pub token: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountRequest {
     Provider(ProviderConnectRequest),
     Tracker(TrackerRequest),
@@ -239,6 +239,7 @@ impl AccountForm {
     pub fn toggle(&mut self, visible: bool) {
         self.visibility = if visible { Visibility::Closed } else { Visibility::Open };
         self.focus.set(None);
+        self.token.clear();
     }
 
     pub fn kind_label(&self) -> &'static str {
@@ -251,6 +252,7 @@ impl AccountForm {
 
     pub fn select_kind(&mut self, kind: IntegrationKind) {
         self.kind = kind;
+        self.token.clear();
         self.deployment = ProviderDeployment::Cloud;
         self.reset_origins();
         self.visibility = Visibility::Open;
@@ -327,6 +329,7 @@ impl AccountForm {
 
     pub fn cycle_kind(&mut self) {
         self.kind = self.kind.next();
+        self.token.clear();
         self.focus.set(None);
         self.reset_origins();
     }

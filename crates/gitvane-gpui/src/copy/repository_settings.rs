@@ -64,3 +64,16 @@ pub const ACCOUNT_DISCONNECT_FAILED: &str = "The account could not be disconnect
 pub const TRACKER_REMOVE_FAILED: &str = "The issue tracker could not be removed";
 pub const TRACKER_CONNECT_FAILED: &str = "The issue tracker could not be connected";
 pub const TRACKER_EMAIL_REQUIRED: &str = "Jira needs an account email";
+pub const REPO_SETTINGS_DISCONNECT_TITLE: &str = "Disconnect this account?";
+pub const REPO_SETTINGS_DISCONNECT_WARNING: &str =
+    "The account is removed from GitVane for every repository, not only this one.";
+pub const REPO_SETTINGS_REMOVE_TRACKER_TITLE: &str = "Remove this issue tracker?";
+pub const REPO_SETTINGS_REMOVE_TRACKER_WARNING: &str =
+    "The stored credential is deleted and the tracker is removed for every repository.";
+pub const REMOTE_NOT_CONNECTED_PREFIX: &str = "No connected account found for remote ";
+pub const CONNECT_REMOTE_UNAVAILABLE: &str = "This remote cannot be connected";
+pub const INTEGRATIONS_UNAVAILABLE: &str = "Integrations are unavailable in this session";
+
+pub fn remote_not_connected(remote: &str) -> String {
+    format!("{REMOTE_NOT_CONNECTED_PREFIX}{remote}")
+}

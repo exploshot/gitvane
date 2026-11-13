@@ -198,8 +198,9 @@ pub use repository_pull_requests::{
     RepositoryPullRequestsModel, SyncOutcome, needs_sync, sync_outcome,
 };
 pub use repository_settings::{
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsBody, RepositorySettingsContext,
-    RepositorySettingsModel, RepositorySettingsRow, RepositorySettingsTab, RevokeRefusal,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsBody,
+    RepositorySettingsContext, RepositorySettingsModel, RepositorySettingsRow,
+    RepositorySettingsTab, RevokeRefusal,
 };
 pub use rows::{ReadySummary, RowBody, RowView, StatusTone};
 pub use selection_check::{CheckEffect, SELECTION_RECHECK_LIMIT, SelectionChecks};

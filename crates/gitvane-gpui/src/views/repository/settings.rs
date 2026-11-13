@@ -7,8 +7,8 @@ use super::{RepositoryState, RepositoryView};
 use crate::copy;
 use crate::jobs::track;
 use crate::model::{
-    RepositoryHead, RepositorySettingsAction, RepositorySettingsContext, RepositorySettingsModel,
-    RepositorySettingsTab,
+    PendingChange, RepositoryHead, RepositorySettingsAction, RepositorySettingsContext,
+    RepositorySettingsModel, RepositorySettingsTab,
 };
 use crate::organisms::{RepositorySettingsHandler, repository_settings_panel};
 use crate::runtime::RuntimeFuture;
@@ -53,17 +53,20 @@ impl RepositoryView {
                     self.refuse_management(refusal.line(), cx);
                 }
             }
-            RepositorySettingsAction::ConfirmRevoke => {
-                if let Some(identity) = self.settings.confirm_revoke() {
-                    self.spawn_grant_revocation(identity, cx);
-                }
-            }
+            RepositorySettingsAction::ConfirmRevoke => match self.settings.confirm_revoke() {
+                Some(PendingChange::Revoke(identity)) => self.spawn_grant_revocation(identity, cx),
+                Some(PendingChange::Disconnect(remote)) => self.disconnect_remote(&remote, cx),
+                Some(PendingChange::RemoveTracker(id)) => self.remove_tracker(&id, cx),
+                None => {}
+            },
             RepositorySettingsAction::CancelRevoke => self.settings.cancel_revoke(),
-            RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote),
+            RepositorySettingsAction::ConnectRemote(remote) => self.connect_remote(&remote, cx),
             RepositorySettingsAction::DisconnectRemote(remote) => {
-                self.disconnect_remote(&remote, cx)
+                self.settings.request_disconnect(&remote)
             }
-            RepositorySettingsAction::RemoveTracker(id) => self.remove_tracker(&id, cx),
+            RepositorySettingsAction::RemoveTracker(id) => {
+                self.settings.request_tracker_removal(&id)
+            }
         }
         cx.notify();
     }

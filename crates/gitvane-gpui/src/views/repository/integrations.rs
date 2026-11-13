@@ -123,7 +123,7 @@ impl RepositoryView {
 
     fn submit_integration(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.integrations.backend.clone() else {
-            return;
+            return self.report_integrations_unavailable(copy::ACCOUNT_CONNECT_FAILED, cx);
         };
         let request = match self.integrations.form.request() {
             Ok(request) => request,
@@ -151,12 +151,23 @@ impl RepositoryView {
         );
     }
 
-    pub(super) fn connect_remote(&mut self, remote: &str) {
-        let RepositoryState::Ready(data) = &self.state else {
-            return;
+    fn report_integrations_unavailable(&mut self, summary: &'static str, cx: &mut Context<Self>) {
+        let error = Error::Validation { reason: copy::INTEGRATIONS_UNAVAILABLE.to_owned() };
+        self.report_operation_error(summary, &error, cx);
+    }
+
+    pub(super) fn connect_remote(&mut self, remote: &str, cx: &mut Context<Self>) {
+        let kind = match &self.state {
+            RepositoryState::Ready(data) => self.settings.connect_kind(&data.remotes, remote),
+            _ => None,
         };
-        if let Some(kind) = self.settings.connect_kind(&data.remotes, remote) {
-            self.integrations.form.select_kind(IntegrationKind::of_provider(kind));
+        match kind {
+            Some(kind) => self.integrations.form.select_kind(IntegrationKind::of_provider(kind)),
+            None => {
+                let error =
+                    Error::Validation { reason: copy::CONNECT_REMOTE_UNAVAILABLE.to_owned() };
+                self.report_operation_error(copy::ACCOUNT_CONNECT_FAILED, &error, cx);
+            }
         }
     }
 
@@ -164,9 +175,14 @@ impl RepositoryView {
         let (RepositoryState::Ready(data), Some(backend)) =
             (&self.state, self.integrations.backend.clone())
         else {
-            return;
+            return self.report_integrations_unavailable(copy::ACCOUNT_DISCONNECT_FAILED, cx);
         };
-        let targets = self.settings.disconnect_targets(&data.remotes, remote);
+        let targets = match self.settings.disconnect_targets(&data.remotes, remote) {
+            Ok(targets) => targets,
+            Err(error) => {
+                return self.report_operation_error(copy::ACCOUNT_DISCONNECT_FAILED, &error, cx);
+            }
+        };
         let disconnecting = backend.disconnect_accounts(targets);
         self.spawn_integration_change(
             copy::JOB_DISCONNECTING_ACCOUNT,
@@ -181,7 +197,7 @@ impl RepositoryView {
         let (Some(tracker), Some(backend)) =
             (self.settings.tracker(connection_id).cloned(), self.integrations.backend.clone())
         else {
-            return;
+            return self.report_integrations_unavailable(copy::TRACKER_REMOVE_FAILED, cx);
         };
         let removing = backend.disconnect_tracker(tracker);
         self.spawn_integration_change(

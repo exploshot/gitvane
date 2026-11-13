@@ -139,7 +139,14 @@ pub struct RepositorySettingsModel {
     accounts: Option<Vec<ProviderAccount>>,
     trackers: Vec<TrackerConnection>,
     grants: Option<Vec<GrantEntry>>,
-    pending_revoke: Option<String>,
+    pending_revoke: Option<PendingChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PendingChange {
+    Revoke(String),
+    Disconnect(String),
+    RemoveTracker(String),
 }
 
 #[derive(Debug)]
@@ -244,21 +251,27 @@ impl RepositorySettingsModel {
         self.trackers.iter().find(|tracker| tracker.connection_id == connection_id)
     }
 
-    pub fn disconnect_targets(&self, remotes: &[RemoteEntry], remote: &str) -> Vec<String> {
-        let Some(integration) =
-            self.integrations(remotes).into_iter().find(|integration| integration.name == remote)
-        else {
-            return Vec::new();
-        };
+    pub fn disconnect_targets(&self, remotes: &[RemoteEntry], remote: &str) -> Result<Vec<String>> {
+        let not_connected = || Error::Validation { reason: copy::remote_not_connected(remote) };
+        let integration = self
+            .integrations(remotes)
+            .into_iter()
+            .find(|integration| integration.name == remote)
+            .ok_or_else(not_connected)?;
         let RemoteIntegrationStatus::Connected { kind, logins } = integration.status else {
-            return Vec::new();
+            return Err(not_connected());
         };
-        self.accounts
+        let targets: Vec<String> = self
+            .accounts
             .iter()
             .flatten()
             .filter(|account| account.kind == kind && logins.contains(&account.login))
             .map(|account| account.connection_id.clone())
-            .collect()
+            .collect();
+        if targets.is_empty() {
+            return Err(not_connected());
+        }
+        Ok(targets)
     }
 
     pub fn connect_kind(&self, remotes: &[RemoteEntry], remote: &str) -> Option<ProviderKind> {
@@ -310,26 +323,51 @@ impl RepositorySettingsModel {
         if entry.path == open_path {
             return Err(RevokeRefusal::OpenRepository);
         }
-        self.pending_revoke = Some(identity.to_owned());
+        self.pending_revoke = Some(PendingChange::Revoke(identity.to_owned()));
         Ok(())
+    }
+
+    pub fn request_disconnect(&mut self, remote: &str) {
+        self.pending_revoke = Some(PendingChange::Disconnect(remote.to_owned()));
+    }
+
+    pub fn request_tracker_removal(&mut self, connection_id: &str) {
+        self.pending_revoke = Some(PendingChange::RemoveTracker(connection_id.to_owned()));
     }
 
     pub fn cancel_revoke(&mut self) {
         self.pending_revoke = None;
     }
 
-    pub fn confirm_revoke(&mut self) -> Option<String> {
-        self.pending_revoke.take().filter(|identity| self.grant(identity).is_some())
+    pub fn confirm_revoke(&mut self) -> Option<PendingChange> {
+        self.pending_revoke.take().filter(|change| match change {
+            PendingChange::Revoke(identity) => self.grant(identity).is_some(),
+            PendingChange::Disconnect(_) => true,
+            PendingChange::RemoveTracker(id) => self.tracker(id).is_some(),
+        })
     }
 
     pub fn confirmation(&self) -> Option<ManagementConfirmation> {
-        let entry = self.grant(self.pending_revoke.as_deref()?)?;
-        Some(ManagementConfirmation {
-            title: copy::REPO_SETTINGS_REVOKE_TITLE,
-            warning: copy::REPO_SETTINGS_REVOKE_WARNING,
-            confirm: copy::REPO_SETTINGS_GRANT_REVOKE,
-            subject: entry.path.clone(),
-        })
+        match self.pending_revoke.as_ref()? {
+            PendingChange::Revoke(identity) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_REVOKE_TITLE,
+                warning: copy::REPO_SETTINGS_REVOKE_WARNING,
+                confirm: copy::REPO_SETTINGS_GRANT_REVOKE,
+                subject: self.grant(identity)?.path.clone(),
+            }),
+            PendingChange::Disconnect(remote) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_DISCONNECT_TITLE,
+                warning: copy::REPO_SETTINGS_DISCONNECT_WARNING,
+                confirm: copy::REPO_SETTINGS_DISCONNECT,
+                subject: remote.clone(),
+            }),
+            PendingChange::RemoveTracker(id) => Some(ManagementConfirmation {
+                title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
+                warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
+                confirm: copy::REPO_SETTINGS_REMOVE,
+                subject: self.tracker(id)?.label.clone(),
+            }),
+        }
     }
 
     pub fn integrations(&self, remotes: &[RemoteEntry]) -> Vec<RemoteIntegration> {

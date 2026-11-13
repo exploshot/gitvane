@@ -37,6 +37,13 @@ const SUBTREE_PREFIX: &str = "vendor/tool";
 const SUBTREE_REMOTE: &str = "https://example.test/tool.git";
 const INSPECTED_ACTIONS: usize = 6;
 
+fn fill(model: &mut ManagementModel, fields: &[&str]) {
+    for (index, text) in fields.iter().enumerate() {
+        model.focus_field(index);
+        assert!(model.edit_focused(|_| Some((*text).to_owned())));
+    }
+}
+
 fn worktree(path: &str, locked: bool, prunable: bool, missing: bool) -> Worktree {
     Worktree {
         path: path.to_owned(),
@@ -84,7 +91,10 @@ fn worktree_rows_offer_removal_except_locked() {
     assert_eq!(rows[0].actions[0].1, copy::WORKTREE_REMOVE);
     assert_eq!(
         rows[1].actions,
-        vec![(ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK)]
+        vec![
+            (ManagementAction::SetWorktreeLock(1, false), copy::WORKTREE_UNLOCK),
+            (ManagementAction::OpenWorktree(1), copy::WORKTREE_OPEN),
+        ]
     );
     assert_eq!(rows[2].actions[0].1, copy::WORKTREE_REMOVE_REGISTRATION);
     assert_eq!(
@@ -125,10 +135,10 @@ fn add_worktree_validates_name_and_places_sibling() {
     let repository = Path::new(REPOSITORY);
     assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::EmptyName));
     for invalid in ["a/b", "a\\b", ".hidden"] {
-        model.set_draft(invalid.to_owned());
+        fill(&mut model, &[invalid]);
         assert_eq!(model.add_worktree(repository).err(), Some(ManagementRefusal::InvalidName));
     }
-    model.set_draft("topic".to_owned());
+    fill(&mut model, &["topic"]);
     let plan = model.add_worktree(repository).ok();
     let Some(plan) = plan else { panic!("valid name refused") };
     match plan.operation {
@@ -149,7 +159,7 @@ fn stash_actions_dispatch_save_apply_drop() {
     let listed = rows(model.body(&stashes));
     assert_eq!(listed.len(), EXPECTED_STASHES);
     assert!(matches!(model.body(&[]), ManagementBody::Notice(_)));
-    model.set_draft("  note ".to_owned());
+    fill(&mut model, &["  note "]);
     match model.save_stash().operation {
         MutationOperation::SaveStash { request } => {
             assert_eq!(request.message.as_deref(), Some("note"));
@@ -526,21 +536,23 @@ fn subtree_pull_plans_the_recorded_remote_and_refuses_without_one() {
 #[test]
 fn subtree_pull_draft_overrides_the_remote_ref_and_squash() {
     let mut model = subtree_model(None, true);
-    model.set_draft(format!("{SUBTREE_PREFIX} {SUBTREE_REMOTE} v2 --squash"));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "v2"]);
+    model.toggle_squash();
     assert!(matches!(
         model.subtree_pull_plan(0).map(|plan| plan.operation),
         Ok(MutationOperation::PullSubtree { request })
             if request.remote_url == SUBTREE_REMOTE && request.git_ref == "v2" && request.squash
     ));
-    model.set_draft(format!("{SUBTREE_PREFIX} a b c"));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "a b"]);
     assert!(matches!(model.subtree_pull_plan(0), Err(ManagementRefusal::SubtreeSpec)));
 }
 
 #[test]
 fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
     let mut model = subtree_model(Some(SUBTREE_REMOTE), true);
-    for draft in [format!("vendor/other {SUBTREE_REMOTE} v2 --squash"), "--squash".to_owned()] {
-        model.set_draft(draft.clone());
+    model.toggle_squash();
+    for draft in [["vendor/other", SUBTREE_REMOTE, "v2"], ["", "", ""]] {
+        fill(&mut model, &draft);
         assert!(
             matches!(
                 model.subtree_pull_plan(0).map(|plan| plan.operation),
@@ -549,7 +561,7 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
                         && request.git_ref == "HEAD"
                         && !request.squash
             ),
-            "{draft}"
+            "{draft:?}"
         );
     }
 }
@@ -557,11 +569,11 @@ fn subtree_pull_ignores_a_draft_that_names_another_prefix() {
 #[test]
 fn add_subtree_needs_a_prefix_and_a_remote_and_takes_an_optional_ref() {
     let mut model = subtree_model(None, true);
-    for draft in ["", SUBTREE_PREFIX, "a b c d", "--squash a"] {
-        model.set_draft(draft.to_owned());
-        assert!(matches!(model.add_subtree(), Err(ManagementRefusal::SubtreeSpec)), "{draft}");
+    for draft in [["", "", ""], [SUBTREE_PREFIX, "", ""], ["a b", SUBTREE_REMOTE, ""]] {
+        fill(&mut model, &draft);
+        assert!(matches!(model.add_subtree(), Err(ManagementRefusal::SubtreeSpec)), "{draft:?}");
     }
-    model.set_draft(format!("{SUBTREE_PREFIX} {SUBTREE_REMOTE}"));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, ""]);
     assert!(matches!(
         model.add_subtree().map(|plan| plan.operation),
         Ok(MutationOperation::AddSubtree { request })
@@ -570,7 +582,8 @@ fn add_subtree_needs_a_prefix_and_a_remote_and_takes_an_optional_ref() {
                 && request.git_ref == "HEAD"
                 && !request.squash
     ));
-    model.set_draft(format!("--squash {SUBTREE_PREFIX} {SUBTREE_REMOTE} main"));
+    fill(&mut model, &[SUBTREE_PREFIX, SUBTREE_REMOTE, "main"]);
+    model.toggle_squash();
     assert!(matches!(
         model.add_subtree().map(|plan| plan.operation),
         Ok(MutationOperation::AddSubtree { request })
@@ -592,11 +605,11 @@ fn remote(name: &str) -> RemoteEntry {
     RemoteEntry { name: name.to_owned(), sanitized_url: format!("https://host/{name}.git") }
 }
 
-fn remote_model(draft: &str) -> ManagementModel {
+fn remote_model(fields: &[&str]) -> ManagementModel {
     let mut model = ManagementModel::default();
     model.set_remotes(vec![remote("origin"), remote("upstream")]);
     model.open(ManagementTab::Remotes);
-    model.set_draft(draft.to_owned());
+    fill(&mut model, fields);
     model
 }
 
@@ -630,7 +643,7 @@ fn create_branch_plans_a_branch_at_head_and_refuses_an_empty_name() {
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
     assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::EmptyName);
-    model.set_draft("  feature/login  ".to_owned());
+    fill(&mut model, &["  feature/login  "]);
     let plan = model.create_branch(BranchStart::Head).expect("plan");
     let MutationOperation::CreateBranch { request } = plan.operation else {
         panic!("expected create branch");
@@ -656,27 +669,29 @@ fn create_branch_starts_at_an_explicit_point_else_the_given_start() {
     };
     let mut model = ManagementModel::default();
     model.open(ManagementTab::Branches);
-    model.set_draft("topic".to_owned());
+    fill(&mut model, &["topic", ""]);
     assert_eq!(start_of(&model, BranchStart::Head), HEAD_START_POINT);
     assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "abc123");
     assert_eq!(start_of(&model, BranchStart::Commit("def456".to_owned())), "def456");
-    model.set_draft("topic v1.0".to_owned());
+    fill(&mut model, &["topic", "v1.0"]);
     assert_eq!(start_of(&model, BranchStart::Commit("abc123".to_owned())), "v1.0");
-    model.set_draft("topic v1.0 extra".to_owned());
+    fill(&mut model, &["topic", "v1.0 extra"]);
     assert_eq!(model.create_branch(BranchStart::Head).unwrap_err(), ManagementRefusal::InvalidName);
 }
 
 #[test]
 
 fn add_remote_needs_exactly_a_name_and_a_url() {
-    for draft in ["", "origin", "origin https://host/a.git extra"] {
+    for draft in
+        [["", ""], ["origin", ""], ["", "https://host/a.git"], ["a b", "https://host/a.git"]]
+    {
         assert_eq!(
-            remote_model(draft).add_remote().unwrap_err(),
+            remote_model(&draft).add_remote().unwrap_err(),
             ManagementRefusal::RemoteSpec,
-            "{draft}"
+            "{draft:?}"
         );
     }
-    let plan = remote_model("mirror https://host/m.git").add_remote().expect("plan");
+    let plan = remote_model(&["mirror", "https://host/m.git"]).add_remote().expect("plan");
     assert!(matches!(
         plan.operation,
         MutationOperation::AddRemote { name, url }
@@ -687,7 +702,7 @@ fn add_remote_needs_exactly_a_name_and_a_url() {
 #[test]
 
 fn remote_rows_offer_rename_and_confirmed_removal() {
-    let model = remote_model("fork");
+    let model = remote_model(&["fork"]);
     let listed = rows(model.body(&[]));
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].label, "origin");
@@ -699,9 +714,9 @@ fn remote_rows_offer_rename_and_confirmed_removal() {
         MutationOperation::RenameRemote { old_name, new_name }
             if old_name == "upstream" && new_name == "fork"
     ));
-    assert_eq!(remote_model("").rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
-    assert_eq!(remote_model("a b").rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
-    let mut removing = remote_model("");
+    assert_eq!(remote_model(&[""]).rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
+    assert_eq!(remote_model(&["a b"]).rename_remote(0).unwrap_err(), ManagementRefusal::RemoteName);
+    let mut removing = remote_model(&[""]);
     removing.request_remote_removal(0);
     assert_eq!(removing.confirmation(&[]).map(|text| text.title), Some(copy::REMOVE_REMOTE_TITLE));
     assert!(matches!(
@@ -713,7 +728,7 @@ fn remote_rows_offer_rename_and_confirmed_removal() {
 #[test]
 
 fn closing_the_panel_keeps_the_remotes_for_the_next_open() {
-    let mut model = remote_model("");
+    let mut model = remote_model(&[""]);
     model.close();
     model.open(ManagementTab::Remotes);
     assert_eq!(rows(model.body(&[])).len(), 2);

@@ -1,21 +1,20 @@
 use gpui::prelude::*;
-use gpui::{Div, Stateful, div, px, rgb};
+use gpui::{App, ClickEvent, Div, FocusHandle, SharedString, Window, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_button, action_click, heading, section_title, surface,
-    text_action,
+    ActionHandler, action_button, action_click, section_title, text_action, toggle,
 };
 use crate::copy;
 use crate::element_ids::{
-    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_INPUT_ID,
-    MANAGEMENT_NOTICE_SELECTOR, MANAGEMENT_PANEL_SELECTOR, MANAGEMENT_SUBMIT_ID,
-    management_action_id, management_row_id, management_tab_id,
+    DISCARD_CONFIRMATION, MANAGEMENT_BAR_SELECTOR, MANAGEMENT_CLOSE_ID, MANAGEMENT_PANEL_SELECTOR,
+    MANAGEMENT_SQUASH_ID, MANAGEMENT_SUBMIT_ID, management_action_id, management_field_id,
+    management_notice_selector, management_row_id, management_tab_id,
 };
 use crate::model::{
     ManagementAction, ManagementBody, ManagementConfirmation, ManagementInput, ManagementTab,
 };
-use crate::molecules::{action_row, empty_state};
-use crate::organisms::discard_confirmation;
+use crate::molecules::{FIELD_MIN_HEIGHT_PX, action_row, empty_state, labeled_input, option_row};
+use crate::organisms::{discard_confirmation, settings_card};
 use crate::theme;
 
 pub type ManagementHandler = ActionHandler<ManagementAction>;
@@ -45,14 +44,21 @@ pub fn management_toolbar(
         }))
 }
 
+pub struct ManagementForm<'a> {
+    pub spec: ManagementInput,
+    pub drafts: &'a [String],
+    pub focused: Option<usize>,
+    pub squash: bool,
+    pub focus: FocusHandle,
+}
+
 pub fn management_panel(
     tab: ManagementTab,
     body: &ManagementBody,
-    input: Option<(ManagementInput, Stateful<Div>)>,
+    form: Option<Div>,
     confirmation: Option<ManagementConfirmation>,
     on_action: &ManagementHandler,
 ) -> Div {
-    let list = management_list(body, on_action);
     div()
         .debug_selector(|| MANAGEMENT_PANEL_SELECTOR.to_owned())
         .flex()
@@ -72,23 +78,25 @@ pub fn management_panel(
                 ),
             ),
         )
-        .children(input.map(|(spec, field)| management_input(spec, field, on_action)))
+        .children(form)
         .children(confirmation.map(|text| management_confirmation(text, on_action)))
-        .child(list)
+        .child(management_list(body, tab.slug(), on_action))
 }
 
-fn management_list(body: &ManagementBody, on_action: &ManagementHandler) -> Div {
+fn management_list(body: &ManagementBody, scope: &str, on_action: &ManagementHandler) -> Div {
     match body {
-        ManagementBody::Loading => {
-            div().child(empty_state(copy::MANAGEMENT_LOADING, None, MANAGEMENT_NOTICE_SELECTOR))
-        }
+        ManagementBody::Loading => div().child(empty_state(
+            copy::MANAGEMENT_LOADING,
+            None,
+            management_notice_selector(scope),
+        )),
         ManagementBody::Notice(line) => {
-            div().child(empty_state(line, None, MANAGEMENT_NOTICE_SELECTOR))
+            div().child(empty_state(line, None, management_notice_selector(scope)))
         }
         ManagementBody::Rows(rows) => div().flex().flex_col().gap_1().children(
             rows.iter().enumerate().map(|(index, entry)| {
                 action_row(
-                    management_row_id(index),
+                    management_row_id(scope, index),
                     &entry.label,
                     &entry.detail,
                     &entry.actions,
@@ -100,29 +108,54 @@ fn management_list(body: &ManagementBody, on_action: &ManagementHandler) -> Div 
     }
 }
 
-fn management_input(
-    spec: ManagementInput,
-    field: Stateful<Div>,
-    on_action: &ManagementHandler,
-) -> Div {
-    div()
+pub fn management_form(form: ManagementForm, shell: Div, on_action: &ManagementHandler) -> Div {
+    let ManagementForm { spec, drafts, focused, squash, focus } = form;
+    shell
         .flex()
-        .items_center()
+        .flex_col()
         .gap_2()
-        .child(
-            div().debug_selector(|| MANAGEMENT_INPUT_ID.to_owned()).flex_1().min_w_0().child(field),
-        )
-        .child(div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).flex_shrink_0().child(
-            action_button(
-                MANAGEMENT_SUBMIT_ID,
-                spec.submit_label,
-                true,
-                action_click(on_action, spec.submit),
+        .children(spec.fields.iter().zip(drafts).enumerate().map(|(index, (field, draft))| {
+            let id = management_field_id(index);
+            let selector = id.clone();
+            let focus = focus.clone();
+            let handler = on_action.clone();
+            div().debug_selector(move || selector).min_w_0().child(labeled_input(
+                SharedString::from(id),
+                field.label,
+                draft,
+                field.placeholder,
+                focused == Some(index),
+                FIELD_MIN_HEIGHT_PX,
+                move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+                    window.focus(&focus, cx);
+                    handler(ManagementAction::FocusField(index), cx);
+                },
+            ))
+        }))
+        .children(spec.squash.map(|label| {
+            option_row(
+                label,
+                toggle(
+                    MANAGEMENT_SQUASH_ID,
+                    squash,
+                    true,
+                    action_click(on_action, ManagementAction::ToggleSquash),
+                ),
+            )
+        }))
+        .child(div().flex().justify_end().child(
+            div().debug_selector(|| MANAGEMENT_SUBMIT_ID.to_owned()).flex_shrink_0().child(
+                action_button(
+                    MANAGEMENT_SUBMIT_ID,
+                    spec.submit_label,
+                    true,
+                    action_click(on_action, spec.submit),
+                ),
             ),
         ))
 }
 
-fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
+pub fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
     discard_confirmation(
         DISCARD_CONFIRMATION,
         text.title,
@@ -137,26 +170,8 @@ fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementH
 pub fn management_section(
     tab: ManagementTab,
     body: &ManagementBody,
-    input: Option<(ManagementInput, Stateful<Div>)>,
+    form: Option<Div>,
     on_action: &ManagementHandler,
 ) -> Div {
-    surface(SurfaceVariant::Standard)
-        .p_4()
-        .gap_2()
-        .child(heading(tab.label()))
-        .children(input.map(|(spec, field)| management_input(spec, field, on_action)))
-        .child(management_list(body, on_action))
-}
-
-pub fn management_sections(
-    sections: impl IntoIterator<Item = Div>,
-    confirmation: Option<ManagementConfirmation>,
-    on_action: &ManagementHandler,
-) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap_3()
-        .children(confirmation.map(|text| management_confirmation(text, on_action)))
-        .children(sections)
+    settings_card(tab.label()).children(form).child(management_list(body, tab.slug(), on_action))
 }

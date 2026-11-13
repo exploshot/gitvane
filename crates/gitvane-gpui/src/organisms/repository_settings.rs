@@ -73,12 +73,11 @@ fn section(
             .flex_col()
             .children(rows.iter().enumerate().map(|(index, entry)| row(index, entry, on_action))),
     };
-    surface(SurfaceVariant::Standard)
-        .p_4()
-        .gap_2()
-        .child(heading(tab.label()))
-        .child(content)
-        .children(sections)
+    settings_card(tab.label()).child(content).children(sections)
+}
+
+pub fn settings_card(title: &'static str) -> Div {
+    surface(SurfaceVariant::Standard).p_4().gap_2().child(heading(title))
 }
 
 pub fn repository_settings_panel(

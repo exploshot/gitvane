@@ -1,24 +1,25 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{
-    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
-    Window,
-};
+use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
 use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
-use crate::atoms::{edited_query, search_field};
+use crate::atoms::edited_query;
 use crate::copy;
-use crate::element_ids::MANAGEMENT_INPUT_ID;
+use crate::element_ids::{KEY_ENTER, KEY_TAB};
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
     BranchStart, Listing, ManagementAction, ManagementBatch, ManagementInput, ManagementModel,
-    ManagementPlan, ManagementTab, RepositorySubview,
+    ManagementPlan, ManagementTab, RepositorySettingsTab, RepositorySubview,
 };
-use crate::organisms::{ManagementHandler, management_panel, management_toolbar};
+use crate::organisms::{
+    ManagementForm, ManagementHandler, management_form, management_panel, management_toolbar,
+};
 use crate::runtime::RuntimeFuture;
+use crate::shortcuts::TEXT_FIELD_CONTEXT;
 
 impl RepositoryView {
     pub(super) fn management_action(&mut self, action: ManagementAction, cx: &mut Context<Self>) {
@@ -186,6 +187,13 @@ impl RepositoryView {
                     }
                 }
             }
+            ManagementAction::FocusField(field) => self.management.focus_field(field),
+            ManagementAction::ToggleSquash => self.management.toggle_squash(),
+            ManagementAction::OpenWorktree(index) => {
+                if let Some(path) = self.management.worktree_path(index).map(PathBuf::from) {
+                    cx.emit(RepositoryEvent::Open(path));
+                }
+            }
             ManagementAction::Cancel => self.management.cancel(),
         }
         cx.notify();
@@ -344,7 +352,7 @@ impl RepositoryView {
                             view.refuse_management(copy::WORKTREES_PRUNE_UNRECOVERED, cx);
                         }
                         view.announce(copy::MANAGEMENT_DONE, cx);
-                        view.management.set_draft(String::new());
+                        view.management.clear_drafts();
                     }
                     view.reload(cx);
                     if let Some(tab) =
@@ -370,39 +378,57 @@ impl RepositoryView {
         };
         let tab = self.management.tab()?;
         let handler = self.management_handler(cx);
-        let input = tab.input().map(|spec| self.management_field(spec, window, cx));
+        let form = self.management_form(window, cx);
         Some(management_panel(
             tab,
             &self.management.body(&data.stashes),
-            input,
+            form,
             self.management.confirmation(&data.stashes),
             &handler,
         ))
     }
 
-    pub(super) fn management_field(
-        &self,
-        spec: ManagementInput,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> (ManagementInput, Stateful<Div>) {
-        let focused = self.management_focus.is_focused(window);
-        let field =
-            search_field(MANAGEMENT_INPUT_ID, self.management.draft(), spec.placeholder, focused)
-                .track_focus(&self.management_focus)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                        window.focus(&this.management_focus, cx)
-                    }),
-                )
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if let Some(draft) = edited_query(this.management.draft(), &event.keystroke) {
-                        this.management.set_draft(draft);
-                        cx.notify();
-                    }
-                }));
-        (spec, field)
+    fn form_spec(&self) -> Option<ManagementInput> {
+        let tab = self.management.tab().or_else(|| {
+            (self.settings.tab() == Some(RepositorySettingsTab::Submodules))
+                .then_some(ManagementTab::Subtrees)
+        })?;
+        tab.input()
+    }
+
+    pub(super) fn management_form(&self, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+        let spec = self.form_spec()?;
+        let focus = self.management_focus.clone();
+        let focused = focus.is_focused(window).then_some(self.management.focused_field());
+        let shell = div().track_focus(&focus).key_context(TEXT_FIELD_CONTEXT).on_key_down(
+            cx.listener(|this, event: &KeyDownEvent, _, cx| this.management_key(event, cx)),
+        );
+        let form = ManagementForm {
+            spec,
+            drafts: self.management.drafts(),
+            focused,
+            squash: self.management.squash(),
+            focus,
+        };
+        Some(management_form(form, shell, &self.management_handler(cx)))
+    }
+
+    fn management_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let Some(spec) = self.form_spec() else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            KEY_ENTER => self.management_action(spec.submit, cx),
+            KEY_TAB => {
+                self.management.focus_next(spec.fields.len());
+                cx.notify();
+            }
+            _ => {
+                if self.management.edit_focused(|text| edited_query(text, &event.keystroke)) {
+                    cx.notify();
+                }
+            }
+        }
     }
 
     pub(super) fn management_handler(&self, cx: &mut Context<Self>) -> ManagementHandler {

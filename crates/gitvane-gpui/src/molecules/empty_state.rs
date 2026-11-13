@@ -7,10 +7,11 @@ use crate::theme;
 pub fn empty_state(
     line: &'static str,
     detail: Option<&'static str>,
-    selector: &'static str,
+    selector: impl Into<String>,
 ) -> Div {
+    let selector = selector.into();
     div()
-        .debug_selector(move || selector.to_owned())
+        .debug_selector(move || selector.clone())
         .py_4()
         .flex()
         .flex_col()

@@ -1011,7 +1011,8 @@ pub const MANAGEMENT_OVERLAY_ID: &str = "management-overlay";
 pub const MANAGEMENT_INPUT_ID: &str = "management-input";
 pub const MANAGEMENT_SUBMIT_ID: &str = "management-submit";
 pub const MANAGEMENT_CLOSE_ID: &str = "management-close";
-pub const MANAGEMENT_NOTICE_SELECTOR: &str = "management-notice";
+const MANAGEMENT_NOTICE_PREFIX: &str = "management-notice-";
+pub const MANAGEMENT_SQUASH_ID: &str = "management-squash";
 pub const REPO_SETTINGS_PANEL_SELECTOR: &str = "repo-settings-panel";
 pub const REPO_SETTINGS_NOTICE_SELECTOR: &str = "repo-settings-notice";
 pub const REPO_SETTINGS_CLOSE_ID: &str = "repo-settings-close";
@@ -1055,8 +1056,18 @@ pub fn jira_transition_id(index: usize) -> SharedString {
 pub fn management_tab_id(slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_TAB_PREFIX}{slug}"))
 }
-pub fn management_row_id(index: usize) -> String {
-    format!("{MANAGEMENT_ROW_PREFIX}{index}")
+pub fn management_row_id(scope: &str, index: usize) -> String {
+    format!("{MANAGEMENT_ROW_PREFIX}{scope}-{index}")
+}
+pub fn management_notice_selector(scope: &str) -> String {
+    format!("{MANAGEMENT_NOTICE_PREFIX}{scope}")
+}
+pub fn management_field_id(index: usize) -> String {
+    if index == 0 {
+        MANAGEMENT_INPUT_ID.to_owned()
+    } else {
+        format!("{MANAGEMENT_INPUT_ID}-{index}")
+    }
 }
 pub fn management_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{MANAGEMENT_ROW_PREFIX}{index}-{slug}"))

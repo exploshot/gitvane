@@ -15,6 +15,7 @@ export const IPC_ERROR_CODES = [
   'flow_yaml', 'flow_simulation_choice', 'flow_simulation_limit',
   'flow_not_found', 'flow_version_not_found', 'flow_duplicate_id',
   'flow_package', 'flow_execution_not_found', 'flow_checkpoint', 'flow_execution_changed', 'flow_execution_unavailable', 'flow_agent_run_failed',
+  'flow_id_unavailable', 'flow_file_unreadable',
   'multiplan_not_found', 'multiplan_pr_not_found', 'multiplan_stale', 'multiplan_questions_open',
   'multiplan_approval_required', 'multiplan_build_blocked', 'multiplan_dependency_cycle',
   'multiplan_cross_repository_stack', 'multiplan_invalid_dependency', 'multiplan_already_merged',

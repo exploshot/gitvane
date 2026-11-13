@@ -167,6 +167,7 @@ pub struct RepositoryView {
     selected: Option<String>,
     shown_stash: Option<String>,
     stash_part: StashPart,
+    stash_fallthrough: bool,
     graph: GraphModel,
     graph_scroll: ScrollHandle,
     reveal_generation: u64,
@@ -333,6 +334,7 @@ impl RepositoryView {
             selected: None,
             shown_stash: None,
             stash_part: StashPart::Tracked,
+            stash_fallthrough: false,
             graph: GraphModel::default(),
             graph_scroll: ScrollHandle::new(),
             reveal_generation: 0,
@@ -993,6 +995,7 @@ impl RepositoryView {
         self.clear_selection();
         self.selected = Some(id.to_owned());
         self.shown_stash = Some(stash.oid.clone());
+        self.stash_fallthrough = true;
         self.load_stash_part(&stash, StashPart::Tracked, cx);
         self.open_diff(cx);
     }
@@ -1008,10 +1011,10 @@ impl RepositoryView {
     }
 
     fn shown_stash_entry(&self) -> Option<StashEntry> {
-        self.shown_stash.as_ref()?;
+        let oid = self.shown_stash.as_deref()?;
         match &self.state {
             RepositoryState::Ready(data) => {
-                self.selected.as_deref().and_then(|id| data.stash_entry(id)).cloned()
+                data.stash_id_for_oid(oid).and_then(|id| data.stash_entry(&id)).cloned()
             }
             _ => None,
         }
@@ -1022,12 +1025,14 @@ impl RepositoryView {
             self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx);
             return;
         };
+        self.stash_fallthrough = false;
         self.load_stash_part(&stash, part, cx);
         cx.notify();
     }
 
     fn show_untracked_when_tracked_empty(&mut self, cx: &mut Context<Self>) {
-        if self.stash_part != StashPart::Tracked || self.diff.file_titles().next().is_some() {
+        let armed = std::mem::take(&mut self.stash_fallthrough);
+        if !armed || self.stash_part != StashPart::Tracked || self.diff.file_count() > 0 {
             return;
         }
         if let Some(stash) = self.shown_stash_entry().filter(|s| s.untracked_parent_oid.is_some()) {
@@ -1045,21 +1050,13 @@ impl RepositoryView {
         let parts = [(StashPart::Tracked, copy::STASH_PREVIEW_TRACKED, STASH_PART_TRACKED_ID)]
             .into_iter()
             .chain(untracked);
-        let entity = cx.entity();
         let segments = parts
             .map(|(part, label, id)| {
-                let id = SharedString::new_static(id);
-                let entity = entity.clone();
-                Segment {
-                    focus: self.toolbar_focus.handle(&id, cx),
-                    id,
-                    label: label.into(),
-                    active: self.stash_part == part,
-                    enabled: true,
-                    on_click: Box::new(move |_, _, cx| {
-                        entity.update(cx, |view, cx| view.select_stash_part(part, cx))
-                    }),
-                }
+                let on_click =
+                    Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.select_stash_part(part, cx)
+                    }));
+                self.segment(id, label, self.stash_part == part, on_click, cx)
             })
             .collect();
         Some(

@@ -18,7 +18,7 @@ use crate::provider_commands::{
 };
 use crate::provider_environment::ProviderEnvironment;
 use crate::pull_requests::list_cached_pull_requests_for_scope;
-use crate::repository_provider_links::{repository_link_discovery, resolve_forward_link};
+use crate::repository_provider_links::{self, resolve_forward_link};
 
 pub const REPOSITORY_PULL_REQUEST_PAGE_SIZE: u32 = 50;
 const FIRST_PAGE: u32 = 0;
@@ -255,7 +255,7 @@ async fn discover(environment: &ProviderEnvironment, path: &Path) -> Result<Disc
     let discovered = path.to_path_buf();
     let discovery = run_blocking(LINK_DISCOVERY_OPERATION, move || {
         let identity = git_engine::repository_identity(utf8(&discovered)?)?;
-        repository_link_discovery(&discovered, &identity)
+        repository_provider_links::repository_link_discovery(&discovered, &identity)
     })
     .await?;
     let outcome = resolve_forward_link(environment.store(), discovery.clone()).await?;

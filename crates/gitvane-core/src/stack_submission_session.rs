@@ -10,13 +10,11 @@ use shared_types::{
 
 use crate::cli_provider::{LinkedAccount, resolve_linked_account};
 use crate::provider_commands::ProviderFuture;
-use crate::repository_provider_links::repository_link_discovery;
+use crate::repository_provider_links;
 use crate::stack_commands::{STACK_SERVICES, list_recoverable_stack_operation_candidates_impl};
 use crate::stack_journal::block_on;
 use crate::stack_submission::{SubmissionConnection, SubmissionProvider};
-use crate::stack_submission_recovery::{
-    recover_uncertain_submission, recover_uncertain_submission_with_provider,
-};
+use crate::stack_submission_recovery;
 
 const UNCERTAIN_SUBMISSION_MISSING: &str = "no uncertain submission exists for this stack";
 const CONNECTION_MISMATCH: &str = "stack submission connection names another account";
@@ -34,7 +32,7 @@ pub fn resolve_linked_account_blocking(
     canonical: &Path,
     common: &Path,
 ) -> Result<LinkedAccountMutation> {
-    let discovery = repository_link_discovery(canonical, common)?;
+    let discovery = repository_provider_links::repository_link_discovery(canonical, common)?;
     let linked = block_on(resolve_linked_account(sql, discovery))?;
     Ok(LinkedAccountMutation { linked })
 }
@@ -169,13 +167,18 @@ pub fn recover_submission_step(
     provider: Option<&dyn SubmissionProvider>,
 ) -> Result<StackOperation> {
     match provider {
-        Some(provider) => recover_uncertain_submission_with_provider(
+        Some(provider) => stack_submission_recovery::recover_uncertain_submission_with_provider(
             store,
             canonical,
             operation_id,
             source,
             provider,
         ),
-        None => recover_uncertain_submission(store, canonical, operation_id, source),
+        None => stack_submission_recovery::recover_uncertain_submission(
+            store,
+            canonical,
+            operation_id,
+            source,
+        ),
     }
 }

@@ -17,9 +17,7 @@ use crate::stack_commands::{
     self, ReparentStackPlan, STACK_SERVICES, STACK_UPSTREAM_MERGE_SCAN_LIMIT, StackExecutionScope,
 };
 use crate::stack_import_binding::ImportProviderObservations;
-use crate::stack_submission::{
-    SubmissionProvider, confirm_stack_submission_impl, preview_stack_submission_impl,
-};
+use crate::stack_submission::{self, SubmissionProvider};
 use crate::stack_submission_session::{
     CredentialWarningSink, LinkedSubmissionProvider, find_uncertain_submission,
     git_config_credentials, git_config_source, recover_submission_step,
@@ -464,7 +462,7 @@ pub async fn preview_submission(
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     let credentials = git_config_credentials(&path);
     run_blocking(STACK_PANEL_READ, move || {
-        preview_stack_submission_impl(
+        stack_submission::preview_stack_submission_impl(
             &store,
             provider.as_ref(),
             credentials.as_ref(),
@@ -493,7 +491,7 @@ pub async fn confirm_submission(
             path,
             MutationInterruption::ResumableAtSafePoint,
             move |canonical, context| {
-                confirm_stack_submission_impl(
+                stack_submission::confirm_stack_submission_impl(
                     &canonical,
                     store,
                     provider,

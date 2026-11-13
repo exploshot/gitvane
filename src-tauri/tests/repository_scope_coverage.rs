@@ -184,7 +184,7 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 75;
+const READ_REGISTRY_COMMANDS: usize = 76;
 const TYPED_READ_COMMANDS: usize = 42;
 const REMOTE_SAMPLE_VARIANT: &str = "MessageInsightsSample";
 const REMOTE_SAMPLE_COMMANDS: usize = 1;
@@ -234,6 +234,13 @@ const REVIEWED_TYPED_READ_VARIANTS: [&str; TYPED_READ_COMMANDS] = [
 ];
 const INDEXED_HISTORY_COMMANDS: usize = 11;
 const CLI_TYPED_READ_COMMANDS: usize = 21;
+const RUNTIME_ONLY_READ_COMMANDS: usize = 1;
+const RUNTIME_ONLY_READ_HELPERS: [(&str, &str, &str, &str); RUNTIME_ONLY_READ_COMMANDS] = [(
+    "RevealCommit",
+    "reveal_commit",
+    "../crates/workspace-runtime/src/history_reveal.rs",
+    "reveal_window",
+)];
 const CLI_LOG_PAGE_VARIANT: &str = "LogPage";
 const CLI_LOG_PAGE_BUILDER: &str = "checked_log_operation";
 const STATUS_SNAPSHOT_HELPER: &str = "status_snapshot";
@@ -5965,6 +5972,24 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         let read_call = if variant == "Diff" { "read_diff_with_progress" } else { "read" };
         assert!(cli_calls.calls.iter().any(|call| call == read_call), "{helper}");
     }
+    let runtime_only: BTreeSet<String> =
+        RUNTIME_ONLY_READ_HELPERS.iter().map(|(variant, ..)| (*variant).to_owned()).collect();
+    assert_eq!(runtime_only.len(), RUNTIME_ONLY_READ_COMMANDS);
+    assert!(runtime_only.is_subset(&variants));
+    assert!(runtime_only.is_disjoint(&operations));
+    assert!(runtime_only.is_disjoint(&cli_only));
+    for (variant, command, source, helper) in RUNTIME_ONLY_READ_HELPERS {
+        assert_eq!(command_names.get(variant), Some(&command.to_owned()));
+        assert!(!covered.contains(command), "{variant} is not a GUI typed read");
+        let reveal = parse(source);
+        let reveal_helper = free_functions(&reveal)
+            .remove(helper)
+            .unwrap_or_else(|| panic!("runtime read helper {helper} missing from {source}"));
+        let mut reveal_calls = OrderedReadCalls::default();
+        reveal_calls.visit_block(&reveal_helper.block);
+        assert!(reveal_calls.variants.contains(variant), "{helper} must read {variant}");
+        assert!(reveal_calls.calls.iter().any(|call| call == "read"), "{helper}");
+    }
     let target = parse("../crates/cli/src/target.rs");
     let local_diff = impl_method(&target, "Local", "read_diff_with_progress");
     assert!(history_call_names(&local_diff.block).contains("execute_read"));
@@ -5998,7 +6023,11 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     );
     let indexed: BTreeSet<String> = variants
         .difference(&operations)
-        .filter(|variant| !cli_only.contains(*variant) && variant.as_str() != REMOTE_SAMPLE_VARIANT)
+        .filter(|variant| {
+            !cli_only.contains(*variant)
+                && !runtime_only.contains(*variant)
+                && variant.as_str() != REMOTE_SAMPLE_VARIANT
+        })
         .cloned()
         .collect();
     assert_eq!(
@@ -6041,6 +6070,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         operations
             .union(&indexed)
             .chain(&cli_only)
+            .chain(&runtime_only)
             .cloned()
             .chain([REMOTE_SAMPLE_VARIANT.to_owned()])
             .collect::<BTreeSet<_>>(),
@@ -6048,7 +6078,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
     assert_eq!(
-        covered.len() + cli_only.len(),
+        covered.len() + cli_only.len() + runtime_only.len(),
         command_names.values().collect::<BTreeSet<_>>().len()
     );
     covered
@@ -6060,13 +6090,16 @@ fn typed_reads_preserve_admission_before_dispatch() {
         TYPED_READ_COMMANDS
             + INDEXED_HISTORY_COMMANDS
             + CLI_TYPED_READ_COMMANDS
+            + RUNTIME_ONLY_READ_COMMANDS
             + REMOTE_SAMPLE_COMMANDS,
         READ_REGISTRY_COMMANDS
     );
     let read_commands =
         registry_command_names(&parse("../crates/workspace-runtime/src/reads.rs"), "ReadOperation");
     assert_eq!(
-        verified_read_registry_commands().len() + CLI_TYPED_READ_COMMANDS,
+        verified_read_registry_commands().len()
+            + CLI_TYPED_READ_COMMANDS
+            + RUNTIME_ONLY_READ_COMMANDS,
         read_commands.values().collect::<BTreeSet<_>>().len()
     );
     let dispatch = parse("src/ipc/dispatch.rs");

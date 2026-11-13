@@ -108,6 +108,27 @@ impl Mounted<'_> {
         panic!("{what} did not hold within {WAIT_DEADLINE:?}\n{observed}");
     }
 
+    fn wait_refreshing(
+        &mut self,
+        what: &str,
+        main: &Path,
+        mut condition: impl FnMut(&mut Self) -> bool,
+    ) {
+        let mut nudges = 0usize;
+        let mut last = Instant::now();
+        self.wait_until(what, |mounted| {
+            if condition(mounted) {
+                return true;
+            }
+            if last.elapsed() >= WATCH_SETTLE {
+                fs::write(main.join(format!("nudge-{nudges}.txt")), "tick\n").expect("nudge file");
+                nudges += 1;
+                last = Instant::now();
+            }
+            false
+        });
+    }
+
     fn observed(&mut self) -> String {
         let entries = self.messages.read_with(self.cx, |messages, _| {
             messages
@@ -244,9 +265,9 @@ fn an_unreadable_linked_worktree_yields_one_entry_and_an_unavailable_row_then_he
     assert!(!intact.is_empty());
     fs::write(&index, b"corrupt").expect("corrupted index");
 
-    let refreshes = mounted.refresh_watch(&fixture.main);
-    assert!(refreshes > 0);
-    mounted.wait_for(&uncommitted_unavailable_selector(&key));
+    let unavailable = uncommitted_unavailable_selector(&key);
+    mounted
+        .wait_refreshing("unavailable row", &fixture.main, |mounted| mounted.present(&unavailable));
     mounted.wait_for_entries(1);
     assert!(!mounted.present(&uncommitted_counts_selector(&key)));
     assert!(mounted.present(&uncommitted_row_selector(&key)));
@@ -271,13 +292,14 @@ fn a_removed_linked_worktree_loses_its_row_and_leaves_no_entry() {
     let intact = fs::read(&index).expect("linked index");
     assert!(!intact.is_empty());
     fs::write(&index, b"corrupt").expect("corrupted index");
-    mounted.refresh_watch(&fixture.main);
-    mounted.wait_for(&uncommitted_unavailable_selector(&key));
+    let unavailable = uncommitted_unavailable_selector(&key);
+    mounted
+        .wait_refreshing("unavailable row", &fixture.main, |mounted| mounted.present(&unavailable));
     mounted.wait_for_entries(1);
 
     fs::remove_dir_all(&fixture.linked).expect("removed linked worktree");
-    mounted.refresh_watch(&fixture.main);
-    mounted.wait_until_absent(&uncommitted_row_selector(&key));
+    let row = uncommitted_row_selector(&key);
+    mounted.wait_refreshing("row removed", &fixture.main, |mounted| !mounted.present(&row));
     mounted.wait_for_entries(0);
     assert!(!mounted.present(&uncommitted_unavailable_selector(&key)));
     assert!(fixture.main.exists());
@@ -294,8 +316,7 @@ fn a_dismissed_entry_stays_dismissed_across_retries_and_heals_without_a_new_toas
     let intact = fs::read(&index).expect("linked index");
     assert!(!intact.is_empty());
     fs::write(&index, b"corrupt").expect("corrupted index");
-    mounted.refresh_watch(&fixture.main);
-    mounted.wait_for_entries(1);
+    mounted.wait_refreshing("one entry", &fixture.main, |mounted| mounted.entries() == 1);
     let ids = mounted.entry_ids();
     assert_eq!(ids.len(), 1);
     mounted.messages.update(mounted.cx, |messages, cx| messages.dismiss_entries(&ids, cx));

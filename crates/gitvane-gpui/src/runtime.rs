@@ -20,7 +20,9 @@ use shared_types::history_purge::{PurgeManifest, PurgeReport, PurgeRequest, RefS
 use shared_types::provider::{ProviderAccount, ProviderRepository};
 use shared_types::pull_request_ipc::PrSyncSummary;
 use shared_types::recent_repositories::RecentRepositoryEntry;
-use shared_types::remote_clone::{CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest};
+use shared_types::remote_clone::{
+    CloneCancelOutcome, CloneJobUpdate, CloneStartOutcome, RemoteCloneRequest,
+};
 use shared_types::remote_protocol::RemoteCloneJobId;
 use shared_types::repository_insights::HistorySizeOutcome;
 use shared_types::repository_settings::RepositorySettingsOperation;
@@ -209,6 +211,10 @@ impl LocalClones {
         )?;
         Ok((started, receiver))
     }
+
+    fn cancel(&self, job_id: &RemoteCloneJobId) -> Result<CloneCancelOutcome> {
+        self.registry.cancel(job_id)
+    }
 }
 
 #[derive(Clone)]
@@ -244,6 +250,15 @@ impl DashboardRuntime {
             clones
                 .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
                 .start(request)
+        })
+    }
+
+    pub fn cancel_clone(&self, job_id: RemoteCloneJobId) -> RuntimeFuture<CloneCancelOutcome> {
+        let clones = self.clones.clone();
+        self.run(async move {
+            clones
+                .ok_or_else(|| Error::Validation { reason: CLONE_UNAVAILABLE.to_owned() })?
+                .cancel(&job_id)
         })
     }
 

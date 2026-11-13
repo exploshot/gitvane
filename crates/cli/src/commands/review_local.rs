@@ -4,7 +4,7 @@ use std::sync::Arc;
 use clap::Subcommand;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use shared_errors::{AgentRunError, Error};
+use shared_errors::Error;
 use shared_types::local_agent_review::{
     ListLocalAgentReviewsRequest, LocalAgentReviewAvailability, LocalAgentReviewListOutcome,
     LocalAgentReviewOutcome, LocalAgentSuggestionOutcome, SettleLocalAgentSuggestionRequest,
@@ -15,10 +15,7 @@ use shared_types::{
     MergeLocalPullRequestRequest, ReadLocalPullRequestDiffRequest, ResolveLocalReviewThreadRequest,
     RunLocalChecksRequest,
 };
-use workspace_runtime::agent_runs::{DEFAULT_RUN_CAPACITY, RunServices};
-use workspace_runtime::agent_tooling::{
-    AgentToolingService, StoreToolConfiguration, WorkspaceToolingSource,
-};
+use workspace_runtime::agent_runs::RunServices;
 use workspace_runtime::jobs::{GitScheduler, MutationInterruption};
 use workspace_runtime::local_agent_review::{self, LocalReviewer, PreparedLocalAgentReview};
 use workspace_runtime::local_checks::{BackendGuest, LocalCheckGuest};
@@ -204,36 +201,12 @@ pub(crate) fn services(
     store: Arc<store::SqlStore>,
     resource_dir: Option<PathBuf>,
 ) -> Result<Arc<RunServices>, Error> {
-    let root = data_dir::app_data_dir()?;
-    let scope = local.scope();
-    let scheduler = GitScheduler::new(Default::default())?;
-    let configuration = Arc::new(StoreToolConfiguration::new(Arc::clone(&store)));
-    let source = WorkspaceToolingSource::new(Arc::clone(&scope), Arc::clone(&store), configuration);
-    let tooling = AgentToolingService::new(Arc::clone(&scope), Arc::clone(&store), source);
-    let mcp_host = Arc::new(gitvane_core::agent_tooling::SharedMcpHost::new(
-        tooling.tooling(),
-        Arc::clone(&scope),
-        scheduler.clone(),
-        Arc::clone(&store),
-        None,
-    ));
-    let leases =
-        agents::LeaseService::new(DEFAULT_RUN_CAPACITY, Arc::new(agents::SystemLeaseClock))
-            .map_err(|_| Error::AgentRun { reason: AgentRunError::Persistence })?;
-    let (services, _) = gitvane_core::agent_run_setup::initialize_run_services(
+    gitvane_core::agent_run_setup::build_local_run_services(
         store,
-        &root,
+        local.scope(),
+        GitScheduler::new(Default::default())?,
         resource_directory(resource_dir),
-        scope,
-        scheduler,
-        Arc::new(leases),
-        gitvane_core::agent_run_setup::RunServiceIntegrations {
-            mcp_host,
-            bus: None,
-            isolation_probe: None,
-        },
-    )?;
-    Ok(Arc::new(services.as_ref().clone().with_owned_command_runs()))
+    )
 }
 
 fn review_admission_unavailability(error: Error) -> Result<LocalAgentReviewAvailability, Failure> {

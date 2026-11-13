@@ -24,6 +24,8 @@ use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod git_fixture;
+use git_fixture::git;
 mod support;
 
 const NULL_DEVICE: &str = "/dev/null";
@@ -69,11 +71,6 @@ fn git_command(directory: &Path) -> Command {
         .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
         .current_dir(directory);
     command
-}
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = git_command(directory).args(args).output().expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
 fn revision(directory: &Path, name: &str) -> String {

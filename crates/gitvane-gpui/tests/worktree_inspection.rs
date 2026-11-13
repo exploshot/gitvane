@@ -1,6 +1,5 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::thread::sleep;
@@ -20,27 +19,15 @@ use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod git_fixture;
+use git_fixture::git;
 mod support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 400;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const TRACKED_FILES: [&str; 2] = ["alpha.txt", "beta.txt"];
 const ADDED_FILE: &str = "gamma.txt";
 const LINKED_DIRECTORY: &str = "linked";
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 struct Fixture {
     root: tempfile::TempDir,

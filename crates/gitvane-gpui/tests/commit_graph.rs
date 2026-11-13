@@ -57,6 +57,8 @@ use workspace_runtime::graph_rows::{GraphRows, RailLevel, RailSegment, RowRail};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 mod click_support;
+mod git_fixture;
+use git_fixture::git;
 mod support;
 
 const HUGE_HISTORY: usize = 100_000;
@@ -709,20 +711,6 @@ struct Fixture {
     tokio: tokio::runtime::Runtime,
     root: tempfile::TempDir,
     repository: PathBuf,
-}
-
-fn git(directory: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 fn commit(directory: &Path, index: usize) {

@@ -4,9 +4,7 @@ use gpui::prelude::*;
 use gpui::{App, Axis, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, div, px, rgb};
 
 use crate::atoms::split_handle;
-use crate::element_ids::{
-    GRAPH_HEADER_SELECTOR, graph_column_handle_id, graph_column_handle_selector,
-};
+use crate::element_ids::{GRAPH_HEADER_SELECTOR, graph_column_handle_id};
 use crate::model::{GraphColumn, GraphColumns};
 use crate::molecules::graph_cell;
 use crate::theme;
@@ -20,7 +18,6 @@ fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDra
         return cell;
     }
     let begin = Rc::clone(on_begin);
-    let selector = graph_column_handle_selector(column.label());
     let handle = split_handle(
         graph_column_handle_id(column.label()),
         columns.dragging() == Some(column),
@@ -29,9 +26,8 @@ fn column_cell(columns: &GraphColumns, column: GraphColumn, on_begin: &ColumnDra
     .on_mouse_down(MouseButton::Left, move |event: &MouseDownEvent, _, cx| {
         begin(column, f32::from(event.position.x), cx)
     });
-    cell.child(div().min_w_0().truncate().child(SharedString::from(column.label()))).child(
-        div().absolute().top_0().right_0().h_full().debug_selector(move || selector).child(handle),
-    )
+    cell.child(div().min_w_0().truncate().child(SharedString::from(column.label())))
+        .child(div().absolute().top_0().right_0().h_full().child(handle))
 }
 
 pub fn graph_column_header(columns: &GraphColumns, on_begin: &ColumnDragStart) -> Div {

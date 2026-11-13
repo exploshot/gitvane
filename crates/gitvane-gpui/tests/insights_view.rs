@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::process::Command;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
@@ -32,28 +31,16 @@ use tokio::runtime::Runtime;
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 
 mod click_support;
+mod git_fixture;
+use git_fixture::git;
 mod support;
 
-const NULL_DEVICE: &str = "/dev/null";
 const POLLS: usize = 200;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const FILL_TOLERANCE_PX: f32 = 2.0;
 const FIXTURE_COMMITS: usize = 3;
 const FEW_PERIODS_TOLERANCE_PX: f32 = 1.0;
 const REJECTED_FROM_DAY: &str = "0001-01-01";
-
-fn git(directory: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
-        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
-        .args(args)
-        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
-        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
-        .current_dir(directory)
-        .output()
-        .expect("git");
-    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-}
 
 fn width(bounds: Bounds<Pixels>) -> f32 {
     f32::from(bounds.size.width)

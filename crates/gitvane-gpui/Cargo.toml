@@ -132,6 +132,10 @@ path = "tests/remote_worker_view.rs"
 name = "messages_tracing"
 path = "tests/messages_tracing.rs"
 
+[[test]]
+name = "watch_refresh"
+path = "tests/watch_refresh.rs"
+
 [dependencies]
 chrono = { workspace = true }
 git-engine = { workspace = true }

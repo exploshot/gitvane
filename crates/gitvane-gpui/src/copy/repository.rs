@@ -61,6 +61,7 @@ pub const REPOSITORY_LOAD_FAILED: &str = "Could not load the repository";
 pub const REPOSITORY_WATCH_FAILED: &str = "Repository changes are no longer tracked";
 pub const REPOSITORY_UNAVAILABLE: &str = "Repository unavailable";
 pub const JOB_LOADING_HISTORY: &str = "Loading commit history";
+pub const JOB_CHECKING_SELECTION: &str = "Checking the selected commits";
 pub const HISTORY_LOAD_FAILED: &str = "Could not load the commit history";
 pub const CENTRE_TAB_COMMITS: &str = "Commits";
 pub const CENTRE_TAB_CHANGES: &str = "Working changes";

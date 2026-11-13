@@ -6,8 +6,8 @@ use shared_types::{CommitRange, GraphCursor, GraphPage, HistoryIndexStatus};
 
 use crate::reads::{ReadOperation, ReadResult};
 
-pub const REVEAL_WINDOW_ROWS: u32 = 1000;
-pub const REVEAL_LEAD_ROWS: u64 = 200;
+pub const REVEAL_WINDOW_ROWS: u32 = 240;
+pub const REVEAL_LEAD_ROWS: u64 = 80;
 pub const INDEX_POLL_INTERVAL: Duration = Duration::from_millis(100);
 pub const INDEX_RETRY_LIMIT: u32 = 100;
 pub const INDEX_REOPEN_LIMIT: u32 = 3;
@@ -86,44 +86,74 @@ where
     }
 }
 
+async fn settled_position<R, F>(read: &R, snapshot: &str, sha: &str) -> Result<Option<u64>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    let mut index_settled = false;
+    loop {
+        let position = read(ReadOperation::CommitPosition {
+            snapshot: snapshot.to_owned(),
+            sha: sha.to_owned(),
+        })
+        .await?
+        .into_commit_position()?;
+        if position.is_some() || index_settled {
+            return Ok(position);
+        }
+        let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.to_owned() })
+            .await?
+            .into_commit_index_progress()?;
+        if progress.is_complete {
+            index_settled = true;
+        } else {
+            tokio::time::sleep(INDEX_POLL_INTERVAL).await;
+        }
+    }
+}
+
 pub async fn locate_window<R, F>(read: &R, known: Option<&str>, sha: &str) -> Result<RevealOutcome>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     at_snapshot(read, known, |snapshot| async move {
-        loop {
-            let progress = read(ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() })
-                .await?
-                .into_commit_index_progress()?;
-            let position = read(ReadOperation::CommitPosition {
-                snapshot: snapshot.clone(),
-                sha: sha.to_owned(),
-            })
-            .await?
-            .into_commit_position()?;
-            match position {
-                Some(position) => {
-                    let range = read(ReadOperation::CommitRange {
-                        snapshot,
-                        start: window_start(position),
-                        count: REVEAL_WINDOW_ROWS,
-                        pinned_sha: None,
-                    })
-                    .await?
-                    .into_commit_range()?;
-                    if !range.nodes.iter().any(|node| node.sha == sha) {
-                        return Err(Error::GraphCursorRejected {
-                            snapshot_id: range.snapshot,
-                            detail: WINDOW_MISSES_COMMIT.to_owned(),
-                        });
-                    }
-                    return Ok(RevealOutcome::Window(range));
-                }
-                None if progress.is_complete => return Ok(RevealOutcome::Unreachable),
-                None => tokio::time::sleep(INDEX_POLL_INTERVAL).await,
+        let Some(position) = settled_position(read, &snapshot, sha).await? else {
+            return Ok(RevealOutcome::Unreachable);
+        };
+        let range = read(ReadOperation::CommitRange {
+            snapshot,
+            start: window_start(position),
+            count: REVEAL_WINDOW_ROWS,
+            pinned_sha: None,
+        })
+        .await?
+        .into_commit_range()?;
+        if !range.nodes.iter().any(|node| node.sha == sha) {
+            return Err(Error::GraphCursorRejected {
+                snapshot_id: range.snapshot,
+                detail: WINDOW_MISSES_COMMIT.to_owned(),
+            });
+        }
+        Ok(RevealOutcome::Window(range))
+    })
+    .await
+}
+
+pub async fn unreachable_commits<R, F>(read: &R, shas: &[String]) -> Result<Vec<String>>
+where
+    R: Fn(ReadOperation) -> F,
+    F: Future<Output = Result<ReadResult>>,
+{
+    at_snapshot(read, None, |snapshot| async move {
+        let mut unreachable = Vec::new();
+        for sha in shas {
+            if settled_position(read, &snapshot, sha).await?.is_none() {
+                unreachable.push(sha.clone());
             }
         }
+        Ok(unreachable)
     })
     .await
 }

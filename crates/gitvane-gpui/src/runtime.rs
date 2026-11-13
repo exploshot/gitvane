@@ -41,7 +41,9 @@ use workspace_runtime::credential_settlement::CredentialSettlement;
 use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailureSource};
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
-use workspace_runtime::history_reveal::{RevealOutcome, index_page, locate_window};
+use workspace_runtime::history_reveal::{
+    RevealOutcome, index_page, locate_window, unreachable_commits,
+};
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
@@ -650,6 +652,18 @@ impl RepositoryRuntime {
                 read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
             let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
             Ok((sha, outcome))
+        })
+    }
+
+    pub fn unreachable_commits(
+        &self,
+        path: PathBuf,
+        shas: Vec<String>,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            let read = |operation| session.read(path.clone(), operation);
+            unreachable_commits(&read, &shas).await
         })
     }
 

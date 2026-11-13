@@ -54,7 +54,15 @@ fn registered_repository_metadata_errors_preserve_scope_boundary() {
                 std::io::Error::from(kind),
                 registered,
             );
-            if registered {
+            if registered && kind == std::io::ErrorKind::PermissionDenied {
+                assert!(matches!(
+                    unavailable,
+                    Error::PreviewSourceUnavailable {
+                        path,
+                        reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+                    } if path.as_path() == selected
+                ));
+            } else if registered {
                 assert!(matches!(
                     unavailable,
                     Error::RepositoryPathUnavailable { path } if path.as_path() == selected

@@ -6,6 +6,7 @@ use shared_types::{
 };
 use workspace_runtime::graph_rows::RowRail;
 
+use crate::atoms::BadgeTone;
 use crate::copy;
 use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
 
@@ -139,9 +140,16 @@ pub struct StackCommitLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackChip {
+    pub label: String,
+    pub tone: BadgeTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackBranchRow {
     pub label: String,
     pub detail: String,
+    pub chips: Vec<StackChip>,
     pub actions: Vec<(StackAction, &'static str)>,
     pub rail: RowRail,
     pub commits: Vec<StackCommitLine>,
@@ -275,37 +283,83 @@ fn joined(parts: Vec<String>) -> String {
     parts.join(copy::STACK_DETAIL_SEPARATOR)
 }
 
-fn branch_detail(
+fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
+    match outcome {
+        None => BadgeTone::Neutral,
+        Some(StackNodeOutcome::InSync) => BadgeTone::Success,
+        Some(
+            StackNodeOutcome::ParentMoved { .. }
+            | StackNodeOutcome::TipMovedExternally
+            | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+            | StackNodeOutcome::ParentMerged { .. },
+        ) => BadgeTone::Warning,
+        Some(
+            StackNodeOutcome::Conflicted
+            | StackNodeOutcome::Orphaned
+            | StackNodeOutcome::JoinBlocked { .. },
+        ) => BadgeTone::Danger,
+    }
+}
+
+fn pull_request_tone(state: &PrQueryState) -> BadgeTone {
+    match state {
+        PrQueryState::Open => BadgeTone::Success,
+        PrQueryState::Merged => BadgeTone::Info,
+        PrQueryState::Closed => BadgeTone::Danger,
+        PrQueryState::Locked => BadgeTone::Neutral,
+    }
+}
+
+fn review_tone(decision: PrReviewDecision) -> BadgeTone {
+    match decision {
+        PrReviewDecision::Approved => BadgeTone::Success,
+        PrReviewDecision::ChangesRequested => BadgeTone::Danger,
+        PrReviewDecision::ReviewRequired => BadgeTone::Warning,
+    }
+}
+
+fn chip(label: impl Into<String>, tone: BadgeTone) -> StackChip {
+    StackChip { label: label.into(), tone }
+}
+
+fn branch_chips(
     summary: Option<&StackBranchSummary>,
     outcome: Option<&StackNodeOutcome>,
-) -> String {
+) -> Vec<StackChip> {
     let state = match outcome {
         Some(outcome) => outcome_label(outcome),
         None => copy::STACK_OUTCOME_UNKNOWN,
     };
-    let mut parts = vec![state.to_owned()];
-    if let Some(summary) = summary {
-        parts.push(summary.parent_branch.clone());
-        parts.push(copy::stack_ahead_behind(summary.ahead, summary.behind));
-        parts.push(copy::stack_diffstat(
-            summary.files_changed,
-            summary.additions,
-            summary.deletions,
-        ));
-        if summary.checked_out {
-            parts.push(copy::STACK_CHECKED_OUT.to_owned());
+    let mut chips = vec![chip(state, outcome_tone(outcome))];
+    if let Some(request) = summary.and_then(|summary| summary.pull_request.as_ref()) {
+        chips.push(chip(pull_request_label(&request.state), pull_request_tone(&request.state)));
+        chips.extend(
+            request
+                .review_decision
+                .map(|decision| chip(review_label(decision), review_tone(decision))),
+        );
+        chips.extend(request.ci_status.clone().map(|status| chip(status, BadgeTone::Neutral)));
+        if request.stale {
+            chips.push(chip(copy::STACK_PR_STALE, BadgeTone::Warning));
         }
-        if let Some(reason) = summary.unavailable {
-            parts.push(unavailable_label(reason).to_owned());
-        }
-        if let Some(request) = &summary.pull_request {
-            parts.push(pull_request_label(&request.state).to_owned());
-            parts.extend(request.review_decision.map(|decision| review_label(decision).to_owned()));
-            parts.extend(request.ci_status.clone());
-            if request.stale {
-                parts.push(copy::STACK_PR_STALE.to_owned());
-            }
-        }
+    }
+    chips
+}
+
+fn branch_detail(summary: Option<&StackBranchSummary>) -> String {
+    let Some(summary) = summary else {
+        return String::new();
+    };
+    let mut parts = vec![
+        summary.parent_branch.clone(),
+        copy::stack_ahead_behind(summary.ahead, summary.behind),
+        copy::stack_diffstat(summary.files_changed, summary.additions, summary.deletions),
+    ];
+    if summary.checked_out {
+        parts.push(copy::STACK_CHECKED_OUT.to_owned());
+    }
+    if let Some(reason) = summary.unavailable {
+        parts.push(unavailable_label(reason).to_owned());
     }
     joined(parts)
 }
@@ -565,7 +619,8 @@ impl StackModel {
                 };
                 StackBranchRow {
                     label: node.branch_name.clone(),
-                    detail: branch_detail(summary, outcome),
+                    detail: branch_detail(summary),
+                    chips: branch_chips(summary, outcome),
                     actions,
                     rail,
                     commits,

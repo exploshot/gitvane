@@ -2,16 +2,17 @@ use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, lane_canvas, muted_text, section_title, text_action,
+    ActionHandler, action_button, action_click, badge, lane_canvas, muted_text, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     STACK_APPLY_ID, STACK_CONFIRMATION, STACK_CREATE_ID, STACK_DISCARD_ID, STACK_LIST_ID,
     STACK_NOTICE_SELECTOR, STACK_PANEL_SELECTOR, STACK_PREVIEW_ID, STACK_REFRESH_ID,
     STACK_RENAME_ID, stack_branch_action_id, stack_branch_id, stack_candidate_action_id,
-    stack_candidate_id, stack_commit_action_id, stack_commit_id, stack_operation_action_id,
-    stack_operation_id, stack_preview_action_id, stack_preview_id, stack_rejected_action_id,
-    stack_rejected_id, stack_restore_action_id, stack_restore_id,
+    stack_candidate_id, stack_chip_id, stack_commit_action_id, stack_commit_id,
+    stack_operation_action_id, stack_operation_id, stack_preview_action_id, stack_preview_id,
+    stack_rejected_action_id, stack_rejected_id, stack_restore_action_id, stack_restore_id,
 };
 use crate::model::{
     ManagementConfirmation, StackAction, StackBody, StackBranchRow, StackCard, StackEntry,
@@ -74,6 +75,19 @@ fn branch_section(rows: &[StackBranchRow], on_action: &StackHandler) -> Option<D
                             |label| stack_branch_action_id(index, label),
                             on_action,
                         ))),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .pl(px(theme::GRAPH_RAIL_WIDTH_PX))
+                        .children(row.chips.iter().enumerate().map(|(position, chip)| {
+                            let id = stack_chip_id(index, position);
+                            div()
+                                .debug_selector(move || id)
+                                .child(badge(chip.label.clone(), chip.tone))
+                        })),
                 )
                 .children(row.commits.iter().enumerate().map(|(position, commit)| {
                     div()

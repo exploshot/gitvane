@@ -1130,6 +1130,9 @@ pub fn stack_row_id(index: usize) -> String {
 pub fn stack_branch_id(index: usize) -> String {
     format!("{STACK_BRANCH_PREFIX}{index}")
 }
+pub fn stack_chip_id(branch: usize, chip: usize) -> String {
+    format!("{STACK_BRANCH_PREFIX}{branch}-chip-{chip}")
+}
 pub fn stack_branch_action_id(index: usize, slug: &str) -> SharedString {
     SharedString::from(format!("{STACK_BRANCH_PREFIX}{index}-{slug}"))
 }

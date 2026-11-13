@@ -1,20 +1,23 @@
 use gitvane_core::stack_panel::StackPanelData;
 use std::rc::Rc;
 
+use gitvane_gpui::atoms::BadgeTone;
 use gitvane_gpui::copy;
-use gitvane_gpui::element_ids::{STACK_NOTICE_SELECTOR, stack_row_id};
+use gitvane_gpui::element_ids::{STACK_NOTICE_SELECTOR, stack_chip_id, stack_row_id};
 use gitvane_gpui::model::{
-    StackAction, StackBody, StackField, StackModel, StackPlan, StackRefusal, StackSections,
+    StackAction, StackBody, StackChip, StackField, StackModel, StackPlan, StackRefusal,
+    StackSections,
 };
 use gitvane_gpui::organisms::{StackHandler, stack_panel};
 use gpui::prelude::*;
 use gpui::{Context, IntoElement, Render, TestAppContext, Window, div, px};
 use shared_types::{
-    Stack, StackBranchCommit, StackBranchSummary, StackDiscoveryRejection, StackDiscoveryState,
-    StackEdge, StackId, StackListing, StackNode, StackNodeOutcome, StackNodePreview,
-    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
-    StackOperationState, StackPause, StackPauseReason, StackPreview, StackProvenance,
-    StackReconciliation, StackRestorePoint, StackRestorePointStatus,
+    PrQueryState, PrReviewDecision, Stack, StackBranchCommit, StackBranchPullRequest,
+    StackBranchSummary, StackDiscoveryRejection, StackDiscoveryState, StackEdge, StackId,
+    StackListing, StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackPause,
+    StackPauseReason, StackPreview, StackProvenance, StackReconciliation, StackRestorePoint,
+    StackRestorePointStatus,
 };
 
 mod support;
@@ -163,7 +166,14 @@ fn branch_rows_show_outcome_and_offer_checkout_only_elsewhere() {
             (StackAction::History(1), copy::STACK_ACTION_HISTORY),
         ]
     );
-    assert!(other.detail.contains(copy::STACK_OUTCOME_CONFLICTED));
+    assert_eq!(
+        other.chips,
+        vec![StackChip {
+            label: copy::STACK_OUTCOME_CONFLICTED.to_owned(),
+            tone: BadgeTone::Danger
+        }]
+    );
+    assert_eq!(current.chips[0].label, copy::STACK_OUTCOME_UNKNOWN);
 }
 
 #[test]
@@ -462,4 +472,46 @@ fn a_second_stack_offers_selection_and_the_first_stays_selected() {
     assert_eq!(sections.stacks[1].name, copy::STACK_UNNAMED);
     assert_eq!(sections.stacks[1].action, StackAction::Select(1));
     assert_eq!(model.selection_for(1), Ok("stack-2".to_owned()));
+}
+
+fn with_pull_request(request: StackBranchPullRequest) -> StackModel {
+    let mut with = data(Vec::new());
+    with.summaries[0].pull_request = Some(request);
+    let mut model = StackModel::default();
+    model.set_data(with);
+    model
+}
+
+#[test]
+fn per_branch_pull_request_state_becomes_toned_chips() {
+    let model = with_pull_request(StackBranchPullRequest {
+        state: PrQueryState::Open,
+        ci_status: Some("passing".to_owned()),
+        review_decision: Some(PrReviewDecision::ChangesRequested),
+        stale: true,
+    });
+    let sections = sections(&model);
+    let chips = &sections.branches[0].chips;
+    assert_eq!(
+        chips,
+        &vec![
+            StackChip { label: copy::STACK_OUTCOME_UNKNOWN.to_owned(), tone: BadgeTone::Neutral },
+            StackChip { label: copy::STACK_PR_OPEN.to_owned(), tone: BadgeTone::Success },
+            StackChip { label: copy::STACK_REVIEW_CHANGES.to_owned(), tone: BadgeTone::Danger },
+            StackChip { label: "passing".to_owned(), tone: BadgeTone::Neutral },
+            StackChip { label: copy::STACK_PR_STALE.to_owned(), tone: BadgeTone::Warning },
+        ]
+    );
+    assert!(!sections.branches[0].detail.contains(copy::STACK_PR_OPEN));
+    let (mut cx, host) = mounted(model.body());
+    let (_, window) = cx.add_window_view(move |_, _| host);
+    support::redraw(window);
+    let mut found = 0;
+    for position in 0..chips.len() {
+        assert!(support::bounds(window, stack_chip_id(0, position)).is_some());
+        found += 1;
+    }
+    assert_eq!(found, chips.len());
+    assert!(found >= 2);
+    assert!(support::bounds(window, stack_chip_id(0, chips.len())).is_none());
 }

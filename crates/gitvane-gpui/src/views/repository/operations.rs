@@ -142,6 +142,11 @@ impl RepositoryView {
                     conflicts.toggle_ancestor();
                 }
             }
+            OperationAction::PreviousHunk | OperationAction::NextHunk => {
+                if let Some(conflicts) = self.operations.conflicts.as_mut() {
+                    conflicts.step_hunk(matches!(action, OperationAction::NextHunk));
+                }
+            }
             OperationAction::SubmitConflicts => {
                 let plan = self.operations.conflicts.as_ref().map(submit_plan);
                 self.run_plan(plan, cx);

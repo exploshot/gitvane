@@ -15,6 +15,25 @@ pub enum ConflictSide {
     Theirs,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConflictCase {
+    BothModified,
+    AddAdd,
+    ModifyDelete,
+    DeleteModify,
+}
+
+impl ConflictCase {
+    fn of(conflict: &MergeConflict) -> Self {
+        match (&conflict.ours, &conflict.theirs, &conflict.ancestor) {
+            (None, _, _) => Self::DeleteModify,
+            (_, None, _) => Self::ModifyDelete,
+            (_, _, None) => Self::AddAdd,
+            _ => Self::BothModified,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictScope {
     Repository,
@@ -43,6 +62,9 @@ pub struct ConflictFile {
     pub theirs: PaneText,
     pub choice: Option<ConflictSide>,
     pub editor: Option<ResultEditor>,
+    pub case: ConflictCase,
+    pub ancestor_present: bool,
+    hunk: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,6 +171,11 @@ impl ConflictFile {
         })
     }
 
+    pub fn hunk_position(&self) -> Option<(usize, usize)> {
+        let total = self.editor.as_ref()?.hunks();
+        (total > 0).then_some((self.hunk + 1, total))
+    }
+
     pub fn is_resolved(&self) -> bool {
         self.choice.is_some() || self.editor.as_ref().is_some_and(ResultEditor::settled)
     }
@@ -212,6 +239,9 @@ fn file(conflict: &MergeConflict) -> ConflictFile {
         theirs: pane(conflict.theirs.as_ref(), &theirs, DiffLineOrigin::Addition),
         choice: None,
         editor: ResultEditor::new(conflict),
+        case: ConflictCase::of(conflict),
+        ancestor_present: conflict.ancestor.is_some(),
+        hunk: 0,
     }
 }
 
@@ -288,6 +318,25 @@ impl ConflictsModel {
             file.choice = None;
         }
         true
+    }
+
+    pub fn step_hunk(&mut self, forward: bool) -> bool {
+        let Some(file) = self.files.get_mut(self.selected) else {
+            return false;
+        };
+        let Some((position, total)) = file.hunk_position() else {
+            return false;
+        };
+        let target = if forward { position } else { position.wrapping_sub(2) };
+        let known = target < total;
+        if known {
+            file.hunk = target;
+        }
+        known
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.files.len() - self.resolved()
     }
 
     pub fn toggle_ancestor(&mut self) {

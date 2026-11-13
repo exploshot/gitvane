@@ -4,25 +4,27 @@ use gpui::{Div, SharedString, Stateful, div, px, rgb};
 use std::rc::Rc;
 
 use crate::atoms::{
-    ActionHandler, action_button, action_click, muted_text, section_title, text_action,
+    ActionHandler, BadgeTone, action_button, action_click, badge, muted_text, section_title,
+    text_action,
 };
 use crate::copy;
 use crate::element_ids::{
-    CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_OURS_ID, CONFLICT_PANE_ANCESTOR_SLUG,
-    CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG, CONFLICT_PANE_THEIRS_SLUG,
-    CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID, CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR,
-    CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID, INTEGRATION_CONFIRM_ID,
-    INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG, OPERATION_CONFLICTS_SLUG,
-    OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG, OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID,
-    REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR, RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR,
-    UNDO_CONFIRMATION, UNDO_INTEGRATION_ID, UNDO_PANEL_SELECTOR, conflict_file_id,
-    conflict_hunk_id, conflict_pane_id, integration_choice_id, operation_button_id,
-    recovery_abort_id, recovery_continue_id, session_resume_id,
+    CONFLICT_ANCESTOR_TOGGLE_ID, CONFLICT_CASE_SELECTOR, CONFLICT_NEXT_HUNK_ID, CONFLICT_OURS_ID,
+    CONFLICT_PANE_ANCESTOR_SLUG, CONFLICT_PANE_OURS_SLUG, CONFLICT_PANE_RESULT_SLUG,
+    CONFLICT_PANE_THEIRS_SLUG, CONFLICT_PREVIOUS_HUNK_ID, CONFLICT_THEIRS_ID, CONFLICTS_CLOSE_ID,
+    CONFLICTS_EMPTY_SELECTOR, CONFLICTS_PANEL_SELECTOR, CONFLICTS_SUBMIT_ID, INTEGRATION_CANCEL_ID,
+    INTEGRATION_CONFIRM_ID, INTEGRATION_DIALOG_SELECTOR, OPERATION_ABORT_SLUG,
+    OPERATION_CONFLICTS_SLUG, OPERATION_CONTINUE_SLUG, OPERATION_SKIP_SLUG,
+    OPERATIONS_BAR_SELECTOR, REBASE_APPLY_ID, REBASE_CANCEL_ID, REBASE_PANEL_SELECTOR,
+    RECOVERIES_PANEL_SELECTOR, SESSIONS_PANEL_SELECTOR, UNDO_CONFIRMATION, UNDO_INTEGRATION_ID,
+    UNDO_PANEL_SELECTOR, conflict_file_id, conflict_hunk_id, conflict_pane_id,
+    integration_choice_id, operation_button_id, recovery_abort_id, recovery_continue_id,
+    session_resume_id,
 };
 use crate::model::{
-    ConflictSide, ConflictsModel, HunkState, IntegrationDialog, OperationAction, RebaseDraft,
-    RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer, integration_commits_line,
-    integration_label, integration_slug,
+    ConflictCase, ConflictFile, ConflictSide, ConflictsModel, HunkState, IntegrationDialog,
+    OperationAction, RebaseDraft, RecoveryRow, ResultEditor, SessionRow, StepMove, UndoOffer,
+    integration_commits_line, integration_label, integration_slug,
 };
 use crate::molecules::{
     RebaseStepHandlers, conflict_editor_pane, conflict_pane, empty_state, muted_row, panel_header,
@@ -137,6 +139,73 @@ pub fn recovered_sessions(rows: &[SessionRow], on_action: &ActionHandler<Operati
             })
             .collect(),
     )
+}
+
+fn case_copy(case: ConflictCase) -> (&'static str, &'static str, BadgeTone) {
+    match case {
+        ConflictCase::BothModified => (
+            copy::CONFLICT_CASE_BOTH_MODIFIED,
+            copy::CONFLICT_DETAIL_BOTH_MODIFIED,
+            BadgeTone::Info,
+        ),
+        ConflictCase::AddAdd => {
+            (copy::CONFLICT_CASE_ADD_ADD, copy::CONFLICT_DETAIL_ADD_ADD, BadgeTone::Warning)
+        }
+        ConflictCase::ModifyDelete => (
+            copy::CONFLICT_CASE_MODIFY_DELETE,
+            copy::CONFLICT_DETAIL_MODIFY_DELETE,
+            BadgeTone::Danger,
+        ),
+        ConflictCase::DeleteModify => (
+            copy::CONFLICT_CASE_DELETE_MODIFY,
+            copy::CONFLICT_DETAIL_DELETE_MODIFY,
+            BadgeTone::Danger,
+        ),
+    }
+}
+
+fn case_notice(file: &ConflictFile) -> Div {
+    let (label, detail, tone) = case_copy(file.case);
+    div()
+        .id(CONFLICT_CASE_SELECTOR)
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(badge(label, tone))
+        .child(muted_text(detail))
+        .children(file.ancestor_present.then(|| muted_text(copy::CONFLICT_ANCESTOR_PRESENT)))
+}
+
+fn hunk_navigation(
+    model: &ConflictsModel,
+    file: &ConflictFile,
+    on_action: &ActionHandler<OperationAction>,
+) -> Div {
+    let position = file.hunk_position();
+    let position_label = match position {
+        Some((current, total)) => copy::conflict_hunk_position(current, total),
+        None => copy::CONFLICT_WHOLE_FILE.to_owned(),
+    };
+    let has_previous = position.is_some_and(|(current, _)| current > 1);
+    let has_next = position.is_some_and(|(current, total)| current < total);
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(text_action(
+            CONFLICT_PREVIOUS_HUNK_ID,
+            copy::CONFLICT_PREVIOUS_HUNK,
+            has_previous,
+            action_click(on_action, OperationAction::PreviousHunk),
+        ))
+        .child(text_action(
+            CONFLICT_NEXT_HUNK_ID,
+            copy::CONFLICT_NEXT_HUNK,
+            has_next,
+            action_click(on_action, OperationAction::NextHunk),
+        ))
+        .child(muted_text(SharedString::from(position_label)))
+        .child(muted_text(SharedString::from(copy::conflict_remaining(model.remaining()))))
 }
 
 fn hunk_state_label(state: HunkState) -> &'static str {
@@ -331,7 +400,9 @@ pub fn conflicts_panel(
         ));
     panel_frame(CONFLICTS_PANEL_SELECTOR)
         .child(header)
+        .child(case_notice(selected))
         .child(div().flex().gap_2().child(files).child(panes))
+        .child(hunk_navigation(model, selected, on_action))
         .children(
             selected
                 .editor

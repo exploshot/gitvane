@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, SurfaceVariant, action_button, action_click, heading, section_title, surface,
+    ActionHandler, ClickHandler, SurfaceVariant, action_button, action_click, heading, section_title, surface,
     text_action,
 };
 use crate::copy;
@@ -122,13 +122,25 @@ fn management_input(
         ))
 }
 
-fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
+pub fn confirmation_card(
+    text: ManagementConfirmation,
+    on_confirm: ClickHandler,
+    on_cancel: ClickHandler,
+) -> Div {
     discard_confirmation(
         DISCARD_CONFIRMATION,
         text.title,
         &text.subject,
         text.warning,
         text.confirm,
+        on_confirm,
+        on_cancel,
+    )
+}
+
+fn management_confirmation(text: ManagementConfirmation, on_action: &ManagementHandler) -> Div {
+    confirmation_card(
+        text,
         Box::new(action_click(on_action, ManagementAction::Confirm)),
         Box::new(action_click(on_action, ManagementAction::Cancel)),
     )

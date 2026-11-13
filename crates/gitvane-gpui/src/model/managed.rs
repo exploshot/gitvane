@@ -48,6 +48,7 @@ impl ManagedPage {
 pub enum ManagedCommand {
     Disconnect(String),
     RemoveTracker(TrackerConnection),
+    BeginRemoveTracker(TrackerConnection),
     SetModelEnabled {
         account: String,
         enabled: bool,
@@ -312,8 +313,8 @@ pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
                 &tracker.label,
                 copy::account_detail(&tracker.base_url, kind, None),
                 vec![action(
-                    copy::REPO_SETTINGS_REMOVE,
-                    ManagedCommand::RemoveTracker(tracker.clone()),
+                    copy::ACTION_REMOVE,
+                    ManagedCommand::BeginRemoveTracker(tracker.clone()),
                 )],
             )
         })

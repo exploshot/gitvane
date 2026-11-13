@@ -369,12 +369,9 @@ impl RepositorySettingsModel {
                 confirm: copy::REPO_SETTINGS_DISCONNECT,
                 subject: remote.clone(),
             }),
-            PendingChange::RemoveTracker(id) => Some(ManagementConfirmation {
-                title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
-                warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
-                confirm: copy::REPO_SETTINGS_REMOVE,
-                subject: self.tracker(id)?.label.clone(),
-            }),
+            PendingChange::RemoveTracker(id) => {
+                Some(ManagementConfirmation::remove_tracker(self.tracker(id)?.label.clone()))
+            }
         }
     }
 

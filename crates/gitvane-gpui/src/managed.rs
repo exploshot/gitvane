@@ -350,6 +350,13 @@ impl ManagedBackend {
         })
     }
 
+    pub fn load_trackers(&self) -> RuntimeFuture<Vec<ManagedRow>> {
+        let trackers = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            list_connections_impl(&trackers).await.map(|connected| tracker_rows(&connected))
+        })
+    }
+
     pub fn load(
         &self,
         page: ManagedPage,
@@ -360,17 +367,14 @@ impl ManagedBackend {
         let engine = self.engine.clone();
         let cache = self.cache.clone();
         let logins = Arc::clone(&self.logins);
-        let trackers = Arc::clone(&self.trackers);
         let repository = repository.map(Path::to_path_buf);
         run_on(&self.handle, async move {
             match page {
                 ManagedPage::GitAccounts => {
-                    let accounts = blocking(move || {
+                    blocking(move || {
                         provider_accounts::list(&store).map(|listing| git_account_rows(&listing))
                     })
-                    .await?;
-                    let connected = list_connections_impl(&trackers).await?;
-                    Ok(accounts.into_iter().chain(tracker_rows(&connected)).collect())
+                    .await
                 }
                 ManagedPage::ModelProviders => {
                     let root = model_providers::model_provider_profile_root(&data_dir);
@@ -470,6 +474,7 @@ impl ManagedBackend {
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
+                | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

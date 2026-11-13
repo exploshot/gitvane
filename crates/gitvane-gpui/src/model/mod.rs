@@ -166,8 +166,8 @@ pub use local_pull_request_form::{
     LocalPullRequestDraft, LocalPullRequestField, LocalPullRequestForm,
 };
 pub use local_review::{
-    LocalReviewAction, LocalReviewField, LocalReviewModel, LocalReviewSnapshot, LocalReviewView,
-    MergeChoice, ThreadCommentView, ThreadView,
+    AgentReviewDigest, AgentSuggestionRow, LocalReviewAction, LocalReviewField, LocalReviewModel,
+    LocalReviewSnapshot, LocalReviewView, MergeChoice, ThreadCommentView, ThreadView,
 };
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,

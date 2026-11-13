@@ -13,6 +13,22 @@ pub struct LocalReviewSnapshot {
     pub record: LocalPullRequestRecord,
     pub threads: Vec<LocalReviewThread>,
     pub check: Option<LocalCheckRun>,
+    pub agent: Option<AgentReviewDigest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSuggestionRow {
+    pub id: String,
+    pub location: String,
+    pub body: String,
+    pub replacement: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentReviewDigest {
+    pub api_audit: String,
+    pub dependency_audit: String,
+    pub suggestions: Vec<AgentSuggestionRow>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +77,8 @@ pub enum LocalReviewAction {
     ToggleResolved(usize),
     SendReply,
     SelectFile(usize),
+    ReviseWithAgent,
+    SettleSuggestion(usize, bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -89,6 +107,7 @@ pub struct LocalReviewView<'a> {
     pub reply: &'a str,
     pub focused: Option<LocalReviewField>,
     pub pending: Option<MergeChoice>,
+    pub agent: Option<&'a AgentReviewDigest>,
     pub busy: bool,
 }
 
@@ -288,6 +307,21 @@ impl LocalReviewModel {
         Ok((self.record_or_missing()?, thread.id.clone(), !thread.resolved))
     }
 
+    pub fn settle_draft(
+        &self,
+        index: usize,
+        accept: bool,
+    ) -> Result<(LocalPullRequestRecord, String, bool)> {
+        let suggestion = self
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.agent.as_ref()?.suggestions.get(index))
+            .ok_or_else(|| Error::Validation {
+                reason: copy::LOCAL_REVIEW_AGENT_SUGGESTION_UNAVAILABLE.to_owned(),
+            })?;
+        Ok((self.record_or_missing()?, suggestion.id.clone(), accept))
+    }
+
     pub fn checks_draft(&self) -> Result<LocalPullRequestRecord> {
         self.record_or_missing()
     }
@@ -327,6 +361,7 @@ impl LocalReviewModel {
             reply: &self.reply,
             focused: self.focus.current(),
             pending: self.pending,
+            agent: snapshot.agent.as_ref(),
             busy: self.busy,
         })
     }

@@ -9,12 +9,13 @@ use crate::copy;
 use crate::element_ids::{
     LOCAL_REVIEW_ADVANCE_ID, LOCAL_REVIEW_CHECK_SELECTOR, LOCAL_REVIEW_CLOSE_ID,
     LOCAL_REVIEW_MERGE_CONFIRMATION, LOCAL_REVIEW_MERGE_ID, LOCAL_REVIEW_PANEL_SELECTOR,
-    LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID, LOCAL_REVIEW_SQUASH_ID,
-    local_review_field_id, local_review_file_id, local_review_resolve_id, local_review_thread_id,
+    LOCAL_REVIEW_REVISE_ID, LOCAL_REVIEW_RUN_CHECKS_ID, LOCAL_REVIEW_SEND_REPLY_ID,
+    LOCAL_REVIEW_SQUASH_ID, local_review_accept_id, local_review_field_id, local_review_file_id,
+    local_review_reject_id, local_review_resolve_id, local_review_thread_id,
 };
 use crate::model::{
-    LocalReviewAction, LocalReviewField, LocalReviewView, MergeChoice, ThreadCommentView,
-    ThreadView,
+    AgentReviewDigest, AgentSuggestionRow, LocalReviewAction, LocalReviewField, LocalReviewView,
+    MergeChoice, ThreadCommentView, ThreadView,
 };
 use crate::molecules::{FIELD_MIN_HEIGHT_PX, labeled_input};
 use crate::organisms::discard_confirmation;
@@ -161,6 +162,101 @@ fn field(
     )
 }
 
+fn suggestion(
+    index: usize,
+    row: &AgentSuggestionRow,
+    busy: bool,
+    on_action: &LocalReviewHandler,
+) -> Div {
+    let accept_id = local_review_accept_id(index);
+    let reject_id = local_review_reject_id(index);
+    let accept_selector = accept_id.clone();
+    let reject_selector = reject_id.clone();
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
+        .py_1()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_w_0()
+                .child(muted_text(SharedString::from(row.location.clone())))
+                .child(div().child(SharedString::from(row.body.clone())))
+                .children(row.replacement.as_ref().map(|replacement| {
+                    muted_text(SharedString::from(format!(
+                        "{}{}",
+                        copy::LOCAL_REVIEW_AGENT_REPLACEMENT_PREFIX,
+                        replacement
+                    )))
+                })),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .gap_2()
+                .child(
+                    action_button(
+                        accept_id,
+                        copy::LOCAL_REVIEW_ACCEPT,
+                        !busy,
+                        action_click(on_action, LocalReviewAction::SettleSuggestion(index, true)),
+                    )
+                    .debug_selector(move || accept_selector.to_string()),
+                )
+                .child(
+                    action_button(
+                        reject_id,
+                        copy::LOCAL_REVIEW_REJECT,
+                        !busy,
+                        action_click(on_action, LocalReviewAction::SettleSuggestion(index, false)),
+                    )
+                    .debug_selector(move || reject_selector.to_string()),
+                ),
+        )
+}
+
+fn agent_review(
+    digest: Option<&AgentReviewDigest>,
+    busy: bool,
+    on_action: &LocalReviewHandler,
+) -> Div {
+    let body = match digest {
+        None => div().child(muted_text(copy::LOCAL_REVIEW_AGENT_EMPTY)),
+        Some(digest) => div()
+            .flex()
+            .flex_col()
+            .child(muted_text(SharedString::from(format!(
+                "{}{}",
+                copy::LOCAL_REVIEW_AGENT_API_PREFIX,
+                digest.api_audit
+            ))))
+            .child(muted_text(SharedString::from(format!(
+                "{}{}",
+                copy::LOCAL_REVIEW_AGENT_DEPENDENCY_PREFIX,
+                digest.dependency_audit
+            ))))
+            .children(
+                digest
+                    .suggestions
+                    .is_empty()
+                    .then(|| muted_text(copy::LOCAL_REVIEW_AGENT_NO_SUGGESTIONS)),
+            )
+            .children(
+                digest
+                    .suggestions
+                    .iter()
+                    .enumerate()
+                    .map(|(index, row)| suggestion(index, row, busy, on_action)),
+            ),
+    };
+    div().flex().flex_col().child(section_title(copy::LOCAL_REVIEW_AGENT_TITLE)).child(body)
+}
+
 fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
     let buttons = [
         (LOCAL_REVIEW_ADVANCE_ID, copy::LOCAL_REVIEW_ADVANCE, LocalReviewAction::AdvanceHead),
@@ -175,6 +271,7 @@ fn actions(busy: bool, on_action: &LocalReviewHandler) -> Div {
             copy::LOCAL_REVIEW_SQUASH,
             LocalReviewAction::Ask(MergeChoice::Squash),
         ),
+        (LOCAL_REVIEW_REVISE_ID, copy::LOCAL_REVIEW_REVISE, LocalReviewAction::ReviseWithAgent),
     ];
     div().flex().items_center().gap_2().children(buttons.into_iter().map(|(id, label, action)| {
         action_button(id, label, !busy, action_click(on_action, action))
@@ -217,6 +314,7 @@ pub fn local_review_panel(view: &LocalReviewView<'_>, on_action: &LocalReviewHan
         .child(field(view, 1, LocalReviewField::Target, on_action))
         .child(actions(view.busy, on_action))
         .child(files(view, on_action))
+        .child(agent_review(view.agent, view.busy, on_action))
         .children(view.pending.map(|choice| confirmation(choice, &view.header, on_action)))
         .child(section_title(copy::LOCAL_REVIEW_THREADS_TITLE))
         .children(view.threads.is_empty().then(|| muted_text(copy::LOCAL_REVIEW_THREADS_EMPTY)))

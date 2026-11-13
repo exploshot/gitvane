@@ -115,7 +115,11 @@ fn job_row(
 }
 
 fn active_row(job: &ActiveJob) -> Div {
-    let status = job.percent().map(copy::percent_label).map(SharedString::from);
+    let status = job
+        .percent()
+        .map(copy::percent_label)
+        .or_else(|| (job.completed > 0).then(|| copy::count_label(job.completed)))
+        .map(SharedString::from);
     job_row(
         job.id,
         icon(stage_icon(job.stage), theme::palette().text_muted),

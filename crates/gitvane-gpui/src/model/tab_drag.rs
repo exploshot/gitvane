@@ -102,10 +102,12 @@ impl<K: Clone + PartialEq> TabDrag<K> {
         };
         let min_offset = first.left - dragged.left;
         let max_offset = last.left + last.width - dragged.width - dragged.left;
-        self.offset_x = dx.clamp(min_offset, max_offset.max(min_offset));
+        let offset_x = dx.clamp(min_offset, max_offset.max(min_offset));
         let center = dragged.left + dx + dragged.width / MIDPOINT_DIVISOR;
         let target = index_for_pointer_x(&self.rects, &self.id, center);
-        self.order = reorder_tab_ids(&self.origin_order, &self.id, target);
+        let order = reorder_tab_ids(&self.origin_order, &self.id, target);
+        self.offset_x = offset_x;
+        self.order = order;
     }
 
     pub fn displacement_for(&self, key: &K) -> f32 {

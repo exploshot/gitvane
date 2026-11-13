@@ -2298,7 +2298,7 @@ fn mount_restored_shell<'a>(
     let shell_dashboard = dashboard.clone();
     let shell_messages = messages.clone();
     let (shell, window_cx) = cx.add_window_view(move |_, cx| {
-        let shell = AppShell::new(shell_dashboard, shell_messages, cx)
+        let mut shell = AppShell::new(shell_dashboard, shell_messages, cx)
             .with_repository(repository, cx)
             .with_settings(store, backend, cx);
         shell.restore_tabs(cx);

@@ -17,8 +17,7 @@ use crate::element_ids::{
     TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID, TAB_STRIP_SELECTOR,
     tab_menu_repository_id, tab_repository_id,
 };
-use crate::model::WindowControlAction;
-use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus};
+use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus, WindowControlAction};
 use crate::molecules::{
     DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row,
     perform_window_control, split_button, window_controls, workspace_tab,
@@ -91,7 +90,7 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
         .collect()
 }
 
-fn window_drag_exempt<E: InteractiveElement>(element: E) -> E {
+fn window_drag_exempt<E: InteractiveElement + IntoElement>(element: E) -> E {
     element.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 

@@ -835,7 +835,7 @@ impl Render for AppShell {
             shell_entries(self.navigation.page(), self.tabs.len(), self.tabs.active_index());
         let on_press: TabPressHandler = {
             let shell = cx.entity();
-            Rc::new(move |index, event, _, cx| {
+            Rc::new(move |index: usize, event: &MouseDownEvent, _: &mut Window, cx: &mut App| {
                 shell.update(cx, |shell, _| shell.begin_tab_drag(index, event))
             })
         };

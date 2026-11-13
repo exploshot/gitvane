@@ -908,9 +908,19 @@ impl RepositoryScope {
             let Some(source) = entry.canonical.to_str() else { continue };
             match git_engine::repository_identity(source) {
                 Ok(current) if current == bound => {}
-                _ => continue,
+                Ok(_) => continue,
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
-            let Ok(registered) = git_engine::list_worktrees(source) else { continue };
+            let registered = match git_engine::list_worktrees(source) {
+                Ok(registered) => registered,
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             if registered.iter().any(|worktree| Path::new(&worktree.path) == path) {
                 return Ok(true);
             }
@@ -975,11 +985,23 @@ impl RepositoryScope {
                     Err(error) => return Err(error),
                 }
             }
-            let Ok(registered) = git_engine::list_worktrees(source) else { continue };
-            if registered.iter().any(|worktree| {
-                !worktree.prunable && Path::new(&worktree.path) == canonical.as_path()
-            }) {
-                return self.grant_linked_worktree(&common, &canonical);
+            let registered = match git_engine::list_worktrees(source) {
+                Ok(registered) => registered,
+                Err(error) if shared_errors::is_repository_unavailable_code(error.code()) => {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            match registered.iter().find(|worktree| Path::new(&worktree.path) == canonical) {
+                Some(worktree) if !worktree.prunable => {
+                    return self.grant_linked_worktree(&common, &canonical);
+                }
+                Some(_) => {
+                    return Err(shared_errors::Error::RepositoryPathUnavailable {
+                        path: canonical,
+                    });
+                }
+                None => {}
             }
         }
         if let Some(error) = lookup_error {

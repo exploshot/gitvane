@@ -1068,6 +1068,38 @@ fn active_source_rebase_conflict_can_abort_without_pruning_checkout() {
 }
 
 #[test]
+fn checkout_with_a_missing_gitdir_pointer_still_blocks_integration() {
+    let fixture = Fixture::new();
+    checkout(&fixture.repository);
+    commit(&fixture.repository, ALTERNATE, &[fixture.base], &[(FILE, BASE_CONTENT)], "alternate");
+    let alternate_path = fixture.directory.path().join("pointerless-worktree");
+    let alternate = fixture.repository.find_reference(ALTERNATE).expect("alternate reference");
+    let mut options = WorktreeAddOptions::new();
+    options.reference(Some(&alternate));
+    fixture
+        .repository
+        .worktree("pointerless", &alternate_path, Some(&options))
+        .expect("other worktree");
+    fs::rename(alternate_path.join(".git"), alternate_path.join(".git.moved"))
+        .expect("remove gitdir pointer");
+    assert!(alternate_path.is_dir());
+    let tip_before = tip(&fixture.repository, ALTERNATE);
+    let request = fixture.request(ALTERNATE, tip_before, BranchIntegrationOperation::Merge);
+    let error = git_engine::integrate_branches(
+        fixture.path(),
+        &request,
+        git_engine::GitEnvironmentPolicy::ScrubInherited,
+        git_engine::StructuralPolicy::Enabled,
+    )
+    .expect_err("pointerless checkout must refuse");
+    assert!(matches!(
+        error,
+        Error::BranchIntegration { reason: BranchIntegrationRejection::CheckedOutElsewhere { .. } }
+    ));
+    assert_eq!(tip(&fixture.repository, ALTERNATE), tip_before);
+}
+
+#[test]
 fn dirty_target_and_other_worktree_checkout_are_typed_refusals() {
     let fixture = Fixture::new();
     fs::write(Path::new(fixture.path()).join(FILE), "dirty\n").expect("dirty file");

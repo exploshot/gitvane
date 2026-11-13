@@ -481,7 +481,10 @@ fn a_granted_worktree_with_a_broken_gitdir_pointer_is_unavailable_and_heals() {
     let moved = linked.join(MOVED_POINTER);
     std::fs::rename(&pointer, &moved).expect("break gitdir pointer");
     let listed = git_engine::list_worktrees(main.to_str().expect("main path")).expect("list");
-    assert!(listed.iter().any(|tree| tree.prunable && Path::new(&tree.path) == linked));
+    let canonical_linked = linked.canonicalize().expect("canonical linked path");
+    assert!(listed.iter().any(|tree| {
+        tree.unavailable_reason.is_some() && Path::new(&tree.path) == canonical_linked
+    }));
 
     let broken = scope.admit(&linked);
 

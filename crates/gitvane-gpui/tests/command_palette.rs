@@ -324,5 +324,5 @@ fn repository_actions_appear_only_with_an_open_repository() {
     };
     let closed = actions(false);
     assert_eq!(closed, 2);
-    assert_eq!(actions(true), 10);
+    assert_eq!(actions(true), 11);
 }

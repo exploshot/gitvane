@@ -199,6 +199,7 @@ fn unreadable_git_file_is_permission_denied_not_missing() {
     std::fs::create_dir(&worktree).unwrap();
     let git_file = worktree.join(GIT_DIRECTORY_FILE);
     std::fs::write(&git_file, format!("{GIT_DIRECTORY_PREFIX}../admin\n")).unwrap();
+    let reported_file = worktree.canonicalize().unwrap().join(GIT_DIRECTORY_FILE);
     let _restore = RestorePermissions::deny(git_file.clone());
     let read_error = std::fs::read_to_string(&git_file).unwrap_err();
     assert_eq!(read_error.kind(), std::io::ErrorKind::PermissionDenied);
@@ -211,7 +212,7 @@ fn unreadable_git_file_is_permission_denied_not_missing() {
             shared_errors::Error::PreviewSourceUnavailable {
                 path,
                 reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
-            } if path == &git_file
+            } if path == &reported_file
         ),
         "{error:?}"
     );

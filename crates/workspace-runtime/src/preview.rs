@@ -301,7 +301,7 @@ impl PreviewService {
     fn admit_start_repository(&self, repository_path: &str) -> Result<Option<PreviewStartOutcome>> {
         match self.admit_repository(repository_path) {
             Ok(()) => Ok(None),
-            Err(Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }) => {
+            Err(error) if error.is_repository_unavailable() => {
                 Ok(Some(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository)))
             }
             Err(error) => Err(error),
@@ -1579,10 +1579,7 @@ impl PreviewService {
                 if git_engine::repository_metadata(&repository_path).is_err() {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
                 }
-                if matches!(
-                    &error,
-                    Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }
-                ) {
+                if error.is_repository_unavailable() {
                     return Ok(PreviewStartOutcome::Unavailable(PreviewUnavailable::Repository));
                 }
                 if matches!(&error, Error::RepositoryNotInSession { .. }) {

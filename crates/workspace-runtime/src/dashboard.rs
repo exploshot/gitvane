@@ -104,7 +104,7 @@ pub enum ReadFailureKind {
 }
 
 pub fn classify_read_failure(error: &Error) -> ReadFailureKind {
-    if matches!(error, Error::RepositoryNotFound { .. } | Error::RepositoryPathUnavailable { .. }) {
+    if error.is_repository_unavailable() {
         ReadFailureKind::Gone
     } else if is_transient(error) {
         ReadFailureKind::Transient

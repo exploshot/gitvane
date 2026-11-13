@@ -267,13 +267,17 @@ pub async fn run_admitted_local_checks(
                             }
                             match repository_scope().validate_repository_admission(&admission) {
                                 Ok(()) => Ok(()),
-                                Err(
-                                    Error::RepositoryPathUnavailable { .. }
-                                    | Error::RepositoryNotFound { .. }
-                                    | Error::RepositoryNotInSession { .. }
-                                    | Error::Repo { .. }
-                                    | Error::Validation { .. },
-                                ) => Err(Error::RepositoryPathUnavailable { path: path.clone() }),
+                                Err(error)
+                                    if error.is_repository_unavailable()
+                                        || matches!(
+                                            error,
+                                            Error::RepositoryNotInSession { .. }
+                                                | Error::Repo { .. }
+                                                | Error::Validation { .. }
+                                        ) =>
+                                {
+                                    Err(Error::RepositoryPathUnavailable { path: path.clone() })
+                                }
                                 Err(error) => Err(error),
                             }
                         },
@@ -282,13 +286,17 @@ pub async fn run_admitted_local_checks(
                 });
                 match repository_scope().validate_repository_admission(&admission) {
                     Ok(()) => result,
-                    Err(
-                        Error::RepositoryPathUnavailable { .. }
-                        | Error::RepositoryNotFound { .. }
-                        | Error::RepositoryNotInSession { .. }
-                        | Error::Repo { .. }
-                        | Error::Validation { .. },
-                    ) => Err(Error::RepositoryPathUnavailable { path }),
+                    Err(error)
+                        if error.is_repository_unavailable()
+                            || matches!(
+                                error,
+                                Error::RepositoryNotInSession { .. }
+                                    | Error::Repo { .. }
+                                    | Error::Validation { .. }
+                            ) =>
+                    {
+                        Err(Error::RepositoryPathUnavailable { path })
+                    }
                     Err(error) => Err(error),
                 }
             })

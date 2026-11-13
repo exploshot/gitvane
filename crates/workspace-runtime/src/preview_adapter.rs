@@ -468,11 +468,10 @@ impl PreviewAdapterState {
         }
         let result = self.validate_and_apply(envelope.message);
         match &result {
-            Err(
-                error @ (Error::RepositoryPathUnavailable { .. }
-                | Error::RepositoryNotFound { .. }
-                | Error::PreviewSourceUnavailable { .. }),
-            ) => {
+            Err(error)
+                if error.is_repository_unavailable()
+                    || matches!(error, Error::PreviewSourceUnavailable { .. }) =>
+            {
                 self.instances.clear();
                 self.route_sources.clear();
                 self.document_sources.clear();

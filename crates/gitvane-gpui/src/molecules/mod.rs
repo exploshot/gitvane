@@ -56,7 +56,7 @@ mod window_controls;
 mod window_frame;
 mod workspace_tab;
 
-pub use action_row::action_row;
+pub use action_row::{action_row, stacked_action_row};
 pub use ahead_behind::ahead_behind;
 pub use appearance_preview::appearance_preview;
 pub use attention_row::attention_row;

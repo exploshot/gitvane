@@ -6,15 +6,27 @@ use gitvane_core::dashboard_pull_requests::{
     DashboardPullRequests, load_dashboard_pull_requests, poll_dashboard_pull_requests,
     restore_dashboard_accounts, sweep_dashboard_pull_requests,
 };
+use gitvane_core::inbox_filters::{
+    delete_saved_pr_inbox_filter_impl, list_saved_pr_inbox_filters_impl,
+    upsert_saved_pr_inbox_filter_impl,
+};
 use gitvane_core::pr_fact_refresh::{FactRefreshEmitter, PrFactRefreshEvent};
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox_watch::{PrInboxChangeReceiver, PrInboxWatchSink};
+use gitvane_core::saved_pr_views::{
+    delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
+    upsert_saved_pr_view_impl,
+};
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, Result};
+use shared_types::pr_query::PrQuery;
+use shared_types::pull_request_inbox::{PrInboxFilter, SavedPrInboxFilterInput};
+use shared_types::saved_pr_view_ipc::{SavedPrViewInput, SavedPrViewMatchPreview};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Mutex, Notify};
 
+use crate::model::{SavedSnapshot, SavedViewEntry};
 use crate::runtime::{RuntimeFuture, run_on};
 
 const POLL_RETRY_INITIAL_SECONDS: u64 = 5;
@@ -73,9 +85,60 @@ impl PullRequestRuntime {
         })
     }
 
-    pub fn load(&self) -> RuntimeFuture<DashboardPullRequests> {
+    pub fn load(&self, filter: PrInboxFilter) -> RuntimeFuture<DashboardPullRequests> {
         let environment = Arc::clone(&self.environment);
-        run_on(&self.handle, async move { load_dashboard_pull_requests(&environment).await })
+        run_on(
+            &self.handle,
+            async move { load_dashboard_pull_requests(&environment, &filter).await },
+        )
+    }
+
+    pub fn saved(&self) -> RuntimeFuture<SavedSnapshot> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move { load_saved(environment.store()).await })
+    }
+
+    pub fn save_filter(&self, input: SavedPrInboxFilterInput) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            upsert_saved_pr_inbox_filter_impl(environment.store(), input, &SystemClock)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    pub fn delete_filter(&self, id: String) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            delete_saved_pr_inbox_filter_impl(environment.store(), id).await
+        })
+    }
+
+    pub fn save_view(&self, account_id: String, input: SavedPrViewInput) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            upsert_saved_pr_view_impl(environment.store(), account_id, input, &SystemClock)
+                .await
+                .map(|_| ())
+        })
+    }
+
+    pub fn delete_view(&self, account_id: String, id: String) -> RuntimeFuture<()> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            delete_saved_pr_view_impl(environment.store(), account_id, id).await
+        })
+    }
+
+    pub fn preview_view(
+        &self,
+        account_id: String,
+        query: PrQuery,
+    ) -> RuntimeFuture<SavedPrViewMatchPreview> {
+        let environment = Arc::clone(&self.environment);
+        run_on(&self.handle, async move {
+            preview_saved_pr_view_matches_impl(environment.store(), account_id, query).await
+        })
     }
 
     pub fn sweep(&self) -> RuntimeFuture<()> {
@@ -110,6 +173,29 @@ impl PullRequestRuntime {
             }
         }));
     }
+}
+
+async fn load_saved(store: &store::SqlStore) -> Result<SavedSnapshot> {
+    let filters = list_saved_pr_inbox_filters_impl(store).await?;
+    let mut snapshot = SavedSnapshot {
+        filters: filters.filters,
+        rejected_filters: filters.rejected,
+        ..SavedSnapshot::default()
+    };
+    let Some(account) = store.list_provider_accounts().await?.into_iter().next() else {
+        return Ok(snapshot);
+    };
+    let account_id = account.id.as_str().to_owned();
+    let page = list_saved_pr_views_impl(store, account_id.clone(), &SystemClock).await?;
+    for view in page.views {
+        let matches =
+            preview_saved_pr_view_matches_impl(store, account_id.clone(), view.filter.clone())
+                .await?;
+        snapshot.views.push(SavedViewEntry { view, matches });
+    }
+    snapshot.rejected_views = page.rejected;
+    snapshot.account_id = Some(account_id);
+    Ok(snapshot)
 }
 
 pub enum PollHealth {

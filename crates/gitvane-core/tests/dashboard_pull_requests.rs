@@ -1,8 +1,8 @@
 use gitvane_core::dashboard_pull_requests::{
     DASHBOARD_PULL_REQUEST_BUCKETS, DASHBOARD_PULL_REQUEST_FETCH_LIMIT,
     DASHBOARD_PULL_REQUEST_ROW_LIMIT, DashboardPullRequestAccount, DashboardPullRequestFilter,
-    DashboardPullRequestNotice, DashboardPullRequests, accounts_exist, dashboard_inbox_request,
-    dashboard_pull_request_accounts_exist, load_dashboard_pull_requests,
+    DashboardPullRequestNotice, DashboardPullRequests, accounts_exist, dashboard_default_filter,
+    dashboard_inbox_request, dashboard_pull_request_accounts_exist, load_dashboard_pull_requests,
 };
 use gitvane_core::provider_environment::ProviderEnvironment;
 use gitvane_core::pull_request_inbox::PrInboxChangeSink;
@@ -213,7 +213,7 @@ fn rows_are_capped_at_the_card_row_limit() {
 #[test]
 fn dashboard_request_fetches_the_card_limit_with_drafts() {
     for bucket in DASHBOARD_PULL_REQUEST_BUCKETS {
-        let request = dashboard_inbox_request(bucket);
+        let request = dashboard_inbox_request(bucket, &dashboard_default_filter());
         assert_eq!(request.bucket, bucket);
         assert_eq!(request.limit, DASHBOARD_PULL_REQUEST_FETCH_LIMIT);
         assert!(request.filter.include_drafts);
@@ -499,7 +499,9 @@ async fn environment_opens_a_data_dir_without_tauri() {
     let environment = ProviderEnvironment::open(&directory.path().join(STORE_DIRECTORY))
         .expect("provider environment");
     assert!(!dashboard_pull_request_accounts_exist(&environment).await.expect("accounts"));
-    let view = load_dashboard_pull_requests(&environment).await.expect("dashboard view");
+    let view = load_dashboard_pull_requests(&environment, &dashboard_default_filter())
+        .await
+        .expect("dashboard view");
     assert_eq!(view.groups.len(), DASHBOARD_PULL_REQUEST_BUCKETS.len());
     assert!(!view.accounts_exist);
     assert!(view.needs_initial_sweep);

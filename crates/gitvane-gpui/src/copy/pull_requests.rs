@@ -33,6 +33,79 @@ pub const AGO_MINUTES: &str = "m ago";
 pub const AGO_HOURS: &str = "h ago";
 pub const AGO_DAYS: &str = "d ago";
 
+pub const SAVED_FILTER_SLUG: &str = "filter";
+pub const SAVED_VIEW_SLUG: &str = "view";
+pub const SAVED_FILTERS_TITLE: &str = "Saved filters";
+pub const SAVED_VIEWS_TITLE: &str = "Saved views";
+pub const SAVED_EMPTY: &str = "Nothing saved yet.";
+pub const SAVED_NO_ACCOUNT: &str = "Connect a provider account to save views.";
+pub const SAVED_INCLUDE_DRAFTS: &str = "Include drafts";
+pub const SAVED_CLEAR_FILTER: &str = "Clear filter";
+pub const SAVED_SAVE_CURRENT: &str = "Save current";
+pub const SAVED_NEW_VIEW: &str = "New view";
+pub const SAVED_APPLY: &str = "Apply";
+pub const SAVED_EDIT: &str = "Edit";
+pub const SAVED_DELETE: &str = "Delete";
+pub const SAVED_SAVE: &str = "Save";
+pub const SAVED_CANCEL: &str = "Cancel";
+pub const SAVED_PREVIEW: &str = "Preview matches";
+pub const SAVED_NAME_LABEL: &str = "Name";
+pub const SAVED_NAME_PLACEHOLDER: &str = "Name this entry";
+pub const SAVED_RAW_LABEL: &str = "Query";
+pub const SAVED_RAW_PLACEHOLDER: &str = "Query as JSON";
+pub const SAVED_MODE_BUILDER: &str = "Builder";
+pub const SAVED_MODE_RAW: &str = "Raw query";
+pub const SAVED_MATCH_ALL: &str = "Match all";
+pub const SAVED_MATCH_ANY: &str = "Match any";
+pub const SAVED_ADD_CLAUSE: &str = "Add clause";
+pub const SAVED_REMOVE_CLAUSE: &str = "Remove";
+pub const SAVED_NEGATE: &str = "Not";
+pub const SAVED_DRAFTS_HIDDEN: &str = "Drafts hidden";
+pub const SAVED_UNSUPPORTED: &str = "Unsupported";
+pub const SAVED_DELETE_TITLE: &str = "Delete saved entry";
+pub const SAVED_DELETE_WARNING: &str = "This cannot be undone.";
+pub const SAVED_FIELD_STATE: &str = "State";
+pub const SAVED_FIELD_AUTHOR: &str = "Author";
+pub const SAVED_FIELD_LABEL: &str = "Label";
+pub const SAVED_FIELD_TITLE: &str = "Title contains";
+pub const SAVED_FIELD_REPO_PATTERN: &str = "Repository name contains";
+pub const SAVED_FIELD_REPO_ID: &str = "Repository id";
+pub const SAVED_FIELD_HEAD: &str = "Head commit";
+pub const SAVED_FIELD_ASSIGNEE: &str = "Assignee";
+pub const SAVED_FIELD_REVIEW_REQUESTED: &str = "Review requested";
+pub const SAVED_FIELD_CI: &str = "CI status";
+pub const SAVED_FIELD_CONFLICT: &str = "Has conflict";
+pub const SAVED_FIELD_STACKED: &str = "Is stacked";
+pub const SAVED_FIELD_STACKED_ON_MINE: &str = "Stacked on my branches";
+pub const SAVED_VALUE_PLACEHOLDER: &str = "Value";
+pub const SAVED_STATE_PLACEHOLDER: &str = "open, merged, closed or locked";
+pub const SAVED_BOOLEAN_PLACEHOLDER: &str = "true or false";
+pub const SAVED_STATE_INVALID: &str = "State must be open, merged, closed or locked.";
+pub const SAVED_BOOLEAN_INVALID: &str = "Value must be true or false.";
+pub const SAVED_NO_CLAUSES: &str = "Add at least one clause.";
+pub const SAVED_NAME_REQUIRED: &str = "Enter a name first.";
+pub const SAVED_VIEW_MISSING: &str = "The saved view no longer exists.";
+pub const SAVED_ORDER_UNREPRESENTABLE: &str = "Too many saved entries.";
+pub const SAVED_NO_ACCOUNT_FOR_SAVE: &str = "No provider account to save the view under.";
+pub const SAVED_LOAD_FAILED: &str = "Could not load saved filters and views";
+pub const SAVED_SAVE_FAILED: &str = "Could not save";
+pub const SAVED_DELETE_FAILED: &str = "Could not delete";
+pub const SAVED_PREVIEW_FAILED: &str = "Could not count matching pull requests";
+pub const SAVED_INVALID: &str = "The query is not valid";
+pub const JOB_LOADING_SAVED: &str = "Loading saved filters and views";
+pub const JOB_SAVING_FILTER: &str = "Saving filter";
+pub const JOB_SAVING_VIEW: &str = "Saving view";
+pub const JOB_DELETING_SAVED: &str = "Deleting saved entry";
+pub const JOB_PREVIEWING_VIEW: &str = "Counting matching pull requests";
+
+pub fn saved_match_count(matched: u32, truncated: bool) -> String {
+    format!("{matched}{}", if truncated { "+" } else { "" })
+}
+
+pub fn saved_preview(matched: u32, truncated: bool) -> String {
+    format!("{} matching", saved_match_count(matched, truncated))
+}
+
 pub fn pr_change_size(additions: i64, deletions: i64) -> String {
     format!("+{additions} −{deletions}")
 }

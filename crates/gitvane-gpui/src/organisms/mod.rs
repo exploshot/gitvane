@@ -30,6 +30,7 @@ mod repository_pull_requests;
 mod repository_row;
 mod repository_settings;
 mod repository_sidebar;
+mod saved_pull_requests;
 mod setting_row;
 mod settings_live_effect;
 mod settings_shell;
@@ -97,6 +98,7 @@ pub use repository_sidebar::{
     FetchRemote, SelectRef, SidebarActions, SidebarFrame, ToggleFolder, ToggleSection,
     ToggleSidebar, repository_sidebar,
 };
+pub use saved_pull_requests::{SavedHandler, SavedPanelView, saved_pull_requests_panel};
 pub use setting_row::{
     BeginEditHandler, SettingRowHandlers, SettingRowState, setting_row, signing_row,
 };

@@ -105,7 +105,13 @@ impl DashboardView {
         }
     }
 
-    pub fn with_pull_requests(mut self, panel: Entity<PullRequestPanel>) -> Self {
+    pub fn with_pull_requests(
+        mut self,
+        panel: Entity<PullRequestPanel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let jobs = self.jobs.clone();
+        panel.update(cx, |panel, _| panel.with_jobs(jobs));
         self.pull_requests = Some(panel);
         self
     }

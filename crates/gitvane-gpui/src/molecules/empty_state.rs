@@ -20,14 +20,6 @@ pub fn empty_state(
         .children(detail.map(muted_text))
 }
 
-pub fn truncation_notice(
-    truncated: bool,
-    line: &'static str,
-    selector: &'static str,
-) -> Option<Div> {
-    truncated.then(|| empty_state(line, None, selector))
-}
-
 pub fn searched_empty_state(line: &'static str, selector: &'static str) -> Div {
     div()
         .debug_selector(move || selector.to_owned())

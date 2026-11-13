@@ -4,7 +4,7 @@ use gpui::{Div, SharedString, div, rgb};
 use crate::atoms::{ActionHandler, action_click, pressable};
 use crate::copy;
 use crate::element_ids::FILE_LIST_TRUNCATED_SELECTOR;
-use crate::molecules::truncation_notice;
+use crate::molecules::empty_state;
 use crate::theme;
 
 pub fn file_selector<'a, A: Clone + 'static>(
@@ -15,11 +15,8 @@ pub fn file_selector<'a, A: Clone + 'static>(
     on_select: &ActionHandler<A>,
 ) -> Div {
     let mut shown: Vec<&SharedString> = titles.take(theme::SOURCE_LIST_MAX_ROWS + 1).collect();
-    let truncation = truncation_notice(
-        shown.len() > theme::SOURCE_LIST_MAX_ROWS,
-        copy::FILE_LIST_TRUNCATED,
-        FILE_LIST_TRUNCATED_SELECTOR,
-    );
+    let truncation = (shown.len() > theme::SOURCE_LIST_MAX_ROWS)
+        .then(|| empty_state(copy::FILE_LIST_TRUNCATED, None, FILE_LIST_TRUNCATED_SELECTOR));
     shown.truncate(theme::SOURCE_LIST_MAX_ROWS);
     div().flex().flex_col().gap_1().children(truncation).children(
         shown.into_iter().enumerate().map(|(index, title)| {

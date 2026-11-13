@@ -228,7 +228,6 @@ pub const HEALTH_SELECT: &str = "Select";
 pub const HEALTH_DESELECT: &str = "Deselect";
 pub const HEALTH_SELECTED: &str = "Selected";
 pub const HEALTH_OPEN_GRAPH: &str = "Open in graph";
-pub const FILE_LIST_TRUNCATED: &str = "Only the first files are listed";
 pub const HEALTH_NO_TIP: &str = "This branch has no tip commit to show";
 pub const HEALTH_BASE_UNKNOWN: &str = "The base branch is not a local branch";
 pub const MANAGEMENT_REFRESH: &str = "Refresh";

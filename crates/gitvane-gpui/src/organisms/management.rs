@@ -144,7 +144,7 @@ fn management_rows(
 
 pub fn health_base_picker(
     label: String,
-    choices: Option<Vec<&str>>,
+    choices: Option<&[(String, String)]>,
     on_action: &ManagementHandler,
 ) -> Div {
     let open = choices.is_some();
@@ -161,10 +161,10 @@ pub fn health_base_picker(
             .flex_col()
             .max_h(px(theme::GRAPH_MENU_MAX_HEIGHT_PX))
             .overflow_y_scroll()
-            .children(choices.into_iter().enumerate().map(|(index, name)| {
+            .children(choices.iter().enumerate().map(|(index, (name, _))| {
                 menu_row(
                     management_health_base_item_id(index),
-                    SharedString::from(name.to_owned()),
+                    SharedString::from(name.clone()),
                     true,
                     false,
                     action_click(on_action, ManagementAction::PickHealthBase(index)),

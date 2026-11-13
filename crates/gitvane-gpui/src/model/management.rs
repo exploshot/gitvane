@@ -506,9 +506,8 @@ impl ManagementModel {
         Ok(())
     }
 
-    pub fn base_choices(&self) -> Option<Vec<&str>> {
-        let menu = self.health.base_menu.as_ref()?;
-        Some(menu.iter().map(|(name, _)| name.as_str()).collect())
+    pub fn base_choices(&self) -> Option<&[(String, String)]> {
+        self.health.base_menu.as_deref()
     }
 
     pub fn open_base_menu(&mut self, branches: &[BranchRef]) {

@@ -4,6 +4,8 @@ use shared_types::provider::{ProviderCompatibilityVerdict, ProviderSignInState};
 pub const ACCOUNT_DETAIL_SEPARATOR: &str = " - ";
 pub const ACCOUNTS_EMPTY: &str =
     "Connect a GitHub or GitLab account to load repository issues and pull requests.";
+pub const ACCOUNT_MENU: &str = "Account menu";
+pub const ACCOUNT_MANAGE: &str = "Manage accounts";
 pub const ACCOUNT_ADD: &str = "Add integration";
 pub const ACCOUNT_CLOSE_FORM: &str = "Close connection form";
 pub const ACCOUNT_SIGN_IN_TITLE: &str = "Sign in";

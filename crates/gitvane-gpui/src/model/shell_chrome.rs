@@ -17,6 +17,9 @@ pub enum ChromeAction {
     DismissTabMenu,
     ToggleSourceMenu,
     DismissSourceMenu,
+    ToggleAccountMenu,
+    DismissAccountMenu,
+    ManageAccounts,
     OpenRemoteConnect,
     OpenClone,
 }

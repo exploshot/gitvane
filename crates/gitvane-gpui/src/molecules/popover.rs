@@ -14,6 +14,7 @@ use crate::theme;
 pub enum DropdownAlign {
     Start,
     End,
+    StartAbove,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,9 +83,12 @@ pub fn dropdown_host(
     on_dismiss: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
     let open = panel.is_some();
-    let (anchor, edge) = match align {
-        DropdownAlign::Start => (Anchor::TopLeft, div().left_0()),
-        DropdownAlign::End => (Anchor::TopRight, div().right_0()),
+    let (anchor, edge, gap_px) = match align {
+        DropdownAlign::Start => (Anchor::TopLeft, div().left_0().bottom_0(), theme::MENU_GAP_PX),
+        DropdownAlign::End => (Anchor::TopRight, div().right_0().bottom_0(), theme::MENU_GAP_PX),
+        DropdownAlign::StartAbove => {
+            (Anchor::BottomLeft, div().left_0().top_0(), -theme::MENU_GAP_PX)
+        }
     };
     let area = Rc::new(Cell::new(Bounds::<Pixels>::default()));
     let tracked = Rc::clone(&area);
@@ -98,7 +102,7 @@ pub fn dropdown_host(
             )
             .child(panel)
             .into_any_element();
-        floating(panel, Placement::snap(anchor, theme::MENU_GAP_PX), width_px, SurfaceVariant::Menu)
+        floating(panel, Placement::snap(anchor, gap_px), width_px, SurfaceVariant::Menu)
     });
     div()
         .relative()
@@ -111,7 +115,7 @@ pub fn dropdown_host(
             })
         })
         .child(trigger)
-        .children(popover.map(|popover| edge.absolute().bottom_0().child(popover)))
+        .children(popover.map(|popover| edge.absolute().child(popover)))
 }
 
 fn floating(

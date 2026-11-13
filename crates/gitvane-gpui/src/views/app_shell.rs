@@ -21,11 +21,11 @@ use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::{MessageCentre, deliver_from_task};
 use crate::model::{
-    ChromeAction, CommandKind, CommandPalette, CommitDrafts, PaletteAction, PaletteEntry,
-    PaletteSources, PaletteStep, PaletteTarget, RemoteStep, RepositoryShortcut, RepositoryTarget,
-    SettingsDestination, ShellHistory, ShellNavigation, ShellPage, SourceDialogAction, SourceForm,
-    SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
-    repository_tab_label, shell_entries,
+    ChromeAction, CommandKind, CommandPalette, CommitDrafts, ManagedPage, PaletteAction,
+    PaletteEntry, PaletteSources, PaletteStep, PaletteTarget, RemoteStep, RepositoryShortcut,
+    RepositoryTarget, SettingsDestination, ShellHistory, ShellNavigation, ShellPage,
+    SourceDialogAction, SourceForm, SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus,
+    palette_entries, repository_tab_label, shell_entries,
 };
 use crate::molecules::{
     WindowControlHandler, empty_state, perform_window_control, window_resize_edges,
@@ -38,9 +38,9 @@ use crate::quit;
 use crate::remote::RemoteRuntime;
 use crate::runtime::RepositoryRuntime;
 use crate::shortcuts::{
-    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OpenCommandPalette, OpenShortcuts, Platform,
-    PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry, StageSelected,
-    TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
+    APP_SHELL_CONTEXT, CommitStaged, FetchRepository, OPEN_COMMAND_PALETTE_ID, OpenCommandPalette,
+    OpenShortcuts, Platform, PullRepository, PushRepository, RefreshRepositories, ShortcutRegistry,
+    StageSelected, TEXT_FIELD_CONTEXT, UnstageSelected, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::theme;
 use crate::views::{
@@ -122,6 +122,7 @@ pub struct AppShell {
     history: ShellHistory,
     tab_menu_open: bool,
     source_menu_open: bool,
+    account_menu_open: bool,
     source_dialog: Option<SourceForm>,
     source_focus: FocusHandle,
     focus_source: bool,
@@ -177,6 +178,7 @@ impl AppShell {
             history: ShellHistory::new(ShellPage::Dashboard),
             tab_menu_open: false,
             source_menu_open: false,
+            account_menu_open: false,
             source_dialog: None,
             source_focus: cx.focus_handle(),
             focus_source: false,
@@ -672,6 +674,7 @@ impl AppShell {
         }
         let was_open = std::mem::take(&mut self.tab_menu_open);
         let source_was_open = std::mem::take(&mut self.source_menu_open);
+        let account_was_open = std::mem::take(&mut self.account_menu_open);
         match action {
             ChromeAction::Select(page) => self.select_page(page, cx),
             ChromeAction::SelectTab(index) => self.select_tab(index, cx),
@@ -682,7 +685,13 @@ impl AppShell {
                 self.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }
             ChromeAction::ToggleTabMenu => self.tab_menu_open = !was_open,
-            ChromeAction::DismissTabMenu | ChromeAction::DismissSourceMenu => {}
+            ChromeAction::DismissTabMenu
+            | ChromeAction::DismissSourceMenu
+            | ChromeAction::DismissAccountMenu => {}
+            ChromeAction::ToggleAccountMenu => self.account_menu_open = !account_was_open,
+            ChromeAction::ManageAccounts => {
+                self.open_settings(SettingsDestination::Managed(ManagedPage::GitAccounts), cx)
+            }
             ChromeAction::ToggleSourceMenu => self.source_menu_open = !source_was_open,
             ChromeAction::OpenRemoteConnect => self.open_source_dialog(SourceKind::Remote, cx),
             ChromeAction::OpenClone => self.open_source_dialog(SourceKind::Clone, cx),
@@ -1440,6 +1449,9 @@ impl Render for AppShell {
                     can_go_forward: self.history.can_go_forward(),
                     tab_menu_open: self.tab_menu_open,
                     source_menu_open: self.source_menu_open,
+                    search_hint: cx
+                        .global::<ShortcutRegistry>()
+                        .chord_label(OPEN_COMMAND_PALETTE_ID),
                 },
                 &on_chrome,
                 &on_window,
@@ -1450,7 +1462,13 @@ impl Render for AppShell {
                     .flex()
                     .flex_1()
                     .min_h_0()
-                    .child(icon_rail(self.navigation.page(), &entries, &on_page))
+                    .child(icon_rail(
+                        self.navigation.page(),
+                        &entries,
+                        self.account_menu_open,
+                        &on_page,
+                        &on_chrome,
+                    ))
                     .child(
                         div()
                             .debug_selector(|| SHELL_STAGE_SELECTOR.to_owned())

@@ -15,5 +15,5 @@ pub fn untitled_panel_header() -> Div {
 }
 
 pub fn panel_header(title: impl Into<SharedString>) -> Div {
-    untitled_panel_header().child(section_title(title))
+    untitled_panel_header().child(section_title(title).flex_1().min_w_0().truncate())
 }

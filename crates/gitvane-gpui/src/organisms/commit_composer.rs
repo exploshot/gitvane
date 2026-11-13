@@ -1,7 +1,9 @@
 use gpui::prelude::*;
 use gpui::{Div, SharedString, Stateful, div};
 
-use crate::atoms::{ClickHandler, SurfaceVariant, action_button, muted_text, surface, text_action};
+use crate::atoms::{
+    ClickHandler, SurfaceVariant, action_button, muted_text, surface, text_action, toggle,
+};
 use crate::copy;
 use crate::element_ids::{
     COMPOSER_AMEND_ID, COMPOSER_AUTHOR_TOGGLE_ID, COMPOSER_COMMIT_ID, COMPOSER_SELECTOR,
@@ -29,9 +31,6 @@ pub fn commit_composer(
     on_amend: ClickHandler,
     on_commit: ClickHandler,
 ) -> Div {
-    let mark =
-        if props.amend { copy::COMPOSER_AMEND_CHECKED } else { copy::COMPOSER_AMEND_UNCHECKED };
-    let amend_label = copy::amend_label(mark);
     let author_label =
         if props.author_editing { copy::COMPOSER_AUTHOR_RESET } else { copy::COMPOSER_AUTHOR_EDIT };
     let commit_label =
@@ -58,20 +57,29 @@ pub fn commit_composer(
                 .child(
                     div()
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .justify_between()
+                        .gap_2()
                         .child(text_action(
                             COMPOSER_AUTHOR_TOGGLE_ID,
                             author_label,
                             !props.committing,
                             move |event, window, cx| on_author(event, window, cx),
                         ))
-                        .child(text_action(
-                            COMPOSER_AMEND_ID,
-                            amend_label,
-                            !props.committing,
-                            move |event, window, cx| on_amend(event, window, cx),
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .child(toggle(
+                                    COMPOSER_AMEND_ID,
+                                    props.amend,
+                                    move |event, window, cx| on_amend(event, window, cx),
+                                ))
+                                .child(muted_text(copy::COMPOSER_AMEND)),
+                        )
                         .child(action_button(
                             COMPOSER_COMMIT_ID,
                             commit_label,

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -6,6 +7,7 @@ use shared_errors::Error;
 use shared_types::RepositoryUnavailableReason;
 
 use super::unavailable_reason;
+use crate::copy;
 
 const WORKTREE_RETRY_BASE: Duration = Duration::from_secs(2);
 const WORKTREE_RETRY_CAP: Duration = Duration::from_secs(60);
@@ -18,12 +20,24 @@ pub enum WorktreeFailure {
 
 impl WorktreeFailure {
     pub fn classify(error: &Error, path: &Path) -> Self {
-        if matches!(path.try_exists(), Ok(false)) {
-            return Self::Unavailable(RepositoryUnavailableReason::Missing);
-        }
-        match unavailable_reason(error) {
+        match probe(path) {
             Some(reason) => Self::Unavailable(reason),
-            None => Self::Unreadable { detail: error.to_string() },
+            None => match unavailable_reason(error) {
+                Some(RepositoryUnavailableReason::Missing) | None => {
+                    Self::Unreadable { detail: error.to_string() }
+                }
+                Some(reason) => Self::Unavailable(reason),
+            },
+        }
+    }
+
+    pub fn reportable_detail(&self) -> Option<String> {
+        match self {
+            Self::Unreadable { detail } => Some(detail.clone()),
+            Self::Unavailable(RepositoryUnavailableReason::PermissionDenied) => {
+                Some(copy::PERMISSION_DENIED.to_owned())
+            }
+            Self::Unavailable(_) => None,
         }
     }
 
@@ -32,6 +46,18 @@ impl WorktreeFailure {
             Self::Unavailable(reason) => Some(*reason),
             Self::Unreadable { .. } => None,
         }
+    }
+}
+
+fn probe(path: &Path) -> Option<RepositoryUnavailableReason> {
+    match std::fs::metadata(path) {
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            Some(RepositoryUnavailableReason::Missing)
+        }
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            Some(RepositoryUnavailableReason::PermissionDenied)
+        }
+        Ok(_) | Err(_) => None,
     }
 }
 

@@ -80,7 +80,11 @@ impl RepositoryView {
     pub(super) fn working_title(&self) -> SharedString {
         match &self.inspected {
             Some(inspected) => {
-                SharedString::from(copy::worktree_title(&inspected.path.display().to_string()))
+                let shown = match inspected.path.file_name() {
+                    Some(name) => name.to_string_lossy().into_owned(),
+                    None => inspected.path.display().to_string(),
+                };
+                SharedString::from(copy::worktree_title(&shown))
             }
             None => SharedString::from(copy::WORKING_TITLE),
         }

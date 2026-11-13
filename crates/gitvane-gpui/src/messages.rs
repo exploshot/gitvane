@@ -484,28 +484,27 @@ impl MessageCentre {
         failure: &WorktreeFailure,
         cx: &mut Context<Self>,
     ) {
-        match failure {
-            WorktreeFailure::Unreadable { detail } => {
-                let key = MessageKey {
-                    group: path.to_owned(),
-                    kind: MessageKind::WorktreeStatusFailed,
-                    code: Some(detail.clone()),
-                };
-                self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
-                if self.acknowledged.contains(&key) {
-                    return;
-                }
-                self.push_keyed_in(
-                    key,
-                    MessageSeverity::Error,
-                    Some(repository),
-                    copy::WORKTREE_STATUS_FAILED,
-                    Some(detail.clone()),
-                    cx,
-                );
-            }
-            WorktreeFailure::Unavailable(_) => self.dismiss_worktree_status(path, cx),
+        let Some(detail) = failure.reportable_detail() else {
+            self.dismiss_worktree_status(path, cx);
+            return;
+        };
+        let key = MessageKey {
+            group: path.to_owned(),
+            kind: MessageKind::WorktreeStatusFailed,
+            code: Some(detail.clone()),
+        };
+        self.dismiss_matching(|other| is_worktree_status(other, path) && other != &key, cx);
+        if self.acknowledged.contains(&key) {
+            return;
         }
+        self.push_keyed_in(
+            key,
+            MessageSeverity::Error,
+            Some(repository),
+            copy::WORKTREE_STATUS_FAILED,
+            Some(detail),
+            cx,
+        );
     }
 
     pub fn dismiss_worktree_status(&mut self, path: &str, cx: &mut Context<Self>) {

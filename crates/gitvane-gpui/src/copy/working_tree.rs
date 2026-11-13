@@ -31,8 +31,6 @@ pub const COMPOSER_BUSY: &str = "Another change is still running";
 pub const COMPOSER_AMEND_HEAD_UNKNOWN: &str = "The commit to amend is unknown";
 pub const COMPOSER_AMEND_HEAD_CHANGED: &str =
     "HEAD moved since amend was enabled; toggle amend again to target the current commit";
-pub const COMPOSER_AMEND_CHECKED: &str = "[x]";
-pub const COMPOSER_AMEND_UNCHECKED: &str = "[ ]";
 pub const ACTION_CANCEL: &str = "Cancel";
 pub const STATUS_UNTRACKED: &str = "Untracked";
 pub const STATUS_CONFLICTED: &str = "Conflicted";
@@ -71,10 +69,6 @@ pub fn group_count(label: &str, count: usize) -> String {
 
 pub fn identity_line(name: &str, email: &str) -> String {
     format!("Committing as {name} <{email}>")
-}
-
-pub fn amend_label(mark: &str) -> String {
-    format!("{mark} {COMPOSER_AMEND}")
 }
 
 pub fn worktree_title(name: &str) -> String {

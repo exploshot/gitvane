@@ -147,6 +147,7 @@ fn control(
         SettingDisplay::Toggle(on) => div().child(toggle(
             setting_control_id(key, copy::SETTINGS_ENABLE),
             *on,
+            true,
             set_click(&handlers.edit, key, SettingValue::Toggle(!on)),
         )),
         SettingDisplay::UnsetToggle => unset_toggle_control(key, handlers),

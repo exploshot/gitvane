@@ -14,7 +14,6 @@ const POLLS: usize = 50;
 const REPOSITORY: &str = "repository";
 const CHECKOUT: &str = "/work/main";
 const LINKED: &str = "/work/linked";
-const CHECKOUT_PARENT: &str = "/";
 const DELAY_ATTEMPTS: u32 = 40;
 const GIT_OPERATION: &str = "status";
 const FIRST_DETAIL: &str = "index locked";
@@ -38,7 +37,7 @@ fn worktree(path: &str, prunable: bool) -> Worktree {
 
 fn git_failure(detail: &str) -> WorktreeFailure {
     let error = Error::Git { operation: GIT_OPERATION, detail: detail.to_owned() };
-    WorktreeFailure::classify(&error, Path::new(CHECKOUT_PARENT))
+    WorktreeFailure::classify(&error)
 }
 
 #[gpui::test]
@@ -48,7 +47,8 @@ fn a_worktree_removed_on_disk_produces_no_message_and_its_row_disappears(cx: &mu
     std::fs::create_dir(&removed).expect("lane directory");
     std::fs::remove_dir(&removed).expect("removed lane");
     let removed_text = removed.display().to_string();
-    let failure = WorktreeFailure::classify(&refusal(&removed_text), &removed);
+    let failure =
+        WorktreeFailure::classify(&Error::RepositoryPathUnavailable { path: removed.clone() });
     assert_eq!(failure, WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing));
 
     let messages = cx.new(|_| MessageCentre::new());
@@ -80,7 +80,7 @@ fn a_worktree_removed_on_disk_produces_no_message_and_its_row_disappears(cx: &mu
 fn an_unreadable_worktree_produces_one_entry_however_many_polls_fail(cx: &mut TestAppContext) {
     let root = tempfile::tempdir().expect("temporary root");
     let present = root.path().display().to_string();
-    let failure = WorktreeFailure::classify(&refusal(&present), root.path());
+    let failure = WorktreeFailure::classify(&refusal(&present));
     assert!(matches!(failure, WorktreeFailure::Unreadable { .. }));
     let messages = cx.new(|_| MessageCentre::new());
     for _ in 0..POLLS {
@@ -200,7 +200,7 @@ fn a_read_already_in_flight_blocks_a_second_one_for_the_same_worktree() {
 #[gpui::test]
 fn an_unavailable_reason_is_typed_and_silent(cx: &mut TestAppContext) {
     let error = Error::RepositoryPathUnavailable { path: LINKED.into() };
-    let failure = WorktreeFailure::classify(&error, Path::new(LINKED));
+    let failure = WorktreeFailure::classify(&error);
     assert_eq!(failure, WorktreeFailure::Unavailable(RepositoryUnavailableReason::Missing));
     let messages = cx.new(|_| MessageCentre::new());
     messages.update(cx, |messages, cx| {

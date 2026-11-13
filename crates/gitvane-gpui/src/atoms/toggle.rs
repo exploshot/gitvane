@@ -7,6 +7,7 @@ use crate::theme;
 pub fn toggle(
     id: impl Into<ElementId>,
     on: bool,
+    enabled: bool,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let track = if on { theme::palette().accent } else { theme::palette().border };
@@ -19,5 +20,10 @@ pub fn toggle(
         .px_0p5()
         .rounded_full()
         .bg(rgb(track));
-    pressable(if on { track_row.justify_end() } else { track_row }.child(knob), id, true, on_click)
+    pressable(
+        if on { track_row.justify_end() } else { track_row }.child(knob),
+        id,
+        enabled,
+        on_click,
+    )
 }

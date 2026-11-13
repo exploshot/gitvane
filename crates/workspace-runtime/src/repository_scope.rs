@@ -62,15 +62,25 @@ pub fn classify_registered_repository_metadata_error(
     if !registered {
         return refuse_repository(path);
     }
-    if matches!(
-        error.kind(),
-        std::io::ErrorKind::NotFound
-            | std::io::ErrorKind::NotADirectory
-            | std::io::ErrorKind::PermissionDenied
-    ) {
-        return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    if let Some(unavailable) = unavailable_path_error(path, error.kind()) {
+        return unavailable;
     }
     classify_authorized_repository_path_error(path, error, REPOSITORY_SCOPE_METADATA_OPERATION)
+}
+
+fn unavailable_path_error(path: &Path, kind: std::io::ErrorKind) -> Option<shared_errors::Error> {
+    match kind {
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+            Some(shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() })
+        }
+        std::io::ErrorKind::PermissionDenied => {
+            Some(shared_errors::Error::PreviewSourceUnavailable {
+                path: path.to_path_buf(),
+                reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+            })
+        }
+        _ => None,
+    }
 }
 
 fn classify_authorized_repository_path_error(
@@ -78,13 +88,8 @@ fn classify_authorized_repository_path_error(
     error: std::io::Error,
     operation: &'static str,
 ) -> shared_errors::Error {
-    if matches!(
-        error.kind(),
-        std::io::ErrorKind::NotFound
-            | std::io::ErrorKind::NotADirectory
-            | std::io::ErrorKind::PermissionDenied
-    ) {
-        return shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() };
+    if let Some(unavailable) = unavailable_path_error(path, error.kind()) {
+        return unavailable;
     }
     shared_errors::Error::Repo {
         operation,
@@ -1017,8 +1022,7 @@ impl RepositoryScope {
 fn registered_worktree(common: &Path, canonical: &Path) -> shared_errors::Result<()> {
     registered_worktree_metadata(common, canonical)?;
     let target = canonical.to_str().ok_or_else(|| refuse_repository(canonical))?;
-    let registered = git_engine::list_worktrees(target)
-        .map_err(|error| preserve_repository_loss(canonical, error))?;
+    let registered = git_engine::list_worktrees(target)?;
     match registered.iter().find(|worktree| Path::new(&worktree.path) == canonical) {
         Some(worktree) if !worktree.prunable => Ok(()),
         Some(_) => {
@@ -1056,8 +1060,7 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
     } else if !metadata.is_file() {
         return Err(refuse_repository(canonical));
     }
-    let current = git_engine::repository_identity(target)
-        .map_err(|error| preserve_repository_loss(canonical, error))?;
+    let current = git_engine::repository_identity(target)?;
     if current != common {
         return Err(refuse_repository(canonical));
     }
@@ -1066,14 +1069,6 @@ fn registered_worktree_metadata(common: &Path, canonical: &Path) -> shared_error
 
 fn refuse_repository(path: &Path) -> shared_errors::Error {
     shared_errors::Error::RepositoryNotInSession { path: Some(path.to_path_buf()) }
-}
-
-fn preserve_repository_loss(path: &Path, error: shared_errors::Error) -> shared_errors::Error {
-    match error {
-        shared_errors::Error::RepositoryPathUnavailable { .. }
-        | shared_errors::Error::RepositoryNotFound { .. } => error,
-        _ => shared_errors::Error::RepositoryPathUnavailable { path: path.to_path_buf() },
-    }
 }
 
 #[cfg(unix)]

@@ -76,6 +76,7 @@ pub fn commit_composer(
                                 .child(toggle(
                                     COMPOSER_AMEND_ID,
                                     props.amend,
+                                    !props.committing,
                                     move |event, window, cx| on_amend(event, window, cx),
                                 ))
                                 .child(muted_text(copy::COMPOSER_AMEND)),

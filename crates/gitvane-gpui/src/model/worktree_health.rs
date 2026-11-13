@@ -1,6 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::ErrorKind;
-use std::path::Path;
 use std::time::Duration;
 
 use shared_errors::Error;
@@ -19,15 +17,10 @@ pub enum WorktreeFailure {
 }
 
 impl WorktreeFailure {
-    pub fn classify(error: &Error, path: &Path) -> Self {
-        match probe(path) {
+    pub fn classify(error: &Error) -> Self {
+        match unavailable_reason(error) {
             Some(reason) => Self::Unavailable(reason),
-            None => match unavailable_reason(error) {
-                Some(RepositoryUnavailableReason::Missing) | None => {
-                    Self::Unreadable { detail: error.to_string() }
-                }
-                Some(reason) => Self::Unavailable(reason),
-            },
+            None => Self::Unreadable { detail: error.to_string() },
         }
     }
 
@@ -46,18 +39,6 @@ impl WorktreeFailure {
             Self::Unavailable(reason) => Some(*reason),
             Self::Unreadable { .. } => None,
         }
-    }
-}
-
-fn probe(path: &Path) -> Option<RepositoryUnavailableReason> {
-    match std::fs::metadata(path) {
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            Some(RepositoryUnavailableReason::Missing)
-        }
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-            Some(RepositoryUnavailableReason::PermissionDenied)
-        }
-        Ok(_) | Err(_) => None,
     }
 }
 

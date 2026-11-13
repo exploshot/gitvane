@@ -23,6 +23,7 @@ pub struct WorkingTree<'a> {
     pub model: &'a WorkingTreeModel,
     pub scroll: &'a ScrollHandle,
     pub title: SharedString,
+    pub path: Option<SharedString>,
 }
 
 pub struct WorkingActions {
@@ -149,6 +150,9 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
         .child(
             panel_header(props.title.clone()).debug_selector(|| WORKING_TITLE_SELECTOR.to_owned()),
         )
+        .children(props.path.clone().map(|path| {
+            div().px(px(theme::PANEL_PADDING_X_PX)).pb_1().truncate().child(muted_text(path))
+        }))
         .child(div().px(px(theme::PANEL_PADDING_X_PX)).pb_2().child(filter))
         .child(div().flex().flex_col().flex_1().min_h_0().child(body))
 }

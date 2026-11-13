@@ -337,7 +337,7 @@ fn an_entry_left_by_an_inspection_failure_is_removed_by_the_next_successful_read
     let mut mounted = mount(&mut cx, &fixture);
     mounted.wait_for(&uncommitted_counts_selector(&key));
     let error = Error::Git { operation: INJECTED_OPERATION, detail: INJECTED_DETAIL.to_owned() };
-    let failure = WorktreeFailure::classify(&error, &fixture.linked);
+    let failure = WorktreeFailure::classify(&error);
     assert!(matches!(failure, WorktreeFailure::Unreadable { .. }));
     mounted.messages.update(mounted.cx, |messages, cx| {
         messages.report_worktree_status(SharedString::from(REPOSITORY_LABEL), &key, &failure, cx)

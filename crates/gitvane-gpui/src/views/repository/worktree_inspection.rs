@@ -90,6 +90,12 @@ impl RepositoryView {
         }
     }
 
+    pub(super) fn working_path_line(&self) -> Option<SharedString> {
+        self.inspected
+            .as_ref()
+            .map(|inspected| SharedString::from(inspected.path.display().to_string()))
+    }
+
     pub(super) fn selected_worktree(&self) -> Option<&str> {
         if self.graph_selected.is_some() {
             return None;

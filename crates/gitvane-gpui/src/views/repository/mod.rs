@@ -1308,7 +1308,7 @@ impl RepositoryView {
         let path_text = path.display().to_string();
         match self.working_model_mut(target).apply(generation, outcome) {
             WorkingEffect::Failed(error) => {
-                let failure = WorktreeFailure::classify(&error, &path);
+                let failure = WorktreeFailure::classify(&error);
                 if let Some(reason) = failure.unavailable_reason() {
                     self.working_model_mut(target).mark_unavailable(reason);
                 }
@@ -1420,7 +1420,7 @@ impl RepositoryView {
     }
 
     fn fail_worktree_status(&mut self, path: String, error: &Error, cx: &mut Context<Self>) {
-        let failure = WorktreeFailure::classify(error, Path::new(&path));
+        let failure = WorktreeFailure::classify(error);
         let repository = self.repository_label.clone();
         self.messages.update(cx, |messages, cx| {
             messages.report_worktree_status(repository, &path, &failure, cx)
@@ -2230,6 +2230,7 @@ impl RepositoryView {
                 model: self.shown(),
                 scroll: &self.working_scroll,
                 title: self.working_title(),
+                path: self.working_path_line(),
             },
             filter,
             &WorkingActions {

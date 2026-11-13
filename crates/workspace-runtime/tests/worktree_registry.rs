@@ -528,3 +528,49 @@ async fn submodule_reads_preserve_explicit_job_and_missing_checkout_state() {
     assert_eq!(inspection.entry.path, "child");
     assert!(matches!(inspection.checkout, SubmoduleCheckout::Missing));
 }
+
+const LINKED_OUTSIDE_COUNT: usize = 3;
+
+#[tokio::test]
+async fn linked_worktrees_outside_the_repository_tree_admit_or_fail_by_typed_cause() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, path, scope, _scheduler) = fixture();
+    let repository = git2::Repository::open(&path).unwrap();
+    let mut outcomes = Vec::new();
+    for name in ["readable", "missing", "denied"] {
+        let linked = root.path().join(format!("elsewhere-{name}"));
+        repository.worktree(name, &linked, None).unwrap();
+        outcomes.push((name, linked.canonicalize().unwrap()));
+    }
+    assert!(outcomes.len() >= LINKED_OUTSIDE_COUNT);
+    for (name, linked) in &outcomes {
+        match *name {
+            "readable" => {
+                assert!(scope.admit(linked).is_ok());
+            }
+            "missing" => {
+                std::fs::remove_dir_all(linked).unwrap();
+                let error = scope.admit(linked).err().unwrap();
+                assert!(matches!(
+                    error,
+                    Error::RepositoryPathUnavailable { .. } | Error::RepositoryNotFound { .. }
+                ));
+            }
+            _ => {
+                std::fs::set_permissions(linked, std::fs::Permissions::from_mode(0o000)).unwrap();
+                let readable = std::fs::read_dir(linked).is_ok();
+                let outcome = scope.admit(linked);
+                std::fs::set_permissions(linked, std::fs::Permissions::from_mode(0o755)).unwrap();
+                if !readable {
+                    assert!(matches!(
+                        outcome.err().unwrap(),
+                        Error::PreviewSourceUnavailable {
+                            reason: shared_errors::PreviewSourceUnavailableReason::PermissionDenied,
+                            ..
+                        }
+                    ));
+                }
+            }
+        }
+    }
+}

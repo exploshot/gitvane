@@ -1179,7 +1179,13 @@ fn dispatch_read(
                 snapshot: snapshot.clone(),
                 revision: revision.clone(),
             };
-            let sha = git_engine::resolve_revision(path, &revision)?;
+            let sha =
+                git_engine::resolve_revision(path, &revision).map_err(|error| match error {
+                    Error::Validation { .. } => {
+                        Error::RevisionInvalid { revision: revision.clone() }
+                    }
+                    other => other,
+                })?;
             let index = history_index(services)?;
             let position =
                 index.position(&authority.history_admission(), &snapshot, &sha, checkpoint)?;

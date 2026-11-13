@@ -34,6 +34,8 @@ pub enum ReleaseAction {
     Pick(ReleaseEnd, String),
     Build,
     Copy,
+    Export,
+    OpenKey(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -8,6 +8,7 @@ use shared_types::{
 };
 
 use crate::copy;
+use crate::jobs::is_superseded;
 use crate::model::{
     CommandsModel, ContextTarget, HistoryPurgeModel, ManagementModel, OperationsModel,
     worktree_tooltip, worktree_unavailable_line,
@@ -177,6 +178,18 @@ impl<T> Listing<T> {
             Self::Unavailable(error) => Some(error),
         }
     }
+
+    pub fn superseded(&self) -> bool {
+        self.failure().is_some_and(is_superseded)
+    }
+}
+
+impl<T: Clone> Listing<T> {
+    pub fn keep_previous_when_superseded(&mut self, previous: &Self) {
+        if self.superseded() {
+            *self = previous.clone();
+        }
+    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -200,6 +213,13 @@ pub struct RepositoryData {
 }
 
 impl RepositoryData {
+    pub fn keep_superseded_listings(&mut self, previous: &Self) {
+        self.tags.keep_previous_when_superseded(&previous.tags);
+        self.worktrees.keep_previous_when_superseded(&previous.worktrees);
+        self.submodules.keep_previous_when_superseded(&previous.submodules);
+        self.subtrees.keep_previous_when_superseded(&previous.subtrees);
+    }
+
     pub fn moves_graph(&self, previous: &Self) -> bool {
         self.graph_seeds() != previous.graph_seeds()
     }

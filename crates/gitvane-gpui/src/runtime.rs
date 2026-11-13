@@ -62,13 +62,14 @@ use workspace_runtime::local_review_quality;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::preview::PreviewReview;
-use workspace_runtime::reads::ReadOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 use workspace_runtime::workdir_files::{
     WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
 };
 
+use crate::jobs::retry_superseded;
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, LocalPullRequestDraft, PageRequest,
     PreviewTarget, RepositoryData, StackOutcome, StackPlan,
@@ -161,6 +162,22 @@ pub fn run_on<T: Send + 'static>(
             .await
             .map_err(|error| Error::Ipc { detail: format!("{RUNTIME_TASK_FAILED}: {error}") })?
     })
+}
+
+async fn read_listing<T: Send + 'static>(
+    session: &Arc<DashboardSession>,
+    path: &Path,
+    operation: ReadOperation,
+    extract: fn(ReadResult) -> Result<T>,
+) -> Listing<T> {
+    let read = retry_superseded(|| {
+        let session = Arc::clone(session);
+        let path = path.to_path_buf();
+        let operation = operation.clone();
+        Box::pin(async move { extract(session.read(path, operation).await?) })
+    })
+    .await;
+    Listing::from_read(read)
 }
 
 async fn discover_lease_host() -> Result<Option<HostClient>> {
@@ -701,26 +718,32 @@ impl RepositoryRuntime {
         run_on(&self.handle, async move {
             let branches =
                 session.read(path.clone(), ReadOperation::Branches {}).await?.into_branches()?;
-            let tags = Listing::from_read(
-                session
-                    .read(path.clone(), ReadOperation::Tags {})
-                    .await
-                    .and_then(|read| read.into_tags()),
-            );
+            let tags =
+                read_listing(&session, &path, ReadOperation::Tags {}, ReadResult::into_tags).await;
             let remotes =
                 session.read(path.clone(), ReadOperation::Remotes {}).await?.into_list_remotes()?;
             let stashes =
                 session.read(path.clone(), ReadOperation::Stashes {}).await?.into_list_stashes()?;
             let (worktrees, submodules, subtrees) = tokio::join!(
-                session.read(path.clone(), ReadOperation::Worktrees {}),
-                session.read(path.clone(), ReadOperation::Submodules {}),
-                session.read(path.clone(), ReadOperation::Subtrees {}),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Worktrees {},
+                    ReadResult::into_list_worktrees
+                ),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Submodules {},
+                    ReadResult::into_list_submodules
+                ),
+                read_listing(
+                    &session,
+                    &path,
+                    ReadOperation::Subtrees {},
+                    ReadResult::into_list_subtrees
+                ),
             );
-            let worktrees =
-                Listing::from_read(worktrees.and_then(|read| read.into_list_worktrees()));
-            let submodules =
-                Listing::from_read(submodules.and_then(|read| read.into_list_submodules()));
-            let subtrees = Listing::from_read(subtrees.and_then(|read| read.into_list_subtrees()));
             let status =
                 session.read(path.clone(), ReadOperation::Status {}).await?.into_status()?;
             let rebasing = session

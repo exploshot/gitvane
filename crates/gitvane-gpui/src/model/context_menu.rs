@@ -1,9 +1,9 @@
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRef, BranchRenameRequest,
-    BranchUpstreamRequest, CheckoutRequest, ResetMode, ResetRequest, RevertRequest, StashEntry,
-    StashPopRequest, TagCreateRequest,
+    BranchUpstreamRequest, CheckoutRequest, CommitMoveDirection, HistoryEdit, ResetMode,
+    ResetRequest, RevertRequest, StashEntry, StashPopRequest, TagAnnotation, TagCreateRequest,
 };
-use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::mutations::{MutationOperation, WorktreePlacement};
 
 use super::operations::{OperationPlan, OperationRefusal};
 use super::repository_commands::CommandKind;
@@ -13,6 +13,17 @@ use crate::element_ids as ids;
 const FIRST_MAINLINE_PARENT: u32 = 1;
 const ROOT_PARENT_COUNT: usize = 0;
 const MERGE_PARENT_COUNT: usize = 1;
+const SINGLE_PARENT_COUNT: usize = 1;
+const MESSAGE_BODY_SEPARATOR: &str = "\n\n";
+const NAME_STAGES: &[&str] = &[];
+const BRANCH_STAGES: &[&str] = &[copy::PROMPT_CREATE_BRANCH];
+const TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG];
+const ANNOTATED_TAG_STAGES: &[&str] = &[copy::PROMPT_CREATE_TAG, copy::PROMPT_TAG_ANNOTATION];
+const WORKTREE_STAGES: &[&str] = &[copy::PROMPT_WORKTREE_NAME, copy::PROMPT_WORKTREE_PATH];
+const EDIT_MESSAGE_STAGES: &[&str] = &[copy::PROMPT_EDIT_MESSAGE];
+const MAINLINE_STAGES: &[&str] = &[copy::PROMPT_REVERT_MAINLINE];
+const RENAME_STAGES: &[&str] = &[copy::PROMPT_RENAME];
+const UPSTREAM_STAGES: &[&str] = &[copy::PROMPT_SET_UPSTREAM];
 
 #[derive(Debug, Clone)]
 pub enum ContextTarget {
@@ -20,7 +31,7 @@ pub enum ContextTarget {
     Remote(BranchRef),
     Tag(String),
     Stash(StashEntry),
-    Commit { sha: String, parents: usize },
+    Commit { sha: String, parents: usize, summary: String, body: Option<String> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +47,11 @@ pub enum ContextCommand {
     Push,
     Pull,
     CreateTag,
+    CreateAnnotatedTag,
+    CreateWorktree,
+    EditMessage,
+    DropCommit,
+    MoveDown,
     CreateBranch,
     CopyName,
     CopySha,
@@ -60,6 +76,11 @@ impl ContextCommand {
             Self::Push => copy::MENU_PUSH,
             Self::Pull => copy::MENU_PULL,
             Self::CreateTag => copy::MENU_CREATE_TAG,
+            Self::CreateAnnotatedTag => copy::MENU_CREATE_ANNOTATED_TAG,
+            Self::CreateWorktree => copy::MENU_CREATE_WORKTREE,
+            Self::EditMessage => copy::MENU_EDIT_MESSAGE,
+            Self::DropCommit => copy::MENU_DROP_COMMIT,
+            Self::MoveDown => copy::MENU_MOVE_DOWN,
             Self::CreateBranch => copy::MENU_CREATE_BRANCH,
             Self::CopyName => copy::MENU_COPY_NAME,
             Self::CopySha => copy::MENU_COPY_SHA,
@@ -84,6 +105,11 @@ impl ContextCommand {
             Self::Push => ids::CONTEXT_SLUG_PUSH,
             Self::Pull => ids::CONTEXT_SLUG_PULL,
             Self::CreateTag => ids::CONTEXT_SLUG_CREATE_TAG,
+            Self::CreateAnnotatedTag => ids::CONTEXT_SLUG_CREATE_ANNOTATED_TAG,
+            Self::CreateWorktree => ids::CONTEXT_SLUG_CREATE_WORKTREE,
+            Self::EditMessage => ids::CONTEXT_SLUG_EDIT_MESSAGE,
+            Self::DropCommit => ids::CONTEXT_SLUG_DROP_COMMIT,
+            Self::MoveDown => ids::CONTEXT_SLUG_MOVE_DOWN,
             Self::CreateBranch => ids::CONTEXT_SLUG_CREATE_BRANCH,
             Self::CopyName => ids::CONTEXT_SLUG_COPY_NAME,
             Self::CopySha => ids::CONTEXT_SLUG_COPY_SHA,
@@ -96,16 +122,23 @@ impl ContextCommand {
     }
 
     pub fn destructive(self) -> bool {
-        matches!(self, Self::Delete | Self::DeleteTag | Self::ResetHard)
+        matches!(
+            self,
+            Self::Delete | Self::DeleteTag | Self::ResetHard | Self::DropCommit | Self::Revert
+        )
     }
 
-    pub fn prompt_label(self) -> Option<&'static str> {
+    fn prompt_stages(self) -> &'static [&'static str] {
         match self {
-            Self::Rename => Some(copy::PROMPT_RENAME),
-            Self::CreateBranch => Some(copy::PROMPT_CREATE_BRANCH),
-            Self::CreateTag => Some(copy::PROMPT_CREATE_TAG),
-            Self::SetUpstream => Some(copy::PROMPT_SET_UPSTREAM),
-            _ => None,
+            Self::Rename => RENAME_STAGES,
+            Self::CreateBranch => BRANCH_STAGES,
+            Self::CreateTag => TAG_STAGES,
+            Self::CreateAnnotatedTag => ANNOTATED_TAG_STAGES,
+            Self::CreateWorktree => WORKTREE_STAGES,
+            Self::EditMessage => EDIT_MESSAGE_STAGES,
+            Self::SetUpstream => UPSTREAM_STAGES,
+            Self::Revert => MAINLINE_STAGES,
+            _ => NAME_STAGES,
         }
     }
 
@@ -117,7 +150,13 @@ impl ContextCommand {
             Self::Rename => Some((copy::JOB_CONTEXT_RENAME, copy::RENAME_FAILED)),
             Self::Delete | Self::DeleteTag => Some((copy::JOB_CONTEXT_DELETE, copy::DELETE_FAILED)),
             Self::SetUpstream => Some((copy::JOB_CONTEXT_UPSTREAM, copy::UPSTREAM_FAILED)),
-            Self::CreateTag => Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED)),
+            Self::CreateTag | Self::CreateAnnotatedTag => {
+                Some((copy::JOB_CONTEXT_TAG, copy::TAG_FAILED))
+            }
+            Self::CreateWorktree => Some((copy::JOB_CONTEXT_WORKTREE, copy::WORKTREE_ADD_FAILED)),
+            Self::EditMessage | Self::DropCommit | Self::MoveDown => {
+                Some((copy::JOB_CONTEXT_HISTORY_EDIT, copy::HISTORY_EDIT_FAILED))
+            }
             Self::CreateBranch => Some((copy::JOB_CONTEXT_BRANCH, copy::BRANCH_FAILED)),
             Self::Revert => Some((copy::JOB_CONTEXT_REVERT, copy::REVERT_FAILED)),
             Self::ResetSoft | Self::ResetMixed | Self::ResetHard => {
@@ -173,14 +212,20 @@ pub fn items(target: &ContextTarget, head: Option<&BranchRef>) -> Vec<ContextIte
         ContextTarget::Stash(_) => vec![item(C::PopStash, true)],
         ContextTarget::Commit { parents, .. } => {
             let has_head = head.is_some();
+            let linear = has_head && *parents == SINGLE_PARENT_COUNT;
             vec![
                 item(C::CheckoutCommit, true),
                 item(C::CreateBranch, true),
-                item(C::Revert, *parents > ROOT_PARENT_COUNT),
+                item(C::CreateWorktree, true),
                 item(C::ResetSoft, has_head),
                 item(C::ResetMixed, has_head),
                 item(C::ResetHard, has_head),
+                item(C::EditMessage, has_head),
+                item(C::Revert, *parents > ROOT_PARENT_COUNT),
+                item(C::DropCommit, linear),
+                item(C::MoveDown, linear),
                 item(C::CreateTag, true),
+                item(C::CreateAnnotatedTag, true),
                 item(C::CopySha, true),
             ]
         }
@@ -287,7 +332,20 @@ pub fn effect(
             plan(command, MutationOperation::CheckoutCommit { commit_oid: sha.clone() })
         }
         (ContextTarget::Commit { sha, .. }, C::CopySha) => Ok(ContextEffect::Copy(sha.clone())),
-        (ContextTarget::Commit { sha, parents }, C::Revert) => {
+        (ContextTarget::Commit { sha, .. }, C::DropCommit) => plan(
+            command,
+            MutationOperation::HistoryEdit { edit: HistoryEdit::Drop { commit_oid: sha.clone() } },
+        ),
+        (ContextTarget::Commit { sha, .. }, C::MoveDown) => plan(
+            command,
+            MutationOperation::HistoryEdit {
+                edit: HistoryEdit::Move {
+                    commit_oid: sha.clone(),
+                    direction: CommitMoveDirection::Older,
+                },
+            },
+        ),
+        (ContextTarget::Commit { sha, parents, .. }, C::Revert) => {
             if *parents == ROOT_PARENT_COUNT {
                 return Err(OperationRefusal::RootCommit);
             }
@@ -315,16 +373,28 @@ pub fn effect(
     }
 }
 
+fn mainline_choice(parents: usize, answer: &str) -> Result<u32, OperationRefusal> {
+    let parent: u32 = answer.parse().map_err(|_| OperationRefusal::InvalidMainline)?;
+    let within = usize::try_from(parent).is_ok_and(|index| (1..=parents).contains(&index));
+    within.then_some(parent).ok_or(OperationRefusal::InvalidMainline)
+}
+
+fn reworded(subject: &str, body: Option<&str>) -> String {
+    match body.map(str::trim).filter(|body| !body.is_empty()) {
+        Some(body) => format!("{subject}{MESSAGE_BODY_SEPARATOR}{body}"),
+        None => subject.to_owned(),
+    }
+}
+
 pub fn submit(
     target: &ContextTarget,
     command: ContextCommand,
-    text: &str,
+    answers: &[String],
 ) -> Result<OperationPlan, OperationRefusal> {
     use ContextCommand as C;
-    let name = text.trim();
-    if name.is_empty() {
-        return Err(OperationRefusal::EmptyName);
-    }
+    let name = answers.first().map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
+    let name = name.ok_or(OperationRefusal::EmptyName)?;
+    let second = answers.get(1).map(|answer| answer.trim()).filter(|answer| !answer.is_empty());
     let operation = match (target, command) {
         (ContextTarget::Branch(branch), C::Rename) => MutationOperation::RenameBranch {
             request: BranchRenameRequest {
@@ -351,6 +421,42 @@ pub fn submit(
                 sign: false,
             },
         },
+        (ContextTarget::Commit { sha, .. }, C::CreateAnnotatedTag) => {
+            let message = second.ok_or(OperationRefusal::EmptyName)?;
+            MutationOperation::CreateTag {
+                request: TagCreateRequest {
+                    tag_name: name.to_owned(),
+                    target_oid: sha.clone(),
+                    annotation: Some(TagAnnotation { message: message.to_owned() }),
+                    sign: false,
+                },
+            }
+        }
+        (ContextTarget::Commit { sha, .. }, C::CreateWorktree) => {
+            let path = second.ok_or(OperationRefusal::EmptyName)?;
+            MutationOperation::AddDetachedWorktree {
+                name: name.to_owned(),
+                worktree_path: path.to_owned(),
+                commit_oid: sha.clone(),
+                placement: WorktreePlacement::UserChosenPath,
+            }
+        }
+        (ContextTarget::Commit { sha, body, .. }, C::EditMessage) => {
+            MutationOperation::HistoryEdit {
+                edit: HistoryEdit::Reword {
+                    commit_oid: sha.clone(),
+                    message: reworded(name, body.as_deref()),
+                },
+            }
+        }
+        (ContextTarget::Commit { sha, parents, .. }, C::Revert) => {
+            MutationOperation::RevertCommit {
+                request: RevertRequest {
+                    commit_oid: sha.clone(),
+                    mainline_parent_index: Some(mainline_choice(*parents, name)?),
+                },
+            }
+        }
         (ContextTarget::Commit { sha, .. }, C::CreateBranch) => MutationOperation::CreateBranch {
             request: BranchCreateRequest { branch_name: name.to_owned(), start_point: sha.clone() },
         },
@@ -362,6 +468,7 @@ pub fn submit(
 #[derive(Debug, Clone)]
 struct Prompt {
     command: ContextCommand,
+    answers: Vec<String>,
     text: Option<String>,
 }
 
@@ -377,10 +484,27 @@ pub struct ContextMenu {
     open: Option<Open>,
 }
 
-fn initial_text(target: &ContextTarget, command: ContextCommand) -> Option<String> {
+fn prompt_stages(target: &ContextTarget, command: ContextCommand) -> &'static [&'static str] {
     match (target, command) {
-        (ContextTarget::Branch(branch), ContextCommand::Rename) => Some(branch.name.clone()),
-        (ContextTarget::Branch(branch), ContextCommand::SetUpstream) => branch.upstream.clone(),
+        (ContextTarget::Commit { parents, .. }, ContextCommand::Revert)
+            if *parents <= MERGE_PARENT_COUNT =>
+        {
+            NAME_STAGES
+        }
+        _ => command.prompt_stages(),
+    }
+}
+
+fn initial_text(target: &ContextTarget, command: ContextCommand, stage: usize) -> Option<String> {
+    match (target, command, stage) {
+        (ContextTarget::Branch(branch), ContextCommand::Rename, 0) => Some(branch.name.clone()),
+        (ContextTarget::Branch(branch), ContextCommand::SetUpstream, 0) => branch.upstream.clone(),
+        (ContextTarget::Commit { summary, .. }, ContextCommand::EditMessage, 0) => {
+            Some(summary.clone())
+        }
+        (ContextTarget::Commit { .. }, ContextCommand::Revert, 0) => {
+            Some(FIRST_MAINLINE_PARENT.to_string())
+        }
         _ => None,
     }
 }
@@ -411,6 +535,12 @@ impl ContextMenu {
         Some((prompt.command, prompt.text.as_deref()))
     }
 
+    pub fn prompt_label(&self) -> Option<&'static str> {
+        let open = self.open.as_ref()?;
+        let prompt = open.prompt.as_ref()?;
+        prompt_stages(&open.target, prompt.command).get(prompt.answers.len()).copied()
+    }
+
     pub fn set_prompt_text(&mut self, text: String) {
         if let Some(prompt) = self.open.as_mut().and_then(|open| open.prompt.as_mut()) {
             prompt.text = Some(text);
@@ -431,9 +561,9 @@ impl ContextMenu {
         let Some(open) = self.open.as_mut() else {
             return Ok(None);
         };
-        if command.prompt_label().is_some() {
-            let text = initial_text(&open.target, command);
-            open.prompt = Some(Prompt { command, text });
+        if !prompt_stages(&open.target, command).is_empty() {
+            let text = initial_text(&open.target, command, 0);
+            open.prompt = Some(Prompt { command, answers: Vec::new(), text });
             return Ok(None);
         }
         if command.destructive() && open.confirming != Some(command) {
@@ -446,14 +576,28 @@ impl ContextMenu {
     }
 
     pub fn submit_prompt(&mut self) -> Result<Option<OperationPlan>, OperationRefusal> {
-        let Some(open) = self.open.as_ref() else {
+        let Some(open) = self.open.as_mut() else {
             return Ok(None);
         };
-        let Some(prompt) = open.prompt.as_ref() else {
+        let Some(prompt) = open.prompt.as_mut() else {
             return Ok(None);
         };
-        let text = prompt.text.as_deref().ok_or(OperationRefusal::EmptyName)?;
-        let plan = submit(&open.target, prompt.command, text)?;
+        let answer = prompt
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .ok_or(OperationRefusal::EmptyName)?
+            .to_owned();
+        let command = prompt.command;
+        let mut answers = prompt.answers.clone();
+        answers.push(answer);
+        if answers.len() < prompt_stages(&open.target, command).len() {
+            prompt.text = initial_text(&open.target, command, answers.len());
+            prompt.answers = answers;
+            return Ok(None);
+        }
+        let plan = submit(&open.target, command, &answers)?;
         self.open = None;
         Ok(Some(plan))
     }

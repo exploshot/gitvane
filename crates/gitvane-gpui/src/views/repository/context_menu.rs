@@ -43,6 +43,8 @@ impl RepositoryView {
             .map(|(node, _)| ContextTarget::Commit {
                 sha: sha.to_owned(),
                 parents: node.parents.len(),
+                summary: node.summary.clone(),
+                body: node.body.clone(),
             })
             .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
         self.open_context_menu(target, position, cx);
@@ -78,13 +80,13 @@ impl RepositoryView {
                 };
                 match self.context.activate(command, head.as_ref()) {
                     Ok(Some(effect)) => self.apply_context_effect(effect, cx),
-                    Ok(None) => self.context_focus_pending = command.prompt_label().is_some(),
+                    Ok(None) => self.context_focus_pending = self.context.prompt_label().is_some(),
                     Err(refusal) => self.refuse_operation(refusal, cx),
                 }
             }
             ContextAction::Submit => match self.context.submit_prompt() {
                 Ok(Some(plan)) => self.spawn_plan(plan, cx),
-                Ok(None) => {}
+                Ok(None) => self.context_focus_pending = self.context.prompt_label().is_some(),
                 Err(refusal) => self.refuse_operation(refusal, cx),
             },
         }
@@ -115,8 +117,9 @@ impl RepositoryView {
             self.context_focus_pending = false;
         }
         let focused = self.context_focus.is_focused(window);
-        let field = self.context.prompt().and_then(|(command, text)| {
-            let label = command.prompt_label()?;
+        let label = self.context.prompt_label();
+        let field = self.context.prompt().and_then(|(_, text)| {
+            let label = label?;
             let field = match text {
                 Some(text) => search_field(CONTEXT_PROMPT_ID, text, label, focused),
                 None => placeholder_field(CONTEXT_PROMPT_ID, label, focused),

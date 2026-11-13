@@ -1081,6 +1081,11 @@ pub const CONTEXT_SLUG_REVERT: &str = "revert";
 pub const CONTEXT_SLUG_RESET_SOFT: &str = "reset-soft";
 pub const CONTEXT_SLUG_RESET_MIXED: &str = "reset-mixed";
 pub const CONTEXT_SLUG_RESET_HARD: &str = "reset-hard";
+pub const CONTEXT_SLUG_CREATE_WORKTREE: &str = "create-worktree";
+pub const CONTEXT_SLUG_CREATE_ANNOTATED_TAG: &str = "create-annotated-tag";
+pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
+pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
+pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {

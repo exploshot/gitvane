@@ -15,6 +15,11 @@ pub const MENU_REVERT: &str = "Revert commit";
 pub const MENU_RESET_SOFT: &str = "Reset current branch to this commit (soft)";
 pub const MENU_RESET_MIXED: &str = "Reset current branch to this commit (mixed)";
 pub const MENU_RESET_HARD: &str = "Reset current branch to this commit (hard)";
+pub const MENU_CREATE_WORKTREE: &str = "Create worktree from this commit";
+pub const MENU_CREATE_ANNOTATED_TAG: &str = "Create annotated tag here";
+pub const MENU_EDIT_MESSAGE: &str = "Edit commit message";
+pub const MENU_DROP_COMMIT: &str = "Drop commit";
+pub const MENU_MOVE_DOWN: &str = "Move commit down";
 pub const MENU_POP_STASH: &str = "Pop stash";
 pub const MENU_CONFIRM_SUFFIX: &str = " \u{2014} click again to confirm";
 
@@ -22,6 +27,11 @@ pub const PROMPT_RENAME: &str = "New branch name";
 pub const PROMPT_CREATE_BRANCH: &str = "Branch name";
 pub const PROMPT_CREATE_TAG: &str = "Tag name";
 pub const PROMPT_SET_UPSTREAM: &str = "Remote-tracking reference";
+pub const PROMPT_TAG_ANNOTATION: &str = "Tag annotation";
+pub const PROMPT_WORKTREE_NAME: &str = "Worktree name";
+pub const PROMPT_WORKTREE_PATH: &str = "Worktree path";
+pub const PROMPT_EDIT_MESSAGE: &str = "New commit subject";
+pub const PROMPT_REVERT_MAINLINE: &str = "Mainline parent number";
 pub const PROMPT_SUBMIT: &str = "Apply";
 pub const PROMPT_CANCEL: &str = "Cancel";
 
@@ -33,6 +43,8 @@ pub const JOB_CONTEXT_TAG: &str = "Creating tag";
 pub const JOB_CONTEXT_BRANCH: &str = "Creating branch";
 pub const JOB_CONTEXT_REVERT: &str = "Reverting";
 pub const JOB_CONTEXT_RESET: &str = "Resetting";
+pub const JOB_CONTEXT_WORKTREE: &str = "Adding worktree";
+pub const JOB_CONTEXT_HISTORY_EDIT: &str = "Rewriting history";
 pub const JOB_CONTEXT_STASH: &str = "Popping stash";
 
 pub const CHECKOUT_FAILED: &str = "Could not check out";
@@ -43,9 +55,11 @@ pub const TAG_FAILED: &str = "Could not create the tag";
 pub const BRANCH_FAILED: &str = "Could not create the branch";
 pub const REVERT_FAILED: &str = "Could not revert the commit";
 pub const RESET_FAILED: &str = "Could not reset the branch";
+pub const HISTORY_EDIT_FAILED: &str = "Could not rewrite the history";
 pub const STASH_POP_FAILED: &str = "Could not pop the stash";
 
 pub const REFUSAL_EMPTY_NAME: &str = "Enter a name first";
 pub const REFUSAL_ROOT_REVERT: &str = "A root commit has no parent to revert onto";
+pub const REFUSAL_INVALID_MAINLINE: &str = "That is not a parent number of this merge commit";
 pub const REFUSAL_COMMIT_UNKNOWN: &str = "That commit is outside the loaded history";
 pub const REFUSAL_TARGET_CHANGED: &str = "The repository changed; open the menu again";

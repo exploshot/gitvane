@@ -18,29 +18,42 @@ pub(super) struct SubtreeTrailers {
     pub(super) remote_hint: Option<String>,
 }
 
+pub(super) struct SubtreeSplitClaim {
+    pub(super) prefix: String,
+    pub(super) split_commit: Option<String>,
+}
+
+struct RawTrailers<'message> {
+    dir: Option<&'message [u8]>,
+    split: Option<String>,
+    mainline: Option<String>,
+    remote: Option<&'message [u8]>,
+}
+
 // see NGG-193: trailer keys are ASCII by construction, so the line/key
 // scan stays byte-wise; only matched values go through lossy decoding.
-pub(super) fn parse_subtree_trailers(
-    commit_oid: &str,
-    message: &[u8],
-) -> Result<Option<SubtreeTrailers>, Error> {
-    let mut dir_bytes: Option<&[u8]> = None;
-    let mut split_value: Option<String> = None;
-    let mut mainline_value: Option<String> = None;
-    let mut remote_bytes: Option<&[u8]> = None;
+fn scan_trailers(message: &[u8]) -> RawTrailers<'_> {
+    let mut raw = RawTrailers { dir: None, split: None, mainline: None, remote: None };
     for line in message.split(|byte| *byte == b'\n') {
         let trimmed = line.trim_ascii();
         if let Some(value) = trimmed.strip_prefix(DIR_TRAILER_PREFIX) {
-            dir_bytes = Some(value.trim_ascii());
+            raw.dir = Some(value.trim_ascii());
         } else if let Some(value) = trimmed.strip_prefix(SPLIT_TRAILER_PREFIX) {
-            split_value = Some(decode_trailer_value(value));
+            raw.split = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(MAINLINE_TRAILER_PREFIX) {
-            mainline_value = Some(decode_trailer_value(value));
+            raw.mainline = Some(decode_trailer_value(value));
         } else if let Some(value) = trimmed.strip_prefix(REMOTE_TRAILER_PREFIX) {
-            remote_bytes = Some(value.trim_ascii());
+            raw.remote = Some(value.trim_ascii());
         }
     }
-    let Some(dir_bytes) = dir_bytes else {
+    raw
+}
+
+fn validated_dir_and_split(
+    commit_oid: &str,
+    raw: &RawTrailers<'_>,
+) -> Result<Option<SubtreeSplitClaim>, Error> {
+    let Some(dir_bytes) = raw.dir else {
         return Ok(None);
     };
     let dir_value = std::str::from_utf8(dir_bytes)
@@ -48,15 +61,35 @@ pub(super) fn parse_subtree_trailers(
     let prefix = validate_prefix(commit_oid, dir_value)?;
     let split_commit = validate_oid(
         commit_oid,
-        split_value.as_deref(),
+        raw.split.as_deref(),
         SubtreeTrailerRejection::SplitCommitInvalid,
     )?;
+    Ok(Some(SubtreeSplitClaim { prefix, split_commit }))
+}
+
+pub(super) fn parse_subtree_split_claim(
+    commit_oid: &str,
+    message: &[u8],
+) -> Result<Option<SubtreeSplitClaim>, Error> {
+    validated_dir_and_split(commit_oid, &scan_trailers(message))
+}
+
+pub(super) fn parse_subtree_trailers(
+    commit_oid: &str,
+    message: &[u8],
+) -> Result<Option<SubtreeTrailers>, Error> {
+    let raw = scan_trailers(message);
+    let Some(SubtreeSplitClaim { prefix, split_commit }) =
+        validated_dir_and_split(commit_oid, &raw)?
+    else {
+        return Ok(None);
+    };
     let mainline_commit = validate_oid(
         commit_oid,
-        mainline_value.as_deref(),
+        raw.mainline.as_deref(),
         SubtreeTrailerRejection::MainlineCommitInvalid,
     )?;
-    let remote_hint = validate_remote_hint(commit_oid, remote_bytes)?;
+    let remote_hint = validate_remote_hint(commit_oid, raw.remote)?;
     Ok(Some(SubtreeTrailers { prefix, split_commit, mainline_commit, remote_hint }))
 }
 

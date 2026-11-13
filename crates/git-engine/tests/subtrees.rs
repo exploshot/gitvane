@@ -23,6 +23,9 @@ const PUSH_WALK_CHECKPOINT_LIMIT: usize = 3;
 const PUSH_WALK_EXHAUSTED_REASON: &str = "push walk budget exhausted";
 const SPLIT_TARGET_REF: &str = "refs/heads/split-target";
 const OTHER_BRANCH_REF: &str = "refs/heads/other-branch";
+const SLASHED_BRANCH_REF: &str = "refs/heads/feature/x";
+const REMOTE_TRACKING_REF: &str = "refs/remotes/origin/other-branch";
+const TAG_REF: &str = "refs/tags/add-only-tag";
 const MINIMUM_LEAKED_COMMITS: usize = 2;
 const MINIMUM_FOREIGN_SUBTREES: usize = 1;
 const LONG_MAINLINE_COMMITS: usize = DISCOVERY_LIMIT + 1;
@@ -791,8 +794,7 @@ fn push_subtree_refuses_a_split_trailer_naming_another_subtrees_upstream() {
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
 }
 
-#[test]
-fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_another_local_branch() {
+fn assert_upstream_added_on_ref_is_protected(add_ref: &str) {
     let main = Fixture::new();
     configure_identity(&main.repository);
     let head = main.commit_with_message("main root commit");
@@ -805,7 +807,7 @@ fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_another_loca
         .unwrap();
     main.repository
         .commit(
-            Some(OTHER_BRANCH_REF),
+            Some(add_ref),
             &signature(),
             &signature(),
             &format!(
@@ -837,6 +839,26 @@ fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_another_loca
         Error::SubtreeTrailerMalformed { reason: SubtreeTrailerRejection::SplitCommitInvalid, .. }
     ));
     assert!(destination.find_reference(SPLIT_TARGET_REF).is_err());
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_another_local_branch() {
+    assert_upstream_added_on_ref_is_protected(OTHER_BRANCH_REF);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_on_a_slashed_branch() {
+    assert_upstream_added_on_ref_is_protected(SLASHED_BRANCH_REF);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_only_on_a_remote_tracking_ref() {
+    assert_upstream_added_on_ref_is_protected(REMOTE_TRACKING_REF);
+}
+
+#[test]
+fn push_subtree_refuses_a_split_trailer_naming_an_upstream_added_only_under_a_tag() {
+    assert_upstream_added_on_ref_is_protected(TAG_REF);
 }
 
 #[test]

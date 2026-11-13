@@ -303,22 +303,48 @@ impl SettingsView {
         cx.notify();
     }
 
+    pub fn reload_accounts(&mut self, cx: &mut Context<Self>) {
+        if self.managed_page() == Some(ManagedPage::GitAccounts) {
+            self.load_managed(ManagedPage::GitAccounts, cx);
+        }
+    }
+
     fn load_managed(&mut self, page: ManagedPage, cx: &mut Context<Self>) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
         let (jobs, messages) = (self.jobs.clone(), self.messages.clone());
         let loading = backend.load(page, self.repository.as_deref());
+        let trackers = (page == ManagedPage::GitAccounts).then(|| backend.load_trackers());
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             let outcome = track(&jobs, &messages, copy::JOB_LOADING_MANAGED, loading, cx).await;
+            let tracker_outcome = match trackers {
+                Some(listing) => {
+                    Some(track(&jobs, &messages, copy::JOB_LOADING_MANAGED, listing, cx).await)
+                }
+                None => None,
+            };
             let Some(view) = this.upgrade() else {
                 return;
             };
             view.update(cx, |view, cx| match outcome {
-                Ok(rows) => {
+                Ok(mut rows) => {
                     view.messages.update(cx, |messages, cx| {
                         messages.dismiss_group(copy::MANAGED_LOAD_GROUP, cx)
                     });
+                    match tracker_outcome {
+                        Some(Ok(tracker_rows)) => rows.extend(tracker_rows),
+                        Some(Err(error)) => report_to(
+                            &view.messages,
+                            copy::MANAGED_LOAD_GROUP,
+                            MessageKind::SettingsFailed,
+                            Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
+                            copy::TRACKERS_LOAD_FAILED,
+                            error.to_string(),
+                            cx,
+                        ),
+                        None => {}
+                    }
                     if view.managed_page() == Some(page) {
                         view.managed = Some((page, ManagedState::Loaded(rows)));
                     }
@@ -329,6 +355,17 @@ impl SettingsView {
                         view.managed = Some((page, ManagedState::Failed));
                     }
                     cx.notify();
+                    if let Some(Err(tracker_error)) = tracker_outcome {
+                        report_to(
+                            &view.messages,
+                            copy::MANAGED_LOAD_GROUP,
+                            MessageKind::SettingsFailed,
+                            Some(copy::TRACKERS_LOAD_FAILED.to_owned()),
+                            copy::TRACKERS_LOAD_FAILED,
+                            tracker_error.to_string(),
+                            cx,
+                        );
+                    }
                     report_to(
                         &view.messages,
                         copy::MANAGED_LOAD_GROUP,
@@ -345,6 +382,11 @@ impl SettingsView {
     }
 
     pub fn run_managed(&mut self, command: ManagedCommand, cx: &mut Context<Self>) {
+        if let ManagedCommand::BeginRemoveTracker(tracker) = &command {
+            self.accounts.begin_tracker_removal(tracker.clone());
+            cx.notify();
+            return;
+        }
         if self.models.busy.blocks(&command) || self.run_model_view_command(&command, cx) {
             return;
         }

@@ -1,8 +1,9 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, WeakEntity};
+use gpui::{AsyncApp, ClipboardItem, Context, Div, KeyDownEvent, ParentElement, WeakEntity};
 use shared_errors::Error;
+use shared_types::TrackerConnection;
 use shared_types::provider::{ProviderKind, ProviderSignInState, ProviderSignInStatus};
 
 use super::{ProviderAccountsChanged, SettingsView, report_to};
@@ -12,10 +13,10 @@ use crate::element_ids::{KEY_ENTER, KEY_ESCAPE, KEY_TAB};
 use crate::jobs::{JobOutcome, track};
 use crate::messages::MessageKind;
 use crate::model::{
-    AccountAction, AccountForm, AccountRequest, ManagedPage, ManagedState, SignInAvailability,
-    sign_in_failure_detail, sign_in_finished,
+    AccountAction, AccountForm, AccountRequest, ManagedCommand, ManagedPage, ManagedState,
+    ManagementConfirmation, SignInAvailability, sign_in_failure_detail, sign_in_finished,
 };
-use crate::organisms::account_connect;
+use crate::organisms::{account_connect, confirmation_card};
 
 const SIGN_IN_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const SIGN_IN_KIND: ProviderKind = ProviderKind::GitHub;
@@ -30,11 +31,16 @@ pub(super) struct AccountsState {
     form: AccountForm,
     sign_in: Option<SignInProgress>,
     beginning: bool,
+    removing_tracker: Option<TrackerConnection>,
 }
 
 impl AccountsState {
     pub(super) fn unfocus(&mut self) {
         self.form.focus(None);
+    }
+
+    pub(super) fn begin_tracker_removal(&mut self, tracker: TrackerConnection) {
+        self.removing_tracker = Some(tracker);
     }
 }
 
@@ -46,6 +52,18 @@ impl SettingsView {
         });
         let no_accounts =
             matches!(self.managed_state(), Some(ManagedState::Loaded(rows)) if rows.is_empty());
+        let confirmation = self.accounts.removing_tracker.as_ref().map(|tracker| {
+            let (confirm_entity, cancel_entity) = (cx.entity(), cx.entity());
+            confirmation_card(
+                ManagementConfirmation::remove_tracker(tracker.label.clone()),
+                Box::new(move |_, _, cx| {
+                    confirm_entity.update(cx, |view, cx| view.confirm_tracker_removal(cx))
+                }),
+                Box::new(move |_, _, cx| {
+                    cancel_entity.update(cx, |view, cx| view.cancel_tracker_removal(cx))
+                }),
+            )
+        });
         account_connect(
             &self.accounts.form,
             self.accounts.form.visible(no_accounts),
@@ -55,6 +73,19 @@ impl SettingsView {
             )),
             &on_action,
         )
+        .children(confirmation)
+    }
+
+    fn confirm_tracker_removal(&mut self, cx: &mut Context<Self>) {
+        if let Some(tracker) = self.accounts.removing_tracker.take() {
+            self.run_managed(ManagedCommand::RemoveTracker(tracker), cx);
+        }
+        cx.notify();
+    }
+
+    fn cancel_tracker_removal(&mut self, cx: &mut Context<Self>) {
+        self.accounts.removing_tracker = None;
+        cx.notify();
     }
 
     pub fn account_action(&mut self, action: AccountAction, cx: &mut Context<Self>) {

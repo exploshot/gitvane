@@ -209,6 +209,17 @@ pub struct ManagementConfirmation {
     pub subject: String,
 }
 
+impl ManagementConfirmation {
+    pub fn remove_tracker(label: String) -> Self {
+        Self {
+            title: copy::REPO_SETTINGS_REMOVE_TRACKER_TITLE,
+            warning: copy::REPO_SETTINGS_REMOVE_TRACKER_WARNING,
+            confirm: copy::REPO_SETTINGS_REMOVE,
+            subject: label,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ManagementPlan {
     pub operation: MutationOperation,

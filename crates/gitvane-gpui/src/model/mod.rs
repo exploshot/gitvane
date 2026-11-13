@@ -172,7 +172,7 @@ pub use local_review::{
 pub use managed::{
     CliGate, EngineOutcome, ManagedAction, ManagedCommand, ManagedDetail, ManagedPage, ManagedRow,
     ManagedState, ModelBusy, ModelLogin, about_rows, agent_status_rows, cli_gate, git_account_rows,
-    guest_layer_rows, layer_rows, model_provider_rows,
+    guest_layer_rows, layer_rows, model_provider_rows, tracker_rows,
 };
 pub use management::{
     BranchStart, DEFAULT_STALE_AFTER_DAYS, HEAD_START_POINT, ManagementAction, ManagementBatch,

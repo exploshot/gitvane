@@ -18,6 +18,7 @@ use shared_types::provider::{
 use shared_types::user_guest_layer::UserLayerBuildRequest;
 use shared_types::{
     AgentSettingsStatus, RepositoryCommandOptions, TrackerConnection, TrackerSource,
+    derive_tracker_connection,
 };
 use store::{AccountRegistryMutation, SqlStore, StoreHandle};
 use tokio::runtime::Handle;
@@ -29,6 +30,7 @@ use crate::model::{
     CommandKind, CommandReport, CommandsModel, EngineOutcome, ManagedCommand, ManagedPage,
     ManagedRow, ModelLogin, TrackerRequest, about_rows, engine_rows, fetch_outcome_rows,
     git_account_rows, guest_layer_rows, layer_rows, model_provider_rows, push_outcome_rows,
+    tracker_rows,
 };
 use crate::remote::RemoteRuntime;
 use crate::runtime::{RepositoryRuntime, RuntimeFuture, run_on};
@@ -317,8 +319,9 @@ impl ManagedBackend {
     pub fn connect_tracker(&self, request: TrackerRequest) -> RuntimeFuture<()> {
         let service = Arc::clone(&self.trackers);
         run_on(&self.handle, async move {
-            let TrackerRequest { connection, email, token } = request;
-            match (connection.source, email) {
+            let TrackerRequest { source, base_url, email, token } = request;
+            let connection = derive_tracker_connection(source, &base_url)?;
+            match (source, email) {
                 (TrackerSource::YouTrack, _) => {
                     connect_impl(&service, connection, token).await.map(|_| ())
                 }
@@ -344,6 +347,13 @@ impl ManagedBackend {
                 provider.disconnect(&id).await?;
             }
             Ok(())
+        })
+    }
+
+    pub fn load_trackers(&self) -> RuntimeFuture<Vec<ManagedRow>> {
+        let trackers = Arc::clone(&self.trackers);
+        run_on(&self.handle, async move {
+            list_connections_impl(&trackers).await.map(|connected| tracker_rows(&connected))
         })
     }
 
@@ -415,6 +425,7 @@ impl ManagedBackend {
     ) -> RuntimeFuture<Option<EngineOutcome>> {
         let store = Arc::clone(&self.store);
         let provider = Arc::clone(&self.provider);
+        let trackers = Arc::clone(&self.trackers);
         let data_dir = self.data_dir.clone();
         let engine = self.engine.clone();
         let repository = repository.map(Path::to_path_buf);
@@ -422,6 +433,9 @@ impl ManagedBackend {
             let root = model_providers::model_provider_profile_root(&data_dir);
             match command {
                 ManagedCommand::Disconnect(id) => provider.disconnect(&id).await.map(|()| None),
+                ManagedCommand::RemoveTracker(connection) => {
+                    disconnect_impl(&trackers, connection).await.map(|_| None)
+                }
                 ManagedCommand::SetModelEnabled { account: id, enabled, revision } => {
                     let mutation =
                         AccountRegistryMutation::SetEnabled { account: account(id)?, enabled };
@@ -460,6 +474,7 @@ impl ManagedBackend {
                 }
                 ManagedCommand::BeginRenameModel { .. }
                 | ManagedCommand::BeginRemoveModel { .. }
+                | ManagedCommand::BeginRemoveTracker(_)
                 | ManagedCommand::ConnectModel(_)
                 | ManagedCommand::SignInModel { .. }
                 | ManagedCommand::CancelModelLogin(_)

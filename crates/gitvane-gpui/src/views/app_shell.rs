@@ -258,6 +258,12 @@ impl AppShell {
         }
     }
 
+    fn reload_settings_accounts(&self, cx: &mut Context<Self>) {
+        if let Some(settings) = &self.settings {
+            settings.update(cx, |settings, cx| settings.reload_accounts(cx));
+        }
+    }
+
     fn provider_accounts_changed(&mut self, cx: &mut Context<Self>) {
         self.relink_open_repositories(cx);
         if let Some(panel) = self.dashboard.read(cx).pull_request_panel().cloned() {
@@ -957,7 +963,10 @@ impl AppShell {
                 let path = path.clone();
                 this.dashboard.update(cx, |dashboard, cx| dashboard.open_recent(path, cx))
             }
-            RepositoryEvent::AccountsChanged => this.provider_accounts_changed(cx),
+            RepositoryEvent::AccountsChanged => {
+                this.provider_accounts_changed(cx);
+                this.reload_settings_accounts(cx);
+            }
             RepositoryEvent::PickRepository => {
                 this.dashboard.update(cx, |dashboard, cx| dashboard.pick_and_open(cx))
             }

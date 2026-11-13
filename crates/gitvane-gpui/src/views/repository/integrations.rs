@@ -47,15 +47,18 @@ impl RepositoryView {
             stored(RepositorySettingsModel::set_accounts),
             cx,
         );
-        if let Some(backend) = &self.integrations.backend {
-            let listing = backend.trackers();
-            self.spawn_settings_read(
-                copy::JOB_LOADING_TRACKERS,
-                copy::TRACKERS_LOAD_FAILED,
-                listing,
-                stored(RepositorySettingsModel::set_trackers),
-                cx,
-            );
+        match &self.integrations.backend {
+            Some(backend) => {
+                let listing = backend.trackers();
+                self.spawn_settings_read(
+                    copy::JOB_LOADING_TRACKERS,
+                    copy::TRACKERS_LOAD_FAILED,
+                    listing,
+                    stored(RepositorySettingsModel::set_trackers),
+                    cx,
+                );
+            }
+            None => self.report_integrations_unavailable(copy::TRACKERS_LOAD_FAILED, cx),
         }
     }
 
@@ -134,6 +137,7 @@ impl RepositoryView {
                 return;
             }
         };
+        self.integrations.form.clear_token();
         let (connecting, failure) = match request {
             AccountRequest::Provider(request) => {
                 (backend.connect(request), copy::ACCOUNT_CONNECT_FAILED)
@@ -223,11 +227,9 @@ impl RepositoryView {
             let outcome = track(&jobs, &messages, job, change, cx).await;
             if let Some(view) = this.upgrade() {
                 view.update(cx, |view, cx| {
-                    view.integrations.form.clear_token();
                     match outcome {
                         Ok(()) => {
                             on_success(&mut view.integrations.form);
-                            view.load_integrations(cx);
                             cx.emit(RepositoryEvent::AccountsChanged);
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),

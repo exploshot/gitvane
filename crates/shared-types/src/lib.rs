@@ -1742,7 +1742,8 @@ pub use issue_tracker::{
     TrackerConnection, TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome,
     TrackerIssueOutcome, TrackerIssuePreview, TrackerLatestComment, TrackerLinkedIssue,
     TrackerProject, TrackerProjectLookupFailure, TrackerSource, TrackerStateCategory,
-    TrackerSubtaskProgress, TrackerUnavailableReason, validate_tracker_connection,
+    TrackerSubtaskProgress, TrackerUnavailableReason, derive_tracker_connection,
+    validate_tracker_connection,
 };
 
 mod repository_provider_link;

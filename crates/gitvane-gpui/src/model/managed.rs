@@ -12,7 +12,7 @@ use shared_types::agent_runtime::IsolationClass;
 use shared_types::provider::ProviderTokenKind;
 use shared_types::settings_schema::{AGENT_CLI_KEYS, CLAUDE_CODE_CLI_OPTION, CODEX_CLI_OPTION};
 use shared_types::user_guest_layer::UserLayerStatus;
-use shared_types::{AgentSettingsStatus, StoreIdentity};
+use shared_types::{AgentSettingsStatus, StoreIdentity, TrackerConnection, TrackerSource};
 use workspace_runtime::guest_layers::GuestLayerStatus;
 
 use crate::copy;
@@ -20,6 +20,8 @@ use crate::element_ids;
 use crate::model::times::message_label;
 use crate::model::{CommandKind, CommandReport};
 use crate::theme;
+
+const TRACKER_ROW_PREFIX: &str = "tracker:";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ManagedPage {
@@ -45,6 +47,8 @@ impl ManagedPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ManagedCommand {
     Disconnect(String),
+    RemoveTracker(TrackerConnection),
+    BeginRemoveTracker(TrackerConnection),
     SetModelEnabled {
         account: String,
         enabled: bool,
@@ -153,7 +157,7 @@ impl ManagedCommand {
     }
 
     pub fn changes_provider_accounts(&self) -> bool {
-        matches!(self, Self::Disconnect(_))
+        matches!(self, Self::Disconnect(_) | Self::RemoveTracker(_))
     }
 
     pub fn builds_layer(&self) -> bool {
@@ -294,6 +298,27 @@ pub fn git_account_rows(accounts: &SavedAccounts) -> Vec<ManagedRow> {
         )
     });
     saved.chain(unavailable).collect()
+}
+
+pub fn tracker_rows(trackers: &[TrackerConnection]) -> Vec<ManagedRow> {
+    trackers
+        .iter()
+        .map(|tracker| {
+            let kind = match tracker.source {
+                TrackerSource::YouTrack => copy::ACCOUNT_YOUTRACK,
+                TrackerSource::Jira => copy::ACCOUNT_JIRA,
+            };
+            row(
+                format!("{TRACKER_ROW_PREFIX}{}", tracker.connection_id),
+                &tracker.label,
+                copy::account_detail(&tracker.base_url, kind, None),
+                vec![action(
+                    copy::ACTION_REMOVE,
+                    ManagedCommand::BeginRemoveTracker(tracker.clone()),
+                )],
+            )
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -50,7 +50,7 @@ pub fn consequence_confirmation(
         .child(section_title(text.title))
         .child(muted_text(SharedString::from(text.subject.clone())))
         .child(muted_text(text.warning))
-        .children(consequence.lines.iter().map(|line| muted_text(SharedString::from(line.clone()))))
+        .children(consequence.lines.iter().cloned().map(muted_text))
         .children(
             (!consequence.blockers.is_empty())
                 .then(|| muted_text(copy::CONSEQUENCE_BLOCKERS_HEADING).text_color(danger)),
@@ -59,7 +59,8 @@ pub fn consequence_confirmation(
             consequence
                 .blockers
                 .iter()
-                .map(|blocker| muted_text(SharedString::from(blocker.clone())).text_color(danger)),
+                .cloned()
+                .map(|blocker| muted_text(blocker).text_color(danger)),
         )
         .child(
             div()

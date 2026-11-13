@@ -230,6 +230,20 @@ impl ManagementRefusal {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ConsequenceRequest {
+    pub operation: DestructiveOperation,
+    pub worktree_path: String,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone)]
+struct TrackedConsequence {
+    worktree_path: String,
+    generation: u64,
+    view: ConsequenceView,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagementConfirmation {
     pub title: &'static str,
@@ -325,7 +339,8 @@ pub struct ManagementModel {
     health: HealthControls,
     remotes: Vec<RemoteEntry>,
     pending: Option<Pending>,
-    consequence: Option<(String, ConsequenceRead)>,
+    consequence: Option<TrackedConsequence>,
+    consequence_generation: u64,
 }
 
 impl ManagementModel {
@@ -337,6 +352,7 @@ impl ManagementModel {
         self.tab = Some(tab);
         self.clear_drafts();
         self.pending = None;
+        self.consequence = None;
         match tab {
             ManagementTab::Submodules => self.inspection = None,
             ManagementTab::Worktrees => self.leases = None,
@@ -351,6 +367,7 @@ impl ManagementModel {
     pub fn close(&mut self) {
         *self = Self {
             remotes: std::mem::take(&mut self.remotes),
+            consequence_generation: self.consequence_generation,
             worktrees: self.worktrees.take(),
             leases: self.leases.take(),
             submodules: self.submodules.take(),
@@ -544,7 +561,7 @@ impl ManagementModel {
         self.pending = Some(Pending::RemoveWorktree(index));
     }
 
-    pub fn request_removal_with_branch(&mut self, index: usize) -> Option<DestructiveOperation> {
+    pub fn request_removal_with_branch(&mut self, index: usize) -> Option<ConsequenceRequest> {
         self.pending = Some(Pending::RemoveWorktreeWithBranch(index));
         self.consequence = None;
         let worktree = self.worktrees.as_ref()?.listed()?.get(index)?;
@@ -552,26 +569,42 @@ impl ManagementModel {
             worktree_path: worktree.path.clone(),
             branch_name: worktree.branch_name.clone()?,
         };
-        self.consequence = Some((worktree.path.clone(), ConsequenceRead::Pending));
-        Some(operation)
+        let worktree_path = worktree.path.clone();
+        self.consequence_generation = self.consequence_generation.saturating_add(1);
+        let generation = self.consequence_generation;
+        self.consequence = Some(TrackedConsequence {
+            worktree_path: worktree_path.clone(),
+            generation,
+            view: ConsequenceView::of(&ConsequenceRead::Pending),
+        });
+        Some(ConsequenceRequest { operation, worktree_path, generation })
     }
 
-    pub fn set_consequence(&mut self, operation: &DestructiveOperation, read: ConsequenceRead) {
-        let DestructiveOperation::RemoveWorktreeWithBranch { worktree_path, .. } = operation else {
-            return;
-        };
+    pub fn set_consequence(&mut self, worktree_path: &str, generation: u64, read: ConsequenceRead) {
         match self.consequence.as_mut() {
-            Some((pending_path, slot)) if pending_path == worktree_path => *slot = read,
+            Some(tracked)
+                if tracked.generation == generation && tracked.worktree_path == worktree_path =>
+            {
+                tracked.view = ConsequenceView::of(&read);
+            }
             _ => {}
         }
     }
 
     pub fn consequence_view(&self) -> ConsequenceView {
-        match (self.pending, &self.consequence) {
-            (Some(Pending::RemoveWorktreeWithBranch(_)), Some((_, read))) => {
-                ConsequenceView::of(read)
+        self.pending
+            .map_or_else(ConsequenceView::none, |pending| self.consequence_view_for(pending))
+    }
+
+    fn consequence_view_for(&self, pending: Pending) -> ConsequenceView {
+        let Pending::RemoveWorktreeWithBranch(index) = pending else {
+            return ConsequenceView::none();
+        };
+        match &self.consequence {
+            Some(tracked) if self.worktree_path(index) == Some(tracked.worktree_path.as_str()) => {
+                tracked.view.clone()
             }
-            _ => ConsequenceView::none(),
+            _ => ConsequenceView::unconfirmed(),
         }
     }
 
@@ -599,7 +632,7 @@ impl ManagementModel {
         match pending {
             Pending::RemoveWorktree(index) => !self.worktree_clear(index),
             Pending::RemoveWorktreeWithBranch(index) => {
-                !self.worktree_clear(index) || !self.consequence_view().confirmable
+                !self.worktree_clear(index) || !self.consequence_view_for(pending).confirmable
             }
             Pending::Prune => !self.leases_confirmed(),
             Pending::BreakLease(_)
@@ -675,6 +708,7 @@ impl ManagementModel {
 
     pub fn cancel(&mut self) {
         self.pending = None;
+        self.consequence = None;
     }
 
     pub fn confirmation(&self, stashes: &[StashEntry]) -> Option<ManagementConfirmation> {
@@ -758,10 +792,12 @@ impl ManagementModel {
     }
 
     pub fn confirm(&mut self, stashes: &[StashEntry]) -> Option<ManagementPlan> {
-        let pending = self.pending.take()?;
+        let pending = self.pending?;
         if self.blocked(pending) {
             return None;
         }
+        self.pending = None;
+        self.consequence = None;
         match pending {
             Pending::RemoveWorktree(index) => {
                 self.worktrees.as_ref()?.listed()?.get(index).map(remove_worktree_plan)

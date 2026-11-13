@@ -1,3 +1,4 @@
+use gpui::SharedString;
 use shared_types::{ConsequenceBlocker, OperationConsequence};
 
 use super::rebase::short_oid;
@@ -12,8 +13,8 @@ pub enum ConsequenceRead {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsequenceView {
-    pub lines: Vec<String>,
-    pub blockers: Vec<String>,
+    pub lines: Vec<SharedString>,
+    pub blockers: Vec<SharedString>,
     pub confirmable: bool,
 }
 
@@ -22,21 +23,28 @@ impl ConsequenceView {
         Self { lines: Vec::new(), blockers: Vec::new(), confirmable: true }
     }
 
+    pub fn unconfirmed() -> Self {
+        Self { confirmable: false, ..Self::none() }
+    }
+
     pub fn of(read: &ConsequenceRead) -> Self {
         match read {
-            ConsequenceRead::Pending | ConsequenceRead::Failed => {
-                Self { confirmable: false, ..Self::none() }
-            }
+            ConsequenceRead::Pending | ConsequenceRead::Failed => Self::unconfirmed(),
             ConsequenceRead::Ready(consequence) => Self {
                 lines: consequence_lines(consequence),
-                blockers: consequence.blockers.iter().map(blocker_sentence).collect(),
+                blockers: consequence
+                    .blockers
+                    .iter()
+                    .map(blocker_sentence)
+                    .map(Into::into)
+                    .collect(),
                 confirmable: consequence.blockers.is_empty(),
             },
         }
     }
 }
 
-fn consequence_lines(consequence: &OperationConsequence) -> Vec<String> {
+fn consequence_lines(consequence: &OperationConsequence) -> Vec<SharedString> {
     let commits = consequence
         .discarded_commits
         .iter()
@@ -56,6 +64,7 @@ fn consequence_lines(consequence: &OperationConsequence) -> Vec<String> {
             std::iter::once(copy::consequence_heading(label, entries.len())).chain(entries)
         })
         .chain(consequence.truncated.then(|| copy::CONSEQUENCE_TRUNCATED.to_owned()))
+        .map(Into::into)
         .collect()
 }
 

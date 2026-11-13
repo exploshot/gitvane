@@ -3,7 +3,6 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{App, AsyncApp, Context, Div, KeyDownEvent, WeakEntity, Window, div};
-use shared_types::DestructiveOperation;
 use workspace_runtime::mutations::MutationResult;
 
 use super::{RepositoryEvent, RepositoryState, RepositoryView};
@@ -12,8 +11,9 @@ use crate::copy;
 use crate::jobs::track;
 use crate::messages::MessageSeverity;
 use crate::model::{
-    BranchStart, ConsequenceRead, Listing, ManagementAction, ManagementBatch, ManagementInput,
-    ManagementModel, ManagementPlan, ManagementTab, RepositorySettingsTab, RepositorySubview,
+    BranchStart, ConsequenceRead, ConsequenceRequest, Listing, ManagementAction, ManagementBatch,
+    ManagementInput, ManagementModel, ManagementPlan, ManagementTab, RepositorySettingsTab,
+    RepositorySubview,
 };
 use crate::organisms::{
     ManagementForm, ManagementHandler, management_form, management_panel, management_toolbar,
@@ -62,8 +62,8 @@ impl RepositoryView {
             }
             ManagementAction::RemoveWorktree(index) => self.management.request_removal(index),
             ManagementAction::RemoveWorktreeWithBranch(index) => {
-                if let Some(operation) = self.management.request_removal_with_branch(index) {
-                    self.load_consequence(operation, cx);
+                if let Some(request) = self.management.request_removal_with_branch(index) {
+                    self.load_consequence(request, cx);
                 }
             }
             ManagementAction::PruneWorktrees => self.management.request_prune(),
@@ -281,8 +281,9 @@ impl RepositoryView {
         .detach();
     }
 
-    fn load_consequence(&mut self, operation: DestructiveOperation, cx: &mut Context<Self>) {
-        let reading = self.runtime.preview_destructive(self.path.clone(), operation.clone());
+    fn load_consequence(&mut self, request: ConsequenceRequest, cx: &mut Context<Self>) {
+        let ConsequenceRequest { operation, worktree_path, generation } = request;
+        let reading = self.runtime.preview_destructive(self.path.clone(), operation);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
@@ -296,7 +297,7 @@ impl RepositoryView {
                             ConsequenceRead::Failed
                         }
                     };
-                    view.management.set_consequence(&operation, read);
+                    view.management.set_consequence(&worktree_path, generation, read);
                     cx.notify();
                 });
             }

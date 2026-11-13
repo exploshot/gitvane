@@ -3253,6 +3253,12 @@ impl RepositoryView {
             },
             &on_layout,
         )
+        .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
+            if this.dependency_card.open().is_some() {
+                this.dismiss_dependency_card();
+                cx.notify();
+            }
+        }))
         .children(dependency_card);
         match self.source.path() {
             Some(path) if history && self.source.open_editor() => {

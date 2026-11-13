@@ -1,6 +1,7 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, SharedString, div, px, rgb};
+use gpui::{Div, SharedString, div, px, rgb};
 
+use super::hovercard_frame::hovercard_frame;
 use crate::atoms::{HoverHandler, IconName, avatar, icon, pressable, ref_chip};
 use crate::copy;
 use crate::element_ids::{
@@ -8,7 +9,7 @@ use crate::element_ids::{
     COMMIT_CARD_STATUS_SELECTOR, commit_card_copy_selector, commit_card_ref_selector,
 };
 use crate::model::CommitCardView;
-use crate::molecules::HashAction;
+use crate::molecules::{HashAction, hovercard_header};
 use crate::theme;
 
 pub struct CommitHovercard<'a> {
@@ -108,22 +109,11 @@ fn refs(card: &CommitCardView, on_copy: &HashAction) -> Option<Div> {
 pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
     let CommitHovercard { card, pinned, copied, on_copy, on_hover } = props;
     let palette = theme::palette();
-    let header = div()
+    let header = hovercard_header()
         .flex()
         .items_start()
         .gap(px(theme::COMMIT_CARD_IDENTITY_GAP_PX))
-        .px(px(theme::COMMIT_CARD_HEADER_PADDING_X_PX))
-        .py(px(theme::COMMIT_CARD_HEADER_PADDING_Y_PX))
-        .border_b_1()
-        .border_color(rgb(palette.border))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(theme::COMMIT_CARD_SUMMARY_TEXT_PX))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(card.summary.clone()),
-        )
+        .child(div().flex_1().min_w_0().child(card.summary.clone()))
         .children(pinned.then(|| {
             div()
                 .debug_selector(|| COMMIT_CARD_PIN_SELECTOR.to_owned())
@@ -173,15 +163,11 @@ pub fn commit_hovercard(props: CommitHovercard) -> impl IntoElement {
         .child(parents(card, on_copy))
         .children(refs(card, on_copy))
         .children(status);
-    div()
-        .id(COMMIT_CARD_ID)
-        .debug_selector(|| COMMIT_CARD_ID.to_owned())
-        .on_hover(move |hovered, window, cx| on_hover(hovered, window, cx))
-        .child(
-            div()
-                .debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned())
-                .text_size(px(theme::COMMIT_CARD_TEXT_PX))
-                .child(header)
-                .child(content),
-        )
+    hovercard_frame(COMMIT_CARD_ID, on_hover).child(
+        div()
+            .debug_selector(|| COMMIT_CARD_ROOT_SELECTOR.to_owned())
+            .text_size(px(theme::COMMIT_CARD_TEXT_PX))
+            .child(header)
+            .child(content),
+    )
 }

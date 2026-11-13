@@ -302,3 +302,20 @@ test('an exec failure whose output contains a not-found id stays a normal failur
     return true
   })
 })
+
+test('a nested report keeps an exec failure and its sibling untouched', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
+  const inner = () => verifyLanes([
+    { name: 'exec', run: async () => { throw execError } },
+    { name: 'sibling', run: async () => { throw new Error('sibling red') } },
+  ], { ...OPTIONS, reportAll: true })
+  let innerMessage
+  await assert.rejects(inner(), error => { innerMessage = error.message; return true })
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.ok(error.message.includes(innerMessage))
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
+    return true
+  })
+})

@@ -1097,6 +1097,42 @@ pub const STACK_TOGGLE_ID: &str = "stack-toggle";
 pub const STACK_PANEL_SELECTOR: &str = "stack-panel";
 pub const STACK_EMPTY_SELECTOR: &str = "stack-empty";
 pub const STACK_UNAVAILABLE_SELECTOR: &str = "stack-unavailable";
+pub const STACK_RAIL_SELECTOR: &str = "stack-rail";
+pub const STACK_TITLE_SELECTOR: &str = "stack-title";
+pub const STACK_PROVENANCE_SELECTOR: &str = "stack-provenance";
+pub const STACK_SUBTITLE_SELECTOR: &str = "stack-subtitle";
+pub const STACK_SUMMARY_SELECTOR: &str = "stack-summary";
+pub const STACK_UPDATED_SELECTOR: &str = "stack-updated";
+pub const STACK_TABLE_SELECTOR: &str = "stack-table";
+pub const STACK_INSPECTOR_SELECTOR: &str = "stack-inspector";
+pub const STACK_TIMELINE_SELECTOR: &str = "stack-timeline";
+pub const STACK_RESTACK_SUBTREE_ID: &str = "stack-restack-subtree";
+pub const STACK_WALK_PREVIOUS_ID: &str = "stack-walk-previous";
+pub const STACK_WALK_NEXT_ID: &str = "stack-walk-next";
+pub const STACK_WALK_POSITION_SELECTOR: &str = "stack-walk-position";
+pub const STACK_RAIL_COLUMN_ID: &str = "stack-rail-column";
+pub const STACK_CENTRE_COLUMN_ID: &str = "stack-centre-column";
+pub const STACK_SIDE_COLUMN_ID: &str = "stack-side-column";
+pub const STACK_CENTRE_SELECTOR: &str = "stack-centre";
+const STACK_MODE_PREFIX: &str = "stack-mode-";
+const STACK_TABLE_ROW_PREFIX: &str = "stack-table-row-";
+const STACK_CARD_PREFIX: &str = "stack-card-";
+const STACK_INSPECTOR_FIELD_PREFIX: &str = "stack-inspector-field-";
+pub fn stack_mode_id(index: usize) -> String {
+    format!("{STACK_MODE_PREFIX}{index}")
+}
+pub fn stack_table_row_id(index: usize) -> String {
+    format!("{STACK_TABLE_ROW_PREFIX}{index}")
+}
+pub fn stack_table_cell_id(index: usize, column: &str) -> String {
+    format!("{STACK_TABLE_ROW_PREFIX}{index}-{column}")
+}
+pub fn stack_card_part_id(index: usize, part: &str) -> String {
+    format!("{STACK_CARD_PREFIX}{index}-{part}")
+}
+pub fn stack_inspector_field_id(slug: &str) -> String {
+    format!("{STACK_INSPECTOR_FIELD_PREFIX}{slug}")
+}
 pub const STACK_INPUT_ID: &str = "stack-input";
 pub const STACK_TRUNK_INPUT_ID: &str = "stack-trunk-input";
 pub const STACK_INITIAL_INPUT_ID: &str = "stack-initial-input";

@@ -110,11 +110,18 @@ pub async fn preview_restack(
     session: &DashboardSession,
     path: PathBuf,
     stack: Stack,
+    root_branch: Option<String>,
 ) -> Result<StackPreview> {
     let identity = session.stack_identity(&path)?;
     let repo_path = stack_commands::path_to_utf8_owned(&path)?;
     run_blocking(STACK_PANEL_READ, move || {
-        stack_commands::preview_stack_restack_impl(&STACK_SERVICES, repo_path, stack, identity)
+        stack_commands::preview_stack_subtree_restack_impl(
+            &STACK_SERVICES,
+            repo_path,
+            stack,
+            identity,
+            root_branch,
+        )
     })
     .await
 }

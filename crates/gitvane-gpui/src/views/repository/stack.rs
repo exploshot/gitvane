@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
@@ -11,6 +12,7 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
+use crate::model::times::epoch_seconds;
 use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
 use crate::organisms::{StackHandler, stack_panel};
 
@@ -30,6 +32,15 @@ impl RepositoryView {
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
+            StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
+            StackAction::SetMode(mode) => self.stack.set_mode(mode),
+            StackAction::SelectBranch(index) => {
+                if let Err(refusal) = self.stack.focus_branch(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::WalkPrevious => self.step_stack_focus(false, cx),
+            StackAction::WalkNext => self.step_stack_focus(true, cx),
             StackAction::Apply => {
                 if let Err(refusal) = self.stack.request_apply() {
                     self.refuse_management(refusal.line(), cx);
@@ -78,6 +89,12 @@ impl RepositoryView {
         cx.notify();
     }
 
+    fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Err(refusal) = self.stack.step_focus(forward) {
+            self.refuse_management(refusal.line(), cx);
+        }
+    }
+
     fn reveal_stack_history(
         &mut self,
         index: usize,
@@ -110,7 +127,7 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(data) => view.stack.set_data(data),
+                        Ok(data) => view.stack.set_data(data, epoch_seconds(SystemTime::now())),
                         Err(error) => {
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
                         }
@@ -165,7 +182,7 @@ impl RepositoryView {
             .map(|field| self.stack_input(*field, window, cx))
             .collect();
         stack_panel(
-            &self.stack.body(),
+            &self.stack.body(epoch_seconds(SystemTime::now())),
             form,
             self.stack.form_subject(),
             self.stack.can_rename(),

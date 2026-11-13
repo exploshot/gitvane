@@ -1,14 +1,17 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{
+    AnyElement, App, Div, MouseButton, Pixels, Point, ScrollHandle, SharedString, Stateful, div,
+    px, rgb,
+};
 
 use crate::atoms::{SurfaceVariant, muted_text, scrolled_rows, surface, text_action, virtual_list};
 use crate::copy;
 use crate::element_ids::{
-    WORKING_EMPTY_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR, WORKING_TITLE_SELECTOR,
-    working_action_id, working_action_selector, working_bulk_id, working_ignore_id, working_row_id,
-    working_row_selector,
+    WORKING_EMPTY_SELECTOR, WORKING_HEADER_SELECTOR, WORKING_LIST_ID, WORKING_LIST_SELECTOR,
+    WORKING_TITLE_SELECTOR, working_action_id, working_action_selector, working_bulk_id,
+    working_ignore_id, working_row_id, working_row_selector,
 };
 use crate::model::{
     WorkingGroup, WorkingItem, WorkingRow, WorkingStatus, WorkingTreeModel, unavailable_line,
@@ -17,6 +20,7 @@ use crate::molecules::{changed_file_row, empty_state, panel_header};
 use crate::theme;
 
 pub type WorkingRowAction = Rc<dyn Fn(usize, &mut App)>;
+pub type WorkingRowContext = Rc<dyn Fn(usize, Point<Pixels>, &mut App)>;
 pub type WorkingGroupAction = Rc<dyn Fn(WorkingGroup, &mut App)>;
 
 pub struct WorkingTree<'a> {
@@ -30,6 +34,7 @@ pub struct WorkingActions {
     pub select: WorkingRowAction,
     pub toggle: WorkingRowAction,
     pub ignore: WorkingRowAction,
+    pub context: WorkingRowContext,
     pub bulk: WorkingGroupAction,
 }
 
@@ -70,9 +75,11 @@ fn file_row(
     let select = Rc::clone(&actions.select);
     let toggle = Rc::clone(&actions.toggle);
     let ignore = Rc::clone(&actions.ignore);
+    let context = Rc::clone(&actions.context);
     let ignorable = row.group == WorkingGroup::Unstaged;
     div()
         .debug_selector(move || working_row_selector(index))
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| context(index, event.position, cx))
         .flex()
         .size_full()
         .items_center()
@@ -89,6 +96,7 @@ fn file_row(
                 .debug_selector(move || working_action_selector(index))
                 .flex()
                 .flex_none()
+                .w(px(theme::WORKING_ACTION_COLUMN_PX))
                 .gap_3()
                 .px(px(theme::PANEL_PADDING_X_PX))
                 .children(ignorable.then(|| {
@@ -104,6 +112,41 @@ fn file_row(
                         toggle(index, cx)
                     })
                 })),
+        )
+        .into_any_element()
+}
+
+fn column_header() -> AnyElement {
+    let edge = px(theme::PANEL_PADDING_X_PX);
+    div()
+        .debug_selector(|| WORKING_HEADER_SELECTOR.to_owned())
+        .flex()
+        .items_center()
+        .border_b_1()
+        .border_color(rgb(theme::palette().border))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .gap(px(theme::FILE_ROW_GAP_PX))
+                .px(edge)
+                .child(
+                    div()
+                        .w(px(theme::FILE_STATUS_COLUMN_PX))
+                        .flex_none()
+                        .child(muted_text(SharedString::from(copy::WORKING_COLUMN_STATUS))),
+                )
+                .child(
+                    div().flex_1().child(muted_text(SharedString::from(copy::WORKING_COLUMN_PATH))),
+                ),
+        )
+        .child(
+            div()
+                .w(px(theme::WORKING_ACTION_COLUMN_PX))
+                .flex_none()
+                .px(edge)
+                .child(muted_text(SharedString::from(copy::WORKING_COLUMN_ACTION))),
         )
         .into_any_element()
 }
@@ -142,7 +185,14 @@ pub fn working_tree(props: &WorkingTree, filter: Stateful<Div>, actions: &Workin
         }
         WorkingStatus::Ready if props.model.filtered_out() => notice(copy::WORKING_NO_MATCH, None),
         WorkingStatus::Ready if props.model.is_empty() => notice(copy::WORKING_CLEAN, None),
-        WorkingStatus::Ready => list(props, actions),
+        WorkingStatus::Ready => div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(column_header())
+            .child(list(props, actions))
+            .into_any_element(),
     };
     surface(SurfaceVariant::Standard)
         .flex_1()

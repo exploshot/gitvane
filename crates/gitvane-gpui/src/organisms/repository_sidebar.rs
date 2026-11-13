@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{App, Div, ScrollHandle, SharedString, Stateful, div, px, rgb};
+use gpui::{App, Div, ScrollHandle, Stateful, div, px, rgb};
 
 use crate::atoms::{SurfaceVariant, surface};
 use crate::copy;
@@ -10,46 +10,83 @@ use crate::element_ids::{
     REPOSITORY_SIDEBAR_SCROLL_ID, REPOSITORY_SIDEBAR_SELECTOR, SIDEBAR_EMPTY_SELECTOR,
     SIDEBAR_SECTION_PREFIX, SIDEBAR_STICKY_SECTION_PREFIX,
 };
-use crate::model::{HeadChip, RefGroup, RefSection, RefSectionKind, SplitLayout, sticky_section};
+use crate::model::{
+    HeadChip, RefEntry, RefGroup, RefRowView, RefSection, RefSectionKind, SplitLayout, fold_rows,
+    folder_scope, sticky_section,
+};
 use crate::molecules::{
-    ContextRequest, empty_state, head_chip, ref_row, section_header, sidebar_header,
+    ContextRequest, HeaderButton, empty_state, group_heading, head_chip, ref_folder_row, ref_row,
+    remote_fetch_button, section_header, sidebar_header,
 };
 use crate::theme;
 
 pub type SelectRef = Rc<dyn Fn(&str, &mut App)>;
 pub type ToggleSidebar = Rc<dyn Fn(&mut App)>;
 pub type ToggleSection = Rc<dyn Fn(RefSectionKind, &mut App)>;
+pub type ToggleFolder = Rc<dyn Fn(&str, &mut App)>;
+pub type FetchRemote = Rc<dyn Fn(&str, &mut App)>;
+
+const FOLDED_SECTIONS: [RefSectionKind; 3] =
+    [RefSectionKind::Branches, RefSectionKind::Remotes, RefSectionKind::Tags];
+
+fn leaf_row(
+    row: &RefRowView,
+    depth: usize,
+    selected: Option<&str>,
+    indented: bool,
+    actions: &SidebarActions,
+) -> Div {
+    let handler = Rc::clone(&actions.select);
+    let request = Rc::clone(&actions.context);
+    let (id, context_id) = (row.id.clone(), row.id.clone());
+    div().pl(px(theme::REF_ROW_INDENT_PX * depth as f32)).child(ref_row(
+        row,
+        selected == Some(row.id.as_str()),
+        indented,
+        move |_, _, cx| handler(&id, cx),
+        move |event, _, cx| request(&context_id, event.position, cx),
+    ))
+}
+
+fn heading_row(
+    kind: RefSectionKind,
+    heading: &str,
+    can_fetch: bool,
+    actions: &SidebarActions,
+) -> Div {
+    let fetch = (kind == RefSectionKind::Remotes).then(|| {
+        let fetch = Rc::clone(&actions.fetch_remote);
+        let remote = heading.to_owned();
+        remote_fetch_button(heading, can_fetch, move |_, _, cx| fetch(&remote, cx))
+    });
+    group_heading(heading, fetch)
+}
 
 fn group(
+    kind: RefSectionKind,
     group: &RefGroup,
-    selected: Option<&str>,
-    on_select: &SelectRef,
-    on_context: &ContextRequest,
+    frame: &SidebarFrame,
+    actions: &SidebarActions,
 ) -> Div {
     let indented = group.heading.is_some();
-    div()
-        .flex()
-        .flex_col()
-        .children(group.heading.as_ref().map(|heading| {
-            div()
-                .px(px(theme::PANEL_PADDING_X_PX))
-                .py_1()
-                .text_xs()
-                .text_color(rgb(theme::palette().text_muted))
-                .child(SharedString::from(heading.clone()))
-        }))
-        .children(group.rows.iter().map(|row| {
-            let handler = Rc::clone(on_select);
-            let request = Rc::clone(on_context);
-            let (id, context_id) = (row.id.clone(), row.id.clone());
-            ref_row(
-                row,
-                selected == Some(row.id.as_str()),
-                indented,
-                move |_, _, cx| handler(&id, cx),
-                move |event, _, cx| request(&context_id, event.position, cx),
-            )
-        }))
+    let heading =
+        group.heading.as_ref().map(|heading| heading_row(kind, heading, frame.can_fetch, actions));
+    let rows = if FOLDED_SECTIONS.contains(&kind) {
+        let scope = folder_scope(kind.title(), group.heading.as_deref());
+        fold_rows(&scope, &group.rows, frame.collapsed_folders)
+    } else {
+        group.rows.iter().map(|row| RefEntry::Leaf { row: row.clone(), depth: 0 }).collect()
+    };
+    div().flex().flex_col().children(heading).children(rows.iter().map(|entry| match entry {
+        RefEntry::Folder(folder) => {
+            let toggle = Rc::clone(&actions.toggle_folder);
+            let key = folder.key.clone();
+            ref_folder_row(folder, move |_, _, cx| toggle(&key, cx)).into_any_element()
+        }
+        RefEntry::Leaf { row, depth } => {
+            leaf_row(row, *depth, frame.selected, indented, actions).into_any_element()
+        }
+    }))
 }
 
 fn header(
@@ -75,7 +112,7 @@ fn section(
     index: usize,
     section: &RefSection,
     expanded: bool,
-    selected: Option<&str>,
+    frame: &SidebarFrame,
     actions: &SidebarActions,
 ) -> Div {
     div()
@@ -84,10 +121,7 @@ fn section(
         .child(header(SIDEBAR_SECTION_PREFIX, index, section, expanded, &actions.toggle_section))
         .when(expanded, |body| {
             body.children(
-                section
-                    .groups
-                    .iter()
-                    .map(|entry| group(entry, selected, &actions.select, &actions.context)),
+                section.groups.iter().map(|entry| group(section.kind, entry, frame, actions)),
             )
         })
 }
@@ -126,6 +160,10 @@ pub struct SidebarActions {
     pub toggle: ToggleSidebar,
     pub new_branch: ToggleSidebar,
     pub toggle_section: ToggleSection,
+    pub toggle_folder: ToggleFolder,
+    pub fetch_remote: FetchRemote,
+    pub fetch_all: ToggleSidebar,
+    pub open_settings: ToggleSidebar,
 }
 
 pub struct SidebarFrame<'a> {
@@ -136,18 +174,21 @@ pub struct SidebarFrame<'a> {
     pub layout: &'a SplitLayout,
     pub scroll: &'a ScrollHandle,
     pub collapsed_sections: &'a HashSet<RefSectionKind>,
+    pub collapsed_folders: &'a HashSet<String>,
+    pub can_fetch: bool,
+    pub can_open_settings: bool,
 }
 
 pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarActions) -> Div {
     let collapsed = frame.layout.is_collapsed();
     let toggle = Rc::clone(&actions.toggle);
-    let new_branch = Rc::clone(&actions.new_branch);
     let header = sidebar_header(
         frame.name,
         collapsed,
-        frame.chip.is_some(),
         move |_, _, cx| toggle(cx),
-        move |_, _, cx| new_branch(cx),
+        header_button(frame.chip.is_some(), &actions.new_branch),
+        header_button(frame.can_fetch, &actions.fetch_all),
+        header_button(frame.can_open_settings, &actions.open_settings),
     );
     let shell = surface(SurfaceVariant::Island)
         .debug_selector(|| REPOSITORY_SIDEBAR_SELECTOR.to_owned())
@@ -173,7 +214,7 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
             .child(scroll_body(frame.scroll).pb(px(theme::SIDEBAR_BOTTOM_PADDING_PX)).children(
                 frame.sections.iter().enumerate().map(|(index, entry)| {
                     let expanded = !frame.collapsed_sections.contains(&entry.kind);
-                    section(index, entry, expanded, frame.selected, actions)
+                    section(index, entry, expanded, frame, actions)
                 }),
             ))
             .children(sticky_header(frame, actions))
@@ -197,6 +238,11 @@ pub fn repository_sidebar(filter: Div, frame: &SidebarFrame, actions: &SidebarAc
                 .child(filter),
         )
         .child(body)
+}
+
+fn header_button(enabled: bool, action: &ToggleSidebar) -> HeaderButton {
+    let action = Rc::clone(action);
+    HeaderButton { enabled, on_click: Box::new(move |_, _, cx| action(cx)) }
 }
 
 fn scroll_body(handle: &ScrollHandle) -> Stateful<Div> {

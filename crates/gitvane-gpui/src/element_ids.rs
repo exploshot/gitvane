@@ -319,20 +319,20 @@ pub const PALETTE_FILTER_SELECTOR: &str = "command-palette-filter";
 pub const PALETTE_EMPTY_SELECTOR: &str = "command-palette-empty";
 const PALETTE_ROW_PREFIX: &str = "command-palette-row-";
 const JOB_ROW_PREFIX: &str = "job-row-";
-const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const SHORTCUT_ROW_PREFIX: &str = "shortcut-row-";
+const JOB_CANCEL_PREFIX: &str = "job-cancel-";
 const SHORTCUT_GROUP_PREFIX: &str = "shortcut-group-";
 
-pub fn job_row_selector(id: u64) -> String {
-    format!("{JOB_ROW_PREFIX}{id}")
+pub fn job_cancel_id(id: u64) -> SharedString {
+    SharedString::from(format!("{JOB_CANCEL_PREFIX}{id}"))
 }
 
 pub fn job_cancel_selector(id: u64) -> String {
     format!("{JOB_CANCEL_PREFIX}{id}")
 }
 
-pub fn job_cancel_id(id: u64) -> SharedString {
-    SharedString::from(job_cancel_selector(id))
+pub fn job_row_selector(id: u64) -> String {
+    format!("{JOB_ROW_PREFIX}{id}")
 }
 
 pub fn shortcut_row_selector(id: &str) -> String {
@@ -612,6 +612,7 @@ pub fn inspection_before_id(index: usize) -> SharedString {
 }
 
 pub const WORKING_LIST_ID: &str = "working-list";
+pub const WORKING_HEADER_SELECTOR: &str = "working-column-header";
 pub const WORKING_LIST_SELECTOR: &str = "working-list";
 pub const WORKING_TITLE_SELECTOR: &str = "working-title";
 pub const WORKING_EMPTY_SELECTOR: &str = "working-empty";
@@ -695,6 +696,9 @@ pub const COMPOSER_AUTHOR_EMAIL_ID: &str = "composer-author-email";
 pub const COMPOSER_AUTHOR_TOGGLE_ID: &str = "composer-author-toggle";
 pub const COMPOSER_AMEND_ID: &str = "composer-amend";
 pub const COMPOSER_COMMIT_ID: &str = "composer-commit";
+pub const COMPOSER_RETARGET_ID: &str = "composer-amend-retarget";
+pub const COMPOSER_STAGED_SELECTOR: &str = "composer-staged-count";
+pub const COMPOSER_GUIDANCE_SELECTOR: &str = "composer-guidance";
 pub const DISCARD_CONFIRM_SELECTOR: &str = "discard-confirmation";
 pub const DISCARD_CONFIRM_ID: &str = "discard-confirm";
 pub const DISCARD_CANCEL_ID: &str = "discard-cancel";
@@ -713,6 +717,11 @@ pub const DISCARD_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: DISCARD_CONFIRM_ID,
     cancel_id: DISCARD_CANCEL_ID,
     selector: DISCARD_CONFIRM_SELECTOR,
+};
+pub const REBASE_ABORT_CONFIRMATION: ConfirmationIds = ConfirmationIds {
+    confirm_id: REBASE_ABORT_CONFIRM_ID,
+    cancel_id: REBASE_ABORT_CANCEL_ID,
+    selector: REBASE_ABORT_CONFIRM_SELECTOR,
 };
 pub const UNDO_CONFIRMATION: ConfirmationIds = ConfirmationIds {
     confirm_id: UNDO_CONFIRM_ID,
@@ -803,10 +812,25 @@ pub const CONFLICT_RESULT_EDITOR_ID: &str = "conflict-result-editor";
 pub const REBASE_PANEL_SELECTOR: &str = "rebase-panel";
 pub const REBASE_APPLY_ID: &str = "rebase-apply";
 pub const REBASE_CANCEL_ID: &str = "rebase-cancel";
+pub const REBASE_PREVIEW_SELECTOR: &str = "rebase-preview";
+pub const REBASE_REPLACEMENT_SELECTOR: &str = "rebase-replacement";
+pub const REBASE_KEEP_ID: &str = "rebase-keep-draft";
+pub const REBASE_REPLACE_ID: &str = "rebase-replace-draft";
+pub const REBASE_PREVIOUS_ID: &str = "rebase-steps-previous";
+pub const REBASE_NEXT_ID: &str = "rebase-steps-next";
+pub const REBASE_UPSTREAM_ID: &str = "rebase-upstream";
+pub const REBASE_HEAD_ID: &str = "rebase-head";
+pub const REBASE_BUILD_ID: &str = "rebase-build";
+pub const REBASE_ABORT_CONFIRM_SELECTOR: &str = "rebase-abort-confirmation";
+pub const REBASE_ABORT_CONFIRM_ID: &str = "rebase-abort-confirm";
+pub const REBASE_ABORT_CANCEL_ID: &str = "rebase-abort-cancel";
+pub const INTEGRATION_MORE_ID: &str = "integration-more-commits";
+pub const INTEGRATION_COMMITS_ID: &str = "integration-moved-commits";
 const OPERATION_BUTTON_PREFIX: &str = "operation-";
 const INTEGRATION_CHOICE_PREFIX: &str = "integration-choice-";
 const RECOVERY_CONTINUE_PREFIX: &str = "recovery-continue-";
 const RECOVERY_ABORT_PREFIX: &str = "recovery-abort-";
+const RECOVERY_CLOSE_PREFIX: &str = "recovery-close-";
 const SESSION_RESUME_PREFIX: &str = "session-resume-";
 const CONFLICT_FILE_PREFIX: &str = "conflict-file-";
 const CONFLICT_PANE_PREFIX: &str = "conflict-pane-";
@@ -831,6 +855,10 @@ pub fn recovery_continue_id(index: usize) -> SharedString {
 
 pub fn recovery_abort_id(index: usize) -> SharedString {
     SharedString::from(format!("{RECOVERY_ABORT_PREFIX}{index}"))
+}
+
+pub fn recovery_close_id(index: usize) -> SharedString {
+    SharedString::from(format!("{RECOVERY_CLOSE_PREFIX}{index}"))
 }
 
 pub fn session_resume_id(index: usize) -> SharedString {
@@ -1096,6 +1124,11 @@ pub const CONTEXT_SLUG_EDIT_MESSAGE: &str = "edit-message";
 pub const CONTEXT_SLUG_DROP_COMMIT: &str = "drop-commit";
 pub const CONTEXT_SLUG_MOVE_DOWN: &str = "move-down";
 pub const CONTEXT_SLUG_POP_STASH: &str = "pop-stash";
+pub const CONTEXT_SLUG_OPEN_DIFF: &str = "open-diff";
+pub const CONTEXT_SLUG_COPY_PATH: &str = "copy-path";
+pub const CONTEXT_SLUG_OPEN_DEFAULT: &str = "open-default";
+pub const CONTEXT_SLUG_REVEAL_FILE: &str = "reveal-file";
+pub const CONTEXT_SLUG_PURGE_HISTORY: &str = "purge-history";
 const CONTEXT_ITEM_PREFIX: &str = "context-item-";
 pub fn context_item_id(slug: &str) -> SharedString {
     SharedString::from(format!("{CONTEXT_ITEM_PREFIX}{slug}"))
@@ -1379,4 +1412,25 @@ pub fn commit_card_copy_selector(text: &str) -> String {
 
 pub fn commit_card_ref_selector(id: &str) -> String {
     format!("{COMMIT_CARD_REF_PREFIX}{id}")
+}
+
+const REF_FOLDER_PREFIX: &str = "ref-folder-";
+const REMOTE_FETCH_PREFIX: &str = "remote-fetch-";
+pub const SIDEBAR_FETCH_ALL_ID: &str = "sidebar-fetch-all";
+pub const SIDEBAR_SETTINGS_ID: &str = "sidebar-settings";
+
+pub fn ref_folder_selector(key: &str) -> String {
+    format!("{REF_FOLDER_PREFIX}{key}")
+}
+
+pub fn ref_folder_id(key: &str) -> SharedString {
+    SharedString::from(ref_folder_selector(key))
+}
+
+pub fn remote_fetch_selector(remote: &str) -> String {
+    format!("{REMOTE_FETCH_PREFIX}{remote}")
+}
+
+pub fn remote_fetch_id(remote: &str) -> SharedString {
+    SharedString::from(remote_fetch_selector(remote))
 }

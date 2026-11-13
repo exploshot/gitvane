@@ -35,7 +35,7 @@ use crate::element_ids::{
     DASHBOARD_ASIDE_COLUMN_SELECTOR, DASHBOARD_RECENTS_COLUMN_SELECTOR, DASHBOARD_ROOT_ID,
 };
 use crate::instrumentation::FirstFrameProbe;
-use crate::jobs::{BackgroundJobs, JobCancel, JobOutcome, track};
+use crate::jobs::{BackgroundJobs, JobCanceller, JobOutcome, track};
 use crate::messages::{MessageCentre, ToastAction, deliver_from_task};
 use crate::model::{DashboardModel, FooterBranch, RowView};
 use crate::remote::RemoteRuntime;
@@ -313,8 +313,8 @@ impl DashboardView {
         let jobs = self.jobs.clone();
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match started.await {
             Ok((outcome, updates)) => {
-                let cancel = clone_cancel(&runtime, &messages, outcome.job_id);
-                let outcome = follow_clone(&jobs, &messages, updates, cancel, cx).await;
+                let canceller = clone_cancel(&runtime, &messages, outcome.job_id);
+                let outcome = follow_clone(&jobs, &messages, updates, canceller, cx).await;
                 finish_clone(&this, &runtime, &messages, &jobs, outcome, cx).await;
             }
             Err(error) => Notice::failure(copy::CLONE_START_FAILED, &error).deliver(&messages, cx),
@@ -544,10 +544,10 @@ fn clone_cancel(
     runtime: &DashboardRuntime,
     messages: &Entity<MessageCentre>,
     job_id: RemoteCloneJobId,
-) -> JobCancel {
+) -> JobCanceller {
     let runtime = runtime.clone();
     let messages = messages.clone();
-    Rc::new(move |cx: &mut App| {
+    Rc::new(move |_, cx: &mut App| {
         let cancelling = runtime.cancel_clone(job_id.clone());
         let messages = messages.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
@@ -568,13 +568,10 @@ async fn follow_clone(
     jobs: &Entity<BackgroundJobs>,
     messages: &Entity<MessageCentre>,
     mut updates: CloneUpdates,
-    cancel: JobCancel,
+    canceller: JobCanceller,
     cx: &mut AsyncApp,
 ) -> Option<CloneCompletion> {
-    let id = jobs.update(cx, |jobs, cx| jobs.start(copy::JOB_CLONING, cx));
-    if let Err(error) = jobs.update(cx, |jobs, cx| jobs.set_cancel(id, cancel, cx)) {
-        deliver_from_task(messages, copy::JOB_UNTRACKED, Some(error.to_string()), cx);
-    }
+    let id = jobs.update(cx, |jobs, cx| jobs.start_cancellable(copy::JOB_CLONING, canceller, cx));
     let completion = loop {
         match updates.recv().await {
             Some(CloneJobUpdate::Progress(progress)) => {

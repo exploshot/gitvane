@@ -45,7 +45,7 @@ use workspace_runtime::dashboard::{DashboardService, DashboardSnapshot, RowFailu
 use workspace_runtime::dashboard_reopen::{RemoteReopen, ReopenOutcome};
 use workspace_runtime::dashboard_session::DashboardSession;
 use workspace_runtime::history_reveal::{
-    RevealOutcome, index_page, locate_window, unreachable_commits,
+    RevealOutcome, index_page, reveal_window, unreachable_commits,
 };
 use workspace_runtime::local_clone::{LocalCloneConsent, LocalCloneRegistry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -53,6 +53,9 @@ use workspace_runtime::operational_repository::RepositoryGrantList;
 use workspace_runtime::reads::ReadOperation;
 use workspace_runtime::repository_watch::{RepositoryWatchEvent, RepositoryWatchService};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
+use workspace_runtime::workdir_files::{
+    WorkdirFileAction, open_in_system, open_workdir_file, reveal_in_system, reveal_workdir_file,
+};
 
 use crate::model::{
     FileInspection, InspectionMode, InspectionRequest, Listing, PageRequest, RepositoryData,
@@ -64,6 +67,7 @@ const WATCH_OWNER: &str = "gitvane-gpui";
 const WATCH_OPERATION: &str = "repository_watch";
 const PANE_LAYOUT_OPERATION: &str = "repository_pane_layout";
 const DEPENDENCY_OPERATION: &str = "dependency_summary";
+const WORKDIR_FILE_OPERATION: &str = "workdir_file_path";
 const DEPENDENCY_SOURCE_MISSING: &str = "dependency insights are not configured";
 const WATCH_GENERATION: u32 = 0;
 const WATCH_OWNER_MISSING: &str = "repository watch owner is unavailable";
@@ -754,12 +758,18 @@ impl RepositoryRuntime {
         &self,
         path: PathBuf,
         operation: TransportOperation,
+        job: Option<JobId>,
     ) -> RuntimeFuture<CredentialSettlement<TransportResult>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let operation = with_configured_refspecs(&session, &path, operation).await?;
-            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials)).await)
+            Ok(session.transport(path, operation, Arc::new(GitConfigCredentials), job).await)
         })
+    }
+
+    pub fn cancel_job(&self, job: JobId) -> RuntimeFuture<JobProgress> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move { session.cancel_job(job) })
     }
 
     pub fn graph_page(&self, path: PathBuf, request: PageRequest) -> RuntimeFuture<GraphPage> {
@@ -779,10 +789,7 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             let read = |operation| session.read(path.clone(), operation);
-            let sha =
-                read(ReadOperation::ResolveRevision { revision }).await?.into_resolve_revision()?;
-            let outcome = locate_window(&read, snapshot.as_deref(), &sha).await?;
-            Ok((sha, outcome))
+            reveal_window(&read, snapshot.as_deref(), &revision).await
         })
     }
 
@@ -911,6 +918,24 @@ impl RepositoryRuntime {
         })
     }
 
+    pub fn open_workdir_file(
+        &self,
+        path: PathBuf,
+        file: String,
+        action: WorkdirFileAction,
+    ) -> RuntimeFuture<()> {
+        run_on(&self.handle, async move {
+            let repository = repository_text(&path)?.to_owned();
+            run_blocking(WORKDIR_FILE_OPERATION, move || match action {
+                WorkdirFileAction::Open => open_workdir_file(&repository, &file, open_in_system),
+                WorkdirFileAction::Reveal => {
+                    reveal_workdir_file(&repository, &file, reveal_in_system)
+                }
+            })
+            .await
+        })
+    }
+
     pub fn commit_identity(&self, path: PathBuf) -> RuntimeFuture<Option<CommitIdentity>> {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
@@ -943,6 +968,31 @@ impl RepositoryRuntime {
                 .read(path, ReadOperation::BranchIntegrationSessions {})
                 .await?
                 .into_branch_integration_sessions()
+        })
+    }
+
+    pub fn integration_moved_commits(
+        &self,
+        path: PathBuf,
+        source_oid: String,
+        target_oid: String,
+        offset: u32,
+        limit: u32,
+    ) -> RuntimeFuture<Vec<String>> {
+        let session = Arc::clone(&self.session);
+        run_on(&self.handle, async move {
+            session
+                .read(
+                    path,
+                    ReadOperation::BranchIntegrationMovedCommits {
+                        source_oid,
+                        target_oid,
+                        offset,
+                        limit,
+                    },
+                )
+                .await?
+                .into_branch_integration_moved_commits()
         })
     }
 

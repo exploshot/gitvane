@@ -121,30 +121,46 @@ where
     }
 }
 
-pub async fn locate_window<R, F>(read: &R, known: Option<&str>, sha: &str) -> Result<RevealOutcome>
+pub async fn reveal_window<R, F>(
+    read: &R,
+    known: Option<&str>,
+    revision: &str,
+) -> Result<(String, RevealOutcome)>
 where
     R: Fn(ReadOperation) -> F,
     F: Future<Output = Result<ReadResult>>,
 {
     at_snapshot(read, known, |snapshot| async move {
-        let Some(position) = settled_position(read, &snapshot, sha).await? else {
-            return Ok(RevealOutcome::Unreachable);
-        };
-        let range = read(ReadOperation::CommitRange {
-            snapshot,
-            start: window_start(position),
-            count: REVEAL_WINDOW_ROWS,
-            pinned_sha: None,
+        let revealed = read(ReadOperation::RevealCommit {
+            snapshot: snapshot.clone(),
+            revision: revision.to_owned(),
         })
         .await?
-        .into_commit_range()?;
+        .into_reveal_commit()?;
+        let sha = revealed.sha;
+        let range = match revealed.range {
+            Some(range) => range,
+            None => {
+                let Some(position) = settled_position(read, &snapshot, &sha).await? else {
+                    return Ok((sha, RevealOutcome::Unreachable));
+                };
+                read(ReadOperation::CommitRange {
+                    snapshot,
+                    start: window_start(position),
+                    count: REVEAL_WINDOW_ROWS,
+                    pinned_sha: None,
+                })
+                .await?
+                .into_commit_range()?
+            }
+        };
         if !range.nodes.iter().any(|node| node.sha == sha) {
             return Err(Error::GraphCursorRejected {
                 snapshot_id: range.snapshot,
                 detail: WINDOW_MISSES_COMMIT.to_owned(),
             });
         }
-        Ok(RevealOutcome::Window(range))
+        Ok((sha, RevealOutcome::Window(range)))
     })
     .await
 }

@@ -9,7 +9,10 @@ use shared_errors::{Error, RemoteConnectError, Result};
 use shared_types::provider::ProviderAccount;
 use shared_types::recent_repositories::{RecentRepositoryEntry, RecentRepositoryProfile};
 use shared_types::repository_settings::RepositorySettingsOperation;
-use shared_types::{JobId, JobProgress, RepositoryCommandOptions, RepositorySettings};
+use shared_types::{
+    JobCancelRequest, JobCancellationReason, JobId, JobProgress, RepositoryCommandOptions,
+    RepositorySettings,
+};
 use tokio::sync::watch;
 
 use crate::blocking::run_blocking;
@@ -252,11 +255,17 @@ impl DashboardSession {
         .await
     }
 
+    pub fn cancel_job(&self, job: JobId) -> Result<JobProgress> {
+        self.scheduler
+            .cancel(&JobCancelRequest { job, reason: JobCancellationReason::RequestedByUser })
+    }
+
     pub async fn transport(
         &self,
         path: PathBuf,
         operation: TransportOperation,
         credentials: Arc<dyn RepositoryCredentials>,
+        job: Option<JobId>,
     ) -> CredentialSettlement<TransportResult> {
         let source = credentials.for_repository(&path);
         let result = execute_guarded_transport(
@@ -267,7 +276,7 @@ impl DashboardSession {
             TransportRequest {
                 path,
                 operation,
-                job: None,
+                job,
                 environment: GitEnvironmentPolicy::HonourCaller,
             },
         )

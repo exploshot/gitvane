@@ -29,6 +29,7 @@ pub const REFUSAL_RECOVERY_UNAVAILABLE: &str = "That rebase can no longer be rec
 pub const REFUSAL_ACTION_UNSUPPORTED: &str = "That action does not apply to the current operation";
 
 pub const JOB_LOADING_SESSIONS: &str = "Loading integration sessions";
+pub const JOB_LOADING_MOVED_COMMITS: &str = "Loading integration commits";
 pub const JOB_PREVIEWING_INTEGRATION: &str = "Previewing integration";
 pub const JOB_INTEGRATING: &str = "Integrating branches";
 pub const JOB_MERGING: &str = "Merging";
@@ -117,6 +118,30 @@ pub const REBASE_REWORD: &str = "reword";
 pub const REBASE_MOVE_UP: &str = "Up";
 pub const REBASE_MOVE_DOWN: &str = "Down";
 pub const REBASE_MESSAGE_PLACEHOLDER: &str = "Commit message";
+pub const REBASE_PREVIEW_TITLE: &str = "Preview";
+pub const REBASE_PREVIEW_EMPTY: &str = "No commits remain after this plan";
+pub const REBASE_REPLACEMENT_NOTE: &str = "A new plan was built while this draft is open";
+pub const REBASE_KEEP_DRAFT: &str = "Keep draft";
+pub const REBASE_REPLACE_DRAFT: &str = "Replace draft";
+pub const REBASE_PREVIOUS_STEPS: &str = "Previous steps";
+pub const REBASE_NEXT_STEPS: &str = "Next steps";
+pub const REBASE_UPSTREAM_PLACEHOLDER: &str = "Upstream commit";
+pub const REBASE_HEAD_PLACEHOLDER: &str = "Head commit";
+pub const REBASE_BUILD: &str = "Build plan";
+pub const REBASE_ABORT_TITLE: &str = "Abort rebase and retain edits";
+pub const REBASE_ABORT_WARNING: &str = "This stops the retained rebase. Source files, branches and sequencer edits are preserved. It does not roll back published changes or delete the sequencer directory.";
+pub const REBASE_ABORT_CONFIRM: &str = "Confirm abort";
+pub const RECOVERY_PHASE_REPLAY: &str = "Ready to resume";
+pub const RECOVERY_PHASE_APPLYING: &str = "Interrupted application: inspect first";
+pub const RECOVERY_PHASE_COMMITTING: &str = "Commit checkpoint";
+pub const RECOVERY_PHASE_CONFLICT: &str = "Conflicts require resolution";
+pub const RECOVERY_PHASE_EDIT: &str = "Paused for edits";
+pub const RECOVERY_PHASE_PUBLISHING: &str = "Publication recovery: no rollback";
+pub const RECOVERY_PHASE_ABORTED: &str = "Aborted: sequencer retained";
+pub const INTEGRATION_MORE_COMMITS: &str = "Show more commits";
+pub const INTEGRATION_COMMITS_FAILED: &str = "Could not load more integration commits";
+pub const REFUSAL_EMPTY_BOUNDS: &str = "Enter an upstream and a head commit";
+pub const REFUSAL_STALE_BOUNDS: &str = "Upstream or head changed; build the rebase again";
 
 pub fn session_label(source: &str, target: &str, operation: &str) -> String {
     format!("{source} -> {target} ({operation})")
@@ -192,4 +217,32 @@ pub fn undo_summary(branch: &str, moved: u32, commits: &str, undo_ref: &str) -> 
         (UNDO_MOVED_PLURAL, UNDO_MOVES_PLURAL)
     };
     format!("{branch}: {moved} {noun} ({commits}) {verb} back, undo ref {undo_ref}")
+}
+
+pub fn rebase_page(page: usize, pages: usize) -> String {
+    format!("Steps page {} of {pages}", page + 1)
+}
+
+pub fn recovery_sequencer_path(path: &str) -> String {
+    format!("Sequencer directory: {path}")
+}
+
+pub fn recovery_sequencer_head(oid: &str) -> String {
+    format!("Sequencer head: {oid}")
+}
+
+pub fn recovery_applied(count: u32) -> String {
+    format!("Applied steps: {count}")
+}
+
+pub fn recovery_stopped(oid: &str) -> String {
+    format!("Stopped commit: {oid}")
+}
+
+pub fn recovery_next(index: u32) -> String {
+    format!("Next step index: {index}")
+}
+
+pub fn integration_more(remaining: u32) -> String {
+    format!("{} ({remaining} more)", INTEGRATION_MORE_COMMITS)
 }

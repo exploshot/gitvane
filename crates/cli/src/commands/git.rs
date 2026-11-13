@@ -15,8 +15,6 @@ use shared_types::{
 };
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-use std::process::{Command, Stdio};
 use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
@@ -99,58 +97,6 @@ const TEST_FILE_ACTION_GATE: &str = "GITVANE_TEST_FILE_ACTION_GATE";
 const TEST_FILE_OPENER_FAILURE: &str = "GITVANE_TEST_FILE_OPENER_FAILURE";
 #[cfg(debug_assertions)]
 const TEST_OPENER_FAILURE: &str = "platform opener failed";
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-const OPENER_EXIT_FAILURE: &str = "system opener exited unsuccessfully";
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-const OPENER_UNSUPPORTED: &str = "system opener is unavailable on this platform";
-#[cfg(target_os = "linux")]
-const REVEAL_PARENT_MISSING: &str = "working file has no parent directory";
-#[cfg(target_os = "macos")]
-const SYSTEM_OPEN_COMMAND: &str = "open";
-#[cfg(target_os = "macos")]
-const SYSTEM_REVEAL_FLAG: &str = "-R";
-#[cfg(target_os = "linux")]
-const SYSTEM_OPEN_COMMAND: &str = "xdg-open";
-
-#[cfg(any(target_os = "macos", target_os = "linux"))]
-fn run_opener(command: &mut Command) -> std::io::Result<()> {
-    let status = command.stdout(Stdio::null()).stderr(Stdio::null()).status()?;
-    if status.success() { Ok(()) } else { Err(std::io::Error::other(OPENER_EXIT_FAILURE)) }
-}
-
-fn open_workdir_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(path))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(path))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = path;
-        Err(std::io::Error::other(OPENER_UNSUPPORTED))
-    }
-}
-
-fn reveal_workdir_path(path: &Path) -> std::io::Result<()> {
-    #[cfg(target_os = "macos")]
-    {
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(SYSTEM_REVEAL_FLAG).arg(path))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let parent = path.parent().ok_or_else(|| std::io::Error::other(REVEAL_PARENT_MISSING))?;
-        run_opener(Command::new(SYSTEM_OPEN_COMMAND).arg(parent))
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    {
-        let _ = path;
-        Err(std::io::Error::other(OPENER_UNSUPPORTED))
-    }
-}
-
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum GitCommand {
     #[command(about = FILE_ABOUT)]
@@ -556,7 +502,7 @@ async fn file(
                         if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
                             return Err(std::io::Error::other(TEST_OPENER_FAILURE));
                         }
-                        open_workdir_path(target)
+                        workspace_runtime::workdir_files::open_in_system(target)
                     },
                 )
             })?;
@@ -577,7 +523,7 @@ async fn file(
                         if std::env::var_os(TEST_FILE_OPENER_FAILURE).is_some() {
                             return Err(std::io::Error::other(TEST_OPENER_FAILURE));
                         }
-                        reveal_workdir_path(target)
+                        workspace_runtime::workdir_files::reveal_in_system(target)
                     },
                 )
             })?;

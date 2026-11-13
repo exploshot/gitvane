@@ -13,6 +13,20 @@ pub enum StepMove {
     Down,
 }
 
+pub const REBASE_STEP_PAGE_SIZE: usize = 50;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundsField {
+    Upstream,
+    Head,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageMove {
+    Previous,
+    Next,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RebaseDrag {
     pub index: usize,
@@ -36,6 +50,10 @@ pub struct RebaseDraft {
     plan: RebasePlan,
     subjects: HashMap<String, Option<String>>,
     editing: Option<usize>,
+    page: usize,
+    upstream_text: String,
+    head_text: String,
+    bounds_editing: Option<BoundsField>,
 }
 
 pub fn action_label(action: RebaseAction) -> &'static str {
@@ -71,7 +89,85 @@ impl RebaseDraft {
         }
         let subjects =
             plan.steps.iter().map(|step| (step.commit_oid.clone(), step.message.clone())).collect();
-        Ok(Self { plan, subjects, editing: None })
+        let upstream_text = plan.upstream_oid.clone();
+        let head_text = plan.head_oid.clone();
+        Ok(Self {
+            plan,
+            subjects,
+            editing: None,
+            page: 0,
+            upstream_text,
+            head_text,
+            bounds_editing: None,
+        })
+    }
+
+    pub fn page_count(&self) -> usize {
+        self.plan.steps.len().div_ceil(REBASE_STEP_PAGE_SIZE)
+    }
+
+    pub fn page(&self) -> usize {
+        self.page
+    }
+
+    pub fn move_page(&mut self, direction: PageMove) -> bool {
+        let target = match direction {
+            PageMove::Previous => self.page.checked_sub(1),
+            PageMove::Next => self.page.checked_add(1).filter(|next| *next < self.page_count()),
+        };
+        match target {
+            Some(page) => {
+                self.page = page;
+                self.editing = None;
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn bounds_text(&self, field: BoundsField) -> &str {
+        match field {
+            BoundsField::Upstream => &self.upstream_text,
+            BoundsField::Head => &self.head_text,
+        }
+    }
+
+    pub fn bounds_editing(&self) -> Option<BoundsField> {
+        self.bounds_editing
+    }
+
+    pub fn begin_bounds_edit(&mut self, field: BoundsField) {
+        self.editing = None;
+        self.bounds_editing = Some(field);
+    }
+
+    pub fn bounds(&self) -> Result<(String, String), OperationRefusal> {
+        let upstream = self.upstream_text.trim();
+        let head = self.head_text.trim();
+        if upstream.is_empty() || head.is_empty() {
+            return Err(OperationRefusal::EmptyRebaseBounds);
+        }
+        Ok((upstream.to_owned(), head.to_owned()))
+    }
+
+    pub fn preview(&self) -> Vec<String> {
+        let mut lines: Vec<String> = self
+            .plan
+            .steps
+            .iter()
+            .filter(|step| {
+                !matches!(
+                    step.action,
+                    RebaseAction::Drop | RebaseAction::Squash | RebaseAction::Fixup
+                )
+            })
+            .map(|step| match &step.message {
+                Some(message) => message.clone(),
+                None => short_oid(&step.commit_oid),
+            })
+            .collect();
+        lines.reverse();
+        lines
     }
 
     pub fn rows(&self) -> Vec<RebaseRow> {
@@ -80,6 +176,8 @@ impl RebaseDraft {
             .steps
             .iter()
             .enumerate()
+            .skip(self.page * REBASE_STEP_PAGE_SIZE)
+            .take(REBASE_STEP_PAGE_SIZE)
             .map(|(index, step)| RebaseRow {
                 index,
                 short: short_oid(&step.commit_oid),
@@ -137,16 +235,35 @@ impl RebaseDraft {
             .is_some_and(|step| matches!(step.action, RebaseAction::Reword));
         if rewords {
             self.editing = Some(index);
+            self.bounds_editing = None;
         }
         rewords
     }
 
     pub fn editing_text(&self) -> Option<&str> {
+        if let Some(field) = self.bounds_editing {
+            return Some(self.bounds_text(field));
+        }
         let step = self.plan.steps.get(self.editing?)?;
         step.message.as_deref()
     }
 
+    pub fn editing_multiline(&self) -> bool {
+        self.bounds_editing.is_none()
+    }
+
     pub fn set_editing_text(&mut self, text: String) -> bool {
+        match self.bounds_editing {
+            Some(BoundsField::Upstream) => {
+                self.upstream_text = text;
+                return true;
+            }
+            Some(BoundsField::Head) => {
+                self.head_text = text;
+                return true;
+            }
+            None => {}
+        }
         let step = self.editing.and_then(|index| self.plan.steps.get_mut(index));
         match step {
             Some(step) => {
@@ -168,6 +285,11 @@ impl RebaseDraft {
             });
         if folds_first {
             return Err(OperationRefusal::FirstStepFolds);
+        }
+        if self.upstream_text.trim() != self.plan.upstream_oid
+            || self.head_text.trim() != self.plan.head_oid
+        {
+            return Err(OperationRefusal::StaleRebaseBounds);
         }
         let blank_reword = self.plan.steps.iter().any(|step| {
             step.action == RebaseAction::Reword

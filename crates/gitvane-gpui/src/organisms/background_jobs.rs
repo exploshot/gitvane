@@ -3,20 +3,19 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Svg, Window, div,
-    rgb,
+    AnyElement, App, Bounds, ClickEvent, Div, FocusHandle, Pixels, SharedString, Stateful, Svg,
+    Window, div, rgb,
 };
 
 use crate::atoms::{
-    ActionHandler, IconName, action_click, compact_button, icon, pressable, progress_bar,
-    progress_bar_indeterminate,
+    IconName, icon, pressable, progress_bar, progress_bar_indeterminate, text_action,
 };
 use crate::copy;
 use crate::element_ids::{
     FOOTER_JOBS_ID, FOOTER_JOBS_SELECTOR, JOBS_PANEL_SELECTOR, job_cancel_id, job_cancel_selector,
     job_row_selector,
 };
-use crate::jobs::{ActiveJob, BackgroundJobs, FinishedJob, JobOutcome, JobStage};
+use crate::jobs::{ActiveJob, BackgroundJobs, FinishedJob, JobCanceller, JobOutcome, JobStage};
 use crate::molecules::popover_host;
 use crate::theme;
 
@@ -102,7 +101,7 @@ fn job_row(
     label: SharedString,
     bar: Option<Div>,
     status: Option<SharedString>,
-    cancel: Option<Div>,
+    cancel: Option<Stateful<Div>>,
 ) -> Div {
     let selector = job_row_selector(id);
     div()
@@ -120,17 +119,21 @@ fn job_row(
         .children(cancel)
 }
 
-fn cancel_button(id: u64, on_cancel: &ActionHandler<u64>) -> Div {
+fn cancel_control(
+    job: &ActiveJob,
+    jobs: &BackgroundJobs,
+    on_cancel: &JobCanceller,
+) -> Option<Stateful<Div>> {
+    let id = job.id;
+    let handler = Rc::clone(on_cancel);
     let selector = job_cancel_selector(id);
-    div().debug_selector(move || selector).child(compact_button(
-        job_cancel_id(id),
-        copy::JOB_CANCEL,
-        true,
-        action_click(on_cancel, id),
-    ))
+    jobs.cancellable(id).then(|| {
+        text_action(job_cancel_id(id), copy::JOB_CANCEL, true, move |_, _, cx| handler(id, cx))
+            .debug_selector(move || selector)
+    })
 }
 
-fn active_row(jobs: &BackgroundJobs, job: &ActiveJob, on_cancel: &ActionHandler<u64>) -> Div {
+fn active_row(job: &ActiveJob, jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
     let status = job
         .percent()
         .map(copy::percent_label)
@@ -142,7 +145,7 @@ fn active_row(jobs: &BackgroundJobs, job: &ActiveJob, on_cancel: &ActionHandler<
         job.label.clone(),
         Some(job_bar(job)),
         status,
-        jobs.cancellable(job.id).then(|| cancel_button(job.id, on_cancel)),
+        cancel_control(job, jobs, on_cancel),
     )
 }
 
@@ -162,7 +165,7 @@ fn section(title: &'static str) -> Div {
     div().text_xs().text_color(rgb(theme::palette().text_muted)).pt_2().child(title)
 }
 
-pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &ActionHandler<u64>) -> Div {
+pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &JobCanceller) -> Div {
     let idle = !jobs.visible();
     let running = jobs.running().collect::<Vec<_>>();
     let queued = jobs.queued().collect::<Vec<_>>();
@@ -176,9 +179,9 @@ pub fn jobs_panel(jobs: &BackgroundJobs, on_cancel: &ActionHandler<u64>) -> Div 
         )
         .children(idle.then(|| div().child(copy::JOBS_IDLE)))
         .children((!running.is_empty()).then(|| section(copy::JOBS_RUNNING)))
-        .children(running.into_iter().map(|job| active_row(jobs, job, on_cancel)))
+        .children(running.into_iter().map(|job| active_row(job, jobs, on_cancel)))
         .children((!queued.is_empty()).then(|| section(copy::JOBS_QUEUED)))
-        .children(queued.into_iter().map(|job| active_row(jobs, job, on_cancel)))
+        .children(queued.into_iter().map(|job| active_row(job, jobs, on_cancel)))
         .children((!jobs.finished().is_empty()).then(|| section(copy::JOBS_RECENT)))
         .children(jobs.finished().iter().rev().map(finished_row))
 }

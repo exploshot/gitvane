@@ -107,7 +107,7 @@ async fn transport(
     let plan = commands
         .run(kind, &data.remotes, data.current_branch())
         .map_err(|refusal| Error::Validation { reason: refusal.line().to_owned() })?;
-    let settlement = runtime.transport(path, plan.operation.clone()).await?;
+    let settlement = runtime.transport(path, plan.operation.clone(), None).await?;
     let result = settlement.result?;
     let rows = transport_rows(&result)?;
     let report: CommandReport = plan.report(result)?;

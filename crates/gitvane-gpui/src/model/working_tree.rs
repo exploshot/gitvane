@@ -487,6 +487,15 @@ impl WorkingTreeModel {
         &self.items
     }
 
+    pub fn index_of(&self, path: &str, group: WorkingGroup) -> Option<usize> {
+        self.items().iter().find_map(|item| match item {
+            WorkingItem::File { index, row } if row.path == path && row.group == group => {
+                Some(*index)
+            }
+            _ => None,
+        })
+    }
+
     pub fn row(&self, index: usize) -> Option<&WorkingRow> {
         self.rows.get(index).map(Rc::as_ref)
     }

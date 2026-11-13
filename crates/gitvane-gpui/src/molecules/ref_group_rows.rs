@@ -1,0 +1,71 @@
+use gpui::prelude::*;
+use gpui::{App, ClickEvent, Div, SharedString, Stateful, Window, div, px, rgb};
+
+use crate::atoms::{IconName, IconSize, count_badge, icon_sized, pressable, text_tooltip};
+use crate::copy;
+use crate::element_ids::{
+    ref_folder_id, ref_folder_selector, remote_fetch_id, remote_fetch_selector,
+};
+use crate::model::RefFolder;
+use crate::theme;
+
+pub fn ref_folder_row(
+    folder: &RefFolder,
+    on_toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selector = ref_folder_selector(&folder.key);
+    let chevron = if folder.expanded { IconName::ChevronDown } else { IconName::ChevronRight };
+    let muted = theme::palette().text_muted;
+    let row = div()
+        .debug_selector(move || selector)
+        .flex()
+        .items_center()
+        .gap(px(theme::REF_ROW_GAP_PX))
+        .h(px(theme::REF_ROW_HEIGHT_PX))
+        .mx(px(theme::REF_ROW_INSET_PX))
+        .pl(px(theme::REF_ROW_PADDING_X_PX + theme::REF_ROW_INDENT_PX * folder.depth as f32))
+        .pr(px(theme::REF_ROW_PADDING_X_PX))
+        .text_size(px(theme::REF_ROW_TEXT_PX))
+        .text_color(rgb(muted))
+        .child(icon_sized(chevron, IconSize::Branch, muted))
+        .child(icon_sized(IconName::Folder, IconSize::Nav, muted))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(folder.name.clone())))
+        .child(count_badge(folder.count.to_string()));
+    pressable(row, ref_folder_id(&folder.key), true, on_toggle)
+}
+
+pub fn remote_fetch_button(
+    remote: &str,
+    enabled: bool,
+    on_fetch: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let selector = remote_fetch_selector(remote);
+    pressable(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(theme::SIDEBAR_ACTION_PX))
+            .rounded(px(theme::SIDEBAR_ACTION_RADIUS_PX))
+            .child(icon_sized(IconName::Download, IconSize::Nav, theme::palette().text_secondary)),
+        remote_fetch_id(remote),
+        enabled,
+        on_fetch,
+    )
+    .debug_selector(move || selector)
+    .tooltip(text_tooltip(copy::sidebar_fetch_remote(remote)))
+    .hover(|hover| hover.bg(rgb(theme::palette().surface_raised)))
+}
+
+pub fn group_heading(label: &str, action: Option<Stateful<Div>>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .px(px(theme::PANEL_PADDING_X_PX))
+        .py_1()
+        .text_xs()
+        .text_color(rgb(theme::palette().text_muted))
+        .child(div().flex_1().min_w_0().truncate().child(SharedString::from(label.to_owned())))
+        .children(action)
+}

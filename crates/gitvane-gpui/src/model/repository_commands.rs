@@ -21,6 +21,8 @@ type Planned<T> = std::result::Result<T, CommandRefusal>;
 const DEFAULT_REMOTE: &str = "origin";
 const SHA1_HEX_LENGTH: usize = 40;
 const SHA256_HEX_LENGTH: usize = 64;
+const SIDEBAR_FETCH_PRUNE: bool = true;
+const SIDEBAR_FETCH_TAGS: bool = true;
 const REASON_PATH_NOT_UTF8: &str = "path is not valid UTF-8";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,6 +301,7 @@ pub enum RepositoryShortcut {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommandAction {
     Run(CommandKind),
+    CancelPull,
     Options(CommandKind),
     CycleRemote,
     TogglePrune,
@@ -392,16 +395,16 @@ fn require(condition: bool) -> Result<()> {
 pub struct CommandReport {
     pub tone: MessageSeverity,
     pub summary: String,
-    pub warnings: Vec<String>,
+    pub details: Vec<String>,
 }
 
 impl CommandReport {
     fn info(summary: String) -> Self {
-        Self { tone: MessageSeverity::Info, summary, warnings: Vec::new() }
+        Self { tone: MessageSeverity::Info, summary, details: Vec::new() }
     }
 
     fn warning(summary: String) -> Self {
-        Self { tone: MessageSeverity::Warning, summary, warnings: Vec::new() }
+        Self { tone: MessageSeverity::Warning, summary, details: Vec::new() }
     }
 }
 
@@ -416,6 +419,10 @@ pub struct CommandPlan {
 }
 
 impl CommandPlan {
+    pub fn remote(&self) -> Option<&str> {
+        self.remote.as_deref()
+    }
+
     pub fn report(&self, result: TransportResult) -> Result<CommandReport> {
         match (self.kind, result) {
             (CommandKind::Fetch, TransportResult::Fetch(outcome)) => self.fetch_report(outcome),
@@ -444,9 +451,20 @@ impl CommandPlan {
         Ok(CommandReport {
             tone,
             summary: copy::push_done(&outcome.branch_name, &outcome.remote_name),
-            warnings,
+            details: warnings,
         })
     }
+}
+
+fn pull_detail_lines(outcome: &PullOutcome) -> Vec<String> {
+    [
+        outcome.upstream_ref.as_deref().map(copy::pull_upstream),
+        outcome.previous_oid.as_deref().map(copy::pull_previous),
+        outcome.target_oid.as_deref().map(copy::pull_target),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 pub fn push_warning_lines(warnings: &[PushWarning]) -> Vec<String> {
@@ -500,7 +518,7 @@ impl CommandPlan {
         require(status_fits_policy(outcome.status, policy))?;
         self.require_pull_identity(outcome)?;
         require((outcome.status == PullStatus::Refused) == outcome.refusal_reason.is_some())?;
-        Ok(match (outcome.status, outcome.refusal_reason) {
+        let report = match (outcome.status, outcome.refusal_reason) {
             (PullStatus::UpToDate, _) => CommandReport::info(copy::PULL_UP_TO_DATE.to_owned()),
             (PullStatus::FastForwarded, _) => {
                 CommandReport::info(copy::pull_done(copy::POLICY_FAST_FORWARD_ONLY))
@@ -513,7 +531,8 @@ impl CommandPlan {
                 CommandReport::warning(copy::pull_refusal(refusal_line(reason)))
             }
             (PullStatus::Refused, None) => return Err(invalid_outcome()),
-        })
+        };
+        Ok(CommandReport { details: pull_detail_lines(outcome), ..report })
     }
 }
 
@@ -523,6 +542,7 @@ pub struct CommandsModel {
     draft: RepositoryCommandOptions,
     open: Option<CommandKind>,
     running: Option<CommandKind>,
+    pull_job: Option<u64>,
 }
 
 impl CommandsModel {
@@ -546,8 +566,17 @@ impl CommandsModel {
         self.running
     }
 
+    pub fn pull_job(&self) -> Option<u64> {
+        self.pull_job
+    }
+
+    pub fn set_pull_job(&mut self, job: Option<u64>) {
+        self.pull_job = job;
+    }
+
     pub fn finish(&mut self) {
         self.running = None;
+        self.pull_job = None;
     }
 
     pub fn close(&mut self) {
@@ -607,6 +636,20 @@ impl CommandsModel {
         }))
     }
 
+    pub fn fetch_remotes(&mut self, names: &[String]) -> Planned<Vec<CommandPlan>> {
+        if self.running.is_some() {
+            return Err(CommandRefusal::Busy);
+        }
+        if names.is_empty() {
+            return Err(CommandRefusal::NoRemote);
+        }
+        self.running = Some(CommandKind::Fetch);
+        Ok(names
+            .iter()
+            .map(|name| fetch_plan(name.clone(), SIDEBAR_FETCH_PRUNE, SIDEBAR_FETCH_TAGS))
+            .collect())
+    }
+
     pub fn run(
         &mut self,
         kind: CommandKind,
@@ -633,6 +676,24 @@ impl CommandsModel {
     }
 }
 
+fn fetch_plan(remote_name: String, prune: bool, download_tags: bool) -> CommandPlan {
+    CommandPlan {
+        kind: CommandKind::Fetch,
+        operation: TransportOperation::Fetch {
+            request: FetchRequest {
+                remote_name: remote_name.clone(),
+                refspecs: Vec::new(),
+                prune,
+                download_tags,
+            },
+        },
+        remote: Some(remote_name),
+        branch: None,
+        remotes: Vec::new(),
+        policy: None,
+    }
+}
+
 fn build_plan(
     kind: CommandKind,
     options: &RepositoryCommandOptions,
@@ -646,22 +707,7 @@ fn build_plan(
     };
     match kind {
         CommandKind::Fetch => {
-            let remote_name = remote(&options.fetch_remote)?;
-            Ok(CommandPlan {
-                kind,
-                operation: TransportOperation::Fetch {
-                    request: FetchRequest {
-                        remote_name: remote_name.clone(),
-                        refspecs: Vec::new(),
-                        prune: options.fetch_prune,
-                        download_tags: options.fetch_tags,
-                    },
-                },
-                remote: Some(remote_name),
-                branch: None,
-                remotes: Vec::new(),
-                policy: None,
-            })
+            Ok(fetch_plan(remote(&options.fetch_remote)?, options.fetch_prune, options.fetch_tags))
         }
         CommandKind::Pull => {
             branch.ok_or(CommandRefusal::NoBranch(kind))?;

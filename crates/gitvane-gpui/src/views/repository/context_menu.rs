@@ -2,15 +2,18 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    Point, Window,
+    AnyElement, App, AsyncApp, ClipboardItem, Context, KeyDownEvent, MouseButton, MouseDownEvent,
+    Pixels, Point, WeakEntity, Window,
 };
+
+use workspace_runtime::workdir_files::WorkdirFileAction;
 
 use super::{RepositoryState, RepositoryView};
 use crate::atoms::{edited_query, placeholder_field, search_field, typed_query};
 use crate::copy;
 use crate::element_ids::{CONTEXT_PROMPT_ID, KEY_ENTER};
-use crate::messages::MessageSeverity;
+use crate::jobs::track;
+use crate::messages::{MessageSeverity, deliver_from_task};
 use crate::model::{
     CommandAction, ContextAction, ContextEffect, ContextTarget, items as context_items,
 };
@@ -48,6 +51,44 @@ impl RepositoryView {
             })
             .ok_or(copy::REFUSAL_COMMIT_UNKNOWN);
         self.open_context_menu(target, position, cx);
+    }
+
+    pub(super) fn open_working_menu(
+        &mut self,
+        index: usize,
+        position: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        let target = self
+            .shown()
+            .row(index)
+            .map(|row| ContextTarget::WorkingFile { path: row.path.clone(), group: row.group })
+            .ok_or(copy::REFUSAL_TARGET_CHANGED);
+        self.open_context_menu(target, position, cx);
+    }
+
+    fn open_working_file(
+        &mut self,
+        path: String,
+        action: WorkdirFileAction,
+        cx: &mut Context<Self>,
+    ) {
+        let opening = self.runtime.open_workdir_file(self.shown_path(), path, action);
+        let messages = self.messages.clone();
+        let jobs = self.jobs.clone();
+        cx.spawn(async move |_: WeakEntity<Self>, cx: &mut AsyncApp| {
+            if let Err(error) =
+                track(&jobs, &messages, copy::JOB_OPENING_WORKING_FILE, opening, cx).await
+            {
+                deliver_from_task(
+                    &messages,
+                    copy::WORKDIR_FILE_FAILED,
+                    Some(error.to_string()),
+                    cx,
+                );
+            }
+        })
+        .detach();
     }
 
     fn open_context_menu(
@@ -99,6 +140,19 @@ impl RepositoryView {
             ContextEffect::Copy(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             ContextEffect::Rebase { upstream, head } => self.spawn_rebase_build(upstream, head, cx),
             ContextEffect::Run(kind) => self.command_action(CommandAction::Run(kind), cx),
+            ContextEffect::SelectWorkingFile { path, group } => {
+                match self.shown().index_of(&path, group) {
+                    Some(index) => self.select_working(index, cx),
+                    None => self.refuse_management(copy::REFUSAL_TARGET_CHANGED, cx),
+                }
+            }
+            ContextEffect::OpenWorkingFile(path) => {
+                self.open_working_file(path, WorkdirFileAction::Open, cx)
+            }
+            ContextEffect::RevealWorkingFile(path) => {
+                self.open_working_file(path, WorkdirFileAction::Reveal, cx)
+            }
+            ContextEffect::PurgeFromHistory(path) => self.open_history_purge(Some(&path), cx),
         }
     }
 

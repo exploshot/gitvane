@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use gpui::prelude::*;
-use gpui::{AnyElement, App, Div, FocusHandle, ScrollHandle, Stateful, div, px};
+use gpui::{
+    AnyElement, App, Deferred, Div, FocusHandle, Pixels, Point, ScrollHandle, Stateful, div, px,
+};
 use workspace_runtime::graph_rows::RowRail;
 
 use crate::atoms::ClickHandler;
@@ -12,8 +14,8 @@ use crate::element_ids::{
     GRAPH_NO_MATCHES_SELECTOR, GRAPH_STATUS_SELECTOR,
 };
 use crate::model::{
-    CommitCardView, CommitRowView, CommitSelection, GraphColumn, GraphColumns, GraphHover,
-    GraphModel, GraphRefView, GraphRow, SelectionGesture, WorktreeRowView,
+    CommitCardView, CommitRowView, CommitSelection, GraphColumns, GraphHover, GraphModel,
+    GraphRefView, GraphRow, SelectionGesture, WorktreeRowView,
 };
 use crate::molecules::{
     ColumnDragStart, CommitHovercard, CommitRowHandlers, CommitRowState, ContextRequest,
@@ -29,6 +31,7 @@ pub fn commit_rows_scope(rows: impl IntoElement, focus: &FocusHandle) -> Div {
 
 pub type CommitAction = Rc<dyn Fn(&str, &mut App)>;
 pub type RefHover = Rc<dyn Fn(&str, bool, &mut App)>;
+pub type CardHover = Rc<dyn Fn(&str, bool, Point<Pixels>, &mut App)>;
 pub type CommitFocus = Rc<dyn Fn(&str, bool, &mut App)>;
 pub type RefAct = Rc<dyn Fn(&GraphRefView, &mut App)>;
 pub type CommitSelect = Rc<dyn Fn(&str, &[String], SelectionGesture, &mut App)>;
@@ -46,6 +49,7 @@ pub struct CommitGraph<'a> {
     pub menu: Option<&'a str>,
     pub hover: Option<&'a GraphHover>,
     pub card: Option<&'a CommitCardView>,
+    pub card_anchor: Point<Pixels>,
     pub card_pinned: bool,
     pub card_copied: bool,
     pub cursor: Option<&'a str>,
@@ -60,7 +64,7 @@ pub struct CommitGraphHandlers<'a> {
     pub on_column: &'a ColumnDragStart,
     pub on_context: &'a ContextRequest,
     pub on_hover: &'a RefHover,
-    pub on_card: &'a RefHover,
+    pub on_card: &'a CardHover,
     pub on_copy: &'a HashAction,
     pub on_act: &'a RefAct,
     pub on_focus: &'a CommitFocus,
@@ -91,7 +95,7 @@ fn card_panel(
     props: &CommitGraph,
     view: &CommitRowView,
     handlers: &CommitGraphHandlers,
-) -> Option<Div> {
+) -> Option<Deferred> {
     let card = props.card.filter(|card| card.sha == view.sha)?;
     let hover = Rc::clone(handlers.on_card);
     let sha = view.sha.clone();
@@ -100,14 +104,11 @@ fn card_panel(
         pinned: props.card_pinned,
         copied: props.card_copied,
         on_copy: handlers.on_copy,
-        on_hover: Box::new(move |hovered, _, cx| hover(&sha, *hovered, cx)),
+        on_hover: Box::new(move |hovered, window, cx| {
+            hover(&sha, *hovered, window.mouse_position(), cx)
+        }),
     });
-    Some(hovercard_host(
-        panel.into_any_element(),
-        theme::COMMIT_CARD_WIDTH_PX,
-        props.columns.width(GraphColumn::Refs),
-        theme::COMMIT_ROW_HEIGHT_PX,
-    ))
+    Some(hovercard_host(panel.into_any_element(), theme::COMMIT_CARD_WIDTH_PX, props.card_anchor))
 }
 
 fn commit_item(
@@ -148,9 +149,9 @@ fn commit_item(
             }),
             overflow: Box::new(move |_, _, cx| overflow(&overflow_sha, cx)),
             hover: Box::new(move |hovered, _, cx| hover(&hover_sha, *hovered, cx)),
-            focus: Box::new(move |hovered, _, cx| {
+            focus: Box::new(move |hovered, window, cx| {
                 focus(&focus_sha, *hovered, cx);
-                card_hover(&focus_sha, *hovered, cx)
+                card_hover(&focus_sha, *hovered, window.mouse_position(), cx)
             }),
             context: Box::new(move |event, _, cx| request(&context_sha, event.position, cx)),
         },

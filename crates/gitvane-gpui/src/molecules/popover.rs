@@ -3,8 +3,8 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Window, anchored,
-    canvas, deferred, div, point, px,
+    Anchor, AnyElement, App, Bounds, Deferred, Div, MouseDownEvent, Pixels, Point, Window,
+    anchored, canvas, deferred, div, point, px,
 };
 
 use crate::atoms::{SurfaceVariant, surface};
@@ -19,12 +19,13 @@ pub enum DropdownAlign {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fit {
     Snap,
-    SwitchVertical,
+    Switch,
 }
 
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     anchor: Anchor,
+    position: Option<Point<Pixels>>,
     offset_y_px: f32,
     inset_px: f32,
     fit: Fit,
@@ -32,7 +33,7 @@ struct Placement {
 
 impl Placement {
     fn snap(anchor: Anchor, offset_y_px: f32) -> Self {
-        Self { anchor, offset_y_px, inset_px: 0.0, fit: Fit::Snap }
+        Self { anchor, position: None, offset_y_px, inset_px: 0.0, fit: Fit::Snap }
     }
 }
 
@@ -58,32 +59,19 @@ pub fn popover_host(
         .children(popover.map(|popover| div().absolute().top_0().left_0().child(popover)))
 }
 
-pub fn hovercard_host(
-    panel: AnyElement,
-    width_px: f32,
-    anchor_x_px: f32,
-    row_height_px: f32,
-) -> Div {
-    let card_inset_px = theme::COMMIT_CARD_WINDOW_MARGIN_PX + theme::PANEL_BORDER_PX;
-    let host_top_px = card_inset_px - theme::COMMIT_CARD_GAP_PX;
-    let below_offset_px = row_height_px - theme::PANEL_BORDER_PX + theme::COMMIT_CARD_GAP_PX
-        - host_top_px
-        - card_inset_px;
-    div()
-        .absolute()
-        .top(px(host_top_px))
-        .left(px(anchor_x_px - theme::COMMIT_CARD_WINDOW_MARGIN_PX))
-        .child(floating(
-            panel,
-            Placement {
-                anchor: Anchor::TopLeft,
-                offset_y_px: below_offset_px,
-                inset_px: theme::COMMIT_CARD_WINDOW_MARGIN_PX,
-                fit: Fit::SwitchVertical,
-            },
-            width_px,
-            SurfaceVariant::Island,
-        ))
+pub fn hovercard_host(panel: AnyElement, width_px: f32, pointer: Point<Pixels>) -> Deferred {
+    floating(
+        panel,
+        Placement {
+            anchor: Anchor::TopLeft,
+            position: Some(pointer),
+            offset_y_px: 0.0,
+            inset_px: theme::COMMIT_CARD_GAP_PX,
+            fit: Fit::Switch,
+        },
+        width_px,
+        SurfaceVariant::Island,
+    )
 }
 
 pub fn dropdown_host(
@@ -134,9 +122,13 @@ fn floating(
 ) -> Deferred {
     let placed =
         anchored().anchor(placement.anchor).offset(point(px(0.), px(placement.offset_y_px)));
+    let placed = match placement.position {
+        Some(position) => placed.position(position),
+        None => placed,
+    };
     let placed = match placement.fit {
         Fit::Snap => placed.snap_to_window(),
-        Fit::SwitchVertical => placed.switch_vertically(),
+        Fit::Switch => placed,
     };
     deferred(
         placed.child(

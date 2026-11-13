@@ -69,14 +69,14 @@ use crate::molecules::{
     switcher_item_id,
 };
 use crate::organisms::{
-    AuthorFields, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer, CommitDetail,
-    CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions, DetailIntent,
-    DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction, LineAction,
-    MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame, SourceAction,
-    SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState, UncommittedSelect,
-    WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree, WorktreeOpen,
-    code_search_panel, commit_composer, commit_detail, commit_graph, commit_rows_scope,
-    diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
+    AuthorFields, CardHover, CloseAction, CodeSearchHandlers, CommitAction, CommitComposer,
+    CommitDetail, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, DetailActions,
+    DetailIntent, DiffViewer, FileAction, FocusAction, HunkAction, IntentAction, LayoutAction,
+    LineAction, MenuHandler, RefAct, RefHover, SelectRef, SidebarActions, SidebarFrame,
+    SourceAction, SourceEditor, ToggleSidebar, ToolbarHandler, ToolbarHandlers, ToolbarState,
+    UncommittedSelect, WorkingActions, WorkingGroupAction, WorkingRowAction, WorkingTree,
+    WorktreeOpen, code_search_panel, commit_composer, commit_detail, commit_graph,
+    commit_rows_scope, diff_viewer, discard_confirmation, inspector_panel, repository_sidebar,
     repository_toolbar_actions, source_editor, working_tree,
 };
 use crate::pull_requests::now_seconds;
@@ -3163,10 +3163,10 @@ impl RepositoryView {
             })
         };
         let card = self.commit_card_view();
-        let on_card_hover: RefHover = {
+        let on_card_hover: CardHover = {
             let entity = entity.clone();
-            Rc::new(move |sha: &str, entered: bool, cx: &mut App| {
-                entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, cx));
+            Rc::new(move |sha: &str, entered: bool, pointer: Point<Pixels>, cx: &mut App| {
+                entity.update(cx, |view, cx| view.hover_commit_card(sha, entered, pointer, cx));
             })
         };
         let on_card_copy: HashAction = {
@@ -3187,6 +3187,7 @@ impl RepositoryView {
                 menu: self.graph_menu.as_deref(),
                 hover: self.graph_hover.as_ref(),
                 card: card.as_ref(),
+                card_anchor: self.card.anchor(),
                 card_pinned: self.card.pinned(),
                 card_copied: self.card.copied(),
                 cursor: self.rows_focus.is_focused(window).then(|| self.card.cursor()).flatten(),

@@ -53,8 +53,8 @@ pub use commit_detail::{
     inspector_panel,
 };
 pub use commit_graph::{
-    CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct, RefHover,
-    UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
+    CardHover, CommitAction, CommitFocus, CommitGraph, CommitGraphHandlers, CommitSelect, RefAct,
+    RefHover, UncommittedSelect, WorktreeOpen, commit_graph, commit_rows_scope,
 };
 pub use consent_dialog::consent_dialog;
 pub use context_menu::{ContextHandler, ContextMenuView, context_menu};

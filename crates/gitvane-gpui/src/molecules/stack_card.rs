@@ -22,7 +22,7 @@ fn card_body(index: usize, card: &StackCard) -> Div {
         .gap_1()
         .p_2()
         .when(card.selected, |element| {
-            element.border_color(rgb(palette.accent)).bg(rgb(palette.accent_bg))
+            element.border_color(rgb(palette.accent)).bg(palette.accent_bg.rgba())
         })
         .child(
             div()

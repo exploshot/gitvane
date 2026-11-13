@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb, rgba};
+use gpui::{App, ClickEvent, ElementId, SharedString, Stateful, Window, div, px, rgb};
 
 use crate::atoms::{pressable, status_code};
 use crate::copy;
 use crate::element_ids::{CHANGED_FILE_STATS_SELECTOR, CHANGED_FILE_STATUS_SELECTOR};
 use crate::model::{FileEntry, FileStats};
-use crate::theme;
+use crate::theme::{self, Tint};
 
 fn meta(text: String, color: u32) -> gpui::Div {
     div()
@@ -29,7 +29,7 @@ pub fn file_stat_cells(stats: FileStats) -> Vec<(String, u32)> {
     }
 }
 
-pub fn file_row_fill(selected: bool) -> Option<u32> {
+pub fn file_row_fill(selected: bool) -> Option<Tint> {
     selected.then(|| theme::palette().accent_bg)
 }
 
@@ -62,7 +62,7 @@ pub fn changed_file_row(
             .pl(px(theme::PANEL_PADDING_X_PX + depth as f32 * theme::DETAIL_TREE_INDENT_PX))
             .pr(px(theme::PANEL_PADDING_X_PX))
             .text_size(px(theme::FILE_ROW_TEXT_PX))
-            .when_some(file_row_fill(selected), |row, fill| row.bg(rgba(fill)))
+            .when_some(file_row_fill(selected), |row, fill| row.bg(fill.rgba()))
             .child(
                 div()
                     .debug_selector(|| CHANGED_FILE_STATUS_SELECTOR.to_owned())

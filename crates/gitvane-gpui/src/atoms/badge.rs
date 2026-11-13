@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, Rgba, SharedString, div, px, rgb, rgba};
+use gpui::{Div, FontWeight, Rgba, SharedString, div, px, rgb};
 
 use crate::atoms::{IconName, IconSize, icon_sized};
 use crate::theme;
@@ -36,11 +36,11 @@ impl BadgeTone {
         let palette = theme::palette();
         let (border, background) = match self {
             Self::Neutral => (rgb(palette.border), rgb(palette.surface_raised)),
-            Self::Accent => (rgb(palette.accent), rgb(palette.accent_bg)),
-            Self::Success => (rgb(palette.success), rgba(palette.passed_bg)),
-            Self::Warning => (rgb(palette.warning), rgba(palette.running_bg)),
-            Self::Danger => (rgb(palette.danger), rgba(palette.failed_bg)),
-            Self::Info => (rgba(palette.ref_blue_edge), rgba(palette.ref_blue)),
+            Self::Accent => (rgb(palette.accent), palette.accent_bg.rgba()),
+            Self::Success => (rgb(palette.success), palette.passed_bg.rgba()),
+            Self::Warning => (rgb(palette.warning), palette.running_bg.rgba()),
+            Self::Danger => (rgb(palette.danger), palette.failed_bg.rgba()),
+            Self::Info => (palette.ref_blue_edge.rgba(), palette.ref_blue.rgba()),
         };
         PillColors { text: self.color(), border, background }
     }

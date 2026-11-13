@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, SharedString, Stateful, Window,
-    div, px, rgb,
+    App, ClickEvent, Div, FontWeight, MouseButton, MouseDownEvent, Rgba, SharedString, Stateful,
+    Window, div, px, rgb,
 };
 
 use crate::atoms::{IconSize, icon_sized, pressable, ref_glyph};
@@ -54,7 +54,8 @@ pub fn ref_row(
     };
     let label_color = if row.current { palette.text } else { palette.text_muted };
     let highlighted = ref_row_highlighted(row, selected);
-    let hover_fill = if highlighted { palette.accent_bg } else { palette.surface };
+    let hover_fill: Rgba =
+        if highlighted { palette.accent_bg.rgba() } else { rgb(palette.surface) };
     let base = div()
         .debug_selector(move || selector.clone())
         .relative()
@@ -69,7 +70,7 @@ pub fn ref_row(
         .text_size(px(theme::REF_ROW_TEXT_PX))
         .when(row.current, |element| element.font_weight(FontWeight::SEMIBOLD))
         .on_mouse_down(MouseButton::Right, on_context)
-        .when(highlighted, |element| element.bg(rgb(palette.accent_bg)))
+        .when(highlighted, |element| element.bg(palette.accent_bg.rgba()))
         .when(row.current, |element| {
             element.child(
                 div()
@@ -91,6 +92,5 @@ pub fn ref_row(
                 .child(SharedString::from(row.label.clone())),
         )
         .child(counters(row));
-    pressable(base, ref_row_id(&row.id), true, on_click)
-        .hover(move |style| style.bg(rgb(hover_fill)))
+    pressable(base, ref_row_id(&row.id), true, on_click).hover(move |style| style.bg(hover_fill))
 }

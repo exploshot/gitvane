@@ -143,7 +143,7 @@ fn accent_options_match_the_vue_palette_per_theme() {
         let light = resolve(&appearance(AppearanceTheme::Light, accent), true);
         assert_eq!(dark.accent, expected_dark);
         assert_eq!(light.accent, expected_light);
-        assert_ne!(dark.accent_bg & ALPHA_MASK, OPAQUE);
+        assert_ne!(dark.accent_bg.bits() & ALPHA_MASK, OPAQUE);
         assert_ne!(dark.accent_bg, light.accent_bg);
     }
 }
@@ -154,23 +154,23 @@ fn light_palette_matches_the_vue_tokens() {
     assert!(!light.is_dark);
     assert_eq!(
         [
-            light.branch_current,
-            light.accent_bg,
-            light.ref_accent,
-            light.ref_accent_edge,
-            light.ref_green,
-            light.ref_green_edge,
-            light.ref_teal,
-            light.ref_teal_edge,
-            light.ref_blue,
-            light.ref_blue_edge,
-            light.ref_pink,
-            light.ref_pink_edge,
-            light.ref_amber,
-            light.ref_amber_edge,
-            light.diff_addition_bg,
-            light.diff_deletion_bg,
-            light.diff_hunk_bg,
+            light.branch_current.bits(),
+            light.accent_bg.bits(),
+            light.ref_accent.bits(),
+            light.ref_accent_edge.bits(),
+            light.ref_green.bits(),
+            light.ref_green_edge.bits(),
+            light.ref_teal.bits(),
+            light.ref_teal_edge.bits(),
+            light.ref_blue.bits(),
+            light.ref_blue_edge.bits(),
+            light.ref_pink.bits(),
+            light.ref_pink_edge.bits(),
+            light.ref_amber.bits(),
+            light.ref_amber_edge.bits(),
+            light.diff_addition_bg.bits(),
+            light.diff_deletion_bg.bits(),
+            light.diff_hunk_bg.bits(),
             light.diff_addition_text,
             light.diff_deletion_text,
             light.diff_hunk_text,
@@ -196,8 +196,8 @@ fn semantic_colours_follow_the_theme() {
         (dark.teal, light.teal),
         (dark.pink, light.pink),
         (dark.diff_surface, light.diff_surface),
-        (dark.ref_green, light.ref_green),
-        (dark.ref_amber_edge, light.ref_amber_edge),
+        (dark.ref_green.bits(), light.ref_green.bits()),
+        (dark.ref_amber_edge.bits(), light.ref_amber_edge.bits()),
     ] {
         assert_ne!(dark_color, light_color);
     }
@@ -207,11 +207,11 @@ fn semantic_colours_follow_the_theme() {
 fn alpha_tints_composite_over_the_diff_surface() {
     let dark = resolve(&appearance(AppearanceTheme::Dark, AppearanceAccent::Violet), true);
     for tint in [dark.diff_addition_bg, dark.diff_deletion_bg, dark.diff_hunk_bg] {
-        assert!(tint & ALPHA_MASK > 0 && tint & ALPHA_MASK < OPAQUE);
+        assert!(tint.bits() & ALPHA_MASK > 0 && tint.bits() & ALPHA_MASK < OPAQUE);
         let blended = gitvane_gpui::theme::composite(dark.diff_surface, tint);
         assert_ne!(blended, dark.diff_surface);
     }
-    let opaque_red = (0xff0000 << 8) | OPAQUE;
+    let opaque_red = gitvane_gpui::theme::tint(0xff0000, 100);
     assert_eq!(gitvane_gpui::theme::composite(dark.diff_surface, opaque_red), 0xff0000);
 }
 
@@ -287,7 +287,7 @@ fn island_tokens_match_the_vue_values_in_both_themes() {
     for (theme, border, background) in ISLAND_COLOURS {
         let palette = resolve(&appearance(theme, AppearanceAccent::Violet), true);
         assert_eq!(palette.island_border, border);
-        assert_eq!(palette.island_background, background);
+        assert_eq!(palette.island_background.bits(), background);
     }
     assert_eq!(gitvane_gpui::theme::ISLAND_GAP_PX, ISLAND_GAP_PX);
     assert_eq!(gitvane_gpui::theme::ISLAND_RADIUS_PX, ISLAND_RADIUS_PX);

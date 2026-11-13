@@ -1,8 +1,10 @@
 use std::path::Path;
-use std::sync::Barrier;
+use std::sync::{Arc, Barrier};
 use std::thread;
 
 use shared_errors::Error;
+use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices, execute_read};
 use workspace_runtime::repository_scope::{
     GrantSource, RepositoryScope, RestoredGrant, repository_identity_from_directory,
 };
@@ -18,6 +20,8 @@ const REMOVED_NAME: &str = "removed";
 const PRESENT_NAME: &str = "present";
 const EXPECTED_OUTSIDE_WORKTREES: usize = 4;
 const CORRUPT_HEAD: &str = "corrupt";
+const SIBLING_NAME: &str = "sibling";
+const EXPECTED_READABLE_WORKTREES: usize = 2;
 
 #[test]
 fn linked_checkout_batch_grants_registered_paths_and_rejects_unrelated_paths() {
@@ -512,4 +516,47 @@ fn an_unlisted_path_is_refused_without_revealing_whether_it_exists() {
 
     assert!(matches!(existing_error, Error::RepositoryNotInSession { .. }));
     assert!(matches!(missing_error, Error::RepositoryNotInSession { .. }));
+}
+
+#[tokio::test]
+async fn an_opened_linked_worktree_reads_status_of_its_sibling_and_main_checkout() {
+    let (root, main, linked) = fixture();
+    let sibling = root.path().join(SIBLING_NAME);
+    git2::Repository::open(&main)
+        .expect("main repository")
+        .worktree(SIBLING_NAME, &sibling, None)
+        .expect("sibling linked checkout");
+    let unlisted = root.path().join("unlisted");
+    git2::Repository::init(&unlisted).expect("unlisted repository");
+    let scope = Arc::new(RepositoryScope::default());
+    grant(&scope, &linked);
+    let scheduler = GitScheduler::new(Default::default()).expect("scheduler");
+    let read = |path: &Path| {
+        execute_read(
+            Arc::clone(&scope),
+            &scheduler,
+            ReadServices::default(),
+            path.to_path_buf(),
+            ReadOperation::Status {},
+            None,
+            git_engine::GitEnvironmentPolicy::ScrubInherited,
+        )
+    };
+
+    let mut readable = 0;
+    for path in [&main, &sibling] {
+        let result = read(path).await;
+        assert!(
+            matches!(result, Ok(ReadResult::Status(_))),
+            "status of {} must be readable, got {:?}",
+            path.display(),
+            result.err()
+        );
+        readable += 1;
+    }
+    let refused = read(&unlisted).await;
+
+    assert!(readable > 0);
+    assert_eq!(readable, EXPECTED_READABLE_WORKTREES);
+    assert!(matches!(refused, Err(Error::RepositoryNotInSession { .. })));
 }

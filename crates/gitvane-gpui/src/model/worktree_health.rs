@@ -30,7 +30,10 @@ impl WorktreeFailure {
             Self::Unavailable(RepositoryUnavailableReason::PermissionDenied) => {
                 Some(copy::PERMISSION_DENIED.to_owned())
             }
-            Self::Unavailable(_) => None,
+            Self::Unavailable(RepositoryUnavailableReason::InvalidRepository) => {
+                Some(copy::INVALID_REPOSITORY.to_owned())
+            }
+            Self::Unavailable(RepositoryUnavailableReason::Missing) => None,
         }
     }
 

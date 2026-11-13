@@ -130,7 +130,7 @@ pub use insights::{
     BarCell, CALENDAR_CELLS, CalendarCell, CommitLine, GROUPINGS, InsightsAction, InsightsBody,
     InsightsModel, InsightsPick, InsightsPreset, InsightsReady, POLL_INTERVAL, PUNCH_HOURS,
     PunchCell, StatTile, day_label, epoch_day, grouping_label, grouping_slug, heat_level,
-    parse_day, weekday_row,
+    parse_day, period_through, weekday_row,
 };
 pub use inspection::{
     Before, FileInspection, InspectionEffect, InspectionMode, InspectionModel, InspectionRequest,
@@ -216,6 +216,7 @@ pub use working_tree::{
     ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,
 };
+pub use workspace_runtime::repository_insights::period_start;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DashboardModel {

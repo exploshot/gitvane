@@ -11,7 +11,7 @@ use store::ActivityCachedDay;
 
 const MIN_DAY: i64 = -719162;
 const MAX_DAY: i64 = 2932896;
-const MAX_RANGE_DAYS: i64 = 36600;
+pub const MAX_RANGE_DAYS: i64 = 36600;
 const DAYS_PER_ERA: i64 = 146097;
 const CIVIL_EPOCH_OFFSET: i64 = 719468;
 const YEARS_PER_ERA: i64 = 400;
@@ -100,7 +100,7 @@ fn month_start(day: i64) -> i64 {
     era * DAYS_PER_ERA + day_of_era - CIVIL_EPOCH_OFFSET
 }
 
-fn period_start(day: i64, grouping: ActivityGrouping) -> i64 {
+pub fn period_start(day: i64, grouping: ActivityGrouping) -> i64 {
     match grouping {
         ActivityGrouping::Day => day,
         ActivityGrouping::Week => day - (day + WEEKDAY_EPOCH_OFFSET).rem_euclid(DAYS_PER_WEEK),

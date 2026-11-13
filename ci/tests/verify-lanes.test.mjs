@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { verifyLanes } from '../src/verify-lanes.ts'
+import { STALE_ENGINE_RECOVERY, STALE_ENGINE_REFERENCE, verifyLanes } from '../src/verify-lanes.ts'
 import { CARGO_LANE_NAMES, FAST_VERIFY_LANE_NAMES, PRODUCTION_CHECK_LANE, VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -266,6 +266,56 @@ test('drain includes a later failure without waiting for a stuck sibling', { tim
     assert.match(error.message, /\[first\] FAILED/)
     assert.match(error.message, /\[later\] FAILED/)
     assert.match(error.message, /\[stuck\] INCOMPLETE/)
+    return true
+  })
+})
+
+const STALE_ID = 'oi7p3wjykun5qo3au0l0jrcwe'
+const STALE_REFERENCE = new Error(`! ${STALE_ID}: not found`)
+
+test('a stale engine reference is typed once through nested verifyLanes and never retried', async () => {
+  let attempts = 0
+  const inner = () => verifyLanes([{
+    name: 'stale',
+    run: async () => { attempts += 1; throw STALE_REFERENCE },
+  }], OPTIONS)
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.equal(error.message.split(STALE_ENGINE_REFERENCE).length - 1, 1)
+    assert.match(error.message, new RegExp(`${STALE_ENGINE_REFERENCE}: ${STALE_ID}`))
+    assert.match(error.message, new RegExp(STALE_ENGINE_RECOVERY))
+    return true
+  })
+  assert.equal(attempts, 1)
+})
+
+test('an exec failure whose output contains a not-found id stays a normal failure', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
+  await assert.rejects(verifyLanes([{
+    name: 'red',
+    run: async () => { throw execError },
+  }], OPTIONS), error => {
+    assert.match(error.message, /\[red\] FAILED/)
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
+    assert.match(error.message, new RegExp(`${STALE_ID}: not found`))
+    return true
+  })
+})
+
+test('a nested report keeps an exec failure and its sibling untouched', async () => {
+  const execError = Object.assign(new Error('exec failed'), {
+    stdout: `sh: 1: ${STALE_ID}: not found`, stderr: '',
+  })
+  const inner = () => verifyLanes([
+    { name: 'exec', run: async () => { throw execError } },
+    { name: 'sibling', run: async () => { throw new Error('sibling red') } },
+  ], { ...OPTIONS, reportAll: true })
+  let innerMessage
+  await assert.rejects(inner(), error => { innerMessage = error.message; return true })
+  await assert.rejects(verifyLanes([{ name: 'outer', run: inner }], OPTIONS), error => {
+    assert.ok(error.message.includes(innerMessage))
+    assert.ok(!error.message.includes(`${STALE_ENGINE_REFERENCE}:`))
     return true
   })
 })

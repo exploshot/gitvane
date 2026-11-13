@@ -9,8 +9,9 @@ pub const OPEN_FAILED: &str = "The repository could not be opened";
 pub const TAB_SESSION_SAVE_FAILED: &str = "The open repository tabs could not be saved";
 pub const TAB_SESSION_RESTORE_FAILED: &str = "The saved repository tabs could not be read";
 pub const TAB_RESTORE_UNAVAILABLE: &str = "A saved repository tab could not be reopened";
-pub const TAB_RESTORE_UNSUPPORTED: &str =
-    "A saved tab is not a repository tab and was not restored";
+pub const GRANT_RESTORE_FAILED: &str = "Repository access could not be restored for the saved tabs";
+pub const JOB_RESTORING_ACCESS: &str = "Restoring repository access";
+pub const TAB_RESTORE_UNSUPPORTED: &str = "A saved tab could not be shown and was kept unchanged";
 pub const TAB_PATH_NOT_UTF8: &str = "The repository path cannot be saved in the tab session";
 pub const ATTENTION_ROW_MISSING: &str = "The repository is no longer in the recent list";
 pub const ATTENTION_OPEN_FAILED: &str = "The repository could not be opened for review";

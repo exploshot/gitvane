@@ -1,12 +1,21 @@
 use std::path::{Path, PathBuf};
 
-use gitvane_gpui::model::{TabModel, TabOpened};
+use gitvane_gpui::model::{TabEntry, TabModel};
 
-fn path(name: &str) -> PathBuf {
-    PathBuf::from(format!("/work/{name}"))
+#[derive(Debug, Clone, PartialEq)]
+struct NamedTab(PathBuf);
+
+impl TabEntry for NamedTab {
+    fn path(&self) -> &Path {
+        &self.0
+    }
 }
 
-fn model(names: &[&str]) -> TabModel<PathBuf> {
+fn path(name: &str) -> NamedTab {
+    NamedTab(PathBuf::from(format!("/work/{name}")))
+}
+
+fn model(names: &[&str]) -> TabModel<NamedTab> {
     let mut model = TabModel::default();
     for name in names {
         model.open(path(name));
@@ -14,18 +23,19 @@ fn model(names: &[&str]) -> TabModel<PathBuf> {
     model
 }
 
-fn names(model: &TabModel<PathBuf>) -> Vec<String> {
+fn names(model: &TabModel<NamedTab>) -> Vec<String> {
     model
         .tabs()
         .iter()
-        .map(|tab| tab.file_name().expect("name").to_string_lossy().into_owned())
+        .map(|tab| tab.0.file_name().expect("name").to_string_lossy().into_owned())
         .collect()
 }
 
 #[test]
 fn opening_a_second_repository_appends_and_activates_it() {
     let mut model = model(&["a"]);
-    assert_eq!(model.open(path("b")), TabOpened::Added(1));
+    model.open(path("b"));
+    assert_eq!(model.len(), 2);
     assert_eq!(names(&model), ["a", "b"]);
     assert_eq!(model.active_index(), Some(1));
     assert_eq!(model.active(), Some(&path("b")));
@@ -34,7 +44,7 @@ fn opening_a_second_repository_appends_and_activates_it() {
 #[test]
 fn opening_an_open_path_activates_it_without_a_duplicate() {
     let mut model = model(&["a", "b"]);
-    assert_eq!(model.open(path("a")), TabOpened::Activated(0));
+    model.open(path("a"));
     assert_eq!(model.len(), 2);
     assert_eq!(model.active_index(), Some(0));
 }

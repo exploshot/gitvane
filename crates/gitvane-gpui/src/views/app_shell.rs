@@ -7,12 +7,15 @@ use gpui::prelude::*;
 use gpui::{
     AnyElement, App, AsyncApp, ClickEvent, Context, Entity, EntityId, FocusHandle, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions, Render, SharedString,
-    WeakEntity, Window, deferred, div, px, rgb,
+    Subscription, WeakEntity, Window, deferred, div, px, rgb,
 };
 
+use crate::atoms::muted_text;
 use crate::atoms::{ActionHandler, edited_query, edited_text};
 use crate::copy;
-use crate::element_ids::{KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, SHELL_STAGE_SELECTOR};
+use crate::element_ids::{
+    KEY_DOWN, KEY_ENTER, KEY_ESCAPE, KEY_TAB, KEY_UP, SHELL_STAGE_SELECTOR, TAB_UNAVAILABLE_BODY_ID,
+};
 use crate::jobs::track;
 use crate::managed::ManagedBackend;
 use crate::messages::MessageCentre;
@@ -23,7 +26,7 @@ use crate::model::{
     SourceKind, TabDrag, TabEntry, TabModel, TabRect, TabStatus, palette_entries,
     repository_tab_label, shell_entries,
 };
-use crate::molecules::{WindowControlHandler, perform_window_control, unavailable_body};
+use crate::molecules::{WindowControlHandler, empty_state, perform_window_control};
 use crate::organisms::{
     PickHandler, RepositoryTab, TabBoundsSink, TabPressHandler, TabStrip, command_palette,
     icon_rail, shortcuts_modal, source_dialog, tab_strip,
@@ -46,10 +49,13 @@ use store::{SqlStore, get_workspace_session, put_workspace_session};
 use workspace_runtime::operational_settings::{InterfaceZoom, app_settings, zoom_interface};
 
 const DASHBOARD_TABS: usize = 1;
-const WORKSPACE_TAB_SURFACE: &str = "history";
+const WORKSPACE_TAB_SURFACE: &str = "graph";
+const LOCAL_REVIEW_SURFACE_PREFIX: &str = "localReview:";
+const TAB_ID_PREFIX: &str = "tab-";
 
 enum TabContent {
     Open(Entity<RepositoryView>),
+    Deferred,
     Unavailable,
 }
 
@@ -57,13 +63,31 @@ struct OpenRepository {
     content: TabContent,
     path: PathBuf,
     label: SharedString,
+    id: String,
+    surface: String,
+}
+
+fn path_text(path: &Path) -> Result<&str, Error> {
+    path.to_str().ok_or_else(|| Error::Validation { reason: copy::TAB_PATH_NOT_UTF8.to_owned() })
+}
+
+fn shown_repository(tab: &WorkspaceTab) -> Result<Option<(PathBuf, SharedString)>, Error> {
+    let local_review = tab.surface.starts_with(LOCAL_REVIEW_SURFACE_PREFIX);
+    let Some(path) =
+        tab.repository_path.as_deref().filter(|_| tab.review.is_none() && !local_review)
+    else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(path);
+    let label = SharedString::from(repository_tab_label(&path)?);
+    Ok(Some((path, label)))
 }
 
 impl OpenRepository {
     fn view(&self) -> Option<&Entity<RepositoryView>> {
         match &self.content {
             TabContent::Open(view) => Some(view),
-            TabContent::Unavailable => None,
+            TabContent::Deferred | TabContent::Unavailable => None,
         }
     }
 }
@@ -83,6 +107,10 @@ pub struct AppShell {
     tabs: TabModel<OpenRepository>,
     tab_bounds: TabBoundsSink,
     tab_drag: Option<TabDrag<usize>>,
+    foreign: Vec<(usize, WorkspaceTab)>,
+    foreign_active: Option<String>,
+    session_save_failed: bool,
+    window_observers: Option<(Subscription, Subscription)>,
     drafts: Rc<RefCell<CommitDrafts>>,
     navigation: ShellNavigation,
     history: ShellHistory,
@@ -133,6 +161,10 @@ impl AppShell {
             tabs: TabModel::default(),
             tab_bounds: Rc::default(),
             tab_drag: None,
+            foreign: Vec::new(),
+            foreign_active: None,
+            session_save_failed: false,
+            window_observers: None,
             drafts: Rc::default(),
             navigation: ShellNavigation::new(),
             history: ShellHistory::new(ShellPage::Dashboard),
@@ -288,6 +320,7 @@ impl AppShell {
         if self.tabs.close(index).is_none() {
             return;
         }
+        self.foreign_active = None;
         if self.tabs.is_empty() {
             self.history.forget(ShellPage::Workspace);
             self.history.record(ShellPage::Dashboard);
@@ -308,6 +341,7 @@ impl AppShell {
 
     fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
         if self.tabs.activate(index) {
+            self.foreign_active = None;
             self.select_page(ShellPage::Workspace, cx);
             self.tab_changed(cx);
         }
@@ -315,42 +349,77 @@ impl AppShell {
 
     fn tab_changed(&mut self, cx: &mut Context<Self>) {
         self.tab_drag = None;
+        self.build_active_view(cx);
         self.refresh_settings_target(cx);
         self.persist_tabs(cx);
         self.show_page(cx);
     }
 
+    fn build_active_view(&mut self, cx: &mut Context<Self>) {
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let Some(open) =
+            self.tabs.active().filter(|open| matches!(open.content, TabContent::Deferred))
+        else {
+            return;
+        };
+        let (path, label) = (open.path.clone(), open.label.clone());
+        let view = self.build_view(runtime, path, label, cx);
+        if let Some(open) = self.tabs.active_mut() {
+            open.content = TabContent::Open(view);
+        }
+    }
+
+    fn fresh_tab_id(&self) -> String {
+        let highest = self
+            .tabs
+            .tabs()
+            .iter()
+            .map(|open| open.id.as_str())
+            .chain(self.foreign.iter().map(|(_, tab)| tab.id.as_str()))
+            .filter_map(|id| id.strip_prefix(TAB_ID_PREFIX)?.parse::<u64>().ok())
+            .fold(0, u64::max);
+        format!("{TAB_ID_PREFIX}{}", highest + 1)
+    }
+
     fn session_snapshot(&self) -> Result<WorkspaceSession, Error> {
-        let tabs = self
+        let mut tabs = self
             .tabs
             .tabs()
             .iter()
             .map(|open| {
-                let path = open.path.to_str().ok_or_else(|| Error::Validation {
-                    reason: copy::TAB_PATH_NOT_UTF8.to_owned(),
-                })?;
                 Ok(WorkspaceTab {
-                    id: path.to_owned(),
+                    id: open.id.clone(),
                     title: open.label.to_string(),
-                    repository_path: Some(path.to_owned()),
-                    surface: WORKSPACE_TAB_SURFACE.to_owned(),
+                    repository_path: Some(path_text(&open.path)?.to_owned()),
+                    surface: open.surface.clone(),
                     review: None,
                 })
             })
             .collect::<Result<Vec<_>, Error>>()?;
-        let active_tab_id =
+        let shown_active =
             self.tabs.active_index().and_then(|index| tabs.get(index)).map(|tab| tab.id.clone());
+        for (position, tab) in &self.foreign {
+            tabs.insert((*position).min(tabs.len()), tab.clone());
+        }
+        let active_tab_id = self.foreign_active.clone().or(shown_active);
         Ok(WorkspaceSession { tabs, active_tab_id })
     }
 
-    fn persist_tabs(&self, cx: &mut Context<Self>) {
-        let Some(store) = &self.store else {
+    fn persist_tabs(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = self.store.clone() else {
             return;
         };
         let written =
-            self.session_snapshot().and_then(|session| put_workspace_session(store, &session));
-        if let Err(error) = written {
-            self.report(copy::TAB_SESSION_SAVE_FAILED, error, cx);
+            self.session_snapshot().and_then(|session| put_workspace_session(&store, &session));
+        match written {
+            Ok(()) => self.session_save_failed = false,
+            Err(error) => {
+                if !std::mem::replace(&mut self.session_save_failed, true) {
+                    self.report(copy::TAB_SESSION_SAVE_FAILED, error, cx);
+                }
+            }
         }
     }
 
@@ -359,38 +428,102 @@ impl AppShell {
         else {
             return;
         };
-        let session = match get_workspace_session(&store) {
-            Ok(Some(session)) => session,
-            Ok(None) => return,
+        self.restore_grants(runtime, cx);
+        let settings = match app_settings(&store) {
+            Ok(settings) => settings,
             Err(error) => return self.report(copy::TAB_SESSION_RESTORE_FAILED, error, cx),
         };
-        let active_id = session.active_tab_id;
-        for tab in session.tabs {
-            let Some(path) = tab.repository_path.map(PathBuf::from) else {
-                let error = Error::Validation { reason: tab.id };
-                self.report(copy::TAB_RESTORE_UNSUPPORTED, error, cx);
+        if !settings.general.restore_session_on_launch {
+            return;
+        }
+        match get_workspace_session(&store) {
+            Ok(Some(session)) => self.adopt_session(session, cx),
+            Ok(None) => {}
+            Err(error) => self.report(copy::TAB_SESSION_RESTORE_FAILED, error, cx),
+        }
+    }
+
+    fn restore_grants(&mut self, runtime: RepositoryRuntime, cx: &mut Context<Self>) {
+        let messages = self.messages.clone();
+        let jobs = self.dashboard.read(cx).jobs().clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let outcome =
+                track(&jobs, &messages, copy::JOB_RESTORING_ACCESS, runtime.restore_grants(), cx)
+                    .await;
+            if let Some(shell) = this.upgrade() {
+                shell.update(cx, |shell, cx| shell.grants_restored(outcome, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn grants_restored(&mut self, outcome: Result<(), Error>, cx: &mut Context<Self>) {
+        if let Err(error) = outcome {
+            return self.report(copy::GRANT_RESTORE_FAILED, error, cx);
+        }
+        let Some(runtime) = self.repository_runtime.clone() else {
+            return;
+        };
+        let mut failures = Vec::new();
+        for open in self.tabs.iter_mut() {
+            if !matches!(open.content, TabContent::Unavailable) {
                 continue;
-            };
-            let label = SharedString::from(tab.title);
-            let content = match runtime.common_directory(&path) {
-                Ok(_) => TabContent::Open(self.build_view(
-                    runtime.clone(),
-                    path.clone(),
-                    label.clone(),
-                    cx,
-                )),
+            }
+            match runtime.common_directory(&open.path) {
+                Ok(_) => open.content = TabContent::Deferred,
+                Err(error) => failures.push(format!("{}: {error}", open.path.display())),
+            }
+        }
+        if !failures.is_empty() {
+            let error = Error::Validation { reason: failures.join("\n") };
+            self.report(copy::TAB_RESTORE_UNAVAILABLE, error, cx);
+        }
+        self.tab_changed(cx);
+    }
+
+    fn adopt_session(&mut self, session: WorkspaceSession, cx: &mut Context<Self>) {
+        let WorkspaceSession { tabs, active_tab_id } = session;
+        let active_id = match active_tab_id {
+            Some(id) if tabs.iter().any(|tab| tab.id == id) => Some(id),
+            _ => tabs.first().map(|tab| tab.id.clone()),
+        };
+        let mut active_shown = None;
+        let mut refused = Vec::new();
+        for (position, tab) in tabs.into_iter().enumerate() {
+            let shown = match shown_repository(&tab) {
+                Ok(shown) => shown,
                 Err(error) => {
-                    self.report(copy::TAB_RESTORE_UNAVAILABLE, error, cx);
-                    TabContent::Unavailable
+                    refused.push(format!("{}: {error}", tab.id));
+                    None
                 }
             };
-            self.tabs.open(OpenRepository { content, path, label });
+            match shown.filter(|(path, _)| self.tabs.index_of(path).is_none()) {
+                Some((path, label)) => {
+                    if active_id.as_deref() == Some(tab.id.as_str()) {
+                        active_shown = Some(self.tabs.len());
+                    }
+                    self.tabs.open(OpenRepository {
+                        content: TabContent::Unavailable,
+                        path,
+                        label,
+                        id: tab.id,
+                        surface: tab.surface,
+                    });
+                }
+                None => self.foreign.push((position, tab)),
+            }
         }
-        let active = active_id.and_then(|id| self.tabs.index_of(Path::new(&id)));
-        if let Some(index) = active {
-            self.tabs.activate(index);
-            self.navigation.reveal(ShellPage::Workspace);
-            self.history.record(ShellPage::Workspace);
+        match active_shown {
+            Some(index) => {
+                self.tabs.activate(index);
+                self.navigation.reveal(ShellPage::Workspace);
+                self.history.record(ShellPage::Workspace);
+            }
+            None => self.foreign_active = active_id,
+        }
+        if !refused.is_empty() {
+            let error = Error::Validation { reason: refused.join("\n") };
+            self.report(copy::TAB_RESTORE_UNSUPPORTED, error, cx);
         }
         self.tab_changed(cx);
     }
@@ -417,6 +550,26 @@ impl AppShell {
                 theme::TAB_GAP_PX,
             )
         });
+    }
+
+    fn cancel_tab_drag(&mut self, cx: &mut Context<Self>) {
+        if let Some(drag) = self.tab_drag.as_mut() {
+            drag.cancel();
+            cx.notify();
+        }
+    }
+
+    fn observe_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.window_observers.is_some() {
+            return;
+        }
+        let resized = cx.observe_window_bounds(window, |this, _, cx| this.cancel_tab_drag(cx));
+        let deactivated = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.cancel_tab_drag(cx);
+            }
+        });
+        self.window_observers = Some((resized, deactivated));
     }
 
     fn tab_pointer_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
@@ -579,14 +732,8 @@ impl AppShell {
         }
     }
 
-    fn active_repository(&self) -> Option<&OpenRepository> {
-        self.tabs.active()
-    }
-
     fn open_path(&self) -> Option<&Path> {
-        self.active_repository()
-            .filter(|open| open.view().is_some())
-            .map(|open| open.path.as_path())
+        self.tabs.active().filter(|open| open.view().is_some()).map(|open| open.path.as_path())
     }
 
     fn show_page(&mut self, cx: &mut Context<Self>) {
@@ -637,19 +784,26 @@ impl AppShell {
             .and_then(|index| self.tabs.get(index))
             .is_some_and(|open| open.view().is_some());
         if !already_open {
-            let content =
-                TabContent::Open(self.build_view(runtime, path.clone(), label.clone(), cx));
-            let entry = OpenRepository { content, path, label };
+            let view = self.build_view(runtime, path.clone(), label.clone(), cx);
+            let id = self.fresh_tab_id();
             match existing.and_then(|index| self.tabs.get_mut(index)) {
-                Some(slot) => *slot = entry,
-                None => {
-                    self.tabs.open(entry);
+                Some(slot) => {
+                    slot.content = TabContent::Open(view);
+                    slot.label = label;
                 }
+                None => self.tabs.open(OpenRepository {
+                    content: TabContent::Open(view),
+                    path,
+                    label,
+                    id,
+                    surface: WORKSPACE_TAB_SURFACE.to_owned(),
+                }),
             }
         }
         if let Some(index) = existing {
             self.tabs.activate(index);
         }
+        self.foreign_active = None;
         self.tab_changed(cx);
     }
 
@@ -699,7 +853,7 @@ impl AppShell {
                 repositories: &dashboard.model().rows,
                 refs: &refs,
                 pull_requests: &pull_requests,
-                repository_open: self.active_repository().is_some(),
+                repository_open: self.repository_view().is_some(),
             },
             self.palette.query(),
         )
@@ -791,7 +945,7 @@ impl AppShell {
     }
 
     pub fn repository_view(&self) -> Option<&Entity<RepositoryView>> {
-        self.active_repository().and_then(OpenRepository::view)
+        self.tabs.active().and_then(OpenRepository::view)
     }
 
     pub fn footer(&self) -> &Entity<StatusFooter> {
@@ -802,16 +956,23 @@ impl AppShell {
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = theme::palette();
+        self.observe_window(window, cx);
         window.set_rem_size(px(palette.rem_size_px));
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
         let content: AnyElement =
-            match (&self.navigation.page(), &self.settings, self.active_repository()) {
+            match (&self.navigation.page(), &self.settings, self.tabs.active()) {
                 (ShellPage::Settings, Some(settings), _) => settings.clone().into_any_element(),
                 (ShellPage::Workspace, _, Some(open)) => match open.view() {
                     Some(view) => view.clone().into_any_element(),
-                    None => unavailable_body(&open.path).into_any_element(),
+                    None => empty_state(copy::TAB_UNAVAILABLE_BODY, None, TAB_UNAVAILABLE_BODY_ID)
+                        .size_full()
+                        .items_center()
+                        .justify_center()
+                        .text_color(rgb(palette.text_secondary))
+                        .child(muted_text(open.path.display().to_string()))
+                        .into_any_element(),
                 },
                 _ => self.dashboard.clone().into_any_element(),
             };
@@ -854,7 +1015,7 @@ impl Render for AppShell {
                 label: open.label.clone(),
                 status: match open.content {
                     TabContent::Unavailable => TabStatus::Unavailable,
-                    TabContent::Open(_) => {
+                    TabContent::Open(_) | TabContent::Deferred => {
                         TabStatus::for_path(&open.path, |endpoint| match &remote {
                             Some(remote) => remote.host_name(endpoint),
                             None => Err(Error::RemoteSessionUnavailable),
@@ -974,6 +1135,11 @@ impl Render for AppShell {
             .relative()
             .key_context(APP_SHELL_CONTEXT)
             .track_focus(&self.root_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == KEY_ESCAPE {
+                    this.cancel_tab_drag(cx);
+                }
+            }))
             .on_mouse_move(
                 cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                     this.tab_pointer_moved(event, cx)

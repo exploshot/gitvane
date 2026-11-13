@@ -214,11 +214,8 @@ pub use stack::{
 };
 pub use stack_lanes::stack_rails;
 pub use summary::SummaryTabView;
-pub use tab_drag::{
-    TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect, has_crossed_drag_threshold,
-    index_for_pointer_x, reorder_tab_ids,
-};
-pub use tab_model::{TabEntry, TabModel, TabOpened};
+pub use tab_drag::{TAB_DRAG_THRESHOLD_PX, TabDrag, TabDrop, TabRect};
+pub use tab_model::{TabEntry, TabModel};
 pub use working_tree::{
     ChangeCounts, HunkAction, WorkingEffect, WorkingGroup, WorkingItem, WorkingMutation,
     WorkingRow, WorkingSelection, WorkingStatus, WorkingTreeModel,

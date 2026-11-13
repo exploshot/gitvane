@@ -17,7 +17,7 @@ use crate::element_ids::{
     TAB_DASHBOARD_ID, TAB_MENU_DASHBOARD_ID, TAB_MENU_ID, TAB_NEW_ID, TAB_STRIP_SELECTOR,
     tab_menu_repository_id, tab_repository_id,
 };
-use crate::model::{ChromeAction, ShellEntry, ShellEntryKind, TabStatus, WindowControlAction};
+use crate::model::{ChromeAction, ShellEntry, TabStatus, WindowControlAction};
 use crate::molecules::{
     DropdownAlign, TabRepository, WindowControlHandler, WorkspaceTab, dropdown_host, menu_row,
     perform_window_control, split_button, window_controls, workspace_tab,
@@ -60,8 +60,8 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
     props
         .entries
         .iter()
-        .filter_map(|entry| match (entry.kind, entry.tab) {
-            (ShellEntryKind::Dashboard, _) => Some(Tab {
+        .filter_map(|entry| match entry.tab {
+            None => Some(Tab {
                 entry: *entry,
                 id: SharedString::from(TAB_DASHBOARD_ID),
                 menu_id: SharedString::from(TAB_MENU_DASHBOARD_ID),
@@ -72,20 +72,17 @@ fn tabs(props: &TabStrip) -> Vec<Tab> {
                 action: ChromeAction::Select(entry.page),
                 close: ChromeAction::Select(entry.page),
             }),
-            (ShellEntryKind::Repository, Some(index)) => {
-                props.repositories.get(index).map(|repository| Tab {
-                    entry: *entry,
-                    id: tab_repository_id(index),
-                    menu_id: tab_menu_repository_id(index),
-                    icon: IconName::Folder,
-                    label: repository.label.clone(),
-                    repository: Some(TabRepository { index, status: repository.status.clone() }),
-                    offset_px: repository.offset_px,
-                    action: ChromeAction::SelectTab(index),
-                    close: ChromeAction::CloseTab(index),
-                })
-            }
-            (ShellEntryKind::Repository, None) => None,
+            Some(index) => props.repositories.get(index).map(|repository| Tab {
+                entry: *entry,
+                id: tab_repository_id(index),
+                menu_id: tab_menu_repository_id(index),
+                icon: IconName::Folder,
+                label: repository.label.clone(),
+                repository: Some(TabRepository { index, status: repository.status.clone() }),
+                offset_px: repository.offset_px,
+                action: ChromeAction::SelectTab(index),
+                close: ChromeAction::CloseTab(index),
+            }),
         })
         .collect()
 }

@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -64,8 +65,11 @@ use shared_types::remote_consent::{
 };
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 use shared_types::{
-    BranchRef, RefKind, RepositoryStatus, WorkspaceSession, WorkspaceTab as SessionTab,
+    BranchRef, RefKind, RepositoryStatus, WorkspaceReview, WorkspaceSession,
+    WorkspaceTab as SessionTab,
 };
+use shell_support::RepositoryParts;
+use store::SqlStore;
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
 use workspace_runtime::dashboard::{
@@ -78,6 +82,7 @@ use workspace_runtime::dashboard_reopen::{ConnectFuture, RemoteReopen, RemoteReo
 use workspace_runtime::dashboard_session::{DashboardSession, UnsupportedRemoteReopener};
 use workspace_runtime::dashboard_view::ViewFilter;
 use workspace_runtime::operational_repository::{RepositoryGrantList, RepositoryGrantView};
+use workspace_runtime::operational_settings::update_app_settings;
 
 const CONSENT_HOST: &str = "builder.test";
 const CONSENT_USER: &str = "deploy";
@@ -356,25 +361,42 @@ fn mount<'a>(cx: &'a mut TestAppContext, runtime: DashboardRuntime) -> Mounted<'
     mount_with_repository(cx, runtime, None)
 }
 
-fn repository_runtime(fixture: &Fixture, data_directory: &Path) -> RepositoryRuntime {
-    let database = Arc::new(store::open_app_sql_store(data_directory).expect("app store"));
+fn dashboard_session(fixture: &Fixture, store: &Arc<SqlStore>) -> Arc<DashboardSession> {
     let session = fixture
         ._tokio
         .block_on(async {
             DashboardSession::open(
-                database,
+                Arc::clone(store),
                 RecentRepositoryProfile::Development,
                 Arc::new(UnsupportedRemoteReopener),
             )
         })
         .expect("dashboard session");
-    RepositoryRuntime::new(fixture._tokio.handle().clone(), Arc::new(session))
+    Arc::new(session)
+}
+
+fn repository_parts(fixture: &Fixture, store: Arc<SqlStore>, data: &Path) -> RepositoryParts {
+    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
+    let backend = ManagedBackend::new(
+        fixture._tokio.handle().clone(),
+        Arc::clone(&store),
+        Arc::clone(environment.provider()),
+        data.to_path_buf(),
+    );
+    let session = dashboard_session(fixture, &store);
+    let runtime = RepositoryRuntime::new(fixture._tokio.handle().clone(), session);
+    RepositoryParts { runtime, store, backend }
+}
+
+fn repository_runtime(fixture: &Fixture, data: &Path) -> RepositoryParts {
+    let store = Arc::new(store::open_app_sql_store(data).expect("app store"));
+    repository_parts(fixture, store, data)
 }
 
 fn mount_with_repository<'a>(
     cx: &'a mut TestAppContext,
     runtime: DashboardRuntime,
-    repository: Option<RepositoryRuntime>,
+    repository: Option<RepositoryParts>,
 ) -> Mounted<'a> {
     let executor = cx.executor();
     executor.allow_parking();
@@ -1801,8 +1823,8 @@ fn the_repository_tab_shows_the_local_badge_and_a_close_control() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
-    let runtime = repository_runtime(&fixture, data.path());
-    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    let parts = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     assert!(mounted.bounds(tab_local_selector(0)).is_none());
@@ -1818,8 +1840,8 @@ fn clicking_the_close_control_closes_the_repository_tab() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
-    let runtime = repository_runtime(&fixture, data.path());
-    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    let parts = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     mounted.open_repository_tab(&fixture);
     mounted.click(tab_close_id(0).to_string());
     mounted.wait_until("repository tab closed", |mounted| {
@@ -1836,8 +1858,8 @@ fn the_repository_tab_menu_lists_every_tab() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
-    let runtime = repository_runtime(&fixture, data.path());
-    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    let parts = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     mounted.open_repository_tab(&fixture);
     let rows = [TAB_MENU_DASHBOARD_ID.to_owned(), tab_menu_repository_id(0).to_string()];
     let listed = |mounted: &mut Mounted| {
@@ -1860,8 +1882,8 @@ fn navigation_buttons_step_through_the_visited_pages() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
-    let runtime = repository_runtime(&fixture, data.path());
-    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(runtime));
+    let parts = repository_runtime(&fixture, data.path());
+    let mut mounted = mount_with_repository(&mut cx, fixture.runtime.clone(), Some(parts));
     fixture.runtime.activate();
     mounted.wait_until("rows loaded", |mounted| mounted.rows_loaded());
     let on_dashboard = |mounted: &mut Mounted| {
@@ -2069,10 +2091,13 @@ fn the_tab_strip_hosts_window_controls_only_off_macos() {
     assert_eq!(present, [cfg!(not(target_os = "macos")); WINDOW_CONTROL_IDS.len()]);
 }
 
+const NULL_DEVICE: &str = "/dev/null";
 const THIRD_PATH: &str = "/work/gone-third";
-const SESSION_SURFACE: &str = "history";
+const SESSION_SURFACE: &str = "graph";
 const DRAG_STEP_PX: f32 = 12.0;
 const DRAG_STEPS: usize = 40;
+const RESIZED_WIDTH_PX: f32 = 900.0;
+const RESIZED_HEIGHT_PX: f32 = 600.0;
 
 impl Mounted<'_> {
     fn open_second_repository_tab(&mut self, fixture: &Fixture) {
@@ -2095,7 +2120,7 @@ impl Mounted<'_> {
         self.shell.read_with(&*self.cx, |shell, _| shell.active_tab_index())
     }
 
-    fn drag_tab(&mut self, from: String, to: String) {
+    fn press_and_drag(&mut self, from: String, to: String) -> gpui::Point<gpui::Pixels> {
         let start = self.bounds(from).expect("dragged tab").center();
         let target = self.bounds(to).expect("target tab");
         let distance = f32::from(target.origin.x - start.x);
@@ -2106,10 +2131,26 @@ impl Mounted<'_> {
             self.cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::none());
             self.redraw();
         }
-        let release = gpui::point(target.origin.x, start.y);
-        self.cx.simulate_mouse_up(release, MouseButton::Left, Modifiers::none());
+        gpui::point(target.origin.x, start.y)
+    }
+
+    fn release(&mut self, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         self.redraw();
     }
+
+    fn drag_tab(&mut self, from: String, to: String) {
+        let release = self.press_and_drag(from, to);
+        self.release(release);
+    }
+}
+
+fn saved_session(store: &SqlStore) -> WorkspaceSession {
+    store::get_workspace_session(store).expect("read session").expect("saved session")
+}
+
+fn saved_paths(store: &SqlStore) -> Vec<Option<String>> {
+    saved_session(store).tabs.into_iter().map(|tab| tab.repository_path).collect()
 }
 
 fn two_open_repositories<'a>(
@@ -2117,8 +2158,18 @@ fn two_open_repositories<'a>(
     fixture: &Fixture,
     data: &Path,
 ) -> Mounted<'a> {
-    let runtime = repository_runtime(fixture, data);
-    let mut mounted = mount_with_repository(cx, fixture.runtime.clone(), Some(runtime));
+    let store = Arc::new(store::open_app_sql_store(data).expect("app store"));
+    two_open_repositories_on(cx, fixture, store, data)
+}
+
+fn two_open_repositories_on<'a>(
+    cx: &'a mut TestAppContext,
+    fixture: &Fixture,
+    store: Arc<SqlStore>,
+    data: &Path,
+) -> Mounted<'a> {
+    let parts = repository_parts(fixture, store, data);
+    let mut mounted = mount_with_repository(cx, fixture.runtime.clone(), Some(parts));
     mounted.open_repository_tab(fixture);
     mounted.open_second_repository_tab(fixture);
     mounted
@@ -2170,12 +2221,49 @@ fn dragging_a_repository_tab_over_its_neighbour_reorders_and_persists_the_tabs()
     let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let mut cx = TestAppContext::single();
-    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let mut mounted = two_open_repositories_on(&mut cx, &fixture, Arc::clone(&store), data.path());
     assert_eq!(mounted.tab_paths().len(), 2);
     mounted.drag_tab(tab_repository_id(1).to_string(), tab_repository_id(0).to_string());
     let expected = vec![PathBuf::from(SECOND_PRESENT), PathBuf::from(PRESENT)];
     assert_eq!(mounted.tab_paths(), expected);
     assert_eq!(mounted.active_tab(), Some(0));
+    let saved = saved_paths(&store);
+    assert_eq!(saved.len(), expected.len());
+    let shown: Vec<Option<String>> =
+        expected.iter().map(|path| path.to_str().map(str::to_owned)).collect();
+    assert_eq!(saved, shown);
+}
+
+#[test]
+fn escape_during_a_drag_cancels_the_reorder_and_still_swallows_the_release_click() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    let before = mounted.tab_paths();
+    let release =
+        mounted.press_and_drag(tab_repository_id(1).to_string(), tab_repository_id(0).to_string());
+    mounted.cx.simulate_keystrokes("escape");
+    mounted.release(release);
+    assert_eq!(mounted.tab_paths(), before);
+    assert_eq!(mounted.active_tab(), Some(1));
+}
+
+#[test]
+fn resizing_the_window_during_a_drag_cancels_the_reorder() {
+    let fixture = fixture(vec![local_entry(PRESENT), local_entry(SECOND_PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let mut cx = TestAppContext::single();
+    let mut mounted = two_open_repositories(&mut cx, &fixture, data.path());
+    let before = mounted.tab_paths();
+    let release =
+        mounted.press_and_drag(tab_repository_id(1).to_string(), tab_repository_id(0).to_string());
+    mounted.cx.simulate_resize(gpui::size(gpui::px(RESIZED_WIDTH_PX), gpui::px(RESIZED_HEIGHT_PX)));
+    mounted.redraw();
+    mounted.release(release);
+    assert_eq!(mounted.tab_paths(), before);
+    assert_eq!(mounted.active_tab(), Some(1));
 }
 
 #[test]
@@ -2218,91 +2306,162 @@ fn session_tab(path: &str) -> SessionTab {
     }
 }
 
+fn vue_tab(id: &str, path: Option<&str>, surface: &str) -> SessionTab {
+    SessionTab {
+        id: id.to_owned(),
+        title: id.to_owned(),
+        repository_path: path.map(str::to_owned),
+        surface: surface.to_owned(),
+        review: None,
+    }
+}
+
+fn vue_review_tab(id: &str) -> SessionTab {
+    SessionTab {
+        review: Some(WorkspaceReview {
+            connection_id: "connection-1".to_owned(),
+            remote_id: "remote-1".to_owned(),
+            full_path: "owner/project".to_owned(),
+            number: 7,
+        }),
+        ..vue_tab(id, None, SESSION_SURFACE)
+    }
+}
+
+fn enable_session_restore(store: &SqlStore) {
+    update_app_settings(store, |settings| {
+        settings.general.restore_session_on_launch = true;
+        Ok(())
+    })
+    .expect("enable restore");
+}
+
+fn seed_session(store: &SqlStore, tabs: Vec<SessionTab>, active: &str) {
+    let session = WorkspaceSession { tabs, active_tab_id: Some(active.to_owned()) };
+    store::put_workspace_session(store, &session).expect("seed session");
+}
+
+fn restored<'a>(
+    cx: &'a mut TestAppContext,
+    fixture: &Fixture,
+    store: Arc<SqlStore>,
+    data: &Path,
+) -> Mounted<'a> {
+    let parts = repository_parts(fixture, store, data);
+    mount_with_repository(cx, fixture.runtime.clone(), Some(parts))
+}
+
+fn message_count(mounted: &mut Mounted<'_>) -> usize {
+    mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().len())
+}
+
 #[test]
-fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_message_each() {
+fn restoring_a_session_keeps_unopenable_paths_as_unavailable_tabs_with_one_message() {
     let fixture = fixture(vec![local_entry(PRESENT)]);
     let data = tempfile::tempdir().expect("data directory");
     let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
     let paths = [PRESENT, THIRD_PATH];
-    let session = WorkspaceSession {
-        tabs: paths.iter().map(|path| session_tab(path)).collect(),
-        active_tab_id: Some(THIRD_PATH.to_owned()),
-    };
-    store::put_workspace_session(&store, &session).expect("seed session");
-    let dashboard_session = fixture
-        ._tokio
-        .block_on(async {
-            DashboardSession::open(
-                Arc::clone(&store),
-                RecentRepositoryProfile::Development,
-                Arc::new(UnsupportedRemoteReopener),
-            )
-        })
-        .expect("dashboard session");
-    let runtime =
-        RepositoryRuntime::new(fixture._tokio.handle().clone(), Arc::new(dashboard_session));
-    let environment = ProviderEnvironment::from_store(Arc::clone(&store)).expect("environment");
-    let backend = ManagedBackend::new(
-        fixture._tokio.handle().clone(),
-        Arc::clone(&store),
-        Arc::clone(environment.provider()),
-        data.path().to_path_buf(),
-    );
+    seed_session(&store, paths.iter().map(|path| session_tab(path)).collect(), THIRD_PATH);
     let mut cx = TestAppContext::single();
-    let executor = cx.executor();
-    executor.allow_parking();
-    let sink: StartupSink = Rc::new(|_| {});
-    let parts = mount_restored_shell(
-        &mut cx,
-        fixture.runtime.clone(),
-        sink,
-        runtime,
-        Arc::clone(&store),
-        backend,
-    );
-    let mut mounted = Mounted {
-        shell: parts.shell,
-        dashboard: parts.dashboard,
-        messages: parts.messages,
-        cx: parts.cx,
-        startup_events: Rc::new(RefCell::new(Vec::new())),
-        executor,
-    };
-    mounted.redraw();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.wait_until("unavailable tabs", |mounted| {
+        mounted.bounds(tab_unavailable_selector(1)).is_some()
+    });
     let expected: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
     assert_eq!(mounted.tab_paths(), expected);
     assert_eq!(mounted.active_tab(), Some(1));
-    let reported = mounted.messages.read_with(&*mounted.cx, |messages, _| messages.entries().len());
-    assert_eq!(reported, paths.len());
-    assert!(mounted.bounds(tab_unavailable_selector(1)).is_some());
-    let kept = store::get_workspace_session(&store).expect("read").expect("session kept");
+    mounted.wait_until("one restore report", |mounted| message_count(mounted) > 0);
+    assert_eq!(message_count(&mut mounted), 1);
+    let kept = saved_session(&store);
     let kept_ids: Vec<String> = kept.tabs.iter().map(|tab| tab.id.clone()).collect();
     assert_eq!(kept_ids, paths);
     assert_eq!(kept.active_tab_id.as_deref(), Some(THIRD_PATH));
 }
 
-fn mount_restored_shell<'a>(
-    cx: &'a mut TestAppContext,
-    runtime: DashboardRuntime,
-    sink: StartupSink,
-    repository: RepositoryRuntime,
-    store: Arc<store::SqlStore>,
-    backend: ManagedBackend,
-) -> shell_support::ShellParts<'a> {
-    let messages = cx.new(|_| gitvane_gpui::messages::MessageCentre::new());
-    let probe = gitvane_gpui::instrumentation::FirstFrameProbe::new(
-        gitvane_gpui::instrumentation::StartupClock::start(),
-        sink,
-    );
-    let dashboard = cx.new(|cx| DashboardView::new(runtime, messages.clone(), probe, cx));
-    let shell_dashboard = dashboard.clone();
-    let shell_messages = messages.clone();
-    let (shell, window_cx) = cx.add_window_view(move |_, cx| {
-        let mut shell = AppShell::new(shell_dashboard, shell_messages, cx)
-            .with_repository(repository, cx)
-            .with_settings(store, backend, cx);
-        shell.restore_tabs(cx);
-        shell
+#[test]
+fn a_session_is_not_restored_while_restore_on_launch_is_off() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    seed_session(&store, vec![session_tab(PRESENT), session_tab(THIRD_PATH)], PRESENT);
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.redraw();
+    assert!(mounted.tab_paths().is_empty());
+    assert_eq!(mounted.active_tab(), None);
+    assert_eq!(saved_session(&store).tabs.len(), 2);
+}
+
+#[test]
+fn a_vue_written_session_restores_without_losing_review_or_unshown_tabs() {
+    let fixture = fixture(vec![local_entry(PRESENT)]);
+    let data = tempfile::tempdir().expect("data directory");
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    enable_session_restore(&store);
+    let review = vue_review_tab("tab-2");
+    let local_review = vue_tab("tab-4", Some(PRESENT), "localReview:feature");
+    let tabs = vec![
+        vue_tab("tab-1", Some(PRESENT), SESSION_SURFACE),
+        review.clone(),
+        vue_tab("tab-3", Some(THIRD_PATH), SESSION_SURFACE),
+        local_review.clone(),
+    ];
+    seed_session(&store, tabs.clone(), "tab-3");
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.wait_until("restored tabs", |mounted| mounted.tab_paths().len() == 2);
+    let shown = vec![PathBuf::from(PRESENT), PathBuf::from(THIRD_PATH)];
+    assert_eq!(mounted.tab_paths(), shown);
+    assert_eq!(mounted.active_tab(), Some(1));
+    mounted.click(tab_repository_id(0).to_string());
+    mounted.redraw();
+    let kept = saved_session(&store);
+    assert_eq!(kept.tabs.len(), tabs.len());
+    assert_eq!(kept.tabs[1], review);
+    assert_eq!(kept.tabs[3], local_review);
+    let kept_ids: Vec<&str> = kept.tabs.iter().map(|tab| tab.id.as_str()).collect();
+    assert_eq!(kept_ids, ["tab-1", "tab-2", "tab-3", "tab-4"]);
+    assert_eq!(kept.active_tab_id.as_deref(), Some("tab-1"));
+}
+
+fn git(directory: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .args(["-c", "user.name=Ada", "-c", "user.email=ada@example.com"])
+        .args(["-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"])
+        .env("GIT_CONFIG_GLOBAL", NULL_DEVICE)
+        .env("GIT_CONFIG_SYSTEM", NULL_DEVICE)
+        .current_dir(directory)
+        .args(args)
+        .output()
+        .expect("git");
+    assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+}
+
+#[test]
+fn a_granted_repository_reopens_its_view_after_a_restart() {
+    let fixture = fixture(Vec::new());
+    let data = tempfile::tempdir().expect("data directory");
+    let repository = tempfile::tempdir().expect("repository directory");
+    git(repository.path(), &["init", "-b", "main"]);
+    std::fs::write(repository.path().join("file.txt"), "content").expect("write file");
+    git(repository.path(), &["add", "."]);
+    git(repository.path(), &["commit", "-m", "seed"]);
+    let store = Arc::new(store::open_app_sql_store(data.path()).expect("app store"));
+    let first = dashboard_session(&fixture, &store);
+    let canonical = fixture
+        ._tokio
+        .block_on(first.open_repository(repository.path().to_path_buf()))
+        .expect("grant");
+    drop(first);
+    enable_session_restore(&store);
+    let path = canonical.to_str().expect("utf-8 path");
+    seed_session(&store, vec![vue_tab("tab-1", Some(path), SESSION_SURFACE)], "tab-1");
+    let mut cx = TestAppContext::single();
+    let mut mounted = restored(&mut cx, &fixture, Arc::clone(&store), data.path());
+    mounted.wait_until("restored repository view", |mounted| {
+        mounted.shell.read_with(&*mounted.cx, |shell, _| shell.repository_view().is_some())
     });
-    shell_support::ShellParts { shell, dashboard, messages, cx: window_cx }
+    assert_eq!(mounted.tab_paths(), vec![canonical]);
+    assert_eq!(mounted.active_tab(), Some(0));
 }

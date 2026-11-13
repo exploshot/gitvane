@@ -1,27 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub trait TabEntry {
     fn path(&self) -> &Path;
-}
-
-impl TabEntry for PathBuf {
-    fn path(&self) -> &Path {
-        self
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TabOpened {
-    Added(usize),
-    Activated(usize),
-}
-
-impl TabOpened {
-    pub fn index(self) -> usize {
-        match self {
-            Self::Added(index) | Self::Activated(index) => index,
-        }
-    }
 }
 
 #[derive(Debug)]
@@ -57,6 +37,14 @@ impl<T: TabEntry> TabModel<T> {
         self.active.and_then(|index| self.tabs.get(index))
     }
 
+    pub fn active_mut(&mut self) -> Option<&mut T> {
+        self.active.and_then(|index| self.tabs.get_mut(index))
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.tabs.iter_mut()
+    }
+
     pub fn get(&self, index: usize) -> Option<&T> {
         self.tabs.get(index)
     }
@@ -69,15 +57,15 @@ impl<T: TabEntry> TabModel<T> {
         self.tabs.iter().position(|tab| tab.path() == path)
     }
 
-    pub fn open(&mut self, entry: T) -> TabOpened {
-        if let Some(index) = self.index_of(entry.path()) {
-            self.active = Some(index);
-            return TabOpened::Activated(index);
-        }
-        self.tabs.push(entry);
-        let index = self.tabs.len() - 1;
+    pub fn open(&mut self, entry: T) {
+        let index = match self.index_of(entry.path()) {
+            Some(index) => index,
+            None => {
+                self.tabs.push(entry);
+                self.tabs.len() - 1
+            }
+        };
         self.active = Some(index);
-        TabOpened::Added(index)
     }
 
     pub fn activate(&mut self, index: usize) -> bool {
@@ -86,13 +74,6 @@ impl<T: TabEntry> TabModel<T> {
         }
         self.active = Some(index);
         true
-    }
-
-    pub fn activate_path(&mut self, path: &Path) -> bool {
-        match self.index_of(path) {
-            Some(index) => self.activate(index),
-            None => false,
-        }
     }
 
     pub fn close(&mut self, index: usize) -> Option<T> {

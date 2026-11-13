@@ -8,11 +8,11 @@ pub struct TabRect<K> {
     pub width: f32,
 }
 
-pub fn has_crossed_drag_threshold(dx: f32, dy: f32) -> bool {
+fn has_crossed_drag_threshold(dx: f32, dy: f32) -> bool {
     dx.abs() >= TAB_DRAG_THRESHOLD_PX || dy.abs() >= TAB_DRAG_THRESHOLD_PX
 }
 
-pub fn index_for_pointer_x<K: PartialEq>(
+fn index_for_pointer_x<K: PartialEq>(
     rects: &[TabRect<K>],
     dragged: &K,
     pointer_center_x: f32,
@@ -24,7 +24,7 @@ pub fn index_for_pointer_x<K: PartialEq>(
         .count()
 }
 
-pub fn reorder_tab_ids<K: Clone + PartialEq>(order: &[K], id: &K, to_index: usize) -> Vec<K> {
+fn reorder_tab_ids<K: Clone + PartialEq>(order: &[K], id: &K, to_index: usize) -> Vec<K> {
     let Some(from) = order.iter().position(|candidate| candidate == id) else {
         return order.to_vec();
     };
@@ -46,6 +46,7 @@ pub struct TabDrag<K> {
     origin_order: Vec<K>,
     gap: f32,
     active: bool,
+    cancelled: bool,
     offset_x: f32,
     order: Vec<K>,
 }
@@ -67,6 +68,7 @@ impl<K: Clone + PartialEq> TabDrag<K> {
             origin_order,
             gap,
             active: false,
+            cancelled: false,
             offset_x: 0.0,
         }
     }
@@ -75,12 +77,10 @@ impl<K: Clone + PartialEq> TabDrag<K> {
         self.active
     }
 
-    pub fn dragged(&self) -> &K {
-        &self.id
-    }
-
-    pub fn order(&self) -> &[K] {
-        &self.order
+    pub fn cancel(&mut self) {
+        self.cancelled = true;
+        self.offset_x = 0.0;
+        self.order = self.origin_order.clone();
     }
 
     fn dragged_rect(&self) -> Option<&TabRect<K>> {
@@ -88,6 +88,9 @@ impl<K: Clone + PartialEq> TabDrag<K> {
     }
 
     pub fn pointer_moved(&mut self, x: f32, y: f32) {
+        if self.cancelled {
+            return;
+        }
         let dx = x - self.origin.0;
         if !self.active {
             if !has_crossed_drag_threshold(dx, y - self.origin.1) {
@@ -111,7 +114,7 @@ impl<K: Clone + PartialEq> TabDrag<K> {
     }
 
     pub fn displacement_for(&self, key: &K) -> f32 {
-        if !self.active {
+        if !self.active || self.cancelled {
             return 0.0;
         }
         if *key == self.id {
@@ -136,7 +139,7 @@ impl<K: Clone + PartialEq> TabDrag<K> {
     }
 
     pub fn finish(self) -> Option<TabDrop<K>> {
-        if !self.active {
+        if !self.active || self.cancelled {
             return None;
         }
         let to_index = self.order.iter().position(|candidate| candidate == &self.id)?;

@@ -2,8 +2,8 @@ use gpui::prelude::*;
 use gpui::{Div, Stateful, div, px, rgb};
 
 use crate::atoms::{
-    ActionHandler, ClickHandler, SurfaceVariant, action_button, action_click, heading, section_title, surface,
-    text_action,
+    ActionHandler, ClickHandler, SurfaceVariant, action_button, action_click, heading,
+    section_title, surface, text_action,
 };
 use crate::copy;
 use crate::element_ids::{

@@ -344,6 +344,8 @@ impl AppShell {
             let error = Error::Validation { reason: copy::SETTINGS_NOT_ATTACHED.to_owned() };
             return self.report(copy::SETTINGS_UNAVAILABLE, error, cx);
         };
+        let settings = settings.clone();
+        self.refresh_settings_target(cx);
         settings.update(cx, |settings, cx| settings.open_at(destination, cx));
         self.select_page(ShellPage::Settings, cx);
     }

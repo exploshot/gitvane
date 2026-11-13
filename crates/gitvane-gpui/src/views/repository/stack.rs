@@ -1,9 +1,10 @@
 use std::rc::Rc;
+use std::time::SystemTime;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AsyncApp, Context, Div, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Stateful,
-    WeakEntity, Window,
+    App, AsyncApp, Context, Div, KeyDownEvent, MouseButton, MouseDownEvent, Stateful, WeakEntity,
+    Window,
 };
 
 use super::RepositoryView;
@@ -11,6 +12,7 @@ use crate::atoms::{edited_query, search_field};
 use crate::copy;
 use crate::element_ids::{STACK_INITIAL_INPUT_ID, STACK_INPUT_ID, STACK_TRUNK_INPUT_ID};
 use crate::jobs::track;
+use crate::model::times::epoch_seconds;
 use crate::model::{StackAction, StackField, StackOutcome, StackPlan, StackRefusal};
 use crate::organisms::{StackHandler, stack_panel};
 
@@ -23,12 +25,22 @@ impl RepositoryView {
             }
             StackAction::Select(index) => match self.stack.selection_for(index) {
                 Ok(id) => {
+                    self.stack.close_form();
                     self.stack.clear_preview();
                     self.load_stacks(Some(id), cx);
                 }
                 Err(refusal) => self.refuse_management(refusal.line(), cx),
             },
             StackAction::Preview => self.run_stack(self.stack.preview_plan(), cx),
+            StackAction::PreviewSubtree => self.run_stack(self.stack.subtree_plan(), cx),
+            StackAction::SetMode(mode) => self.stack.set_mode(mode),
+            StackAction::SelectBranch(index) => {
+                if let Err(refusal) = self.stack.focus_branch(index) {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::WalkPrevious => self.step_stack_focus(false, cx),
+            StackAction::WalkNext => self.step_stack_focus(true, cx),
             StackAction::Apply => {
                 if let Err(refusal) = self.stack.request_apply() {
                     self.refuse_management(refusal.line(), cx);
@@ -39,6 +51,13 @@ impl RepositoryView {
             StackAction::Skip(index) => self.run_stack(self.stack.skip_plan(index), cx),
             StackAction::Adopt(index) => self.run_stack(self.stack.adopt_plan(index), cx),
             StackAction::Checkout(index) => self.run_stack(self.stack.checkout_plan(index), cx),
+            StackAction::OpenCreate => self.stack.open_create(),
+            StackAction::OpenRename => {
+                if let Err(refusal) = self.stack.open_rename() {
+                    self.refuse_management(refusal.line(), cx);
+                }
+            }
+            StackAction::CloseForm => self.stack.close_form(),
             StackAction::Rename => self.run_stack(self.stack.rename_plan(), cx),
             StackAction::Create => self.run_stack(self.stack.create_plan(), cx),
             StackAction::Abort(index) => {
@@ -68,6 +87,12 @@ impl RepositoryView {
             }
         }
         cx.notify();
+    }
+
+    fn step_stack_focus(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Err(refusal) = self.stack.step_focus(forward) {
+            self.refuse_management(refusal.line(), cx);
+        }
     }
 
     fn reveal_stack_history(
@@ -102,9 +127,8 @@ impl RepositoryView {
                         return;
                     }
                     match outcome {
-                        Ok(data) => view.stack.set_data(data),
+                        Ok(data) => view.stack.set_data(data, epoch_seconds(SystemTime::now())),
                         Err(error) => {
-                            view.stack.finish_failed_load();
                             view.report_operation_error(copy::STACK_LOAD_FAILED, &error, cx);
                         }
                     }
@@ -119,6 +143,7 @@ impl RepositoryView {
         let job = plan.job();
         let failure = plan.failure();
         let generation = self.stack.generation();
+        let closes_form = plan.closes_form();
         let working = self.runtime.run_stack_plan(self.path.clone(), plan);
         let messages = self.messages.clone();
         let jobs = self.jobs.clone();
@@ -135,7 +160,9 @@ impl RepositoryView {
                         Ok(StackOutcome::Done) => {
                             view.announce(copy::STACK_DONE, cx);
                             view.stack.clear_preview();
-                            view.stack.clear_drafts();
+                            if closes_form {
+                                view.stack.close_form();
+                            }
                             view.reload(cx);
                         }
                         Err(error) => view.report_operation_error(failure, &error, cx),
@@ -148,44 +175,38 @@ impl RepositoryView {
     }
 
     pub(super) fn stack_panel(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let inputs = vec![
-            self.stack_input(
-                StackField::Name,
-                STACK_INPUT_ID,
-                copy::STACK_NAME_PLACEHOLDER,
-                &self.stack_focus,
-                window,
-                cx,
-            ),
-            self.stack_input(
-                StackField::Trunk,
-                STACK_TRUNK_INPUT_ID,
-                copy::STACK_TRUNK_PLACEHOLDER,
-                &self.stack_trunk_focus,
-                window,
-                cx,
-            ),
-            self.stack_input(
-                StackField::Initial,
-                STACK_INITIAL_INPUT_ID,
-                copy::STACK_INITIAL_PLACEHOLDER,
-                &self.stack_initial_focus,
-                window,
-                cx,
-            ),
-        ];
-        stack_panel(&self.stack.body(), inputs, self.stack.confirmation(), &self.stack_handler(cx))
+        let form = self.stack.form();
+        let inputs = form
+            .into_iter()
+            .flat_map(|kind| kind.fields().iter())
+            .map(|field| self.stack_input(*field, window, cx))
+            .collect();
+        stack_panel(
+            &self.stack.body(epoch_seconds(SystemTime::now())),
+            form,
+            self.stack.form_subject(),
+            self.stack.can_rename(),
+            inputs,
+            self.stack.confirmation(),
+            &self.stack_handler(cx),
+        )
     }
 
     fn stack_input(
         &self,
         field: StackField,
-        id: &'static str,
-        placeholder: &'static str,
-        focus: &FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let (id, placeholder, focus) = match field {
+            StackField::Name => (STACK_INPUT_ID, copy::STACK_NAME_PLACEHOLDER, &self.stack_focus),
+            StackField::Trunk => {
+                (STACK_TRUNK_INPUT_ID, copy::STACK_TRUNK_PLACEHOLDER, &self.stack_trunk_focus)
+            }
+            StackField::Initial => {
+                (STACK_INITIAL_INPUT_ID, copy::STACK_INITIAL_PLACEHOLDER, &self.stack_initial_focus)
+            }
+        };
         let target = focus.clone();
         search_field(id, self.stack.draft(field), placeholder, focus.is_focused(window))
             .track_focus(focus)

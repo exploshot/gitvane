@@ -1,12 +1,11 @@
 pub const STACK_TOGGLE: &str = "Stacks";
 pub const STACK_REFRESH: &str = "Refresh";
-pub const STACK_LOADING: &str = "Loading stacks";
-pub const STACK_UNAVAILABLE: &str = "Stacks cannot be read for this repository";
-pub const STACK_NONE: &str = "No stacks in this repository";
+pub const STACK_EMPTY_TITLE: &str = "No stacks yet";
+pub const STACK_EMPTY_REASON: &str =
+    "No native stacks or stacked branches were detected in this repository.";
+pub const STACK_RAIL_TITLE: &str = "Stacked PRs";
 pub const STACK_UNNAMED: &str = "Unnamed stack";
-pub const STACK_SELECTED_MARK: &str = "Selected";
 pub const STACK_BUILT_ON: &str = "Built on";
-pub const STACK_TRUNK: &str = "Trunk";
 pub const STACK_CANDIDATES: &str = "Discovered candidates";
 pub const STACK_OPERATIONS: &str = "Unfinished operations";
 pub const STACK_RESTORE_POINTS: &str = "Restore points";
@@ -18,21 +17,22 @@ pub const STACK_ACTION_DISCARD: &str = "Discard preview";
 pub const STACK_ACTION_CONTINUE: &str = "Continue";
 pub const STACK_ACTION_SKIP: &str = "Skip branch";
 pub const STACK_ACTION_ABORT: &str = "Abort";
-pub const STACK_ACTION_RESTORE: &str = "Restore";
+pub const STACK_ACTION_RESTORE: &str = "Undo restack";
 pub const STACK_ACTION_ADOPT: &str = "Adopt";
 pub const STACK_ACTION_CHECKOUT: &str = "Check out";
 pub const STACK_ACTION_RENAME: &str = "Rename stack";
 pub const STACK_ACTION_CREATE: &str = "Create stack";
+pub const STACK_FORM_SAVE_NAME: &str = "Save name";
+pub const STACK_FORM_CANCEL: &str = "Cancel";
 pub const STACK_ACTION_HISTORY: &str = "Show in graph";
 pub const STACK_ACTION_SHOW_COMMITS: &str = "Commits";
 pub const STACK_ACTION_HIDE_COMMITS: &str = "Hide commits";
 pub const STACK_REJECTED: &str = "Rejected candidates";
 pub const STACK_MORE_COMMITS: &str = "Older commits are not listed";
 pub const STACK_BRANCH_SEPARATOR: &str = ", ";
-pub const STACK_ACTION_SELECT: &str = "Show";
 pub const STACK_NAME_PLACEHOLDER: &str = "Stack name";
-pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch (create)";
-pub const STACK_INITIAL_PLACEHOLDER: &str = "First branch (create)";
+pub const STACK_TRUNK_PLACEHOLDER: &str = "Trunk branch";
+pub const STACK_INITIAL_PLACEHOLDER: &str = "Initial branch";
 
 pub const STACK_OUTCOME_IN_SYNC: &str = "In sync";
 pub const STACK_OUTCOME_PARENT_MOVED: &str = "Parent moved";
@@ -78,8 +78,22 @@ pub const STACK_PAUSE_CONFLICT: &str = "conflict";
 pub const STACK_PAUSE_JOIN: &str = "join tree diverged";
 pub const STACK_PAUSE_CANCELLED: &str = "cancelled";
 
-pub const STACK_RESTORE_AVAILABLE: &str = "Restore point available";
-pub const STACK_RESTORE_UNAVAILABLE: &str = "Restore point unavailable";
+pub const STACK_RESTORE_UNKNOWN_STACK: &str = "Unknown stack";
+pub const STACK_REFUSED_INVALID_REF: &str = "A saved restore ref has an invalid name";
+pub const STACK_REFUSED_OPERATION_UNAVAILABLE: &str = "The operation journal is gone";
+pub const STACK_REFUSED_STACK_UNAVAILABLE: &str = "The stack was deleted";
+pub const STACK_REFUSED_OPERATION_MISMATCH: &str = "The operation no longer matches this stack";
+pub const STACK_REFUSED_OPERATION_UNFINISHED: &str = "This restack did not finish";
+pub const STACK_REFUSED_OPERATION_IN_FLIGHT: &str = "Another stack operation is running";
+pub const STACK_REFUSED_STACK_CHANGED: &str = "Stack changed";
+pub const STACK_REFUSED_POINT_MISSING: &str = "A branch has no restore ref";
+pub const STACK_REFUSED_BRANCH_MISSING: &str = "A branch no longer exists";
+pub const STACK_REFUSED_TIP_DIVERGED: &str = "A branch moved after this restack";
+pub const STACK_REFUSED_CHECKOUT_STALE: &str = "A worktree still holds the restacked files";
+pub const STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE: &str =
+    "The current worktree still holds the restacked files";
+pub const STACK_REFUSED_CHECKOUT_MISSING: &str = "A locked worktree directory is missing";
+pub const STACK_REFUSED_ALREADY_APPLIED: &str = "Already applied";
 
 pub const STACK_CONFIRM_APPLY_TITLE: &str = "Restack this stack?";
 pub const STACK_CONFIRM_APPLY_WARNING: &str =
@@ -123,8 +137,70 @@ pub const STACK_CREATE_FAILED: &str = "Could not create the stack";
 pub const STACK_CHECKOUT_FAILED: &str = "Could not check out the branch";
 pub const STACK_DONE: &str = "Stack updated";
 
+pub fn stack_restore_label(stack: &str) -> String {
+    format!("Before restack \u{b7} {stack}")
+}
+
 pub fn stack_branch_count(count: usize) -> String {
-    format!("{count} branches")
+    match count {
+        1 => STACK_BRANCH_SINGULAR.to_owned(),
+        _ => format!("{count} branches"),
+    }
+}
+
+pub fn stack_trunk_card(trunk: &str) -> String {
+    format!("trunk {trunk}")
+}
+
+pub fn stack_provenance_discovered(provider: &str) -> String {
+    format!("Discovered from {provider}")
+}
+
+pub fn stack_built_on(trunk: &str, count: usize, fork: Option<&str>) -> String {
+    let base = format!("Built on {trunk}{STACK_DETAIL_SEPARATOR}{}", stack_branch_count(count));
+    match fork {
+        Some(fork) => format!("{base}{STACK_DETAIL_SEPARATOR}fork point {fork}"),
+        None => base,
+    }
+}
+
+pub fn stack_in_sync_count(count: usize) -> String {
+    format!("{count} in sync")
+}
+
+pub fn stack_restack_count(count: usize) -> String {
+    format!("{count} need restack")
+}
+
+pub fn stack_drifted_count(count: usize) -> String {
+    format!("{count} drifted")
+}
+
+pub fn stack_updated(relative: &str) -> String {
+    format!("Updated {relative}")
+}
+
+pub fn stack_parent_base(parent: &str, fork: &str) -> String {
+    format!("{parent}{STACK_DETAIL_SEPARATOR}{fork}")
+}
+
+pub fn stack_pull_request_chip(number: u64, state: Option<&str>) -> String {
+    match state {
+        Some(state) => format!("#{number}{STACK_DETAIL_SEPARATOR}{state}"),
+        None => format!("#{number}"),
+    }
+}
+
+pub fn stack_ahead_behind_compact(ahead: u32, behind: u32) -> String {
+    format!("+{ahead} / \u{2212}{behind}")
+}
+
+pub fn stack_walk(position: usize, total: usize) -> String {
+    format!("{position} of {total} in tree walk")
+}
+
+pub fn stack_operation_chip(kind: &str, state: &str) -> String {
+    format!("{kind}{STACK_DETAIL_SEPARATOR}{state}")
 }
 
 pub fn stack_diffstat(files: u32, additions: u64, deletions: u64) -> String {
@@ -140,3 +216,35 @@ pub fn stack_candidate_label(name: &str, branches: usize) -> String {
 }
 
 pub const STACK_DETAIL_SEPARATOR: &str = " · ";
+
+pub const STACK_BRANCH_SINGULAR: &str = "1 branch";
+pub const STACK_MODE_NATIVE: &str = "Native";
+pub const STACK_MODE_TREE: &str = "Tree";
+pub const STACK_MODE_OVERVIEW: &str = "Overview";
+pub const STACK_PROVENANCE_NATIVE: &str = "Native";
+pub const STACK_PROVENANCE_IMPORTED: &str = "Imported";
+pub const STACK_SHAPE_LINEAR: &str = "Linear";
+pub const STACK_SHAPE_TREE: &str = "Tree";
+pub const STACK_NEVER_REFRESHED: &str = "Waiting for first refresh";
+pub const STACK_BRANCHES_TITLE: &str = "Branches";
+pub const STACK_COLUMN_NUMBER: &str = "#";
+pub const STACK_COLUMN_BRANCH: &str = "Branch";
+pub const STACK_COLUMN_STATE: &str = "State";
+pub const STACK_COLUMN_PULL_REQUEST: &str = "PR";
+pub const STACK_COLUMN_PARENT_BASE: &str = "Parent / PR base";
+pub const STACK_COLUMN_TIP: &str = "Tip";
+pub const STACK_COLUMN_AHEAD_BEHIND: &str = "Ahead / behind";
+pub const STACK_DETAILS_TITLE: &str = "Branch details";
+pub const STACK_FIELD_STATE: &str = "State";
+pub const STACK_FIELD_PARENT: &str = "Parent fork";
+pub const STACK_FIELD_TIP: &str = "Tip";
+pub const STACK_FIELD_CHILDREN: &str = "Children";
+pub const STACK_FIELD_DESCENDANTS: &str = "Descendants";
+pub const STACK_FIELD_PULL_REQUEST: &str = "PR";
+pub const STACK_FIELD_BASE: &str = "PR base";
+pub const STACK_FIELD_AHEAD_BEHIND: &str = "Ahead / behind";
+pub const STACK_ACTION_RESTACK_SUBTREE: &str = "Restack subtree";
+pub const STACK_WALK_PREVIOUS: &str = "Previous";
+pub const STACK_WALK_NEXT: &str = "Next";
+pub const STACK_TIMELINE_TITLE: &str = "Timeline";
+pub const JOB_PREVIEWING_SUBTREE_RESTACK: &str = "Previewing subtree restack";

@@ -2780,6 +2780,10 @@ impl RepositoryView {
         self.subview
     }
 
+    pub fn stack_model(&self) -> &StackModel {
+        &self.stack
+    }
+
     pub fn detail_sha(&self) -> Option<&str> {
         self.detail.header().map(|header| header.sha.as_str())
     }

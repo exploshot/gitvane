@@ -43,6 +43,7 @@ mod settings_row_frame;
 mod shortcut_editor;
 mod sidebar_header;
 mod split_button;
+mod stack_card;
 mod stat_bar;
 mod summary_tab;
 mod switcher;
@@ -102,6 +103,7 @@ pub use settings_row_frame::{
 pub use shortcut_editor::{ShortcutCommand, ShortcutHandler, shortcut_editor};
 pub use sidebar_header::sidebar_header;
 pub use split_button::{ghost_split, split_button};
+pub use stack_card::stack_card;
 pub use stat_bar::stat_summary;
 pub use summary_tab::summary_tab;
 pub use switcher::{

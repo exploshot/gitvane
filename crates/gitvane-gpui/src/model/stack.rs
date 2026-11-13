@@ -1,19 +1,29 @@
 use gitvane_core::stack_panel::StackPanelData;
 use shared_types::{
-    PrQueryState, PrReviewDecision, Stack, StackBranchSummary, StackBranchUnavailable,
-    StackNodeOutcome, StackNodePreviewVerdict, StackOperation, StackOperationKind,
-    StackOperationState, StackPauseReason, StackPreview, StackRestorePointStatus,
+    PrQueryState, PrReviewDecision, RepositoryUnavailableReason, Stack, StackBranchSummary,
+    StackBranchUnavailable, StackEdge, StackId, StackNodeOutcome, StackNodePreviewVerdict,
+    StackOperation, StackOperationKind, StackOperationState, StackPauseReason, StackPreview,
+    StackProvenance, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 use workspace_runtime::graph_rows::RowRail;
 
+use crate::atoms::BadgeTone;
 use crate::copy;
+use crate::model::times::relative_long;
 use crate::model::{LoadGate, ManagementConfirmation, short_oid, stack_rails};
+
+const MILLIS_PER_SECOND: i64 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackAction {
     Refresh,
     Select(usize),
     Preview,
+    PreviewSubtree,
+    SetMode(StackMode),
+    SelectBranch(usize),
+    WalkPrevious,
+    WalkNext,
     Apply,
     DiscardPreview,
     Continue(usize),
@@ -21,6 +31,9 @@ pub enum StackAction {
     Abort(usize),
     Restore(usize),
     Adopt(usize),
+    OpenRename,
+    OpenCreate,
+    CloseForm,
     Rename,
     Create,
     Checkout(usize),
@@ -31,6 +44,26 @@ pub enum StackAction {
     Cancel,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StackMode {
+    #[default]
+    Native,
+    Tree,
+    Overview,
+}
+
+impl StackMode {
+    pub const ALL: [StackMode; 3] = [Self::Native, Self::Tree, Self::Overview];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Native => copy::STACK_MODE_NATIVE,
+            Self::Tree => copy::STACK_MODE_TREE,
+            Self::Overview => copy::STACK_MODE_OVERVIEW,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackField {
     Name,
@@ -39,10 +72,54 @@ pub enum StackField {
 }
 
 const FIELD_COUNT: usize = 3;
+const RENAME_FIELDS: &[StackField] = &[StackField::Name];
+const CREATE_FIELDS: &[StackField] = &[StackField::Name, StackField::Trunk, StackField::Initial];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackFormKind {
+    Create,
+    Rename,
+}
+
+impl StackFormKind {
+    pub fn fields(self) -> &'static [StackField] {
+        match self {
+            Self::Create => CREATE_FIELDS,
+            Self::Rename => RENAME_FIELDS,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Create => copy::STACK_ACTION_CREATE,
+            Self::Rename => copy::STACK_ACTION_RENAME,
+        }
+    }
+
+    pub fn submit_label(self) -> &'static str {
+        match self {
+            Self::Create => copy::STACK_ACTION_CREATE,
+            Self::Rename => copy::STACK_FORM_SAVE_NAME,
+        }
+    }
+
+    pub fn submit(self) -> StackAction {
+        match self {
+            Self::Create => StackAction::Create,
+            Self::Rename => StackAction::Rename,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OpenForm {
+    Create,
+    Rename(StackId),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackPlan {
-    Preview(Stack),
+    Preview(Stack, Option<String>),
     Apply(Stack, Box<StackPreview>),
     Continue { operation_id: String, branch_name: String },
     Skip { operation_id: String, branch_name: String },
@@ -55,9 +132,14 @@ pub enum StackPlan {
 }
 
 impl StackPlan {
+    pub fn closes_form(&self) -> bool {
+        matches!(self, Self::Rename(..) | Self::Create { .. })
+    }
+
     pub fn job(&self) -> &'static str {
         match self {
-            Self::Preview(_) => copy::JOB_PREVIEWING_RESTACK,
+            Self::Preview(_, None) => copy::JOB_PREVIEWING_RESTACK,
+            Self::Preview(_, Some(_)) => copy::JOB_PREVIEWING_SUBTREE_RESTACK,
             Self::Apply(..) => copy::JOB_APPLYING_RESTACK,
             Self::Continue { .. } => copy::JOB_CONTINUING_RESTACK,
             Self::Skip { .. } => copy::JOB_SKIPPING_RESTACK,
@@ -72,7 +154,7 @@ impl StackPlan {
 
     pub fn failure(&self) -> &'static str {
         match self {
-            Self::Preview(_) => copy::STACK_PREVIEW_FAILED,
+            Self::Preview(..) => copy::STACK_PREVIEW_FAILED,
             Self::Apply(..) => copy::STACK_APPLY_FAILED,
             Self::Continue { .. } => copy::STACK_CONTINUE_FAILED,
             Self::Skip { .. } => copy::STACK_SKIP_FAILED,
@@ -123,6 +205,19 @@ pub struct StackEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackCard {
+    pub name: String,
+    pub trunk: String,
+    pub count: String,
+    pub provenance: StackChip,
+    pub shape: StackChip,
+    pub latest_operation: Option<StackChip>,
+    pub health: BadgeTone,
+    pub selected: bool,
+    pub action: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCommitLine {
     pub short_oid: String,
     pub subject: String,
@@ -130,19 +225,73 @@ pub struct StackCommitLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackChip {
+    pub label: String,
+    pub tone: BadgeTone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackBranchRow {
     pub label: String,
-    pub detail: String,
+    pub detail: Option<String>,
+    pub chips: Vec<StackChip>,
     pub actions: Vec<(StackAction, &'static str)>,
     pub rail: RowRail,
     pub commits: Vec<StackCommitLine>,
     pub more_commits: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackModeTab {
+    pub mode: StackMode,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackTitle {
+    pub name: String,
+    pub provenance: StackChip,
+    pub modes: Vec<StackModeTab>,
+    pub summary: Vec<StackChip>,
+    pub updated: String,
+    pub subtitle: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackTableRow {
+    pub number: String,
+    pub branch: String,
+    pub state: StackChip,
+    pub pull_request: Option<StackChip>,
+    pub parent_base: String,
+    pub tip: Option<String>,
+    pub ahead_behind: Option<String>,
+    pub focused: bool,
+    pub select: StackAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackInspectorField {
+    pub label: &'static str,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackInspector {
+    pub branch: String,
+    pub fields: Vec<StackInspectorField>,
+    pub position: String,
+    pub can_previous: bool,
+    pub can_next: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StackSections {
-    pub heading: String,
-    pub stacks: Vec<StackEntry>,
+    pub title: Option<StackTitle>,
+    pub mode: StackMode,
+    pub stacks: Vec<StackCard>,
+    pub table: Vec<StackTableRow>,
+    pub inspector: Option<StackInspector>,
     pub branches: Vec<StackBranchRow>,
     pub preview: Vec<StackEntry>,
     pub operations: Vec<StackEntry>,
@@ -155,8 +304,9 @@ pub struct StackSections {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackBody {
-    Loading,
-    Notice(&'static str),
+    Idle,
+    Empty,
+    Unavailable(RepositoryUnavailableReason),
     Sections(Box<StackSections>),
 }
 
@@ -164,17 +314,20 @@ pub enum StackBody {
 enum Pending {
     Apply(Box<Stack>, Box<StackPreview>),
     Abort(String),
-    Restore(String),
+    Restore(String, String),
 }
 
 #[derive(Debug, Default)]
 pub struct StackModel {
-    loading: bool,
     data: Option<StackPanelData>,
     preview: Option<StackPreview>,
     drafts: [String; FIELD_COUNT],
+    form: Option<OpenForm>,
     pending: Option<Pending>,
     expanded: Vec<String>,
+    mode: StackMode,
+    focus: Option<String>,
+    refreshed_at: Option<i64>,
     gate: LoadGate,
 }
 
@@ -265,39 +418,138 @@ fn joined(parts: Vec<String>) -> String {
     parts.join(copy::STACK_DETAIL_SEPARATOR)
 }
 
-fn branch_detail(
+fn outcome_tone(outcome: Option<&StackNodeOutcome>) -> BadgeTone {
+    match outcome {
+        None => BadgeTone::Neutral,
+        Some(StackNodeOutcome::InSync) => BadgeTone::Success,
+        Some(
+            StackNodeOutcome::ParentMoved { .. }
+            | StackNodeOutcome::TipMovedExternally
+            | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+            | StackNodeOutcome::ParentMerged { .. },
+        ) => BadgeTone::Warning,
+        Some(
+            StackNodeOutcome::Conflicted
+            | StackNodeOutcome::Orphaned
+            | StackNodeOutcome::JoinBlocked { .. },
+        ) => BadgeTone::Danger,
+    }
+}
+
+fn pull_request_tone(state: &PrQueryState) -> BadgeTone {
+    match state {
+        PrQueryState::Open => BadgeTone::Success,
+        PrQueryState::Merged => BadgeTone::Info,
+        PrQueryState::Closed => BadgeTone::Danger,
+        PrQueryState::Locked => BadgeTone::Neutral,
+    }
+}
+
+fn review_tone(decision: PrReviewDecision) -> BadgeTone {
+    match decision {
+        PrReviewDecision::Approved => BadgeTone::Success,
+        PrReviewDecision::ChangesRequested => BadgeTone::Danger,
+        PrReviewDecision::ReviewRequired => BadgeTone::Warning,
+    }
+}
+
+fn chip(label: impl Into<String>, tone: BadgeTone) -> StackChip {
+    StackChip { label: label.into(), tone }
+}
+
+fn branch_chips(
     summary: Option<&StackBranchSummary>,
     outcome: Option<&StackNodeOutcome>,
-) -> String {
+) -> Vec<StackChip> {
     let state = match outcome {
         Some(outcome) => outcome_label(outcome),
         None => copy::STACK_OUTCOME_UNKNOWN,
     };
-    let mut parts = vec![state.to_owned()];
-    if let Some(summary) = summary {
-        parts.push(summary.parent_branch.clone());
-        parts.push(copy::stack_ahead_behind(summary.ahead, summary.behind));
-        parts.push(copy::stack_diffstat(
-            summary.files_changed,
-            summary.additions,
-            summary.deletions,
-        ));
-        if summary.checked_out {
-            parts.push(copy::STACK_CHECKED_OUT.to_owned());
-        }
-        if let Some(reason) = summary.unavailable {
-            parts.push(unavailable_label(reason).to_owned());
-        }
-        if let Some(request) = &summary.pull_request {
-            parts.push(pull_request_label(&request.state).to_owned());
-            parts.extend(request.review_decision.map(|decision| review_label(decision).to_owned()));
-            parts.extend(request.ci_status.clone());
-            if request.stale {
-                parts.push(copy::STACK_PR_STALE.to_owned());
-            }
+    let mut chips = vec![chip(state, outcome_tone(outcome))];
+    if let Some(request) = summary.and_then(|summary| summary.pull_request.as_ref()) {
+        chips.push(chip(pull_request_label(&request.state), pull_request_tone(&request.state)));
+        chips.extend(
+            request
+                .review_decision
+                .map(|decision| chip(review_label(decision), review_tone(decision))),
+        );
+        chips.extend(request.ci_status.clone().map(|status| chip(status, BadgeTone::Neutral)));
+        if request.stale {
+            chips.push(chip(copy::STACK_PR_STALE, BadgeTone::Warning));
         }
     }
-    joined(parts)
+    chips
+}
+
+fn branch_detail(summary: Option<&StackBranchSummary>) -> Option<String> {
+    let summary = summary?;
+    let mut parts = vec![
+        summary.parent_branch.clone(),
+        copy::stack_ahead_behind(summary.ahead, summary.behind),
+        copy::stack_diffstat(summary.files_changed, summary.additions, summary.deletions),
+    ];
+    if summary.checked_out {
+        parts.push(copy::STACK_CHECKED_OUT.to_owned());
+    }
+    if let Some(reason) = summary.unavailable {
+        parts.push(unavailable_label(reason).to_owned());
+    }
+    Some(joined(parts))
+}
+
+fn restore_refusal_label(reason: StackRestorePointRefusal) -> &'static str {
+    match reason {
+        StackRestorePointRefusal::InvalidRef => copy::STACK_REFUSED_INVALID_REF,
+        StackRestorePointRefusal::OperationUnavailable => copy::STACK_REFUSED_OPERATION_UNAVAILABLE,
+        StackRestorePointRefusal::StackUnavailable => copy::STACK_REFUSED_STACK_UNAVAILABLE,
+        StackRestorePointRefusal::OperationMismatch => copy::STACK_REFUSED_OPERATION_MISMATCH,
+        StackRestorePointRefusal::OperationUnfinished => copy::STACK_REFUSED_OPERATION_UNFINISHED,
+        StackRestorePointRefusal::OperationInFlight => copy::STACK_REFUSED_OPERATION_IN_FLIGHT,
+        StackRestorePointRefusal::StackChanged => copy::STACK_REFUSED_STACK_CHANGED,
+        StackRestorePointRefusal::PointMissing => copy::STACK_REFUSED_POINT_MISSING,
+        StackRestorePointRefusal::BranchMissing => copy::STACK_REFUSED_BRANCH_MISSING,
+        StackRestorePointRefusal::TipDiverged => copy::STACK_REFUSED_TIP_DIVERGED,
+        StackRestorePointRefusal::CheckoutStale => copy::STACK_REFUSED_CHECKOUT_STALE,
+        StackRestorePointRefusal::CheckoutStaleUnrefreshable => {
+            copy::STACK_REFUSED_CHECKOUT_STALE_UNREFRESHABLE
+        }
+        StackRestorePointRefusal::CheckoutMissing => copy::STACK_REFUSED_CHECKOUT_MISSING,
+        StackRestorePointRefusal::AlreadyApplied => copy::STACK_REFUSED_ALREADY_APPLIED,
+    }
+}
+
+fn restore_label(data: &StackPanelData, point: &StackRestorePoint) -> String {
+    let named = point
+        .stack_id
+        .as_ref()
+        .and_then(|id| data.listing.stacks.iter().find(|stack| stack.id == *id));
+    let name = match named {
+        Some(stack) => stack_title(stack),
+        None => copy::STACK_RESTORE_UNKNOWN_STACK.to_owned(),
+    };
+    copy::stack_restore_label(&name)
+}
+
+fn restore_entry(
+    index: usize,
+    data: &StackPanelData,
+    point: &StackRestorePoint,
+    now: i64,
+) -> StackEntry {
+    let mut parts = vec![copy::stack_branch_count(point.branches.len())];
+    parts.extend(
+        point.written_at_unix_ms.map(|written| relative_long(now, written / MILLIS_PER_SECOND)),
+    );
+    let mut actions = Vec::new();
+    match &point.status {
+        StackRestorePointStatus::Restorable => {
+            actions.push((StackAction::Restore(index), copy::STACK_ACTION_RESTORE));
+        }
+        StackRestorePointStatus::Refused { reason } => {
+            parts.push(restore_refusal_label(*reason).to_owned());
+        }
+    }
+    StackEntry { label: restore_label(data, point), detail: joined(parts), actions }
 }
 
 fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
@@ -325,6 +577,101 @@ fn operation_entry(index: usize, operation: &StackOperation) -> StackEntry {
     }
 }
 
+fn primary_parent<'a>(stack: &'a Stack, branch: &str) -> Option<&'a StackEdge> {
+    stack.edges.iter().find(|edge| edge.primary && edge.child_branch == branch)
+}
+
+fn fork_point(stack: &Stack, branch: &str) -> Option<String> {
+    primary_parent(stack, branch).map(|edge| short_oid(&edge.fork_oid))
+}
+
+fn child_count(stack: &Stack, branch: &str) -> usize {
+    stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == branch).count()
+}
+
+fn descendant_count(stack: &Stack, branch: &str) -> usize {
+    let mut pending = vec![branch.to_owned()];
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(parent) = pending.pop() {
+        for edge in stack.edges.iter().filter(|edge| edge.primary && edge.parent_branch == parent) {
+            if !seen.contains(&edge.child_branch) {
+                seen.push(edge.child_branch.clone());
+                pending.push(edge.child_branch.clone());
+            }
+        }
+    }
+    seen.len()
+}
+
+fn walk_order(stack: &Stack) -> Vec<usize> {
+    stack_rails(stack).into_iter().map(|(index, _)| index).collect()
+}
+
+fn root_label(stack: &Stack) -> String {
+    match walk_order(stack).first() {
+        Some(index) => stack.nodes[*index].branch_name.clone(),
+        None => stack.trunk_branch.clone(),
+    }
+}
+
+fn provenance_chip(stack: &Stack) -> StackChip {
+    match &stack.provenance {
+        StackProvenance::Native {} => chip(copy::STACK_PROVENANCE_NATIVE, BadgeTone::Accent),
+        StackProvenance::Imported { .. } => chip(copy::STACK_PROVENANCE_IMPORTED, BadgeTone::Info),
+        StackProvenance::DiscoveredFromProvider { provider } => {
+            chip(copy::stack_provenance_discovered(provider.label()), BadgeTone::Info)
+        }
+    }
+}
+
+fn shape_chip(stack: &Stack) -> StackChip {
+    let branching = stack.nodes.iter().any(|node| child_count(stack, &node.branch_name) > 1);
+    if branching {
+        chip(copy::STACK_SHAPE_TREE, BadgeTone::Neutral)
+    } else {
+        chip(copy::STACK_SHAPE_LINEAR, BadgeTone::Neutral)
+    }
+}
+
+fn operation_tone(state: &StackOperationState) -> BadgeTone {
+    match state {
+        StackOperationState::Planned | StackOperationState::Running => BadgeTone::Info,
+        StackOperationState::Paused { .. } => BadgeTone::Warning,
+        StackOperationState::Completed => BadgeTone::Success,
+        StackOperationState::Aborted => BadgeTone::Neutral,
+        StackOperationState::Failed { .. } => BadgeTone::Danger,
+    }
+}
+
+fn latest_operation<'a>(data: &'a StackPanelData, stack: &Stack) -> Option<&'a StackOperation> {
+    data.operations.iter().rev().find(|operation| operation.stack_id == stack.id)
+}
+
+fn operation_chip(operation: &StackOperation) -> StackChip {
+    chip(
+        copy::stack_operation_chip(
+            operation_kind_label(operation.kind),
+            operation_state_label(&operation.state),
+        ),
+        operation_tone(&operation.state),
+    )
+}
+
+fn needs_restack(outcome: &StackNodeOutcome) -> bool {
+    matches!(outcome, StackNodeOutcome::ParentMoved { .. } | StackNodeOutcome::ParentMerged { .. })
+}
+
+fn drifted(outcome: &StackNodeOutcome) -> bool {
+    matches!(
+        outcome,
+        StackNodeOutcome::TipMovedExternally
+            | StackNodeOutcome::ParentMovedAndTipMovedExternally { .. }
+            | StackNodeOutcome::Conflicted
+            | StackNodeOutcome::Orphaned
+            | StackNodeOutcome::JoinBlocked { .. }
+    )
+}
+
 fn first_paused_branch(operation: &StackOperation) -> Option<String> {
     match &operation.state {
         StackOperationState::Paused { pauses } => {
@@ -343,7 +690,6 @@ impl StackModel {
     }
 
     pub fn begin_load(&mut self) -> u64 {
-        self.loading = true;
         self.gate.begin()
     }
 
@@ -355,18 +701,22 @@ impl StackModel {
         self.gate.admits(generation)
     }
 
-    pub fn set_data(&mut self, data: StackPanelData) {
-        self.loading = false;
-        let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
+    pub fn set_data(&mut self, data: StackPanelData, now: i64) {
+        self.refreshed_at = Some(now);
+        let selected_id = data.selected.as_ref().map(|stack| stack.id.as_str().to_owned());
+        let selected = selected_id.as_deref();
         if self.preview.as_ref().is_some_and(|preview| selected != Some(preview.stack_id.as_str()))
         {
             self.preview = None;
         }
         self.data = Some(data);
-    }
-
-    pub fn finish_failed_load(&mut self) {
-        self.loading = false;
+        let stale = matches!(
+            &self.form,
+            Some(OpenForm::Rename(id)) if selected_id.as_deref() != Some(id.as_str())
+        );
+        if stale {
+            self.close_form();
+        }
     }
 
     pub fn selected_id(&self) -> Option<String> {
@@ -382,8 +732,43 @@ impl StackModel {
         self.drafts[field as usize] = draft;
     }
 
-    pub fn clear_drafts(&mut self) {
+    pub fn form(&self) -> Option<StackFormKind> {
+        self.form.as_ref().map(|open| match open {
+            OpenForm::Create => StackFormKind::Create,
+            OpenForm::Rename(_) => StackFormKind::Rename,
+        })
+    }
+
+    pub fn form_subject(&self) -> Option<String> {
+        let OpenForm::Rename(id) = self.form.as_ref()? else {
+            return None;
+        };
+        let stack = self.data.as_ref()?.listing.stacks.iter().find(|stack| stack.id == *id)?;
+        Some(stack_title(stack))
+    }
+
+    pub fn open_create(&mut self) {
         self.drafts = Default::default();
+        self.form = Some(OpenForm::Create);
+    }
+
+    pub fn open_rename(&mut self) -> Result<(), StackRefusal> {
+        let stack = self.selected()?;
+        let id = stack.id.clone();
+        let draft: String = stack.display_name.iter().cloned().collect();
+        self.drafts = Default::default();
+        self.drafts[StackField::Name as usize] = draft;
+        self.form = Some(OpenForm::Rename(id));
+        Ok(())
+    }
+
+    pub fn close_form(&mut self) {
+        self.drafts = Default::default();
+        self.form = None;
+    }
+
+    pub fn can_rename(&self) -> bool {
+        self.selected().is_ok()
     }
 
     pub fn set_preview(&mut self, preview: StackPreview) {
@@ -394,19 +779,54 @@ impl StackModel {
         self.preview = None;
     }
 
-    pub fn body(&self) -> StackBody {
+    pub fn mode(&self) -> StackMode {
+        self.mode
+    }
+
+    pub fn set_mode(&mut self, mode: StackMode) {
+        self.mode = mode;
+    }
+
+    fn focused_index(&self, stack: &Stack) -> Option<usize> {
+        let named = self
+            .focus
+            .as_ref()
+            .and_then(|name| stack.nodes.iter().position(|node| node.branch_name == *name));
+        named.or_else(|| walk_order(stack).first().copied())
+    }
+
+    pub fn focus_branch(&mut self, index: usize) -> Result<(), StackRefusal> {
+        let name =
+            self.selected()?.nodes.get(index).ok_or(StackRefusal::UnknownRow)?.branch_name.clone();
+        self.focus = Some(name);
+        Ok(())
+    }
+
+    pub fn step_focus(&mut self, forward: bool) -> Result<(), StackRefusal> {
+        let stack = self.selected()?;
+        let order = walk_order(stack);
+        let current = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
+        let position = order.iter().position(|index| *index == current);
+        let target = match (position, forward) {
+            (Some(position), true) => position.checked_add(1),
+            (Some(position), false) => position.checked_sub(1),
+            (None, _) => None,
+        };
+        let index = target.and_then(|target| order.get(target)).ok_or(StackRefusal::UnknownRow)?;
+        let name = stack.nodes[*index].branch_name.clone();
+        self.focus = Some(name);
+        Ok(())
+    }
+
+    pub fn body(&self, now: i64) -> StackBody {
         let Some(data) = &self.data else {
-            return if self.loading {
-                StackBody::Loading
-            } else {
-                StackBody::Notice(copy::STACK_UNAVAILABLE)
-            };
+            return StackBody::Idle;
         };
         if matches!(
             data.listing.discovery_state,
             shared_types::StackDiscoveryState::RepositoryUnavailable
         ) {
-            return StackBody::Notice(copy::STACK_UNAVAILABLE);
+            return StackBody::Unavailable(RepositoryUnavailableReason::Missing);
         }
         let mut sections = StackSections {
             stacks: self.stack_entries(data),
@@ -444,25 +864,15 @@ impl StackModel {
                 .restore_points
                 .iter()
                 .enumerate()
-                .map(|(index, point)| StackEntry {
-                    label: point.operation_id.as_str().to_owned(),
-                    detail: match point.status {
-                        StackRestorePointStatus::Restorable => copy::STACK_RESTORE_AVAILABLE,
-                        StackRestorePointStatus::Refused { .. } => copy::STACK_RESTORE_UNAVAILABLE,
-                    }
-                    .to_owned(),
-                    actions: match point.status {
-                        StackRestorePointStatus::Restorable => {
-                            vec![(StackAction::Restore(index), copy::STACK_ACTION_RESTORE)]
-                        }
-                        StackRestorePointStatus::Refused { .. } => Vec::new(),
-                    },
-                })
+                .map(|(index, point)| restore_entry(index, data, point, now))
                 .collect(),
             ..StackSections::default()
         };
         if let Some(selected) = &data.selected {
-            sections.heading = stack_title(selected);
+            sections.mode = self.mode;
+            sections.title = Some(self.title(data, selected, now));
+            sections.table = self.table_rows(data, selected);
+            sections.inspector = self.inspector(data, selected);
             sections.branches = self.branch_entries(data, selected);
             sections.can_preview = !selected.nodes.is_empty();
             sections.can_apply = self.preview.is_some();
@@ -484,35 +894,170 @@ impl StackModel {
             && sections.operations.is_empty()
             && sections.restore_points.is_empty();
         if empty {
-            return StackBody::Notice(copy::STACK_NONE);
+            return StackBody::Empty;
         }
         StackBody::Sections(Box::new(sections))
     }
 
-    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackEntry> {
+    fn title(&self, data: &StackPanelData, selected: &Stack, now: i64) -> StackTitle {
+        let count = |keep: fn(&StackNodeOutcome) -> bool| {
+            data.reconciliations.iter().filter(|row| keep(&row.outcome)).count()
+        };
+        let in_sync = count(|outcome| matches!(outcome, StackNodeOutcome::InSync));
+        let root = walk_order(selected)
+            .first()
+            .and_then(|index| fork_point(selected, &selected.nodes[*index].branch_name));
+        StackTitle {
+            name: stack_title(selected),
+            provenance: provenance_chip(selected),
+            modes: StackMode::ALL
+                .into_iter()
+                .map(|mode| StackModeTab { mode, selected: mode == self.mode })
+                .collect(),
+            summary: vec![
+                chip(copy::stack_in_sync_count(in_sync), BadgeTone::Success),
+                chip(copy::stack_restack_count(count(needs_restack)), BadgeTone::Warning),
+                chip(copy::stack_drifted_count(count(drifted)), BadgeTone::Danger),
+            ],
+            updated: match self.refreshed_at {
+                Some(at) => copy::stack_updated(&relative_long(now, at)),
+                None => copy::STACK_NEVER_REFRESHED.to_owned(),
+            },
+            subtitle: copy::stack_built_on(
+                &selected.trunk_branch,
+                selected.nodes.len(),
+                root.as_deref(),
+            ),
+        }
+    }
+
+    fn table_rows(&self, data: &StackPanelData, selected: &Stack) -> Vec<StackTableRow> {
+        let focused = self.focused_index(selected);
+        walk_order(selected)
+            .into_iter()
+            .enumerate()
+            .map(|(position, index)| {
+                let node = &selected.nodes[index];
+                let summary =
+                    data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
+                let outcome = data
+                    .reconciliations
+                    .iter()
+                    .find(|row| row.branch_name == node.branch_name)
+                    .map(|row| &row.outcome);
+                let edge = primary_parent(selected, &node.branch_name);
+                let parent = match edge {
+                    Some(edge) => edge.parent_branch.clone(),
+                    None => selected.trunk_branch.clone(),
+                };
+                let parent_base = match edge {
+                    Some(edge) => copy::stack_parent_base(&parent, &short_oid(&edge.fork_oid)),
+                    None => parent,
+                };
+                let state = match outcome {
+                    Some(outcome) => chip(outcome_label(outcome), outcome_tone(Some(outcome))),
+                    None => chip(copy::STACK_OUTCOME_UNKNOWN, BadgeTone::Neutral),
+                };
+                let pull_request = node.provider_binding.as_ref().map(|binding| {
+                    let state = summary
+                        .and_then(|summary| summary.pull_request.as_ref())
+                        .map(|request| pull_request_label(&request.state));
+                    let tone = summary
+                        .and_then(|summary| summary.pull_request.as_ref())
+                        .map_or(BadgeTone::Neutral, |request| pull_request_tone(&request.state));
+                    chip(copy::stack_pull_request_chip(binding.change_request_number, state), tone)
+                });
+                StackTableRow {
+                    number: (position + 1).to_string(),
+                    branch: node.branch_name.clone(),
+                    state,
+                    pull_request,
+                    parent_base,
+                    tip: summary.and_then(|summary| summary.tip_oid.as_deref()).map(short_oid),
+                    ahead_behind: summary.map(|summary| {
+                        copy::stack_ahead_behind_compact(summary.ahead, summary.behind)
+                    }),
+                    focused: focused == Some(index),
+                    select: StackAction::SelectBranch(index),
+                }
+            })
+            .collect()
+    }
+
+    fn inspector(&self, data: &StackPanelData, selected: &Stack) -> Option<StackInspector> {
+        let index = self.focused_index(selected)?;
+        let node = &selected.nodes[index];
+        let order = walk_order(selected);
+        let position = order.iter().position(|candidate| *candidate == index)?;
+        let summary = data.summaries.iter().find(|summary| summary.branch_name == node.branch_name);
+        let outcome = data
+            .reconciliations
+            .iter()
+            .find(|row| row.branch_name == node.branch_name)
+            .map_or(copy::STACK_OUTCOME_UNKNOWN, |row| outcome_label(&row.outcome));
+        let mut fields =
+            vec![StackInspectorField { label: copy::STACK_FIELD_STATE, value: outcome.to_owned() }];
+        let mut push = |label: &'static str, value: Option<String>| {
+            fields.extend(value.map(|value| StackInspectorField { label, value }));
+        };
+        push(
+            copy::STACK_FIELD_PARENT,
+            primary_parent(selected, &node.branch_name).map(|edge| {
+                copy::stack_parent_base(&edge.parent_branch, &short_oid(&edge.fork_oid))
+            }),
+        );
+        push(copy::STACK_FIELD_TIP, Some(short_oid(&node.tip_oid)));
+        push(
+            copy::STACK_FIELD_CHILDREN,
+            Some(child_count(selected, &node.branch_name).to_string()),
+        );
+        push(
+            copy::STACK_FIELD_DESCENDANTS,
+            Some(descendant_count(selected, &node.branch_name).to_string()),
+        );
+        push(
+            copy::STACK_FIELD_PULL_REQUEST,
+            node.provider_binding
+                .as_ref()
+                .map(|binding| format!("#{}", binding.change_request_number)),
+        );
+        push(
+            copy::STACK_FIELD_BASE,
+            node.provider_binding.as_ref().map(|binding| binding.target_branch.clone()),
+        );
+        push(
+            copy::STACK_FIELD_AHEAD_BEHIND,
+            summary.map(|summary| copy::stack_ahead_behind_compact(summary.ahead, summary.behind)),
+        );
+        Some(StackInspector {
+            branch: node.branch_name.clone(),
+            fields,
+            position: copy::stack_walk(position + 1, order.len()),
+            can_previous: position > 0,
+            can_next: position + 1 < order.len(),
+        })
+    }
+
+    fn stack_entries(&self, data: &StackPanelData) -> Vec<StackCard> {
         let selected = data.selected.as_ref().map(|stack| stack.id.as_str());
         data.listing
             .stacks
             .iter()
             .enumerate()
-            .map(|(index, stack)| {
-                let current = selected == Some(stack.id.as_str());
-                StackEntry {
-                    label: if current {
-                        copy::marked(copy::STACK_SELECTED_MARK, &stack_title(stack))
-                    } else {
-                        stack_title(stack)
-                    },
-                    detail: joined(vec![
-                        format!("{} {}", copy::STACK_TRUNK, stack.trunk_branch),
-                        copy::stack_branch_count(stack.nodes.len()),
-                    ]),
-                    actions: if current {
-                        Vec::new()
-                    } else {
-                        vec![(StackAction::Select(index), copy::STACK_ACTION_SELECT)]
-                    },
-                }
+            .map(|(index, stack)| StackCard {
+                name: match &stack.display_name {
+                    Some(name) => name.clone(),
+                    None => root_label(stack),
+                },
+                trunk: copy::stack_trunk_card(&stack.trunk_branch),
+                count: stack.nodes.len().to_string(),
+                provenance: provenance_chip(stack),
+                shape: shape_chip(stack),
+                latest_operation: latest_operation(data, stack).map(operation_chip),
+                health: latest_operation(data, stack)
+                    .map_or(BadgeTone::Neutral, |operation| operation_tone(&operation.state)),
+                selected: selected == Some(stack.id.as_str()),
+                action: StackAction::Select(index),
             })
             .collect()
     }
@@ -567,7 +1112,8 @@ impl StackModel {
                 };
                 StackBranchRow {
                     label: node.branch_name.clone(),
-                    detail: branch_detail(summary, outcome),
+                    detail: branch_detail(summary),
+                    chips: branch_chips(summary, outcome),
                     actions,
                     rail,
                     commits,
@@ -638,11 +1184,11 @@ impl StackModel {
                 confirm: copy::STACK_ACTION_ABORT,
                 subject: id.clone(),
             }),
-            Pending::Restore(id) => Some(ManagementConfirmation {
+            Pending::Restore(_, label) => Some(ManagementConfirmation {
                 title: copy::STACK_CONFIRM_RESTORE_TITLE,
                 warning: copy::STACK_CONFIRM_RESTORE_WARNING,
                 confirm: copy::STACK_ACTION_RESTORE,
-                subject: id.clone(),
+                subject: label.clone(),
             }),
         }
     }
@@ -655,7 +1201,7 @@ impl StackModel {
         match self.pending.take()? {
             Pending::Apply(stack, preview) => Some(StackPlan::Apply(*stack, preview)),
             Pending::Abort(id) => Some(StackPlan::Abort(id)),
-            Pending::Restore(id) => Some(StackPlan::Restore(id)),
+            Pending::Restore(id, _) => Some(StackPlan::Restore(id)),
         }
     }
 
@@ -673,20 +1219,23 @@ impl StackModel {
     }
 
     pub fn request_restore(&mut self, index: usize) -> Result<(), StackRefusal> {
-        let id = self
-            .data
-            .as_ref()
-            .and_then(|data| data.restore_points.get(index))
-            .ok_or(StackRefusal::UnknownRow)?
-            .operation_id
-            .as_str()
-            .to_owned();
-        self.pending = Some(Pending::Restore(id));
+        let data = self.data.as_ref().ok_or(StackRefusal::NoSelection)?;
+        let point = data.restore_points.get(index).ok_or(StackRefusal::UnknownRow)?;
+        self.pending = Some(Pending::Restore(
+            point.operation_id.as_str().to_owned(),
+            restore_label(data, point),
+        ));
         Ok(())
     }
 
     pub fn preview_plan(&self) -> Result<StackPlan, StackRefusal> {
-        Ok(StackPlan::Preview(self.selected()?.clone()))
+        Ok(StackPlan::Preview(self.selected()?.clone(), None))
+    }
+
+    pub fn subtree_plan(&self) -> Result<StackPlan, StackRefusal> {
+        let stack = self.selected()?;
+        let index = self.focused_index(stack).ok_or(StackRefusal::UnknownRow)?;
+        Ok(StackPlan::Preview(stack.clone(), Some(stack.nodes[index].branch_name.clone())))
     }
 
     pub fn continue_plan(&self, index: usize) -> Result<StackPlan, StackRefusal> {
@@ -724,7 +1273,15 @@ impl StackModel {
     }
 
     pub fn rename_plan(&self) -> Result<StackPlan, StackRefusal> {
-        let stack = self.selected()?.clone();
+        let Some(OpenForm::Rename(id)) = &self.form else {
+            return Err(StackRefusal::NoSelection);
+        };
+        let stack = self
+            .data
+            .as_ref()
+            .and_then(|data| data.listing.stacks.iter().find(|stack| stack.id == *id))
+            .ok_or(StackRefusal::UnknownRow)?
+            .clone();
         Ok(StackPlan::Rename(stack, self.required(StackField::Name, StackRefusal::Rename)?))
     }
 

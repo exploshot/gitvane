@@ -529,8 +529,9 @@ impl RepositoryRuntime {
         let session = Arc::clone(&self.session);
         run_on(&self.handle, async move {
             match plan {
-                StackPlan::Preview(stack) => {
-                    let preview = stack_panel::preview_restack(&session, path, stack).await?;
+                StackPlan::Preview(stack, root_branch) => {
+                    let preview =
+                        stack_panel::preview_restack(&session, path, stack, root_branch).await?;
                     return Ok(StackOutcome::Previewed(Box::new(preview)));
                 }
                 StackPlan::Apply(stack, preview) => {

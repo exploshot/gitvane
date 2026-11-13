@@ -947,13 +947,16 @@ impl ManagementModel {
         }
     }
 
-    fn subtree_target(&self, index: usize) -> Result<SubtreeTarget, ManagementRefusal> {
-        let entry = self
-            .subtrees
+    fn listed_subtree(&self, index: usize) -> Result<&SubtreeEntry, ManagementRefusal> {
+        self.subtrees
             .as_ref()
             .and_then(Listing::listed)
             .and_then(|listing| listing.entries.get(index))
-            .ok_or(ManagementRefusal::SubtreeIndex)?;
+            .ok_or(ManagementRefusal::SubtreeIndex)
+    }
+
+    fn subtree_target(&self, index: usize) -> Result<SubtreeTarget, ManagementRefusal> {
+        let entry = self.listed_subtree(index)?;
         let drafted = self.drafts[PRIMARY_FIELD].trim() == entry.prefix;
         let repository = self.drafts[SECONDARY_FIELD].trim();
         let remote_url = if drafted && !repository.is_empty() {
@@ -993,22 +996,15 @@ impl ManagementModel {
     }
 
     pub fn draft_subtree_push(&mut self, index: usize) -> bool {
-        let Some(entry) = self
-            .subtrees
-            .as_ref()
-            .and_then(Listing::listed)
-            .and_then(|listing| listing.entries.get(index))
-        else {
+        let Ok(entry) = self.listed_subtree(index) else {
             return false;
         };
         if self.drafts[PRIMARY_FIELD].trim() == entry.prefix {
             return false;
         }
         let prefix = entry.prefix.clone();
-        let remote = entry.remote_hint.clone().unwrap_or_default();
         self.clear_drafts();
         self.drafts[PRIMARY_FIELD] = prefix;
-        self.drafts[SECONDARY_FIELD] = remote;
         self.focus_field(TERTIARY_FIELD);
         true
     }
